@@ -369,9 +369,10 @@ describe('POST /auth/jellyfin/quickconnect/authenticate', () => {
   });
 
   it('returns 403 when no users exist in the database', async () => {
-    // Clear all users to simulate initial setup
-    const userRepo = getRepository(User);
-    await userRepo.clear();
+    // Clear all users to simulate initial setup. TRUNCATE (what Repository.clear()
+    // maps to on Postgres) refuses tables referenced by foreign keys, so use
+    // CASCADE; the beforeEach resetTestDb restores isolation for later tests.
+    await getRepository(User).query('TRUNCATE TABLE "user" CASCADE');
 
     const res = await request(app)
       .post('/auth/jellyfin/quickconnect/authenticate')

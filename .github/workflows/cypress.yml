@@ -41,6 +41,25 @@ jobs:
   cypress-run:
     name: Cypress Run
     runs-on: ubuntu-26.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: seerr
+          POSTGRES_PASSWORD: seerr
+          POSTGRES_DB: seerr
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U seerr -d seerr"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_HOST: localhost # the runner reaches service containers via mapped ports
+      DB_USER: seerr
+      DB_PASS: 'seerr'
+      DB_NAME: seerr
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1

@@ -10,9 +10,13 @@
   "sqltools.connections": [
     {
       "previewLimit": 50,
-      "driver": "SQLite",
-      "name": "Local SQLite",
-      "database": "./config/db/db.sqlite3"
+      "driver": "postgres",
+      "name": "Local PostgreSQL",
+      "host": "127.0.0.1",
+      "port": 5432,
+      "database": "seerr",
+      "username": "seerr",
+      "password": "seerr"
     }
   ],
   "editor.formatOnSave": true,

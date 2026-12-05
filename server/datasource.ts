@@ -16,7 +16,6 @@ import { IssueCommentSubscriber } from '@server/subscriber/IssueCommentSubscribe
 import { IssueSubscriber } from '@server/subscriber/IssueSubscriber';
 import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { MediaSubscriber } from '@server/subscriber/MediaSubscriber';
-import { isPgsql } from '@server/utils/dbType';
 import fs from 'fs';
 import type { TlsOptions } from 'tls';
 import type { DataSourceOptions, EntityTarget, Repository } from 'typeorm';
@@ -91,45 +90,31 @@ function buildSslConfig(): TlsOptions | undefined {
 }
 
 const testConfig: DataSourceOptions = {
-  type: 'sqlite',
-  database: ':memory:',
+  type: 'postgres',
+  host: process.env.DB_SOCKET_PATH || process.env.DB_HOST,
+  port: process.env.DB_SOCKET_PATH
+    ? undefined
+    : parseInt(process.env.DB_PORT ?? '5432'),
+  username: process.env.DB_USER,
+  password: process.env.DB_PASS,
+  database: process.env.DB_TEST_NAME ?? 'seerr_test',
+  ssl: buildSslConfig(),
+  poolSize: intFromEnv('DB_POOL_SIZE'),
+  // pg-pool arms a setTimeout per connect that ends the client when it fires.
+  // The scanner tests freeze setTimeout (runWithMockTimers), so an armed
+  // connection timeout fires late against a live, in-use client and kills the
+  // connection mid-transaction. Tests run against a local throwaway Postgres,
+  // so the acquisition cap buys nothing here; keep it for dev/prod only.
+  connectTimeoutMS: 0,
   synchronize: true,
   dropSchema: true,
   logging: boolFromEnv('DB_LOG_QUERIES'),
   entities,
-  migrations: ['server/migration/sqlite/**/*.ts'],
+  migrations: ['server/migration/postgres/**/*.ts'],
   subscribers,
 };
 
 const devConfig: DataSourceOptions = {
-  type: 'sqlite',
-  database: process.env.CONFIG_DIRECTORY
-    ? `${process.env.CONFIG_DIRECTORY}/db/db.sqlite3`
-    : 'config/db/db.sqlite3',
-  synchronize: true,
-  migrationsRun: false,
-  logging: boolFromEnv('DB_LOG_QUERIES'),
-  enableWAL: true,
-  entities,
-  migrations: ['server/migration/sqlite/**/*.ts'],
-  subscribers,
-};
-
-const prodConfig: DataSourceOptions = {
-  type: 'sqlite',
-  database: process.env.CONFIG_DIRECTORY
-    ? `${process.env.CONFIG_DIRECTORY}/db/db.sqlite3`
-    : 'config/db/db.sqlite3',
-  synchronize: false,
-  migrationsRun: false,
-  logging: boolFromEnv('DB_LOG_QUERIES'),
-  enableWAL: true,
-  entities,
-  migrations: ['dist/migration/sqlite/**/*.js'],
-  subscribers,
-};
-
-const postgresDevConfig: DataSourceOptions = {
   type: 'postgres',
   host: process.env.DB_SOCKET_PATH || process.env.DB_HOST,
   port: process.env.DB_SOCKET_PATH
@@ -150,7 +135,7 @@ const postgresDevConfig: DataSourceOptions = {
   subscribers,
 };
 
-const postgresProdConfig: DataSourceOptions = {
+const prodConfig: DataSourceOptions = {
   type: 'postgres',
   host: process.env.DB_SOCKET_PATH || process.env.DB_HOST,
   port: process.env.DB_SOCKET_PATH
@@ -175,9 +160,9 @@ function getDataSource(): DataSourceOptions {
   if (process.env.NODE_ENV === 'test') {
     return testConfig;
   } else if (process.env.NODE_ENV === 'production') {
-    return isPgsql ? postgresProdConfig : prodConfig;
+    return prodConfig;
   } else {
-    return isPgsql ? postgresDevConfig : devConfig;
+    return devConfig;
   }
 }
 
