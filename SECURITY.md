@@ -1,12 +1,18 @@
 # Security Policy
 
+> [!NOTE]
+> Mediarr is a fork of [Seerr](https://github.com/seerr-team/seerr). Please
+> report vulnerabilities in Mediarr — including issues in code inherited from
+> upstream — through the channel below, so we can fix them here and coordinate
+> with the upstream maintainers where relevant.
+
 ## Reporting Security Issues
 
 Maintainers and community take security bugs seriously. We appreciate your efforts to responsibly disclose your findings, and will make every effort to acknowledge your contributions.
 
 To report a security issue, please use the GitHub Security Advisory ["Report a Vulnerability"](../../security/advisories/new) tab.
 
-**Please do not report security vulnerabilities through public GitHub issues, discussions, or Discord.**
+**Please do not report security vulnerabilities through public GitHub issues or discussions.**
 
 ## AI Assistance Notice
 
@@ -67,7 +73,7 @@ We will send a response indicating the next steps in handling your report. After
 
 ## Third-Party Dependencies
 
-If you discover a security vulnerability in a third-party dependency used by Seerr, please report it directly to the maintainers of that module. You can also notify us through our security advisory process so we can:
+If you discover a security vulnerability in a third-party dependency used by Mediarr, please report it directly to the maintainers of that module. You can also notify us through our security advisory process so we can:
 
 - Track the issue and monitor for updates
 - Apply patches or workarounds if available
@@ -85,4 +91,4 @@ Security updates and advisories will be published on our [GitHub Security Adviso
 For general questions and support (non-security related):
 
 - [GitHub Discussions](../../discussions)
-- [Discord](https://discord.gg/seerr)
+- [GitHub Issues](../../issues)
