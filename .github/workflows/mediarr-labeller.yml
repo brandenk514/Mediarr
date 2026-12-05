@@ -3,7 +3,7 @@
 name: 'Mediarr Labeller'
 
 on:
-  pull_request_target:
+  pull_request:
     types: [labeled, unlabeled, reopened]
   issues:
     types: [opened, labeled, unlabeled, reopened]
@@ -13,7 +13,7 @@ permissions: {}
 jobs:
   ai-generated-support:
     if: >
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'pull_request' &&
       (github.event.label.name == 'ai-generated' || (github.event.action == 'reopened' && contains(github.event.pull_request.labels.*.name, 'ai-generated')))
     runs-on: ubuntu-26.04
     concurrency:
