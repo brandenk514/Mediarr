@@ -17,7 +17,7 @@ on:
       - 'tsconfig.json'
       - '.github/workflows/cypress.yml'
   push:
-    branches: [develop]
+    branches: [main]
     paths:
       - 'src/**'
       - 'server/**'
@@ -79,11 +79,6 @@ jobs:
           build: pnpm cypress:build
           start: pnpm start
           wait-on: 'http://localhost:5055'
-          record: true
         env:
-          CYPRESS_RECORD_KEY: ${{ secrets.CYPRESS_RECORD_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WITH_MIGRATIONS: true
-          # Fix test titles in cypress dashboard
-          COMMIT_INFO_MESSAGE: ${{github.event.pull_request.title}}
-          COMMIT_INFO_SHA: ${{github.event.pull_request.head.sha}}

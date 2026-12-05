@@ -46,10 +46,11 @@ pushes the tag — which then triggers `release.yml`. It needs a `COMMIT_KEY`
 secret (an SSH key allowed to push).
 
 The main CI workflow, [`.github/workflows/ci.yml`](.github/workflows/ci.yml),
-runs on pull requests and on pushes to `develop` (upstream's default branch):
-lint, `format:check`, typecheck, production build, unit tests, an i18n check,
-and per-architecture image builds. Its image-publish job is gated to pushes
-to `develop`, so on this repository (default branch `main`) it never fires.
+runs on pull requests and on pushes to `main` (this repository's default
+branch): lint, `format:check`, typecheck, production build, unit tests, and
+an i18n check. The inherited per-architecture image build and publish jobs
+were removed along with Seerr's image infrastructure; container builds and
+publishing return with the multi-container stack (#33).
 
 ## What must change before the first Mediarr release
 
