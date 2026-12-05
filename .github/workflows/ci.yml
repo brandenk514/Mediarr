@@ -135,6 +135,18 @@ jobs:
     container: node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475
     permissions:
       checks: write
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: seerr
+          POSTGRES_PASSWORD: seerr
+          POSTGRES_DB: seerr_test
+        options: >-
+          --health-cmd "pg_isready -U seerr -d seerr_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -165,6 +177,10 @@ jobs:
       - name: Run tests
         env:
           CI: true
+          DB_HOST: postgres # job and service containers share a Docker network
+          DB_USER: seerr
+          DB_PASS: 'seerr'
+          DB_TEST_NAME: seerr_test
         run: pnpm test
 
       - name: Publish test report

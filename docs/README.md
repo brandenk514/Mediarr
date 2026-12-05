@@ -21,7 +21,7 @@ Welcome to the Seerr Documentation.
 - **Mobile-friendly design**, for when you need to approve requests on the go.
 - Granular permission system.
 - Localization into other languages.
-- Support for **PostgreSQL** and **SQLite** databases.
+- Support for **PostgreSQL** databases.
 - Support for various notification agents.
 - Easily **Watchlist** or **Blocklist** media.
 - More features to come!

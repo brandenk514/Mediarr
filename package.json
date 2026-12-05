@@ -93,7 +93,6 @@
     "react-use-clipboard": "1.0.9",
     "reflect-metadata": "^0.2.2",
     "semver": "7.7.4",
-    "sqlite3": "^6.0.1",
     "swagger-ui-express": "5.0.1",
     "swr": "2.4.1",
     "tailwind-merge": "^2.6.1",
@@ -203,8 +202,7 @@
     "onlyBuiltDependencies": [
       "@swc/core",
       "bcrypt",
-      "cypress",
-      "sqlite3"
+      "cypress"
     ],
     "ignoredOptionalDependencies": [
       "sharp"

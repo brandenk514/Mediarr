@@ -1,4 +1,3 @@
-import { isPgsql } from '@server/utils/dbType';
 import type { ColumnOptions, ColumnType } from 'typeorm';
 import { Column } from 'typeorm';
 const pgTypeMapping: { [key: string]: ColumnType } = {
@@ -6,7 +5,7 @@ const pgTypeMapping: { [key: string]: ColumnType } = {
 };
 
 export function resolveDbType(pgType: ColumnType): ColumnType {
-  if (isPgsql && pgType.toString() in pgTypeMapping) {
+  if (pgType.toString() in pgTypeMapping) {
     return pgTypeMapping[pgType.toString()];
   }
   return pgType;

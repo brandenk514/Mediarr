@@ -73,6 +73,12 @@ process.env.TS_NODE_FILES = 'true';
 
 const stream = run({
   files,
+  // Test files share one Postgres test database, and node:test runs files in
+  // parallel child processes by default: concurrent resetTestDb synchronize/
+  // TRUNCATE cycles then rip tables out from under sibling processes (each
+  // SQLite child used to get its own :memory: database). Serialize to keep
+  // per-file isolation.
+  concurrency: 1,
   execArgv: [
     '--experimental-test-module-mocks',
     '-r',

@@ -156,15 +156,18 @@ well.
 
    ```bash
    pnpm install
-   pnpm dev
+   docker compose up -d postgres
+   DB_HOST=127.0.0.1 DB_USER=seerr DB_PASS=*** pnpm dev
    ```
 
    `pnpm dev` starts the Express 5 API server (nodemon + ts-node, watching
    `server/` and `seerr-api.yml`), which also serves the Next.js UI, on
-   [http://localhost:5055](http://localhost:5055). Alternatively, use Docker:
-   `docker compose up -d` builds and runs the app via `Dockerfile.local`;
-   `docker compose -f compose.postgres.yaml up -d` runs it against a
-   PostgreSQL 18 container instead of SQLite.
+   [http://localhost:5055](http://localhost:5055). The app is
+   PostgreSQL-only now — `docker compose up -d postgres` brings up a
+   PostgreSQL 18 container with the inherited default credentials
+   `seerr`/`seerr` and database `seerr`. Alternatively, `docker compose up
+   -d` builds and runs the whole dev stack (app via `Dockerfile.local` plus
+   PostgreSQL) with the database environment wired up for you.
 
 4. Create your patch and test your changes. Follow the
    [code](#contributing-code) and [UI text](#ui-text-style) guidelines
@@ -255,36 +258,29 @@ for the rebrand work (#15).
 
 ### Database migrations
 
-The codebase still carries **two migration lineages** —
-`server/migration/sqlite` and `server/migration/postgres` — switched by
-`DB_TYPE`. Dropping SQLite and consolidating onto a single PostgreSQL lineage
-is planned work (#2, #3); until then, schema changes need **both**
-migrations.
+Migrations live in `server/migration/postgres` — PostgreSQL is the only
+supported engine. The inherited SQLite lineage (`server/migration/sqlite`)
+is no longer referenced by the app and is removed by the consolidation
+work (#3).
 
 1. Bring up a PostgreSQL container (the compose file uses the inherited
    default credentials `seerr`/`seerr` and database `seerr`):
 
    ```bash
-   docker compose -f compose.postgres.yaml up -d postgres
+   docker compose up -d postgres
    ```
 
-2. Initialize both schemas so `migration:generate` can diff against them:
+2. Apply the migrations so `migration:generate` can diff against the schema:
 
    ```bash
-   pnpm build
-   pnpm migration:run    # SQLite lineage (default)
-   DB_TYPE=postgres DB_HOST=127.0.0.1 DB_USER=seerr DB_PASS=*** pnpm migration:run    # PostgreSQL lineage
+   DB_HOST=127.0.0.1 DB_USER=seerr DB_PASS=*** pnpm migration:run
    ```
 
-3. On your feature branch, generate a paired migration in each lineage:
+3. On your feature branch, generate a migration:
 
    ```bash
-   pnpm migration:generate server/migration/sqlite/YourMigrationName
-   DB_TYPE=postgres DB_HOST=127.0.0.1 DB_USER=seerr DB_PASS=*** pnpm migration:generate server/migration/postgres/YourMigrationName
+   DB_HOST=127.0.0.1 DB_USER=seerr DB_PASS=*** pnpm migration:generate server/migration/postgres/YourMigrationName
    ```
-
-   Once #2 and #3 land, the SQLite lineage goes away and this becomes a
-   single PostgreSQL flow.
 
 ### Helm chart
 
@@ -310,8 +306,7 @@ Reviewers will look for:
 
 - a test that proves the fix, or coverage of the new behavior
 - no secrets, no `.env` files, no local config in the diff
-- migrations on **both** lineages while the dual SQLite/PostgreSQL setup
-  lasts
+- a migration in `server/migration/postgres` for schema changes
 - user-visible behavior changes documented where users will see them
   (README, `docs/`)
 

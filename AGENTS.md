@@ -21,11 +21,10 @@ starting it.
 - Backend: Express 5 + TypeORM under `server/`. `server/index.ts` hosts both
   the API (`/api/v1`, Swagger at `/api-docs`, validated against
   `seerr-api.yml`) and Next. Dev server: `pnpm dev` on port 5055.
-- Databases: SQLite (default) and PostgreSQL, switched by `DB_TYPE`
-  (`server/utils/dbType.ts`). Two migration lineages —
-  `server/migration/sqlite` and `server/migration/postgres` — exist until
-  #2/#3 consolidate onto Postgres-only: schema changes need a paired
-  migration in **both** lineages meanwhile.
+- Databases: PostgreSQL only — #2 dropped SQLite and the `DB_TYPE` switch.
+  Migrations live in `server/migration/postgres`; the unreferenced
+  `server/migration/sqlite` lineage is removed by #3. Schema changes need a
+  migration in the PostgreSQL lineage.
 - Settings: file-based in `config/settings.json` (`server/lib/settings/`);
   moving them into PostgreSQL is planned (#19), not done.
 - Caching: in-process LRU behind a `CacheStore` interface
