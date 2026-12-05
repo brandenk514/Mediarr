@@ -288,10 +288,10 @@ migrations.
 
 ### Helm chart
 
-`charts/` carries the Helm chart inherited from Seerr. CI lints it
-(`.github/workflows/lint-helm-charts.yml`) and packages/publishes it to GHCR
-(`.github/workflows/helm.yml`). A chart for the multi-container Mediarr stack
-is planned work (#29).
+The Helm chart inherited from Seerr (`charts/`) and its lint and release
+workflows were removed along with the rest of the Seerr-only infrastructure.
+A chart for the multi-container Mediarr stack is planned work (#29), built
+on the container images from #33.
 
 ## Opening a pull request
 
@@ -324,7 +324,6 @@ Reviewers will look for:
 | OpenAPI spec                     | `seerr-api.yml`                                                            |
 | User documentation site          | `docs/`                                                                    |
 | End-to-end tests (Cypress)       | `cypress/`                                                                 |
-| Helm chart (inherited from Seerr) | `charts/`                                                                |
 | CI & release workflows           | `.github/workflows/`                                                       |
 | Release process                  | [RELEASE.md](RELEASE.md)                                                   |
 | Security policy                  | [SECURITY.md](SECURITY.md)                                                 |

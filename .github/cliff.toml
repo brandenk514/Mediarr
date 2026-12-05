@@ -77,7 +77,7 @@ split_commits = false
 filter_commits = true
 commit_preprocessors = [
   { pattern = '(?ms)\A.*^Disclosure: embargoed$.*', replace = "security(embargoed): undisclosed fix" },
-  { pattern = '(?s)^Merge commit from fork.*?(GHSA(?:-[0-9a-z]{4}){3}).*', replace = "security: Patch [$1](https://github.com/seerr-team/seerr/security/advisories/$1)" },
+  { pattern = '(?s)^Merge commit from fork.*?(GHSA(?:-[0-9a-z]{4}){3}).*', replace = "security: Patch [$1](https://github.com/brandenk514/Mediarr/security/advisories/$1)" },
   { pattern = '(?s)^Merge commit from fork.*', replace = "security(embargoed): undisclosed fix" },
   { pattern = '.*\[skip ci\].*', replace = "" },
   { pattern = '.*\[ci skip\].*', replace = "" },
