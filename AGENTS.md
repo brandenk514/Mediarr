@@ -39,16 +39,17 @@ starting it.
 
 ## Gates
 
-CI runs on every pull request (`.github/workflows/`):
+CI runs on every pull request and on pushes to `main` (`.github/workflows/`):
 
 - `ci.yml`: `pnpm lint` (ESLint over `server/` and `src/`),
   `pnpm format:check` (Prettier), `pnpm typecheck` (server + client),
-  `pnpm build`, `pnpm test` (unit), and an i18n check. Its image-publish job
-  only fires on pushes to `develop` — an upstream leftover; this repo's
-  default branch is `main`.
+  `pnpm build`, `pnpm test` (unit), and an i18n check. The inherited image
+  build/publish jobs were removed along with Seerr's image infrastructure;
+  container builds and publishing come back with the multi-container stack
+  (#33).
 - `cypress.yml`: Cypress e2e on PRs touching `src/`, `server/`, `config/`,
   `cypress/`, `cypress.config.ts`, `package.json`, `pnpm-lock.yaml`,
-  `next.config.mjs`, or `tsconfig.json`.
+  `next.config.mjs`, or `tsconfig.json` (same path gate on pushes to `main`).
 - `pr-validation.yml`: PR titles must be Conventional Commits.
 
 Run the same gates locally before pushing:
