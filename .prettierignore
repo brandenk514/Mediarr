@@ -15,8 +15,5 @@ docs/
 public/*
 !public/sw.js
 
-# helm charts
-**/charts
-
 # Prettier breaks GitHub alert syntax in markdown
 *.md

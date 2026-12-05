@@ -34,8 +34,8 @@ starting it.
   queue with workers is planned (#23 onward).
 - Tests: unit via node:test (`pnpm test` → `server/test/index.mts`, with
   supertest for API tests), e2e via Cypress (`cypress/`).
-- Also in the repo: `docs/` (documentation site), `charts/` (Helm chart
-  inherited from Seerr), `.github/workflows/` (CI and release).
+- Also in the repo: `docs/` (documentation site), `.github/workflows/`
+  (CI and release).
 
 ## Gates
 
@@ -86,8 +86,10 @@ weaken, skip, or delete a gate to make it pass.
 - pnpm only — the `preinstall` script (`only-allow pnpm`) rejects other
   package managers. Never hand-edit `pnpm-lock.yaml`; bumps come from
   `pnpm add`/`pnpm update` reviewed through CI. No dependency bot is
-  configured on this repo yet; the inherited `renovate-helm-custom-hooks.yml`
-  stays inert until Renovate is installed.
+  configured on this repo yet; the inherited Renovate config and its
+  helm-hooks workflow were removed as Seerr-only infrastructure. Adding a
+  bot (Dependabot or Renovate) is a deliberate decision — the vulnerability
+  backlog in the security tab is what should trigger revisiting it.
 - Version baseline: `package.json` still carries Seerr's `3.5.2`; the first
   Mediarr release will be v0.1.0 (see RELEASE.md and #37).
 

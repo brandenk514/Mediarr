@@ -13,7 +13,6 @@
 .next
 .prettierignore
 .vscode
-charts
 config/db/*
 config/logs/*
 config/*.json

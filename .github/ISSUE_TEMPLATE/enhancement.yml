@@ -11,7 +11,7 @@ body:
         Please note that we use GitHub issues exclusively for bug reports and feature requests. For support requests, please use our other support channels to get help.
 
         > [!IMPORTANT]
-        > Our [AI policy](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#issues) applies to issues too. Write this issue yourself and disclose any AI use below. Issues that read as unreviewed AI output will be closed and locked.
+        > Our [AI policy](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md#ai-assistance-notice) applies to issues too. Write this issue yourself and disclose any AI use below. Issues that read as unreviewed AI output will be closed and locked.
   - type: textarea
     id: description
     attributes:
@@ -51,13 +51,13 @@ body:
     attributes:
       label: AI Policy
       options:
-        - label: I have read the [AI policy](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#ai-assistance-notice) and this issue follows it.
+        - label: I have read the [AI policy](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md#ai-assistance-notice) and this issue follows it.
           required: true
   - type: checkboxes
     id: terms
     attributes:
       label: Code of Conduct
-      description: By submitting this issue, you agree to follow our [Code of Conduct](https://github.com/seerr-team/seerr/blob/develop/CODE_OF_CONDUCT.md)
+      description: By submitting this issue, you agree to follow our [Code of Conduct](https://github.com/brandenk514/Mediarr/blob/main/CODE_OF_CONDUCT.md)
       options:
-        - label: I agree to follow Seerr's Code of Conduct
+        - label: I agree to follow Mediarr's Code of Conduct
           required: true

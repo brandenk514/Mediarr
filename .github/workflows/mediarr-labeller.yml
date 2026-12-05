@@ -1,6 +1,6 @@
 ---
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
-name: 'Seerr Labeller'
+name: 'Mediarr Labeller'
 
 on:
   pull_request_target:
@@ -39,7 +39,7 @@ jobs:
 
                 AI-generated code can often introduce subtle bugs, poor design patterns, or inconsistent styles that make long-term maintenance difficult and reduce overall code quality. For the sake of the project's future stability and readability, we require that all contributions meet our established coding standards and demonstrate clear developer oversight.
 
-                Please read our [AI Assistance Notice](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#ai-assistance-notice) for what we expect from AI-assisted contributions.
+                Please read our [AI Assistance Notice](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md#ai-assistance-notice) for what we expect from AI-assisted contributions.
                 If you'd like to revise and resubmit your changes with genuine review, testing, and an accurate disclosure, we'd be happy to take another look.
             run: |
               retry() { n=0; until "$@"; do n=$((n+1)); [ $n -ge 3 ] && break; echo "retry $n: $*" >&2; sleep 2; done; }
@@ -87,10 +87,9 @@ jobs:
               BODY: >
                 :wave: @${{ env.ISSUE_AUTHOR }}, we use the issue tracker exclusively
                 for bug reports and feature requests. However, this issue appears
-                to be a support request. Please use our support channels
-                to get help with Seerr.
-
-                - [Discord](https://discord.gg/seerr)
+                to be a support request. Dedicated support channels are not
+                set up for this project yet, so support requests are closed to
+                keep the tracker focused on bugs and feature requests.
             run: |
               retry() { n=0; until "$@"; do n=$((n+1)); [ $n -ge 3 ] && break; echo "retry $n: $*" >&2; sleep 2; done; }
               retry gh issue comment "$NUMBER" -R "$GH_REPO" -b "$BODY" || true
@@ -181,7 +180,7 @@ jobs:
         shell: bash
         env:
           BODY: >
-            :wave: @${{ env.ISSUE_AUTHOR }}, issues are a contribution as well, and they fall under our [AI policy](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#ai-assistance-notice).
+            :wave: @${{ env.ISSUE_AUTHOR }}, issues are a contribution as well, and they fall under our [AI policy](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md#ai-assistance-notice).
 
             Please update the AI Disclosure in this issue, or add one if it's missing, to say how you used AI to find or write it up, if at all. Issues must be written in your own words. AI-assisted translation is fine, but please note it.
         run: |
@@ -241,7 +240,7 @@ jobs:
         shell: bash
         env:
           BODY: >
-            :wave: @${{ env.ISSUE_AUTHOR }}, this issue wasn't opened through one of our issue forms. The forms add the labels and issue type we triage with, along with the required AI Policy and Code of Conduct checkboxes, so issues filed outside them break our [contributing guidelines](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#issues).
+            :wave: @${{ env.ISSUE_AUTHOR }}, this issue wasn't opened through one of our issue forms. The forms add the labels and issue type we triage with, along with the required AI Policy and Code of Conduct checkboxes, so issues filed outside them break our [contributing guidelines](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md).
 
             Please open a new issue using the form. Issues filed outside the forms may be closed without review.
         run: |

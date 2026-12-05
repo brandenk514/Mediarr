@@ -13,13 +13,13 @@ body:
         For app bugs or feature ideas, please use the other templates.
 
         > [!IMPORTANT]
-        > Our [AI policy](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#issues) applies to issues too. Write this issue yourself and disclose any AI use below. Issues that read as unreviewed AI output will be closed and locked.
+        > Our [AI policy](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md#ai-assistance-notice) applies to issues too. Write this issue yourself and disclose any AI use below. Issues that read as unreviewed AI output will be closed and locked.
   - type: input
     id: doc-location
     attributes:
       label: Page / Location
-      description: Link to the docs page or the file/path (e.g. https://docs.seerr.dev/... or README.md)
-      placeholder: "https://docs.seerr.dev/..."
+      description: Link to the docs page or the file/path (e.g. docs/... or README.md)
+      placeholder: "docs/..."
     validations:
       required: true
   - type: dropdown
@@ -68,7 +68,7 @@ body:
     attributes:
       label: AI Policy
       options:
-        - label: I have read the [AI policy](https://github.com/seerr-team/seerr/blob/develop/CONTRIBUTING.md#ai-assistance-notice) and this issue follows it.
+        - label: I have read the [AI policy](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTING.md#ai-assistance-notice) and this issue follows it.
           required: true
   - type: checkboxes
     id: terms
@@ -76,5 +76,5 @@ body:
       label: Code of Conduct
       description: By submitting this issue, you agree to follow our Code of Conduct.
       options:
-        - label: I agree to follow Seerr's [Code of Conduct](https://github.com/seerr-team/seerr/blob/develop/CODE_OF_CONDUCT.md).
+        - label: I agree to follow Mediarr's [Code of Conduct](https://github.com/brandenk514/Mediarr/blob/main/CODE_OF_CONDUCT.md).
           required: true
