@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { formatZodError } from '@mediarr/shared';
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -37,7 +36,10 @@ export interface ServerConfig {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const parsed = EnvSchema.safeParse(env);
   if (!parsed.success) {
-    throw new Error(`Invalid environment configuration:\n  ${formatZodError(parsed.error)}`);
+    // Deliberately static: validation errors derived from env values can carry
+    // secrets (connection strings, credentials) into logs. The variable names
+    // are documented in README.md instead.
+    throw new Error('Invalid environment configuration — see the configuration table in README.md');
   }
   const e = parsed.data;
   return {

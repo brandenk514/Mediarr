@@ -7,7 +7,7 @@ import type { Logger } from './lib/logger.js';
 import { authRoutes } from './auth/routes.js';
 import { requireAuth } from './auth/middleware.js';
 import { originGuard } from './lib/csrf.js';
-import type { RateLimitStore } from './lib/rate-limit.js';
+import { createLoginRateLimiters } from './lib/rate-limit.js';
 import { healthRoutes } from './routes/health.js';
 import type { ModuleRegistry } from './modules/registry.js';
 import type { ModuleContext } from '@mediarr/module-api';
@@ -21,7 +21,6 @@ export interface AppDeps {
   db: MediarrDb;
   redis: Redis;
   store: SessionStore;
-  rateLimitStore: RateLimitStore;
   config: ServerConfig;
   logger: Logger;
   registry: ModuleRegistry;
@@ -51,14 +50,13 @@ export function createApp(deps: AppDeps): Express {
       startedAt: deps.startedAt,
     }),
   );
+  // Login throttling: per client IP and per targeted username, applied before
+  // the auth router so every login attempt is counted.
+  const loginLimiters = createLoginRateLimiters(deps.config);
+  app.use(`${API_PREFIX}/auth/login`, loginLimiters.perIp, loginLimiters.perUsername);
   app.use(
     `${API_PREFIX}/auth`,
-    authRoutes({
-      db: deps.db,
-      store: deps.store,
-      rateLimitStore: deps.rateLimitStore,
-      config: deps.config,
-    }),
+    authRoutes({ db: deps.db, store: deps.store, config: deps.config }),
   );
   const requireAuthMiddleware = requireAuth(deps.store);
   app.get(`${API_PREFIX}/modules`, requireAuthMiddleware, (_req, res) => {

@@ -6,7 +6,6 @@ import { loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisClient } from './lib/redis.js';
 import { createRedisSessionStore } from './auth/sessions.js';
-import { createRedisRateLimitStore } from './lib/rate-limit.js';
 import { bootstrapAdminUser } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
 import { createApp } from './app.js';
@@ -54,13 +53,11 @@ async function main(): Promise<void> {
   await registry.startup(moduleCtx);
 
   const store = createRedisSessionStore(redis);
-  const rateLimitStore = createRedisRateLimitStore(redis);
   const startedAt = Date.now();
   const app = createApp({
     db,
     redis,
     store,
-    rateLimitStore,
     config,
     logger,
     registry,
@@ -85,7 +82,13 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => void shutdown('SIGINT'));
 }
 
-main().catch((error) => {
-  console.error('Fatal startup error:', error);
+main().catch(() => {
+  // Deliberately does not log the error object: env-derived values (connection
+  // strings, credentials) can flow into error messages. The structured logs
+  // above already show the last successful startup step, which localizes the
+  // failure to a subsystem.
+  console.error(
+    'Fatal startup error. Check configuration (see README.md), database, and Redis connectivity — the logs above show the last successful startup step.',
+  );
   process.exit(1);
 });
