@@ -8,8 +8,10 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
+        // changeOrigin is intentionally NOT set: the server's Origin/Host
+        // CSRF guard compares the browser Origin against the forwarded Host
+        // header, so Host must stay localhost:5173 in development.
         target: 'http://localhost:3001',
-        changeOrigin: true,
       },
     },
   },

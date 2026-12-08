@@ -6,6 +6,8 @@ import { API_PREFIX } from '@mediarr/shared';
 import type { Logger } from './lib/logger.js';
 import { authRoutes } from './auth/routes.js';
 import { requireAuth } from './auth/middleware.js';
+import { originGuard } from './lib/csrf.js';
+import type { RateLimitStore } from './lib/rate-limit.js';
 import { healthRoutes } from './routes/health.js';
 import type { ModuleRegistry } from './modules/registry.js';
 import type { ModuleContext } from '@mediarr/module-api';
@@ -19,6 +21,7 @@ export interface AppDeps {
   db: MediarrDb;
   redis: Redis;
   store: SessionStore;
+  rateLimitStore: RateLimitStore;
   config: ServerConfig;
   logger: Logger;
   registry: ModuleRegistry;
@@ -30,9 +33,13 @@ export function createApp(deps: AppDeps): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  // One trusted proxy (nginx) in front; it appends the real client IP to
+  // X-Forwarded-For, which req.ip then reports for rate limiting.
+  app.set('trust proxy', 1);
   app.use(helmet());
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
+  app.use(originGuard());
   app.use(pinoHttp({ logger: deps.logger, autoLogging: { ignore: (req) => req.url === `${API_PREFIX}/health` } }));
 
   app.use(
@@ -46,7 +53,12 @@ export function createApp(deps: AppDeps): Express {
   );
   app.use(
     `${API_PREFIX}/auth`,
-    authRoutes({ db: deps.db, store: deps.store, config: deps.config }),
+    authRoutes({
+      db: deps.db,
+      store: deps.store,
+      rateLimitStore: deps.rateLimitStore,
+      config: deps.config,
+    }),
   );
   const requireAuthMiddleware = requireAuth(deps.store);
   app.get(`${API_PREFIX}/modules`, requireAuthMiddleware, (_req, res) => {

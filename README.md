@@ -73,6 +73,8 @@ npm run preflight   # lint → build → typecheck → test → prod-dependency 
 | `DATABASE_URL` | yes (compose sets it) | `postgres://mediarr:mediarr@localhost:5432/mediarr` | Postgres connection |
 | `REDIS_URL` | yes (compose sets it) | `redis://localhost:6379` | Redis connection |
 | `LOG_LEVEL` | no | `info` | pino log level |
+| `LOGIN_RATE_LIMIT_MAX` | no | `10` | Max login attempts per IP *and* per username |
+| `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | no | `900` | Rate-limit window length |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first boot | — | Creates the initial admin when no users exist |
 | `CREDENTIAL_KEY` | for M2+ | — | 64-hex-char (32-byte) key encrypting stored media-server credentials |
 

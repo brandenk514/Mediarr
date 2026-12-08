@@ -10,6 +10,8 @@ describe('loadConfig', () => {
       databaseUrl: 'postgres://mediarr:mediarr@localhost:5432/mediarr',
       redisUrl: 'redis://localhost:6379',
       logLevel: 'info',
+      loginRateLimitMax: 10,
+      loginRateLimitWindowSeconds: 900,
     });
     expect(config.adminUsername).toBeUndefined();
     expect(config.credentialKey).toBeUndefined();

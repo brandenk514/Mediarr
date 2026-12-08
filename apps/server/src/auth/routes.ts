@@ -7,10 +7,12 @@ import type { SessionStore } from './sessions.js';
 import { destroySession } from './sessions.js';
 import { loginUser } from './service.js';
 import { requireAuth } from './middleware.js';
+import { checkRateLimit, type RateLimitStore } from '../lib/rate-limit.js';
 
 export interface AuthRouteDeps {
   db: MediarrDb;
   store: SessionStore;
+  rateLimitStore: RateLimitStore;
   config: ServerConfig;
 }
 
@@ -29,6 +31,27 @@ export function authRoutes(deps: AuthRouteDeps): Router {
 
   router.post('/login', async (req, res, next) => {
     try {
+      // Throttle per client IP and per targeted username: the IP window stops
+      // flooding, the username window stops distributed guessing against one
+      // account. Both are counted even while blocked, so attempts can't reset
+      // the window.
+      const targetUsername =
+        typeof (req.body as { username?: unknown } | undefined)?.username === 'string'
+          ? ((req.body as { username: string }).username.slice(0, 64)).toLowerCase()
+          : 'unknown';
+      const allowed = await checkRateLimit(
+        deps.rateLimitStore,
+        [`rl:login:ip:${req.ip}`, `rl:login:user:${targetUsername}`],
+        {
+          max: deps.config.loginRateLimitMax,
+          windowSeconds: deps.config.loginRateLimitWindowSeconds,
+        },
+      );
+      if (!allowed) {
+        res.status(429).json({ error: 'rate_limited' });
+        return;
+      }
+
       const parsed = LOGIN_REQUEST.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: 'invalid_request' });

@@ -6,6 +6,7 @@ import { loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisClient } from './lib/redis.js';
 import { createRedisSessionStore } from './auth/sessions.js';
+import { createRedisRateLimitStore } from './lib/rate-limit.js';
 import { bootstrapAdminUser } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
 import { createApp } from './app.js';
@@ -53,11 +54,13 @@ async function main(): Promise<void> {
   await registry.startup(moduleCtx);
 
   const store = createRedisSessionStore(redis);
+  const rateLimitStore = createRedisRateLimitStore(redis);
   const startedAt = Date.now();
   const app = createApp({
     db,
     redis,
     store,
+    rateLimitStore,
     config,
     logger,
     registry,
