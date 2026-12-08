@@ -1,4 +1,12 @@
-import type { HealthResponse, LoginRequest, ModuleDto, UserDto } from '@mediarr/shared';
+import type {
+  HealthResponse,
+  LoginRequest,
+  MediaServerDto,
+  MediaServerRequest,
+  MediaServerTestResult,
+  ModuleDto,
+  UserDto,
+} from '@mediarr/shared';
 
 export class ApiError extends Error {
   constructor(
@@ -33,4 +41,24 @@ export const api = {
     }),
   logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
   modules: () => request<ModuleDto[]>('/api/v1/modules'),
+  mediaServers: () => request<MediaServerDto[]>('/api/v1/media-servers'),
+  createMediaServer: (body: MediaServerRequest) =>
+    request<MediaServerDto>('/api/v1/media-servers', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateMediaServer: (id: string, body: MediaServerRequest) =>
+    request<MediaServerDto>(`/api/v1/media-servers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteMediaServer: (id: string) =>
+    request<void>(`/api/v1/media-servers/${id}`, { method: 'DELETE' }),
+  testMediaServer: (id: string) =>
+    request<MediaServerTestResult>(`/api/v1/media-servers/${id}/test`, { method: 'POST' }),
+  testMediaServerConfig: (body: MediaServerRequest) =>
+    request<MediaServerTestResult>('/api/v1/media-servers/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
