@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest a new feature or improvement
+labels: ["type/feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mediarr aims for feature parity with Sonarr/Radarr/Lidarr/Readarr in a
+        modular architecture. If your request maps to one of those, mention it!
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the use case, not just the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should Mediarr behave?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Platform / core
+        - TV module
+        - Movies module
+        - Music module
+        - Books module
+        - Games module
+        - Media servers (Plex/Jellyfin)
+        - Download clients
+        - Web UI
+        - Deployment / infra
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Preliminary checks
+      options:
+        - label: I searched existing issues and this hasn't been requested
+          required: true

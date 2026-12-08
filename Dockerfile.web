@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+
+# ---- Build: compile the web app ----
+FROM node:26-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY packages/module-api/package.json packages/module-api/
+COPY packages/queue/package.json packages/queue/
+COPY modules/tv/package.json modules/tv/
+RUN npm ci
+COPY tsconfig.base.json ./
+COPY packages/shared packages/shared
+COPY apps/web apps/web
+RUN npm run build -w @mediarr/shared -w @mediarr/web
+
+# ---- Runtime: nginx serves the SPA and proxies the API ----
+FROM nginx:alpine AS runtime
+COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+EXPOSE 80

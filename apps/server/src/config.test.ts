@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from './config.js';
+
+describe('loadConfig', () => {
+  it('applies sane defaults for an empty environment', () => {
+    const config = loadConfig({});
+    expect(config).toMatchObject({
+      nodeEnv: 'development',
+      port: 3001,
+      databaseUrl: 'postgres://mediarr:mediarr@localhost:5432/mediarr',
+      redisUrl: 'redis://localhost:6379',
+      logLevel: 'info',
+      loginRateLimitMax: 10,
+      loginRateLimitWindowSeconds: 900,
+    });
+    expect(config.adminUsername).toBeUndefined();
+    expect(config.credentialKey).toBeUndefined();
+  });
+
+  it('reads and coerces values', () => {
+    const config = loadConfig({
+      NODE_ENV: 'production',
+      PORT: '8080',
+      DATABASE_URL: 'postgres://user:pass@db:5432/mediarr',
+      REDIS_URL: 'redis://cache:6379/1',
+      LOG_LEVEL: 'debug',
+      ADMIN_USERNAME: 'admin',
+      ADMIN_PASSWORD: 'correct-horse-battery',
+      CREDENTIAL_KEY: 'a'.repeat(64),
+    });
+    expect(config.port).toBe(8080);
+    expect(config.nodeEnv).toBe('production');
+    expect(config.credentialKey).toBe('a'.repeat(64));
+  });
+
+  it('throws with a readable message on invalid values', () => {
+    expect(() => loadConfig({ PORT: 'not-a-number' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadConfig({ NODE_ENV: 'staging' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadConfig({ CREDENTIAL_KEY: 'deadbeef' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadConfig({ ADMIN_PASSWORD: 'short' })).toThrow(/Invalid environment configuration/);
+  });
+
+  it('requires PORT within range when set', () => {
+    expect(() => loadConfig({ PORT: '0' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadConfig({ PORT: '70000' })).toThrow(/Invalid environment configuration/);
+  });
+});

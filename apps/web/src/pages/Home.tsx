@@ -1,0 +1,79 @@
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../lib/api';
+
+const MODULE_MILESTONES: Record<string, string> = {
+  tv: 'M3',
+  movies: 'M5',
+  music: 'M6',
+  books: 'M7',
+  games: 'M8',
+};
+
+function StatusPill({ label, state }: { label: string; state: 'up' | 'down' | 'unknown' }) {
+  const color =
+    state === 'up'
+      ? 'bg-emerald-500/15 text-emerald-400'
+      : state === 'down'
+        ? 'bg-red-500/15 text-red-400'
+        : 'bg-zinc-700/40 text-zinc-400';
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${color}`}>
+      <span className="size-1.5 rounded-full bg-current" />
+      {label}: {state}
+    </span>
+  );
+}
+
+export default function Home() {
+  const health = useQuery({ queryKey: ['health'], queryFn: api.health });
+  const modules = useQuery({ queryKey: ['modules'], queryFn: api.modules });
+
+  return (
+    <div className="space-y-8">
+      <header>
+        <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
+        <p className="text-sm text-zinc-400">System status and module overview</p>
+      </header>
+
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">System health</h2>
+          {health.data && (
+            <span className="text-xs text-zinc-500">
+              v{health.data.version} · uptime {health.data.uptimeSeconds}s
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <StatusPill
+            label="API"
+            state={health.isLoading ? 'unknown' : health.data?.status === 'ok' ? 'up' : 'down'}
+          />
+          <StatusPill label="Database" state={health.data?.checks.database ?? 'unknown'} />
+          <StatusPill label="Redis" state={health.data?.checks.redis ?? 'unknown'} />
+        </div>
+        {health.isError && (
+          <p className="mt-3 text-sm text-red-400">Could not reach the API.</p>
+        )}
+      </section>
+
+      <section>
+        <h2 className="mb-4 text-lg font-semibold">Modules</h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {(modules.data ?? []).map((mod) => (
+            <div key={mod.id} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+              <div className="mb-1 flex items-center justify-between">
+                <h3 className="font-semibold">{mod.name}</h3>
+                <span className="rounded-full bg-indigo-600/20 px-2 py-0.5 text-xs font-medium text-indigo-300">
+                  {MODULE_MILESTONES[mod.id] ?? 'soon'}
+                </span>
+              </div>
+              <p className="text-sm text-zinc-400">{mod.description}</p>
+            </div>
+          ))}
+          {modules.isLoading && <p className="text-sm text-zinc-500">Loading modules…</p>}
+        </div>
+      </section>
+    </div>
+  );
+}

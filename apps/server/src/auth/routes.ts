@@ -1,0 +1,87 @@
+import { Router } from 'express';
+import type { CookieOptions } from 'express';
+import { LOGIN_REQUEST, SESSION_COOKIE, SESSION_TTL_SECONDS } from '@mediarr/shared';
+import type { MediarrDb } from '@mediarr/db';
+import type { ServerConfig } from '../config.js';
+import type { SessionStore } from './sessions.js';
+import { destroySession } from './sessions.js';
+import { loginUser } from './service.js';
+import { requireAuth } from './middleware.js';
+
+export interface AuthRouteDeps {
+  db: MediarrDb;
+  store: SessionStore;
+  config: ServerConfig;
+}
+
+function cookieOptions(config: ServerConfig): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.nodeEnv === 'production',
+    maxAge: SESSION_TTL_SECONDS * 1000,
+    path: '/',
+  };
+}
+
+export function authRoutes(deps: AuthRouteDeps): Router {
+  const router = Router();
+
+  router.post('/login', async (req, res, next) => {
+    try {
+      // Login throttling is applied by the per-IP and per-username limiters
+      // mounted in app.ts before this router.
+      const parsed = LOGIN_REQUEST.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      const result = await loginUser(
+        deps.db,
+        deps.store,
+        parsed.data.username,
+        parsed.data.password,
+      );
+      if (!result) {
+        res.status(401).json({ error: 'invalid_credentials' });
+        return;
+      }
+      res.cookie(SESSION_COOKIE, result.token, cookieOptions(deps.config));
+      res.json({ user: result.user });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/logout', async (req, res, next) => {
+    try {
+      // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
+      const token = req.cookies?.[SESSION_COOKIE];
+      if (typeof token === 'string' && token.length > 0) {
+        await destroySession(deps.store, token);
+      }
+      res.clearCookie(SESSION_COOKIE, { path: '/' });
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/me', requireAuth(deps.store), (req, res) => {
+    const session = req.session;
+    if (!session) {
+      res.status(401).json({ error: 'unauthenticated' });
+      return;
+    }
+    res.json({
+      user: {
+        id: session.userId,
+        username: session.username,
+        role: session.role,
+        createdAt: session.createdAt,
+      },
+    });
+  });
+
+  return router;
+}

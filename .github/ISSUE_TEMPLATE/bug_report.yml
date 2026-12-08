@@ -1,0 +1,44 @@
+name: Bug report
+description: Something isn't working
+labels: ["type/bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug! Please fill in the sections below.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, including what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click on '...'
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - Mediarr version/commit:
+        - Deployment (Docker Compose / source):
+        - Media server (Plex/Jellyfin version):
+        - Browser (if UI):
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Preliminary checks
+      options:
+        - label: I searched existing issues and this hasn't been reported
+          required: true
+        - label: This is not a security vulnerability (I would use private reporting instead)
+          required: true

@@ -1,0 +1,74 @@
+# QWEN.md — Mediarr architecture & conventions
+
+Context for AI sessions working in this repository. Read this before making
+changes; it maps the pieces so you don't reinvent what exists.
+
+## What this is
+
+Mediarr: a self-hosted, modular media management suite (TV, Movies, Music,
+Books, Games) targeting Sonarr/Radarr/Lidarr/Readarr parity, with a Seerr-style
+UI. Postgres + Redis backed. TypeScript monorepo (npm workspaces). GPL-3.0.
+
+## Repository map
+
+```
+apps/server        Express 5 API (auth, health, module registry, queue worker)
+apps/web           React + Vite + Tailwind SPA (Seerr-style dark shell)
+packages/shared    Zod schemas + DTOs shared by server and web (@mediarr/shared)
+packages/db        Drizzle ORM schema, client, migrations (@mediarr/db)
+packages/queue     BullMQ queue/worker wrappers + Redis URL parsing (@mediarr/queue)
+packages/module-api  The MediarrModule contract every media module implements
+modules/tv         TV module (stub; real data layer arrives in M3)
+```
+
+Build order matters: `shared` → `db` → `module-api` → `queue` → `module-tv` →
+`server` → `web` (root `npm run build` encodes this).
+
+## Key design decisions
+
+- **Sessions**: opaque 32-byte random tokens stored in Redis
+  (`session:<token>` → JSON, 7-day TTL), sent as the `mediarr_session`
+  httpOnly cookie. `apps/server/src/auth/sessions.ts` defines a `SessionStore`
+  interface so session logic is testable without Redis.
+- **Admin bootstrap**: first boot creates an admin from `ADMIN_USERNAME` /
+  `ADMIN_PASSWORD` env when the users table is empty
+  (`apps/server/src/db/bootstrap.ts`).
+- **Credential encryption**: AES-256-GCM, key from `CREDENTIAL_KEY` (32-byte
+  hex). `apps/server/src/lib/crypto.ts` — used for media-server credentials
+  (M2+). Format: `base64(iv).base64(tag).base64(ciphertext)`.
+- **Modules**: implement `MediarrModule` from `@mediarr/module-api`
+  (descriptor + `createRouter(ctx)` + optional `onStartup`). Registered in
+  `apps/server/src/modules/registry.ts`, mounted at
+  `/api/v1/modules/:id`. New media types = new `modules/<name>` workspace.
+- **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
+  `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`.
+- **API**: everything under `/api/v1`. DTOs and request schemas live in
+  `packages/shared` — change them there, both sides follow.
+- **Migrations**: Drizzle Kit generates SQL into `packages/db/drizzle/`
+  (`npm run db:generate`); the server applies pending migrations at startup;
+  CI verifies them against a clean Postgres.
+
+## Non-negotiable conventions
+
+- ESM + TypeScript strict. Relative imports use `.js` extensions
+  (NodeNext resolution). `import type` where types are erased.
+- Unused vars are lint **errors**. Warnings must be resolved or explicitly
+  suppressed with a `-- reason` comment.
+- Tests: security-sensitive and decision logic first (crypto, auth, config,
+  queue parsing). Every bug fix gets a reproducing test.
+- Database changes: edit `packages/db/src/schema.ts`, regenerate migrations,
+  never hand-edit generated SQL.
+- Gates: `npm run preflight` runs exactly what CI runs
+  (lint → build → typecheck → test → prod audit). The pre-push hook and the
+  Qwen Code hook (`scripts/push-gate.sh` via `.qwen/settings.json`) enforce
+  it — pushes that fail gates are blocked by design; fix, don't bypass.
+- Known dev-only audit exception: drizzle-kit's esbuild chain
+  (GHSA-67mh-4wv8-2f99) is documented in `.github/workflows/ci.yml`; prod
+  deps are audited at high severity and must stay clean.
+
+## Deployment
+
+`compose.yml` at the repo root is the single deployment source (Postgres 18,
+Redis 8, server, nginx-served web). `Dockerfile.server` / `Dockerfile.web`
+build from the same lockfile CI uses. Never let a deployment file drift from
+what you test locally — CI builds both images on every PR.

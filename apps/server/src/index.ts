@@ -1,0 +1,94 @@
+import { createDb, runMigrations } from '@mediarr/db';
+import { connectionOptionsFromUrl, createQueue, createWorker, JOB_NAMES } from '@mediarr/queue';
+import { tvModule } from '@mediarr/module-tv';
+import type { ModuleContext } from '@mediarr/module-api';
+import { loadConfig } from './config.js';
+import { createLogger } from './lib/logger.js';
+import { createRedisClient } from './lib/redis.js';
+import { createRedisSessionStore } from './auth/sessions.js';
+import { bootstrapAdminUser } from './db/bootstrap.js';
+import { createModuleRegistry } from './modules/registry.js';
+import { createApp } from './app.js';
+import { SERVER_VERSION } from './version.js';
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const logger = createLogger(config);
+  logger.info({ version: SERVER_VERSION, env: config.nodeEnv }, 'Starting Mediarr server');
+
+  const db = createDb(config.databaseUrl);
+  await runMigrations(db);
+  logger.info('Database migrations applied');
+
+  const redis = createRedisClient(config.redisUrl);
+  await redis.ping();
+  logger.info('Redis connection established');
+
+  await bootstrapAdminUser(db, config, logger);
+
+  const connection = connectionOptionsFromUrl(config.redisUrl);
+  const queue = createQueue(connection);
+  const worker = createWorker(connection, {
+    [JOB_NAMES.moduleSync]: async (job) => {
+      logger.info({ jobId: job.id }, 'module.sync job received (stub handler)');
+    },
+  });
+  logger.info('Queue worker started');
+
+  const registry = createModuleRegistry();
+  registry.register(tvModule);
+
+  const moduleCtx: ModuleContext = {
+    db,
+    logger: {
+      info: (msg) => logger.info(msg),
+      warn: (msg) => logger.warn(msg),
+      error: (msg) => logger.error(msg),
+    },
+    enqueueJob: async (jobName, data) => {
+      const job = await queue.add(jobName, data);
+      return String(job.id);
+    },
+  };
+  await registry.startup(moduleCtx);
+
+  const store = createRedisSessionStore(redis);
+  const startedAt = Date.now();
+  const app = createApp({
+    db,
+    redis,
+    store,
+    config,
+    logger,
+    registry,
+    moduleCtx,
+    startedAt,
+  });
+
+  const server = app.listen(config.port, () => {
+    logger.info({ port: config.port }, `Mediarr server listening on port ${config.port}`);
+  });
+
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info({ signal }, 'Shutting down');
+    server.close();
+    await worker.close();
+    await queue.close();
+    await redis.quit();
+    await db.$client.end();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+}
+
+main().catch(() => {
+  // Deliberately does not log the error object: env-derived values (connection
+  // strings, credentials) can flow into error messages. The structured logs
+  // above already show the last successful startup step, which localizes the
+  // failure to a subsystem.
+  console.error(
+    'Fatal startup error. Check configuration (see README.md), database, and Redis connectivity — the logs above show the last successful startup step.',
+  );
+  process.exit(1);
+});
