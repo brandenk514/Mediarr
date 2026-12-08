@@ -1,0 +1,36 @@
+import type { HealthResponse, LoginRequest, ModuleDto, UserDto } from '@mediarr/shared';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(`API error ${status}`);
+    this.name = 'ApiError';
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    ...init,
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await res.json().catch(() => null));
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const api = {
+  health: () => request<HealthResponse>('/api/v1/health'),
+  me: () => request<{ user: UserDto }>('/api/v1/auth/me'),
+  login: (body: LoginRequest) =>
+    request<{ user: UserDto }>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
+  modules: () => request<ModuleDto[]>('/api/v1/modules'),
+};

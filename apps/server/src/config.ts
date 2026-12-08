@@ -1,0 +1,49 @@
+import { z } from 'zod';
+import { formatZodError } from '@mediarr/shared';
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  DATABASE_URL: z
+    .string()
+    .min(1)
+    .default('postgres://mediarr:mediarr@localhost:5432/mediarr'),
+  REDIS_URL: z.string().min(1).default('redis://localhost:6379'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  ADMIN_USERNAME: z.string().min(3).max(64).optional(),
+  ADMIN_PASSWORD: z.string().min(8).max(1024).optional(),
+  // 32-byte key as hex, used to encrypt stored media-server credentials (M2).
+  CREDENTIAL_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, 'CREDENTIAL_KEY must be 64 hex characters (openssl rand -hex 32)')
+    .optional(),
+});
+
+export interface ServerConfig {
+  nodeEnv: 'development' | 'production' | 'test';
+  port: number;
+  databaseUrl: string;
+  redisUrl: string;
+  logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
+  adminUsername?: string;
+  adminPassword?: string;
+  credentialKey?: string;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const parsed = EnvSchema.safeParse(env);
+  if (!parsed.success) {
+    throw new Error(`Invalid environment configuration:\n  ${formatZodError(parsed.error)}`);
+  }
+  const e = parsed.data;
+  return {
+    nodeEnv: e.NODE_ENV,
+    port: e.PORT,
+    databaseUrl: e.DATABASE_URL,
+    redisUrl: e.REDIS_URL,
+    logLevel: e.LOG_LEVEL,
+    adminUsername: e.ADMIN_USERNAME,
+    adminPassword: e.ADMIN_PASSWORD,
+    credentialKey: e.CREDENTIAL_KEY,
+  };
+}

@@ -1,0 +1,43 @@
+{
+  "name": "mediarr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A modular media management suite for TV, movies, music, books, and games — backed by Postgres and Redis.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "modules/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/module-tv -w @mediarr/server -w @mediarr/web",
+    "typecheck": "npm run typecheck -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/module-tv -w @mediarr/server -w @mediarr/web && tsc -p tsconfig.tests.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "dev:server": "npm run dev -w @mediarr/server",
+    "dev:web": "npm run dev -w @mediarr/web",
+    "db:generate": "npm run db:generate -w @mediarr/db",
+    "db:migrate": "npm run db:migrate -w @mediarr/db",
+    "preflight": "bash scripts/ci-preflight.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "eslint-plugin-security": "^4.2.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": true,
+    "msgpackr-extract@3.0.7": true
+  }
+}
