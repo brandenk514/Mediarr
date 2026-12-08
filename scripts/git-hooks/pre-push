@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# Plain git pre-push hook: runs the full preflight before any push, regardless
+# of tooling. Install per clone with scripts/install-hooks.sh.
+set -uo pipefail
+
+repo="$(git rev-parse --show-toplevel)"
+exec "$repo/scripts/ci-preflight.sh"

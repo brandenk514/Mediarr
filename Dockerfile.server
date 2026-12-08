@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+
+# ---- Base: install all workspace dependencies from the lockfile ----
+FROM node:26-alpine AS base
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY packages/module-api/package.json packages/module-api/
+COPY packages/queue/package.json packages/queue/
+COPY modules/tv/package.json modules/tv/
+RUN npm ci
+
+# ---- Build: compile the server and prune dev dependencies ----
+FROM base AS build
+COPY tsconfig.base.json ./
+COPY packages packages
+COPY modules modules
+COPY apps/server apps/server
+RUN npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/module-tv -w @mediarr/server \
+  && npm prune --omit=dev
+
+# ---- Runtime ----
+FROM node:26-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/node_modules node_modules
+COPY --from=build /app/packages packages
+COPY --from=build /app/modules modules
+COPY --from=build /app/apps/server apps/server
+# npm rewrites some manifests with mode 600 during the build; the unprivileged
+# runtime user must still be able to read them.
+RUN chmod -R a+rX /app
+USER node
+EXPOSE 3001
+CMD ["node", "apps/server/dist/index.js"]
