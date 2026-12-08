@@ -13,6 +13,11 @@
   "engines": {
     "node": ">=24"
   },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
+  },
   "scripts": {
     "build": "npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/module-tv -w @mediarr/server -w @mediarr/web",
     "typecheck": "npm run typecheck -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/module-tv -w @mediarr/server -w @mediarr/web && tsc -p tsconfig.tests.json",
@@ -34,7 +39,6 @@
     "vitest": "^5.1.2"
   },
   "allowScripts": {
-    "esbuild@0.18.20": true,
     "esbuild@0.25.12": true,
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": true,

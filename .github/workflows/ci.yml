@@ -41,11 +41,11 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
-      # Production-dependency audit only. Known dev-only advisories are
-      # intentionally not gated here: drizzle-kit pulls an old esbuild via
-      # @esbuild-kit (GHSA-67mh-4wv8-2f99, dev-server CORS — esbuild's dev
-      # server is never run; drizzle-kit only generates migration SQL and is
-      # not shipped in any image). Revisit when drizzle-kit drops @esbuild-kit.
+      # Production-dependency audit gate. The former dev-only exception
+      # (drizzle-kit's @esbuild-kit chain resolving vulnerable esbuild 0.18,
+      # GHSA-67mh-4wv8-2f99) is fixed by the scoped npm override in
+      # package.json — a full `npm audit` is currently clean. Any future
+      # dev-only advisory must be documented here, not silently gated around.
       - run: npm audit --omit=dev --audit-level=high
       - name: Verify migrations apply to a clean database
         run: npm run db:migrate
