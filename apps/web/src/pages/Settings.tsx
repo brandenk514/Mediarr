@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import type {
   MediaServerDto,
+  MediaServerHealth,
   MediaServerRequest,
   MediaServerTestResult,
   MediaServerType,
@@ -32,12 +33,8 @@ function apiErrorText(error: unknown): string {
   return 'Something went wrong.';
 }
 
-function testResultText(result: MediaServerTestResult): string {
-  if (result.ok) {
-    const detail = [result.serverName, result.version].filter((part) => part !== undefined).join(' · ');
-    return detail.length > 0 ? `Connected — ${detail}` : 'Connected';
-  }
-  switch (result.message) {
+function probeMessageText(message: string | undefined): string {
+  switch (message) {
     case 'unauthorized':
     case 'invalid_credentials':
       return 'Rejected: the token or credentials are not valid.';
@@ -48,10 +45,29 @@ function testResultText(result: MediaServerTestResult): string {
     case 'unexpected_response':
       return 'The server returned an unexpected response.';
     default:
-      return result.message?.startsWith('unexpected_status_')
-        ? `The server returned HTTP ${result.message.replace('unexpected_status_', '')}.`
+      return message?.startsWith('unexpected_status_')
+        ? `The server returned HTTP ${message.replace('unexpected_status_', '')}.`
         : 'Connection failed.';
   }
+}
+
+function testResultText(result: MediaServerTestResult): string {
+  if (result.ok) {
+    const detail = [result.serverName, result.version].filter((part) => part !== undefined).join(' · ');
+    return detail.length > 0 ? `Connected — ${detail}` : 'Connected';
+  }
+  return probeMessageText(result.message);
+}
+
+function healthText(health: MediaServerHealth): string {
+  if (!health.ok) {
+    return `Unhealthy — ${probeMessageText(health.message)}`;
+  }
+  const detail = [health.serverName, health.version].filter((part) => part !== undefined).join(' · ');
+  const when = new Date(health.checkedAt).toLocaleString();
+  return detail.length > 0
+    ? `Healthy — ${detail} · checked ${when}`
+    : `Healthy · checked ${when}`;
 }
 
 const inputClass =
@@ -110,8 +126,11 @@ function MediaServersManager() {
   const servers = useQuery({ queryKey: ['media-servers'], queryFn: api.mediaServers });
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<MediaServerDto | null>(null);
-  const [testResults, setTestResults] = useState<Record<string, MediaServerTestResult>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const unhealthy = (servers.data ?? []).filter(
+    (server) => server.health !== null && !server.health.ok,
+  );
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteMediaServer(id),
@@ -138,9 +157,17 @@ function MediaServersManager() {
         </p>
       )}
 
+      {unhealthy.length > 0 && (
+        <div className="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">
+          {unhealthy.length === 1
+            ? `${unhealthy[0]?.name} is unhealthy.`
+            : `${unhealthy.length} media servers are unhealthy.`}{' '}
+          Results below are from the last health check — run Test to re-check now.
+        </div>
+      )}
+
       <ul className="space-y-2">
         {servers.data?.map((server) => {
-          const testResult = testResults[server.id];
           return (
             <li
               key={server.id}
@@ -154,12 +181,14 @@ function MediaServersManager() {
                   </span>
                 </div>
                 <p className="truncate text-xs text-zinc-500">{server.url}</p>
-                {testResult && (
+                {server.health ? (
                   <p
-                    className={`text-xs ${testResult.ok ? 'text-emerald-400' : 'text-red-400'}`}
+                    className={`text-xs ${server.health.ok ? 'text-emerald-400' : 'text-red-400'}`}
                   >
-                    {testResultText(testResult)}
+                    {healthText(server.health)}
                   </p>
+                ) : (
+                  <p className="text-xs text-zinc-500">Not checked yet</p>
                 )}
               </div>
               <div className="flex gap-2">
@@ -170,8 +199,10 @@ function MediaServersManager() {
                   onClick={() => {
                     setActionError(null);
                     testMutation.mutate(server.id, {
-                      onSuccess: (result) =>
-                        setTestResults((prev) => ({ ...prev, [server.id]: result })),
+                      // The test result is persisted server-side; refetch so
+                      // the health line is the single source of truth.
+                      onSuccess: () =>
+                        queryClient.invalidateQueries({ queryKey: ['media-servers'] }),
                       onError: (error) => setActionError(apiErrorText(error)),
                     });
                   }}

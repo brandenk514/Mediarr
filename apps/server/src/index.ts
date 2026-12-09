@@ -9,6 +9,12 @@ import { createRedisSessionStore } from './auth/sessions.js';
 import { bootstrapAdminUser } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
 import { createApp } from './app.js';
+import {
+  MEDIA_SERVER_HEALTH_INTERVAL_MS,
+  runMediaServerHealthCheck,
+} from './jobs/media-server-health.js';
+import { createMediaServerStore } from './media-servers/store.js';
+import { createMediaServerService } from './media-servers/service.js';
 import { SERVER_VERSION } from './version.js';
 
 async function main(): Promise<void> {
@@ -28,11 +34,31 @@ async function main(): Promise<void> {
 
   const connection = connectionOptionsFromUrl(config.redisUrl);
   const queue = createQueue(connection);
+  const mediaServerHealthService = createMediaServerService({
+    store: createMediaServerStore(db),
+    credentialKey: config.credentialKey,
+  });
   const worker = createWorker(connection, {
     [JOB_NAMES.moduleSync]: async (job) => {
       logger.info({ jobId: job.id }, 'module.sync job received (stub handler)');
     },
+    [JOB_NAMES.mediaServerHealth]: async () => {
+      const sweep = await runMediaServerHealthCheck(mediaServerHealthService, logger);
+      logger.info(sweep, 'Media server health sweep completed');
+    },
   });
+  // BullMQ 6 job schedulers are idempotent by id: restarting Mediarr updates
+  // the existing schedule instead of stacking duplicates, and the scheduler
+  // runs its first job right away — no separate boot-time sweep needed.
+  await queue.upsertJobScheduler(
+    JOB_NAMES.mediaServerHealth,
+    { every: MEDIA_SERVER_HEALTH_INTERVAL_MS },
+    {
+      name: JOB_NAMES.mediaServerHealth,
+      data: {},
+      opts: { removeOnComplete: true, removeOnFail: true },
+    },
+  );
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();

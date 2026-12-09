@@ -1,9 +1,11 @@
 import type {
   MediaServerDto,
+  MediaServerHealth,
   MediaServerRequest,
   MediaServerTestResult,
   MediaServerType,
 } from '@mediarr/shared';
+import { MEDIA_SERVER_HEALTH } from '@mediarr/shared';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import type { MediaServerRow, MediaServerStore } from './store.js';
 import {
@@ -49,7 +51,14 @@ function toDto(row: MediaServerRow): MediaServerDto {
     type: row.type,
     url: row.url,
     createdAt: row.createdAt.toISOString(),
+    health: parseHealth(row.health),
   };
+}
+
+/** jsonb is untyped at the DB boundary — expose only well-shaped outcomes. */
+function parseHealth(value: unknown): MediaServerHealth | null {
+  const parsed = MEDIA_SERVER_HEALTH.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 /**
@@ -172,6 +181,9 @@ export function createMediaServerService(deps: MediaServerServiceDeps): MediaSer
       if (!row) {
         throw new MediaServerError(404, 'not_found');
       }
+      // The stored outcome describes the old configuration; drop it so the UI
+      // can't show a healthy badge for a server that just changed.
+      await deps.store.setHealth(id, null);
       return toDto(row);
     },
 
@@ -193,7 +205,10 @@ export function createMediaServerService(deps: MediaServerServiceDeps): MediaSer
       }
       const token = decryptSecret(requireCredentialKey(), row.credential);
       const outcome = await probe(row.type, row.url, token);
-      return outcomeToResult(outcome);
+      const result = outcomeToResult(outcome);
+      // Persist so the health sweep and the UI share one source of truth.
+      await deps.store.setHealth(id, { ...result, checkedAt: new Date().toISOString() });
+      return result;
     },
 
     async testRequest(request) {

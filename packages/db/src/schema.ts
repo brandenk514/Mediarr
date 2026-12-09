@@ -20,6 +20,9 @@ export const mediaServers = pgTable('media_servers', {
   url: text('url').notNull(),
   credential: text('credential'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // Last health-check outcome (MEDIA_SERVER_HEALTH shape from @mediarr/shared),
+  // null until the first check runs. Written by the media-server.health job.
+  health: jsonb('health'),
 });
 
 export const settings = pgTable('settings', {

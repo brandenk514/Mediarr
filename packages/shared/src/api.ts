@@ -43,6 +43,21 @@ export type ModuleDto = z.infer<typeof MODULE_DTO>;
 export const MEDIA_SERVER_TYPE = z.enum(['plex', 'jellyfin']);
 export type MediaServerType = z.infer<typeof MEDIA_SERVER_TYPE>;
 
+/** `message` is always a static reason code, never a response body or URL. */
+export const MEDIA_SERVER_TEST_RESULT = z.object({
+  ok: z.boolean(),
+  serverName: z.string().optional(),
+  version: z.string().optional(),
+  message: z.string().optional(),
+});
+export type MediaServerTestResult = z.infer<typeof MEDIA_SERVER_TEST_RESULT>;
+
+/** The last probe outcome persisted for a server, stamped with when. */
+export const MEDIA_SERVER_HEALTH = MEDIA_SERVER_TEST_RESULT.extend({
+  checkedAt: z.string(),
+});
+export type MediaServerHealth = z.infer<typeof MEDIA_SERVER_HEALTH>;
+
 /** Never carries the credential — only the fact that one is configured. */
 export const MEDIA_SERVER_DTO = z.object({
   id: z.string(),
@@ -50,6 +65,8 @@ export const MEDIA_SERVER_DTO = z.object({
   type: MEDIA_SERVER_TYPE,
   url: z.string(),
   createdAt: z.string(),
+  /** Last health-check outcome, or null when never checked. */
+  health: MEDIA_SERVER_HEALTH.nullable(),
 });
 export type MediaServerDto = z.infer<typeof MEDIA_SERVER_DTO>;
 
@@ -68,15 +85,6 @@ export const MEDIA_SERVER_REQUEST = z.object({
   password: z.string().min(1).max(1024).optional(),
 });
 export type MediaServerRequest = z.infer<typeof MEDIA_SERVER_REQUEST>;
-
-/** `message` is always a static reason code, never a response body or URL. */
-export const MEDIA_SERVER_TEST_RESULT = z.object({
-  ok: z.boolean(),
-  serverName: z.string().optional(),
-  version: z.string().optional(),
-  message: z.string().optional(),
-});
-export type MediaServerTestResult = z.infer<typeof MEDIA_SERVER_TEST_RESULT>;
 
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
