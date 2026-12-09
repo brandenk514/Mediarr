@@ -8,6 +8,13 @@
       "when": 1796703885770,
       "tag": "0000_needy_jean_grey",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796780276390,
+      "tag": "0001_elite_hellion",
+      "breakpoints": true
     }
   ]
 }

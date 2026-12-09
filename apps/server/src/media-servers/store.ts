@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import type { MediaServerType } from '@mediarr/shared';
+import type { MediaServerHealth, MediaServerType } from '@mediarr/shared';
 
 /**
  * Minimal persistence surface the media-server service needs, so credential
@@ -15,6 +15,8 @@ export interface MediaServerRow {
   /** AES-256-GCM ciphertext (base64.iv.base64.tag.base64.data), never plaintext. */
   credential: string | null;
   createdAt: Date;
+  /** Last health-check outcome (jsonb); validated against MEDIA_SERVER_HEALTH on read. */
+  health: unknown;
 }
 
 export interface MediaServerStore {
@@ -31,6 +33,8 @@ export interface MediaServerStore {
     patch: { name?: string; type?: MediaServerType; url?: string; credential?: string | null },
   ): Promise<MediaServerRow | null>;
   remove(id: string): Promise<boolean>;
+  /** Persists (or clears, with null) the last health-check outcome. */
+  setHealth(id: string, health: MediaServerHealth | null): Promise<void>;
 }
 
 export function createMediaServerStore(db: MediarrDb): MediaServerStore {
@@ -67,6 +71,12 @@ export function createMediaServerStore(db: MediarrDb): MediaServerStore {
         .where(eq(schema.mediaServers.id, id))
         .returning();
       return deleted.length > 0;
+    },
+    async setHealth(id, health) {
+      await db
+        .update(schema.mediaServers)
+        .set({ health })
+        .where(eq(schema.mediaServers.id, id));
     },
   };
 }

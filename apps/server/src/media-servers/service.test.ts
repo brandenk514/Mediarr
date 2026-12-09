@@ -21,7 +21,12 @@ function fakeStore(seed: MediaServerRow[] = []): MediaServerStore & { rows: Medi
       return rows.find((row) => row.id === id) ?? null;
     },
     async insert(row) {
-      const created: MediaServerRow = { id: `id-${nextId++}`, createdAt: new Date(), ...row };
+      const created: MediaServerRow = {
+        id: `id-${nextId++}`,
+        createdAt: new Date(),
+        health: null,
+        ...row,
+      };
       rows.push(created);
       return created;
     },
@@ -36,6 +41,10 @@ function fakeStore(seed: MediaServerRow[] = []): MediaServerStore & { rows: Medi
       if (index < 0) return false;
       rows.splice(index, 1);
       return true;
+    },
+    async setHealth(id, health) {
+      const row = rows.find((candidate) => candidate.id === id);
+      if (row) row.health = health;
     },
   };
 }
@@ -256,6 +265,7 @@ describe('createMediaServerService — connectivity test', () => {
         url: 'http://plex.local:32400',
         credential: null,
         createdAt: new Date(),
+        health: null,
       },
     ]);
     const service = createMediaServerService({ store, credentialKey: KEY });
@@ -274,6 +284,7 @@ describe('createMediaServerService — connectivity test', () => {
         url: 'http://plex.local:32400',
         credential: encryptSecret(OTHER_KEY, 'token'),
         createdAt: new Date(),
+        health: null,
       },
     ]);
     const service = createMediaServerService({ store, credentialKey: KEY });
@@ -323,6 +334,78 @@ describe('createMediaServerService — remove and list', () => {
       type: 'plex',
       url: 'http://plex.local:32400',
       createdAt: store.rows[0]!.createdAt.toISOString(),
+      health: null,
     });
+  });
+});
+
+describe('createMediaServerService — health persistence', () => {
+  it('persists a successful test outcome with a checkedAt stamp', async () => {
+    const store = fakeStore();
+    const { fn } = fakeFetch([{ status: 200, headers: { 'x-plex-version': '1.41.0' } }]);
+    const service = createMediaServerService({ store, credentialKey: KEY, fetchImpl: fn });
+    await service.create(plexRequest());
+    await service.test('id-1');
+    expect(store.rows[0]!.health).toMatchObject({
+      ok: true,
+      version: '1.41.0',
+      checkedAt: expect.any(String),
+    });
+  });
+
+  it('persists failed outcomes too', async () => {
+    const store = fakeStore();
+    const { fn } = fakeFetch([{ status: 401 }]);
+    const service = createMediaServerService({ store, credentialKey: KEY, fetchImpl: fn });
+    await service.create(plexRequest());
+    await service.test('id-1');
+    expect(store.rows[0]!.health).toMatchObject({ ok: false, message: 'unauthorized' });
+  });
+
+  it('clears health when the server configuration changes', async () => {
+    const store = fakeStore();
+    const { fn } = fakeFetch([{ status: 200, headers: { 'x-plex-version': '1.41.0' } }]);
+    const service = createMediaServerService({ store, credentialKey: KEY, fetchImpl: fn });
+    await service.create(plexRequest());
+    await service.test('id-1');
+    expect(store.rows[0]!.health).not.toBeNull();
+    await service.update('id-1', plexRequest({ token: 'rotated' }));
+    expect(store.rows[0]!.health).toBeNull();
+  });
+
+  it('does not persist health for unsaved testRequest configurations', async () => {
+    const store = fakeStore();
+    const { fn } = fakeFetch([{ status: 200 }]);
+    const service = createMediaServerService({ store, credentialKey: KEY, fetchImpl: fn });
+    await service.create(plexRequest());
+    await service.testRequest(plexRequest());
+    expect(store.rows[0]!.health).toBeNull();
+  });
+
+  it('maps stored health into list DTOs, dropping malformed jsonb', async () => {
+    const store = fakeStore([
+      {
+        id: 'id-1',
+        name: 'Good',
+        type: 'plex',
+        url: 'http://plex.local:32400',
+        credential: null,
+        createdAt: new Date(),
+        health: { ok: true, version: '1.41.0', checkedAt: '2026-12-08T00:00:00.000Z' },
+      },
+      {
+        id: 'id-2',
+        name: 'Garbage',
+        type: 'plex',
+        url: 'http://plex.local:32401',
+        credential: null,
+        createdAt: new Date(),
+        health: { nope: true },
+      },
+    ]);
+    const service = createMediaServerService({ store, credentialKey: KEY });
+    const dtos = await service.list();
+    expect(dtos[0]?.health).toEqual({ ok: true, version: '1.41.0', checkedAt: '2026-12-08T00:00:00.000Z' });
+    expect(dtos[1]?.health).toBeNull();
   });
 });
