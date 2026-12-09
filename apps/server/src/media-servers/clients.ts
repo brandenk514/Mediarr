@@ -1,0 +1,165 @@
+/**
+ * Connectivity probes for Plex and Jellyfin.
+ *
+ * Every failure maps to a static reason code — response bodies, URLs and
+ * credentials never flow into messages, mirroring the config-error rule in
+ * apps/server/src/config.ts. `fetchImpl` is injectable so probes are testable
+ * without a live server.
+ */
+
+export interface FetchResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  json(): Promise<unknown>;
+}
+
+export type HttpFetch = (
+  url: string,
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+) => Promise<FetchResponse>;
+
+export const PROBE_TIMEOUT_MS = 10_000;
+
+export interface ProbeOutcome {
+  ok: boolean;
+  serverName?: string;
+  version?: string;
+  /** Static reason code: unreachable, timeout, unauthorized, invalid_credentials, unexpected_status_<n>. */
+  message?: string;
+}
+
+export interface ExchangeOutcome extends ProbeOutcome {
+  /** Present when ok — the Jellyfin API token to store (encrypted). */
+  token?: string;
+}
+
+function fail(message: string): ProbeOutcome {
+  return { ok: false, message };
+}
+
+function classifyFetchError(error: unknown): ProbeOutcome {
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    return fail('timeout');
+  }
+  return fail('unreachable');
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * Validates a Plex token against the server's library API. Plex returns
+ * 401 for an invalid X-Plex-Token and reports the platform version in the
+ * X-Plex-Version response header.
+ */
+export async function probePlex(
+  baseUrl: string,
+  token: string,
+  fetchImpl: HttpFetch,
+): Promise<ProbeOutcome> {
+  let res: FetchResponse;
+  try {
+    res = await fetchImpl(`${baseUrl}/library/sections`, {
+      headers: { 'X-Plex-Token': token },
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return classifyFetchError(error);
+  }
+  if (res.status === 401 || res.status === 403) {
+    return fail('unauthorized');
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return fail(`unexpected_status_${res.status}`);
+  }
+  const version = res.headers.get('x-plex-version');
+  return { ok: true, version: isNonEmptyString(version) ? version : undefined };
+}
+
+/**
+ * Validates a Jellyfin API key (X-Emby-Token) and collects server identity.
+ * /Users/me proves the key works; /System/Info/Public is unauthenticated and
+ * provides the display name and version.
+ */
+export async function probeJellyfin(
+  baseUrl: string,
+  token: string,
+  fetchImpl: HttpFetch,
+): Promise<ProbeOutcome> {
+  try {
+    const me = await fetchImpl(`${baseUrl}/Users/me`, {
+      headers: { 'X-Emby-Token': token },
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (me.status === 401 || me.status === 403) {
+      return fail('unauthorized');
+    }
+    if (me.status < 200 || me.status >= 300) {
+      return fail(`unexpected_status_${me.status}`);
+    }
+    const info = await fetchImpl(`${baseUrl}/System/Info/Public`, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (info.status < 200 || info.status >= 300) {
+      return fail(`unexpected_status_${info.status}`);
+    }
+    const infoBody = asRecord(await info.json());
+    const meBody = asRecord(await me.json());
+    const serverName = isNonEmptyString(infoBody.ServerName)
+      ? infoBody.ServerName
+      : isNonEmptyString(meBody.Name)
+        ? meBody.Name
+        : undefined;
+    const version = isNonEmptyString(infoBody.Version) ? infoBody.Version : undefined;
+    return { ok: true, serverName, version };
+  } catch (error) {
+    return classifyFetchError(error);
+  }
+}
+
+/**
+ * Exchanges Jellyfin username/password for an API token so only the token is
+ * ever stored. The password is sent once and never persisted or logged.
+ */
+export async function exchangeJellyfinToken(
+  baseUrl: string,
+  username: string,
+  password: string,
+  fetchImpl: HttpFetch,
+): Promise<ExchangeOutcome> {
+  let res: FetchResponse;
+  try {
+    res = await fetchImpl(`${baseUrl}/Users/AuthenticateByName`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ Username: username, Password: password }),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return classifyFetchError(error);
+  }
+  if (res.status === 401 || res.status === 403) {
+    return fail('invalid_credentials');
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return fail(`unexpected_status_${res.status}`);
+  }
+  const body = asRecord(await res.json());
+  const accessToken = body.AccessToken;
+  if (!isNonEmptyString(accessToken)) {
+    return fail('unexpected_response');
+  }
+  const user = asRecord(body.User);
+  const serverName = isNonEmptyString(user.Name) ? user.Name : undefined;
+  return { ok: true, token: accessToken, serverName };
+}

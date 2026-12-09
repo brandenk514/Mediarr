@@ -26,3 +26,14 @@ export const requireAuth: (store: SessionStore) => RequestHandler =
     req.session = session;
     next();
   };
+
+/**
+ * Admin-only gate. Must run after requireAuth so req.session is populated.
+ */
+export const requireAdmin: RequestHandler = (req, res, next) => {
+  if (req.session?.role !== 'admin') {
+    res.status(403).json({ error: 'forbidden' });
+    return;
+  }
+  next();
+};

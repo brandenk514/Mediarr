@@ -5,10 +5,13 @@ import { pinoHttp } from 'pino-http';
 import { API_PREFIX } from '@mediarr/shared';
 import type { Logger } from './lib/logger.js';
 import { authRoutes } from './auth/routes.js';
-import { requireAuth } from './auth/middleware.js';
+import { requireAdmin, requireAuth } from './auth/middleware.js';
 import { originGuard } from './lib/csrf.js';
 import { createLoginRateLimiters } from './lib/rate-limit.js';
 import { healthRoutes } from './routes/health.js';
+import { createMediaServerStore } from './media-servers/store.js';
+import { createMediaServerService } from './media-servers/service.js';
+import { mediaServerRoutes } from './media-servers/routes.js';
 import type { ModuleRegistry } from './modules/registry.js';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { ServerConfig } from './config.js';
@@ -62,6 +65,18 @@ export function createApp(deps: AppDeps): Express {
   app.get(`${API_PREFIX}/modules`, requireAuthMiddleware, (_req, res) => {
     res.json(deps.registry.list());
   });
+  // Media-server management is admin-only: credentials and library topology
+  // are infrastructure configuration, not user content.
+  const mediaServerService = createMediaServerService({
+    store: createMediaServerStore(deps.db),
+    credentialKey: deps.config.credentialKey,
+  });
+  app.use(
+    `${API_PREFIX}/media-servers`,
+    requireAuthMiddleware,
+    requireAdmin,
+    mediaServerRoutes({ service: mediaServerService }),
+  );
   for (const { id, router } of deps.registry.mounts(deps.moduleCtx)) {
     // Module data is user-scoped content; nothing under /modules is public.
     app.use(`${API_PREFIX}/modules/${id}`, requireAuthMiddleware, router);
