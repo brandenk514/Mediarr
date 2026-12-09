@@ -1,7 +1,22 @@
-import { pgEnum, pgTable, jsonb, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  pgEnum,
+  pgTable,
+  index,
+  integer,
+  jsonb,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 export const userRoleEnum = pgEnum('user_role', ['admin', 'user']);
 export const mediaServerTypeEnum = pgEnum('media_server_type', ['plex', 'jellyfin']);
+export const mediaLibrarySyncStateEnum = pgEnum('media_library_sync_state', [
+  'idle',
+  'syncing',
+  'error',
+]);
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -24,6 +39,60 @@ export const mediaServers = pgTable('media_servers', {
   // null until the first check runs. Written by the media-server.health job.
   health: jsonb('health'),
 });
+
+// One row per library/section discovered on a media server (issue #20).
+// contentType keeps the raw server value; moduleId is the mapped Mediarr
+// module id ('tv', 'movies', ...) or null when no module matches.
+export const mediaLibraries = pgTable(
+  'media_libraries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mediaServerId: uuid('media_server_id')
+      .notNull()
+      .references(() => mediaServers.id, { onDelete: 'cascade' }),
+    // Server-stable identifier: Plex section key / Jellyfin virtual-folder id.
+    externalId: text('external_id').notNull(),
+    contentType: text('content_type').notNull(),
+    moduleId: text('module_id'),
+    name: text('name').notNull(),
+    // Jellyfin folder locations; null for Plex.
+    path: text('path'),
+    syncState: mediaLibrarySyncStateEnum('sync_state').notNull().default('idle'),
+    lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+    // Static reason code only — never an upstream body or URL.
+    lastError: text('last_error'),
+    itemCount: integer('item_count').notNull().default(0),
+  },
+  (table) => [unique().on(table.mediaServerId, table.externalId)],
+);
+
+// Generic media items synced from media servers (issue #20). Typed per-module
+// tables arrive with M3+; `details` holds the server-specific payload subset.
+export const mediaItems = pgTable(
+  'media_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mediaLibraryId: uuid('media_library_id')
+      .notNull()
+      .references(() => mediaLibraries.id, { onDelete: 'cascade' }),
+    // Plex ratingKey / Jellyfin item id.
+    externalId: text('external_id').notNull(),
+    title: text('title').notNull(),
+    sortTitle: text('sort_title'),
+    contentType: text('content_type').notNull(),
+    year: integer('year'),
+    guid: text('guid'),
+    thumbKey: text('thumb_key'),
+    addedAt: timestamp('added_at', { withTimezone: true }),
+    // Incremental-sync cursor source (server-side mtime).
+    updatedAt: timestamp('updated_at', { withTimezone: true }),
+    details: jsonb('details'),
+  },
+  (table) => [
+    unique().on(table.mediaLibraryId, table.externalId),
+    index().on(table.mediaLibraryId, table.updatedAt),
+  ],
+);
 
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),

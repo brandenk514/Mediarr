@@ -15,6 +15,13 @@
       "when": 1796780276390,
       "tag": "0001_elite_hellion",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796785313169,
+      "tag": "0002_flaky_pandemic",
+      "breakpoints": true
     }
   ]
 }

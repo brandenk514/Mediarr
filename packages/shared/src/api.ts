@@ -86,6 +86,45 @@ export const MEDIA_SERVER_REQUEST = z.object({
 });
 export type MediaServerRequest = z.infer<typeof MEDIA_SERVER_REQUEST>;
 
+export const LIBRARY_SYNC_STATE = z.enum(['idle', 'syncing', 'error']);
+export type LibrarySyncState = z.infer<typeof LIBRARY_SYNC_STATE>;
+
+/** A library/section discovered on a media server (issue #20). */
+export const MEDIA_LIBRARY_DTO = z.object({
+  id: z.string(),
+  mediaServerId: z.string(),
+  externalId: z.string(),
+  /** Raw server content type ('movie', 'show', 'movies', 'tvshows', ...). */
+  contentType: z.string(),
+  /** Mapped Mediarr module id; null when no module matches the content type. */
+  moduleId: z.string().nullable(),
+  name: z.string(),
+  /** Jellyfin folder locations; null for Plex. */
+  path: z.string().nullable(),
+  syncState: LIBRARY_SYNC_STATE,
+  lastSyncAt: z.string().nullable(),
+  /** Static reason code; null when the last sync succeeded or never ran. */
+  lastError: z.string().nullable(),
+  itemCount: z.number(),
+});
+export type MediaLibraryDto = z.infer<typeof MEDIA_LIBRARY_DTO>;
+
+/** A generic media item synced from a media server. */
+export const MEDIA_ITEM_DTO = z.object({
+  id: z.string(),
+  mediaLibraryId: z.string(),
+  externalId: z.string(),
+  title: z.string(),
+  sortTitle: z.string().nullable(),
+  contentType: z.string(),
+  year: z.number().nullable(),
+  guid: z.string().nullable(),
+  thumbKey: z.string().nullable(),
+  addedAt: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type MediaItemDto = z.infer<typeof MEDIA_ITEM_DTO>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),
