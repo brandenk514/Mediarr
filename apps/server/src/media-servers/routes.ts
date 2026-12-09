@@ -1,9 +1,12 @@
 import { Router, type NextFunction, type Response } from 'express';
 import { MEDIA_SERVER_REQUEST } from '@mediarr/shared';
+import { LibraryServerError, type LibraryService } from '../libraries/service.js';
 import { MediaServerError, type MediaServerService } from './service.js';
 
 export interface MediaServerRouteDeps {
   service: MediaServerService;
+  /** Whole-server library sync trigger (issue #63). */
+  sync: Pick<LibraryService, 'triggerServer'>;
 }
 
 /**
@@ -80,11 +83,21 @@ export function mediaServerRoutes(deps: MediaServerRouteDeps): Router {
     }
   });
 
+  // Queues a module.sync job for every library of this server (issue #63).
+  router.post('/:id/sync', async (req, res, next) => {
+    try {
+      const jobId = await deps.sync.triggerServer(req.params.id);
+      res.status(202).json({ jobId });
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
   return router;
 }
 
 function respondError(res: Response, next: NextFunction, error: unknown): void {
-  if (error instanceof MediaServerError) {
+  if (error instanceof MediaServerError || error instanceof LibraryServerError) {
     res.status(error.status).json({ error: error.code });
     return;
   }

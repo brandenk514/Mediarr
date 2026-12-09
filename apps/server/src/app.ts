@@ -3,6 +3,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { API_PREFIX } from '@mediarr/shared';
+import type { JobName } from '@mediarr/queue';
 import type { Logger } from './lib/logger.js';
 import { authRoutes } from './auth/routes.js';
 import { requireAdmin, requireAuth } from './auth/middleware.js';
@@ -12,6 +13,9 @@ import { healthRoutes } from './routes/health.js';
 import { createMediaServerStore } from './media-servers/store.js';
 import { createMediaServerService } from './media-servers/service.js';
 import { mediaServerRoutes } from './media-servers/routes.js';
+import { createLibraryStore } from './libraries/store.js';
+import { createLibraryService } from './libraries/service.js';
+import { libraryRoutes } from './libraries/routes.js';
 import type { ModuleRegistry } from './modules/registry.js';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { ServerConfig } from './config.js';
@@ -29,6 +33,16 @@ export interface AppDeps {
   registry: ModuleRegistry;
   moduleCtx: ModuleContext;
   startedAt: number;
+  /**
+   * Enqueues a background job and returns the (possibly deduplicated) job
+   * id. Distinct from moduleCtx.enqueueJob because sync triggers pass BullMQ
+   * opts (jobId dedupe, removal policies) that the module contract lacks.
+   */
+  enqueueJob(
+    jobName: JobName,
+    data: unknown,
+    opts?: { jobId?: string; removeOnComplete?: boolean; removeOnFail?: boolean },
+  ): Promise<string>;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -67,15 +81,28 @@ export function createApp(deps: AppDeps): Express {
   });
   // Media-server management is admin-only: credentials and library topology
   // are infrastructure configuration, not user content.
+  const mediaServerStore = createMediaServerStore(deps.db);
   const mediaServerService = createMediaServerService({
-    store: createMediaServerStore(deps.db),
+    store: mediaServerStore,
     credentialKey: deps.config.credentialKey,
+  });
+  const libraryService = createLibraryService({
+    libraryStore: createLibraryStore(deps.db),
+    mediaServerStore,
+    enqueueJob: deps.enqueueJob,
   });
   app.use(
     `${API_PREFIX}/media-servers`,
     requireAuthMiddleware,
     requireAdmin,
-    mediaServerRoutes({ service: mediaServerService }),
+    mediaServerRoutes({ service: mediaServerService, sync: libraryService }),
+  );
+  // Library listing and sync triggers are infrastructure configuration too.
+  app.use(
+    `${API_PREFIX}/libraries`,
+    requireAuthMiddleware,
+    requireAdmin,
+    libraryRoutes({ service: libraryService }),
   );
   for (const { id, router } of deps.registry.mounts(deps.moduleCtx)) {
     // Module data is user-scoped content; nothing under /modules is public.
