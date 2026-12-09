@@ -125,6 +125,16 @@ export const MEDIA_ITEM_DTO = z.object({
 });
 export type MediaItemDto = z.infer<typeof MEDIA_ITEM_DTO>;
 
+/**
+ * Response of a sync-trigger endpoint (issue #63). The id may belong to an
+ * already-queued job: triggers for the same target deduplicate via BullMQ
+ * jobIds, so the response is the id of the job that will run.
+ */
+export const SYNC_JOB_DTO = z.object({
+  jobId: z.string(),
+});
+export type SyncJobDto = z.infer<typeof SYNC_JOB_DTO>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),

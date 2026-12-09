@@ -13,6 +13,9 @@ import {
   MEDIA_SERVER_HEALTH_INTERVAL_MS,
   runMediaServerHealthCheck,
 } from './jobs/media-server-health.js';
+import { LIBRARY_SYNC_INTERVAL_MS, runLibrarySync } from './jobs/library-sync.js';
+import { createLibraryStore } from './libraries/store.js';
+import type { LibrarySyncDeps } from './libraries/sync.js';
 import { createMediaServerStore } from './media-servers/store.js';
 import { createMediaServerService } from './media-servers/service.js';
 import { SERVER_VERSION } from './version.js';
@@ -34,13 +37,20 @@ async function main(): Promise<void> {
 
   const connection = connectionOptionsFromUrl(config.redisUrl);
   const queue = createQueue(connection);
+  const mediaServerStore = createMediaServerStore(db);
   const mediaServerHealthService = createMediaServerService({
-    store: createMediaServerStore(db),
+    store: mediaServerStore,
     credentialKey: config.credentialKey,
   });
+  const librarySyncDeps: LibrarySyncDeps = {
+    libraryStore: createLibraryStore(db),
+    mediaServerStore,
+    credentialKey: config.credentialKey,
+  };
   const worker = createWorker(connection, {
     [JOB_NAMES.moduleSync]: async (job) => {
-      logger.info({ jobId: job.id }, 'module.sync job received (stub handler)');
+      const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
+      logger.info(summary, 'Module sync job completed');
     },
     [JOB_NAMES.mediaServerHealth]: async () => {
       const sweep = await runMediaServerHealthCheck(mediaServerHealthService, logger);
@@ -55,6 +65,17 @@ async function main(): Promise<void> {
     { every: MEDIA_SERVER_HEALTH_INTERVAL_MS },
     {
       name: JOB_NAMES.mediaServerHealth,
+      data: {},
+      opts: { removeOnComplete: true, removeOnFail: true },
+    },
+  );
+  // Daily full library sweep; manual triggers enqueue targeted jobs instead
+  // (POST /libraries/:id/sync, POST /media-servers/:id/sync).
+  await queue.upsertJobScheduler(
+    JOB_NAMES.moduleSync,
+    { every: LIBRARY_SYNC_INTERVAL_MS },
+    {
+      name: JOB_NAMES.moduleSync,
       data: {},
       opts: { removeOnComplete: true, removeOnFail: true },
     },
@@ -89,6 +110,10 @@ async function main(): Promise<void> {
     registry,
     moduleCtx,
     startedAt,
+    enqueueJob: async (jobName, data, opts) => {
+      const job = await queue.add(jobName, data, opts);
+      return String(job.id);
+    },
   });
 
   const server = app.listen(config.port, () => {
