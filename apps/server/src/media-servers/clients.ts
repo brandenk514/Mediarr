@@ -11,6 +11,8 @@ export interface FetchResponse {
   status: number;
   headers: { get(name: string): string | null };
   json(): Promise<unknown>;
+  /** Plex speaks XML; the library walkers (issue #62) need the raw text. */
+  text(): Promise<string>;
 }
 
 export type HttpFetch = (
@@ -42,7 +44,8 @@ function fail(message: string): ProbeOutcome {
   return { ok: false, message };
 }
 
-function classifyFetchError(error: unknown): ProbeOutcome {
+/** Maps a thrown fetch error to the static codes shared by probes and walkers. */
+export function classifyFetchError(error: unknown): ProbeOutcome {
   if (error instanceof Error && error.name === 'TimeoutError') {
     return fail('timeout');
   }

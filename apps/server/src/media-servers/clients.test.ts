@@ -30,6 +30,8 @@ function fakeFetch(responses: Array<FakeResponseSpec | Error>) {
       status: spec.status,
       headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
       json: async () => spec.body,
+      text: async () =>
+        typeof spec.body === 'string' ? spec.body : JSON.stringify(spec.body ?? ''),
     };
   };
   return { fn, calls };
