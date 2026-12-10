@@ -247,6 +247,25 @@ describe('syncServer (Plex)', () => {
     expect(photos).toMatchObject({ syncState: 'idle', itemCount: 0, lastSyncAt: null });
   });
 
+  it('marks the library syncing while the item walk runs', async () => {
+    const { store } = createFakeLibraryStore();
+    let observed: string | null = null;
+    const { fn } = fakeFetch([
+      { pattern: '/library/sections', spec: () => ({ xml: SECTIONS_MOVIES_ONLY }) },
+      {
+        pattern: '/library/sections/1/all',
+        spec: () => {
+          // Snapshot the row mid-walk: the Settings UI polls this state and
+          // must see 'syncing' while the walk is in flight.
+          observed = findLibrary(store, '1').syncState;
+          return { xml: PAGE_10_11 };
+        },
+      },
+    ]);
+    await syncServer('server-1', plexDeps(store, fn), logger);
+    expect(observed).toBe('syncing');
+  });
+
   it('re-sync writes only changed rows, prunes deletions and advances cursors', async () => {
     let itemsXml = PAGE_10_11;
     const { store } = createFakeLibraryStore();

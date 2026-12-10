@@ -1,5 +1,6 @@
 import {
   classifyFetchError,
+  jellyfinAuthHeaders,
   PROBE_TIMEOUT_MS,
   type HttpFetch,
 } from '../media-servers/clients.js';
@@ -94,7 +95,7 @@ async function jellyfinGet(
   let res;
   try {
     res = await fetchImpl(`${baseUrl}${path}`, {
-      headers: { 'X-Emby-Token': token },
+      headers: jellyfinAuthHeaders(token),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
   } catch (error) {

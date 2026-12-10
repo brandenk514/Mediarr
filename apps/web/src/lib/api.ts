@@ -1,10 +1,12 @@
 import type {
   HealthResponse,
   LoginRequest,
+  MediaLibraryDto,
   MediaServerDto,
   MediaServerRequest,
   MediaServerTestResult,
   ModuleDto,
+  SyncJobDto,
   UserDto,
 } from '@mediarr/shared';
 
@@ -61,4 +63,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  libraries: () => request<MediaLibraryDto[]>('/api/v1/libraries'),
+  // Sync triggers answer 202 with the job that will run; repeated triggers
+  // for the same target deduplicate server-side via BullMQ jobIds.
+  triggerLibrarySync: (id: string) =>
+    request<SyncJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
+  triggerMediaServerSync: (id: string) =>
+    request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
 };

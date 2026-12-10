@@ -91,7 +91,10 @@ describe('fetchJellyfinLibraries', () => {
       { externalId: 'name:Photos', contentType: 'photos', name: 'Photos', path: null },
     ]);
     expect(calls[0]?.url).toBe('http://jf.local:8096/Library/VirtualFolders');
+    // Dual headers: X-Emby-Token for 10.x, Token= inside Authorization for
+    // 12.x, which rejects the legacy header (verified against 12.4, #64).
     expect(calls[0]?.headers?.['X-Emby-Token']).toBe('api-key');
+    expect(calls[0]?.headers?.['Authorization']).toContain('Token="api-key"');
   });
 
   it('normalizes a single-folder payload and skips incomplete entries', async () => {
