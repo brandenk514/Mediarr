@@ -6,12 +6,12 @@ A self-hosted media management suite for **TV, movies, music, books, and games**
 
 ## Status
 
-Pre-alpha. Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
+Early alpha. **v0.1.0** (platform foundation + media-server integration) is released; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
 
 | Milestone | Scope | Parity goal | Status |
 |---|---|---|---|
-| M1 | Platform foundation: monorepo, CI gates, Docker, auth, module system | — | in progress |
-| M2 | Plex & Jellyfin integration | — | planned |
+| M1 | Platform foundation: monorepo, CI gates, Docker, auth, module system | — | complete (v0.1.0) |
+| M2 | Plex & Jellyfin integration | — | complete (v0.1.0) |
 | M3 | TV module | [Sonarr](https://github.com/Sonarr/Sonarr) | planned |
 | M4 | Download clients: Transmission & qBittorrent | — | planned |
 | M5 | Movies module | [Radarr](https://github.com/Radarr/Radarr) | planned |
@@ -37,10 +37,13 @@ cp .env.example .env
 # Fill in every blank value in .env:
 #   POSTGRES_PASSWORD, ADMIN_PASSWORD  — pick strong passwords
 #   CREDENTIAL_KEY                     — generate with: openssl rand -hex 32
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 Open http://localhost:8080 (or your `MEDIARR_PORT`) and sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+
+To run a build from source instead of the published images, use `docker compose up -d --build`. To pin a specific release, set `MEDIARR_VERSION` in `.env` (e.g. `0.1.0`).
 
 ## Development
 
