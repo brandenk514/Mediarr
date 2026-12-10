@@ -12,6 +12,8 @@ describe('loadConfig', () => {
       logLevel: 'info',
       loginRateLimitMax: 10,
       loginRateLimitWindowSeconds: 900,
+      loginLockoutBaseSeconds: 60,
+      loginLockoutMaxSeconds: 3600,
     });
     expect(config.adminUsername).toBeUndefined();
     expect(config.credentialKey).toBeUndefined();
@@ -38,6 +40,16 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ NODE_ENV: 'staging' })).toThrow(/Invalid environment configuration/);
     expect(() => loadConfig({ CREDENTIAL_KEY: 'deadbeef' })).toThrow(/Invalid environment configuration/);
     expect(() => loadConfig({ ADMIN_PASSWORD: 'short' })).toThrow(/Invalid environment configuration/);
+    expect(() => loadConfig({ LOGIN_LOCKOUT_BASE_SECONDS: '0' })).toThrow(/Invalid environment configuration/);
+  });
+
+  it('reads the lockout knobs', () => {
+    const config = loadConfig({
+      LOGIN_LOCKOUT_BASE_SECONDS: '30',
+      LOGIN_LOCKOUT_MAX_SECONDS: '600',
+    });
+    expect(config.loginLockoutBaseSeconds).toBe(30);
+    expect(config.loginLockoutMaxSeconds).toBe(600);
   });
 
   it('requires PORT within range when set', () => {

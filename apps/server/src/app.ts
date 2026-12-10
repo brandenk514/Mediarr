@@ -8,7 +8,7 @@ import type { Logger } from './lib/logger.js';
 import { authRoutes } from './auth/routes.js';
 import { requireAdmin, requireAuth } from './auth/middleware.js';
 import { originGuard } from './lib/csrf.js';
-import { createLoginRateLimiters } from './lib/rate-limit.js';
+import { createLoginThrottle, createRedisLoginThrottleStore } from './lib/login-throttle.js';
 import { healthRoutes } from './routes/health.js';
 import { createMediaServerStore } from './media-servers/store.js';
 import { createMediaServerService } from './media-servers/service.js';
@@ -19,6 +19,9 @@ import { libraryRoutes } from './libraries/routes.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { rootFolderRoutes } from './root-folders/routes.js';
+import { createUserStore } from './users/store.js';
+import { createUserService } from './users/service.js';
+import { userRoutes } from './users/routes.js';
 import type { ModuleRegistry } from './modules/registry.js';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { ServerConfig } from './config.js';
@@ -70,13 +73,36 @@ export function createApp(deps: AppDeps): Express {
       startedAt: deps.startedAt,
     }),
   );
-  // Login throttling: per client IP and per targeted username, applied before
-  // the auth router so every login attempt is counted.
-  const loginLimiters = createLoginRateLimiters(deps.config);
-  app.use(`${API_PREFIX}/auth/login`, loginLimiters.perIp, loginLimiters.perUsername);
+  // Login throttling: Redis-backed per-IP and per-username counters with an
+  // escalating username lockout (issue #15), applied before the auth router
+  // so every login attempt is counted.
+  const loginThrottle = createLoginThrottle({
+    store: createRedisLoginThrottleStore(deps.redis),
+    options: {
+      windowSeconds: deps.config.loginRateLimitWindowSeconds,
+      maxAttempts: deps.config.loginRateLimitMax,
+      lockoutBaseSeconds: deps.config.loginLockoutBaseSeconds,
+      lockoutMaxSeconds: deps.config.loginLockoutMaxSeconds,
+    },
+    logger: deps.logger,
+  });
+  app.use(`${API_PREFIX}/auth/login`, loginThrottle.middleware);
+  const userService = createUserService({
+    userStore: createUserStore(deps.db),
+    sessionStore: deps.store,
+  });
   app.use(
     `${API_PREFIX}/auth`,
-    authRoutes({ db: deps.db, store: deps.store, config: deps.config }),
+    authRoutes({
+      db: deps.db,
+      store: deps.store,
+      config: deps.config,
+      logger: deps.logger,
+      // A successful login clears the attempt counters so typos and shared
+      // NAT addresses don't accumulate against the account or the IP.
+      onLoginSuccess: (who) => loginThrottle.recordSuccess(who),
+      users: userService,
+    }),
   );
   const requireAuthMiddleware = requireAuth(deps.store);
   app.get(`${API_PREFIX}/modules`, requireAuthMiddleware, (_req, res) => {
@@ -114,6 +140,14 @@ export function createApp(deps: AppDeps): Express {
     requireAuthMiddleware,
     requireAdmin,
     rootFolderRoutes({ service: createRootFolderService({ store: createRootFolderStore(deps.db) }) }),
+  );
+  // User management (issue #16): admin-only. Change-own-password lives under
+  // /auth because it is available to every signed-in user.
+  app.use(
+    `${API_PREFIX}/users`,
+    requireAuthMiddleware,
+    requireAdmin,
+    userRoutes({ service: userService, sessionStore: deps.store }),
   );
   for (const { id, router } of deps.registry.mounts(deps.moduleCtx)) {
     // Module data is user-scoped content; nothing under /modules is public.

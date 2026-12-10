@@ -1,0 +1,195 @@
+import type { Request, RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
+import type { Logger } from './logger.js';
+
+/**
+ * Login throttling (issue #15): Redis-backed fixed-window counters per
+ * client IP and per targeted username, plus an escalating lockout on the
+ * username so sustained guessing meets exponentially longer waits. The
+ * store is a minimal interface (same pattern as SessionStore in
+ * auth/sessions.ts) so the decision logic is testable without a live
+ * Redis; counters survive server restarts, unlike the old in-memory
+ * express-rate-limit setup this replaces.
+ */
+
+const IP_KEY_PREFIX = 'login-throttle:ip:';
+const USER_KEY_PREFIX = 'login-throttle:user:';
+const LOCK_KEY_PREFIX = 'login-throttle:lock:';
+
+export interface LoginThrottleStore {
+  /**
+   * Increments a counter, arming the window TTL on the first increment.
+   * Returns the new count.
+   */
+  incr(key: string, windowSeconds: number): Promise<number>;
+  /** Remaining TTL in seconds; -2 when the key is absent, -1 when persistent. */
+  ttl(key: string): Promise<number>;
+  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+  del(key: string): Promise<void>;
+}
+
+export function createRedisLoginThrottleStore(redis: Redis): LoginThrottleStore {
+  return {
+    async incr(key, windowSeconds) {
+      // Arming the TTL with SET NX before INCR means a crash between the
+      // two commands can never leave a counter without an expiry.
+      await redis.set(key, '0', 'EX', windowSeconds, 'NX');
+      return redis.incr(key);
+    },
+    async ttl(key) {
+      return redis.ttl(key);
+    },
+    async set(key, value, ttlSeconds) {
+      await redis.set(key, value, 'EX', ttlSeconds);
+    },
+    async del(key) {
+      await redis.del(key);
+    },
+  };
+}
+
+export interface LoginThrottleOptions {
+  windowSeconds: number;
+  maxAttempts: number;
+  lockoutBaseSeconds: number;
+  lockoutMaxSeconds: number;
+}
+
+export interface LoginIdentity {
+  ip: string;
+  username: string;
+}
+
+export interface ThrottleDecision {
+  allowed: boolean;
+  /** Seconds the client should wait; surfaced as the Retry-After header. */
+  retryAfterSeconds?: number;
+  /** Which counter tripped; for logging only. */
+  scope?: 'ip' | 'username';
+}
+
+function ipKey(ip: string): string {
+  return `${IP_KEY_PREFIX}${ip}`;
+}
+
+function userKey(username: string): string {
+  return `${USER_KEY_PREFIX}${username}`;
+}
+
+function lockKey(username: string): string {
+  return `${LOCK_KEY_PREFIX}${username}`;
+}
+
+/**
+ * Escalating lockout: the first attempt beyond the limit waits
+ * lockoutBaseSeconds, each further attempt doubles it, capped at
+ * lockoutMaxSeconds. The exponent is capped so absurd counter values
+ * cannot produce Infinity arithmetic.
+ */
+export function lockoutSeconds(options: LoginThrottleOptions, attemptsBeyondLimit: number): number {
+  const exponent = Math.min(Math.max(0, attemptsBeyondLimit - 1), 32);
+  const seconds = options.lockoutBaseSeconds * 2 ** exponent;
+  return Math.min(seconds, options.lockoutMaxSeconds);
+}
+
+export async function checkLoginThrottle(
+  store: LoginThrottleStore,
+  options: LoginThrottleOptions,
+  identity: LoginIdentity,
+): Promise<ThrottleDecision> {
+  const lockedTtl = await store.ttl(lockKey(identity.username));
+  if (lockedTtl !== -2) {
+    return {
+      allowed: false,
+      scope: 'username',
+      retryAfterSeconds: lockedTtl > 0 ? lockedTtl : options.lockoutMaxSeconds,
+    };
+  }
+
+  const ipAttempts = await store.incr(ipKey(identity.ip), options.windowSeconds);
+  if (ipAttempts > options.maxAttempts) {
+    const remaining = await store.ttl(ipKey(identity.ip));
+    return {
+      allowed: false,
+      scope: 'ip',
+      retryAfterSeconds: remaining > 0 ? remaining : options.windowSeconds,
+    };
+  }
+
+  const userAttempts = await store.incr(userKey(identity.username), options.windowSeconds);
+  if (userAttempts > options.maxAttempts) {
+    const seconds = lockoutSeconds(options, userAttempts - options.maxAttempts);
+    await store.set(lockKey(identity.username), '1', seconds);
+    return { allowed: false, scope: 'username', retryAfterSeconds: seconds };
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * A successful login clears all three counters for the attempt, so bursts
+ * of typos — and ordinary NAT-mates sharing an IP — don't accumulate
+ * against the account or the address.
+ */
+export async function recordLoginSuccess(
+  store: LoginThrottleStore,
+  identity: LoginIdentity,
+): Promise<void> {
+  await store.del(ipKey(identity.ip));
+  await store.del(userKey(identity.username));
+  await store.del(lockKey(identity.username));
+}
+
+/** Normalized username a login attempt targets, for the per-account counter. */
+export function loginUserKey(req: Request): string {
+  const body = req.body as { username?: unknown } | undefined;
+  const username = typeof body?.username === 'string' ? body.username : 'unknown';
+  return username.slice(0, 64).toLowerCase();
+}
+
+export function loginIdentity(req: Request): LoginIdentity {
+  return { ip: req.ip ?? 'unknown', username: loginUserKey(req) };
+}
+
+export interface LoginThrottleDeps {
+  store: LoginThrottleStore;
+  options: LoginThrottleOptions;
+  logger: Logger;
+}
+
+export interface LoginThrottle {
+  /** Express middleware: answers throttled attempts with 429 + Retry-After. */
+  middleware: RequestHandler;
+  /** Clears the attempt counters after a successful login. */
+  recordSuccess(identity: LoginIdentity): Promise<void>;
+}
+
+export function createLoginThrottle(deps: LoginThrottleDeps): LoginThrottle {
+  return {
+    // Express 5 forwards rejections from async middleware to the error handler.
+    middleware: async (req, res, _next) => {
+      const identity = loginIdentity(req);
+      const decision = await checkLoginThrottle(deps.store, deps.options, identity);
+      if (!decision.allowed) {
+        deps.logger.warn(
+          {
+            ip: identity.ip,
+            username: identity.username,
+            scope: decision.scope,
+            retryAfterSeconds: decision.retryAfterSeconds,
+          },
+          'Login attempt throttled',
+        );
+        if (decision.retryAfterSeconds !== undefined) {
+          res.set('Retry-After', String(decision.retryAfterSeconds));
+        }
+        res.status(429).json({ error: 'rate_limited' });
+        return;
+      }
+      _next();
+    },
+    async recordSuccess(identity) {
+      await recordLoginSuccess(deps.store, identity);
+    },
+  };
+}

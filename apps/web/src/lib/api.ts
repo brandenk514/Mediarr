@@ -1,4 +1,7 @@
 import type {
+  ChangePasswordRequest,
+  ChangeRoleRequest,
+  CreateUserRequest,
   HealthResponse,
   LoginRequest,
   MediaLibraryDto,
@@ -44,6 +47,25 @@ export const api = {
       body: JSON.stringify(body),
     }),
   logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
+  // Rotating the password invalidates every other session server-side; the
+  // caller's own session is re-stamped and stays signed in.
+  changePassword: (body: ChangePasswordRequest) =>
+    request<void>('/api/v1/auth/password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  users: () => request<UserDto[]>('/api/v1/users'),
+  createUser: (body: CreateUserRequest) =>
+    request<UserDto>('/api/v1/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  changeUserRole: (id: string, body: ChangeRoleRequest) =>
+    request<UserDto>(`/api/v1/users/${id}/role`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, { method: 'DELETE' }),
   modules: () => request<ModuleDto[]>('/api/v1/modules'),
   mediaServers: () => request<MediaServerDto[]>('/api/v1/media-servers'),
   createMediaServer: (body: MediaServerRequest) =>

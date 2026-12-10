@@ -11,6 +11,11 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
   LOGIN_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).default(900),
+  // Escalating username lockout (issue #15): the first attempt beyond
+  // LOGIN_RATE_LIMIT_MAX waits this long, each further attempt doubles it,
+  // capped at LOGIN_LOCKOUT_MAX_SECONDS.
+  LOGIN_LOCKOUT_BASE_SECONDS: z.coerce.number().int().min(1).default(60),
+  LOGIN_LOCKOUT_MAX_SECONDS: z.coerce.number().int().min(1).default(3600),
   ADMIN_USERNAME: z.string().min(3).max(64).optional(),
   ADMIN_PASSWORD: z.string().min(8).max(1024).optional(),
   // 32-byte key as hex, used to encrypt stored media-server credentials (M2).
@@ -28,6 +33,8 @@ export interface ServerConfig {
   logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
   loginRateLimitMax: number;
   loginRateLimitWindowSeconds: number;
+  loginLockoutBaseSeconds: number;
+  loginLockoutMaxSeconds: number;
   adminUsername?: string;
   adminPassword?: string;
   credentialKey?: string;
@@ -50,6 +57,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     logLevel: e.LOG_LEVEL,
     loginRateLimitMax: e.LOGIN_RATE_LIMIT_MAX,
     loginRateLimitWindowSeconds: e.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    loginLockoutBaseSeconds: e.LOGIN_LOCKOUT_BASE_SECONDS,
+    loginLockoutMaxSeconds: e.LOGIN_LOCKOUT_MAX_SECONDS,
     adminUsername: e.ADMIN_USERNAME,
     adminPassword: e.ADMIN_PASSWORD,
     credentialKey: e.CREDENTIAL_KEY,
