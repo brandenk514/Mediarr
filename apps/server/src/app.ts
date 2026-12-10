@@ -19,6 +19,9 @@ import { libraryRoutes } from './libraries/routes.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { rootFolderRoutes } from './root-folders/routes.js';
+import { createUserStore } from './users/store.js';
+import { createUserService } from './users/service.js';
+import { userRoutes } from './users/routes.js';
 import type { ModuleRegistry } from './modules/registry.js';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { ServerConfig } from './config.js';
@@ -88,6 +91,10 @@ export function createApp(deps: AppDeps): Express {
   // limiters, so this mount is excluded via the codeql comment below.
   // codeql[js/missing-rate-limiting]
   app.use(`${API_PREFIX}/auth/login`, loginThrottle.middleware);
+  const userService = createUserService({
+    userStore: createUserStore(deps.db),
+    sessionStore: deps.store,
+  });
   app.use(
     `${API_PREFIX}/auth`,
     authRoutes({
@@ -98,6 +105,7 @@ export function createApp(deps: AppDeps): Express {
       // A successful login clears the attempt counters so typos and shared
       // NAT addresses don't accumulate against the account or the IP.
       onLoginSuccess: (who) => loginThrottle.recordSuccess(who),
+      users: userService,
     }),
   );
   const requireAuthMiddleware = requireAuth(deps.store);
@@ -136,6 +144,14 @@ export function createApp(deps: AppDeps): Express {
     requireAuthMiddleware,
     requireAdmin,
     rootFolderRoutes({ service: createRootFolderService({ store: createRootFolderStore(deps.db) }) }),
+  );
+  // User management (issue #16): admin-only. Change-own-password lives under
+  // /auth because it is available to every signed-in user.
+  app.use(
+    `${API_PREFIX}/users`,
+    requireAuthMiddleware,
+    requireAdmin,
+    userRoutes({ service: userService, sessionStore: deps.store }),
   );
   for (const { id, router } of deps.registry.mounts(deps.moduleCtx)) {
     // Module data is user-scoped content; nothing under /modules is public.

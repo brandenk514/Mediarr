@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { SESSION_COOKIE } from '@mediarr/shared';
 import type { SessionStore, SessionData } from './sessions.js';
-import { readSession } from './sessions.js';
+import { readAuthEpoch, readSession } from './sessions.js';
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -20,6 +20,13 @@ export const requireAuth: (store: SessionStore) => RequestHandler =
     }
     const session = await readSession(store, token);
     if (!session) {
+      res.status(401).json({ error: 'unauthenticated' });
+      return;
+    }
+    // Sessions minted before an epoch bump (password change, role change,
+    // user delete) are stale and must not pass (issue #16).
+    const currentEpoch = await readAuthEpoch(store, session.userId);
+    if (session.epoch !== currentEpoch) {
       res.status(401).json({ error: 'unauthenticated' });
       return;
     }

@@ -31,6 +31,29 @@ export const USER_DTO = z.object({
 });
 export type UserDto = z.infer<typeof USER_DTO>;
 
+/**
+ * Change-own-password request (issue #16). newPassword meets the same
+ * minimum as ADMIN_PASSWORD. On success every other session is invalidated;
+ * the caller's own session is re-stamped and stays signed in.
+ */
+export const CHANGE_PASSWORD_REQUEST = z.object({
+  currentPassword: z.string().min(1).max(1024),
+  newPassword: z.string().min(8).max(1024),
+});
+export type ChangePasswordRequest = z.infer<typeof CHANGE_PASSWORD_REQUEST>;
+
+/** Admin user-creation request (issue #16). */
+export const CREATE_USER_REQUEST = z.object({
+  username: z.string().min(3).max(64),
+  password: z.string().min(8).max(1024),
+  role: USER_ROLE,
+});
+export type CreateUserRequest = z.infer<typeof CREATE_USER_REQUEST>;
+
+/** Admin role-change request (issue #16). */
+export const CHANGE_ROLE_REQUEST = z.object({ role: USER_ROLE });
+export type ChangeRoleRequest = z.infer<typeof CHANGE_ROLE_REQUEST>;
+
 export const MODULE_DTO = z.object({
   id: z.string(),
   name: z.string(),

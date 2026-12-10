@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { UserDto } from '@mediarr/shared';
 import type { SessionStore } from './sessions.js';
-import { createSession } from './sessions.js';
+import { createSession, readAuthEpoch } from './sessions.js';
 
 export function toUserDto(user: typeof schema.users.$inferSelect): UserDto {
   return {
@@ -35,10 +35,14 @@ export async function loginUser(
   const passwordMatches = await bcrypt.compare(password, user.passwordHash);
   if (!passwordMatches) return null;
 
+  // Stamp the session with the user's current auth epoch so a later bump
+  // (password change, role change, user delete) invalidates it (issue #16).
+  const epoch = await readAuthEpoch(store, user.id);
   const { token } = await createSession(store, {
     userId: user.id,
     username: user.username,
     role: user.role,
+    epoch,
   });
   return { token, user: toUserDto(user) };
 }
