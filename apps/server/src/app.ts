@@ -86,6 +86,10 @@ export function createApp(deps: AppDeps): Express {
     },
     logger: deps.logger,
   });
+  // The hand-rolled LoginThrottleStore middleware IS the rate limiter for
+  // logins; CodeQL's missing-rate-limiting query only recognizes library
+  // limiters, so this mount is excluded via the codeql comment below.
+  // codeql[js/missing-rate-limiting]
   app.use(`${API_PREFIX}/auth/login`, loginThrottle.middleware);
   const userService = createUserService({
     userStore: createUserStore(deps.db),
