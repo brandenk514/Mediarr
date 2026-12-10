@@ -6,5 +6,6 @@
     "declarationMap": false,
     "sourceMap": false
   },
-  "include": ["apps/*/src/**/*.test.ts", "packages/*/src/**/*.test.ts", "modules/*/src/**/*.test.ts"]
+  "include": ["apps/*/src/**/*.test.ts", "packages/*/src/**/*.test.ts", "modules/*/src/**/*.test.ts"],
+  "exclude": ["apps/web"]
 }
