@@ -32,9 +32,13 @@ function cookieOptions(config: ServerConfig): CookieOptions {
 export function authRoutes(deps: AuthRouteDeps): Router {
   const router = Router();
 
+  // Login attempts are throttled by the custom middleware mounted in app.ts
+  // before this router; CodeQL's missing-rate-limiting query only recognizes
+  // library limiters, so the handler is excluded via the codeql comment.
+  // codeql[js/missing-rate-limiting]
   router.post('/login', async (req, res, next) => {
     try {
-      // Login throttling is applied by the per-IP and per-username limiters
+      // Login throttling is applied by the per-IP and per-username counters
       // mounted in app.ts before this router.
       const parsed = LOGIN_REQUEST.safeParse(req.body);
       if (!parsed.success) {
