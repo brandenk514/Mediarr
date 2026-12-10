@@ -1,10 +1,16 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Response } from 'express';
 import type { CookieOptions } from 'express';
-import { LOGIN_REQUEST, SESSION_COOKIE, SESSION_TTL_SECONDS } from '@mediarr/shared';
+import {
+  CHANGE_PASSWORD_REQUEST,
+  LOGIN_REQUEST,
+  SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
+} from '@mediarr/shared';
 import type { MediarrDb } from '@mediarr/db';
 import type { ServerConfig } from '../config.js';
 import type { Logger } from '../lib/logger.js';
 import type { LoginIdentity } from '../lib/login-throttle.js';
+import { UserError, type UserService } from '../users/service.js';
 import type { SessionStore } from './sessions.js';
 import { destroySession } from './sessions.js';
 import { loginUser } from './service.js';
@@ -17,6 +23,8 @@ export interface AuthRouteDeps {
   logger: Logger;
   /** Called after a successful login; clears the throttling counters. */
   onLoginSuccess?: (identity: LoginIdentity) => Promise<void>;
+  /** Change-own-password (issue #16); not admin-only, so it lives here. */
+  users: Pick<UserService, 'changeOwnPassword'>;
 }
 
 function cookieOptions(config: ServerConfig): CookieOptions {
@@ -95,5 +103,36 @@ export function authRoutes(deps: AuthRouteDeps): Router {
     });
   });
 
+  // Change own password (issue #16): verifies the current password, re-hashes
+  // the new one, invalidates every other device and keeps this session.
+  router.post('/password', requireAuth(deps.store), async (req, res, next) => {
+    try {
+      const parsed = CHANGE_PASSWORD_REQUEST.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      const session = req.session;
+      // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
+      const token = req.cookies?.[SESSION_COOKIE];
+      if (!session || typeof token !== 'string' || token.length === 0) {
+        res.status(401).json({ error: 'unauthenticated' });
+        return;
+      }
+      await deps.users.changeOwnPassword(session.userId, token, session, parsed.data);
+      res.status(204).end();
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
   return router;
+}
+
+function respondError(res: Response, next: NextFunction, error: unknown): void {
+  if (error instanceof UserError) {
+    res.status(error.status).json({ error: error.code });
+    return;
+  }
+  next(error);
 }
