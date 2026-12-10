@@ -75,6 +75,8 @@ npm run preflight   # lint → build → typecheck → test → prod-dependency 
 | `LOG_LEVEL` | no | `info` | pino log level |
 | `LOGIN_RATE_LIMIT_MAX` | no | `10` | Max login attempts per IP *and* per username |
 | `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | no | `900` | Rate-limit window length |
+| `LOGIN_LOCKOUT_BASE_SECONDS` | no | `60` | Initial username lockout once the limit is exceeded |
+| `LOGIN_LOCKOUT_MAX_SECONDS` | no | `3600` | Cap for the escalating lockout (doubles per extra attempt) |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first boot | — | Creates the initial admin when no users exist |
 | `CREDENTIAL_KEY` | for M2+ | — | 64-hex-char (32-byte) key encrypting stored media-server credentials |
 

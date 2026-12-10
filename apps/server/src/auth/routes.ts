@@ -3,6 +3,8 @@ import type { CookieOptions } from 'express';
 import { LOGIN_REQUEST, SESSION_COOKIE, SESSION_TTL_SECONDS } from '@mediarr/shared';
 import type { MediarrDb } from '@mediarr/db';
 import type { ServerConfig } from '../config.js';
+import type { Logger } from '../lib/logger.js';
+import type { LoginIdentity } from '../lib/login-throttle.js';
 import type { SessionStore } from './sessions.js';
 import { destroySession } from './sessions.js';
 import { loginUser } from './service.js';
@@ -12,6 +14,9 @@ export interface AuthRouteDeps {
   db: MediarrDb;
   store: SessionStore;
   config: ServerConfig;
+  logger: Logger;
+  /** Called after a successful login; clears the throttling counters. */
+  onLoginSuccess?: (identity: LoginIdentity) => Promise<void>;
 }
 
 function cookieOptions(config: ServerConfig): CookieOptions {
@@ -43,9 +48,16 @@ export function authRoutes(deps: AuthRouteDeps): Router {
         parsed.data.password,
       );
       if (!result) {
+        // Failed-attempt log (issue #15): username and address only, never
+        // the password.
+        deps.logger.warn(
+          { ip: req.ip ?? 'unknown', username: parsed.data.username },
+          'Failed login attempt',
+        );
         res.status(401).json({ error: 'invalid_credentials' });
         return;
       }
+      await deps.onLoginSuccess?.({ ip: req.ip ?? 'unknown', username: parsed.data.username });
       res.cookie(SESSION_COOKIE, result.token, cookieOptions(deps.config));
       res.json({ user: result.user });
     } catch (error) {
