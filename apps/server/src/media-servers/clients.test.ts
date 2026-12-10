@@ -82,19 +82,17 @@ describe('probePlex', () => {
 });
 
 describe('probeJellyfin', () => {
-  it('validates the key via /Users/me and reads identity from /System/Info/Public', async () => {
+  it('validates the key via authenticated /System/Info and reports identity', async () => {
     const { fn, calls } = fakeFetch([
-      { status: 200, body: { Name: 'bob' } },
-      { status: 200, body: { ServerName: 'Family JF', Version: '10.10.3' } },
+      { status: 200, body: { ServerName: 'Family JF', Version: '12.4.0' } },
     ]);
     const outcome = await probeJellyfin('http://jf.local:8096', 'api-***', fn);
-    expect(outcome).toEqual({ ok: true, serverName: 'Family JF', version: '10.10.3' });
-    expect(calls[0]?.url).toBe('http://jf.local:8096/Users/me');
+    expect(outcome).toEqual({ ok: true, serverName: 'Family JF', version: '12.4.0' });
+    expect(calls[0]?.url).toBe('http://jf.local:8096/System/Info');
     // Jellyfin 12.x ignores X-Emby-Token and authenticates via the token
     // inside the Authorization device header (verified against 12.4, #64).
     expect(calls[0]?.init?.headers?.['X-Emby-Token']).toBe('api-***');
     expect(calls[0]?.init?.headers?.['Authorization']).toContain('Token="api-***"');
-    expect(calls[1]?.url).toBe('http://jf.local:8096/System/Info/Public');
   });
 
   it('stops at the key check when the key is rejected', async () => {
@@ -106,13 +104,15 @@ describe('probeJellyfin', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('falls back to the /Users/me name when public info lacks one', async () => {
-    const { fn } = fakeFetch([
-      { status: 200, body: { Name: 'bob' } },
-      { status: 200, body: {} },
-    ]);
+  it('never probes /Users/me, which rejects dashboard API keys on 12.x', async () => {
+    // Regression for #81: a dashboard API key is not attached to a user, so
+    // /Users/me answers 400 on 12.4 and the connection test failed for a
+    // perfectly valid key. The probe must stick to /System/Info, which
+    // accepts both API keys and user access tokens.
+    const { fn, calls } = fakeFetch([{ status: 200, body: {} }]);
     const outcome = await probeJellyfin('http://jf.local:8096', 'api-***', fn);
-    expect(outcome).toEqual({ ok: true, serverName: 'bob', version: undefined });
+    expect(outcome).toEqual({ ok: true, serverName: undefined, version: undefined });
+    expect(calls.map((call) => call.url)).toEqual(['http://jf.local:8096/System/Info']);
   });
 
   it('maps network failures to unreachable', async () => {

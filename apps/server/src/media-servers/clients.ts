@@ -108,9 +108,12 @@ export async function probePlex(
 }
 
 /**
- * Validates a Jellyfin API key/token and collects server identity. /Users/me
- * proves the token works; /System/Info/Public is unauthenticated and provides
- * the display name and version.
+ * Validates a Jellyfin API key/token and collects server identity from the
+ * authenticated /System/Info response. /Users/me is deliberately not used:
+ * dashboard API keys are not attached to a user, so Jellyfin 12.4 answers
+ * them there with 400 (and 401 to the legacy X-Emby-Token alone), while
+ * /System/Info accepts both API keys and user access tokens (verified
+ * against a real 12.4 server, #81).
  */
 export async function probeJellyfin(
   baseUrl: string,
@@ -118,30 +121,19 @@ export async function probeJellyfin(
   fetchImpl: HttpFetch,
 ): Promise<ProbeOutcome> {
   try {
-    const me = await fetchImpl(`${baseUrl}/Users/me`, {
+    const res = await fetchImpl(`${baseUrl}/System/Info`, {
       headers: jellyfinAuthHeaders(token),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    if (me.status === 401 || me.status === 403) {
+    if (res.status === 401 || res.status === 403) {
       return fail('unauthorized');
     }
-    if (me.status < 200 || me.status >= 300) {
-      return fail(`unexpected_status_${me.status}`);
+    if (res.status < 200 || res.status >= 300) {
+      return fail(`unexpected_status_${res.status}`);
     }
-    const info = await fetchImpl(`${baseUrl}/System/Info/Public`, {
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
-    if (info.status < 200 || info.status >= 300) {
-      return fail(`unexpected_status_${info.status}`);
-    }
-    const infoBody = asRecord(await info.json());
-    const meBody = asRecord(await me.json());
-    const serverName = isNonEmptyString(infoBody.ServerName)
-      ? infoBody.ServerName
-      : isNonEmptyString(meBody.Name)
-        ? meBody.Name
-        : undefined;
-    const version = isNonEmptyString(infoBody.Version) ? infoBody.Version : undefined;
+    const body = asRecord(await res.json());
+    const serverName = isNonEmptyString(body.ServerName) ? body.ServerName : undefined;
+    const version = isNonEmptyString(body.Version) ? body.Version : undefined;
     return { ok: true, serverName, version };
   } catch (error) {
     return classifyFetchError(error);
