@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ROOT_FOLDER_MODULE } from '@mediarr/shared';
 import { mapContentTypeToModule } from './mapping.js';
 
 describe('mapContentTypeToModule', () => {
@@ -23,6 +24,26 @@ describe('mapContentTypeToModule', () => {
     expect(mapContentTypeToModule('jellyfin', 'boxsets')).toBeNull();
     expect(mapContentTypeToModule('jellyfin', 'photos')).toBeNull();
     expect(mapContentTypeToModule('jellyfin', 'playlists')).toBeNull();
+  });
+
+  it('only produces module ids that root folders can own', () => {
+    // Issue #22: every mapped module must be assignable a root folder, or a
+    // synced library could never be mapped to where its content lives.
+    const allowed = new Set<string>(ROOT_FOLDER_MODULE.options);
+    for (const serverType of ['plex', 'jellyfin'] as const) {
+      // Probe the documented content types of each walker rather than
+      // enumerating keys — the maps are module-private by design.
+      const contentTypes =
+        serverType === 'plex'
+          ? ['movie', 'show', 'artist', 'photo', 'home']
+          : ['movies', 'tvshows', 'music', 'musicartists', 'musicvideos', 'books'];
+      for (const contentType of contentTypes) {
+        const moduleId = mapContentTypeToModule(serverType, contentType);
+        // Either the type maps to no module (skipped by sync) or to a module
+        // that root folders can own — never to something outside the set.
+        expect(moduleId === null || allowed.has(moduleId)).toBe(true);
+      }
+    }
   });
 
   it('maps unknown content types to null, including prototype names', () => {

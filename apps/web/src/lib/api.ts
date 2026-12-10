@@ -6,6 +6,8 @@ import type {
   MediaServerRequest,
   MediaServerTestResult,
   ModuleDto,
+  RootFolderDto,
+  RootFolderRequest,
   SyncJobDto,
   UserDto,
 } from '@mediarr/shared';
@@ -64,6 +66,19 @@ export const api = {
       body: JSON.stringify(body),
     }),
   libraries: () => request<MediaLibraryDto[]>('/api/v1/libraries'),
+  rootFolders: () => request<RootFolderDto[]>('/api/v1/root-folders'),
+  createRootFolder: (body: RootFolderRequest) =>
+    request<RootFolderDto>('/api/v1/root-folders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateRootFolder: (id: string, body: RootFolderRequest) =>
+    request<RootFolderDto>(`/api/v1/root-folders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteRootFolder: (id: string) =>
+    request<void>(`/api/v1/root-folders/${id}`, { method: 'DELETE' }),
   // Sync triggers answer 202 with the job that will run; repeated triggers
   // for the same target deduplicate server-side via BullMQ jobIds.
   triggerLibrarySync: (id: string) =>
