@@ -186,6 +186,51 @@ export const ROOT_FOLDER_REQUEST = z.object({
 });
 export type RootFolderRequest = z.infer<typeof ROOT_FOLDER_REQUEST>;
 
+/** A tracked series (issue #24). `tmdbId` stays null until the series is matched with the metadata provider (issue #23). */
+export const TV_SERIES_DTO = z.object({
+  id: z.string(),
+  tmdbId: z.number().nullable(),
+  title: z.string(),
+  sortTitle: z.string().nullable(),
+  overview: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  firstAiredAt: z.string().nullable(),
+  /** Provider-defined, e.g. 'continuing' or 'ended'; null when unknown. */
+  status: z.string().nullable(),
+  network: z.string().nullable(),
+  monitored: z.boolean(),
+  /** Series folder on disk; null until a root folder assigns one. */
+  path: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type TvSeriesDto = z.infer<typeof TV_SERIES_DTO>;
+
+export const TV_SEASON_DTO = z.object({
+  id: z.string(),
+  seriesId: z.string(),
+  /** 0 is the specials season. */
+  seasonNumber: z.number(),
+});
+export type TvSeasonDto = z.infer<typeof TV_SEASON_DTO>;
+
+export const TV_EPISODE_DTO = z.object({
+  id: z.string(),
+  seasonId: z.string(),
+  /** Text because multi-episode rows use ranges ("5-6"). */
+  episodeNumber: z.string(),
+  title: z.string().nullable(),
+  overview: z.string().nullable(),
+  airDate: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+  monitored: z.boolean(),
+  /** Synced media-server item this episode is matched to, if any. */
+  mediaItemId: z.string().nullable(),
+  filePath: z.string().nullable(),
+  /** Quality slot; shape lands with quality profiles (issue #27). */
+  quality: z.unknown().nullable(),
+});
+export type TvEpisodeDto = z.infer<typeof TV_EPISODE_DTO>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),
