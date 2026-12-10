@@ -28,6 +28,9 @@ services:
     restart: unless-stopped
 
   server:
+    # Published by .github/workflows/release.yml on every v* tag. Pin a
+    # version via MEDIARR_VERSION in .env; default tracks the latest release.
+    image: ghcr.io/brandenk514/mediarr-server:${MEDIARR_VERSION:-latest}
     build:
       context: .
       dockerfile: Dockerfile.server
@@ -46,6 +49,7 @@ services:
     restart: unless-stopped
 
   web:
+    image: ghcr.io/brandenk514/mediarr-web:${MEDIARR_VERSION:-latest}
     build:
       context: .
       dockerfile: Dockerfile.web

@@ -1,0 +1,59 @@
+name: Release
+
+# Cutting a release is one action: push a tag like v0.1.0. This workflow
+# builds both images from the lockfile (npm ci inside the Dockerfiles),
+# pushes them to GHCR with the version and `latest` tags, and creates the
+# GitHub Release. Images are published for the compose file to pull —
+# see the `image:` entries in compose.yml.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Derive version and image names
+        id: vars
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # GHCR requires lowercase image names.
+          repo_lc="$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          {
+            echo "version=$version"
+            echo "server_image=ghcr.io/$repo_lc-server"
+            echo "web_image=ghcr.io/$repo_lc-web"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push server image
+        run: |
+          docker build -f Dockerfile.server \
+            -t "${{ steps.vars.outputs.server_image }}:${{ steps.vars.outputs.version }}" \
+            -t "${{ steps.vars.outputs.server_image }}:latest" .
+          docker push --all-tags "${{ steps.vars.outputs.server_image }}"
+
+      - name: Build and push web image
+        run: |
+          docker build -f Dockerfile.web \
+            -t "${{ steps.vars.outputs.web_image }}:${{ steps.vars.outputs.version }}" \
+            -t "${{ steps.vars.outputs.web_image }}:latest" .
+          docker push --all-tags "${{ steps.vars.outputs.web_image }}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
