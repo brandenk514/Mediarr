@@ -102,6 +102,9 @@ async function syncLibraryRow(
 ): Promise<SyncLibraryOutcome> {
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   try {
+    // The UI polls this state, so mark the library syncing before the walk:
+    // a crash mid-walk leaves it 'syncing' until the next run overwrites it.
+    await deps.libraryStore.updateLibrary(library.id, { syncState: 'syncing' });
     const cursors = await deps.libraryStore.getItemCursors(library.id);
     const discovered: DiscoveredItem[] =
       server.type === 'plex'
