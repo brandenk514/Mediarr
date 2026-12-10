@@ -82,6 +82,7 @@ npm run preflight   # lint → build → typecheck → test → prod-dependency 
 | `LOGIN_LOCKOUT_MAX_SECONDS` | no | `3600` | Cap for the escalating lockout (doubles per extra attempt) |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first boot | — | Creates the initial admin when no users exist |
 | `CREDENTIAL_KEY` | for M2+ | — | 64-hex-char (32-byte) key encrypting stored media-server credentials |
+| `TMDB_API_KEY` | no | — | TMDB API key (v3) for TV metadata lookups; metadata routes stay disabled without it |
 
 ## Security
 

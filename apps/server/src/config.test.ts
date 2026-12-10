@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     });
     expect(config.adminUsername).toBeUndefined();
     expect(config.credentialKey).toBeUndefined();
+    expect(config.tmdbApiKey).toBeUndefined();
   });
 
   it('reads and coerces values', () => {
@@ -29,10 +30,17 @@ describe('loadConfig', () => {
       ADMIN_USERNAME: 'admin',
       ADMIN_PASSWORD: 'correct-horse-battery',
       CREDENTIAL_KEY: 'a'.repeat(64),
+      TMDB_API_KEY: '  tmdb-key-123  ',
     });
     expect(config.port).toBe(8080);
     expect(config.nodeEnv).toBe('production');
     expect(config.credentialKey).toBe('a'.repeat(64));
+    expect(config.tmdbApiKey).toBe('tmdb-key-123');
+  });
+
+  it('treats an empty TMDB_API_KEY as unset (compose always exports it)', () => {
+    expect(loadConfig({ TMDB_API_KEY: '' }).tmdbApiKey).toBeUndefined();
+    expect(loadConfig({ TMDB_API_KEY: '   ' }).tmdbApiKey).toBeUndefined();
   });
 
   it('throws with a readable message on invalid values', () => {

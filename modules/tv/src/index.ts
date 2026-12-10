@@ -1,19 +1,134 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
 import type { MediarrModule } from '@mediarr/module-api';
+import { ERROR_RESPONSE } from '@mediarr/shared';
+import { createTmdbClient } from './metadata/tmdb.js';
+import {
+  TvMetadataError,
+  type TvMetadataErrorReason,
+  type TvMetadataProvider,
+} from './metadata/types.js';
 
-export const tvModule: MediarrModule = {
-  descriptor: {
-    id: 'tv',
-    name: 'TV',
-    version: '0.1.0',
-    description:
-      'Series and episode tracking — the Sonarr-equivalent module. Library data arrives with milestone M3.',
-  },
-  createRouter(): Router {
-    const router = Router();
-    router.get('/library', (_req, res) => {
-      res.json({ module: 'tv', status: 'not-implemented', milestone: 'M3', library: [] });
-    });
-    return router;
-  },
+export interface TvModuleOptions {
+  /**
+   * TMDB API key (v3). Optional: without it the metadata routes answer
+   * 503 provider_not_configured and everything else keeps working.
+   */
+  tmdbApiKey?: string;
+  /** Test seam: use this provider instead of building the real TMDB client. */
+  metadataProvider?: TvMetadataProvider;
+}
+
+// Provider failures are upstream problems, not client errors — except a
+// missing series (404) and quota pressure (429), which the caller can act on.
+const STATUS_BY_REASON: Record<TvMetadataErrorReason, number> = {
+  not_found: 404,
+  rate_limited: 429,
+  unauthorized: 502,
+  upstream: 502,
+  timeout: 502,
+  unreachable: 502,
+  invalid_response: 502,
 };
+
+const SEARCH_QUERY_SCHEMA = z.string().trim().min(1).max(100);
+const TMDB_ID_SCHEMA = z.coerce.number().int().positive().max(2_147_483_647);
+const SEASON_NUMBER_SCHEMA = z.coerce.number().int().min(0).max(100);
+
+/**
+ * Creates the TV module. The metadata provider is built once per instance
+ * (issue #23); passing `metadataProvider` lets tests inject a fake without
+ * touching the network.
+ */
+export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
+  const provider: TvMetadataProvider | null =
+    options.metadataProvider ??
+    (options.tmdbApiKey ? createTmdbClient({ apiKey: options.tmdbApiKey }) : null);
+
+  function requireProvider(res: Response): TvMetadataProvider | null {
+    if (provider) return provider;
+    res.status(503).json(ERROR_RESPONSE.parse({ error: 'provider_not_configured' }));
+    return null;
+  }
+
+  function respondError(res: Response, reason: TvMetadataErrorReason): void {
+    // eslint-disable-next-line security/detect-object-injection -- reason is a TvMetadataErrorReason union member, never user input
+    res.status(STATUS_BY_REASON[reason]).json(ERROR_RESPONSE.parse({ error: reason }));
+  }
+
+  async function run(res: Response, work: (p: TvMetadataProvider) => Promise<unknown>): Promise<void> {
+    const active = requireProvider(res);
+    if (!active) return;
+    try {
+      const result = await work(active);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof TvMetadataError) {
+        respondError(res, error.reason);
+        return;
+      }
+      // Unknown failures propagate to the server's error handler, which
+      // logs and answers a static internal_error.
+      throw error;
+    }
+  }
+
+  function badRequest(res: Response, error: string): void {
+    res.status(400).json(ERROR_RESPONSE.parse({ error }));
+  }
+
+  return {
+    descriptor: {
+      id: 'tv',
+      name: 'TV',
+      version: '0.1.0',
+      description:
+        'Series and episode tracking — the Sonarr-equivalent module. Library data arrives with milestone M3.',
+    },
+    createRouter(): Router {
+      const router = Router();
+
+      router.get('/library', (_req, res) => {
+        res.json({ module: 'tv', status: 'not-implemented', milestone: 'M3', library: [] });
+      });
+
+      // Handlers are async so Express 5 forwards unexpected rejections to
+      // the server's error handler (static internal_error).
+      router.get('/metadata/search', async (req: Request, res: Response) => {
+        const parsed = SEARCH_QUERY_SCHEMA.safeParse(req.query.q);
+        if (!parsed.success) {
+          badRequest(res, 'invalid_query');
+          return;
+        }
+        await run(res, (p) => p.searchSeries(parsed.data));
+      });
+
+      router.get('/metadata/series/:tmdbId', async (req: Request, res: Response) => {
+        const parsed = TMDB_ID_SCHEMA.safeParse(req.params.tmdbId);
+        if (!parsed.success) {
+          badRequest(res, 'invalid_series_id');
+          return;
+        }
+        await run(res, async (p) => {
+          const series = await p.getSeries(parsed.data);
+          if (series === null) {
+            throw new TvMetadataError('not_found');
+          }
+          return series;
+        });
+      });
+
+      router.get('/metadata/series/:tmdbId/episodes', async (req: Request, res: Response) => {
+        const id = TMDB_ID_SCHEMA.safeParse(req.params.tmdbId);
+        const season = SEASON_NUMBER_SCHEMA.safeParse(req.query.season);
+        if (!id.success || !season.success) {
+          badRequest(res, id.success ? 'invalid_season' : 'invalid_series_id');
+          return;
+        }
+        await run(res, (p) => p.getSeasonEpisodes(id.data, season.data));
+      });
+
+      return router;
+    },
+  };
+}

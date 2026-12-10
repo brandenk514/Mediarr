@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest';
+import { createTmdbClient, type TmdbFetch, type TmdbFetchResponse } from './tmdb.js';
+import { TvMetadataError } from './types.js';
+
+interface FakeResponseSpec {
+  status: number;
+  body?: unknown;
+  /** Simulate an unparseable body. */
+  jsonError?: boolean;
+}
+
+function fakeFetch(specs: FakeResponseSpec[]): {
+  impl: TmdbFetch;
+  urls: string[];
+} {
+  const urls: string[] = [];
+  let call = 0;
+  const impl: TmdbFetch = async (url) => {
+    urls.push(url);
+    const spec = specs[Math.min(call, specs.length - 1)] ?? { status: 200, body: {} };
+    call += 1;
+    return {
+      status: spec.status,
+      json: async () => {
+        if (spec.jsonError) throw new SyntaxError('not json');
+        return spec.body;
+      },
+    } satisfies TmdbFetchResponse;
+  };
+  return { impl, urls };
+}
+
+const SEARCH_BODY = {
+  results: [
+    {
+      id: 1399,
+      name: 'Game of Thrones',
+      overview: 'Noble families fight.',
+      poster_path: '/poster.jpg',
+      first_air_date: '2011-04-17',
+    },
+    {
+      id: 1,
+      name: 'Some Show',
+      overview: '',
+      poster_path: null,
+      first_air_date: null,
+    },
+  ],
+};
+
+const SERIES_BODY = {
+  id: 1399,
+  name: 'Game of Thrones',
+  overview: 'Noble families fight.',
+  poster_path: '/poster.jpg',
+  first_air_date: '2011-04-17',
+  status: 'Ended',
+  networks: [{ name: 'HBO' }],
+  seasons: [
+    { season_number: 0, episode_count: 11 },
+    { season_number: 1, episode_count: 10 },
+  ],
+};
+
+const SEASON_BODY = {
+  episodes: [
+    {
+      episode_number: 1,
+      name: 'Winter Is Coming',
+      overview: '',
+      air_date: '2011-04-17',
+      still_path: '/still.jpg',
+    },
+  ],
+};
+
+function client(overrides: Partial<Parameters<typeof createTmdbClient>[0]> = {}) {
+  return createTmdbClient({
+    apiKey: 'test-key',
+    now: () => 1_000,
+    sleep: async () => undefined,
+    minRequestIntervalMs: 0,
+    ...overrides,
+  });
+}
+
+async function expectReason(promise: Promise<unknown>, reason: string): Promise<void> {
+  await expect(promise).rejects.toSatisfy(
+    (error: unknown) => error instanceof TvMetadataError && error.reason === reason,
+  );
+}
+
+describe('createTmdbClient — parsing', () => {
+  it('maps search hits, normalizing empty strings to null', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: SEARCH_BODY }]);
+    const hits = await client({ fetchImpl: impl }).searchSeries('game of thrones');
+
+    expect(urls[0]).toContain('/search/tv?query=game%20of%20thrones');
+    expect(urls[0]).toContain('page=1');
+    expect(hits).toEqual([
+      {
+        tmdbId: 1399,
+        title: 'Game of Thrones',
+        overview: 'Noble families fight.',
+        posterUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+        firstAiredAt: '2011-04-17',
+      },
+      {
+        tmdbId: 1,
+        title: 'Some Show',
+        overview: null,
+        posterUrl: null,
+        firstAiredAt: null,
+      },
+    ]);
+  });
+
+  it('maps series details with first network and seasons', async () => {
+    const { impl } = fakeFetch([{ status: 200, body: SERIES_BODY }]);
+    const series = await client({ fetchImpl: impl }).getSeries(1399);
+
+    expect(series).toEqual({
+      tmdbId: 1399,
+      title: 'Game of Thrones',
+      overview: 'Noble families fight.',
+      posterUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+      firstAiredAt: '2011-04-17',
+      status: 'Ended',
+      network: 'HBO',
+      seasons: [
+        { seasonNumber: 0, episodeCount: 11 },
+        { seasonNumber: 1, episodeCount: 10 },
+      ],
+    });
+  });
+
+  it('tolerates a series without networks or seasons', async () => {
+    const { impl } = fakeFetch([
+      { status: 200, body: { id: 5, name: 'Obscure', networks: null, seasons: null } },
+    ]);
+    const series = await client({ fetchImpl: impl }).getSeries(5);
+    expect(series?.network).toBeNull();
+    expect(series?.seasons).toEqual([]);
+  });
+
+  it('stamps the requested season number onto episodes', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: SEASON_BODY }]);
+    const episodes = await client({ fetchImpl: impl }).getSeasonEpisodes(1399, 2);
+
+    expect(urls[0]).toContain('/tv/1399/season/2');
+    expect(episodes).toEqual([
+      {
+        seasonNumber: 2,
+        episodeNumber: 1,
+        title: 'Winter Is Coming',
+        overview: null,
+        airDate: '2011-04-17',
+        stillUrl: 'https://image.tmdb.org/t/p/w500/still.jpg',
+      },
+    ]);
+  });
+});
+
+describe('createTmdbClient — error mapping', () => {
+  const errorCases: Array<[number, string]> = [
+    [401, 'unauthorized'],
+    [404, 'not_found'],
+    [429, 'rate_limited'],
+    [500, 'upstream'],
+    [503, 'upstream'],
+  ];
+  it.each(errorCases)('maps status %i to %s', async (status, reason) => {
+    const { impl } = fakeFetch([{ status, body: {} }]);
+    await expectReason(client({ fetchImpl: impl }).getSeries(1), reason);
+  });
+
+  it('maps an unparseable body and a wrong shape to invalid_response', async () => {
+    const badJson = fakeFetch([{ status: 200, jsonError: true }]);
+    await expectReason(client({ fetchImpl: badJson.impl }).getSeries(1), 'invalid_response');
+
+    const badShape = fakeFetch([{ status: 200, body: { nope: true } }]);
+    await expectReason(client({ fetchImpl: badShape.impl }).getSeries(1), 'invalid_response');
+  });
+
+  it('maps thrown fetch errors to timeout / unreachable', async () => {
+    const timeout: TmdbFetch = async () => {
+      const error = new Error('timed out') as Error & { name: string };
+      error.name = 'TimeoutError';
+      throw error;
+    };
+    await expectReason(client({ fetchImpl: timeout }).getSeries(1), 'timeout');
+
+    const offline: TmdbFetch = async () => {
+      throw new TypeError('fetch failed');
+    };
+    await expectReason(client({ fetchImpl: offline }).getSeries(1), 'unreachable');
+  });
+
+  it('never leaks the API key or upstream body into error messages', async () => {
+    const { impl } = fakeFetch([{ status: 401, body: { status_message: 'invalid key secret-key' } }]);
+    await client({ fetchImpl: impl })
+      .getSeries(1)
+      .catch((error: unknown) => {
+        expect((error as Error).message).not.toContain('secret-key');
+        expect((error as Error).message).toBe('tv metadata provider failure: unauthorized');
+      });
+  });
+});
+
+describe('createTmdbClient — caching + throttling', () => {
+  it('serves repeated lookups from cache until the TTL expires', async () => {
+    let time = 0;
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: SERIES_BODY },
+      { status: 200, body: { ...SERIES_BODY, name: 'Changed' } },
+    ]);
+    const provider = client({
+      fetchImpl: impl,
+      now: () => time,
+      cacheTtlMs: 1_000,
+      minRequestIntervalMs: 0,
+    });
+
+    const first = await provider.getSeries(1399);
+    const cached = await provider.getSeries(1399);
+    expect(cached).toEqual(first);
+    expect(urls).toHaveLength(1);
+
+    time = 1_001; // TTL expired
+    const refreshed = await provider.getSeries(1399);
+    expect(refreshed?.title).toBe('Changed');
+    expect(urls).toHaveLength(2);
+  });
+
+  it('does not cache failures', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 500, body: {} },
+      { status: 200, body: SERIES_BODY },
+    ]);
+    const provider = client({ fetchImpl: impl, minRequestIntervalMs: 0 });
+
+    await expectReason(provider.getSeries(1399), 'upstream');
+    const ok = await provider.getSeries(1399);
+    expect(ok?.title).toBe('Game of Thrones');
+    expect(urls).toHaveLength(2);
+  });
+
+  it('throttles requests to the minimum interval', async () => {
+    let time = 0;
+    const slept: number[] = [];
+    const { impl } = fakeFetch([
+      { status: 200, body: SEARCH_BODY },
+      { status: 200, body: SEARCH_BODY },
+    ]);
+    const provider = client({
+      fetchImpl: impl,
+      now: () => time,
+      minRequestIntervalMs: 250,
+      sleep: async (ms) => {
+        slept.push(ms);
+        time += ms;
+      },
+    });
+
+    await provider.searchSeries('a');
+    expect(slept).toHaveLength(0); // first request is immediate
+    await provider.searchSeries('b');
+    expect(slept).toEqual([250]);
+  });
+});

@@ -231,6 +231,50 @@ export const TV_EPISODE_DTO = z.object({
 });
 export type TvEpisodeDto = z.infer<typeof TV_EPISODE_DTO>;
 
+/** A series search hit from the metadata provider (issue #23). */
+export const TV_METADATA_SEARCH_HIT = z.object({
+  tmdbId: z.number(),
+  title: z.string(),
+  overview: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  /** YYYY-MM-DD, or null when TMDB has no first-air date. */
+  firstAiredAt: z.string().nullable(),
+});
+export type TvMetadataSearchHit = z.infer<typeof TV_METADATA_SEARCH_HIT>;
+
+export const TV_METADATA_SEASON_REF = z.object({
+  seasonNumber: z.number(),
+  episodeCount: z.number(),
+});
+export type TvMetadataSeasonRef = z.infer<typeof TV_METADATA_SEASON_REF>;
+
+/** Full series details from the metadata provider (issue #23). */
+export const TV_METADATA_SERIES = z.object({
+  tmdbId: z.number(),
+  title: z.string(),
+  overview: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  firstAiredAt: z.string().nullable(),
+  /** TMDB status string, e.g. 'Returning Series' or 'Ended'. */
+  status: z.string().nullable(),
+  /** First listed network name, when TMDB reports one. */
+  network: z.string().nullable(),
+  seasons: z.array(TV_METADATA_SEASON_REF),
+});
+export type TvMetadataSeries = z.infer<typeof TV_METADATA_SERIES>;
+
+/** One episode within a season, from the metadata provider (issue #23). */
+export const TV_METADATA_EPISODE = z.object({
+  seasonNumber: z.number(),
+  episodeNumber: z.number(),
+  title: z.string().nullable(),
+  overview: z.string().nullable(),
+  /** YYYY-MM-DD, or null when unaired/unknown. */
+  airDate: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+});
+export type TvMetadataEpisode = z.infer<typeof TV_METADATA_EPISODE>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),
