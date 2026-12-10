@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import Home from './Home';
+import { api } from '../lib/api';
+import type { HealthResponse, ModuleDto } from '@mediarr/shared';
+
+vi.mock('../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/api')>();
+  return {
+    ...actual,
+    api: { health: vi.fn(), modules: vi.fn() },
+  };
+});
+
+const HEALTH: HealthResponse = {
+  status: 'ok',
+  version: '0.1.0',
+  uptimeSeconds: 42,
+  checks: { database: 'up', redis: 'down' },
+};
+
+const MODULES: ModuleDto[] = [
+  {
+    id: 'tv',
+    name: 'TV',
+    version: '0.1.0',
+    description: 'TV library management',
+    path: '/api/v1/modules/tv',
+  },
+];
+
+function renderHome() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <Home />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.mocked(api.health).mockReset();
+  vi.mocked(api.modules).mockReset();
+});
+
+describe('Home dashboard', () => {
+  it('maps health checks to status pills', async () => {
+    vi.mocked(api.health).mockResolvedValue(HEALTH);
+    vi.mocked(api.modules).mockResolvedValue([]);
+    renderHome();
+
+    expect(await screen.findByText('API: up')).toBeInTheDocument();
+    expect(screen.getByText('Database: up')).toBeInTheDocument();
+    expect(screen.getByText('Redis: down')).toBeInTheDocument();
+    expect(screen.getByText('v0.1.0 · uptime 42s')).toBeInTheDocument();
+  });
+
+  it('shows a reachability error when the health check fails', async () => {
+    vi.mocked(api.health).mockRejectedValue(new Error('network down'));
+    vi.mocked(api.modules).mockResolvedValue([]);
+    renderHome();
+
+    expect(await screen.findByText('Could not reach the API.')).toBeInTheDocument();
+  });
+
+  it('renders module cards from the modules API', async () => {
+    vi.mocked(api.health).mockResolvedValue(HEALTH);
+    vi.mocked(api.modules).mockResolvedValue(MODULES);
+    renderHome();
+
+    expect(await screen.findByText('TV')).toBeInTheDocument();
+    expect(screen.getByText('M3')).toBeInTheDocument();
+    expect(screen.getByText('TV library management')).toBeInTheDocument();
+  });
+});

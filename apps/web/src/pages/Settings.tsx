@@ -17,7 +17,7 @@ import type {
 
 const TYPE_LABEL: Record<MediaServerType, string> = { plex: 'Plex', jellyfin: 'Jellyfin' };
 
-function apiErrorText(error: unknown): string {
+export function apiErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const code = (error.body as { error?: string } | null)?.error;
     switch (code) {
@@ -57,7 +57,7 @@ function probeMessageText(message: string | undefined): string {
 }
 
 /** Static sync reason codes that probeMessageText does not already cover. */
-function syncErrorText(code: string | null): string {
+export function syncErrorText(code: string | null): string {
   switch (code) {
     case 'credential_required':
       return 'The media server has no stored credential.';
@@ -83,7 +83,7 @@ const MODULE_LABEL: Record<string, string> = {
 };
 
 /** Maps the static user/password API codes to user-facing text. */
-function userErrorText(error: unknown): string {
+export function userErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const code = (error.body as { error?: string } | null)?.error;
     switch (code) {
@@ -107,7 +107,7 @@ function userErrorText(error: unknown): string {
 }
 
 /** Maps the static root-folder API codes to user-facing text. */
-function rootFolderErrorText(error: unknown): string {
+export function rootFolderErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const code = (error.body as { error?: string } | null)?.error;
     switch (code) {
@@ -128,7 +128,7 @@ function rootFolderErrorText(error: unknown): string {
   return 'Something went wrong.';
 }
 
-function testResultText(result: MediaServerTestResult): string {
+export function testResultText(result: MediaServerTestResult): string {
   if (result.ok) {
     const detail = [result.serverName, result.version].filter((part) => part !== undefined).join(' · ');
     return detail.length > 0 ? `Connected — ${detail}` : 'Connected';
@@ -136,7 +136,7 @@ function testResultText(result: MediaServerTestResult): string {
   return probeMessageText(result.message);
 }
 
-function healthText(health: MediaServerHealth): string {
+export function healthText(health: MediaServerHealth): string {
   if (!health.ok) {
     return `Unhealthy — ${probeMessageText(health.message)}`;
   }
