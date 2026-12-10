@@ -70,6 +70,10 @@ stack or its volumes.
   - API auth uses `Token="…"` inside that same header; the legacy
     `X-Emby-Token` header is rejected (Mediarr sends both, so 10.x keeps
     working — 10.x itself is not covered by this fixture);
+  - a dashboard API key is not attached to a user: `/Users/me` answers it
+    with 400 (401 to the legacy header alone), while authenticated
+    `/System/Info` accepts both API keys and user access tokens — so
+    Mediarr's connection probe validates credentials there (#81);
   - library creation takes query parameters (`name`, `collectionType`);
     media paths are added via `POST /Library/VirtualFolders/Paths`;
   - the first-run wizard is scriptable: `GET /Startup/User` (initializes the
