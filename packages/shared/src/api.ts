@@ -135,6 +135,34 @@ export const SYNC_JOB_DTO = z.object({
 });
 export type SyncJobDto = z.infer<typeof SYNC_JOB_DTO>;
 
+/**
+ * Modules that may own root folders (issue #22): the set the content-type
+ * mapping produces. Not-yet-installed modules may also own one, so content
+ * locations can be defined before the module ships.
+ */
+export const ROOT_FOLDER_MODULE = z.enum(['tv', 'movies', 'music', 'books']);
+export type RootFolderModule = z.infer<typeof ROOT_FOLDER_MODULE>;
+
+/**
+ * A root folder: the directory where a module's content lives. The path is
+ * normalized server-side (absolute, no "..", no trailing slash) and must not
+ * duplicate or overlap another root folder — both are rejected at write time.
+ */
+export const ROOT_FOLDER_DTO = z.object({
+  id: z.string(),
+  moduleId: ROOT_FOLDER_MODULE,
+  path: z.string(),
+  createdAt: z.string(),
+});
+export type RootFolderDto = z.infer<typeof ROOT_FOLDER_DTO>;
+
+/** Root-folder create/edit request; path shape is validated further server-side. */
+export const ROOT_FOLDER_REQUEST = z.object({
+  moduleId: ROOT_FOLDER_MODULE,
+  path: z.string().min(1).max(4096),
+});
+export type RootFolderRequest = z.infer<typeof ROOT_FOLDER_REQUEST>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),

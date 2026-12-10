@@ -17,6 +17,8 @@ export const mediaLibrarySyncStateEnum = pgEnum('media_library_sync_state', [
   'syncing',
   'error',
 ]);
+// Mirrors ROOT_FOLDER_MODULE from @mediarr/shared (issue #22); keep in sync.
+export const rootFolderModuleEnum = pgEnum('root_folder_module', ['tv', 'movies', 'music', 'books']);
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -93,6 +95,17 @@ export const mediaItems = pgTable(
     index().on(table.mediaLibraryId, table.updatedAt),
   ],
 );
+
+// Root folders: where each module's content lives (issue #22). The module
+// enum mirrors ROOT_FOLDER_MODULE from @mediarr/shared; path is normalized
+// and duplicates/overlaps are rejected at write time by the root-folder
+// service, so the unique constraint alone suffices here.
+export const rootFolders = pgTable('root_folders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  moduleId: rootFolderModuleEnum('module_id').notNull(),
+  path: text('path').notNull().unique(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
