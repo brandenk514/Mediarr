@@ -1,6 +1,7 @@
 import {
   pgEnum,
   pgTable,
+  boolean,
   index,
   integer,
   jsonb,
@@ -106,6 +107,80 @@ export const rootFolders = pgTable('root_folders', {
   path: text('path').notNull().unique(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// TV module library tables (issue #24). Series are the anchor; seasons and
+// episodes hang off them. tmdbId is the provider key from the metadata
+// integration (issue #23) and stays null until a series is matched; the
+// unique index tolerates many nulls, so unmatched series coexist.
+export const tvSeries = pgTable(
+  'tv_series',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tmdbId: integer('tmdb_id'),
+    title: text('title').notNull(),
+    sortTitle: text('sort_title'),
+    overview: text('overview'),
+    posterUrl: text('poster_url'),
+    firstAiredAt: timestamp('first_aired_at', { withTimezone: true }),
+    network: text('network'),
+    // Provider-defined series status ('continuing', 'ended', ...); kept as
+    // free text so provider vocabularies don't force enum migrations.
+    status: text('status'),
+    monitored: boolean('monitored').notNull().default(true),
+    // Series folder on disk; assigned later from the root-folder mapping
+    // (issue #22). Null until the series has a home.
+    path: text('path'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique().on(table.tmdbId)],
+);
+
+// Season 0 is the specials season, matching Sonarr's convention.
+export const tvSeasons = pgTable(
+  'tv_seasons',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    seriesId: uuid('series_id')
+      .notNull()
+      .references(() => tvSeries.id, { onDelete: 'cascade' }),
+    seasonNumber: integer('season_number').notNull(),
+  },
+  (table) => [unique().on(table.seriesId, table.seasonNumber)],
+);
+
+// Episodes follow Sonarr's tracking model: air dates, per-episode file
+// state, and a quality slot that stays null until quality profiles land
+// (issue #27). episodeNumber is text because multi-episode rows use
+// ranges ("5-6") and imported files can be ambiguous (issue #25).
+export const tvEpisodes = pgTable(
+  'tv_episodes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    seasonId: uuid('season_id')
+      .notNull()
+      .references(() => tvSeasons.id, { onDelete: 'cascade' }),
+    episodeNumber: text('episode_number').notNull(),
+    title: text('title'),
+    overview: text('overview'),
+    airDate: timestamp('air_date', { withTimezone: true }),
+    stillUrl: text('still_url'),
+    monitored: boolean('monitored').notNull().default(true),
+    // Set when the episode is matched to a synced media-server item
+    // (issue #25); cleared again when the file goes away.
+    mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
+      onDelete: 'set null',
+    }),
+    filePath: text('file_path'),
+    // Quality placeholder (jsonb) until issue #27 defines its shape.
+    quality: jsonb('quality'),
+  },
+  (table) => [
+    unique().on(table.seasonId, table.episodeNumber),
+    // Calendar queries (#26) scan by air date.
+    index().on(table.airDate),
+    index().on(table.mediaItemId),
+  ],
+);
 
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
