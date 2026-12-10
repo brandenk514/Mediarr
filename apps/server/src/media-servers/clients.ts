@@ -27,6 +27,24 @@ export type HttpFetch = (
 
 export const PROBE_TIMEOUT_MS = 10_000;
 
+/**
+ * Jellyfin 12.x moved device identity and API auth into the standard
+ * `Authorization` header — `MediaBrowser Client="…", …, Token="…"` — and
+ * rejects the legacy `X-Emby-Token` (verified against Jellyfin 12.4 for
+ * issue #64). Older servers authenticate with `X-Emby-Token`, so both are
+ * sent; each server ignores whatever it does not understand.
+ */
+const JELLYFIN_DEVICE_INFO =
+  'MediaBrowser Client="Mediarr", Device="Mediarr Server", DeviceId="mediarr-server", Version="1.0.0"';
+
+/** Auth headers for authenticated Jellyfin API calls, 10.x and 12.x alike. */
+export function jellyfinAuthHeaders(token: string): Record<string, string> {
+  return {
+    'X-Emby-Token': token,
+    Authorization: `${JELLYFIN_DEVICE_INFO}, Token="${token}"`,
+  };
+}
+
 export interface ProbeOutcome {
   ok: boolean;
   serverName?: string;
@@ -90,9 +108,9 @@ export async function probePlex(
 }
 
 /**
- * Validates a Jellyfin API key (X-Emby-Token) and collects server identity.
- * /Users/me proves the key works; /System/Info/Public is unauthenticated and
- * provides the display name and version.
+ * Validates a Jellyfin API key/token and collects server identity. /Users/me
+ * proves the token works; /System/Info/Public is unauthenticated and provides
+ * the display name and version.
  */
 export async function probeJellyfin(
   baseUrl: string,
@@ -101,7 +119,7 @@ export async function probeJellyfin(
 ): Promise<ProbeOutcome> {
   try {
     const me = await fetchImpl(`${baseUrl}/Users/me`, {
-      headers: { 'X-Emby-Token': token },
+      headers: jellyfinAuthHeaders(token),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     if (me.status === 401 || me.status === 403) {
@@ -144,8 +162,10 @@ export async function exchangeJellyfinToken(
   try {
     res = await fetchImpl(`${baseUrl}/Users/AuthenticateByName`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ Username: username, Password: password }),
+      // Jellyfin 12.x throws without device identity in `Authorization`, and
+      // its DTO field is `Pw` — never `Password` (verified against 12.4, #64).
+      headers: { 'Content-Type': 'application/json', Authorization: JELLYFIN_DEVICE_INFO },
+      body: JSON.stringify({ Username: username, Pw: password }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
   } catch (error) {

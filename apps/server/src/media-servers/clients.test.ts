@@ -90,7 +90,10 @@ describe('probeJellyfin', () => {
     const outcome = await probeJellyfin('http://jf.local:8096', 'api-***', fn);
     expect(outcome).toEqual({ ok: true, serverName: 'Family JF', version: '10.10.3' });
     expect(calls[0]?.url).toBe('http://jf.local:8096/Users/me');
+    // Jellyfin 12.x ignores X-Emby-Token and authenticates via the token
+    // inside the Authorization device header (verified against 12.4, #64).
     expect(calls[0]?.init?.headers?.['X-Emby-Token']).toBe('api-***');
+    expect(calls[0]?.init?.headers?.['Authorization']).toContain('Token="api-***"');
     expect(calls[1]?.url).toBe('http://jf.local:8096/System/Info/Public');
   });
 
@@ -136,9 +139,12 @@ describe('exchangeJellyfinToken', () => {
     expect(calls[0]?.url).toBe('http://jf.local:8096/Users/AuthenticateByName');
     expect(calls[0]?.init?.method).toBe('POST');
     expect(calls[0]?.init?.headers?.['Content-Type']).toBe('application/json');
+    // Jellyfin 12.x rejects the call without device identity in
+    // Authorization, and the DTO field is Pw — verified against 12.4 (#64).
+    expect(calls[0]?.init?.headers?.['Authorization']).toContain('MediaBrowser Client="Mediarr"');
     expect(JSON.parse(calls[0]?.init?.body ?? '{}')).toEqual({
       Username: 'bob',
-      Password: 'hunter2',
+      Pw: 'hunter2',
     });
   });
 
