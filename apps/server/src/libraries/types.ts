@@ -12,6 +12,19 @@ export interface DiscoveredLibrary {
   path: string | null;
 }
 
+/**
+ * `details` keys both walkers must agree on for TV episodes (issue #86), so
+ * the TV import engine (#88) sees one shape regardless of server:
+ *
+ * - `filePath`: string — single file location (first of several)
+ * - `seasonNumber`: number — episode's season
+ * - `episodeNumber`: number — episode within the season
+ * - `seriesTitle`: string — parent series name
+ * - `seriesRatingKey`: string — Plex-only series grouping key
+ * - `providerIds`: object — Jellyfin-only, passed through as-is
+ *
+ * Keys are omitted rather than null when the server doesn't report them.
+ */
 export interface DiscoveredItem {
   /** Plex ratingKey / Jellyfin item id. */
   externalId: string;

@@ -72,6 +72,11 @@ interface JellyfinItemJson {
   CommunityRating?: unknown;
   ProviderIds?: unknown;
   ImageTags?: unknown;
+  // TV episode fields (issue #86).
+  Path?: unknown;
+  ParentIndexNumber?: unknown;
+  IndexNumber?: unknown;
+  SeriesName?: unknown;
 }
 
 interface JellyfinUpdatedJson {
@@ -146,6 +151,24 @@ function mapJellyfinItem(raw: unknown): DiscoveredItem | null {
   }
   if (typeof record.ProviderIds === 'object' && record.ProviderIds !== null) {
     details.providerIds = record.ProviderIds;
+  }
+  // TV episode fields (issue #86): file location (first of several), season
+  // and episode numbering, and the parent series name. Omitted when absent.
+  const [firstPath] = toList(record.Path).map((path) => asString(path));
+  if (firstPath !== undefined && firstPath !== null) {
+    details.filePath = firstPath;
+  }
+  const parentIndexNumber = asNumber(record.ParentIndexNumber);
+  if (parentIndexNumber !== null) {
+    details.seasonNumber = parentIndexNumber;
+  }
+  const indexNumber = asNumber(record.IndexNumber);
+  if (indexNumber !== null) {
+    details.episodeNumber = indexNumber;
+  }
+  const seriesName = asString(record.SeriesName);
+  if (seriesName !== null) {
+    details.seriesTitle = seriesName;
   }
   const imageTags =
     typeof record.ImageTags === 'object' && record.ImageTags !== null
