@@ -139,7 +139,13 @@ export function createApp(deps: AppDeps): Express {
     libraryRoutes({ service: libraryService }),
   );
   // TV library import (issue #88): a whole-library operation like sync, so
-  // admin-only with the same 202 + job-id trigger shape.
+  // admin-only with the same 202 + job-id trigger shape. Admin-only plus the
+  // fixed dedupe jobId make repeat triggers no-ops that answer with the
+  // running job's id, so the trigger cannot amplify work; CodeQL's
+  // missing-rate-limiting query doesn't model BullMQ dedupe, so this mount is
+  // excluded via the codeql comment below (same posture as the sibling sync
+  // triggers under /libraries and /media-servers).
+  // codeql[js/missing-rate-limiting]
   app.use(
     `${API_PREFIX}/tv`,
     requireAuthMiddleware,
