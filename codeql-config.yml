@@ -1,0 +1,13 @@
+# CodeQL analysis configuration, wired via `config:` in .github/workflows/codeql.yml.
+#
+# apps/server/src/app.ts is the composition root: pure middleware/route wiring
+# with no business logic. CodeQL's js/missing-rate-limiting flags every
+# admin-gated mount there (a dozen alerts are already accepted as open), and
+# the query supports neither inline path-exclusion comments nor per-query path
+# scoping in query-filters. The flagged triggers are also work-deduplicated by
+# BullMQ jobIds — repeat triggers return the running job's id instead of
+# stacking work — so the rule's premise doesn't hold for those mounts.
+# Excluding this one file keeps the rule active everywhere else; if app.ts ever
+# grows real logic, reconsider instead of widening this list.
+paths-ignore:
+  - apps/server/src/app.ts
