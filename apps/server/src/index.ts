@@ -1,6 +1,6 @@
 import { createDb, runMigrations } from '@mediarr/db';
 import { connectionOptionsFromUrl, createQueue, createWorker, JOB_NAMES } from '@mediarr/queue';
-import { tvModule } from '@mediarr/module-tv';
+import { createTvModule } from '@mediarr/module-tv';
 import type { ModuleContext } from '@mediarr/module-api';
 import { loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
@@ -83,7 +83,7 @@ async function main(): Promise<void> {
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();
-  registry.register(tvModule);
+  registry.register(createTvModule({ tmdbApiKey: config.tmdbApiKey }));
 
   const moduleCtx: ModuleContext = {
     db,

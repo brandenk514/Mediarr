@@ -23,6 +23,14 @@ const EnvSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, 'CREDENTIAL_KEY must be 64 hex characters (openssl rand -hex 32)')
     .optional(),
+  // TMDB API key (v3 key or v4 read token) for TV metadata lookups
+  // (issue #23). Optional: without it the TV module's metadata routes answer
+  // provider_not_configured. An empty value counts as unset — compose always
+  // exports the variable.
+  TMDB_API_KEY: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().trim().min(1).max(256).optional(),
+  ),
 });
 
 export interface ServerConfig {
@@ -38,6 +46,7 @@ export interface ServerConfig {
   adminUsername?: string;
   adminPassword?: string;
   credentialKey?: string;
+  tmdbApiKey?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -62,5 +71,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     adminUsername: e.ADMIN_USERNAME,
     adminPassword: e.ADMIN_PASSWORD,
     credentialKey: e.CREDENTIAL_KEY,
+    tmdbApiKey: e.TMDB_API_KEY,
   };
 }
