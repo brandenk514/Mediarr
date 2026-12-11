@@ -44,6 +44,13 @@ const META_FIGHT_CLUB =
 const META_NO_DATES =
   '<Metadata ratingKey="3" title="Bare" type="movie" addedAt="0" />';
 
+// Episode metadata with the Media/Part file location and series-linkage
+// attributes the TV import (issue #86) relies on.
+const META_EPISODE =
+  '<Metadata ratingKey="10" key="/library/metadata/10" guid="xmldoc://abc" title="Pilot" type="episode" parentIndex="1" index="1" grandparentTitle="Breaking Bad" grandparentRatingKey="5" parentRatingKey="6" addedAt="1234567890">' +
+  '<Media videoResolution="1080" id="9" duration="1"><Part file="/data/tv/Breaking Bad S01E01 Pilot.mkv" /></Media>' +
+  '</Metadata>';
+
 function itemsPage(totalSize: number, metas: string[]): string {
   return `<MediaContainer totalSize="${totalSize}" size="${metas.length}" offset="0">${metas.join('')}</MediaContainer>`;
 }
@@ -138,6 +145,33 @@ describe('walkPlexItems', () => {
       updatedAt: new Date(1_600_000_000_000),
       details: { originallyAvailableAt: '1994-10-14' },
     });
+  });
+
+  it('captures episode file paths, numbering and series linkage (issue #86)', async () => {
+    const { fn } = fakeFetch([{ xml: itemsPage(1, [META_EPISODE]) }]);
+    const [item] = await walkPlexItems('http://plex.local:32400', '2', 'tok***', fn);
+    expect(item).toMatchObject({
+      externalId: '10',
+      title: 'Pilot',
+      contentType: 'episode',
+      details: {
+        filePath: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        seriesTitle: 'Breaking Bad',
+        seriesRatingKey: '5',
+      },
+    });
+  });
+
+  it('takes the first Part when an episode has several', async () => {
+    const multi =
+      '<Metadata ratingKey="11" title="Pilot" type="episode" parentIndex="1" index="1">' +
+      '<Media id="9"><Part file="/data/a.mkv" /><Part file="/data/b.mkv" /></Media>' +
+      '</Metadata>';
+    const { fn } = fakeFetch([{ xml: itemsPage(1, [multi]) }]);
+    const [item] = await walkPlexItems('http://plex.local:32400', '2', 'tok***', fn);
+    expect(item?.details).toMatchObject({ filePath: '/data/a.mkv' });
   });
 
   it('treats zero and missing timestamps as unknown and skips titleless metadata', async () => {

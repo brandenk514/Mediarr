@@ -98,6 +98,30 @@ function mapPlexMetadata(raw: unknown): DiscoveredItem | null {
   if (originallyAvailableAt !== null) {
     details.originallyAvailableAt = originallyAvailableAt;
   }
+  // TV episode fields (issue #86): file location from the first Media/Part,
+  // plus the numbering and series-linkage attributes. Omitted when absent —
+  // movies simply don't carry them.
+  const media = asNode(toList(attrs['Media'])[0]);
+  const partFile = asString(asNode(toList(media['Part'])[0])['@_file']);
+  if (partFile !== null) {
+    details.filePath = partFile;
+  }
+  const parentIndex = asNumeric(attrs['@_parentIndex']);
+  if (parentIndex !== null) {
+    details.seasonNumber = parentIndex;
+  }
+  const episodeIndex = asNumeric(attrs['@_index']);
+  if (episodeIndex !== null) {
+    details.episodeNumber = episodeIndex;
+  }
+  const grandparentTitle = asString(attrs['@_grandparentTitle']);
+  if (grandparentTitle !== null) {
+    details.seriesTitle = grandparentTitle;
+  }
+  const grandparentRatingKey = asString(attrs['@_grandparentRatingKey']);
+  if (grandparentRatingKey !== null) {
+    details.seriesRatingKey = grandparentRatingKey;
+  }
   return {
     externalId,
     title,

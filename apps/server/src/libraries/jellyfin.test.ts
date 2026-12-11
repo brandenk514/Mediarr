@@ -170,6 +170,36 @@ describe('walkJellyfinItems', () => {
     });
   });
 
+  it('captures episode file paths, numbering and series name (issue #86)', async () => {
+    const episode = {
+      Id: 'e1',
+      Name: 'Pilot',
+      Type: 'Episode',
+      ParentIndexNumber: 1,
+      IndexNumber: 1,
+      Path: ['/data/tv/Breaking Bad S01E01 Pilot.mkv', '/data/extra/dup.mkv'],
+      SeriesName: 'Breaking Bad',
+      ProviderIds: { Tmdb: '1396', Tvdb: '81189' },
+      DateCreated: TICKS_2020,
+      DateModified: TICKS_2020,
+    };
+    const { fn } = fakeFetch([{ body: { Items: [episode], TotalRecordCount: 1 } }]);
+    const [item] = await walkJellyfinItems('http://jf.local:8096', 'api-key', 'folder-2', fn);
+    expect(item).toMatchObject({
+      externalId: 'e1',
+      contentType: 'episode',
+      // Tvdb outranks Tmdb in the guid precedence list.
+      guid: 'tvdb://81189',
+      details: {
+        providerIds: { Tmdb: '1396', Tvdb: '81189' },
+        filePath: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        seriesTitle: 'Breaking Bad',
+      },
+    });
+  });
+
   it('stops on an empty page even when the server overstates the total', async () => {
     const { fn, calls } = fakeFetch([{ body: { Items: [], TotalRecordCount: 999 } }]);
     const items = await walkJellyfinItems('http://jf.local:8096', 'api-key', 'folder-1', fn);
