@@ -43,6 +43,11 @@ See the [README](README.md) for the full configuration table.
   with `npm run verify:import` (throwaway `postgres:18-alpine` container;
   needs `npm run build` first). Full deployment-path E2Es live in
   `scripts/e2e/` (see its README).
+- CodeQL workflow/config changes must pass `npm run check:codeql` before
+  push — the pre-push hook runs it automatically. It catches the wiring
+  traps that cost PR #91 four pushes: init's `config` input takes inline
+  YAML content while `config-file` takes a path, and a config file no step
+  references is silently dead.
 
 ## Commit style
 
