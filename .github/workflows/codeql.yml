@@ -20,9 +20,10 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript
-          # Query suite lives in the config file: codeql-action@v4 fails to
-          # merge a `queries` input with a `config` file.
-          config: codeql-config.yml
+          # Query suite lives in the config file. init's `config` input takes an
+          # inline YAML string (and takes precedence over `config-file`);
+          # `config-file` takes the path to the config file.
+          config-file: codeql-config.yml
       - uses: github/codeql-action/analyze@v4
         with:
           category: '/language:javascript-typescript'

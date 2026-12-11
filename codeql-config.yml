@@ -1,4 +1,5 @@
-# CodeQL analysis configuration, wired via `config:` in .github/workflows/codeql.yml.
+# CodeQL analysis configuration, wired via `config-file:` (a path; the `config`
+# input would expect inline YAML content) in .github/workflows/codeql.yml.
 #
 # apps/server/src/app.ts is the composition root: pure middleware/route wiring
 # with no business logic. CodeQL's js/missing-rate-limiting flags every
@@ -9,8 +10,8 @@
 # stacking work — so the rule's premise doesn't hold for those mounts.
 # Excluding this one file keeps the rule active everywhere else; if app.ts ever
 # grows real logic, reconsider instead of widening this list.
-# Query suite, moved out of the workflow input because codeql-action@v4
-# fails to merge a `queries` input with a `config` file.
+# Query suite, kept in this file so it travels with the config; the workflow
+# references it through init's `config-file` path input.
 queries:
   - uses: security-extended
 
