@@ -105,6 +105,38 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Guards numeric path segments at the client boundary: the route layer
+ * validates with zod, but the provider must not trust callers — a
+ * non-integer here would corrupt the request URL's structure.
+ */
+function toPathId(value: number, name: string): number {
+  if (!Number.isInteger(value) || value < 0 || value > 2_147_483_647) {
+    throw new TypeError(`TMDB request rejected: invalid ${name}`);
+  }
+  return value;
+}
+
+/**
+ * Builds request URLs against the fixed TMDB host. Path segments are fixed
+ * strings or guard-validated integers; all user input goes through
+ * searchParams, where the URL API encodes it — the host and scheme can
+ * never be influenced by callers.
+ */
+const TMDB_API_VERSION_PATH = new URL(TMDB_BASE_URL).pathname; // '/3'
+
+function buildTmdbUrl(
+  pathSegments: ReadonlyArray<string | number>,
+  query: Record<string, string | number> = {},
+): string {
+  const url = new URL(TMDB_BASE_URL);
+  url.pathname = `${TMDB_API_VERSION_PATH}/${pathSegments.map(String).join('/')}`;
+  for (const [key, value] of Object.entries(query)) {
+    url.searchParams.set(key, String(value));
+  }
+  return url.toString();
+}
+
 interface CacheEntry {
   expiresAt: number;
   value: unknown;
@@ -112,6 +144,13 @@ interface CacheEntry {
 
 export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider {
   const fetchImpl: TmdbFetch = options.fetchImpl ?? globalThis.fetch;
+  // TMDB accepts two credential shapes: v3 API keys travel as the api_key
+  // query parameter; v4 read tokens are JWTs and travel as bearer tokens.
+  const useBearer = /^ey[^.]+\.[^.]+\.[^.]+$/.test(options.apiKey);
+  const authQuery: Record<string, string> = useBearer ? {} : { api_key: options.apiKey };
+  const authHeader: Record<string, string> = useBearer
+    ? { authorization: `Bearer ${options.apiKey}` }
+    : {};
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? defaultSleep;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -137,8 +176,8 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
 
     let response: TmdbFetchResponse;
     try {
-      response = await fetchImpl(`${TMDB_BASE_URL}${path}`, {
-        headers: { accept: 'application/json' },
+      response = await fetchImpl(path, {
+        headers: { accept: 'application/json', ...authHeader },
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -176,8 +215,8 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
 
   return {
     async searchSeries(query: string): Promise<TvMetadataSearchHit[]> {
-      const path = `/search/tv?query=${encodeURIComponent(query)}&page=1`;
-      const body = await request(path, searchResponseSchema);
+      const url = buildTmdbUrl(['search', 'tv'], { query, page: 1, ...authQuery });
+      const body = await request(url, searchResponseSchema);
       return body.results.slice(0, SEARCH_PAGE_SIZE).map((hit) => ({
         tmdbId: hit.id,
         title: hit.name,
@@ -188,7 +227,8 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
     },
 
     async getSeries(tmdbId: number): Promise<TvMetadataSeries | null> {
-      const body = await request(`/tv/${tmdbId}`, seriesResponseSchema);
+      const url = buildTmdbUrl(['tv', toPathId(tmdbId, 'series id')], authQuery);
+      const body = await request(url, seriesResponseSchema);
       return {
         tmdbId: body.id,
         title: body.name,
@@ -205,8 +245,11 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
     },
 
     async getSeasonEpisodes(tmdbId: number, seasonNumber: number): Promise<TvMetadataEpisode[]> {
-      const path = `/tv/${tmdbId}/season/${seasonNumber}`;
-      const body = await request(path, seasonResponseSchema);
+      const url = buildTmdbUrl(
+        ['tv', toPathId(tmdbId, 'series id'), 'season', toPathId(seasonNumber, 'season number')],
+        authQuery,
+      );
+      const body = await request(url, seasonResponseSchema);
       return body.episodes.map((episode) => ({
         seasonNumber,
         episodeNumber: episode.episode_number,

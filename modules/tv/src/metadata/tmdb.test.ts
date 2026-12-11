@@ -12,11 +12,14 @@ interface FakeResponseSpec {
 function fakeFetch(specs: FakeResponseSpec[]): {
   impl: TmdbFetch;
   urls: string[];
+  inits: Array<{ headers?: Record<string, string> } | undefined>;
 } {
   const urls: string[] = [];
+  const inits: Array<{ headers?: Record<string, string> } | undefined> = [];
   let call = 0;
-  const impl: TmdbFetch = async (url) => {
+  const impl: TmdbFetch = async (url, init) => {
     urls.push(url);
+    inits.push(init);
     const spec = specs[Math.min(call, specs.length - 1)] ?? { status: 200, body: {} };
     call += 1;
     return {
@@ -27,7 +30,7 @@ function fakeFetch(specs: FakeResponseSpec[]): {
       },
     } satisfies TmdbFetchResponse;
   };
-  return { impl, urls };
+  return { impl, urls, inits };
 }
 
 const SEARCH_BODY = {
@@ -96,8 +99,10 @@ describe('createTmdbClient — parsing', () => {
     const { impl, urls } = fakeFetch([{ status: 200, body: SEARCH_BODY }]);
     const hits = await client({ fetchImpl: impl }).searchSeries('game of thrones');
 
-    expect(urls[0]).toContain('/search/tv?query=game%20of%20thrones');
-    expect(urls[0]).toContain('page=1');
+    // URLSearchParams encodes spaces as '+'; both forms are valid query encoding.
+    expect(urls[0]).toBe(
+      'https://api.themoviedb.org/3/search/tv?query=game+of+thrones&page=1&api_key=test-key',
+    );
     expect(hits).toEqual([
       {
         tmdbId: 1399,
@@ -195,6 +200,34 @@ describe('createTmdbClient — error mapping', () => {
       throw new TypeError('fetch failed');
     };
     await expectReason(client({ fetchImpl: offline }).getSeries(1), 'unreachable');
+  });
+
+  it('rejects non-integer ids before any request leaves', async () => {
+    const { impl, urls } = fakeFetch([]);
+    const provider = client({ fetchImpl: impl });
+
+    await expect(provider.getSeries(1.5)).rejects.toThrow(TypeError);
+    await expect(provider.getSeries(-1)).rejects.toThrow(TypeError);
+    await expect(provider.getSeasonEpisodes(1399, Number.NaN)).rejects.toThrow(TypeError);
+    expect(urls).toHaveLength(0);
+  });
+
+  it('sends a v3 key as the api_key query parameter, not a header', async () => {
+    const { impl, urls, inits } = fakeFetch([{ status: 200, body: SERIES_BODY }]);
+    await client({ fetchImpl: impl, apiKey: 'v3key123' }).getSeries(1399);
+
+    expect(urls[0]).toContain('api_key=v3key123');
+    expect(inits[0]?.headers?.authorization).toBeUndefined();
+  });
+
+  it('sends a v4 read token (JWT) as a bearer header, without the query param', async () => {
+    const { impl, urls, inits } = fakeFetch([{ status: 200, body: SERIES_BODY }]);
+    // Real v4 read tokens are JWTs whose first segment starts with "eyJ".
+    const jwt = `eyJ${btoa('{"alg":"HS256"}')}.payload.sig`;
+    await client({ fetchImpl: impl, apiKey: jwt }).getSeries(1399);
+
+    expect(urls[0]).not.toContain('api_key');
+    expect(inits[0]?.headers?.authorization).toBe(`Bearer ${jwt}`);
   });
 
   it('never leaks the API key or upstream body into error messages', async () => {
