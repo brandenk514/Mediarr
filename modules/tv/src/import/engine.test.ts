@@ -1,0 +1,223 @@
+import { describe, expect, it, vi } from 'vitest';
+import { runTvImport } from './engine.js';
+import type { TvEpisodeWrite, TvImportItemRow, TvImportStore } from './store.js';
+
+interface FakeState {
+  items: TvImportItemRow[];
+  series: Array<{ id: string; title: string; tmdbId: number | null }>;
+  seasons: Array<{ id: string; seriesId: string; seasonNumber: number }>;
+  episodes: TvEpisodeWrite[];
+}
+
+function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: FakeState } {
+  const full: FakeState = { items: [], series: [], seasons: [], episodes: [], ...state };
+  let nextId = 1;
+  const store: TvImportStore & { state: FakeState } = {
+    state: full,
+    listEpisodeItems: vi.fn(async () => full.items),
+    findSeriesByTmdbId: vi.fn(async (tmdbId: number) => {
+      return full.series.find((series) => series.tmdbId === tmdbId) ?? null;
+    }),
+    findSeriesByTitle: vi.fn(async (title: string) => {
+      return full.series.find((series) => series.title === title) ?? null;
+    }),
+    createSeries: vi.fn(async (row: { title: string; tmdbId: number | null }) => {
+      const created = { id: `series-${nextId++}`, ...row };
+      full.series.push(created);
+      return { id: created.id };
+    }),
+    findSeason: vi.fn(async (seriesId: string, seasonNumber: number) => {
+      return full.seasons.find((season) => season.seriesId === seriesId && season.seasonNumber === seasonNumber) ?? null;
+    }),
+    createSeason: vi.fn(async (seriesId: string, seasonNumber: number) => {
+      const created = { id: `season-${nextId++}`, seriesId, seasonNumber };
+      full.seasons.push(created);
+      return { id: created.id };
+    }),
+    upsertEpisode: vi.fn(async (row: TvEpisodeWrite) => {
+      full.episodes.push(row);
+    }),
+  };
+  return store;
+}
+
+function item(id: string, details: Record<string, unknown> | null, title = 'Pilot'): TvImportItemRow {
+  return { id, title, details };
+}
+
+describe('runTvImport — attribution', () => {
+  it('imports a fully-reported jellyfin-style episode', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          seriesTitle: 'Breaking Bad',
+          providerIds: { Tmdb: '1396', Tvdb: '81189' },
+        }),
+      ],
+    });
+    const summary = await runTvImport(store);
+
+    expect(store.state.series).toEqual([
+      { id: 'series-1', title: 'Breaking Bad', tmdbId: 1396 },
+    ]);
+    expect(store.state.seasons).toEqual([{ id: 'season-2', seriesId: 'series-1', seasonNumber: 1 }]);
+    expect(store.state.episodes).toEqual([
+      {
+        seasonId: 'season-2',
+        episodeNumber: '1',
+        title: 'Pilot',
+        mediaItemId: 'mi-1',
+        filePath: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
+      },
+    ]);
+    expect(summary).toEqual({
+      itemsScanned: 1,
+      seriesCreated: 1,
+      seriesMatched: 0,
+      episodesWritten: 1,
+      unparsed: [],
+      parseSuccessRate: 1,
+    });
+  });
+
+  it('falls back to filename parsing when the server reports no numbering', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: '/data/tv/Show/Show.S02E05.mkv', seriesTitle: 'Show' })],
+    });
+    await runTvImport(store);
+
+    expect(store.state.seasons[0]?.seasonNumber).toBe(2);
+    expect(store.state.episodes[0]?.episodeNumber).toBe('5');
+  });
+
+  it('writes one row per episode for multi-episode files', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: '/data/tv/Show.S01E02E03.mkv', seriesTitle: 'Show' })],
+    });
+    const summary = await runTvImport(store);
+
+    expect(store.state.episodes.map((row) => row.episodeNumber)).toEqual(['2', '3']);
+    expect(summary.episodesWritten).toBe(2);
+    expect(summary.itemsScanned).toBe(1);
+    expect(summary.parseSuccessRate).toBe(1);
+  });
+
+  it('prefers walker numbering over the filename', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/data/tv/Show.S99E99.mkv',
+          seasonNumber: 3,
+          episodeNumber: 7,
+          seriesTitle: 'Show',
+        }),
+      ],
+    });
+    await runTvImport(store);
+    expect(store.state.episodes[0]).toMatchObject({ episodeNumber: '7' });
+    expect(store.state.seasons[0]).toMatchObject({ seasonNumber: 3 });
+  });
+});
+
+describe('runTvImport — series matching', () => {
+  it('matches an existing series by tmdb id without creating', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/x.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          seriesTitle: 'Different Local Name',
+          providerIds: { Tmdb: 1396 },
+        }),
+      ],
+      series: [{ id: 'series-existing', title: 'Breaking Bad', tmdbId: 1396 }],
+    });
+    const summary = await runTvImport(store);
+
+    expect(store.state.series).toHaveLength(1);
+    expect(summary.seriesMatched).toBe(1);
+    expect(summary.seriesCreated).toBe(0);
+    expect(store.state.episodes[0]?.seasonId).toBeTruthy();
+  });
+
+  it('matches by exact title when no provider id is reported', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/x.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          seriesTitle: 'Show',
+        }),
+      ],
+      series: [{ id: 'series-existing', title: 'Show', tmdbId: null }],
+    });
+    const summary = await runTvImport(store);
+    expect(summary.seriesMatched).toBe(1);
+    expect(store.state.series).toHaveLength(1);
+  });
+
+  it('reuses an existing season and caches per series+season', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', { filePath: '/a.mkv', seasonNumber: 1, episodeNumber: 1, seriesTitle: 'Show' }),
+        item('mi-2', { filePath: '/b.mkv', seasonNumber: 1, episodeNumber: 2, seriesTitle: 'Show' }),
+      ],
+    });
+    await runTvImport(store);
+
+    expect(store.state.seasons).toHaveLength(1);
+    expect(store.findSeason).toHaveBeenCalledTimes(1);
+    expect(store.createSeason).toHaveBeenCalledTimes(1);
+    expect(store.state.episodes).toHaveLength(2);
+  });
+});
+
+describe('runTvImport — unparsed reporting', () => {
+  it('reports items that cannot be attributed, with static reasons only', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-nofile', { seasonNumber: 1, episodeNumber: 1, seriesTitle: 'Show' }),
+        item('mi-noseries', { filePath: '/data/tv/Show.S01E01.mkv' }, 'No series name'),
+        item('mi-garbage', { filePath: '/data/tv/random.mkv', seriesTitle: 'Show' }),
+        item('mi-noseason', { filePath: '/data/tv/Show - Episode 5.mkv', seriesTitle: 'Show' }),
+        item('mi-ok', { filePath: '/data/tv/Show.S01E01.mkv', seriesTitle: 'Show' }),
+      ],
+    });
+    const summary = await runTvImport(store);
+
+    expect(summary.unparsed).toEqual([
+      { itemId: 'mi-nofile', reason: 'no_file' },
+      { itemId: 'mi-noseries', reason: 'no_series' },
+      { itemId: 'mi-garbage', reason: 'no_numbering' },
+      { itemId: 'mi-noseason', reason: 'no_season' },
+    ]);
+    expect(summary.itemsScanned).toBe(5);
+    expect(summary.episodesWritten).toBe(1);
+    expect(summary.parseSuccessRate).toBe(0.2);
+  });
+
+  it('never puts a path or filename into the summary', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: '/secret/library/Show.mkv', seriesTitle: 'Show' })],
+    });
+    const summary = await runTvImport(store);
+    expect(JSON.stringify(summary)).not.toContain('/secret');
+  });
+
+  it('returns a null success rate for an empty library', async () => {
+    const summary = await runTvImport(fakeStore());
+    expect(summary).toEqual({
+      itemsScanned: 0,
+      seriesCreated: 0,
+      seriesMatched: 0,
+      episodesWritten: 0,
+      unparsed: [],
+      parseSuccessRate: null,
+    });
+  });
+});

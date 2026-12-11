@@ -9,6 +9,20 @@ import {
   type TvMetadataProvider,
 } from './metadata/types.js';
 
+export {
+  runTvImport,
+  type TvImportSummary,
+  type TvUnparsedReason,
+} from './import/engine.js';
+export {
+  createTvImportStore,
+  type TvEpisodeWrite,
+  type TvImportItemRow,
+  type TvImportStore,
+  type TvSeriesRow,
+} from './import/store.js';
+export { parseEpisodePath, type FilenameParseResult } from './import/filename.js';
+
 export interface TvModuleOptions {
   /**
    * TMDB API key (v3). Optional: without it the metadata routes answer

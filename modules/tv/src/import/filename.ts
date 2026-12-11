@@ -24,26 +24,20 @@ export type FilenameParseResult =
   | { kind: 'parsed'; seasonNumber: number; episodes: number[] }
   | { kind: 'unparsed'; reason: FilenameParseReason };
 
-/** Digits must not run into more digits or letters ("1080p", "x264" stay out). */
-const DIGIT_BOUNDARY = '(?![0-9a-z])';
-
 /**
  * SxxExx with optional multi-episode continuations. The continuation group
  * accepts "E03" (joined or separated), "-03" and " 03" forms; separators are
  * normalized to spaces beforehand, so only the E-prefix or bare digits can
- * continue. A bare-number continuation like " 720" is indistinguishable from
- * an episode number and parsed as one — documented trade-off.
+ * continue. The trailing lookahead keeps quality tokens out ("1080p" can't
+ * become an episode number). A bare-number continuation like " 720" is
+ * indistinguishable from an episode number and parsed as one — documented
+ * trade-off.
  */
-const SEASON_EPISODE_PATTERN = new RegExp(
-  String.raw`(?:^|[^0-9a-z])s(\d{1,3})\s*e(\d{1,3})((?:\s*e?\s*\d{1,3})*)${DIGIT_BOUNDARY}`,
-  'gi',
-);
+const SEASON_EPISODE_PATTERN =
+  /(?:^|[^0-9a-z])s(\d{1,3})\s*e(\d{1,3})((?:\s*e?\s*\d{1,3})*)(?![0-9a-z])/gi;
 
 /** 1x02 shorthand; the lookbehind keeps "1080x1920"-style resolutions out. */
-const SHORTHAND_PATTERN = new RegExp(
-  String.raw`(?<![0-9])(\d{1,3})x(\d{1,3})${DIGIT_BOUNDARY}`,
-  'gi',
-);
+const SHORTHAND_PATTERN = /(?<![0-9])(\d{1,3})x(\d{1,3})(?![0-9a-z])/gi;
 
 const EPISODE_WORD_PATTERN = /(?:^|[^0-9a-z])(?:episode|ep)\.?\s*(\d{1,3})/i;
 

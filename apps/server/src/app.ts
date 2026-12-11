@@ -16,6 +16,7 @@ import { mediaServerRoutes } from './media-servers/routes.js';
 import { createLibraryStore } from './libraries/store.js';
 import { createLibraryService } from './libraries/service.js';
 import { libraryRoutes } from './libraries/routes.js';
+import { createTvImportTrigger, tvImportRoutes } from './tv-import/routes.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { rootFolderRoutes } from './root-folders/routes.js';
@@ -136,6 +137,14 @@ export function createApp(deps: AppDeps): Express {
     requireAuthMiddleware,
     requireAdmin,
     libraryRoutes({ service: libraryService }),
+  );
+  // TV library import (issue #88): a whole-library operation like sync, so
+  // admin-only with the same 202 + job-id trigger shape.
+  app.use(
+    `${API_PREFIX}/tv`,
+    requireAuthMiddleware,
+    requireAdmin,
+    tvImportRoutes({ triggerImport: createTvImportTrigger(deps.enqueueJob) }),
   );
   // Root folders say where each module's content lives (issue #22) — likewise
   // admin-only infrastructure configuration.

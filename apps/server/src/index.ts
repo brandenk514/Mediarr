@@ -1,6 +1,6 @@
 import { createDb, runMigrations } from '@mediarr/db';
 import { connectionOptionsFromUrl, createQueue, createWorker, JOB_NAMES } from '@mediarr/queue';
-import { createTvModule } from '@mediarr/module-tv';
+import { createTvImportStore, createTvModule, runTvImport } from '@mediarr/module-tv';
 import type { ModuleContext } from '@mediarr/module-api';
 import { loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
@@ -55,6 +55,10 @@ async function main(): Promise<void> {
     [JOB_NAMES.mediaServerHealth]: async () => {
       const sweep = await runMediaServerHealthCheck(mediaServerHealthService, logger);
       logger.info(sweep, 'Media server health sweep completed');
+    },
+    [JOB_NAMES.tvImport]: async () => {
+      const summary = await runTvImport(createTvImportStore(db));
+      logger.info(summary, 'TV import completed');
     },
   });
   // BullMQ 6 job schedulers are idempotent by id: restarting Mediarr updates
