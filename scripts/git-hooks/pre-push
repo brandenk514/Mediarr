@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 #
-# Plain git pre-push hook: runs the full preflight before any push, regardless
-# of tooling. Install per clone with scripts/install-hooks.sh.
+# Plain git pre-push hook: runs the fast CodeQL config check first, then the
+# full preflight, before any push, regardless of tooling. Install per clone
+# with scripts/install-hooks.sh.
 set -uo pipefail
 
 repo="$(git rev-parse --show-toplevel)"
+if ! bash "$repo/scripts/check-codeql.sh"; then
+  echo "BLOCKED: CodeQL workflow/config check failed — fix the problems above (details: scripts/check-codeql.sh) before pushing." >&2
+  exit 1
+fi
 exec "$repo/scripts/ci-preflight.sh"
