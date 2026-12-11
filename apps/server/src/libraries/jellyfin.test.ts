@@ -171,20 +171,24 @@ describe('walkJellyfinItems', () => {
   });
 
   it('captures episode file paths, numbering and series name (issue #86)', async () => {
+    // Real Jellyfin 12.4 returns Path as a single string, and only when the
+    // walk requests Fields=Path — listing payloads omit it otherwise (found
+    // during live verification of #25 on 2026-12-11).
     const episode = {
       Id: 'e1',
       Name: 'Pilot',
       Type: 'Episode',
       ParentIndexNumber: 1,
       IndexNumber: 1,
-      Path: ['/data/tv/Breaking Bad S01E01 Pilot.mkv', '/data/extra/dup.mkv'],
+      Path: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
       SeriesName: 'Breaking Bad',
       ProviderIds: { Tmdb: '1396', Tvdb: '81189' },
       DateCreated: TICKS_2020,
       DateModified: TICKS_2020,
     };
-    const { fn } = fakeFetch([{ body: { Items: [episode], TotalRecordCount: 1 } }]);
+    const { fn, calls } = fakeFetch([{ body: { Items: [episode], TotalRecordCount: 1 } }]);
     const [item] = await walkJellyfinItems('http://jf.local:8096', 'api-key', 'folder-2', fn);
+    expect(calls[0]?.url).toContain('Fields=Path');
     expect(item).toMatchObject({
       externalId: 'e1',
       contentType: 'episode',

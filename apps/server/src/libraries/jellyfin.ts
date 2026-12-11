@@ -233,9 +233,12 @@ export async function walkJellyfinItems(
   const items: DiscoveredItem[] = [];
   let startIndex = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
+    // Jellyfin 12.x omits Path from /Items listing payloads unless Fields=Path
+    // is requested — verified against a live 12.4 during #25 verification,
+    // where filePath never populated without it.
     const path =
       `/Items?ParentId=${encodeURIComponent(parentId)}&Recursive=true` +
-      `&StartIndex=${startIndex}&Limit=${ITEM_PAGE_SIZE}`;
+      `&StartIndex=${startIndex}&Limit=${ITEM_PAGE_SIZE}&Fields=Path`;
     const body = (await jellyfinGet(baseUrl, token, path, fetchImpl)) as JellyfinItemsPageJson | null;
     const pageItems = toList(body?.Items);
     for (const raw of pageItems) {
