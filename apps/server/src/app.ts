@@ -146,12 +146,7 @@ export function createApp(deps: AppDeps): Express {
   // excluded via the codeql comment below (same posture as the sibling sync
   // triggers under /libraries and /media-servers).
   // codeql[js/missing-rate-limiting]
-  app.use(
-    `${API_PREFIX}/tv`,
-    requireAuthMiddleware,
-    requireAdmin,
-    tvImportRoutes({ triggerImport: createTvImportTrigger(deps.enqueueJob) }),
-  );
+  app.use(`${API_PREFIX}/tv`, requireAuthMiddleware, requireAdmin, tvImportRoutes({ triggerImport: createTvImportTrigger(deps.enqueueJob) }));
   // Root folders say where each module's content lives (issue #22) — likewise
   // admin-only infrastructure configuration.
   app.use(
