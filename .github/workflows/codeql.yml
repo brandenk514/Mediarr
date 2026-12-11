@@ -20,7 +20,8 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript
-          queries: security-extended
+          # Query suite lives in the config file: codeql-action@v4 fails to
+          # merge a `queries` input with a `config` file.
           config: codeql-config.yml
       - uses: github/codeql-action/analyze@v4
         with:
