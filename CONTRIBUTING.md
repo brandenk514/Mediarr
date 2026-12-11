@@ -39,6 +39,10 @@ See the [README](README.md) for the full configuration table.
   (`packages/module-api/src/index.ts`). Read `QWEN.md` for the architecture map.
 - Tests live next to the code (`*.test.ts`) and run via root `npm test`
   (vitest). Test decision logic and security-sensitive paths, not plumbing.
+- Changes to a library import engine are verified against a real database
+  with `npm run verify:import` (throwaway `postgres:18-alpine` container;
+  needs `npm run build` first). Full deployment-path E2Es live in
+  `scripts/e2e/` (see its README).
 
 ## Commit style
 

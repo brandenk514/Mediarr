@@ -27,6 +27,7 @@
     "dev:web": "npm run dev -w @mediarr/web",
     "db:generate": "npm run db:generate -w @mediarr/db",
     "db:migrate": "npm run db:migrate -w @mediarr/db",
+    "verify:import": "node scripts/tv-import-e2e.mjs",
     "preflight": "bash scripts/ci-preflight.sh"
   },
   "devDependencies": {
