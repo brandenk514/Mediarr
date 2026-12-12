@@ -1,0 +1,105 @@
+import { and, asc, eq, gte, isNull, lte, lt } from 'drizzle-orm';
+import { schema, type MediarrDb } from '@mediarr/db';
+import type { TvCalendarEpisodeDto } from '@mediarr/shared';
+
+/**
+ * Query surface the calendar / missing-episode routes (issue #102) need, so
+ * route logic is testable without a live Postgres — same pattern as
+ * TvImportStore in import/store.ts.
+ */
+
+/** One episode joined to its series/season context. */
+export interface TvCalendarEpisodeRow {
+  episodeId: string;
+  seriesId: string;
+  seriesTitle: string;
+  seasonNumber: number;
+  episodeNumber: string;
+  title: string | null;
+  airDate: Date;
+  stillUrl: string | null;
+  monitored: boolean;
+  mediaItemId: string | null;
+  filePath: string | null;
+}
+
+export interface TvCalendarStore {
+  /**
+   * Episodes with an air date inside [start, end] (both bounds inclusive),
+   * ordered by air date then series title. Episodes without an air date can
+   * be neither upcoming nor missing, so they never appear.
+   */
+  listEpisodesInWindow(start: Date, end: Date): Promise<TvCalendarEpisodeRow[]>;
+  /**
+   * Sonarr's missing definition: monitored ∧ aired (airDate strictly before
+   * `now`) ∧ no file linked (mediaItemId and filePath both null). Unaired or
+   * unmonitored episodes are never "missing"; episode air date drives this,
+   * not the series-level monitored flag.
+   */
+  listMissingEpisodes(now: Date): Promise<TvCalendarEpisodeRow[]>;
+}
+
+/** Serializes a store row into the shared calendar/missing DTO shape. */
+export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpisodeDto {
+  return {
+    episodeId: row.episodeId,
+    seriesId: row.seriesId,
+    seriesTitle: row.seriesTitle,
+    seasonNumber: row.seasonNumber,
+    episodeNumber: row.episodeNumber,
+    title: row.title,
+    airDate: row.airDate.toISOString(),
+    stillUrl: row.stillUrl,
+    monitored: row.monitored,
+    hasFile: row.mediaItemId !== null || row.filePath !== null,
+  };
+}
+
+export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
+  // Built per query so constructing the store never touches ctx.db — the
+  // module builds it eagerly at router creation.
+  function base() {
+    return db
+      .select({
+        episodeId: schema.tvEpisodes.id,
+        seriesId: schema.tvSeries.id,
+        seriesTitle: schema.tvSeries.title,
+        seasonNumber: schema.tvSeasons.seasonNumber,
+        episodeNumber: schema.tvEpisodes.episodeNumber,
+        title: schema.tvEpisodes.title,
+        airDate: schema.tvEpisodes.airDate,
+        stillUrl: schema.tvEpisodes.stillUrl,
+        monitored: schema.tvEpisodes.monitored,
+        mediaItemId: schema.tvEpisodes.mediaItemId,
+        filePath: schema.tvEpisodes.filePath,
+      })
+      .from(schema.tvEpisodes)
+      .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+      .innerJoin(schema.tvSeries, eq(schema.tvSeasons.seriesId, schema.tvSeries.id));
+  }
+  const order = [asc(schema.tvEpisodes.airDate), asc(schema.tvSeries.title)];
+
+  return {
+    async listEpisodesInWindow(start, end) {
+      // gte/lte against a nullable column already excludes NULL air dates.
+      const rows = await base()
+        .where(and(gte(schema.tvEpisodes.airDate, start), lte(schema.tvEpisodes.airDate, end)))
+        .orderBy(...order);
+      return rows.map((row) => ({ ...row, airDate: row.airDate as Date }));
+    },
+
+    async listMissingEpisodes(now) {
+      const rows = await base()
+        .where(
+          and(
+            lt(schema.tvEpisodes.airDate, now),
+            eq(schema.tvEpisodes.monitored, true),
+            isNull(schema.tvEpisodes.mediaItemId),
+            isNull(schema.tvEpisodes.filePath),
+          ),
+        )
+        .orderBy(...order);
+      return rows.map((row) => ({ ...row, airDate: row.airDate as Date }));
+    },
+  };
+}

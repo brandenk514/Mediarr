@@ -275,6 +275,43 @@ export const TV_METADATA_EPISODE = z.object({
 });
 export type TvMetadataEpisode = z.infer<typeof TV_METADATA_EPISODE>;
 
+/**
+ * One episode entry in a calendar window or the missing-episode list
+ * (issue #102). Calendar and missing rows always carry an air date —
+ * rows without one are neither upcoming nor "missing".
+ */
+export const TV_CALENDAR_EPISODE_DTO = z.object({
+  episodeId: z.string(),
+  seriesId: z.string(),
+  seriesTitle: z.string(),
+  seasonNumber: z.number(),
+  /** Text because multi-episode rows use ranges ("5-6"). */
+  episodeNumber: z.string(),
+  title: z.string().nullable(),
+  /** Full ISO-8601 timestamp. */
+  airDate: z.string(),
+  stillUrl: z.string().nullable(),
+  monitored: z.boolean(),
+  /** True when the episode is matched to a file on the media server. */
+  hasFile: z.boolean(),
+});
+export type TvCalendarEpisodeDto = z.infer<typeof TV_CALENDAR_EPISODE_DTO>;
+
+/** Calendar response: the validated request window plus its episodes. */
+export const TV_CALENDAR_RESPONSE_DTO = z.object({
+  /** Echo of the normalized window bounds, ISO-8601. */
+  start: z.string(),
+  end: z.string(),
+  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+});
+export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
+
+/** Missing-episode list: monitored episodes that aired without a file. */
+export const TV_MISSING_RESPONSE_DTO = z.object({
+  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+});
+export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),
