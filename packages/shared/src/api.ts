@@ -369,6 +369,107 @@ export const SERIES_PROFILE_REQUEST = z.object({
 });
 export type SeriesProfileRequest = z.infer<typeof SERIES_PROFILE_REQUEST>;
 
+/**
+ * Episode naming (issue #111). One global format template renders the
+ * target filename for tracked episodes; the placeholder vocabulary below
+ * is the contract — the format validator rejects any `{...}` token not
+ * in it, and the TV module's pure renderer implements the semantics.
+ * Config + preview only: actual file renaming is M10.
+ */
+export const EPISODE_NAMING_PLACEHOLDERS = [
+  '{series}',
+  '{season:00}',
+  '{episode:00}',
+  '{simple title}',
+] as const;
+
+/** Sonarr-like default; reads fall back to it until the first PUT stores one. */
+export const EPISODE_NAMING_DEFAULT_FORMAT =
+  '{series} - S{season:00}E{episode:00} - {simple title}';
+
+export const EPISODE_NAMING_FORMAT_MAX_LENGTH = 200;
+
+export type EpisodeNamingFormatParse =
+  | { ok: true; format: string }
+  | {
+      ok: false;
+      reason: 'empty' | 'too_long' | 'unknown_placeholder';
+      /** Offending tokens when the reason is unknown_placeholder, deduped. */
+      unknown?: string[];
+    };
+
+/**
+ * Pure format validation: non-empty, length-bounded, and every `{...}`
+ * token in the placeholder vocabulary. Tokenization mirrors the TV
+ * module's renderer exactly — each `{` … next `}` span is one token
+ * candidate, so what validates is what renders; unpaired braces are
+ * literal text and allowed. The unknown list is bounded by the length
+ * cap and holds only user-typed `{...}` fragments — never paths or
+ * secrets.
+ */
+export function parseEpisodeNamingFormat(value: unknown): EpisodeNamingFormatParse {
+  if (typeof value !== 'string') {
+    return { ok: false, reason: 'empty' };
+  }
+  const format = value.trim();
+  if (format === '') {
+    return { ok: false, reason: 'empty' };
+  }
+  if (format.length > EPISODE_NAMING_FORMAT_MAX_LENGTH) {
+    return { ok: false, reason: 'too_long' };
+  }
+  const known: readonly string[] = EPISODE_NAMING_PLACEHOLDERS;
+  const unknown: string[] = [];
+  let cursor = 0;
+  for (;;) {
+    const open = format.indexOf('{', cursor);
+    if (open === -1) {
+      break;
+    }
+    const close = format.indexOf('}', open);
+    if (close === -1) {
+      // Unpaired brace: literal text to the end.
+      break;
+    }
+    const token = format.slice(open, close + 1);
+    if (!known.includes(token) && !unknown.includes(token)) {
+      unknown.push(token);
+    }
+    cursor = close + 1;
+  }
+  if (unknown.length > 0) {
+    return { ok: false, reason: 'unknown_placeholder', unknown };
+  }
+  return { ok: true, format };
+}
+
+export const EPISODE_NAMING_REQUEST = z.object({
+  format: z.string().trim().min(1),
+});
+export type EpisodeNamingRequest = z.infer<typeof EPISODE_NAMING_REQUEST>;
+
+export const EPISODE_NAMING_DTO = z.object({
+  format: z.string(),
+});
+export type EpisodeNamingDto = z.infer<typeof EPISODE_NAMING_DTO>;
+
+export const EPISODE_NAMING_PREVIEW_REQUEST = z.object({
+  episodeId: z.uuid(),
+});
+export type EpisodeNamingPreviewRequest = z.infer<typeof EPISODE_NAMING_PREVIEW_REQUEST>;
+
+/**
+ * Preview render of a tracked episode. `path` is the full target path
+ * when the series has a folder assigned, null otherwise — an unassigned
+ * series previews as the bare filename with no directory.
+ */
+export const EPISODE_NAMING_PREVIEW_DTO = z.object({
+  episodeId: z.string(),
+  fileName: z.string(),
+  path: z.string().nullable(),
+});
+export type EpisodeNamingPreviewDto = z.infer<typeof EPISODE_NAMING_PREVIEW_DTO>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),

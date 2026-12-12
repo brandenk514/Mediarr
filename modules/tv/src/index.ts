@@ -44,6 +44,10 @@ export {
   type TvRegradeStore,
 } from './quality/regrade-store.js';
 export {
+  renderEpisodeFileName,
+  type EpisodeNamingInput,
+} from './naming/format.js';
+export {
   createTvCalendarStore,
   toCalendarEpisodeDto,
   type TvCalendarEpisodeRow,

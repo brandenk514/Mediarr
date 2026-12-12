@@ -25,6 +25,9 @@ import { rootFolderRoutes } from './root-folders/routes.js';
 import { createQualityProfileStore } from './quality-profiles/store.js';
 import { createQualityProfileService } from './quality-profiles/service.js';
 import { qualityProfileRoutes, seriesProfileRoutes } from './quality-profiles/routes.js';
+import { createEpisodeNamingStore } from './episode-naming/store.js';
+import { createEpisodeNamingService } from './episode-naming/service.js';
+import { episodeNamingRoutes } from './episode-naming/routes.js';
 import { createUserStore } from './users/store.js';
 import { createUserService } from './users/service.js';
 import { userRoutes } from './users/routes.js';
@@ -197,6 +200,17 @@ export function createApp(deps: AppDeps): Express {
     requireAuthMiddleware,
     requireAdmin,
     seriesProfileRoutes({ service: qualityProfileService }),
+  );
+  // Episode naming (issue #111): settings-level TV configuration and its
+  // preview — admin-only like the rest of the /tv config surface. Preview
+  // renders only; actual file renaming executes in M10.
+  app.use(
+    `${API_PREFIX}/tv/naming`,
+    requireAuthMiddleware,
+    requireAdmin,
+    episodeNamingRoutes({
+      service: createEpisodeNamingService({ store: createEpisodeNamingStore(deps.db) }),
+    }),
   );
   // User management (issue #16): admin-only. Change-own-password lives under
   // /auth because it is available to every signed-in user.
