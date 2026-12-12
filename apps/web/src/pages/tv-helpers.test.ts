@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import type { TvCalendarEpisodeDto } from '@mediarr/shared';
+import {
+  CALENDAR_WINDOW_DAYS,
+  calendarWindow,
+  formatSeasonEpisode,
+  groupEpisodesByDate,
+  shiftDateOnly,
+  toDateOnly,
+} from './tv-helpers';
+
+function episode(overrides: Partial<TvCalendarEpisodeDto> = {}): TvCalendarEpisodeDto {
+  return {
+    episodeId: 'ep-1',
+    seriesId: 'series-1',
+    seriesTitle: 'Breaking Bad',
+    seasonNumber: 1,
+    episodeNumber: '1',
+    title: 'Pilot',
+    airDate: '2026-12-13T00:00:00.000Z',
+    stillUrl: null,
+    monitored: true,
+    hasFile: false,
+    ...overrides,
+  };
+}
+
+describe('toDateOnly / shiftDateOnly', () => {
+  it('formats local dates zero-padded', () => {
+    expect(toDateOnly(new Date(2026, 11, 5))).toBe('2026-12-05');
+    expect(toDateOnly(new Date(2026, 0, 1))).toBe('2026-01-01');
+  });
+
+  it('shifts across month and year boundaries in both directions', () => {
+    expect(shiftDateOnly('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftDateOnly('2027-01-01', -1)).toBe('2026-12-31');
+    expect(shiftDateOnly('2026-01-31', 1)).toBe('2026-02-01');
+    // 2026 is not a leap year.
+    expect(shiftDateOnly('2026-02-28', 1)).toBe('2026-03-01');
+    expect(shiftDateOnly('2024-02-28', 1)).toBe('2024-02-29');
+  });
+});
+
+describe('calendarWindow', () => {
+  const today = new Date(2026, 11, 12);
+
+  it('offset 0 starts today and spans the full window', () => {
+    expect(calendarWindow(0, today)).toEqual({
+      start: '2026-12-12',
+      end: shiftDateOnly('2026-12-12', CALENDAR_WINDOW_DAYS - 1),
+    });
+  });
+
+  it('negative offsets walk to previous windows', () => {
+    const range = calendarWindow(-CALENDAR_WINDOW_DAYS, today);
+    expect(range.start).toBe('2026-11-12');
+    expect(range.end).toBe('2026-12-11');
+  });
+
+  it('adjacent windows do not overlap', () => {
+    const current = calendarWindow(0, today);
+    const next = calendarWindow(CALENDAR_WINDOW_DAYS, today);
+    expect(next.start).toBe(shiftDateOnly(current.end, 1));
+  });
+});
+
+describe('groupEpisodesByDate', () => {
+  it('groups by UTC air-date day, dates ascending', () => {
+    const groups = groupEpisodesByDate([
+      episode({ episodeId: 'b', airDate: '2026-12-20T00:00:00.000Z' }),
+      episode({ episodeId: 'a', airDate: '2026-12-13T00:00:00.000Z' }),
+      episode({ episodeId: 'c', airDate: '2026-12-13T12:00:00.000Z' }),
+    ]);
+    expect(groups.map((g) => g.date)).toEqual(['2026-12-13', '2026-12-20']);
+    expect(groups[0]?.episodes.map((e) => e.episodeId)).toEqual(['a', 'c']);
+  });
+
+  it('returns an empty list for no episodes', () => {
+    expect(groupEpisodesByDate([])).toEqual([]);
+  });
+});
+
+describe('formatSeasonEpisode', () => {
+  it('zero-pads season and single-digit episodes', () => {
+    expect(formatSeasonEpisode(1, '5')).toBe('S01E05');
+    expect(formatSeasonEpisode(0, '3')).toBe('S00E03');
+    expect(formatSeasonEpisode(12, '10')).toBe('S12E10');
+  });
+
+  it('pads each side of a multi-episode range', () => {
+    expect(formatSeasonEpisode(1, '5-6')).toBe('S01E05-06');
+  });
+});

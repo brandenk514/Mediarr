@@ -5,6 +5,7 @@ import Shell from './pages/Shell';
 import Home from './pages/Home';
 import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
+import Tv from './pages/Tv';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -12,8 +13,9 @@ const queryClient = new QueryClient({
   },
 });
 
+// TV has a real page (issue #104); the rest stay roadmap stubs until their
+// milestones land.
 const MODULE_ROUTES = [
-  { path: 'tv', name: 'TV', milestone: 'M3' },
   { path: 'movies', name: 'Movies', milestone: 'M5' },
   { path: 'music', name: 'Music', milestone: 'M6' },
   { path: 'books', name: 'Books', milestone: 'M7' },
@@ -35,6 +37,7 @@ export default function App() {
               }
             >
               <Route index element={<Home />} />
+              <Route path="tv" element={<Tv />} />
               {MODULE_ROUTES.map((mod) => (
                 <Route
                   key={mod.path}

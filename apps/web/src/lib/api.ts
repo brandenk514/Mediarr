@@ -12,6 +12,8 @@ import type {
   RootFolderDto,
   RootFolderRequest,
   SyncJobDto,
+  TvCalendarResponse,
+  TvMissingResponse,
   UserDto,
 } from '@mediarr/shared';
 
@@ -107,4 +109,10 @@ export const api = {
     request<SyncJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
   triggerMediaServerSync: (id: string) =>
     request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
+  // TV calendar + missing episodes (issue #102/#104); bounds are YYYY-MM-DD.
+  tvCalendar: (start: string, end: string) =>
+    request<TvCalendarResponse>(
+      `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    ),
+  tvMissing: () => request<TvMissingResponse>('/api/v1/modules/tv/missing'),
 };
