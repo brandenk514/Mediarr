@@ -32,6 +32,21 @@ export interface TvEpisodeMetadataWrite {
   stillUrl: string | null;
 }
 
+/**
+ * Series-level provider values the metadata backfill (issue #123) can write.
+ * Only keys present are applied — a field the provider doesn't report (or
+ * reports null for) is never written, so tracked data is never erased.
+ * The series title is deliberately absent: the import engine owns it.
+ */
+export interface TvSeriesMetadataValues {
+  posterUrl?: string;
+  overview?: string;
+  status?: string;
+  network?: string;
+  /** Provider YYYY-MM-DD parsed to a UTC-midnight Date. */
+  firstAiredAt?: Date;
+}
+
 export interface TvRefreshStore {
   /** Monitored series with a provider id — the only ones worth refreshing. */
   listMonitoredIdentifiedSeries(): Promise<TvRefreshSeriesRow[]>;
@@ -61,6 +76,12 @@ export interface TvRefreshStore {
   ): Promise<void>;
   /** Creates a tracked episode the provider knows about but no file matches yet. */
   insertEpisode(row: TvEpisodeMetadataWrite): Promise<void>;
+  /**
+   * Backfills the series-level metadata columns (issue #123) for a matched
+   * series. Write-through, never destructive: only keys present in `values`
+   * are written — a null from the provider never erases tracked data.
+   */
+  updateSeriesMetadata(id: string, values: TvSeriesMetadataValues): Promise<void>;
 }
 
 export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
@@ -156,6 +177,17 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
         airDate: row.airDate,
         stillUrl: row.stillUrl,
       });
+    },
+
+    async updateSeriesMetadata(id, values) {
+      const set: TvSeriesMetadataValues = {};
+      if (values.posterUrl !== undefined) set.posterUrl = values.posterUrl;
+      if (values.overview !== undefined) set.overview = values.overview;
+      if (values.status !== undefined) set.status = values.status;
+      if (values.network !== undefined) set.network = values.network;
+      if (values.firstAiredAt !== undefined) set.firstAiredAt = values.firstAiredAt;
+      if (Object.keys(set).length === 0) return;
+      await db.update(schema.tvSeries).set(set).where(eq(schema.tvSeries.id, id));
     },
   };
 }

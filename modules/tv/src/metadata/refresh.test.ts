@@ -7,7 +7,11 @@ import type {
 import type { TvMetadataProvider } from './types.js';
 import { TvMetadataError } from './types.js';
 import { pickUnambiguousMatch, runTvMetadataRefresh, toAirDate } from './refresh.js';
-import type { TvEpisodeMetadataWrite, TvRefreshStore } from './refresh-store.js';
+import type {
+  TvEpisodeMetadataWrite,
+  TvRefreshStore,
+  TvSeriesMetadataValues,
+} from './refresh-store.js';
 
 interface FakeState {
   series: Array<{ id: string; title: string; tmdbId: number | null; monitored: boolean }>;
@@ -23,10 +27,18 @@ interface FakeState {
     filePath: string | null;
   }>;
   updates: Array<{ id: string; values: { title?: string; airDate?: Date; stillUrl?: string } }>;
+  seriesUpdates: Array<{ id: string; values: TvSeriesMetadataValues }>;
 }
 
 function fakeStore(state: Partial<FakeState> = {}): TvRefreshStore & { state: FakeState } {
-  const full: FakeState = { series: [], seasons: [], episodes: [], updates: [], ...state };
+  const full: FakeState = {
+    series: [],
+    seasons: [],
+    episodes: [],
+    updates: [],
+    seriesUpdates: [],
+    ...state,
+  };
   let nextId = 1;
   const store: TvRefreshStore & { state: FakeState } = {
     state: full,
@@ -84,6 +96,9 @@ function fakeStore(state: Partial<FakeState> = {}): TvRefreshStore & { state: Fa
         mediaItemId: null,
         filePath: null,
       });
+    }),
+    updateSeriesMetadata: vi.fn(async (id: string, values: TvSeriesMetadataValues) => {
+      full.seriesUpdates.push({ id, values });
     }),
   };
   return store;
@@ -170,6 +185,8 @@ describe('runTvMetadataRefresh', () => {
     expect(summary).toEqual({
       seriesRefreshed: 1,
       seriesFailed: 0,
+      // The provider's status + first-air date backfill the series row (#123).
+      seriesMetadataUpdated: 1,
       seriesMatched: 0,
       seriesUnresolved: 0,
       seasonsCreated: 1,
@@ -364,6 +381,7 @@ describe('runTvMetadataRefresh', () => {
     expect(summary).toEqual({
       seriesRefreshed: 0,
       seriesFailed: 0,
+      seriesMetadataUpdated: 0,
       seriesMatched: 0,
       seriesUnresolved: 0,
       seasonsCreated: 0,
@@ -525,5 +543,124 @@ describe('title-only auto-matching in the refresh run (issue #107)', () => {
     // The second run sees an identified series: no search, no re-adoption.
     expect(second).toMatchObject({ seriesMatched: 0, seriesUnresolved: 0 });
     expect(provider.searchSeries).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('series-metadata backfill (issue #123)', () => {
+  it('writes the series-level fields the provider reports', async () => {
+    const store = fakeStore();
+    trackedSeries(store.state);
+    const provider = fakeProvider({
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({
+          posterUrl: 'https://image.invalid/poster.jpg',
+          overview: 'Chemistry is the catalyst.',
+          network: 'AMC',
+          seasons: [],
+        }),
+      ),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary.seriesMetadataUpdated).toBe(1);
+    expect(store.state.seriesUpdates).toEqual([
+      {
+        id: 'series-1',
+        values: {
+          posterUrl: 'https://image.invalid/poster.jpg',
+          overview: 'Chemistry is the catalyst.',
+          status: 'Returning Series',
+          network: 'AMC',
+          firstAiredAt: new Date('2008-01-20T00:00:00.000Z'),
+        },
+      },
+    ]);
+  });
+
+  it('never erases with nulls and never writes the series title', async () => {
+    const store = fakeStore();
+    trackedSeries(store.state);
+    const provider = fakeProvider({
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({
+          posterUrl: null,
+          overview: null,
+          status: null,
+          network: null,
+          firstAiredAt: null,
+          // The import engine owns the title — the backfill must not touch it.
+          title: 'Better Call Saul',
+          seasons: [],
+        }),
+      ),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary.seriesMetadataUpdated).toBe(0);
+    expect(store.state.seriesUpdates).toEqual([]);
+    expect(store.state.series[0]?.title).toBe('Breaking Bad');
+  });
+
+  it('skips a calendar-invalid firstAiredAt but still writes the rest', async () => {
+    const store = fakeStore();
+    trackedSeries(store.state);
+    const provider = fakeProvider({
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({ firstAiredAt: '2026-02-30', seasons: [] }),
+      ),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary.seriesMetadataUpdated).toBe(1);
+    expect(store.state.seriesUpdates[0]?.values).toEqual({ status: 'Returning Series' });
+  });
+
+  it('backfills a series adopted earlier in the same run (#107 → #123)', async () => {
+    const store = fakeStore();
+    store.state.series.push({
+      id: 'series-new',
+      title: 'Inside Job',
+      tmdbId: null,
+      monitored: true,
+    });
+    const provider = fakeProvider({
+      searchSeries: vi.fn().mockResolvedValue([searchHit(97727, 'Inside Job')]),
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({
+          tmdbId: 97727,
+          title: 'Inside Job',
+          posterUrl: 'https://image.invalid/p.jpg',
+          seasons: [],
+        }),
+      ),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary.seriesMatched).toBe(1);
+    expect(summary.seriesMetadataUpdated).toBe(1);
+    expect(store.state.seriesUpdates[0]?.id).toBe('series-new');
+    expect(store.state.seriesUpdates[0]?.values.posterUrl).toBe('https://image.invalid/p.jpg');
+  });
+
+  it('is idempotent: a second run rewrites the same values, not new ones', async () => {
+    const store = fakeStore();
+    trackedSeries(store.state);
+    const provider = fakeProvider({
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({ posterUrl: 'https://image.invalid/p.jpg', seasons: [] }),
+      ),
+    });
+
+    const first = await runTvMetadataRefresh(store, provider);
+    const second = await runTvMetadataRefresh(store, provider);
+
+    expect(first.seriesMetadataUpdated).toBe(1);
+    expect(second.seriesMetadataUpdated).toBe(1);
+    expect(store.state.seriesUpdates).toHaveLength(2);
+    expect(store.state.seriesUpdates[1]?.values).toEqual(store.state.seriesUpdates[0]?.values);
   });
 });

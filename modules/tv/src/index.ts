@@ -5,6 +5,8 @@ import {
   ERROR_RESPONSE,
   TV_CALENDAR_RESPONSE_DTO,
   TV_MISSING_RESPONSE_DTO,
+  TV_SERIES_DETAIL_DTO,
+  TV_SERIES_LIST_RESPONSE_DTO,
 } from '@mediarr/shared';
 import { createTmdbClient } from './metadata/tmdb.js';
 import {
@@ -18,6 +20,12 @@ import {
   type TvCalendarStore,
 } from './calendar/store.js';
 import { parseCalendarWindow } from './calendar/window.js';
+import {
+  createTvSeriesStore,
+  toSeriesDetailDto,
+  toSeriesListItemDto,
+  type TvSeriesStore,
+} from './series/store.js';
 
 export {
   runTvImport,
@@ -60,6 +68,16 @@ export {
   parseCalendarWindow,
   type CalendarWindowResult,
 } from './calendar/window.js';
+export {
+  createTvSeriesStore,
+  toSeriesDetailDto,
+  toSeriesListItemDto,
+  type TvSeriesDetailEpisodeRow,
+  type TvSeriesDetailRow,
+  type TvSeriesEpisodeStatRow,
+  type TvSeriesLibraryRow,
+  type TvSeriesStore,
+} from './series/store.js';
 export { createTmdbClient } from './metadata/tmdb.js';
 export {
   runTvMetadataRefresh,
@@ -86,6 +104,8 @@ export interface TvModuleOptions {
   metadataProvider?: TvMetadataProvider;
   /** Test seam: use this store instead of querying ctx.db (issue #102). */
   calendarStore?: TvCalendarStore;
+  /** Test seam: use this store instead of querying ctx.db (issue #123). */
+  seriesStore?: TvSeriesStore;
 }
 
 // Provider failures are upstream problems, not client errors — except a
@@ -103,6 +123,7 @@ const STATUS_BY_REASON: Record<TvMetadataErrorReason, number> = {
 const SEARCH_QUERY_SCHEMA = z.string().trim().min(1).max(100);
 const TMDB_ID_SCHEMA = z.coerce.number().int().positive().max(2_147_483_647);
 const SEASON_NUMBER_SCHEMA = z.coerce.number().int().min(0).max(100);
+const SERIES_ID_SCHEMA = z.string().uuid();
 
 /**
  * Creates the TV module. The metadata provider is built once per instance
@@ -157,6 +178,7 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
     createRouter(ctx: ModuleContext): Router {
       const router = Router();
       const calendar = options.calendarStore ?? createTvCalendarStore(ctx.db);
+      const series = options.seriesStore ?? createTvSeriesStore(ctx.db);
 
       router.get('/library', (_req, res) => {
         res.json({ module: 'tv', status: 'not-implemented', milestone: 'M3', library: [] });
@@ -183,6 +205,33 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
       router.get('/missing', async (_req: Request, res: Response) => {
         const rows = await calendar.listMissingEpisodes(new Date());
         res.json(TV_MISSING_RESPONSE_DTO.parse({ episodes: rows.map(toCalendarEpisodeDto) }));
+      });
+
+      // Series library reads (issue #123): the grid/list and detail surfaces
+      // the web UI consumes. Read-only views over the tracked library, so —
+      // like calendar/missing — any signed-in user may query them. Mutations
+      // (monitored toggle, manual identify) are admin-only under /api/v1/tv.
+      router.get('/series', async (_req: Request, res: Response) => {
+        const rows = await series.listSeries(new Date());
+        res.json(
+          TV_SERIES_LIST_RESPONSE_DTO.parse({
+            series: rows.map((row) => toSeriesListItemDto(row, row.stats)),
+          }),
+        );
+      });
+
+      router.get('/series/:id', async (req: Request, res: Response) => {
+        const parsed = SERIES_ID_SCHEMA.safeParse(req.params.id);
+        if (!parsed.success) {
+          badRequest(res, 'invalid_series_id');
+          return;
+        }
+        const detail = await series.getSeriesDetail(parsed.data, new Date());
+        if (detail === null) {
+          res.status(404).json(ERROR_RESPONSE.parse({ error: 'not_found' }));
+          return;
+        }
+        res.json(TV_SERIES_DETAIL_DTO.parse(toSeriesDetailDto(detail)));
       });
 
       // Handlers are async so Express 5 forwards unexpected rejections to

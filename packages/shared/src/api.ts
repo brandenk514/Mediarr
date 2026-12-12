@@ -349,6 +349,105 @@ export const TV_MISSING_RESPONSE_DTO = z.object({
 });
 export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
 
+/**
+ * Per-series episode file stats (issue #123), derived with the same
+ * predicates as the calendar/missing views: "aired" means an air date
+ * strictly in the past, "withFile" means the episode is linked to a file.
+ */
+export const TV_SERIES_STATS_DTO = z.object({
+  total: z.number(),
+  aired: z.number(),
+  withFile: z.number(),
+});
+export type TvSeriesStatsDto = z.infer<typeof TV_SERIES_STATS_DTO>;
+
+/**
+ * One series-library grid row (issue #123). A null `tmdbId` is the
+ * needs-identify state the grid surfaces; null profile id/name means the
+ * series falls back to the default quality profile.
+ */
+export const TV_SERIES_LIST_ITEM_DTO = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** Null until the series is matched with the metadata provider. */
+  tmdbId: z.number().nullable(),
+  monitored: z.boolean(),
+  /** Quality profile (issue #109); null → the default profile. */
+  qualityProfileId: z.string().nullable(),
+  /** Profile name for display; null when the series falls back to the default. */
+  qualityProfileName: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  /** Provider-defined, e.g. 'Returning Series'; null when unknown. */
+  status: z.string().nullable(),
+  network: z.string().nullable(),
+  /** Full ISO-8601 timestamp; null when unknown. */
+  firstAiredAt: z.string().nullable(),
+  stats: TV_SERIES_STATS_DTO,
+});
+export type TvSeriesListItemDto = z.infer<typeof TV_SERIES_LIST_ITEM_DTO>;
+
+/** Series library listing: every tracked series, ordered by title. */
+export const TV_SERIES_LIST_RESPONSE_DTO = z.object({
+  series: z.array(TV_SERIES_LIST_ITEM_DTO),
+});
+export type TvSeriesListResponse = z.infer<typeof TV_SERIES_LIST_RESPONSE_DTO>;
+
+/**
+ * One episode in a series detail (issue #123), following the calendar DTO's
+ * conventions: ISO air dates, a derived `hasFile`, and the quality slot
+ * parsed never-guessed (malformed jsonb reports null).
+ */
+export const TV_SERIES_DETAIL_EPISODE_DTO = z.object({
+  episodeId: z.string(),
+  seasonNumber: z.number(),
+  /** Text because multi-episode rows use ranges ("5-6"). */
+  episodeNumber: z.string(),
+  title: z.string().nullable(),
+  /** Full ISO-8601 timestamp; null when unaired/unknown. */
+  airDate: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+  /** True when the episode is matched to a file on the media server. */
+  hasFile: z.boolean(),
+  /** Graded filename quality (#110) for badges; null when ungraded. */
+  quality: TV_EPISODE_QUALITY.nullable(),
+});
+export type TvSeriesDetailEpisodeDto = z.infer<typeof TV_SERIES_DETAIL_EPISODE_DTO>;
+
+/** One season within a series detail, episodes in display order. */
+export const TV_SERIES_DETAIL_SEASON_DTO = z.object({
+  seasonNumber: z.number(),
+  episodes: z.array(TV_SERIES_DETAIL_EPISODE_DTO),
+});
+export type TvSeriesDetailSeasonDto = z.infer<typeof TV_SERIES_DETAIL_SEASON_DTO>;
+
+/**
+ * Series detail (issue #123): the grid-row surface plus the overview/path
+ * and the full seasons→episodes tree for the detail page.
+ */
+export const TV_SERIES_DETAIL_DTO = TV_SERIES_LIST_ITEM_DTO.extend({
+  overview: z.string().nullable(),
+  /** Series folder on disk; null until a root folder assigns one. */
+  path: z.string().nullable(),
+  seasons: z.array(TV_SERIES_DETAIL_SEASON_DTO),
+});
+export type TvSeriesDetailDto = z.infer<typeof TV_SERIES_DETAIL_DTO>;
+
+/** Admin monitored-toggle request (issue #123). */
+export const SERIES_MONITORED_REQUEST = z.object({
+  monitored: z.boolean(),
+});
+export type SeriesMonitoredRequest = z.infer<typeof SERIES_MONITORED_REQUEST>;
+
+/**
+ * Admin manual-identify request (issue #123): adopt this provider id for
+ * the series. The bound matches the integer column; conflicts are checked
+ * against the library server-side.
+ */
+export const SERIES_TMDB_ID_REQUEST = z.object({
+  tmdbId: z.number().int().positive().max(2_147_483_647),
+});
+export type SeriesTmdbIdRequest = z.infer<typeof SERIES_TMDB_ID_REQUEST>;
+
 export const QUALITY_PROFILE_REQUEST = z.object({
   name: z.string().trim().min(1).max(100),
   /** Non-empty allow-list; duplicate resolution/source pairs are rejected. */
