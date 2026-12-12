@@ -6,8 +6,9 @@
 // the repo migrations, seeds quality profiles and series/seasons/episodes
 // directly (no media server needed — these surfaces read tracked TV rows),
 // then exercises the same stores/services the routes use and asserts:
-//   - the module series store lists every series with its profile join and
-//     stats (total/aired/withFile), ordered by title, DTO-parses cleanly,
+//   - the module series store lists every series with its profile join,
+//     stats (total/aired/withFile) and the representative best quality
+//     (#124), ordered by title, DTO-parses cleanly,
 //   - the detail tree orders episodes numerically ("2" before "10"), groups
 //     by season, derives hasFile and reports malformed quality as null
 //     (parse-never-guess, #112's rule),
@@ -261,6 +262,10 @@ await seedEpisode(trackedS2, '1', {
   title: 'Season premiere',
   airDate: aired(1),
   filePath: '/tv/Backfill Show/Season 02/Backfill Show S02E01.mkv',
+  // The best graded slot among file-bearing episodes — the badge subject
+  // (#124): outranks the 1080p/web files, and the fileless malformed slot
+  // on S01E02 can never win it.
+  quality: { resolution: '2160p', source: 'bluray', gradedFrom: 'filename' },
 });
 
 // No seasons, no profile, no provider id: the zero-stats edge.
@@ -289,10 +294,15 @@ checkEqual(
   { total: 5, aired: 4, withFile: 3 },
 );
 checkEqual('the assigned profile name is joined onto the row', trackedRow?.qualityProfileName, 'HD');
+checkEqual(
+  'the representative quality is the best graded slot among file-bearing episodes (#124)',
+  trackedRow?.bestQuality,
+  { resolution: '2160p', source: 'bluray', gradedFrom: 'filename' },
+);
 const titleOnlyRow = list.find((row) => row.id === titleOnlyId);
 checkEqual(
-  'a title-only series reports the needs-identify state and zero stats',
-  toSeriesListItemDto(titleOnlyRow, titleOnlyRow.stats),
+  'a title-only series reports the needs-identify state, zero stats and no badge',
+  toSeriesListItemDto(titleOnlyRow),
   {
     id: titleOnlyId,
     title: 'Identify Show',
@@ -305,12 +315,13 @@ checkEqual(
     network: null,
     firstAiredAt: null,
     stats: { total: 0, aired: 0, withFile: 0 },
+    bestQuality: null,
   },
 );
 // The list DTO must parse cleanly — the web client (#124) consumes exactly
 // this shape and nothing more (no overview/path on grid rows).
 const listDto = TV_SERIES_LIST_RESPONSE_DTO.parse({
-  series: list.map((row) => toSeriesListItemDto(row, row.stats)),
+  series: list.map((row) => toSeriesListItemDto(row)),
 });
 checkEqual('the list DTO carries the stats and profile name', listDto.series[0]?.stats, {
   total: 5,
@@ -369,6 +380,11 @@ checkEqual('the detail carries overview/path and the same stats', [detailDto.ove
   '/tv/Backfill Show',
   { total: 5, aired: 4, withFile: 3 },
 ]);
+checkEqual(
+  'the detail surface applies the same best-quality rule (#124)',
+  detailDto.bestQuality,
+  { resolution: '2160p', source: 'bluray', gradedFrom: 'filename' },
+);
 checkEqual('firstAiredAt is null until the backfill runs', detailDto.firstAiredAt, null);
 
 const emptyDetail = await seriesStore.getSeriesDetail(emptyId, now);

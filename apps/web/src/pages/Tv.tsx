@@ -1,20 +1,168 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import type { TvSeriesListItemDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import {
   CALENDAR_WINDOW_DAYS,
   calendarWindow,
   formatSeasonEpisode,
   groupEpisodesByDate,
+  needsIdentifyLabel,
   qualityBadgeText,
+  seriesFileCountLabel,
+  seriesInitial,
 } from './tv-helpers';
 
 /**
- * Minimal TV calendar + missing-episodes page (issue #104). Slice F (#28)
- * grows this into the full Seerr-style UI (series list/detail, calendar
- * grid); this page proves the data end-to-end.
+ * Series-first TV page (issue #124): the tracked library renders as a Seerr-
+ * style grid; the calendar + missing views from #104 stay reachable behind
+ * the toggle. Cards link to the /tv/series/:id route shell — the detail page
+ * itself lands with sub-issue c (#125).
  */
+
+type TvView = 'series' | 'calendar';
+
 export default function Tv() {
+  const [view, setView] = useState<TvView>('series');
+
+  return (
+    <div className="space-y-8">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">TV</h1>
+          <p className="text-sm text-zinc-400">
+            {view === 'series'
+              ? 'Your tracked series library'
+              : 'Upcoming air dates and missing episodes'}
+          </p>
+        </div>
+        <div
+          className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1"
+          role="group"
+          aria-label="TV view"
+        >
+          <button
+            onClick={() => setView('series')}
+            aria-pressed={view === 'series'}
+            className={`rounded-md px-3 py-1.5 text-sm transition ${
+              view === 'series'
+                ? 'bg-zinc-700/60 text-zinc-100'
+                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+            }`}
+          >
+            Series
+          </button>
+          <button
+            onClick={() => setView('calendar')}
+            aria-pressed={view === 'calendar'}
+            className={`rounded-md px-3 py-1.5 text-sm transition ${
+              view === 'calendar'
+                ? 'bg-zinc-700/60 text-zinc-100'
+                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+            }`}
+          >
+            Calendar
+          </button>
+        </div>
+      </header>
+
+      {view === 'series' ? <SeriesLibrary /> : <CalendarAndMissing />}
+    </div>
+  );
+}
+
+/** The series grid (#124): one card per tracked series. */
+function SeriesLibrary() {
+  const series = useQuery({ queryKey: ['tv', 'series'], queryFn: api.tvSeries });
+
+  return (
+    <section className="space-y-4">
+      {series.isError && <p className="text-sm text-red-400">Could not load your series.</p>}
+      {series.isLoading && <p className="text-sm text-zinc-500">Loading series…</p>}
+      {series.data && series.data.series.length === 0 && (
+        <p className="text-sm text-zinc-500">No series tracked yet.</p>
+      )}
+      {series.data && series.data.series.length > 0 && (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          {series.data.series.map((item) => (
+            <SeriesCard key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * One library card: poster (with an initial fallback tile), title, and the
+ * meta line — file count, the server-ranked quality badge (#124), the
+ * needs-identify pill and the monitored dot. Unmonitored series dim.
+ */
+function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
+  const badge = qualityBadgeText(item.bestQuality);
+  const identify = needsIdentifyLabel(item.tmdbId);
+  return (
+    <Link
+      to={`/tv/series/${item.id}`}
+      className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
+    >
+      <div
+        className={`aspect-[2/3] overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900 ${
+          item.monitored ? '' : 'opacity-60'
+        }`}
+      >
+        {item.posterUrl === null ? (
+          <div
+            className="flex h-full w-full items-center justify-center bg-zinc-800/60 text-4xl font-bold text-zinc-600"
+            aria-hidden="true"
+          >
+            {seriesInitial(item.title)}
+          </div>
+        ) : (
+          <img
+            src={item.posterUrl}
+            alt={item.title}
+            loading="lazy"
+            className="h-full w-full object-cover transition group-hover:opacity-90"
+          />
+        )}
+      </div>
+      <div className="mt-2 space-y-1.5">
+        <p className="truncate text-sm font-medium text-zinc-200" title={item.title}>
+          {item.title}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+          <span
+            className="font-mono"
+            title={`${item.stats.withFile} of ${item.stats.total} episodes have files`}
+          >
+            {seriesFileCountLabel(item.stats)}
+          </span>
+          {badge !== null && (
+            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-zinc-400">
+              {badge}
+            </span>
+          )}
+          {identify !== null && (
+            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-400">
+              {identify}
+            </span>
+          )}
+          <span
+            className={`size-1.5 rounded-full ${
+              item.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
+            }`}
+            title={item.monitored ? 'Monitored' : 'Not monitored'}
+          />
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+/** The #104 calendar + missing views, unchanged apart from the toggle. */
+function CalendarAndMissing() {
   const [daysFromToday, setDaysFromToday] = useState(0);
   const range = calendarWindow(daysFromToday);
 
@@ -27,12 +175,7 @@ export default function Tv() {
   const groups = groupEpisodesByDate(calendar.data?.episodes ?? []);
 
   return (
-    <div className="space-y-8">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">TV</h1>
-        <p className="text-sm text-zinc-400">Upcoming air dates and missing episodes</p>
-      </header>
-
+    <>
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">Calendar</h2>
@@ -161,6 +304,6 @@ export default function Tv() {
           </ul>
         )}
       </section>
-    </div>
+    </>
   );
 }

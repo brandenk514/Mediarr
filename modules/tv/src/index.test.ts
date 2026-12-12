@@ -348,6 +348,7 @@ describe('TV series routes (issue #123)', () => {
           firstAiredAt: new Date('2021-10-22T00:00:00.000Z'),
           path: '/tv/Inside Job',
           stats: { total: 30, aired: 30, withFile: 23 },
+          bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         },
         {
           // The needs-identify state: title-only, zero stats, default profile.
@@ -364,6 +365,7 @@ describe('TV series routes (issue #123)', () => {
           firstAiredAt: null,
           path: null,
           stats: { total: 0, aired: 0, withFile: 0 },
+          bestQuality: null,
         },
       ]),
     });
@@ -389,6 +391,7 @@ describe('TV series routes (issue #123)', () => {
           network: 'Netflix',
           firstAiredAt: '2021-10-22T00:00:00.000Z',
           stats: { total: 30, aired: 30, withFile: 23 },
+          bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         },
         {
           id: '660e8400-e29b-41d4-a716-446655440001',
@@ -402,6 +405,7 @@ describe('TV series routes (issue #123)', () => {
           network: null,
           firstAiredAt: null,
           stats: { total: 0, aired: 0, withFile: 0 },
+          bestQuality: null,
         },
       ],
     });
@@ -425,6 +429,7 @@ describe('TV series routes (issue #123)', () => {
           path: null,
         },
         stats: { total: 3, aired: 2, withFile: 1 },
+        bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         episodes: [
           {
             // Deliberately out of display order: the route must sort
@@ -488,6 +493,7 @@ describe('TV series routes (issue #123)', () => {
       network: 'Netflix',
       firstAiredAt: null,
       stats: { total: 3, aired: 2, withFile: 1 },
+      bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
       overview: 'A conspiracy-theory action comedy.',
       path: null,
       seasons: [

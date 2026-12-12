@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type {
+  TvEpisodeQuality,
   TvSeriesDetailDto,
   TvSeriesDetailEpisodeDto,
   TvSeriesDetailSeasonDto,
@@ -8,6 +9,7 @@ import type {
   TvSeriesStatsDto,
 } from '@mediarr/shared';
 import { parseEpisodeQuality } from '../calendar/store.js';
+import { qualityRank } from '../quality/grade.js';
 
 /**
  * Query surface the series-library grid/detail routes (issue #123) need, so
@@ -41,6 +43,14 @@ export interface TvSeriesEpisodeStatRow {
   airDate: Date | null;
   mediaItemId: string | null;
   filePath: string | null;
+  /** Raw jsonb quality slot; feeds pickBestQuality (#124). */
+  quality: unknown;
+}
+
+/** A library row with its computed stats and representative quality. */
+export interface TvSeriesLibraryEntry extends TvSeriesLibraryRow {
+  stats: TvSeriesStatsDto;
+  bestQuality: TvEpisodeQuality | null;
 }
 
 /** One episode in the detail tree, joined with its season number. */
@@ -61,16 +71,18 @@ export interface TvSeriesDetailRow {
   series: TvSeriesLibraryRow;
   /** Stats for this series alone. */
   stats: TvSeriesStatsDto;
+  /** Representative quality (#124), same rule as the list surface. */
+  bestQuality: TvEpisodeQuality | null;
   episodes: TvSeriesDetailEpisodeRow[];
 }
 
 export interface TvSeriesStore {
   /**
-   * Every tracked series with its profile join and episode stats, ordered
-   * by title. `now` drives the "aired" stat with the missing view's
-   * predicate (air date strictly in the past).
+   * Every tracked series with its profile join, episode stats and
+   * representative quality, ordered by title. `now` drives the "aired" stat
+   * with the missing view's predicate (air date strictly in the past).
    */
-  listSeries(now: Date): Promise<Array<TvSeriesLibraryRow & { stats: TvSeriesStatsDto }>>;
+  listSeries(now: Date): Promise<TvSeriesLibraryEntry[]>;
   /** The detail surface for one series; null when no such series exists. */
   getSeriesDetail(id: string, now: Date): Promise<TvSeriesDetailRow | null>;
 }
@@ -106,6 +118,32 @@ export function aggregateEpisodeStatsBySeries(
     }
   }
   return bySeries;
+}
+
+/**
+ * The representative-quality rule (issue #124): the best graded quality
+ * among episodes that HAVE FILES. Ranking reuses qualityRank — the catalog
+ * position #109/#110 made the source of truth for "better" — and the jsonb
+ * slot is parsed never-guessed (#112's rule), so a malformed slot can
+ * neither win the badge nor crash the grid.
+ */
+export function pickBestQuality(
+  episodes: readonly { quality: unknown; hasFile: boolean }[],
+): TvEpisodeQuality | null {
+  let best: TvEpisodeQuality | null = null;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const episode of episodes) {
+    if (!episode.hasFile) continue;
+    const quality = parseEpisodeQuality(episode.quality);
+    if (quality === null) continue;
+    const rank = qualityRank(quality);
+    // qualityRank is null only for pairs outside the catalog — parse
+    // already enforces the enum, so this is defensive, never a guess.
+    if (rank === null || rank >= bestRank) continue;
+    bestRank = rank;
+    best = quality;
+  }
+  return best;
 }
 
 function leadingEpisodeNumber(episodeNumber: string): number {
@@ -169,30 +207,32 @@ export function groupSeasons(
     }));
 }
 
-/** Serializes a series row into the shared grid/list DTO shape. */
-export function toSeriesListItemDto(
-  row: TvSeriesLibraryRow,
-  stats: TvSeriesStatsDto,
-): TvSeriesListItemDto {
+/** Serializes a library entry into the shared grid/list DTO shape. */
+export function toSeriesListItemDto(entry: TvSeriesLibraryEntry): TvSeriesListItemDto {
   return {
-    id: row.id,
-    title: row.title,
-    tmdbId: row.tmdbId,
-    monitored: row.monitored,
-    qualityProfileId: row.qualityProfileId,
-    qualityProfileName: row.qualityProfileName,
-    posterUrl: row.posterUrl,
-    status: row.status,
-    network: row.network,
-    firstAiredAt: row.firstAiredAt?.toISOString() ?? null,
-    stats,
+    id: entry.id,
+    title: entry.title,
+    tmdbId: entry.tmdbId,
+    monitored: entry.monitored,
+    qualityProfileId: entry.qualityProfileId,
+    qualityProfileName: entry.qualityProfileName,
+    posterUrl: entry.posterUrl,
+    status: entry.status,
+    network: entry.network,
+    firstAiredAt: entry.firstAiredAt?.toISOString() ?? null,
+    stats: entry.stats,
+    bestQuality: entry.bestQuality,
   };
 }
 
 /** Serializes the detail surface: the list-item shape plus seasons tree. */
 export function toSeriesDetailDto(row: TvSeriesDetailRow): TvSeriesDetailDto {
   return {
-    ...toSeriesListItemDto(row.series, row.stats),
+    ...toSeriesListItemDto({
+      ...row.series,
+      stats: row.stats,
+      bestQuality: row.bestQuality,
+    }),
     overview: row.series.overview,
     path: row.series.path,
     seasons: groupSeasons(row.episodes),
@@ -225,15 +265,14 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       );
   }
 
-  async function episodeStatRows(
-    seriesId?: string,
-  ): Promise<TvSeriesEpisodeStatRow[]> {
+  async function episodeStatRows(seriesId?: string): Promise<TvSeriesEpisodeStatRow[]> {
     const query = db
       .select({
         seriesId: schema.tvSeasons.seriesId,
         airDate: schema.tvEpisodes.airDate,
         mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
+        quality: schema.tvEpisodes.quality,
       })
       .from(schema.tvEpisodes)
       .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id));
@@ -246,8 +285,28 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
   return {
     async listSeries(now) {
       const seriesRows = await seriesBase().orderBy(asc(schema.tvSeries.title));
-      const stats = aggregateEpisodeStatsBySeries(await episodeStatRows(), now);
-      return seriesRows.map((row) => ({ ...row, stats: stats.get(row.id) ?? emptyStats() }));
+      const statRows = await episodeStatRows();
+      const stats = aggregateEpisodeStatsBySeries(statRows, now);
+      // The badge groups the slots per series and lets pickBestQuality
+      // apply the one ranking rule (files-only, never-guessed).
+      const slotsBySeries = new Map<string, { quality: unknown; hasFile: boolean }[]>();
+      for (const row of statRows) {
+        const bucket = slotsBySeries.get(row.seriesId);
+        const input = {
+          quality: row.quality,
+          hasFile: row.mediaItemId !== null || row.filePath !== null,
+        };
+        if (bucket === undefined) {
+          slotsBySeries.set(row.seriesId, [input]);
+        } else {
+          bucket.push(input);
+        }
+      }
+      return seriesRows.map((row) => ({
+        ...row,
+        stats: stats.get(row.id) ?? emptyStats(),
+        bestQuality: pickBestQuality(slotsBySeries.get(row.id) ?? []),
+      }));
     },
 
     async getSeriesDetail(id, now) {
@@ -273,7 +332,17 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
         .where(eq(schema.tvSeasons.seriesId, id))
         .orderBy(asc(schema.tvSeasons.seasonNumber));
-      return { series, stats, episodes };
+      return {
+        series,
+        stats,
+        bestQuality: pickBestQuality(
+          episodes.map((row) => ({
+            quality: row.quality,
+            hasFile: row.mediaItemId !== null || row.filePath !== null,
+          })),
+        ),
+        episodes,
+      };
     },
   };
 }

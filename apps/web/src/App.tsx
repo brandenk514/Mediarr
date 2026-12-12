@@ -6,6 +6,7 @@ import Home from './pages/Home';
 import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
 import Tv from './pages/Tv';
+import TvSeriesDetail from './pages/TvSeriesDetail';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -38,6 +39,7 @@ export default function App() {
             >
               <Route index element={<Home />} />
               <Route path="tv" element={<Tv />} />
+              <Route path="tv/series/:id" element={<TvSeriesDetail />} />
               {MODULE_ROUTES.map((mod) => (
                 <Route
                   key={mod.path}
