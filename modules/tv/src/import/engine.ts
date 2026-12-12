@@ -1,4 +1,9 @@
-import { parseEpisodePath, parseQuality, type FilenameParseReason } from './filename.js';
+import {
+  parseEpisodePath,
+  parseQuality,
+  parseSeriesTitle,
+  type FilenameParseReason,
+} from './filename.js';
 import type { TvImportStore } from './store.js';
 
 /**
@@ -9,13 +14,25 @@ import type { TvImportStore } from './store.js';
  *
  * Attribution order per item:
  *   1. series — provider id (Jellyfin ProviderIds.Tmdb) first, then exact
- *      title; created only when neither matches.
+ *      title; created only when neither matches. With the opt-in
+ *      filename→series attribution (#98), a filename-derived title is
+ *      tried before a bare create when the server reported no series.
  *   2. numbering — walker seasonNumber/episodeNumber first, then filename.
  * Items that can't be attributed are reported with a static reason code,
  * never guessed and never silently dropped.
  */
 
 export type TvUnparsedReason = 'no_file' | 'no_series' | FilenameParseReason;
+
+export interface TvImportOptions {
+  /**
+   * Opt-in filename→series attribution (issue #98): when an item carries
+   * no series title from the media server, derive one from the filename
+   * prefix before the episode token. Default off — without it the engine
+   * behaves exactly as before the option existed.
+   */
+  filenameSeriesAttribution?: boolean;
+}
 
 export interface TvImportSummary {
   itemsScanned: number;
@@ -25,6 +42,8 @@ export interface TvImportSummary {
   episodesWritten: number;
   /** Written rows whose filename yielded a parseable quality (issue #110). */
   episodesGraded: number;
+  /** Items whose series came from the filename fallback (#98, opt-in). */
+  seriesAttributedFromFilename: number;
   /** Static reason codes only — item ids, never paths or filenames. */
   unparsed: Array<{ itemId: string; reason: TvUnparsedReason }>;
   /** Fraction of scanned items successfully attributed; null when nothing scanned. */
@@ -57,13 +76,17 @@ function providerTmdbId(details: Record<string, unknown>): number | null {
   return asIdNumber((providerIds as Record<string, unknown>).Tmdb);
 }
 
-export async function runTvImport(store: TvImportStore): Promise<TvImportSummary> {
+export async function runTvImport(
+  store: TvImportStore,
+  options: TvImportOptions = {},
+): Promise<TvImportSummary> {
   const items = await store.listEpisodeItems();
 
   let seriesCreated = 0;
   let seriesMatched = 0;
   let episodesWritten = 0;
   let episodesGraded = 0;
+  let seriesAttributedFromFilename = 0;
   let attributed = 0;
   const unparsed: TvImportSummary['unparsed'] = [];
 
@@ -80,7 +103,18 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
       unparsed.push({ itemId: item.id, reason: 'no_file' });
       continue;
     }
-    const seriesTitle = asString(details.seriesTitle);
+    let seriesTitle = asString(details.seriesTitle);
+    let attributedFromFilename = false;
+    if (seriesTitle === null && options.filenameSeriesAttribution === true) {
+      // Opt-in fallback (#98): the filename prefix before the episode
+      // token stands in for a missing parent series. Media-server data
+      // always wins; a fixed library layout never reaches this branch.
+      const derived = parseSeriesTitle(filePath);
+      if (derived !== null) {
+        seriesTitle = derived;
+        attributedFromFilename = true;
+      }
+    }
     if (seriesTitle === null) {
       unparsed.push({ itemId: item.id, reason: 'no_series' });
       continue;
@@ -163,6 +197,9 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
       }
     }
     attributed += 1;
+    if (attributedFromFilename) {
+      seriesAttributedFromFilename += 1;
+    }
   }
 
   return {
@@ -171,6 +208,7 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
     seriesMatched,
     episodesWritten,
     episodesGraded,
+    seriesAttributedFromFilename,
     unparsed,
     parseSuccessRate:
       items.length === 0 ? null : Math.round((attributed / items.length) * 1000) / 1000,

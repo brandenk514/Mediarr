@@ -17,6 +17,7 @@ import { createRedisSessionStore } from './auth/sessions.js';
 import { bootstrapAdminUser, bootstrapDefaultQualityProfile } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
 import { createQualityProfileStore } from './quality-profiles/store.js';
+import { createFilenameAttributionStore } from './filename-attribution/store.js';
 import { createApp } from './app.js';
 import {
   MEDIA_SERVER_HEALTH_INTERVAL_MS,
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
   // One provider instance for the worker's refresh job; the module builds
   // its own for the metadata routes (the client is stateless).
   const tmdbProvider = config.tmdbApiKey ? createTmdbClient({ apiKey: config.tmdbApiKey }) : null;
+  const filenameAttributionStore = createFilenameAttributionStore(db);
   const worker = createWorker(connection, {
     [JOB_NAMES.moduleSync]: async (job) => {
       const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
@@ -74,7 +76,12 @@ async function main(): Promise<void> {
       logger.info(sweep, 'Media server health sweep completed');
     },
     [JOB_NAMES.tvImport]: async () => {
-      const summary = await runTvImport(createTvImportStore(db));
+      // The opt-in is read per run (issue #98): a settings change applies
+      // to the next import without a restart.
+      const filenameSeriesAttribution = await filenameAttributionStore.getEnabled();
+      const summary = await runTvImport(createTvImportStore(db), {
+        filenameSeriesAttribution,
+      });
       logger.info(summary, 'TV import completed');
     },
     [JOB_NAMES.tvRegrade]: async () => {
