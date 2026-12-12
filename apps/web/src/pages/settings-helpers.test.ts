@@ -8,6 +8,7 @@ import {
   addQuality,
   apiErrorText,
   episodeNamingErrorText,
+  filenameAttributionErrorText,
   healthText,
   moveQuality,
   namingFormatIssueText,
@@ -196,6 +197,21 @@ describe('episodeNamingErrorText (issue #112)', () => {
     ).toBe('That format is not valid.');
     expect(episodeNamingErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
     expect(episodeNamingErrorText('nope')).toBe('Something went wrong.');
+  });
+});
+
+describe('filenameAttributionErrorText (issue #120)', () => {
+  it('maps the invalid-request code', () => {
+    expect(filenameAttributionErrorText(apiError(400, 'invalid_request'))).toBe(
+      'The setting must be a boolean — try toggling again.',
+    );
+  });
+
+  it('falls back for unknown codes and non-ApiError values', () => {
+    expect(filenameAttributionErrorText(apiError(500, 'weird'))).toBe(
+      'Request failed (HTTP 500).',
+    );
+    expect(filenameAttributionErrorText('nope')).toBe('Something went wrong.');
   });
 });
 

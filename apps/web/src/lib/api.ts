@@ -16,6 +16,7 @@ import type {
   RootFolderRequest,
   SyncJobDto,
   TvCalendarResponse,
+  TvFilenameAttributionDto,
   TvMissingResponse,
   TvQualityProfileDto,
   UserDto,
@@ -145,5 +146,15 @@ export const api = {
     request<EpisodeNamingPreviewDto>('/api/v1/tv/naming/preview', {
       method: 'POST',
       body: JSON.stringify(format === undefined ? { episodeId } : { episodeId, format }),
+    }),
+  // Filename→series attribution opt-in (issue #98); the settings UI lands
+  // with issue #120. The import worker reads it per run — changes apply to
+  // the next import without a restart.
+  filenameAttribution: () =>
+    request<TvFilenameAttributionDto>('/api/v1/tv/filename-attribution'),
+  setFilenameAttribution: (enabled: boolean) =>
+    request<TvFilenameAttributionDto>('/api/v1/tv/filename-attribution', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
     }),
 };
