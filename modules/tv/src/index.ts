@@ -70,6 +70,7 @@ export {
   type TvRefreshEpisodeRow,
   type TvRefreshSeriesRow,
   type TvRefreshStore,
+  type TvUnmatchedSeriesRow,
 } from './metadata/refresh-store.js';
 export type { TvMetadataProvider } from './metadata/types.js';
 

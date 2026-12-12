@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TvMetadataEpisode, TvMetadataSeries } from '@mediarr/shared';
+import type {
+  TvMetadataEpisode,
+  TvMetadataSearchHit,
+  TvMetadataSeries,
+} from '@mediarr/shared';
 import type { TvMetadataProvider } from './types.js';
 import { TvMetadataError } from './types.js';
-import { runTvMetadataRefresh, toAirDate } from './refresh.js';
+import { pickUnambiguousMatch, runTvMetadataRefresh, toAirDate } from './refresh.js';
 import type { TvEpisodeMetadataWrite, TvRefreshStore } from './refresh-store.js';
 
 interface FakeState {
-  series: Array<{ id: string; tmdbId: number | null; monitored: boolean }>;
+  series: Array<{ id: string; title: string; tmdbId: number | null; monitored: boolean }>;
   seasons: Array<{ id: string; seriesId: string; seasonNumber: number }>;
   episodes: Array<{
     id: string;
@@ -31,6 +35,26 @@ function fakeStore(state: Partial<FakeState> = {}): TvRefreshStore & { state: Fa
         .filter((row) => row.monitored && row.tmdbId !== null)
         .map((row) => ({ id: row.id, tmdbId: row.tmdbId as number })),
     ),
+    listUnmatchedMonitoredSeries: vi.fn(async () =>
+      full.series
+        .filter((row) => row.monitored && row.tmdbId === null)
+        .map((row) => ({ id: row.id, title: row.title })),
+    ),
+    // Mirrors the real store's contract: conflict-checked adoption that
+    // mutates the fake state, so a matched series is identified for the
+    // sweep that follows in the same run.
+    adoptSeriesTmdbId: vi.fn(async (id: string, tmdbId: number) => {
+      const target = full.series.find((row) => row.id === id);
+      if (target === undefined || target.tmdbId !== null) {
+        return false;
+      }
+      const conflict = full.series.some((row) => row.id !== id && row.tmdbId === tmdbId);
+      if (conflict) {
+        return false;
+      }
+      target.tmdbId = tmdbId;
+      return true;
+    }),
     findSeason: vi.fn(async (seriesId: string, seasonNumber: number) => {
       return full.seasons.find((s) => s.seriesId === seriesId && s.seasonNumber === seasonNumber) ?? null;
     }),
@@ -100,9 +124,18 @@ function metadataEpisode(overrides: Partial<TvMetadataEpisode> = {}): TvMetadata
   };
 }
 
-function trackedSeries(state: FakeState, id = 'series-1', tmdbId: number | null = 1396): string {
-  state.series.push({ id, tmdbId, monitored: true });
+function trackedSeries(
+  state: FakeState,
+  id = 'series-1',
+  tmdbId: number | null = 1396,
+  title = 'Breaking Bad',
+): string {
+  state.series.push({ id, title, tmdbId, monitored: true });
   return id;
+}
+
+function searchHit(tmdbId: number, title: string): TvMetadataSearchHit {
+  return { tmdbId, title, overview: null, posterUrl: null, firstAiredAt: null };
 }
 
 describe('toAirDate', () => {
@@ -137,6 +170,8 @@ describe('runTvMetadataRefresh', () => {
     expect(summary).toEqual({
       seriesRefreshed: 1,
       seriesFailed: 0,
+      seriesMatched: 0,
+      seriesUnresolved: 0,
       seasonsCreated: 1,
       episodesCreated: 2,
       episodesUpdated: 0,
@@ -274,8 +309,8 @@ describe('runTvMetadataRefresh', () => {
   it('counts a series the provider no longer knows as a failure', async () => {
     const store = fakeStore();
     store.state.series.push(
-      { id: 'series-gone', tmdbId: 111, monitored: true },
-      { id: 'series-ok', tmdbId: 222, monitored: true },
+      { id: 'series-gone', title: 'Gone', tmdbId: 111, monitored: true },
+      { id: 'series-ok', title: 'Ok', tmdbId: 222, monitored: true },
     );
     const provider = fakeProvider({
       getSeries: vi.fn(async (tmdbId: number) =>
@@ -291,8 +326,8 @@ describe('runTvMetadataRefresh', () => {
   it('isolates one series failure and keeps refreshing the rest', async () => {
     const store = fakeStore();
     store.state.series.push(
-      { id: 'series-a', tmdbId: 111, monitored: true },
-      { id: 'series-b', tmdbId: 222, monitored: true },
+      { id: 'series-a', title: 'A', tmdbId: 111, monitored: true },
+      { id: 'series-b', title: 'B', tmdbId: 222, monitored: true },
     );
     const provider = fakeProvider({
       getSeries: vi.fn(async (tmdbId: number) => {
@@ -316,11 +351,11 @@ describe('runTvMetadataRefresh', () => {
     await expect(runTvMetadataRefresh(store, provider)).rejects.toThrow('bug in the store');
   });
 
-  it('never refreshes unmonitored or unmatched series', async () => {
+  it('never searches or refreshes unmonitored series, matched or not (#107)', async () => {
     const store = fakeStore();
     store.state.series.push(
-      { id: 'series-unmonitored', tmdbId: 333, monitored: false },
-      { id: 'series-unmatched', tmdbId: null, monitored: true },
+      { id: 'series-unmonitored', title: 'Quiet', tmdbId: 333, monitored: false },
+      { id: 'series-unmonitored-titleless', title: 'Quieter', tmdbId: null, monitored: false },
     );
     const provider = fakeProvider();
 
@@ -329,11 +364,14 @@ describe('runTvMetadataRefresh', () => {
     expect(summary).toEqual({
       seriesRefreshed: 0,
       seriesFailed: 0,
+      seriesMatched: 0,
+      seriesUnresolved: 0,
       seasonsCreated: 0,
       episodesCreated: 0,
       episodesUpdated: 0,
       episodesSkipped: 0,
     });
+    expect(provider.searchSeries).not.toHaveBeenCalled();
     expect(provider.getSeries).not.toHaveBeenCalled();
   });
 
@@ -352,5 +390,140 @@ describe('runTvMetadataRefresh', () => {
     expect(second.episodesCreated).toBe(0);
     expect(second.episodesUpdated).toBe(1);
     expect(store.state.episodes).toHaveLength(1);
+  });
+});
+
+describe('pickUnambiguousMatch (issue #107)', () => {
+  it('adopts a single hit even when its title differs', () => {
+    expect(pickUnambiguousMatch('Inside Job', [searchHit(97727, 'Inside Job')])).toBe(97727);
+    expect(pickUnambiguousMatch('Show', [searchHit(5, 'The Show')])).toBe(5);
+  });
+
+  it('prefers the one exact title among several hits, case- and space-insensitively', () => {
+    const hits = [searchHit(1, 'Show A'), searchHit(97727, ' INSIDE JOB '), searchHit(2, 'Show B')];
+    expect(pickUnambiguousMatch(' inside job ', hits)).toBe(97727);
+  });
+
+  it('leaves no-hit, multi-candidate and multi-exact-title sets unmatched', () => {
+    expect(pickUnambiguousMatch('Nothing', [])).toBeNull();
+    expect(pickUnambiguousMatch('Show', [searchHit(1, 'Show A'), searchHit(2, 'Show B')])).toBeNull();
+    expect(
+      pickUnambiguousMatch('Show', [searchHit(1, 'show'), searchHit(2, 'SHOW')]),
+    ).toBeNull();
+  });
+});
+
+describe('title-only auto-matching in the refresh run (issue #107)', () => {
+  it('adopts an unambiguous match and refreshes the series in the same run', async () => {
+    const store = fakeStore();
+    store.state.series.push({
+      id: 'series-tmdb',
+      title: 'Inside Job',
+      tmdbId: null,
+      monitored: true,
+    });
+    const provider = fakeProvider({
+      searchSeries: vi.fn().mockResolvedValue([searchHit(97727, 'Inside Job')]),
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({ tmdbId: 97727, title: 'Inside Job', seasons: [] }),
+      ),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary.seriesMatched).toBe(1);
+    expect(summary.seriesUnresolved).toBe(0);
+    // The adopted id is picked up by the sweep in the same run.
+    expect(summary.seriesRefreshed).toBe(1);
+    expect(store.state.series[0]?.tmdbId).toBe(97727);
+    expect(provider.searchSeries).toHaveBeenCalledWith('Inside Job');
+    expect(provider.getSeries).toHaveBeenCalledWith(97727);
+  });
+
+  it('leaves an ambiguous hit set unmatched and never refreshes it', async () => {
+    const store = fakeStore();
+    store.state.series.push({ id: 'series-amb', title: 'Show', tmdbId: null, monitored: true });
+    const provider = fakeProvider({
+      searchSeries: vi.fn().mockResolvedValue([searchHit(1, 'Show A'), searchHit(2, 'Show B')]),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary).toMatchObject({ seriesMatched: 0, seriesUnresolved: 1, seriesRefreshed: 0 });
+    expect(store.state.series[0]?.tmdbId).toBeNull();
+    expect(provider.getSeries).not.toHaveBeenCalled();
+  });
+
+  it('counts an adoption conflict as unresolved and keeps the holder untouched', async () => {
+    const store = fakeStore();
+    store.state.series.push(
+      { id: 'series-holder', title: 'Breaking Bad', tmdbId: 1396, monitored: true },
+      { id: 'series-dup', title: 'Breaking Bad', tmdbId: null, monitored: true },
+    );
+    const provider = fakeProvider({
+      searchSeries: vi.fn().mockResolvedValue([searchHit(1396, 'Breaking Bad')]),
+      getSeries: vi.fn().mockResolvedValue(metadataSeries({ seasons: [] })),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary.seriesMatched).toBe(0);
+    expect(summary.seriesUnresolved).toBe(1);
+    expect(store.state.series.find((row) => row.id === 'series-dup')?.tmdbId).toBeNull();
+    // The holder is unaffected and still refreshes normally.
+    expect(summary.seriesRefreshed).toBe(1);
+  });
+
+  it('counts a search failure as unresolved and keeps matching the rest', async () => {
+    const store = fakeStore();
+    store.state.series.push(
+      { id: 'series-fail', title: 'Bad', tmdbId: null, monitored: true },
+      { id: 'series-ok', title: 'Fine', tmdbId: null, monitored: true },
+    );
+    const provider = fakeProvider({
+      searchSeries: vi.fn(async (query: string) => {
+        if (query === 'Bad') {
+          throw new TvMetadataError('rate_limited');
+        }
+        return [searchHit(5, 'Fine')];
+      }),
+    });
+
+    const summary = await runTvMetadataRefresh(store, provider);
+
+    expect(summary).toMatchObject({ seriesMatched: 1, seriesUnresolved: 1 });
+    expect(store.state.series.find((row) => row.id === 'series-ok')?.tmdbId).toBe(5);
+  });
+
+  it('lets non-provider search errors fail the job loudly', async () => {
+    const store = fakeStore();
+    store.state.series.push({ id: 'series-bug', title: 'T', tmdbId: null, monitored: true });
+    const provider = fakeProvider({
+      searchSeries: vi.fn().mockRejectedValue(new Error('bug in the store')),
+    });
+
+    await expect(runTvMetadataRefresh(store, provider)).rejects.toThrow('bug in the store');
+  });
+
+  it('matches each title-only series at most once across runs', async () => {
+    const store = fakeStore();
+    store.state.series.push({
+      id: 'series-once',
+      title: 'Once',
+      tmdbId: null,
+      monitored: true,
+    });
+    const provider = fakeProvider({
+      searchSeries: vi.fn().mockResolvedValue([searchHit(7, 'Once')]),
+      getSeries: vi.fn().mockResolvedValue(metadataSeries({ tmdbId: 7, seasons: [] })),
+    });
+
+    const first = await runTvMetadataRefresh(store, provider);
+    const second = await runTvMetadataRefresh(store, provider);
+
+    expect(first).toMatchObject({ seriesMatched: 1 });
+    // The second run sees an identified series: no search, no re-adoption.
+    expect(second).toMatchObject({ seriesMatched: 0, seriesUnresolved: 0 });
+    expect(provider.searchSeries).toHaveBeenCalledTimes(1);
   });
 });

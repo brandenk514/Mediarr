@@ -6,6 +6,8 @@ import { runTvMetadataRefreshJob } from './tv-metadata-refresh.js';
 function fakeStore(): TvRefreshStore {
   return {
     listMonitoredIdentifiedSeries: vi.fn().mockResolvedValue([]),
+    listUnmatchedMonitoredSeries: vi.fn().mockResolvedValue([]),
+    adoptSeriesTmdbId: vi.fn().mockResolvedValue(true),
     findSeason: vi.fn().mockResolvedValue(null),
     createSeason: vi.fn().mockResolvedValue({ id: 'season-1' }),
     listEpisodes: vi.fn().mockResolvedValue([]),

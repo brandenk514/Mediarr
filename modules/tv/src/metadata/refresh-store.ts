@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
@@ -10,6 +10,12 @@ import { schema, type MediarrDb } from '@mediarr/db';
 export interface TvRefreshSeriesRow {
   id: string;
   tmdbId: number;
+}
+
+/** A monitored series without a provider id — the auto-match target (#107). */
+export interface TvUnmatchedSeriesRow {
+  id: string;
+  title: string;
 }
 
 export interface TvRefreshEpisodeRow {
@@ -29,6 +35,18 @@ export interface TvEpisodeMetadataWrite {
 export interface TvRefreshStore {
   /** Monitored series with a provider id — the only ones worth refreshing. */
   listMonitoredIdentifiedSeries(): Promise<TvRefreshSeriesRow[]>;
+  /**
+   * Monitored series without a provider id (issue #107). Unmonitored
+   * title-only series never search — same quota discipline as the sweep.
+   */
+  listUnmatchedMonitoredSeries(): Promise<TvUnmatchedSeriesRow[]>;
+  /**
+   * Adopts a provider id for a title-only series (issue #107). Returns
+   * false when another series already holds the id or the row is no
+   * longer title-only — the unique index on tmdb_id makes adoption a
+   * conflict-checked write, never a blind one.
+   */
+  adoptSeriesTmdbId(id: string, tmdbId: number): Promise<boolean>;
   findSeason(seriesId: string, seasonNumber: number): Promise<{ id: string } | null>;
   createSeason(seriesId: string, seasonNumber: number): Promise<{ id: string }>;
   listEpisodes(seasonId: string): Promise<TvRefreshEpisodeRow[]>;
@@ -56,6 +74,36 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
       // The query filters tmdbId to non-null; the cast keeps the row type
       // honest without a runtime re-check on every row.
       return rows.map((row) => ({ id: row.id, tmdbId: row.tmdbId as number }));
+    },
+
+    async listUnmatchedMonitoredSeries() {
+      return db
+        .select({ id: schema.tvSeries.id, title: schema.tvSeries.title })
+        .from(schema.tvSeries)
+        .where(and(isNull(schema.tvSeries.tmdbId), eq(schema.tvSeries.monitored, true)))
+        .orderBy(schema.tvSeries.title);
+    },
+
+    async adoptSeriesTmdbId(id, tmdbId) {
+      // Conflict check first: two title-only series with the same name can
+      // match the same provider entry, and the unique index on tmdb_id
+      // would turn the second adoption into a job-killing constraint error.
+      const [conflict] = await db
+        .select({ id: schema.tvSeries.id })
+        .from(schema.tvSeries)
+        .where(and(eq(schema.tvSeries.tmdbId, tmdbId), ne(schema.tvSeries.id, id)))
+        .limit(1);
+      if (conflict !== undefined) {
+        return false;
+      }
+      // The isNull guard keeps a concurrent assignment from being overwritten;
+      // the refresh job's fixed dedupe id already collapses concurrent runs.
+      const [updated] = await db
+        .update(schema.tvSeries)
+        .set({ tmdbId })
+        .where(and(eq(schema.tvSeries.id, id), isNull(schema.tvSeries.tmdbId)))
+        .returning({ id: schema.tvSeries.id });
+      return updated !== undefined;
     },
 
     async findSeason(seriesId, seasonNumber) {
