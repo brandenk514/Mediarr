@@ -8,6 +8,7 @@ export const JOB_NAMES = {
   moduleSync: 'module.sync',
   mediaServerHealth: 'media-server.health',
   tvImport: 'tv.import',
+  tvMetadataRefresh: 'tv.metadata-refresh',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

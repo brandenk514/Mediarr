@@ -1,6 +1,12 @@
 import { createDb, runMigrations } from '@mediarr/db';
 import { connectionOptionsFromUrl, createQueue, createWorker, JOB_NAMES } from '@mediarr/queue';
-import { createTvImportStore, createTvModule, runTvImport } from '@mediarr/module-tv';
+import {
+  createTmdbClient,
+  createTvImportStore,
+  createTvModule,
+  createTvRefreshStore,
+  runTvImport,
+} from '@mediarr/module-tv';
 import type { ModuleContext } from '@mediarr/module-api';
 import { loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
@@ -14,6 +20,10 @@ import {
   runMediaServerHealthCheck,
 } from './jobs/media-server-health.js';
 import { LIBRARY_SYNC_INTERVAL_MS, runLibrarySync } from './jobs/library-sync.js';
+import {
+  TV_METADATA_REFRESH_INTERVAL_MS,
+  runTvMetadataRefreshJob,
+} from './jobs/tv-metadata-refresh.js';
 import { createLibraryStore } from './libraries/store.js';
 import type { LibrarySyncDeps } from './libraries/sync.js';
 import { createMediaServerStore } from './media-servers/store.js';
@@ -47,6 +57,9 @@ async function main(): Promise<void> {
     mediaServerStore,
     credentialKey: config.credentialKey,
   };
+  // One provider instance for the worker's refresh job; the module builds
+  // its own for the metadata routes (the client is stateless).
+  const tmdbProvider = config.tmdbApiKey ? createTmdbClient({ apiKey: config.tmdbApiKey }) : null;
   const worker = createWorker(connection, {
     [JOB_NAMES.moduleSync]: async (job) => {
       const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
@@ -59,6 +72,14 @@ async function main(): Promise<void> {
     [JOB_NAMES.tvImport]: async () => {
       const summary = await runTvImport(createTvImportStore(db));
       logger.info(summary, 'TV import completed');
+    },
+    [JOB_NAMES.tvMetadataRefresh]: async () => {
+      const result = await runTvMetadataRefreshJob(createTvRefreshStore(db), tmdbProvider);
+      if (result.status === 'refreshed') {
+        logger.info(result.summary, 'TV metadata refresh completed');
+      } else {
+        logger.warn('TV metadata refresh skipped: provider not configured');
+      }
     },
   });
   // BullMQ 6 job schedulers are idempotent by id: restarting Mediarr updates
@@ -84,6 +105,19 @@ async function main(): Promise<void> {
       opts: { removeOnComplete: true, removeOnFail: true },
     },
   );
+  // Daily future-episode metadata refresh (issue #103); only worth scheduling
+  // when a provider is configured. Manual trigger: POST /tv/metadata/refresh.
+  if (tmdbProvider !== null) {
+    await queue.upsertJobScheduler(
+      JOB_NAMES.tvMetadataRefresh,
+      { every: TV_METADATA_REFRESH_INTERVAL_MS },
+      {
+        name: JOB_NAMES.tvMetadataRefresh,
+        data: {},
+        opts: { removeOnComplete: true, removeOnFail: true },
+      },
+    );
+  }
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();

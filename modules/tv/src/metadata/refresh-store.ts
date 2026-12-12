@@ -1,0 +1,113 @@
+import { and, eq, isNotNull } from 'drizzle-orm';
+import { schema, type MediarrDb } from '@mediarr/db';
+
+/**
+ * Persistence surface the metadata refresh engine (issue #103) needs, so the
+ * attribution logic is testable without a live Postgres — same pattern as
+ * TvImportStore in import/store.ts.
+ */
+
+export interface TvRefreshSeriesRow {
+  id: string;
+  tmdbId: number;
+}
+
+export interface TvRefreshEpisodeRow {
+  id: string;
+  episodeNumber: string;
+}
+
+export interface TvEpisodeMetadataWrite {
+  seasonId: string;
+  episodeNumber: string;
+  title: string | null;
+  /** YYYY-MM-DD from the provider, parsed to a UTC-midnight Date; null when unknown. */
+  airDate: Date | null;
+  stillUrl: string | null;
+}
+
+export interface TvRefreshStore {
+  /** Monitored series with a provider id — the only ones worth refreshing. */
+  listMonitoredIdentifiedSeries(): Promise<TvRefreshSeriesRow[]>;
+  findSeason(seriesId: string, seasonNumber: number): Promise<{ id: string } | null>;
+  createSeason(seriesId: string, seasonNumber: number): Promise<{ id: string }>;
+  listEpisodes(seasonId: string): Promise<TvRefreshEpisodeRow[]>;
+  /**
+   * Applies provider values to an existing row. Only keys present in
+   * `values` are written — the engine passes just the non-null fields, so a
+   * null from the provider never erases tracked data.
+   */
+  updateEpisodeMetadata(
+    id: string,
+    values: { title?: string; airDate?: Date; stillUrl?: string },
+  ): Promise<void>;
+  /** Creates a tracked episode the provider knows about but no file matches yet. */
+  insertEpisode(row: TvEpisodeMetadataWrite): Promise<void>;
+}
+
+export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
+  return {
+    async listMonitoredIdentifiedSeries() {
+      const rows = await db
+        .select({ id: schema.tvSeries.id, tmdbId: schema.tvSeries.tmdbId })
+        .from(schema.tvSeries)
+        .where(and(isNotNull(schema.tvSeries.tmdbId), eq(schema.tvSeries.monitored, true)))
+        .orderBy(schema.tvSeries.title);
+      // The query filters tmdbId to non-null; the cast keeps the row type
+      // honest without a runtime re-check on every row.
+      return rows.map((row) => ({ id: row.id, tmdbId: row.tmdbId as number }));
+    },
+
+    async findSeason(seriesId, seasonNumber) {
+      const [row] = await db
+        .select({ id: schema.tvSeasons.id })
+        .from(schema.tvSeasons)
+        .where(
+          and(
+            eq(schema.tvSeasons.seriesId, seriesId),
+            eq(schema.tvSeasons.seasonNumber, seasonNumber),
+          ),
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async createSeason(seriesId, seasonNumber) {
+      const [created] = await db
+        .insert(schema.tvSeasons)
+        .values({ seriesId, seasonNumber })
+        .returning({ id: schema.tvSeasons.id });
+      if (!created) {
+        throw new Error('TV season insert returned no row');
+      }
+      return created;
+    },
+
+    async listEpisodes(seasonId) {
+      const rows = await db
+        .select({ id: schema.tvEpisodes.id, episodeNumber: schema.tvEpisodes.episodeNumber })
+        .from(schema.tvEpisodes)
+        .where(eq(schema.tvEpisodes.seasonId, seasonId));
+      return rows;
+    },
+
+    async updateEpisodeMetadata(id, values) {
+      const set: { title?: string; airDate?: Date; stillUrl?: string } = {};
+      if (values.title !== undefined) set.title = values.title;
+      if (values.airDate !== undefined) set.airDate = values.airDate;
+      if (values.stillUrl !== undefined) set.stillUrl = values.stillUrl;
+      if (Object.keys(set).length === 0) return;
+      await db.update(schema.tvEpisodes).set(set).where(eq(schema.tvEpisodes.id, id));
+    },
+
+    async insertEpisode(row) {
+      await db.insert(schema.tvEpisodes).values({
+        seasonId: row.seasonId,
+        episodeNumber: row.episodeNumber,
+        title: row.title,
+        airDate: row.airDate,
+        stillUrl: row.stillUrl,
+      });
+    },
+  };
+}
