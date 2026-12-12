@@ -230,6 +230,20 @@ export function episodeNamingErrorText(error: unknown): string {
   return 'Something went wrong.';
 }
 
+/** Maps the filename-attribution API codes (issue #120). */
+export function filenameAttributionErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = (error.body as { error?: string } | null)?.error;
+    switch (code) {
+      case 'invalid_request':
+        return 'The setting must be a boolean — try toggling again.';
+      default:
+        return `Request failed (HTTP ${error.status}).`;
+    }
+  }
+  return 'Something went wrong.';
+}
+
 /** Catalog identity for a quality pair — the allow-list editor's dedupe key. */
 export function qualityKey(quality: TvQuality): string {
   return `${quality.resolution}:${quality.source}`;
@@ -327,6 +341,15 @@ export default function Settings() {
           <EpisodeNamingManager />
         ) : (
           <p className="text-sm text-zinc-400">Only admins can configure episode naming.</p>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <h2 className="mb-2 text-lg font-semibold">Series attribution</h2>
+        {isAdmin ? (
+          <FilenameAttributionManager />
+        ) : (
+          <p className="text-sm text-zinc-400">Only admins can configure series attribution.</p>
         )}
       </section>
 
@@ -1836,6 +1859,78 @@ function EpisodeNamingManager() {
           Reset to default
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Filename→series attribution opt-in (issue #98, UI in #120): a single
+ * boolean behind a switch. The server owns the semantics — the import
+ * worker reads the setting per run, so saving here applies to the next
+ * import with no restart.
+ */
+function FilenameAttributionManager() {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ['filename-attribution'],
+    queryFn: api.filenameAttribution,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const saveMutation = useMutation({
+    mutationFn: (enabled: boolean) => api.setFilenameAttribution(enabled),
+  });
+
+  const enabled = query.data?.enabled ?? false;
+
+  function handleToggle() {
+    setError(null);
+    setSaved(false);
+    saveMutation.mutate(!enabled, {
+      onSuccess: () => {
+        setSaved(true);
+        queryClient.invalidateQueries({ queryKey: ['filename-attribution'] });
+      },
+      onError: (err) => setError(filenameAttributionErrorText(err)),
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-zinc-400">
+        Some libraries store episode files without a parent series folder.
+        When enabled, TV import recovers the series name from the filename —
+        the part before the episode token — for those items only. Your media
+        server&apos;s own series data always takes precedence, so a
+        well-organized library is unaffected. Changes apply on the next
+        import.
+      </p>
+      {query.isError && (
+        <p className="text-sm text-red-400">{filenameAttributionErrorText(query.error)}</p>
+      )}
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          disabled={query.isLoading || saveMutation.isPending}
+          onClick={handleToggle}
+          className={`relative h-6 w-11 rounded-full transition disabled:opacity-50 ${
+            enabled ? 'bg-indigo-600' : 'bg-zinc-700'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${
+              enabled ? 'left-[22px]' : 'left-0.5'
+            }`}
+          />
+        </button>
+        <span className="text-sm font-medium text-zinc-200">
+          {enabled ? 'Enabled — filenames are used as a fallback' : 'Disabled (default)'}
+        </span>
+      </div>
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      {saved && <p className="text-sm text-emerald-400">Setting saved.</p>}
     </div>
   );
 }
