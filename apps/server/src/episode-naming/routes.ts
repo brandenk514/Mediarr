@@ -47,7 +47,7 @@ export function episodeNamingRoutes(deps: EpisodeNamingRouteDeps): Router {
         res.status(400).json({ error: 'invalid_request' });
         return;
       }
-      res.json(await deps.service.preview(parsed.data.episodeId));
+      res.json(await deps.service.preview(parsed.data.episodeId, parsed.data.format));
     } catch (error) {
       respondError(res, next, error);
     }

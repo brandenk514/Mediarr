@@ -1,4 +1,4 @@
-import type { TvCalendarEpisodeDto } from '@mediarr/shared';
+import type { TvCalendarEpisodeDto, TvQuality } from '@mediarr/shared';
 
 /**
  * Pure calendar/missing-UI logic for the TV page (issue #104), kept out of
@@ -59,6 +59,15 @@ export function groupEpisodesByDate(
   return [...byDate.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, list]) => ({ date, episodes: list }));
+}
+
+/**
+ * Badge text for a graded episode quality (issue #112): "1080p · web".
+ * Accepts the bare catalog pair too, so profile chips reuse it; ungraded
+ * episodes (null) render no badge rather than a placeholder.
+ */
+export function qualityBadgeText(quality: TvQuality | null): string | null {
+  return quality === null ? null : `${quality.resolution} · ${quality.source}`;
 }
 
 /** "S01E05"; multi-episode ranges pad per number ("5-6" → "E05-06"). */

@@ -26,6 +26,7 @@ function episode(overrides: Partial<TvCalendarEpisodeDto> = {}): TvCalendarEpiso
     stillUrl: null,
     monitored: true,
     hasFile: false,
+    quality: null,
     ...overrides,
   };
 }
@@ -124,5 +125,34 @@ describe('TV calendar page', () => {
     renderTv();
 
     expect(await screen.findByText('Could not load the calendar.')).toBeInTheDocument();
+  });
+
+  it('shows quality badges on graded rows and none on ungraded ones (issue #112)', async () => {
+    vi.mocked(api.tvCalendar).mockResolvedValue({
+      start: '',
+      end: '',
+      episodes: [
+        episode({ quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' } }),
+        episode({ episodeId: 'ep-2', episodeNumber: '8', title: 'Slow Day' }),
+      ],
+    });
+    vi.mocked(api.tvMissing).mockResolvedValue({
+      episodes: [
+        episode({
+          episodeId: 'ep-0',
+          title: 'Missing One',
+          airDate: '2026-11-15T00:00:00.000Z',
+          quality: { resolution: '720p', source: 'hdtv', gradedFrom: 'filename' },
+        }),
+      ],
+    });
+    renderTv();
+
+    expect(await screen.findByText('Game On')).toBeInTheDocument();
+    // One badge per graded row — the calendar row and the missing row.
+    expect(screen.getAllByText('1080p · web')).toHaveLength(1);
+    expect(screen.getAllByText('720p · hdtv')).toHaveLength(1);
+    // The ungraded calendar row renders no badge of its own.
+    expect(screen.queryAllByText(/·/)).toHaveLength(2);
   });
 });

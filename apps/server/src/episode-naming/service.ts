@@ -37,7 +37,12 @@ export interface EpisodeNamingService {
   /** The stored format, or the Sonarr-like default when nothing was PUT. */
   getFormat(): Promise<EpisodeNamingDto>;
   setFormat(format: string): Promise<EpisodeNamingDto>;
-  preview(episodeId: string): Promise<EpisodeNamingPreviewDto>;
+  /**
+   * Renders one tracked episode. An explicit `format` previews an
+   * in-progress edit live (issue #112) without storing anything; it is
+   * validated exactly like a stored format. Omitted → the stored format.
+   */
+  preview(episodeId: string, format?: string): Promise<EpisodeNamingPreviewDto>;
 }
 
 export function createEpisodeNamingService(
@@ -67,12 +72,14 @@ export function createEpisodeNamingService(
       return { format: valid };
     },
 
-    async preview(episodeId) {
+    async preview(episodeId, format) {
+      const effectiveFormat =
+        format !== undefined ? assertValidFormat(format) : await currentFormat();
       const row = await deps.store.getEpisodePreviewRow(episodeId);
       if (!row) {
         throw new EpisodeNamingError(404, 'episode_not_found');
       }
-      const fileName = renderEpisodeFileName(await currentFormat(), {
+      const fileName = renderEpisodeFileName(effectiveFormat, {
         seriesTitle: row.seriesTitle,
         seasonNumber: row.seasonNumber,
         episodeNumber: row.episodeNumber,

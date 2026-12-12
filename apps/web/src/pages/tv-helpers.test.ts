@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { TvCalendarEpisodeDto } from '@mediarr/shared';
+import type { TvCalendarEpisodeDto, TvEpisodeQuality } from '@mediarr/shared';
 import {
   CALENDAR_WINDOW_DAYS,
   calendarWindow,
   formatSeasonEpisode,
   groupEpisodesByDate,
+  qualityBadgeText,
   shiftDateOnly,
   toDateOnly,
 } from './tv-helpers';
@@ -21,6 +22,7 @@ function episode(overrides: Partial<TvCalendarEpisodeDto> = {}): TvCalendarEpiso
     stillUrl: null,
     monitored: true,
     hasFile: false,
+    quality: null,
     ...overrides,
   };
 }
@@ -77,6 +79,26 @@ describe('groupEpisodesByDate', () => {
 
   it('returns an empty list for no episodes', () => {
     expect(groupEpisodesByDate([])).toEqual([]);
+  });
+});
+
+describe('qualityBadgeText (issue #112)', () => {
+  const graded: TvEpisodeQuality = {
+    resolution: '1080p',
+    source: 'web',
+    gradedFrom: 'filename',
+  };
+
+  it('renders a graded quality as "resolution · source"', () => {
+    expect(qualityBadgeText(graded)).toBe('1080p · web');
+  });
+
+  it('accepts the bare catalog pair used by profile chips', () => {
+    expect(qualityBadgeText({ resolution: '2160p', source: 'bluray' })).toBe('2160p · bluray');
+  });
+
+  it('renders nothing for ungraded episodes', () => {
+    expect(qualityBadgeText(null)).toBeNull();
   });
 });
 

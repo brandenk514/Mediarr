@@ -1,19 +1,32 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { ROOT_FOLDER_MODULE } from '@mediarr/shared';
+import {
+  EPISODE_NAMING_DEFAULT_FORMAT,
+  EPISODE_NAMING_FORMAT_MAX_LENGTH,
+  EPISODE_NAMING_PLACEHOLDERS,
+  ROOT_FOLDER_MODULE,
+  allQualities,
+  parseEpisodeNamingFormat,
+} from '@mediarr/shared';
 import type {
+  EpisodeNamingFormatParse,
+  EpisodeNamingPreviewDto,
   MediaLibraryDto,
   MediaServerDto,
   MediaServerHealth,
   MediaServerRequest,
   MediaServerTestResult,
   MediaServerType,
+  QualityProfileRequest,
   RootFolderDto,
   RootFolderModule,
   RootFolderRequest,
+  TvQuality,
+  TvQualityProfileDto,
 } from '@mediarr/shared';
+import { qualityBadgeText } from './tv-helpers';
 
 const TYPE_LABEL: Record<MediaServerType, string> = { plex: 'Plex', jellyfin: 'Jellyfin' };
 
@@ -147,6 +160,108 @@ export function healthText(health: MediaServerHealth): string {
     : `Healthy · checked ${when}`;
 }
 
+/** Maps the static quality-profile API codes to user-facing text (issue #112). */
+export function qualityProfileErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = (error.body as { error?: string } | null)?.error;
+    switch (code) {
+      case 'duplicate_quality':
+        return 'That quality is already in the list — each pair can appear only once.';
+      case 'empty_qualities':
+        return 'A profile needs at least one allowed quality.';
+      case 'name_conflict':
+        return 'Another profile already uses that name.';
+      case 'default_protected':
+        return 'The default profile cannot be deleted.';
+      case 'not_found':
+        return 'That profile no longer exists.';
+      case 'invalid_request':
+        return 'Check the inputs — names are 1-100 characters and the quality list is not empty.';
+      default:
+        return `Request failed (HTTP ${error.status}).`;
+    }
+  }
+  return 'Something went wrong.';
+}
+
+function formatIssueMessage(
+  reason: 'empty' | 'too_long' | 'unknown_placeholder',
+  unknown: string[] | undefined,
+): string {
+  switch (reason) {
+    case 'empty':
+      return 'The format cannot be empty.';
+    case 'too_long':
+      return `The format must be at most ${EPISODE_NAMING_FORMAT_MAX_LENGTH} characters.`;
+    case 'unknown_placeholder':
+      return `Unknown placeholder${unknown !== undefined && unknown.length === 1 ? '' : 's'}: ${(unknown ?? []).join(', ')}. Allowed: ${EPISODE_NAMING_PLACEHOLDERS.join(', ')}.`;
+  }
+}
+
+/**
+ * Client-side text for a format validation failure (issue #112) — the same
+ * pure parser the server runs, so the editor explains problems before the
+ * PUT ever fires.
+ */
+export function namingFormatIssueText(issue: EpisodeNamingFormatParse): string | null {
+  return issue.ok ? null : formatIssueMessage(issue.reason, issue.unknown);
+}
+
+/** Maps the episode-naming API codes; invalid_format carries the parse reason. */
+export function episodeNamingErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const body = error.body as { error?: string; reason?: string; unknown?: string[] } | null;
+    if (body?.error === 'invalid_format') {
+      const reason = body.reason;
+      if (reason === 'empty' || reason === 'too_long' || reason === 'unknown_placeholder') {
+        return formatIssueMessage(reason, body.unknown);
+      }
+      return 'That format is not valid.';
+    }
+    switch (body?.error) {
+      case 'episode_not_found':
+        return 'That episode is no longer tracked.';
+      case 'invalid_request':
+        return 'Check the format.';
+      default:
+        return `Request failed (HTTP ${error.status}).`;
+    }
+  }
+  return 'Something went wrong.';
+}
+
+/** Catalog identity for a quality pair — the allow-list editor's dedupe key. */
+export function qualityKey(quality: TvQuality): string {
+  return `${quality.resolution}:${quality.source}`;
+}
+
+/** Appends a catalog quality to the ordered allow-list; duplicates are ignored. */
+export function addQuality(list: TvQuality[], quality: TvQuality): TvQuality[] {
+  return list.some((existing) => qualityKey(existing) === qualityKey(quality))
+    ? list
+    : [...list, quality];
+}
+
+/** Removes one quality from the allow-list by its catalog pair. */
+export function removeQuality(list: TvQuality[], quality: TvQuality): TvQuality[] {
+  return list.filter((existing) => qualityKey(existing) !== qualityKey(quality));
+}
+
+/** Reorders the allow-list one slot up/down; out-of-range moves are no-ops. */
+export function moveQuality(list: TvQuality[], index: number, direction: -1 | 1): TvQuality[] {
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= list.length) {
+    return list;
+  }
+  const next = [...list];
+  const moved = next.splice(index, 1)[0];
+  if (moved === undefined) {
+    return list;
+  }
+  next.splice(target, 0, moved);
+  return next;
+}
+
 const inputClass =
   'w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-indigo-500';
 const labelClass = 'mb-1 block text-sm font-medium text-zinc-300';
@@ -194,6 +309,24 @@ export default function Settings() {
           <RootFoldersManager />
         ) : (
           <p className="text-sm text-zinc-400">Only admins can manage root folders.</p>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <h2 className="mb-2 text-lg font-semibold">Quality profiles</h2>
+        {isAdmin ? (
+          <QualityProfilesManager />
+        ) : (
+          <p className="text-sm text-zinc-400">Only admins can manage quality profiles.</p>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <h2 className="mb-2 text-lg font-semibold">Episode naming</h2>
+        {isAdmin ? (
+          <EpisodeNamingManager />
+        ) : (
+          <p className="text-sm text-zinc-400">Only admins can configure episode naming.</p>
         )}
       </section>
 
@@ -1265,5 +1398,444 @@ function ServerForm({
         </button>
       </div>
     </form>
+  );
+}
+
+function QualityProfilesManager() {
+  const queryClient = useQueryClient();
+  const profiles = useQuery({ queryKey: ['quality-profiles'], queryFn: api.qualityProfiles });
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<TvQualityProfileDto | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.deleteQualityProfile(id),
+  });
+
+  function closeForm() {
+    setShowForm(false);
+    setEditing(null);
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-zinc-400">
+        A profile is an ordered allow-list of qualities. Import grading compares
+        each episode against the profile assigned to its series.
+      </p>
+      {profiles.isError && (
+        <p className="text-sm text-red-400">{qualityProfileErrorText(profiles.error)}</p>
+      )}
+
+      <ul className="space-y-2">
+        {profiles.data?.map((profile) => (
+          <li
+            key={profile.id}
+            className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-zinc-100">{profile.name}</span>
+                {profile.isDefault && (
+                  <span className="rounded-full bg-indigo-950 px-2 py-0.5 text-xs text-indigo-300">
+                    default
+                  </span>
+                )}
+                {profile.upgradeAllowed && (
+                  <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
+                    upgrades allowed
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={() => {
+                    setActionError(null);
+                    setShowForm(false);
+                    setEditing(profile);
+                  }}
+                >
+                  Edit
+                </button>
+                {!profile.isDefault && (
+                  <button
+                    type="button"
+                    className="rounded-lg border border-red-900 px-3 py-1.5 text-sm text-red-400 transition hover:bg-red-950 disabled:opacity-50"
+                    disabled={deleteMutation.isPending}
+                    onClick={() => {
+                      setActionError(null);
+                      deleteMutation.mutate(profile.id, {
+                        onSuccess: () =>
+                          queryClient.invalidateQueries({ queryKey: ['quality-profiles'] }),
+                        onError: (error) => setActionError(qualityProfileErrorText(error)),
+                      });
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+            </div>
+            <ul className="mt-2 flex flex-wrap gap-1.5">
+              {profile.qualities.map((quality) => (
+                <li
+                  key={qualityKey(quality)}
+                  className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300"
+                >
+                  {qualityBadgeText(quality)}
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+
+      {actionError && <p className="text-sm text-red-400">{actionError}</p>}
+
+      {showForm || editing ? (
+        <QualityProfileForm initial={editing} onSaved={closeForm} onCancel={closeForm} />
+      ) : (
+        <button
+          type="button"
+          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
+          onClick={() => {
+            setActionError(null);
+            setShowForm(true);
+          }}
+        >
+          Add quality profile
+        </button>
+      )}
+    </div>
+  );
+}
+
+function QualityProfileForm({
+  initial,
+  onSaved,
+  onCancel,
+}: {
+  initial: TvQualityProfileDto | null;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(initial?.name ?? '');
+  const [qualities, setQualities] = useState<TvQuality[]>(initial?.qualities ?? []);
+  const [upgradeAllowed, setUpgradeAllowed] = useState(initial?.upgradeAllowed ?? true);
+  const [error, setError] = useState<string | null>(null);
+
+  const saveMutation = useMutation({
+    mutationFn: (body: QualityProfileRequest) =>
+      initial ? api.updateQualityProfile(initial.id, body) : api.createQualityProfile(body),
+  });
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    saveMutation.mutate(
+      { name, qualities, upgradeAllowed },
+      {
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ['quality-profiles'] });
+          onSaved();
+        },
+        onError: (err) => setError(qualityProfileErrorText(err)),
+      },
+    );
+  }
+
+  const selected = new Set(qualities.map(qualityKey));
+  const available = allQualities().filter((quality) => !selected.has(qualityKey(quality)));
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-4 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
+    >
+      <h3 className="text-sm font-semibold text-zinc-200">
+        {initial ? `Edit ${initial.name}` : 'Add quality profile'}
+      </h3>
+
+      <div>
+        <label htmlFor="profile-name" className={labelClass}>
+          Name
+        </label>
+        <input
+          id="profile-name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          required
+          maxLength={100}
+          className={inputClass}
+        />
+      </div>
+
+      <div>
+        <span className={labelClass}>Allowed qualities — best first</span>
+        {qualities.length === 0 ? (
+          <p className="text-sm text-amber-400">
+            Add at least one quality — grading needs a non-empty allow-list.
+          </p>
+        ) : (
+          <ol className="space-y-1">
+            {qualities.map((quality, index) => {
+              const label = qualityBadgeText(quality) ?? '';
+              return (
+                <li
+                  key={qualityKey(quality)}
+                  className="flex items-center justify-between gap-2 rounded-md bg-zinc-800/60 px-3 py-1.5"
+                >
+                  <span className="text-sm text-zinc-200">{label}</span>
+                  <span className="flex gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Move ${label} up`}
+                      disabled={index === 0}
+                      className={secondaryButtonClass}
+                      onClick={() => setQualities((list) => moveQuality(list, index, -1))}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move ${label} down`}
+                      disabled={index === qualities.length - 1}
+                      className={secondaryButtonClass}
+                      onClick={() => setQualities((list) => moveQuality(list, index, 1))}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${label}`}
+                      className={secondaryButtonClass}
+                      onClick={() => setQualities((list) => removeQuality(list, quality))}
+                    >
+                      ✕
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {available.map((quality) => (
+            <button
+              key={qualityKey(quality)}
+              type="button"
+              className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 transition hover:bg-zinc-800"
+              onClick={() => setQualities((list) => addQuality(list, quality))}
+            >
+              + {qualityBadgeText(quality)}
+            </button>
+          ))}
+          {available.length === 0 && (
+            <span className="text-xs text-zinc-500">Every catalog quality is allowed.</span>
+          )}
+        </div>
+      </div>
+
+      <label className="flex items-center gap-2 text-sm text-zinc-300">
+        <input
+          type="checkbox"
+          checked={upgradeAllowed}
+          onChange={(event) => setUpgradeAllowed(event.target.checked)}
+          className="size-4 accent-indigo-500"
+        />
+        Allow automatic upgrades within the list
+      </label>
+
+      {error && <p className="text-sm text-red-400">{error}</p>}
+
+      <div className="flex gap-2 pt-1">
+        <button
+          type="submit"
+          disabled={saveMutation.isPending || qualities.length === 0}
+          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+        >
+          Save
+        </button>
+        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Naming-preview debounce (ms) — renders the in-progress format live (#112). */
+const NAMING_PREVIEW_DEBOUNCE_MS = 300;
+
+function EpisodeNamingManager() {
+  const queryClient = useQueryClient();
+  const naming = useQuery({ queryKey: ['episode-naming'], queryFn: api.episodeNaming });
+  // The preview needs a tracked episode to render against; the missing list
+  // is the smallest stable source and shares its cache with the TV page.
+  const missing = useQuery({ queryKey: ['tv', 'missing'], queryFn: api.tvMissing });
+  const [editedFormat, setEditedFormat] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [preview, setPreview] = useState<EpisodeNamingPreviewDto | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const storedFormat = naming.data?.format ?? '';
+  // null until the first edit: the editor shows the stored (or default)
+  // format and diverges only when the user types.
+  const effectiveFormat = editedFormat ?? storedFormat;
+  const parsed = parseEpisodeNamingFormat(effectiveFormat);
+  const previewFormat = parsed.ok ? parsed.format : null;
+  const previewEpisodeId = missing.data?.episodes[0]?.episodeId ?? null;
+
+  const saveMutation = useMutation({ mutationFn: api.setEpisodeNaming });
+
+  // Live preview: a debounced server-side render of the in-progress format
+  // through the format override, so the client never re-implements the
+  // renderer. Invalid formats skip the call — the inline validation below
+  // already explains why.
+  useEffect(() => {
+    if (previewEpisodeId === null || previewFormat === null) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      api.previewEpisodeNaming(previewEpisodeId, previewFormat).then(
+        (result) => {
+          if (active) {
+            setPreview(result);
+            setPreviewError(null);
+          }
+        },
+        (err: unknown) => {
+          if (active) {
+            setPreview(null);
+            setPreviewError(episodeNamingErrorText(err));
+          }
+        },
+      );
+    }, NAMING_PREVIEW_DEBOUNCE_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [previewEpisodeId, previewFormat]);
+
+  function updateFormat(next: string) {
+    setEditedFormat(next);
+    setSaved(false);
+  }
+
+  function handleSave() {
+    if (!parsed.ok) {
+      return;
+    }
+    setError(null);
+    setSaved(false);
+    saveMutation.mutate(parsed.format, {
+      onSuccess: () => {
+        setSaved(true);
+        queryClient.invalidateQueries({ queryKey: ['episode-naming'] });
+      },
+      onError: (err) => setError(episodeNamingErrorText(err)),
+    });
+  }
+
+  const dirty = parsed.ok && parsed.format !== storedFormat;
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-zinc-400">
+        The filename template for tracked episodes. This configures and previews
+        only — renaming files on disk executes in M10.
+      </p>
+      {naming.isError && (
+        <p className="text-sm text-red-400">{episodeNamingErrorText(naming.error)}</p>
+      )}
+
+      <div>
+        <label htmlFor="episode-naming-format" className={labelClass}>
+          Format
+        </label>
+        <input
+          id="episode-naming-format"
+          value={effectiveFormat}
+          onChange={(event) => updateFormat(event.target.value)}
+          maxLength={EPISODE_NAMING_FORMAT_MAX_LENGTH}
+          spellCheck={false}
+          className={`${inputClass} font-mono`}
+        />
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {EPISODE_NAMING_PLACEHOLDERS.map((token) => (
+            <button
+              key={token}
+              type="button"
+              className="rounded-full border border-zinc-700 px-2 py-0.5 font-mono text-xs text-zinc-300 transition hover:bg-zinc-800"
+              onClick={() => updateFormat(`${effectiveFormat}${token}`)}
+            >
+              {token}
+            </button>
+          ))}
+        </div>
+        {editedFormat !== null && !parsed.ok && (
+          <p className="mt-1.5 text-sm text-amber-400">
+            {namingFormatIssueText(parsed) ?? 'That format is not valid.'}
+          </p>
+        )}
+      </div>
+
+      <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-4 py-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+          Live preview
+        </p>
+        {previewEpisodeId === null ? (
+          <p className="text-sm text-zinc-500">
+            {missing.isLoading
+              ? 'Loading a tracked episode…'
+              : 'No tracked episodes yet — import a TV library to see a live preview.'}
+          </p>
+        ) : preview !== null ? (
+          <div className="space-y-1">
+            <p className="break-all font-mono text-sm text-zinc-200">
+              {preview.path ?? preview.fileName}
+            </p>
+            {preview.path === null && (
+              <p className="text-xs text-zinc-500">
+                The series has no folder assigned — it previews as the bare filename.
+              </p>
+            )}
+          </div>
+        ) : previewError !== null ? (
+          <p className="text-sm text-red-400">{previewError}</p>
+        ) : (
+          <p className="text-sm text-zinc-500">Rendering…</p>
+        )}
+      </div>
+
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      {saved && <p className="text-sm text-emerald-400">Format saved.</p>}
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={!dirty || saveMutation.isPending}
+          onClick={handleSave}
+          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+        >
+          Save format
+        </button>
+        <button
+          type="button"
+          className={secondaryButtonClass}
+          onClick={() => updateFormat(EPISODE_NAMING_DEFAULT_FORMAT)}
+        >
+          Reset to default
+        </button>
+      </div>
+    </div>
   );
 }

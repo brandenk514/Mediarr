@@ -278,48 +278,14 @@ export const TV_METADATA_EPISODE = z.object({
 export type TvMetadataEpisode = z.infer<typeof TV_METADATA_EPISODE>;
 
 /**
- * One episode entry in a calendar window or the missing-episode list
- * (issue #102). Calendar and missing rows always carry an air date —
- * rows without one are neither upcoming nor "missing".
- */
-export const TV_CALENDAR_EPISODE_DTO = z.object({
-  episodeId: z.string(),
-  seriesId: z.string(),
-  seriesTitle: z.string(),
-  seasonNumber: z.number(),
-  /** Text because multi-episode rows use ranges ("5-6"). */
-  episodeNumber: z.string(),
-  title: z.string().nullable(),
-  /** Full ISO-8601 timestamp. */
-  airDate: z.string(),
-  stillUrl: z.string().nullable(),
-  monitored: z.boolean(),
-  /** True when the episode is matched to a file on the media server. */
-  hasFile: z.boolean(),
-});
-export type TvCalendarEpisodeDto = z.infer<typeof TV_CALENDAR_EPISODE_DTO>;
-
-/** Calendar response: the validated request window plus its episodes. */
-export const TV_CALENDAR_RESPONSE_DTO = z.object({
-  /** Echo of the normalized window bounds, ISO-8601. */
-  start: z.string(),
-  end: z.string(),
-  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
-});
-export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
-
-/** Missing-episode list: monitored episodes that aired without a file. */
-export const TV_MISSING_RESPONSE_DTO = z.object({
-  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
-});
-export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
-
-/**
  * Quality model (issue #109). A quality is a resolution/source pair; the
  * catalogs below are the static, code-managed vocabulary (no DB rows, no
  * definition CRUD — Sonarr's DB catalog exists mainly for user-defined
  * custom qualities, which Mediarr doesn't support yet). Array order is the
  * preference order, best first — grading (#110) compares against it.
+ *
+ * Declared before the calendar DTO below because zod schemas evaluate at
+ * module load — a forward reference would throw a TDZ ReferenceError.
  */
 export const QUALITY_RESOLUTIONS = ['2160p', '1080p', '720p', '576p', '480p'] as const;
 export const QUALITY_SOURCES = ['bluray', 'web', 'hdtv', 'dvd'] as const;
@@ -343,6 +309,45 @@ export const TV_EPISODE_QUALITY = QUALITY.extend({
   gradedFrom: z.literal('filename'),
 });
 export type TvEpisodeQuality = z.infer<typeof TV_EPISODE_QUALITY>;
+
+/**
+ * One episode entry in a calendar window or the missing-episode list
+ * (issue #102). Calendar and missing rows always carry an air date —
+ * rows without one are neither upcoming nor "missing".
+ */
+export const TV_CALENDAR_EPISODE_DTO = z.object({
+  episodeId: z.string(),
+  seriesId: z.string(),
+  seriesTitle: z.string(),
+  seasonNumber: z.number(),
+  /** Text because multi-episode rows use ranges ("5-6"). */
+  episodeNumber: z.string(),
+  title: z.string().nullable(),
+  /** Full ISO-8601 timestamp. */
+  airDate: z.string(),
+  stillUrl: z.string().nullable(),
+  monitored: z.boolean(),
+  /** True when the episode is matched to a file on the media server. */
+  hasFile: z.boolean(),
+  /** Graded filename quality (#110) for badges; null when ungraded. */
+  quality: TV_EPISODE_QUALITY.nullable(),
+});
+export type TvCalendarEpisodeDto = z.infer<typeof TV_CALENDAR_EPISODE_DTO>;
+
+/** Calendar response: the validated request window plus its episodes. */
+export const TV_CALENDAR_RESPONSE_DTO = z.object({
+  /** Echo of the normalized window bounds, ISO-8601. */
+  start: z.string(),
+  end: z.string(),
+  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+});
+export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
+
+/** Missing-episode list: monitored episodes that aired without a file. */
+export const TV_MISSING_RESPONSE_DTO = z.object({
+  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+});
+export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
 
 export const QUALITY_PROFILE_REQUEST = z.object({
   name: z.string().trim().min(1).max(100),
@@ -455,6 +460,12 @@ export type EpisodeNamingDto = z.infer<typeof EPISODE_NAMING_DTO>;
 
 export const EPISODE_NAMING_PREVIEW_REQUEST = z.object({
   episodeId: z.uuid(),
+  /**
+   * Optional format override so the settings UI can preview an
+   * in-progress edit live (issue #112); the service validates it exactly
+   * like a stored format. Omitted → the stored format renders.
+   */
+  format: z.string().optional(),
 });
 export type EpisodeNamingPreviewRequest = z.infer<typeof EPISODE_NAMING_PREVIEW_REQUEST>;
 
