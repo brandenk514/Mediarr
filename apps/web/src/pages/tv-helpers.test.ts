@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TvCalendarEpisodeDto, TvEpisodeQuality } from '@mediarr/shared';
+import { ApiError } from '../lib/api';
 import {
   CALENDAR_WINDOW_DAYS,
   calendarWindow,
@@ -9,6 +10,7 @@ import {
   qualityBadgeText,
   seriesFileCountLabel,
   seriesInitial,
+  seriesManagementErrorText,
   shiftDateOnly,
   toDateOnly,
 } from './tv-helpers';
@@ -133,5 +135,32 @@ describe('series grid helpers (issue #124)', () => {
   it('only labels the needs-identify state while tmdbId is null', () => {
     expect(needsIdentifyLabel(null)).toBe('Needs identify');
     expect(needsIdentifyLabel(97727)).toBeNull();
+  });
+});
+
+describe('seriesManagementErrorText (issue #125)', () => {
+  it('maps the identify conflicts to actionable sentences', () => {
+    expect(seriesManagementErrorText(new ApiError(409, { error: 'already_matched' }))).toBe(
+      'This series is already matched to a different TMDB id.',
+    );
+    expect(seriesManagementErrorText(new ApiError(409, { error: 'tmdb_id_conflict' }))).toBe(
+      'Another series already holds that TMDB id.',
+    );
+  });
+
+  it('maps the unconfigured provider and the missing series', () => {
+    expect(
+      seriesManagementErrorText(new ApiError(503, { error: 'provider_not_configured' })),
+    ).toBe('TMDB metadata is not configured on this server.');
+    expect(seriesManagementErrorText(new ApiError(404, { error: 'series_not_found' }))).toBe(
+      'Series not found.',
+    );
+  });
+
+  it('falls back the way the settings helpers do', () => {
+    expect(seriesManagementErrorText(new ApiError(500, 'weird'))).toBe(
+      'Request failed (HTTP 500).',
+    );
+    expect(seriesManagementErrorText('nope')).toBe('Something went wrong.');
   });
 });
