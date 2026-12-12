@@ -11,6 +11,9 @@
 // rate. Quality grading (issue #110) is covered too: scene-named files
 // grade on write, one-sided filenames stay null, and a re-grade sweep
 // (runTvRegrade) restores graded rows after their quality was wiped.
+// The opt-in filename→series attribution (issue #98) is covered last:
+// loose items stay no_series by default and attribute from the filename
+// prefix when the option is enabled — including idempotency.
 // The container is torn down even on failure.
 //
 // Requires: a running docker daemon and built workspaces (`npm run build`).
@@ -417,6 +420,76 @@ checkEqual(
 );
 const regrade2 = await runTvRegrade(createTvRegradeStore(db));
 checkEqual('re-grade is idempotent', regrade2.episodesUpdated, 0);
+
+// ---------------------------------- filename series attribution (issue #98)
+step('filename→series attribution opt-in (#98)');
+// A loose item: the media server reported the file but no parent series —
+// the Abbott Elementary shape from #25 live verification.
+const looseItem = await seedItem(tvLibrary.id, 'ep-9', 'Loose Pilot', 'episode', {
+  filePath: '/tv/Abbott Elementary - S01E01 - Pilot WEBDL-1080p.mkv',
+});
+
+// Default (off): the loose item is reported, never guessed.
+const runNoOptIn = await runTvImport(store);
+const looseEntry = runNoOptIn.unparsed.find((entry) => entry.itemId === looseItem);
+check(
+  'loose item stays no_series without the opt-in',
+  looseEntry?.reason === 'no_series',
+  `got ${JSON.stringify(looseEntry)}`,
+);
+
+// Opt-in on: the filename prefix before S01E01 attributes the series.
+const runOptIn = await runTvImport(store, { filenameSeriesAttribution: true });
+console.log(JSON.stringify(runOptIn, null, 2));
+checkEqual('the derived series was created once', runOptIn.seriesCreated, 1);
+checkEqual(
+  'exactly the loose item came from the filename fallback',
+  runOptIn.seriesAttributedFromFilename,
+  1,
+);
+checkEqual(
+  'nothing stayed unparsed once attribution kicked in',
+  runOptIn.unparsed.filter((entry) => entry.itemId === looseItem).length,
+  0,
+);
+
+const abbottSeries = (await db.select().from(schema.tvSeries))
+  .find((row) => row.title === 'Abbott Elementary');
+check('the series was created under the extracted title', abbottSeries !== undefined);
+check('the derived series has no TMDB id yet (#107 can adopt one)', abbottSeries?.tmdbId === null);
+const abbottSeason = abbottSeries
+  ? (await db
+      .select()
+      .from(schema.tvSeasons))
+      .find((row) => row.seriesId === abbottSeries.id)
+  : undefined;
+check('season 1 hangs off the derived series', abbottSeason?.seasonNumber === 1);
+const abbottEpisode = abbottSeason
+  ? (await db
+      .select()
+      .from(schema.tvEpisodes))
+      .find(
+        (row) =>
+          row.seasonId === abbottSeason.id &&
+          row.episodeNumber === '1' &&
+          row.mediaItemId === looseItem,
+      )
+  : undefined;
+check('the loose episode row links to its file item', abbottEpisode !== undefined);
+checkQuality(
+  'the loose file graded from its scene-style quality tokens',
+  abbottEpisode?.quality,
+  { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+);
+
+// Idempotency: a second opt-in run matches, never duplicates.
+const runOptIn2 = await runTvImport(store, { filenameSeriesAttribution: true });
+checkEqual('the derived series was not created twice', runOptIn2.seriesCreated, 0);
+checkEqual(
+  'the loose item still counts as filename-attributed',
+  runOptIn2.seriesAttributedFromFilename,
+  1,
+);
 
 cleanup();
 console.log('\nverify:import: PASSED — TV import + quality grading verified against a real Postgres 18.');

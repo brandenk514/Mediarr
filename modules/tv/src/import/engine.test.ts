@@ -80,6 +80,7 @@ describe('runTvImport — attribution', () => {
       seriesMatched: 0,
       episodesWritten: 1,
       episodesGraded: 0,
+      seriesAttributedFromFilename: 0,
       unparsed: [],
       parseSuccessRate: 1,
     });
@@ -219,6 +220,7 @@ describe('runTvImport — unparsed reporting', () => {
       seriesMatched: 0,
       episodesWritten: 0,
       episodesGraded: 0,
+      seriesAttributedFromFilename: 0,
       unparsed: [],
       parseSuccessRate: null,
     });
@@ -299,5 +301,99 @@ describe('runTvImport — quality grading (issue #110)', () => {
       gradedFrom: 'filename',
     });
     expect(store.state.episodes[1]?.quality).toBeNull();
+  });
+});
+
+describe('runTvImport — filename series attribution (issue #98, opt-in)', () => {
+  const loose = (filePath: string): TvImportItemRow => item('mi-1', { filePath });
+
+  it('stays off by default: a parseable filename is still no_series', async () => {
+    const store = fakeStore({
+      items: [loose('/tv/Abbott Elementary - S01E01 - Pilot WEBDL-1080p.mkv')],
+    });
+    const summary = await runTvImport(store);
+
+    expect(summary.unparsed).toEqual([{ itemId: 'mi-1', reason: 'no_series' }]);
+    expect(store.state.series).toHaveLength(0);
+    expect(summary.seriesAttributedFromFilename).toBe(0);
+  });
+
+  it('derives the series title from the filename when enabled', async () => {
+    const store = fakeStore({
+      items: [loose('/tv/Abbott Elementary - S01E01 - Pilot WEBDL-1080p.mkv')],
+    });
+    const summary = await runTvImport(store, { filenameSeriesAttribution: true });
+
+    expect(store.state.series).toEqual([
+      { id: 'series-1', title: 'Abbott Elementary', tmdbId: null },
+    ]);
+    expect(store.state.episodes).toHaveLength(1);
+    expect(summary.seriesAttributedFromFilename).toBe(1);
+    expect(summary.unparsed).toEqual([]);
+    expect(summary.parseSuccessRate).toBe(1);
+  });
+
+  it('scene-style names yield clean titles and still grade quality', async () => {
+    const store = fakeStore({
+      items: [loose('/tv/Abbott.Elementary.1080p.WEBDL.S01E01.mkv')],
+    });
+    const summary = await runTvImport(store, { filenameSeriesAttribution: true });
+
+    expect(store.state.series[0]?.title).toBe('Abbott Elementary');
+    expect(store.state.episodes[0]?.quality).toEqual({
+      resolution: '1080p',
+      source: 'web',
+      gradedFrom: 'filename',
+    });
+    expect(summary.seriesAttributedFromFilename).toBe(1);
+  });
+
+  it('matches an existing series by the derived title', async () => {
+    const store = fakeStore({
+      items: [loose('/tv/Abbott.Elementary.S01E01.mkv')],
+      series: [{ id: 'series-existing', title: 'Abbott Elementary', tmdbId: null }],
+    });
+    const summary = await runTvImport(store, { filenameSeriesAttribution: true });
+
+    expect(store.state.series).toHaveLength(1);
+    expect(summary.seriesMatched).toBe(1);
+    expect(summary.seriesCreated).toBe(0);
+    expect(summary.seriesAttributedFromFilename).toBe(1);
+  });
+
+  it('media-server data still wins: a reported seriesTitle bypasses the fallback', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/tv/Other.Show.S01E01.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          seriesTitle: 'Breaking Bad',
+        }),
+      ],
+    });
+    const summary = await runTvImport(store, { filenameSeriesAttribution: true });
+
+    expect(store.state.series[0]?.title).toBe('Breaking Bad');
+    expect(summary.seriesAttributedFromFilename).toBe(0);
+  });
+
+  it('still reports no_series when the filename yields no title', async () => {
+    const store = fakeStore({ items: [loose('/tv/S01E01.mkv')] });
+    const summary = await runTvImport(store, { filenameSeriesAttribution: true });
+
+    expect(summary.unparsed).toEqual([{ itemId: 'mi-1', reason: 'no_series' }]);
+    expect(store.state.series).toHaveLength(0);
+    expect(summary.seriesAttributedFromFilename).toBe(0);
+  });
+
+  it('attributes 1x02 shorthand files too', async () => {
+    const store = fakeStore({ items: [loose('/tv/Show 1x02.mkv')] });
+    const summary = await runTvImport(store, { filenameSeriesAttribution: true });
+
+    expect(store.state.series[0]?.title).toBe('Show');
+    expect(store.state.seasons[0]?.seasonNumber).toBe(1);
+    expect(store.state.episodes[0]?.episodeNumber).toBe('2');
+    expect(summary.seriesAttributedFromFilename).toBe(1);
   });
 });

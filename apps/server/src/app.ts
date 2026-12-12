@@ -28,6 +28,8 @@ import { qualityProfileRoutes, seriesProfileRoutes } from './quality-profiles/ro
 import { createEpisodeNamingStore } from './episode-naming/store.js';
 import { createEpisodeNamingService } from './episode-naming/service.js';
 import { episodeNamingRoutes } from './episode-naming/routes.js';
+import { createFilenameAttributionStore } from './filename-attribution/store.js';
+import { filenameAttributionRoutes } from './filename-attribution/routes.js';
 import { createUserStore } from './users/store.js';
 import { createUserService } from './users/service.js';
 import { userRoutes } from './users/routes.js';
@@ -211,6 +213,15 @@ export function createApp(deps: AppDeps): Express {
     episodeNamingRoutes({
       service: createEpisodeNamingService({ store: createEpisodeNamingStore(deps.db) }),
     }),
+  );
+  // Filename→series attribution opt-in (issue #98): import-time setting,
+  // admin-only like the rest of the /tv config surface. The import worker
+  // reads it when the job fires — changes apply to the next import.
+  app.use(
+    `${API_PREFIX}/tv/filename-attribution`,
+    requireAuthMiddleware,
+    requireAdmin,
+    filenameAttributionRoutes({ store: createFilenameAttributionStore(deps.db) }),
   );
   // User management (issue #16): admin-only. Change-own-password lives under
   // /auth because it is available to every signed-in user.

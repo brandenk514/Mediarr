@@ -172,3 +172,102 @@ export function parseQuality(path: string): TvEpisodeQuality | null {
   }
   return { resolution, source, gradedFrom: 'filename' };
 }
+
+/**
+ * Candidate series-title extraction (issue #98) — pure logic, consumed
+ * only as an opt-in fallback when the media server reports an episode
+ * item without a parent series (loose items) while the
+ * `tv.filename-series-attribution` setting is enabled.
+ *
+ * Takes the text before the first season/episode token — the same
+ * patterns parseEpisodePath recognizes, so anything that can't be
+ * numbered can't be attributed here either. Original case is preserved
+ * so exact-title matching works against tracked series ("Spider-Man"
+ * keeps its hyphen); scene-style dots become spaces and quality/release
+ * tokens are stripped with the same matrix as parseQuality, so
+ * "Abbott.Elementary.1080p.WEBDL.S01E01" yields "Abbott Elementary"
+ * instead of a token-polluted title.
+ *
+ * Returns null when there is no episode token or nothing survives
+ * cleanup — the engine then reports `no_series` and never guesses.
+ * Tokens outside the #110 matrix (x264, release groups) are not
+ * stripped; extending the matrix extends this too. Pixel counts like
+ * "1080x1920" ARE stripped — the #87 guardrails keep them out of
+ * titles for the same reason they stay out of episode numbers.
+ */
+export function parseSeriesTitle(path: string): string | null {
+  const raw = stripExtension(baseName(path));
+
+  // Cut at the earliest episode token. Both patterns carry the #87
+  // digit-boundary guards, so "1080x1920"-style resolutions can't pose
+  // as numbering. The global regexes are exec'd once each with an
+  // explicit lastIndex reset so parseEpisodePath's matchAll always
+  // starts from a clean state.
+  let cut = -1;
+  for (const pattern of [SEASON_EPISODE_PATTERN, SHORTHAND_PATTERN]) {
+    pattern.lastIndex = 0;
+    const match = pattern.exec(raw);
+    pattern.lastIndex = 0;
+    if (match !== null && (cut === -1 || match.index < cut)) {
+      cut = match.index;
+    }
+  }
+  if (cut <= 0) {
+    return null;
+  }
+
+  // Scene separators become spaces (that's how tracked titles are
+  // written); hyphens are title characters and survive ("Spider-Man").
+  let title = raw.slice(0, cut).replaceAll(/[._+]/g, ' ');
+  title = stripQualityTokens(title);
+  title = title.replaceAll(/\s+/g, ' ').trim();
+  // Leading/trailing separators are layout noise ("Abbott Elementary - "),
+  // never part of a title; interior ones are ("Spider-Man").
+  title = title.replace(/^[\s_-]+/, '').replace(/[\s_-]+$/, '');
+  return title === '' ? null : title;
+}
+
+/**
+ * Pixel-count resolutions ("1080x1920") are not quality-catalog tokens,
+ * but the #87 guardrails keep them out of episode numbers — the same
+ * spirit keeps them out of extracted titles (#98). Title-only; the
+ * quality matrix above is untouched.
+ */
+const PIXEL_COUNT_PATTERN = /\b\d{3,4}x\d{3,4}\b/i;
+
+/**
+ * Removes quality/release tokens from a candidate title (#98), reusing
+ * parseQuality's matrix verbatim so the two can't drift. Detection runs
+ * on a copy with release separators folded to spaces — "WEB-DL" folds
+ * to "WEB DL" exactly like the quality normalizer — but removals are
+ * masked back onto the original text, so interior hyphens survive
+ * ("Spider-Man" keeps its hyphen). The advancing window removes every
+ * occurrence; matches are never empty, so each loop terminates.
+ */
+function stripQualityTokens(text: string): string {
+  const folded = text.replaceAll(/[-_+]/g, ' ');
+  const removed = new Set<number>();
+  const patterns: RegExp[] = [
+    RESOLUTION_PATTERN,
+    ...SOURCE_PATTERNS.map(([, pattern]) => pattern),
+    PIXEL_COUNT_PATTERN,
+  ];
+  for (const pattern of patterns) {
+    let from = 0;
+    for (;;) {
+      const match = pattern.exec(folded.slice(from));
+      if (match === null) {
+        break;
+      }
+      const start = from + match.index;
+      for (let i = start; i < start + match[0].length; i++) {
+        removed.add(i);
+      }
+      from = start + match[0].length;
+    }
+  }
+  return text
+    .split('')
+    .filter((_, index) => !removed.has(index))
+    .join('');
+}

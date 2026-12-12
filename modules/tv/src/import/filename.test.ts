@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEpisodePath, parseQuality } from './filename.js';
+import { parseEpisodePath, parseQuality, parseSeriesTitle } from './filename.js';
 
 describe('parseEpisodePath — parsed patterns', () => {
   const cases: Array<[string, number, number[]]> = [
@@ -149,5 +149,58 @@ describe('parseQuality — ungraded, never guessed', () => {
       source: 'bluray',
       gradedFrom: 'filename',
     });
+  });
+});
+
+describe('parseSeriesTitle — filename→series fallback (issue #98)', () => {
+  const cases: Array<[string, string]> = [
+    // [path, expected title]
+    // The case that prompted #98: loose Jellyfin items, clean layout.
+    ['Abbott Elementary - S01E01 - Pilot WEBDL-1080p.mkv', 'Abbott Elementary'],
+    ['/tv/Abbott Elementary/Season 1/Abbott Elementary S01E02.mkv', 'Abbott Elementary'],
+    // Scene-style separators fold to spaces, like tracked titles.
+    ['Abbott.Elementary.S01E01.1080p.WEB-DL.mkv', 'Abbott Elementary'],
+    ['Abbott_Elementary_S01E01.mkv', 'Abbott Elementary'],
+    // Quality tokens BEFORE the episode token are stripped, not leaked.
+    ['Abbott.Elementary.1080p.WEBDL.S01E01.mkv', 'Abbott Elementary'],
+    ['Abbott.Elementary.WEB-DL.720p.S01E01.mkv', 'Abbott Elementary'],
+    // Pixel counts stay out per the #87 guardrails.
+    ['Show.1080x1920.S01E02.mkv', 'Show'],
+    // Interior hyphens are title characters and survive.
+    ['Spider-Man.S01E01.mkv', 'Spider-Man'],
+    ['Spider-Man - S01E01.mkv', 'Spider-Man'],
+    // 1x02 shorthand cuts the same way.
+    ['Show 1x02.mkv', 'Show'],
+    ['Show_1x02_epic.mkv', 'Show'],
+    // Multi-episode tokens.
+    ['Show.S01E02E03.mkv', 'Show'],
+    // Original case is preserved for exact-title matching.
+    ['breaking bad.S01E01.mkv', 'breaking bad'],
+    ['Breaking Bad S01E01.mkv', 'Breaking Bad'],
+    // Windows paths.
+    ['C:\\tv\\Show\\Season 1\\Show S01E04.mkv', 'Show'],
+  ];
+  it.each(cases)('extracts %s', (path, title) => {
+    expect(parseSeriesTitle(path)).toBe(title);
+  });
+
+  it('returns null when there is no episode token to cut at', () => {
+    expect(parseSeriesTitle('random files.mkv')).toBeNull();
+    expect(parseSeriesTitle('Show.720p.WEB-DL.x264.mkv')).toBeNull();
+    expect(parseSeriesTitle('')).toBeNull();
+  });
+
+  it('returns null when nothing survives before the token', () => {
+    expect(parseSeriesTitle('S01E02.mkv')).toBeNull();
+    expect(parseSeriesTitle('1x02.mkv')).toBeNull();
+    expect(parseSeriesTitle('1080p.WEB-DL.S01E02.mkv')).toBeNull();
+    expect(parseSeriesTitle('1080x1920.S01E02.mkv')).toBeNull();
+  });
+
+  it('keeps word-boundary titles intact — "web" inside a name is not a token', () => {
+    // \b guards mean only standalone tokens strip; a title word that
+    // merely contains token letters survives.
+    expect(parseSeriesTitle('Webster.S01E01.mkv')).toBe('Webster');
+    expect(parseSeriesTitle('Blurred.Lines.S01E01.mkv')).toBe('Blurred Lines');
   });
 });

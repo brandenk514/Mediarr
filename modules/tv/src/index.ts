@@ -21,6 +21,7 @@ import { parseCalendarWindow } from './calendar/window.js';
 
 export {
   runTvImport,
+  type TvImportOptions,
   type TvImportSummary,
   type TvUnparsedReason,
 } from './import/engine.js';
@@ -34,6 +35,7 @@ export {
 export {
   parseEpisodePath,
   parseQuality,
+  parseSeriesTitle,
   type FilenameParseResult,
 } from './import/filename.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';

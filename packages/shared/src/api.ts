@@ -481,6 +481,23 @@ export const EPISODE_NAMING_PREVIEW_DTO = z.object({
 });
 export type EpisodeNamingPreviewDto = z.infer<typeof EPISODE_NAMING_PREVIEW_DTO>;
 
+/**
+ * Filename→series attribution opt-in (issue #98): when a media-server
+ * episode item carries no parent series, derive the series title from
+ * the filename prefix before the episode token. Default off — without
+ * it the import behaves exactly as before. Stored in the generic
+ * settings table under `tv.filename-series-attribution`.
+ */
+export const TV_FILENAME_ATTRIBUTION_REQUEST = z.object({
+  enabled: z.boolean(),
+});
+export type TvFilenameAttributionRequest = z.infer<typeof TV_FILENAME_ATTRIBUTION_REQUEST>;
+
+export const TV_FILENAME_ATTRIBUTION_DTO = z.object({
+  enabled: z.boolean(),
+});
+export type TvFilenameAttributionDto = z.infer<typeof TV_FILENAME_ATTRIBUTION_DTO>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),
