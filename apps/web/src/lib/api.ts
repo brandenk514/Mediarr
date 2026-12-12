@@ -19,6 +19,7 @@ import type {
   TvFilenameAttributionDto,
   TvMissingResponse,
   TvQualityProfileDto,
+  TvSeriesListResponse,
   UserDto,
 } from '@mediarr/shared';
 
@@ -120,6 +121,9 @@ export const api = {
       `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
     ),
   tvMissing: () => request<TvMissingResponse>('/api/v1/modules/tv/missing'),
+  // Series library grid (issue #124); the detail endpoint + page land with
+  // sub-issue c (#125).
+  tvSeries: () => request<TvSeriesListResponse>('/api/v1/modules/tv/series'),
   // Quality profiles (issue #109) + episode naming (issue #111); the settings
   // UI for both lands with issue #112. The preview accepts an in-progress
   // format override so the editor can render live without storing anything.

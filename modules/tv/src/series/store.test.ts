@@ -3,11 +3,13 @@ import {
   aggregateEpisodeStatsBySeries,
   compareEpisodeNumbers,
   groupSeasons,
+  pickBestQuality,
   toDetailEpisodeDto,
   toSeriesDetailDto,
   toSeriesListItemDto,
   type TvSeriesDetailEpisodeRow,
   type TvSeriesEpisodeStatRow,
+  type TvSeriesLibraryEntry,
   type TvSeriesLibraryRow,
 } from './store.js';
 
@@ -19,6 +21,7 @@ function statRow(overrides: Partial<TvSeriesEpisodeStatRow> = {}): TvSeriesEpiso
     airDate: null,
     mediaItemId: null,
     filePath: null,
+    quality: null,
     ...overrides,
   };
 }
@@ -37,6 +40,15 @@ function seriesRow(overrides: Partial<TvSeriesLibraryRow> = {}): TvSeriesLibrary
     network: 'Netflix',
     firstAiredAt: null,
     path: null,
+    ...overrides,
+  };
+}
+
+function entry(overrides: Partial<TvSeriesLibraryEntry> = {}): TvSeriesLibraryEntry {
+  return {
+    ...seriesRow(),
+    stats: { total: 0, aired: 0, withFile: 0 },
+    bestQuality: null,
     ...overrides,
   };
 }
@@ -90,6 +102,62 @@ describe('aggregateEpisodeStatsBySeries', () => {
 
   it('returns an empty map for no rows', () => {
     expect(aggregateEpisodeStatsBySeries([], NOW).size).toBe(0);
+  });
+});
+
+describe('pickBestQuality (issue #124)', () => {
+  const graded = (resolution: string, source: string) => ({
+    resolution,
+    source,
+    gradedFrom: 'filename',
+  });
+
+  it('picks the best catalog rank among file-bearing graded episodes', () => {
+    expect(
+      pickBestQuality([
+        { quality: graded('720p', 'web'), hasFile: true },
+        { quality: graded('1080p', 'web'), hasFile: true },
+        { quality: graded('720p', 'bluray'), hasFile: true },
+      ]),
+    ).toEqual(graded('1080p', 'web'));
+    // Catalog order is resolution-major (#109): 2160p/bluray outranks all.
+    expect(
+      pickBestQuality([
+        { quality: graded('1080p', 'web'), hasFile: true },
+        { quality: graded('2160p', 'bluray'), hasFile: true },
+      ]),
+    ).toEqual(graded('2160p', 'bluray'));
+  });
+
+  it('ignores file-less episodes even when they grade higher', () => {
+    expect(
+      pickBestQuality([
+        { quality: graded('1080p', 'web'), hasFile: true },
+        { quality: graded('2160p', 'bluray'), hasFile: false },
+      ]),
+    ).toEqual(graded('1080p', 'web'));
+  });
+
+  it('ignores malformed and legacy slots (parse-never-guess)', () => {
+    expect(
+      pickBestQuality([
+        { quality: { oops: true }, hasFile: true },
+        { quality: { resolution: '4K', source: 'web', gradedFrom: 'filename' }, hasFile: true },
+        { quality: { resolution: '1080p', source: 'web' }, hasFile: true },
+        { quality: graded('720p', 'hdtv'), hasFile: true },
+      ]),
+    ).toEqual(graded('720p', 'hdtv'));
+    expect(pickBestQuality([{ quality: { oops: true }, hasFile: true }])).toBeNull();
+  });
+
+  it('returns null for no episodes and for all-file-less sets', () => {
+    expect(pickBestQuality([])).toBeNull();
+    expect(
+      pickBestQuality([
+        { quality: graded('1080p', 'web'), hasFile: false },
+        { quality: null, hasFile: false },
+      ]),
+    ).toBeNull();
   });
 });
 
@@ -162,10 +230,13 @@ describe('groupSeasons', () => {
 });
 
 describe('toSeriesListItemDto / toSeriesDetailDto', () => {
-  it('serializes the grid row with ISO first-air date and stats', () => {
+  it('serializes the grid row with ISO first-air date, stats and best quality', () => {
     const dto = toSeriesListItemDto(
-      seriesRow({ firstAiredAt: new Date('2021-10-22T00:00:00.000Z') }),
-      { total: 3, aired: 2, withFile: 1 },
+      entry({
+        firstAiredAt: new Date('2021-10-22T00:00:00.000Z'),
+        stats: { total: 3, aired: 2, withFile: 1 },
+        bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+      }),
     );
     expect(dto).toEqual({
       id: 'series-1',
@@ -179,18 +250,16 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
       network: 'Netflix',
       firstAiredAt: '2021-10-22T00:00:00.000Z',
       stats: { total: 3, aired: 2, withFile: 1 },
+      bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
     });
   });
 
-  it('keeps the needs-identify and default-profile states nullable', () => {
-    const dto = toSeriesListItemDto(seriesRow({ tmdbId: null }), {
-      total: 0,
-      aired: 0,
-      withFile: 0,
-    });
+  it('keeps the needs-identify, default-profile and ungraded states nullable', () => {
+    const dto = toSeriesListItemDto(entry({ tmdbId: null }));
     expect(dto.tmdbId).toBeNull();
     expect(dto.qualityProfileId).toBeNull();
     expect(dto.qualityProfileName).toBeNull();
+    expect(dto.bestQuality).toBeNull();
   });
 
   it('extends the list shape with overview, path and the seasons tree', () => {
@@ -201,11 +270,17 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
         path: '/tv/Inside Job',
       }),
       stats: { total: 1, aired: 1, withFile: 0 },
+      bestQuality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
       episodes: [detailEpisodeRow()],
     });
     expect(dto.overview).toBe('A conspiracy-theory action comedy.');
     expect(dto.path).toBe('/tv/Inside Job');
     expect(dto.qualityProfileName).toBe('HD');
+    expect(dto.bestQuality).toEqual({
+      resolution: '720p',
+      source: 'web',
+      gradedFrom: 'filename',
+    });
     expect(dto.seasons).toEqual([
       {
         seasonNumber: 1,

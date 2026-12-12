@@ -1,4 +1,4 @@
-import type { TvCalendarEpisodeDto, TvQuality } from '@mediarr/shared';
+import type { TvCalendarEpisodeDto, TvQuality, TvSeriesStatsDto } from '@mediarr/shared';
 
 /**
  * Pure calendar/missing-UI logic for the TV page (issue #104), kept out of
@@ -77,4 +77,24 @@ export function formatSeasonEpisode(seasonNumber: number, episodeNumber: string)
     .map((part) => (/^\d+$/.test(part) ? part.padStart(2, '0') : part))
     .join('-');
   return `S${String(seasonNumber).padStart(2, '0')}E${padded}`;
+}
+
+/**
+ * Grid meta line (issue #124): files on disk over tracked episodes, the
+ * Sonarr-style "23/30". The ranking that produced bestQuality lives on the
+ * server (pickBestQuality); the grid only renders it.
+ */
+export function seriesFileCountLabel(stats: TvSeriesStatsDto): string {
+  return `${stats.withFile}/${stats.total}`;
+}
+
+/** The letter for the poster fallback tile (#124): first character, uppercased. */
+export function seriesInitial(title: string): string {
+  const first = title.trim().charAt(0);
+  return first === '' ? '?' : first.toUpperCase();
+}
+
+/** "Needs identify" pill text (#124): null once the series has a provider id. */
+export function needsIdentifyLabel(tmdbId: number | null): string | null {
+  return tmdbId === null ? 'Needs identify' : null;
 }

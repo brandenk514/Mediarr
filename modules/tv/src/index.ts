@@ -70,11 +70,13 @@ export {
 } from './calendar/window.js';
 export {
   createTvSeriesStore,
+  pickBestQuality,
   toSeriesDetailDto,
   toSeriesListItemDto,
   type TvSeriesDetailEpisodeRow,
   type TvSeriesDetailRow,
   type TvSeriesEpisodeStatRow,
+  type TvSeriesLibraryEntry,
   type TvSeriesLibraryRow,
   type TvSeriesStore,
 } from './series/store.js';
@@ -215,7 +217,7 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
         const rows = await series.listSeries(new Date());
         res.json(
           TV_SERIES_LIST_RESPONSE_DTO.parse({
-            series: rows.map((row) => toSeriesListItemDto(row, row.stats)),
+            series: rows.map((row) => toSeriesListItemDto(row)),
           }),
         );
       });

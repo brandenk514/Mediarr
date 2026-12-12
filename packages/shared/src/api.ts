@@ -383,6 +383,12 @@ export const TV_SERIES_LIST_ITEM_DTO = z.object({
   /** Full ISO-8601 timestamp; null when unknown. */
   firstAiredAt: z.string().nullable(),
   stats: TV_SERIES_STATS_DTO,
+  /**
+   * Representative quality for the grid badge (issue #124): the best
+   * graded quality among episodes that have files, ranked by the #109
+   * catalog order. Null when no file-bearing episode is graded.
+   */
+  bestQuality: TV_EPISODE_QUALITY.nullable(),
 });
 export type TvSeriesListItemDto = z.infer<typeof TV_SERIES_LIST_ITEM_DTO>;
 
