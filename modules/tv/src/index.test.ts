@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { TvMetadataProvider } from './metadata/types.js';
 import { TvMetadataError } from './metadata/types.js';
+import type { TvCalendarEpisodeRow, TvCalendarStore } from './calendar/store.js';
 import { createTvModule } from './index.js';
 
 // The metadata routes don't touch the module context; a stub satisfies the
@@ -176,5 +177,135 @@ describe('TV metadata routes with a provider', () => {
     const res = await fetch(`${url}/metadata/search?q=x`);
     expect(res.status).toBe(500);
     await expect(res.json()).resolves.toEqual({ error: 'internal_error' });
+  });
+});
+
+function fakeCalendarStore(overrides: Partial<TvCalendarStore> = {}): TvCalendarStore {
+  return {
+    listEpisodesInWindow: vi.fn().mockResolvedValue([]),
+    listMissingEpisodes: vi.fn().mockResolvedValue([]),
+    ...overrides,
+  };
+}
+
+function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEpisodeRow {
+  return {
+    episodeId: 'ep-1',
+    seriesId: 'series-1',
+    seriesTitle: 'Breaking Bad',
+    seasonNumber: 1,
+    episodeNumber: '1',
+    title: 'Pilot',
+    airDate: new Date('2026-12-01T03:00:00.000Z'),
+    stillUrl: null,
+    monitored: true,
+    mediaItemId: null,
+    filePath: null,
+    ...overrides,
+  };
+}
+
+describe('TV calendar routes (issue #102)', () => {
+  it('rejects invalid, reversed and oversized windows with their error codes', async () => {
+    const store = fakeCalendarStore();
+    const url = await mount(createTvModule({ calendarStore: store }).createRouter(stubCtx));
+
+    const cases: Array<[string, string]> = [
+      ['', 'invalid_window'],
+      ['?start=2026-12-01', 'invalid_window'],
+      ['?end=2026-12-01', 'invalid_window'],
+      ['?start=nonsense&end=2026-12-01', 'invalid_window'],
+      ['?start=2026-12-08&end=2026-12-01', 'window_order'],
+      ['?start=2020-01-01&end=2026-12-01', 'window_too_large'],
+    ];
+    for (const [query, error] of cases) {
+      const res = await fetch(`${url}/calendar${query}`);
+      expect(res.status, query).toBe(400);
+      await expect(res.json(), query).resolves.toEqual({ error });
+    }
+    expect(store.listEpisodesInWindow).not.toHaveBeenCalled();
+  });
+
+  it('passes the normalized window to the store and returns DTO-shaped episodes', async () => {
+    const store = fakeCalendarStore({
+      listEpisodesInWindow: vi.fn().mockResolvedValue([
+        episodeRow(),
+        episodeRow({
+          episodeId: 'ep-2',
+          episodeNumber: '2',
+          title: 'The Cat in the Bag…',
+          mediaItemId: 'mi-2',
+        }),
+      ]),
+    });
+    const url = await mount(createTvModule({ calendarStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/calendar?start=2026-12-01&end=2026-12-07`);
+    expect(res.status).toBe(200);
+    expect(store.listEpisodesInWindow).toHaveBeenCalledWith(
+      new Date('2026-12-01T00:00:00.000Z'),
+      new Date('2026-12-07T23:59:59.999Z'),
+    );
+    await expect(res.json()).resolves.toEqual({
+      start: '2026-12-01T00:00:00.000Z',
+      end: '2026-12-07T23:59:59.999Z',
+      episodes: [
+        {
+          episodeId: 'ep-1',
+          seriesId: 'series-1',
+          seriesTitle: 'Breaking Bad',
+          seasonNumber: 1,
+          episodeNumber: '1',
+          title: 'Pilot',
+          airDate: '2026-12-01T03:00:00.000Z',
+          stillUrl: null,
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          episodeId: 'ep-2',
+          seriesId: 'series-1',
+          seriesTitle: 'Breaking Bad',
+          seasonNumber: 1,
+          episodeNumber: '2',
+          title: 'The Cat in the Bag…',
+          airDate: '2026-12-01T03:00:00.000Z',
+          stillUrl: null,
+          monitored: true,
+          hasFile: true,
+        },
+      ],
+    });
+  });
+
+  it('answers /missing with the episodes the store reports', async () => {
+    const store = fakeCalendarStore({
+      listMissingEpisodes: vi.fn().mockResolvedValue([
+        episodeRow({ episodeId: 'ep-9', episodeNumber: '9', filePath: null }),
+      ]),
+    });
+    const url = await mount(createTvModule({ calendarStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/missing`);
+    expect(res.status).toBe(200);
+    expect(store.listMissingEpisodes).toHaveBeenCalledTimes(1);
+    const [now] = (store.listMissingEpisodes as ReturnType<typeof vi.fn>).mock.calls[0] as [Date];
+    expect(now).toBeInstanceOf(Date);
+    await expect(res.json()).resolves.toEqual({
+      episodes: [
+        {
+          episodeId: 'ep-9',
+          seriesId: 'series-1',
+          seriesTitle: 'Breaking Bad',
+          seasonNumber: 1,
+          episodeNumber: '9',
+          title: 'Pilot',
+          airDate: '2026-12-01T03:00:00.000Z',
+          stillUrl: null,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+    });
   });
 });

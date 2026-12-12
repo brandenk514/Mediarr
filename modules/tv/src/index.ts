@@ -1,13 +1,23 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { MediarrModule } from '@mediarr/module-api';
-import { ERROR_RESPONSE } from '@mediarr/shared';
+import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
+import {
+  ERROR_RESPONSE,
+  TV_CALENDAR_RESPONSE_DTO,
+  TV_MISSING_RESPONSE_DTO,
+} from '@mediarr/shared';
 import { createTmdbClient } from './metadata/tmdb.js';
 import {
   TvMetadataError,
   type TvMetadataErrorReason,
   type TvMetadataProvider,
 } from './metadata/types.js';
+import {
+  createTvCalendarStore,
+  toCalendarEpisodeDto,
+  type TvCalendarStore,
+} from './calendar/store.js';
+import { parseCalendarWindow } from './calendar/window.js';
 
 export {
   runTvImport,
@@ -22,6 +32,17 @@ export {
   type TvSeriesRow,
 } from './import/store.js';
 export { parseEpisodePath, type FilenameParseResult } from './import/filename.js';
+export {
+  createTvCalendarStore,
+  toCalendarEpisodeDto,
+  type TvCalendarEpisodeRow,
+  type TvCalendarStore,
+} from './calendar/store.js';
+export {
+  CALENDAR_WINDOW_MAX_DAYS,
+  parseCalendarWindow,
+  type CalendarWindowResult,
+} from './calendar/window.js';
 
 export interface TvModuleOptions {
   /**
@@ -31,6 +52,8 @@ export interface TvModuleOptions {
   tmdbApiKey?: string;
   /** Test seam: use this provider instead of building the real TMDB client. */
   metadataProvider?: TvMetadataProvider;
+  /** Test seam: use this store instead of querying ctx.db (issue #102). */
+  calendarStore?: TvCalendarStore;
 }
 
 // Provider failures are upstream problems, not client errors — except a
@@ -99,11 +122,35 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
       description:
         'Series and episode tracking — the Sonarr-equivalent module. Library data arrives with milestone M3.',
     },
-    createRouter(): Router {
+    createRouter(ctx: ModuleContext): Router {
       const router = Router();
+      const calendar = options.calendarStore ?? createTvCalendarStore(ctx.db);
 
       router.get('/library', (_req, res) => {
         res.json({ module: 'tv', status: 'not-implemented', milestone: 'M3', library: [] });
+      });
+
+      // Calendar + missing episodes (issue #102): read-only views over the
+      // tracked library, so any signed-in user may query them.
+      router.get('/calendar', async (req: Request, res: Response) => {
+        const parsed = parseCalendarWindow(req.query as { start?: unknown; end?: unknown });
+        if (!parsed.ok) {
+          badRequest(res, parsed.error);
+          return;
+        }
+        const rows = await calendar.listEpisodesInWindow(parsed.start, parsed.end);
+        res.json(
+          TV_CALENDAR_RESPONSE_DTO.parse({
+            start: parsed.startEcho,
+            end: parsed.endEcho,
+            episodes: rows.map(toCalendarEpisodeDto),
+          }),
+        );
+      });
+
+      router.get('/missing', async (_req: Request, res: Response) => {
+        const rows = await calendar.listMissingEpisodes(new Date());
+        res.json(TV_MISSING_RESPONSE_DTO.parse({ episodes: rows.map(toCalendarEpisodeDto) }));
       });
 
       // Handlers are async so Express 5 forwards unexpected rejections to
