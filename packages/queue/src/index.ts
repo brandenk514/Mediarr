@@ -9,6 +9,7 @@ export const JOB_NAMES = {
   mediaServerHealth: 'media-server.health',
   tvImport: 'tv.import',
   tvMetadataRefresh: 'tv.metadata-refresh',
+  tvRegrade: 'tv.regrade',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

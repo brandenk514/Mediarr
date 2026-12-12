@@ -31,7 +31,18 @@ export {
   type TvImportStore,
   type TvSeriesRow,
 } from './import/store.js';
-export { parseEpisodePath, type FilenameParseResult } from './import/filename.js';
+export {
+  parseEpisodePath,
+  parseQuality,
+  type FilenameParseResult,
+} from './import/filename.js';
+export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
+export { runTvRegrade, type TvRegradeSummary } from './quality/regrade.js';
+export {
+  createTvRegradeStore,
+  type TvRegradeEpisodeRow,
+  type TvRegradeStore,
+} from './quality/regrade-store.js';
 export {
   createTvCalendarStore,
   toCalendarEpisodeDto,

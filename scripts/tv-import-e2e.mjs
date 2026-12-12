@@ -8,7 +8,10 @@
 // call the queue worker makes — twice, to prove idempotency — and asserts
 // rows, FK links, attribution order (provider id > title > create),
 // multi-episode expansion, non-TV library exclusion, and the parse success
-// rate. The container is torn down even on failure.
+// rate. Quality grading (issue #110) is covered too: scene-named files
+// grade on write, one-sided filenames stay null, and a re-grade sweep
+// (runTvRegrade) restores graded rows after their quality was wiped.
+// The container is torn down even on failure.
 //
 // Requires: a running docker daemon and built workspaces (`npm run build`).
 // Usage: npm run verify:import
@@ -64,6 +67,18 @@ function checkEqual(label, actual, expected) {
   check(label, a === e, `expected ${e}, got ${a}`);
 }
 
+// jsonb does not preserve key order, so graded qualities compare
+// field-by-field instead of by serialized equality.
+function checkQuality(label, actual, expected) {
+  const ok =
+    actual !== null &&
+    actual !== undefined &&
+    actual.resolution === expected.resolution &&
+    actual.source === expected.source &&
+    actual.gradedFrom === expected.gradedFrom;
+  check(label, ok, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
 // ---------------------------------------------------------------- preflight
 step('preflight');
 if (spawnSync('docker', ['info'], { stdio: 'ignore' }).status !== 0) {
@@ -83,7 +98,12 @@ pass('docker reachable, workspaces built, previous run cleaned');
 // Loaded only after the artifact check above, so an unbuilt workspace fails
 // with the friendly message instead of a module-resolution stack trace.
 const { createDb, runMigrations, schema } = await import('@mediarr/db');
-const { createTvImportStore, runTvImport } = await import('@mediarr/module-tv');
+const {
+  createTvImportStore,
+  createTvRegradeStore,
+  runTvImport,
+  runTvRegrade,
+} = await import('@mediarr/module-tv');
 
 // ------------------------------------------------------ throwaway Postgres
 step(`starting throwaway ${IMAGE} container (${CONTAINER})`);
@@ -200,8 +220,9 @@ async function seedItem(libraryId, externalId, title, contentType, details) {
 const items = {
   // Walker numbering + string provider id (Jellyfin sends ProviderIds as
   // strings): matches the pre-existing series by TMDB id, not by title.
+  // Scene-style quality tokens grade on write (issue #110).
   pilot: await seedItem(tvLibrary.id, 'ep-1', 'Pilot', 'episode', {
-    filePath: '/tv/Existing Show (2019)/Season 01/Existing Show S01E01.mkv',
+    filePath: '/tv/Existing Show (2019)/Season 01/Existing Show S01E01.1080p.WEB-DL.mkv',
     seasonNumber: 1,
     episodeNumber: 1,
     seriesTitle: 'Existing Show (2019)',
@@ -209,15 +230,23 @@ const items = {
   }),
   // Walker numbering, no provider id: matches the same series by title.
   second: await seedItem(tvLibrary.id, 'ep-2', 'Second Episode', 'episode', {
-    filePath: '/tv/Existing Show (2019)/Season 01/Existing Show S01E02.mkv',
+    filePath: '/tv/Existing Show (2019)/Season 01/Existing Show S01E02.720p.HDTV.mkv',
     seasonNumber: 1,
     episodeNumber: 2,
     seriesTitle: 'Existing Show (2019)',
   }),
   // No walker numbering — filename parse fallback; the multi-episode file
-  // writes one row per episode number, both linked to this single item.
+  // writes one row per episode number, both linked to this single item,
+  // both carrying the file's graded quality.
   multi: await seedItem(tvLibrary.id, 'ep-3', 'Multi-Episode File', 'episode', {
-    filePath: '/tv/Brand New Show (2023)/Season 02/Brand New Show S02E03E04.mkv',
+    filePath: '/tv/Brand New Show (2023)/Season 02/Brand New Show S02E03E04.480p.DVD.mkv',
+    seriesTitle: 'Brand New Show (2023)',
+  }),
+  // One-sided quality tokens (resolution, no source): the row is written
+  // with null quality — never guessed (issue #110). Same series+season as
+  // multi, so it adds an episode row without adding a series or season.
+  partial: await seedItem(tvLibrary.id, 'ep-6', 'Partial Quality', 'episode', {
+    filePath: '/tv/Brand New Show (2023)/Season 02/Brand New Show S02E05.1080p.mkv',
     seriesTitle: 'Brand New Show (2023)',
   }),
   // Series named, filename unparseable — reported, never created.
@@ -241,9 +270,16 @@ const items = {
     seriesTitle: 'Weird Show',
   }),
 };
-pass(`seeded 5 TV episodes + 2 non-TV items + 1 pre-existing series`);
+pass(`seeded 6 TV episodes + 2 non-TV items + 1 pre-existing series`);
 
-const tvItemIds = new Set([items.pilot, items.second, items.multi, items.mystery, items.ghost]);
+const tvItemIds = new Set([
+  items.pilot,
+  items.second,
+  items.multi,
+  items.partial,
+  items.mystery,
+  items.ghost,
+]);
 
 // ------------------------------------------------------------- import run 1
 step('import run 1');
@@ -251,15 +287,16 @@ const store = createTvImportStore(db);
 const run1 = await runTvImport(store);
 console.log(JSON.stringify(run1, null, 2));
 
-checkEqual('only TV-library episodes were scanned', run1.itemsScanned, 5);
-checkEqual('provider-id and title attribution matched the existing series', run1.seriesMatched, 2);
+checkEqual('only TV-library episodes were scanned', run1.itemsScanned, 6);
+checkEqual('provider-id and title attribution matched the existing series', run1.seriesMatched, 3);
 checkEqual('the unmatched show was created', run1.seriesCreated, 1);
-checkEqual('multi-episode file wrote one row per episode number', run1.episodesWritten, 4);
+checkEqual('episode rows written (multi-episode expanded)', run1.episodesWritten, 5);
+checkEqual('scene-named files graded on write (#110)', run1.episodesGraded, 4);
 const unparsed = new Map(run1.unparsed.map((entry) => [entry.itemId, entry.reason]));
 check('mystery file reported as no_numbering', unparsed.get(items.mystery) === 'no_numbering', `got ${String(unparsed.get(items.mystery))}`);
 check('file-less item reported as no_file', unparsed.get(items.ghost) === 'no_file', `got ${String(unparsed.get(items.ghost))}`);
 checkEqual('nothing else was reported', unparsed.size, 2);
-checkEqual('parse success rate', run1.parseSuccessRate, 0.6);
+checkEqual('parse success rate', run1.parseSuccessRate, 0.667);
 
 // ------------------------------------------------------------ assert rows 1
 step('asserting imported rows');
@@ -284,13 +321,14 @@ check('season 1 hangs off the existing series', existingSeason?.seasonNumber ===
 check('season 2 hangs off the created series', createdSeason?.seasonNumber === 2);
 
 const episodes = await db.select().from(schema.tvEpisodes);
-checkEqual('four episode rows (multi-episode expanded, non-TV excluded)', episodes.length, 4);
+checkEqual('five episode rows (multi-episode expanded, non-TV excluded)', episodes.length, 5);
 const episodesByKey = new Map(episodes.map((row) => [`${row.seasonId}:${row.episodeNumber}`, row]));
 const pilotRow = existingSeason ? episodesByKey.get(`${existingSeason.id}:1`) : undefined;
 const secondRow = existingSeason ? episodesByKey.get(`${existingSeason.id}:2`) : undefined;
 const multiRow3 = createdSeason ? episodesByKey.get(`${createdSeason.id}:3`) : undefined;
 const multiRow4 = createdSeason ? episodesByKey.get(`${createdSeason.id}:4`) : undefined;
-check('walker-numbered episode linked to its item and file', pilotRow?.mediaItemId === items.pilot && pilotRow?.filePath === '/tv/Existing Show (2019)/Season 01/Existing Show S01E01.mkv');
+const partialRow = createdSeason ? episodesByKey.get(`${createdSeason.id}:5`) : undefined;
+check('walker-numbered episode linked to its item and file', pilotRow?.mediaItemId === items.pilot && pilotRow?.filePath === '/tv/Existing Show (2019)/Season 01/Existing Show S01E01.1080p.WEB-DL.mkv');
 check('second episode landed beside it', secondRow?.mediaItemId === items.second);
 check(
   'both multi-episode rows link to the single file item',
@@ -302,22 +340,84 @@ check(
   episodes.every((row) => tvItemIds.has(row.mediaItemId)),
 );
 
+// --------------------------------------------- quality grading (issue #110)
+step('asserting graded quality (#110)');
+checkQuality(
+  'scene-named pilot graded 1080p/web from filename',
+  pilotRow?.quality,
+  { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+);
+checkQuality(
+  'HDTV-named episode graded 720p/hdtv',
+  secondRow?.quality,
+  { resolution: '720p', source: 'hdtv', gradedFrom: 'filename' },
+);
+checkQuality(
+  'multi-episode file graded row 3 of its pair 480p/dvd',
+  multiRow3?.quality,
+  { resolution: '480p', source: 'dvd', gradedFrom: 'filename' },
+);
+checkQuality(
+  'multi-episode file graded row 4 of its pair 480p/dvd',
+  multiRow4?.quality,
+  { resolution: '480p', source: 'dvd', gradedFrom: 'filename' },
+);
+checkEqual(
+  'one-sided quality tokens stay ungraded — never guessed',
+  partialRow?.quality ?? null,
+  null,
+);
+
 // ------------------------------------------------------------- import run 2
 step('import run 2 (idempotency)');
 const run2 = await runTvImport(store);
 console.log(JSON.stringify(run2, null, 2));
 checkEqual('nothing was created the second time', run2.seriesCreated, 0);
-checkEqual('every attributable item matched its series', run2.seriesMatched, 3);
-checkEqual('the same four episode rows were upserted', run2.episodesWritten, 4);
-checkEqual('same items scanned', run2.itemsScanned, 5);
-checkEqual('same parse success rate', run2.parseSuccessRate, 0.6);
+checkEqual('every attributable item matched its series', run2.seriesMatched, 4);
+checkEqual('the same five episode rows were upserted', run2.episodesWritten, 5);
+checkEqual('the same rows re-graded', run2.episodesGraded, 4);
+checkEqual('same items scanned', run2.itemsScanned, 6);
+checkEqual('same parse success rate', run2.parseSuccessRate, 0.667);
 const seriesAfter = await db.select().from(schema.tvSeries);
 const seasonsAfter = await db.select().from(schema.tvSeasons);
 const episodesAfter = await db.select().from(schema.tvEpisodes);
 checkEqual('series count unchanged', seriesAfter.length, 2);
 checkEqual('season count unchanged', seasonsAfter.length, 2);
-checkEqual('episode count unchanged', episodesAfter.length, 4);
+checkEqual('episode count unchanged', episodesAfter.length, 5);
+
+// ------------------------------------------------------- re-grade sweep
+step('re-grade sweep after wiping stored quality (#110)');
+await db.update(schema.tvEpisodes).set({ quality: null });
+const regrade1 = await runTvRegrade(createTvRegradeStore(db));
+console.log(JSON.stringify(regrade1, null, 2));
+checkEqual('every row with a file was scanned', regrade1.episodesScanned, 5);
+checkEqual('the four gradeable rows were restored', regrade1.episodesUpdated, 4);
+checkEqual('the one-sided file stayed unparseable', regrade1.unparseable, 1);
+const regraded = await db.select().from(schema.tvEpisodes);
+const regradedByKey = new Map(regraded.map((row) => [`${row.seasonId}:${row.episodeNumber}`, row]));
+checkQuality(
+  'pilot quality restored from its filename',
+  regradedByKey.get(`${existingSeason.id}:1`)?.quality,
+  { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+);
+checkQuality(
+  'multi-episode row 3 restored',
+  regradedByKey.get(`${createdSeason.id}:3`)?.quality,
+  { resolution: '480p', source: 'dvd', gradedFrom: 'filename' },
+);
+checkQuality(
+  'multi-episode row 4 restored',
+  regradedByKey.get(`${createdSeason.id}:4`)?.quality,
+  { resolution: '480p', source: 'dvd', gradedFrom: 'filename' },
+);
+checkEqual(
+  'one-sided file still null after re-grade — never guessed',
+  regradedByKey.get(`${createdSeason.id}:5`)?.quality ?? null,
+  null,
+);
+const regrade2 = await runTvRegrade(createTvRegradeStore(db));
+checkEqual('re-grade is idempotent', regrade2.episodesUpdated, 0);
 
 cleanup();
-console.log('\nverify:import: PASSED — TV import verified against a real Postgres 18.');
+console.log('\nverify:import: PASSED — TV import + quality grading verified against a real Postgres 18.');
 process.exit(0);

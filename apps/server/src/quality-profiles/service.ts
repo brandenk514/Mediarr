@@ -20,6 +20,14 @@ export class QualityProfileError extends Error {
 
 export interface QualityProfileServiceDeps {
   store: QualityProfileStore;
+  /**
+   * Best-effort re-grade trigger (issue #110), fired after mutations that
+   * change which qualities apply to the library: profile edits, profile
+   * removals and series reassignments. Optional — profile management works
+   * without it, and the manual trigger (POST /api/v1/tv/regrade) re-runs
+   * the sweep any time.
+   */
+  triggerRegrade?: () => Promise<unknown>;
 }
 
 export interface QualityProfileService {
@@ -75,6 +83,13 @@ export function createQualityProfileService(
     }
   }
 
+  // Best-effort by design: the mutation that triggers the sweep is already
+  // committed, and a failed enqueue must not fail the request — the manual
+  // trigger (POST /api/v1/tv/regrade) is the recovery path.
+  function queueRegrade(): void {
+    void deps.triggerRegrade?.().catch(() => undefined);
+  }
+
   return {
     async list() {
       const rows = await deps.store.list();
@@ -114,6 +129,7 @@ export function createQualityProfileService(
       if (!row) {
         throw new QualityProfileError(404, 'not_found');
       }
+      queueRegrade();
       return toDto(row);
     },
 
@@ -131,6 +147,9 @@ export function createQualityProfileService(
       if (!removed) {
         throw new QualityProfileError(404, 'not_found');
       }
+      // Series that used this profile fall back to the default; their
+      // effective profile changed, so sweep.
+      queueRegrade();
     },
 
     async assignSeriesProfile(seriesId, profileId) {
@@ -147,6 +166,8 @@ export function createQualityProfileService(
       if (!updated) {
         throw new QualityProfileError(404, 'series_not_found');
       }
+      // The series' effective profile changed; sweep the library.
+      queueRegrade();
       return { seriesId, profileId };
     },
   };

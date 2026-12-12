@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TvQuality } from '@mediarr/shared';
 import {
   createQualityProfileService,
@@ -279,5 +279,70 @@ describe('assignSeriesProfile', () => {
     const service = createQualityProfileService({ store });
     await expectError(service.assignSeriesProfile('series-1', 'qp-9'), 400, 'unknown_profile');
     expect(store.series.get('series-1')).toBeNull();
+  });
+});
+
+describe('re-grade trigger hook (issue #110)', () => {
+  function trackedService(initial: QualityProfileRow[] = []) {
+    const store = createFakeStore(initial);
+    store.series.set('series-1', null);
+    const triggerRegrade = vi.fn(async () => 'job-1');
+    const service = createQualityProfileService({ store, triggerRegrade });
+    return { store, service, triggerRegrade };
+  }
+
+  it('fires after a profile update, a removal and a series assignment', async () => {
+    const { service, triggerRegrade } = trackedService([profile('qp-1')]);
+
+    await service.update('qp-1', {
+      name: 'HD',
+      qualities: [{ resolution: '720p', source: 'web' }],
+      upgradeAllowed: true,
+    });
+    expect(triggerRegrade).toHaveBeenCalledTimes(1);
+
+    await service.assignSeriesProfile('series-1', 'qp-1');
+    expect(triggerRegrade).toHaveBeenCalledTimes(2);
+
+    await service.remove('qp-1');
+    expect(triggerRegrade).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not fire on create or on failed mutations', async () => {
+    const { service, triggerRegrade } = trackedService([profile('qp-1', { name: 'HD' })]);
+
+    await service.create({
+      name: 'SD',
+      qualities: [{ resolution: '480p', source: 'dvd' }],
+      upgradeAllowed: true,
+    });
+    expect(triggerRegrade).not.toHaveBeenCalled();
+
+    await expectError(service.update('qp-9', {
+      name: 'X',
+      qualities: [{ resolution: '720p', source: 'web' }],
+      upgradeAllowed: true,
+    }), 404, 'not_found');
+    await expectError(service.remove('qp-9'), 404, 'not_found');
+    expect(triggerRegrade).not.toHaveBeenCalled();
+  });
+
+  it('never fails the mutation when the enqueue itself fails', async () => {
+    const store = createFakeStore([profile('qp-1')]);
+    const service = createQualityProfileService({
+      store,
+      triggerRegrade: async () => {
+        throw new Error('redis down');
+      },
+    });
+
+    // The mutation still succeeds; the failed enqueue is best-effort and
+    // the manual trigger is the recovery path.
+    const updated = await service.update('qp-1', {
+      name: 'HD',
+      qualities: [{ resolution: '720p', source: 'web' }],
+      upgradeAllowed: true,
+    });
+    expect(updated.name).toBe('HD');
   });
 });

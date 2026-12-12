@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEpisodePath } from './filename.js';
+import { parseEpisodePath, parseQuality } from './filename.js';
 
 describe('parseEpisodePath — parsed patterns', () => {
   const cases: Array<[string, number, number[]]> = [
@@ -86,6 +86,68 @@ describe('parseEpisodePath — unparsed reporting', () => {
       kind: 'parsed',
       seasonNumber: 1,
       episodes: [2],
+    });
+  });
+});
+
+describe('parseQuality — token matrix (issue #110)', () => {
+  const cases: Array<[string, string, string]> = [
+    // [path, resolution, source]
+    ['Show.S01E02.1080p.WEB-DL.mkv', '1080p', 'web'],
+    ['Show.S01E02.1080p.BluRay.x264-GROUP.mkv', '1080p', 'bluray'],
+    ['Show.S01E02.720p.HDTV.x264.mkv', '720p', 'hdtv'],
+    ['Show.S01E02.2160p.WEBDL.x265.mkv', '2160p', 'web'],
+    ['show.s01e02.480p.dvdrip.xvid.avi', '480p', 'dvd'],
+    ['Show.S01E02.576p.DVD.mkv', '576p', 'dvd'],
+    // Service tags fold onto their source; position vs resolution is
+    // irrelevant because each category picks its own first occurrence.
+    ['Show.S01E02.AMZN.WEBRip.1080p.mkv', '1080p', 'web'],
+    ['Some.Show.2011.1080p.BluRay.DDPA5.1.mkv', '1080p', 'bluray'],
+    ['Show.S01E02.PDTV.720p.mkv', '720p', 'hdtv'],
+    ['Show BDRip 1080p.mkv', '1080p', 'bluray'],
+    // Spaced, non-scene style still grades.
+    ['/tv/Show/Season 1/Show S01E04 1080p WEB-DL.mkv', '1080p', 'web'],
+  ];
+  it.each(cases)('grades %s', (path, resolution, source) => {
+    expect(parseQuality(path)).toEqual({ resolution, source, gradedFrom: 'filename' });
+  });
+});
+
+describe('parseQuality — ungraded, never guessed', () => {
+  it('returns null when only one side of the quality is present', () => {
+    expect(parseQuality('Show.S01E02.1080p.mkv')).toBeNull();
+    expect(parseQuality('Show.S01E02.BluRay.mkv')).toBeNull();
+  });
+
+  it('returns null when no quality tokens are present', () => {
+    expect(parseQuality('Show.S01E02.mkv')).toBeNull();
+    expect(parseQuality('random files.mkv')).toBeNull();
+    expect(parseQuality('')).toBeNull();
+  });
+
+  it('never mistakes pixel counts or codec tokens for quality', () => {
+    expect(parseQuality('Show.1080x1920.mkv')).toBeNull();
+    expect(parseQuality('Show.S01E02.x264.mkv')).toBeNull();
+  });
+
+  it('takes the first occurrence when the same kind appears twice', () => {
+    expect(parseQuality('Show.S01E02.720p.1080p.WEB-DL.mkv')).toEqual({
+      resolution: '720p',
+      source: 'web',
+      gradedFrom: 'filename',
+    });
+  });
+
+  it('ignores quality tokens in directory names', () => {
+    expect(parseQuality('/tv/1080p WEB-DL/Show/Show S01E02.mkv')).toBeNull();
+  });
+
+  it('grades files without episode numbering', () => {
+    // Quality is file-level: it does not depend on numbering parsing.
+    expect(parseQuality('Show.2011.1080p.BluRay.mkv')).toEqual({
+      resolution: '1080p',
+      source: 'bluray',
+      gradedFrom: 'filename',
     });
   });
 });

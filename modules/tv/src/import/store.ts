@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import type { TvEpisodeQuality } from '@mediarr/shared';
 
 /**
  * Minimal persistence surface the TV import engine (issue #88) needs, so
@@ -26,6 +27,8 @@ export interface TvEpisodeWrite {
   title: string | null;
   mediaItemId: string;
   filePath: string;
+  /** Graded filename quality (issue #110); null when no tokens parse. */
+  quality: TvEpisodeQuality | null;
 }
 
 export interface TvImportStore {
@@ -125,6 +128,7 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
           title: row.title,
           mediaItemId: row.mediaItemId,
           filePath: row.filePath,
+          quality: row.quality,
         })
         .onConflictDoUpdate({
           target: [schema.tvEpisodes.seasonId, schema.tvEpisodes.episodeNumber],
@@ -132,6 +136,7 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
             title: row.title,
             mediaItemId: row.mediaItemId,
             filePath: row.filePath,
+            quality: row.quality,
           },
         });
     },

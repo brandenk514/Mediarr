@@ -71,6 +71,7 @@ describe('runTvImport — attribution', () => {
         title: 'Pilot',
         mediaItemId: 'mi-1',
         filePath: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
+        quality: null,
       },
     ]);
     expect(summary).toEqual({
@@ -78,6 +79,7 @@ describe('runTvImport — attribution', () => {
       seriesCreated: 1,
       seriesMatched: 0,
       episodesWritten: 1,
+      episodesGraded: 0,
       unparsed: [],
       parseSuccessRate: 1,
     });
@@ -216,8 +218,86 @@ describe('runTvImport — unparsed reporting', () => {
       seriesCreated: 0,
       seriesMatched: 0,
       episodesWritten: 0,
+      episodesGraded: 0,
       unparsed: [],
       parseSuccessRate: null,
     });
+  });
+});
+
+describe('runTvImport — quality grading (issue #110)', () => {
+  it('writes the parsed quality on every row of a scene-named file', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/tv/Show/Season 01/Show.S01E02E03.1080p.WEB-DL.mkv',
+          seriesTitle: 'Show',
+        }),
+      ],
+    });
+    const summary = await runTvImport(store);
+
+    expect(store.state.episodes).toHaveLength(2);
+    for (const row of store.state.episodes) {
+      expect(row.quality).toEqual({
+        resolution: '1080p',
+        source: 'web',
+        gradedFrom: 'filename',
+      });
+    }
+    expect(summary.episodesWritten).toBe(2);
+    expect(summary.episodesGraded).toBe(2);
+  });
+
+  it('writes null quality — never a guess — when tokens are one-sided or absent', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/tv/Show/Show.S01E01.1080p.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          seriesTitle: 'Show',
+        }),
+        item('mi-2', {
+          filePath: '/tv/Show/Show.S01E02.mkv',
+          seasonNumber: 1,
+          episodeNumber: 2,
+          seriesTitle: 'Show',
+        }),
+      ],
+    });
+    const summary = await runTvImport(store);
+
+    expect(store.state.episodes.map((row) => row.quality)).toEqual([null, null]);
+    expect(summary.episodesWritten).toBe(2);
+    expect(summary.episodesGraded).toBe(0);
+  });
+
+  it('grades a single episode row independently of its siblings', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/tv/Show/Show.S01E01.720p.HDTV.x264.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          seriesTitle: 'Show',
+        }),
+        item('mi-2', {
+          filePath: '/tv/Show/Show.S01E02.mkv',
+          seasonNumber: 1,
+          episodeNumber: 2,
+          seriesTitle: 'Show',
+        }),
+      ],
+    });
+    const summary = await runTvImport(store);
+
+    expect(summary.episodesGraded).toBe(1);
+    expect(store.state.episodes[0]?.quality).toEqual({
+      resolution: '720p',
+      source: 'hdtv',
+      gradedFrom: 'filename',
+    });
+    expect(store.state.episodes[1]?.quality).toBeNull();
   });
 });
