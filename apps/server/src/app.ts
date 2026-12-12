@@ -21,6 +21,9 @@ import { createTvMetadataRefreshTrigger, tvMetadataRefreshRoutes } from './tv-re
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { rootFolderRoutes } from './root-folders/routes.js';
+import { createQualityProfileStore } from './quality-profiles/store.js';
+import { createQualityProfileService } from './quality-profiles/service.js';
+import { qualityProfileRoutes, seriesProfileRoutes } from './quality-profiles/routes.js';
 import { createUserStore } from './users/store.js';
 import { createUserService } from './users/service.js';
 import { userRoutes } from './users/routes.js';
@@ -163,6 +166,24 @@ export function createApp(deps: AppDeps): Express {
     requireAuthMiddleware,
     requireAdmin,
     rootFolderRoutes({ service: createRootFolderService({ store: createRootFolderStore(deps.db) }) }),
+  );
+  // Quality profiles (issue #109): admin-only infrastructure configuration,
+  // like root folders. The seeded default ("Any") is protected from
+  // deletion; series assignment lives under /tv with the other TV config.
+  const qualityProfileService = createQualityProfileService({
+    store: createQualityProfileStore(deps.db),
+  });
+  app.use(
+    `${API_PREFIX}/quality-profiles`,
+    requireAuthMiddleware,
+    requireAdmin,
+    qualityProfileRoutes({ service: qualityProfileService }),
+  );
+  app.use(
+    `${API_PREFIX}/tv`,
+    requireAuthMiddleware,
+    requireAdmin,
+    seriesProfileRoutes({ service: qualityProfileService }),
   );
   // User management (issue #16): admin-only. Change-own-password lives under
   // /auth because it is available to every signed-in user.

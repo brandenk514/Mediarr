@@ -108,6 +108,25 @@ export const rootFolders = pgTable('root_folders', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Quality profiles (issue #109). `qualities` is a jsonb allow-list of
+// {resolution, source} pairs shaped by QUALITY in @mediarr/shared — the db
+// package doesn't depend on shared, so the service layer enforces the shape.
+// The seeded default ("Any", created at startup by the server bootstrap) is
+// protected from deletion and is the fallback whenever qualityProfileId is
+// null or the referenced profile is deleted.
+export const tvQualityProfiles = pgTable(
+  'tv_quality_profiles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    qualities: jsonb('qualities').notNull(),
+    upgradeAllowed: boolean('upgrade_allowed').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique().on(table.name)],
+);
+
 // TV module library tables (issue #24). Series are the anchor; seasons and
 // episodes hang off them. tmdbId is the provider key from the metadata
 // integration (issue #23) and stays null until a series is matched; the
@@ -130,6 +149,11 @@ export const tvSeries = pgTable(
     // Series folder on disk; assigned later from the root-folder mapping
     // (issue #22). Null until the series has a home.
     path: text('path'),
+    // Quality profile (issue #109); null → the default profile. Deleting a
+    // profile nulls this (set null), falling the series back to the default.
+    qualityProfileId: uuid('quality_profile_id').references(() => tvQualityProfiles.id, {
+      onDelete: 'set null',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [unique().on(table.tmdbId)],
