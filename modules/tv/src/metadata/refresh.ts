@@ -1,3 +1,4 @@
+import type { TvMetadataSearchHit } from '@mediarr/shared';
 import type { TvMetadataProvider } from './types.js';
 import { TvMetadataError } from './types.js';
 import type { TvRefreshStore } from './refresh-store.js';
@@ -14,12 +15,26 @@ import type { TvRefreshStore } from './refresh-store.js';
  * alone. Episodes whose local row is a multi-episode range ("5-6") are
  * skipped rather than double-tracked as individual numbers; the import
  * engine owns range rows.
+ *
+ * Title-only resolution (issue #107): the run starts by matching monitored
+ * series without a provider id — one search per series, adopted only when
+ * the hit set is unambiguous — so a newly adopted id refreshes in the same
+ * run. Ambiguous titles stay unmatched for the manual lookup flow that
+ * lands with slice F (#28).
  */
 
 export interface TvMetadataRefreshSummary {
   seriesRefreshed: number;
   /** Provider said the series is gone, or the provider failed for it. */
   seriesFailed: number;
+  /** Title-only series that adopted a provider id (#107). */
+  seriesMatched: number;
+  /**
+   * Title-only series that stayed unmatched (#107): no search hits, an
+   * ambiguous hit set, an adoption conflict, or a provider failure during
+   * the search.
+   */
+  seriesUnresolved: number;
   seasonsCreated: number;
   /** Episodes the provider knows about that we had no row for. */
   episodesCreated: number;
@@ -27,6 +42,28 @@ export interface TvMetadataRefreshSummary {
   episodesUpdated: number;
   /** Provider episodes whose local row is a range that covers them. */
   episodesSkipped: number;
+}
+
+/**
+ * The unambiguous-match rule decided on #107: a single search hit is the
+ * match, and so is exactly one case-insensitive exact-title hit among
+ * several results (the other hits being variant spellings/sequels). No
+ * hits, multiple candidates, or multiple exact titles stay unmatched —
+ * a wrong-series adoption is worse than waiting for the manual flow.
+ */
+export function pickUnambiguousMatch(title: string, hits: TvMetadataSearchHit[]): number | null {
+  if (hits.length === 0) {
+    return null;
+  }
+  const normalized = title.trim().toLowerCase();
+  const exacts = hits.filter((hit) => hit.title.trim().toLowerCase() === normalized);
+  if (exacts.length === 1) {
+    return exacts[0]?.tmdbId ?? null;
+  }
+  if (hits.length === 1) {
+    return hits[0]?.tmdbId ?? null;
+  }
+  return null;
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -64,11 +101,38 @@ export async function runTvMetadataRefresh(
   const summary: TvMetadataRefreshSummary = {
     seriesRefreshed: 0,
     seriesFailed: 0,
+    seriesMatched: 0,
+    seriesUnresolved: 0,
     seasonsCreated: 0,
     episodesCreated: 0,
     episodesUpdated: 0,
     episodesSkipped: 0,
   };
+
+  // Phase 1 (issue #107): resolve title-only monitored series first, so an
+  // adopted id refreshes in the same run — phase 2 re-lists identified
+  // series. One search per series; ambiguous or failed matches leave the
+  // series title-only and never block the sweep.
+  const unmatched = await store.listUnmatchedMonitoredSeries();
+  for (const row of unmatched) {
+    try {
+      const hits = await provider.searchSeries(row.title);
+      const tmdbId = pickUnambiguousMatch(row.title, hits);
+      if (tmdbId !== null && (await store.adoptSeriesTmdbId(row.id, tmdbId))) {
+        summary.seriesMatched += 1;
+      } else {
+        summary.seriesUnresolved += 1;
+      }
+    } catch (error) {
+      // A search failure leaves the series title-only like any ambiguous
+      // result; the same isolation rule as the sweep applies.
+      if (error instanceof TvMetadataError) {
+        summary.seriesUnresolved += 1;
+        continue;
+      }
+      throw error;
+    }
+  }
 
   const series = await store.listMonitoredIdentifiedSeries();
   for (const tracked of series) {
