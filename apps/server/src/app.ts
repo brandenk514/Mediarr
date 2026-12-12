@@ -17,6 +17,7 @@ import { createLibraryStore } from './libraries/store.js';
 import { createLibraryService } from './libraries/service.js';
 import { libraryRoutes } from './libraries/routes.js';
 import { createTvImportTrigger, tvImportRoutes } from './tv-import/routes.js';
+import { createTvMetadataRefreshTrigger, tvMetadataRefreshRoutes } from './tv-refresh/routes.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { rootFolderRoutes } from './root-folders/routes.js';
@@ -143,6 +144,18 @@ export function createApp(deps: AppDeps): Express {
   // jobId makes repeat triggers no-ops that answer with the running job's
   // id, so the trigger cannot amplify work.
   app.use(`${API_PREFIX}/tv`, requireAuthMiddleware, requireAdmin, tvImportRoutes({ triggerImport: createTvImportTrigger(deps.enqueueJob) }));
+  // TV metadata refresh (issue #103): a whole-library metadata operation like
+  // import, so admin-only with the same 202 + job-id trigger shape. Without
+  // a TMDB API key the endpoint answers 503 instead of queueing a no-op.
+  app.use(
+    `${API_PREFIX}/tv`,
+    requireAuthMiddleware,
+    requireAdmin,
+    tvMetadataRefreshRoutes({
+      triggerRefresh: createTvMetadataRefreshTrigger(deps.enqueueJob),
+      providerConfigured: Boolean(deps.config.tmdbApiKey),
+    }),
+  );
   // Root folders say where each module's content lives (issue #22) — likewise
   // admin-only infrastructure configuration.
   app.use(

@@ -43,6 +43,20 @@ export {
   parseCalendarWindow,
   type CalendarWindowResult,
 } from './calendar/window.js';
+export { createTmdbClient } from './metadata/tmdb.js';
+export {
+  runTvMetadataRefresh,
+  toAirDate,
+  type TvMetadataRefreshSummary,
+} from './metadata/refresh.js';
+export {
+  createTvRefreshStore,
+  type TvEpisodeMetadataWrite,
+  type TvRefreshEpisodeRow,
+  type TvRefreshSeriesRow,
+  type TvRefreshStore,
+} from './metadata/refresh-store.js';
+export type { TvMetadataProvider } from './metadata/types.js';
 
 export interface TvModuleOptions {
   /**
