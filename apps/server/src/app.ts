@@ -18,6 +18,7 @@ import { createLibraryService } from './libraries/service.js';
 import { libraryRoutes } from './libraries/routes.js';
 import { createTvImportTrigger, tvImportRoutes } from './tv-import/routes.js';
 import { createTvMetadataRefreshTrigger, tvMetadataRefreshRoutes } from './tv-refresh/routes.js';
+import { createTvRegradeTrigger, tvRegradeRoutes } from './tv-regrade/routes.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { rootFolderRoutes } from './root-folders/routes.js';
@@ -159,6 +160,15 @@ export function createApp(deps: AppDeps): Express {
       providerConfigured: Boolean(deps.config.tmdbApiKey),
     }),
   );
+  // TV re-grade (issue #110): re-parses stored episode qualities across the
+  // library. Admin-only with the same 202 + job-id trigger shape; profile
+  // edits enqueue the same job best-effort (see quality-profiles service).
+  app.use(
+    `${API_PREFIX}/tv`,
+    requireAuthMiddleware,
+    requireAdmin,
+    tvRegradeRoutes({ triggerRegrade: createTvRegradeTrigger(deps.enqueueJob) }),
+  );
   // Root folders say where each module's content lives (issue #22) — likewise
   // admin-only infrastructure configuration.
   app.use(
@@ -172,6 +182,9 @@ export function createApp(deps: AppDeps): Express {
   // deletion; series assignment lives under /tv with the other TV config.
   const qualityProfileService = createQualityProfileService({
     store: createQualityProfileStore(deps.db),
+    // Profile edits, removals and series reassignments sweep the library
+    // (issue #110); same fixed dedupe id as the manual trigger.
+    triggerRegrade: createTvRegradeTrigger(deps.enqueueJob),
   });
   app.use(
     `${API_PREFIX}/quality-profiles`,

@@ -4,8 +4,10 @@ import {
   createTmdbClient,
   createTvImportStore,
   createTvModule,
+  createTvRegradeStore,
   createTvRefreshStore,
   runTvImport,
+  runTvRegrade,
 } from '@mediarr/module-tv';
 import type { ModuleContext } from '@mediarr/module-api';
 import { loadConfig } from './config.js';
@@ -74,6 +76,10 @@ async function main(): Promise<void> {
     [JOB_NAMES.tvImport]: async () => {
       const summary = await runTvImport(createTvImportStore(db));
       logger.info(summary, 'TV import completed');
+    },
+    [JOB_NAMES.tvRegrade]: async () => {
+      const summary = await runTvRegrade(createTvRegradeStore(db));
+      logger.info(summary, 'TV re-grade completed');
     },
     [JOB_NAMES.tvMetadataRefresh]: async () => {
       const result = await runTvMetadataRefreshJob(createTvRefreshStore(db), tmdbProvider);

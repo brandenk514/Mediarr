@@ -1,4 +1,4 @@
-import { parseEpisodePath, type FilenameParseReason } from './filename.js';
+import { parseEpisodePath, parseQuality, type FilenameParseReason } from './filename.js';
 import type { TvImportStore } from './store.js';
 
 /**
@@ -23,6 +23,8 @@ export interface TvImportSummary {
   seriesMatched: number;
   /** Rows written (multi-episode files write one row per episode number). */
   episodesWritten: number;
+  /** Written rows whose filename yielded a parseable quality (issue #110). */
+  episodesGraded: number;
   /** Static reason codes only — item ids, never paths or filenames. */
   unparsed: Array<{ itemId: string; reason: TvUnparsedReason }>;
   /** Fraction of scanned items successfully attributed; null when nothing scanned. */
@@ -61,6 +63,7 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
   let seriesCreated = 0;
   let seriesMatched = 0;
   let episodesWritten = 0;
+  let episodesGraded = 0;
   let attributed = 0;
   const unparsed: TvImportSummary['unparsed'] = [];
 
@@ -139,6 +142,10 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
       continue;
     }
 
+    // Quality is file-level (issue #110): every row from one file shares
+    // the parsed result. Unparseable filenames write null — never guessed.
+    const quality = parseQuality(filePath);
+
     // Multi-episode files write one row per episode number, all linked to
     // the same file.
     for (const episode of episodes) {
@@ -148,8 +155,12 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
         title: item.title,
         mediaItemId: item.id,
         filePath,
+        quality,
       });
       episodesWritten += 1;
+      if (quality !== null) {
+        episodesGraded += 1;
+      }
     }
     attributed += 1;
   }
@@ -159,6 +170,7 @@ export async function runTvImport(store: TvImportStore): Promise<TvImportSummary
     seriesCreated,
     seriesMatched,
     episodesWritten,
+    episodesGraded,
     unparsed,
     parseSuccessRate:
       items.length === 0 ? null : Math.round((attributed / items.length) * 1000) / 1000,
