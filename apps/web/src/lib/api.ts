@@ -17,8 +17,10 @@ import type {
   SyncJobDto,
   TvCalendarResponse,
   TvFilenameAttributionDto,
+  TvMetadataSearchHit,
   TvMissingResponse,
   TvQualityProfileDto,
+  TvSeriesDetailDto,
   TvSeriesListResponse,
   UserDto,
 } from '@mediarr/shared';
@@ -121,9 +123,34 @@ export const api = {
       `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
     ),
   tvMissing: () => request<TvMissingResponse>('/api/v1/modules/tv/missing'),
-  // Series library grid (issue #124); the detail endpoint + page land with
-  // sub-issue c (#125).
+  // Series library grid (issue #124).
   tvSeries: () => request<TvSeriesListResponse>('/api/v1/modules/tv/series'),
+  // Series detail + management (issue #125). The detail read and the TMDB
+  // search are user-scoped (module router); the three mutations are
+  // admin-only under /api/v1/tv. Identify conflicts answer 409 with
+  // already_matched / tmdb_id_conflict; a null profileId resets the series
+  // to the seeded default profile.
+  tvSeriesDetail: (id: string) =>
+    request<TvSeriesDetailDto>(`/api/v1/modules/tv/series/${encodeURIComponent(id)}`),
+  tvMetadataSearch: (q: string) =>
+    request<TvMetadataSearchHit[]>(
+      `/api/v1/modules/tv/metadata/search?q=${encodeURIComponent(q)}`,
+    ),
+  setSeriesMonitored: (id: string, monitored: boolean) =>
+    request<{ seriesId: string; monitored: boolean }>(
+      `/api/v1/tv/series/${encodeURIComponent(id)}/monitored`,
+      { method: 'PUT', body: JSON.stringify({ monitored }) },
+    ),
+  identifySeriesTmdbId: (id: string, tmdbId: number) =>
+    request<{ seriesId: string; tmdbId: number }>(
+      `/api/v1/tv/series/${encodeURIComponent(id)}/tmdb-id`,
+      { method: 'PUT', body: JSON.stringify({ tmdbId }) },
+    ),
+  setSeriesQualityProfile: (id: string, profileId: string | null) =>
+    request<{ seriesId: string; profileId: string | null }>(
+      `/api/v1/tv/series/${encodeURIComponent(id)}/quality-profile`,
+      { method: 'PUT', body: JSON.stringify({ profileId }) },
+    ),
   // Quality profiles (issue #109) + episode naming (issue #111); the settings
   // UI for both lands with issue #112. The preview accepts an in-progress
   // format override so the editor can render live without storing anything.

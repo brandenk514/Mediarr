@@ -1,4 +1,5 @@
 import type { TvCalendarEpisodeDto, TvQuality, TvSeriesStatsDto } from '@mediarr/shared';
+import { ApiError } from '../lib/api';
 
 /**
  * Pure calendar/missing-UI logic for the TV page (issue #104), kept out of
@@ -97,4 +98,35 @@ export function seriesInitial(title: string): string {
 /** "Needs identify" pill text (#124): null once the series has a provider id. */
 export function needsIdentifyLabel(tmdbId: number | null): string | null {
   return tmdbId === null ? 'Needs identify' : null;
+}
+
+function apiErrorCode(error: ApiError): string {
+  const body = error.body as { error?: unknown } | null;
+  return body !== null && typeof body.error === 'string' ? body.error : '';
+}
+
+/**
+ * Error text for the series management flows (issue #125): the identify
+ * conflicts and the unconfigured provider are the states a user can act on,
+ * so they get specific sentences; everything else falls back the way
+ * episodeNamingErrorText does.
+ */
+export function seriesManagementErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = apiErrorCode(error);
+    if (error.status === 409 && code === 'already_matched') {
+      return 'This series is already matched to a different TMDB id.';
+    }
+    if (error.status === 409 && code === 'tmdb_id_conflict') {
+      return 'Another series already holds that TMDB id.';
+    }
+    if (error.status === 503 && code === 'provider_not_configured') {
+      return 'TMDB metadata is not configured on this server.';
+    }
+    if (error.status === 404) {
+      return 'Series not found.';
+    }
+    return `Request failed (HTTP ${error.status}).`;
+  }
+  return 'Something went wrong.';
 }
