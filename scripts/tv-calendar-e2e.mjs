@@ -9,7 +9,9 @@
 //   - the air-date window is inclusive at both bounds and ordered,
 //   - episodes without an air date never appear,
 //   - the missing predicate is monitored ∧ aired ∧ no file,
-//   - DTO serialization derives hasFile and ISO air dates.
+//   - DTO serialization derives hasFile and ISO air dates,
+//   - the jsonb quality slot passes through to the DTO when it matches the
+//     TV_EPISODE_QUALITY contract, and reports null when it doesn't (#112).
 // The container is torn down even on failure.
 //
 // Requires: a running docker daemon and built workspaces (`npm run build`).
@@ -218,11 +220,16 @@ const missingIds = {
   airedNoFile: await seedEpisode(missingSeason, '1', {
     title: 'Aired, monitored, no file',
     airDate: new Date(now - 5 * MS_PER_DAY),
+    // jsonb that does not match the TV_EPISODE_QUALITY contract — the slot
+    // predates the contract, so the DTO must report it as ungraded (#112).
+    quality: { oops: true },
   }),
   airedWithFile: await seedEpisode(missingSeason, '2', {
     title: 'Aired and on disk',
     airDate: new Date(now - 3 * MS_PER_DAY),
     filePath: '/tv/Missing Show/Season 01/Missing Show S01E02.mkv',
+    // A graded quality as the import engine writes it (#110).
+    quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
   }),
   airedUnmonitored: await seedEpisode(missingSeason, '3', {
     title: 'Aired but unmonitored',
@@ -297,6 +304,21 @@ const withFileRow = (await calendarStore.listEpisodesInWindow(
   new Date(now - 2 * MS_PER_DAY),
 ))[0];
 checkEqual('hasFile is true when filePath is set', toCalendarEpisodeDto(withFileRow).hasFile, true);
+
+// ------------------------------------------------------------- quality slot
+step('quality slot serialization (#112)');
+// Compared field by field: jsonb does not preserve key order, so a
+// string-equality check on the whole object would be an assertion artifact.
+const gradedQuality = toCalendarEpisodeDto(withFileRow).quality;
+check(
+  'a contract-shaped jsonb quality passes through to the DTO',
+  gradedQuality !== null &&
+    gradedQuality.resolution === '1080p' &&
+    gradedQuality.source === 'web' &&
+    gradedQuality.gradedFrom === 'filename',
+  JSON.stringify(gradedQuality),
+);
+checkEqual('a malformed jsonb quality is reported as null', dto.quality, null);
 
 cleanup();
 console.log('\nverify:calendar: PASSED — calendar + missing queries verified against a real Postgres 18.');

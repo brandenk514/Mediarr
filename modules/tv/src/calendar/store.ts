@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, isNull, lte, lt } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import type { TvCalendarEpisodeDto } from '@mediarr/shared';
+import { TV_EPISODE_QUALITY, type TvCalendarEpisodeDto, type TvEpisodeQuality } from '@mediarr/shared';
 
 /**
  * Query surface the calendar / missing-episode routes (issue #102) need, so
@@ -21,6 +21,8 @@ export interface TvCalendarEpisodeRow {
   monitored: boolean;
   mediaItemId: string | null;
   filePath: string | null;
+  /** Raw jsonb quality slot; parsed by toCalendarEpisodeDto (#112 badges). */
+  quality: unknown;
 }
 
 export interface TvCalendarStore {
@@ -39,6 +41,16 @@ export interface TvCalendarStore {
   listMissingEpisodes(now: Date): Promise<TvCalendarEpisodeRow[]>;
 }
 
+/**
+ * The jsonb quality slot holds a TV_EPISODE_QUALITY value when grading
+ * (#110) wrote one; anything else — null, legacy rows, corruption — is
+ * reported as ungraded rather than guessed at.
+ */
+function parseEpisodeQuality(value: unknown): TvEpisodeQuality | null {
+  const parsed = TV_EPISODE_QUALITY.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /** Serializes a store row into the shared calendar/missing DTO shape. */
 export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpisodeDto {
   return {
@@ -52,6 +64,7 @@ export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpiso
     stillUrl: row.stillUrl,
     monitored: row.monitored,
     hasFile: row.mediaItemId !== null || row.filePath !== null,
+    quality: parseEpisodeQuality(row.quality),
   };
 }
 
@@ -72,6 +85,7 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
         monitored: schema.tvEpisodes.monitored,
         mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
+        quality: schema.tvEpisodes.quality,
       })
       .from(schema.tvEpisodes)
       .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))

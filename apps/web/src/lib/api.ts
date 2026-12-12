@@ -2,6 +2,8 @@ import type {
   ChangePasswordRequest,
   ChangeRoleRequest,
   CreateUserRequest,
+  EpisodeNamingDto,
+  EpisodeNamingPreviewDto,
   HealthResponse,
   LoginRequest,
   MediaLibraryDto,
@@ -9,11 +11,13 @@ import type {
   MediaServerRequest,
   MediaServerTestResult,
   ModuleDto,
+  QualityProfileRequest,
   RootFolderDto,
   RootFolderRequest,
   SyncJobDto,
   TvCalendarResponse,
   TvMissingResponse,
+  TvQualityProfileDto,
   UserDto,
 } from '@mediarr/shared';
 
@@ -115,4 +119,31 @@ export const api = {
       `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
     ),
   tvMissing: () => request<TvMissingResponse>('/api/v1/modules/tv/missing'),
+  // Quality profiles (issue #109) + episode naming (issue #111); the settings
+  // UI for both lands with issue #112. The preview accepts an in-progress
+  // format override so the editor can render live without storing anything.
+  qualityProfiles: () => request<TvQualityProfileDto[]>('/api/v1/quality-profiles'),
+  createQualityProfile: (body: QualityProfileRequest) =>
+    request<TvQualityProfileDto>('/api/v1/quality-profiles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateQualityProfile: (id: string, body: QualityProfileRequest) =>
+    request<TvQualityProfileDto>(`/api/v1/quality-profiles/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteQualityProfile: (id: string) =>
+    request<void>(`/api/v1/quality-profiles/${id}`, { method: 'DELETE' }),
+  episodeNaming: () => request<EpisodeNamingDto>('/api/v1/tv/naming'),
+  setEpisodeNaming: (format: string) =>
+    request<EpisodeNamingDto>('/api/v1/tv/naming', {
+      method: 'PUT',
+      body: JSON.stringify({ format }),
+    }),
+  previewEpisodeNaming: (episodeId: string, format?: string) =>
+    request<EpisodeNamingPreviewDto>('/api/v1/tv/naming/preview', {
+      method: 'POST',
+      body: JSON.stringify(format === undefined ? { episodeId } : { episodeId, format }),
+    }),
 };

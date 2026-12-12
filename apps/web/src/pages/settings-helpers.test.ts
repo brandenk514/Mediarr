@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EPISODE_NAMING_FORMAT_MAX_LENGTH,
+  parseEpisodeNamingFormat,
+  type TvQuality,
+} from '@mediarr/shared';
+import {
+  addQuality,
   apiErrorText,
+  episodeNamingErrorText,
   healthText,
+  moveQuality,
+  namingFormatIssueText,
+  qualityKey,
+  qualityProfileErrorText,
+  removeQuality,
   rootFolderErrorText,
   syncErrorText,
   testResultText,
@@ -114,5 +126,127 @@ describe('healthText', () => {
       checkedAt: '2026-12-09T00:00:00.000Z',
     });
     expect(text).toMatch(/^Healthy — My Plex · 1\.41\.3 · checked .+/);
+  });
+});
+
+describe('qualityProfileErrorText (issue #112)', () => {
+  it('maps the quality-profile API codes', () => {
+    expect(qualityProfileErrorText(apiError(400, 'duplicate_quality'))).toContain(
+      'already in the list',
+    );
+    expect(qualityProfileErrorText(apiError(400, 'empty_qualities'))).toContain('at least one');
+    expect(qualityProfileErrorText(apiError(409, 'name_conflict'))).toContain(
+      'already uses that name',
+    );
+    expect(qualityProfileErrorText(apiError(409, 'default_protected'))).toContain(
+      'cannot be deleted',
+    );
+    expect(qualityProfileErrorText(apiError(404, 'not_found'))).toContain('no longer exists');
+    expect(qualityProfileErrorText(apiError(400, 'invalid_request'))).toContain('1-100');
+  });
+
+  it('falls back for unknown codes and non-errors', () => {
+    expect(qualityProfileErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
+    expect(qualityProfileErrorText(null)).toBe('Something went wrong.');
+  });
+});
+
+describe('episodeNamingErrorText (issue #112)', () => {
+  it('maps invalid_format with its parse reason', () => {
+    expect(
+      episodeNamingErrorText(new ApiError(400, { error: 'invalid_format', reason: 'empty' })),
+    ).toBe('The format cannot be empty.');
+    expect(
+      episodeNamingErrorText(new ApiError(400, { error: 'invalid_format', reason: 'too_long' })),
+    ).toContain(`${EPISODE_NAMING_FORMAT_MAX_LENGTH} characters`);
+  });
+
+  it('lists the offending tokens and the allowed vocabulary', () => {
+    const text = episodeNamingErrorText(
+      new ApiError(400, {
+        error: 'invalid_format',
+        reason: 'unknown_placeholder',
+        unknown: ['{seasn}', '{episode}'],
+      }),
+    );
+    expect(text).toContain('placeholders');
+    expect(text).toContain('{seasn}, {episode}');
+    expect(text).toContain('{series}');
+  });
+
+  it('uses the singular form for one unknown token', () => {
+    const text = episodeNamingErrorText(
+      new ApiError(400, {
+        error: 'invalid_format',
+        reason: 'unknown_placeholder',
+        unknown: ['{seasn}'],
+      }),
+    );
+    expect(text).toContain('Unknown placeholder: {seasn}.');
+  });
+
+  it('maps episode_not_found and invalid_request', () => {
+    expect(episodeNamingErrorText(apiError(404, 'episode_not_found'))).toContain('no longer');
+    expect(episodeNamingErrorText(apiError(400, 'invalid_request'))).toBe('Check the format.');
+  });
+
+  it('falls back for unrecognized reasons, codes and non-errors', () => {
+    expect(
+      episodeNamingErrorText(new ApiError(400, { error: 'invalid_format', reason: 'weird' })),
+    ).toBe('That format is not valid.');
+    expect(episodeNamingErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
+    expect(episodeNamingErrorText('nope')).toBe('Something went wrong.');
+  });
+});
+
+describe('namingFormatIssueText (issue #112)', () => {
+  it('mirrors the shared parser through the same messages', () => {
+    expect(namingFormatIssueText(parseEpisodeNamingFormat(''))).toBe(
+      'The format cannot be empty.',
+    );
+    expect(namingFormatIssueText(parseEpisodeNamingFormat('{series} - {seasn} {seasn}'))).toContain(
+      '{seasn}',
+    );
+    expect(namingFormatIssueText(parseEpisodeNamingFormat('{series}'))).toBeNull();
+  });
+});
+
+describe('quality allow-list editing helpers (issue #112)', () => {
+  const web1080: TvQuality = { resolution: '1080p', source: 'web' };
+  const bluray2160: TvQuality = { resolution: '2160p', source: 'bluray' };
+  const hdtv720: TvQuality = { resolution: '720p', source: 'hdtv' };
+
+  it('qualityKey identifies a catalog pair', () => {
+    expect(qualityKey(web1080)).toBe('1080p:web');
+  });
+
+  it('addQuality appends in order and ignores duplicates', () => {
+    expect(addQuality([], web1080)).toEqual([web1080]);
+    expect(addQuality([web1080], web1080)).toEqual([web1080]);
+    expect(addQuality([web1080], bluray2160)).toEqual([web1080, bluray2160]);
+  });
+
+  it('removeQuality drops by pair, not position', () => {
+    expect(removeQuality([web1080, bluray2160], bluray2160)).toEqual([web1080]);
+    expect(removeQuality([web1080], hdtv720)).toEqual([web1080]);
+  });
+
+  it('moveQuality reorders one slot and no-ops at the edges', () => {
+    expect(moveQuality([web1080, bluray2160, hdtv720], 2, -1)).toEqual([
+      web1080,
+      hdtv720,
+      bluray2160,
+    ]);
+    expect(moveQuality([web1080, bluray2160], 0, -1)).toEqual([web1080, bluray2160]);
+    expect(moveQuality([web1080, bluray2160], 1, 1)).toEqual([web1080, bluray2160]);
+    expect(moveQuality([web1080, bluray2160], -1, 1)).toEqual([web1080, bluray2160]);
+  });
+
+  it('never mutates the input list', () => {
+    const list = [web1080, bluray2160];
+    moveQuality(list, 0, 1);
+    addQuality(list, hdtv720);
+    removeQuality(list, web1080);
+    expect(list).toEqual([web1080, bluray2160]);
   });
 });

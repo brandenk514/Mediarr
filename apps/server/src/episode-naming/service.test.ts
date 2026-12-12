@@ -148,4 +148,43 @@ describe('createEpisodeNamingService — preview', () => {
     const service = createEpisodeNamingService({ store: createFakeStore() });
     await expectError(service.preview(PILOT_ROW.episodeId), 404, 'episode_not_found');
   });
+
+  it('renders a format override live without storing it (issue #112)', async () => {
+    const store = createFakeStore({ previewRow: PILOT_ROW });
+    const service = createEpisodeNamingService({ store });
+    const preview = await service.preview(
+      PILOT_ROW.episodeId,
+      '{series} S{season:00}E{episode:00}',
+    );
+    expect(preview.fileName).toBe('Breaking Bad S01E02');
+    expect(preview.path).toBe('/data/media/tv/Breaking Bad (2008)/Breaking Bad S01E02');
+    expect(store.written).toEqual([]);
+  });
+
+  it('lets the override win over a stored format', async () => {
+    const store = createFakeStore({ previewRow: PILOT_ROW });
+    const service = createEpisodeNamingService({ store });
+    await service.setFormat('{episode:00}');
+    expect((await service.preview(PILOT_ROW.episodeId, '{series}')).fileName).toBe(
+      'Breaking Bad',
+    );
+  });
+
+  it('validates the override exactly like a stored format', async () => {
+    const service = createEpisodeNamingService({
+      store: createFakeStore({ previewRow: PILOT_ROW }),
+    });
+    const error = await expectError(
+      service.preview(PILOT_ROW.episodeId, '{series} - {seasn}'),
+      400,
+      'invalid_format',
+    );
+    expect(error.reason).toBe('unknown_placeholder');
+    expect(error.unknownPlaceholders).toEqual(['{seasn}']);
+  });
+
+  it('rejects an invalid override before looking the episode up', async () => {
+    const service = createEpisodeNamingService({ store: createFakeStore() });
+    await expectError(service.preview(PILOT_ROW.episodeId, '  '), 400, 'invalid_format');
+  });
 });

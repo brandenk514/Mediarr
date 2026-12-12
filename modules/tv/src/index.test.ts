@@ -201,6 +201,7 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     monitored: true,
     mediaItemId: null,
     filePath: null,
+    quality: null,
     ...overrides,
   };
 }
@@ -235,6 +236,9 @@ describe('TV calendar routes (issue #102)', () => {
           episodeNumber: '2',
           title: 'The Cat in the Bag…',
           mediaItemId: 'mi-2',
+          // A graded quality (issue #110) rides along for the UI badges
+          // (#112); the route must serialize it, not drop it.
+          quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         }),
       ]),
     });
@@ -261,6 +265,7 @@ describe('TV calendar routes (issue #102)', () => {
           stillUrl: null,
           monitored: true,
           hasFile: false,
+          quality: null,
         },
         {
           episodeId: 'ep-2',
@@ -273,6 +278,7 @@ describe('TV calendar routes (issue #102)', () => {
           stillUrl: null,
           monitored: true,
           hasFile: true,
+          quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         },
       ],
     });
@@ -304,6 +310,7 @@ describe('TV calendar routes (issue #102)', () => {
           stillUrl: null,
           monitored: true,
           hasFile: false,
+          quality: null,
         },
       ],
     });

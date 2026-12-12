@@ -167,4 +167,35 @@ describe('POST /tv/naming/preview', () => {
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ error: 'episode_not_found' });
   });
+
+  it('previews a format override live without storing it (issue #112)', async () => {
+    const { url, episodeId } = await mount(pilotRow('unused'));
+    const res = await fetch(`${url}/tv/naming/preview`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ episodeId, format: '{series} S{season:00}E{episode:00}' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { fileName: string };
+    expect(body.fileName).toBe('Breaking Bad S01E02');
+
+    // The override never touched the stored format.
+    const stored = await fetch(`${url}/tv/naming`);
+    await expect(stored.json()).resolves.toEqual({ format: EPISODE_NAMING_DEFAULT_FORMAT });
+  });
+
+  it('rejects an invalid format override with 400 invalid_format and the tokens', async () => {
+    const { url, episodeId } = await mount(pilotRow('unused'));
+    const res = await fetch(`${url}/tv/naming/preview`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ episodeId, format: '{series} - {seasn}' }),
+    });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({
+      error: 'invalid_format',
+      reason: 'unknown_placeholder',
+      unknown: ['{seasn}'],
+    });
+  });
 });

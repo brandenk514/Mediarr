@@ -6,6 +6,7 @@ import {
   calendarWindow,
   formatSeasonEpisode,
   groupEpisodesByDate,
+  qualityBadgeText,
 } from './tv-helpers';
 
 /**
@@ -78,23 +79,35 @@ export default function Tv() {
                   {group.date}
                 </p>
                 <ul className="space-y-1.5">
-                  {group.episodes.map((episode) => (
-                    <li key={episode.episodeId} className="flex items-baseline gap-3 text-sm">
-                      <span className="w-16 shrink-0 font-mono text-zinc-400">
-                        {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
-                      </span>
-                      <span className="flex-1 truncate text-zinc-200">
-                        {episode.title ?? 'Unknown title'}
-                      </span>
-                      <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
-                      <span
-                        className={`size-1.5 shrink-0 rounded-full ${
-                          episode.hasFile ? 'bg-emerald-500' : 'bg-zinc-600'
-                        }`}
-                        title={episode.hasFile ? 'On disk' : 'No file'}
-                      />
-                    </li>
-                  ))}
+                  {group.episodes.map((episode) => {
+                    // Graded quality badge (issue #112); ungraded rows show none.
+                    const badge = qualityBadgeText(episode.quality);
+                    return (
+                      <li
+                        key={episode.episodeId}
+                        className="flex items-baseline gap-3 text-sm"
+                      >
+                        <span className="w-16 shrink-0 font-mono text-zinc-400">
+                          {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
+                        </span>
+                        <span className="flex-1 truncate text-zinc-200">
+                          {episode.title ?? 'Unknown title'}
+                        </span>
+                        <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
+                        {badge !== null && (
+                          <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
+                            {badge}
+                          </span>
+                        )}
+                        <span
+                          className={`size-1.5 shrink-0 rounded-full ${
+                            episode.hasFile ? 'bg-emerald-500' : 'bg-zinc-600'
+                          }`}
+                          title={episode.hasFile ? 'On disk' : 'No file'}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ))}
@@ -120,18 +133,31 @@ export default function Tv() {
         )}
         {missing.data && missing.data.episodes.length > 0 && (
           <ul className="divide-y divide-zinc-800">
-            {missing.data.episodes.map((episode) => (
-              <li key={episode.episodeId} className="flex items-baseline gap-3 py-2.5 text-sm">
-                <span className="w-24 shrink-0 text-zinc-500">{episode.airDate.slice(0, 10)}</span>
-                <span className="w-16 shrink-0 font-mono text-zinc-400">
-                  {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
-                </span>
-                <span className="flex-1 truncate text-zinc-200">
-                  {episode.title ?? 'Unknown title'}
-                </span>
-                <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
-              </li>
-            ))}
+            {missing.data.episodes.map((episode) => {
+              const badge = qualityBadgeText(episode.quality);
+              return (
+                <li
+                  key={episode.episodeId}
+                  className="flex items-baseline gap-3 py-2.5 text-sm"
+                >
+                  <span className="w-24 shrink-0 text-zinc-500">
+                    {episode.airDate.slice(0, 10)}
+                  </span>
+                  <span className="w-16 shrink-0 font-mono text-zinc-400">
+                    {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
+                  </span>
+                  <span className="flex-1 truncate text-zinc-200">
+                    {episode.title ?? 'Unknown title'}
+                  </span>
+                  <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
+                  {badge !== null && (
+                    <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
+                      {badge}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
