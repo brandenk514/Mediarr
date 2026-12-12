@@ -7,6 +7,7 @@ import type { ModuleContext } from '@mediarr/module-api';
 import type { TvMetadataProvider } from './metadata/types.js';
 import { TvMetadataError } from './metadata/types.js';
 import type { TvCalendarEpisodeRow, TvCalendarStore } from './calendar/store.js';
+import type { TvSeriesStore } from './series/store.js';
 import { createTvModule } from './index.js';
 
 // The metadata routes don't touch the module context; a stub satisfies the
@@ -314,5 +315,244 @@ describe('TV calendar routes (issue #102)', () => {
         },
       ],
     });
+  });
+});
+
+function fakeSeriesStore(overrides: Partial<TvSeriesStore> = {}): TvSeriesStore {
+  return {
+    listSeries: vi.fn().mockResolvedValue([]),
+    getSeriesDetail: vi.fn().mockResolvedValue(null),
+    ...overrides,
+  };
+}
+
+// A valid v4 UUID: the route validates the param against z.uuid() before
+// the store ever sees it.
+const SERIES_UUID = '550e8400-e29b-41d4-a716-446655440000';
+
+describe('TV series routes (issue #123)', () => {
+  it('answers /series with the library rows as grid DTOs', async () => {
+    const store = fakeSeriesStore({
+      listSeries: vi.fn().mockResolvedValue([
+        {
+          id: SERIES_UUID,
+          title: 'Inside Job',
+          tmdbId: 97727,
+          monitored: true,
+          qualityProfileId: null,
+          qualityProfileName: null,
+          overview: 'A conspiracy-theory action comedy.',
+          posterUrl: 'https://image.invalid/poster.jpg',
+          status: 'Returning Series',
+          network: 'Netflix',
+          firstAiredAt: new Date('2021-10-22T00:00:00.000Z'),
+          path: '/tv/Inside Job',
+          stats: { total: 30, aired: 30, withFile: 23 },
+        },
+        {
+          // The needs-identify state: title-only, zero stats, default profile.
+          id: '660e8400-e29b-41d4-a716-446655440001',
+          title: 'Abbott Elementary',
+          tmdbId: null,
+          monitored: true,
+          qualityProfileId: null,
+          qualityProfileName: null,
+          overview: null,
+          posterUrl: null,
+          status: null,
+          network: null,
+          firstAiredAt: null,
+          path: null,
+          stats: { total: 0, aired: 0, withFile: 0 },
+        },
+      ]),
+    });
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/series`);
+    expect(res.status).toBe(200);
+    expect(store.listSeries).toHaveBeenCalledTimes(1);
+    const [now] = (store.listSeries as ReturnType<typeof vi.fn>).mock.calls[0] as [Date];
+    expect(now).toBeInstanceOf(Date);
+    // Full-shape equality: the grid DTO must not leak overview/path either.
+    await expect(res.json()).resolves.toEqual({
+      series: [
+        {
+          id: SERIES_UUID,
+          title: 'Inside Job',
+          tmdbId: 97727,
+          monitored: true,
+          qualityProfileId: null,
+          qualityProfileName: null,
+          posterUrl: 'https://image.invalid/poster.jpg',
+          status: 'Returning Series',
+          network: 'Netflix',
+          firstAiredAt: '2021-10-22T00:00:00.000Z',
+          stats: { total: 30, aired: 30, withFile: 23 },
+        },
+        {
+          id: '660e8400-e29b-41d4-a716-446655440001',
+          title: 'Abbott Elementary',
+          tmdbId: null,
+          monitored: true,
+          qualityProfileId: null,
+          qualityProfileName: null,
+          posterUrl: null,
+          status: null,
+          network: null,
+          firstAiredAt: null,
+          stats: { total: 0, aired: 0, withFile: 0 },
+        },
+      ],
+    });
+  });
+
+  it('answers /series/:id with the detail tree, ordered for display', async () => {
+    const store = fakeSeriesStore({
+      getSeriesDetail: vi.fn().mockResolvedValue({
+        series: {
+          id: SERIES_UUID,
+          title: 'Inside Job',
+          tmdbId: 97727,
+          monitored: true,
+          qualityProfileId: null,
+          qualityProfileName: null,
+          overview: 'A conspiracy-theory action comedy.',
+          posterUrl: null,
+          status: 'Returning Series',
+          network: 'Netflix',
+          firstAiredAt: null,
+          path: null,
+        },
+        stats: { total: 3, aired: 2, withFile: 1 },
+        episodes: [
+          {
+            // Deliberately out of display order: the route must sort
+            // numerically ("2" before "10"), not lexicographically.
+            episodeId: 'ep-10',
+            seasonNumber: 1,
+            episodeNumber: '10',
+            title: ' finale ',
+            airDate: new Date('2021-11-12T00:00:00.000Z'),
+            stillUrl: null,
+            mediaItemId: null,
+            filePath: '/tv/Inside Job/Season 01/Inside Job S01E10.mkv',
+            quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+          },
+          {
+            episodeId: 'ep-2',
+            seasonNumber: 1,
+            episodeNumber: '2',
+            title: null,
+            airDate: null,
+            stillUrl: null,
+            mediaItemId: null,
+            filePath: null,
+            // Malformed jsonb: parse-never-guess reports it as ungraded.
+            quality: { oops: true },
+          },
+          {
+            episodeId: 'ep-s2',
+            seasonNumber: 2,
+            episodeNumber: '1',
+            title: 'New season',
+            airDate: new Date('2026-12-01T00:00:00.000Z'),
+            stillUrl: 'https://image.invalid/still.jpg',
+            mediaItemId: 'mi-1',
+            filePath: null,
+            quality: null,
+          },
+        ],
+      }),
+    });
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/series/${SERIES_UUID}`);
+    expect(res.status).toBe(200);
+    expect(store.getSeriesDetail).toHaveBeenCalledTimes(1);
+    const [id, now] = (store.getSeriesDetail as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      Date,
+    ];
+    expect(id).toBe(SERIES_UUID);
+    expect(now).toBeInstanceOf(Date);
+    await expect(res.json()).resolves.toEqual({
+      id: SERIES_UUID,
+      title: 'Inside Job',
+      tmdbId: 97727,
+      monitored: true,
+      qualityProfileId: null,
+      qualityProfileName: null,
+      posterUrl: null,
+      status: 'Returning Series',
+      network: 'Netflix',
+      firstAiredAt: null,
+      stats: { total: 3, aired: 2, withFile: 1 },
+      overview: 'A conspiracy-theory action comedy.',
+      path: null,
+      seasons: [
+        {
+          seasonNumber: 1,
+          episodes: [
+            {
+              episodeId: 'ep-2',
+              seasonNumber: 1,
+              episodeNumber: '2',
+              title: null,
+              airDate: null,
+              stillUrl: null,
+              hasFile: false,
+              quality: null,
+            },
+            {
+              episodeId: 'ep-10',
+              seasonNumber: 1,
+              episodeNumber: '10',
+              title: ' finale ',
+              airDate: '2021-11-12T00:00:00.000Z',
+              stillUrl: null,
+              hasFile: true,
+              quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+            },
+          ],
+        },
+        {
+          seasonNumber: 2,
+          episodes: [
+            {
+              episodeId: 'ep-s2',
+              seasonNumber: 2,
+              episodeNumber: '1',
+              title: 'New season',
+              airDate: '2026-12-01T00:00:00.000Z',
+              stillUrl: 'https://image.invalid/still.jpg',
+              hasFile: true,
+              quality: null,
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('maps an unknown series to 404 not_found', async () => {
+    const store = fakeSeriesStore();
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/series/${SERIES_UUID}`);
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toEqual({ error: 'not_found' });
+  });
+
+  it('rejects non-uuid series ids with 400 before touching the store', async () => {
+    const store = fakeSeriesStore();
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    for (const id of ['not-a-uuid', '123', `${SERIES_UUID.slice(0, -3)}`]) {
+      const res = await fetch(`${url}/series/${id}`);
+      expect(res.status, id).toBe(400);
+      await expect(res.json(), id).resolves.toEqual({ error: 'invalid_series_id' });
+    }
+    expect(store.getSeriesDetail).not.toHaveBeenCalled();
   });
 });

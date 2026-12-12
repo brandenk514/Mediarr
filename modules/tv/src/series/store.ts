@@ -1,0 +1,279 @@
+import { asc, eq } from 'drizzle-orm';
+import { schema, type MediarrDb } from '@mediarr/db';
+import type {
+  TvSeriesDetailDto,
+  TvSeriesDetailEpisodeDto,
+  TvSeriesDetailSeasonDto,
+  TvSeriesListItemDto,
+  TvSeriesStatsDto,
+} from '@mediarr/shared';
+import { parseEpisodeQuality } from '../calendar/store.js';
+
+/**
+ * Query surface the series-library grid/detail routes (issue #123) need, so
+ * route logic is testable without a live Postgres — same pattern as
+ * TvCalendarStore in calendar/store.ts.
+ */
+
+/**
+ * One tracked series, joined with its quality-profile name (#109). Named
+ * "library" to stay distinct from the import engine's TvSeriesRow.
+ */
+export interface TvSeriesLibraryRow {
+  id: string;
+  title: string;
+  tmdbId: number | null;
+  monitored: boolean;
+  qualityProfileId: string | null;
+  /** Null when the series falls back to the default profile. */
+  qualityProfileName: string | null;
+  overview: string | null;
+  posterUrl: string | null;
+  status: string | null;
+  network: string | null;
+  firstAiredAt: Date | null;
+  path: string | null;
+}
+
+/** Per-episode facts the stats aggregation needs (one flat query). */
+export interface TvSeriesEpisodeStatRow {
+  seriesId: string;
+  airDate: Date | null;
+  mediaItemId: string | null;
+  filePath: string | null;
+}
+
+/** One episode in the detail tree, joined with its season number. */
+export interface TvSeriesDetailEpisodeRow {
+  episodeId: string;
+  seasonNumber: number;
+  episodeNumber: string;
+  title: string | null;
+  airDate: Date | null;
+  stillUrl: string | null;
+  mediaItemId: string | null;
+  filePath: string | null;
+  /** Raw jsonb quality slot; parsed by toDetailEpisodeDto (parse-never-guess). */
+  quality: unknown;
+}
+
+export interface TvSeriesDetailRow {
+  series: TvSeriesLibraryRow;
+  /** Stats for this series alone. */
+  stats: TvSeriesStatsDto;
+  episodes: TvSeriesDetailEpisodeRow[];
+}
+
+export interface TvSeriesStore {
+  /**
+   * Every tracked series with its profile join and episode stats, ordered
+   * by title. `now` drives the "aired" stat with the missing view's
+   * predicate (air date strictly in the past).
+   */
+  listSeries(now: Date): Promise<Array<TvSeriesLibraryRow & { stats: TvSeriesStatsDto }>>;
+  /** The detail surface for one series; null when no such series exists. */
+  getSeriesDetail(id: string, now: Date): Promise<TvSeriesDetailRow | null>;
+}
+
+function emptyStats(): TvSeriesStatsDto {
+  return { total: 0, aired: 0, withFile: 0 };
+}
+
+/**
+ * Aggregates episode stats per series from one flat query. The predicates
+ * mirror the calendar/missing views exactly — aired = air date strictly
+ * before `now`, withFile = linked to a media-server item or a file path —
+ * and live in JS so the three counts share one definition and are unit
+ * testable without a database.
+ */
+export function aggregateEpisodeStatsBySeries(
+  rows: readonly TvSeriesEpisodeStatRow[],
+  now: Date,
+): Map<string, TvSeriesStatsDto> {
+  const bySeries = new Map<string, TvSeriesStatsDto>();
+  for (const row of rows) {
+    let stats = bySeries.get(row.seriesId);
+    if (stats === undefined) {
+      stats = emptyStats();
+      bySeries.set(row.seriesId, stats);
+    }
+    stats.total += 1;
+    if (row.airDate !== null && row.airDate.getTime() < now.getTime()) {
+      stats.aired += 1;
+    }
+    if (row.mediaItemId !== null || row.filePath !== null) {
+      stats.withFile += 1;
+    }
+  }
+  return bySeries;
+}
+
+function leadingEpisodeNumber(episodeNumber: string): number {
+  const match = /^\d+/.exec(episodeNumber);
+  return match === null ? Number.POSITIVE_INFINITY : Number(match[0]);
+}
+
+/**
+ * Display order within a season: episode numbers are text (multi-episode
+ * rows use ranges like "5-6"), so plain lexicographic order would sort
+ * "10" before "2". Compare by the leading integer instead — ranges sort by
+ * their start — with the raw text as tie-breaker; unparseable numbers sort
+ * last.
+ */
+export function compareEpisodeNumbers(a: string, b: string): number {
+  const numA = leadingEpisodeNumber(a);
+  const numB = leadingEpisodeNumber(b);
+  if (numA !== numB) {
+    // Infinity never participates in arithmetic — it sorts last on its own.
+    if (numA === Number.POSITIVE_INFINITY) return 1;
+    if (numB === Number.POSITIVE_INFINITY) return -1;
+    return numA - numB;
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Serializes a detail episode row; the quality slot follows #112's rule. */
+export function toDetailEpisodeDto(row: TvSeriesDetailEpisodeRow): TvSeriesDetailEpisodeDto {
+  return {
+    episodeId: row.episodeId,
+    seasonNumber: row.seasonNumber,
+    episodeNumber: row.episodeNumber,
+    title: row.title,
+    airDate: row.airDate?.toISOString() ?? null,
+    stillUrl: row.stillUrl,
+    hasFile: row.mediaItemId !== null || row.filePath !== null,
+    quality: parseEpisodeQuality(row.quality),
+  };
+}
+
+/** Groups detail episodes into seasons, each in display order. */
+export function groupSeasons(
+  episodes: readonly TvSeriesDetailEpisodeRow[],
+): TvSeriesDetailSeasonDto[] {
+  const bySeason = new Map<number, TvSeriesDetailEpisodeRow[]>();
+  for (const episode of episodes) {
+    const list = bySeason.get(episode.seasonNumber);
+    if (list === undefined) {
+      bySeason.set(episode.seasonNumber, [episode]);
+    } else {
+      list.push(episode);
+    }
+  }
+  return [...bySeason.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([seasonNumber, list]) => ({
+      seasonNumber,
+      episodes: [...list]
+        .sort((x, y) => compareEpisodeNumbers(x.episodeNumber, y.episodeNumber))
+        .map(toDetailEpisodeDto),
+    }));
+}
+
+/** Serializes a series row into the shared grid/list DTO shape. */
+export function toSeriesListItemDto(
+  row: TvSeriesLibraryRow,
+  stats: TvSeriesStatsDto,
+): TvSeriesListItemDto {
+  return {
+    id: row.id,
+    title: row.title,
+    tmdbId: row.tmdbId,
+    monitored: row.monitored,
+    qualityProfileId: row.qualityProfileId,
+    qualityProfileName: row.qualityProfileName,
+    posterUrl: row.posterUrl,
+    status: row.status,
+    network: row.network,
+    firstAiredAt: row.firstAiredAt?.toISOString() ?? null,
+    stats,
+  };
+}
+
+/** Serializes the detail surface: the list-item shape plus seasons tree. */
+export function toSeriesDetailDto(row: TvSeriesDetailRow): TvSeriesDetailDto {
+  return {
+    ...toSeriesListItemDto(row.series, row.stats),
+    overview: row.series.overview,
+    path: row.series.path,
+    seasons: groupSeasons(row.episodes),
+  };
+}
+
+export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
+  // Built per query so constructing the store never touches ctx.db — the
+  // module builds it eagerly at router creation (same as the calendar store).
+  function seriesBase() {
+    return db
+      .select({
+        id: schema.tvSeries.id,
+        title: schema.tvSeries.title,
+        tmdbId: schema.tvSeries.tmdbId,
+        monitored: schema.tvSeries.monitored,
+        qualityProfileId: schema.tvSeries.qualityProfileId,
+        qualityProfileName: schema.tvQualityProfiles.name,
+        overview: schema.tvSeries.overview,
+        posterUrl: schema.tvSeries.posterUrl,
+        status: schema.tvSeries.status,
+        network: schema.tvSeries.network,
+        firstAiredAt: schema.tvSeries.firstAiredAt,
+        path: schema.tvSeries.path,
+      })
+      .from(schema.tvSeries)
+      .leftJoin(
+        schema.tvQualityProfiles,
+        eq(schema.tvSeries.qualityProfileId, schema.tvQualityProfiles.id),
+      );
+  }
+
+  async function episodeStatRows(
+    seriesId?: string,
+  ): Promise<TvSeriesEpisodeStatRow[]> {
+    const query = db
+      .select({
+        seriesId: schema.tvSeasons.seriesId,
+        airDate: schema.tvEpisodes.airDate,
+        mediaItemId: schema.tvEpisodes.mediaItemId,
+        filePath: schema.tvEpisodes.filePath,
+      })
+      .from(schema.tvEpisodes)
+      .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id));
+    if (seriesId === undefined) {
+      return query;
+    }
+    return query.where(eq(schema.tvSeasons.seriesId, seriesId));
+  }
+
+  return {
+    async listSeries(now) {
+      const seriesRows = await seriesBase().orderBy(asc(schema.tvSeries.title));
+      const stats = aggregateEpisodeStatsBySeries(await episodeStatRows(), now);
+      return seriesRows.map((row) => ({ ...row, stats: stats.get(row.id) ?? emptyStats() }));
+    },
+
+    async getSeriesDetail(id, now) {
+      const [series] = await seriesBase().where(eq(schema.tvSeries.id, id)).limit(1);
+      if (series === undefined) {
+        return null;
+      }
+      const stats =
+        aggregateEpisodeStatsBySeries(await episodeStatRows(id), now).get(id) ?? emptyStats();
+      const episodes = await db
+        .select({
+          episodeId: schema.tvEpisodes.id,
+          seasonNumber: schema.tvSeasons.seasonNumber,
+          episodeNumber: schema.tvEpisodes.episodeNumber,
+          title: schema.tvEpisodes.title,
+          airDate: schema.tvEpisodes.airDate,
+          stillUrl: schema.tvEpisodes.stillUrl,
+          mediaItemId: schema.tvEpisodes.mediaItemId,
+          filePath: schema.tvEpisodes.filePath,
+          quality: schema.tvEpisodes.quality,
+        })
+        .from(schema.tvEpisodes)
+        .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+        .where(eq(schema.tvSeasons.seriesId, id))
+        .orderBy(asc(schema.tvSeasons.seasonNumber));
+      return { series, stats, episodes };
+    },
+  };
+}

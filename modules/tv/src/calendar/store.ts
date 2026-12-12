@@ -44,9 +44,10 @@ export interface TvCalendarStore {
 /**
  * The jsonb quality slot holds a TV_EPISODE_QUALITY value when grading
  * (#110) wrote one; anything else — null, legacy rows, corruption — is
- * reported as ungraded rather than guessed at.
+ * reported as ungraded rather than guessed at. Exported for reuse by the
+ * series detail surface (issue #123) so both parse with one rule.
  */
-function parseEpisodeQuality(value: unknown): TvEpisodeQuality | null {
+export function parseEpisodeQuality(value: unknown): TvEpisodeQuality | null {
   const parsed = TV_EPISODE_QUALITY.safeParse(value);
   return parsed.success ? parsed.data : null;
 }

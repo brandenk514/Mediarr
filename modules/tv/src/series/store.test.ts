@@ -1,0 +1,230 @@
+import { describe, expect, it } from 'vitest';
+import {
+  aggregateEpisodeStatsBySeries,
+  compareEpisodeNumbers,
+  groupSeasons,
+  toDetailEpisodeDto,
+  toSeriesDetailDto,
+  toSeriesListItemDto,
+  type TvSeriesDetailEpisodeRow,
+  type TvSeriesEpisodeStatRow,
+  type TvSeriesLibraryRow,
+} from './store.js';
+
+const NOW = new Date('2026-12-12T00:00:00.000Z');
+
+function statRow(overrides: Partial<TvSeriesEpisodeStatRow> = {}): TvSeriesEpisodeStatRow {
+  return {
+    seriesId: 'series-1',
+    airDate: null,
+    mediaItemId: null,
+    filePath: null,
+    ...overrides,
+  };
+}
+
+function seriesRow(overrides: Partial<TvSeriesLibraryRow> = {}): TvSeriesLibraryRow {
+  return {
+    id: 'series-1',
+    title: 'Inside Job',
+    tmdbId: 97727,
+    monitored: true,
+    qualityProfileId: null,
+    qualityProfileName: null,
+    overview: 'A conspiracy-theory action comedy.',
+    posterUrl: null,
+    status: 'Returning Series',
+    network: 'Netflix',
+    firstAiredAt: null,
+    path: null,
+    ...overrides,
+  };
+}
+
+function detailEpisodeRow(
+  overrides: Partial<TvSeriesDetailEpisodeRow> = {},
+): TvSeriesDetailEpisodeRow {
+  return {
+    episodeId: 'ep-1',
+    seasonNumber: 1,
+    episodeNumber: '1',
+    title: ' Pilot ',
+    airDate: new Date('2021-10-22T00:00:00.000Z'),
+    stillUrl: null,
+    mediaItemId: null,
+    filePath: null,
+    quality: null,
+    ...overrides,
+  };
+}
+
+describe('aggregateEpisodeStatsBySeries', () => {
+  it('counts total, aired and withFile per series with the missing view predicates', () => {
+    const stats = aggregateEpisodeStatsBySeries(
+      [
+        // Aired with a file path.
+        statRow({ airDate: new Date('2026-12-01T00:00:00.000Z'), filePath: '/tv/a.mkv' }),
+        // Aired, no file.
+        statRow({ airDate: new Date('2026-12-02T00:00:00.000Z') }),
+        // Unaired (future) with a file — counts toward total/withFile only.
+        statRow({ airDate: new Date('2027-01-01T00:00:00.000Z'), filePath: '/tv/b.mkv' }),
+        // No air date, matched to a media item — total/withFile only.
+        statRow({ mediaItemId: 'mi-1' }),
+        // A second series keeps its own counts.
+        statRow({ seriesId: 'series-2', airDate: new Date('2026-11-01T00:00:00.000Z') }),
+      ],
+      NOW,
+    );
+
+    expect(stats.get('series-1')).toEqual({ total: 4, aired: 2, withFile: 3 });
+    expect(stats.get('series-2')).toEqual({ total: 1, aired: 1, withFile: 0 });
+  });
+
+  it('treats an air date exactly at `now` as unaired (strictly-before predicate)', () => {
+    const stats = aggregateEpisodeStatsBySeries(
+      [statRow({ airDate: new Date(NOW) }), statRow({ airDate: new Date(NOW.getTime() - 1) })],
+      NOW,
+    );
+    expect(stats.get('series-1')).toEqual({ total: 2, aired: 1, withFile: 0 });
+  });
+
+  it('returns an empty map for no rows', () => {
+    expect(aggregateEpisodeStatsBySeries([], NOW).size).toBe(0);
+  });
+});
+
+describe('compareEpisodeNumbers', () => {
+  it('orders numerically, not lexicographically', () => {
+    const numbers = ['10', '2', '1', '21', '3'];
+    expect([...numbers].sort(compareEpisodeNumbers)).toEqual(['1', '2', '3', '10', '21']);
+  });
+
+  it('sorts a multi-episode range by its start, right after the plain number', () => {
+    expect(['5', '5-6', '4'].sort(compareEpisodeNumbers)).toEqual(['4', '5', '5-6']);
+  });
+
+  it('sorts unparseable numbers last, deterministically by text', () => {
+    expect(['special', '10', '2'].sort(compareEpisodeNumbers)).toEqual(['2', '10', 'special']);
+    expect(compareEpisodeNumbers('a', 'b')).toBeLessThan(0);
+    expect(compareEpisodeNumbers('5-6', '5-6')).toBe(0);
+  });
+});
+
+describe('toDetailEpisodeDto', () => {
+  it('derives hasFile and ISO air dates and passes a graded quality through', () => {
+    const dto = toDetailEpisodeDto(
+      detailEpisodeRow({
+        filePath: '/tv/Inside Job/Season 01/Inside Job S01E01.mkv',
+        quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+      }),
+    );
+    expect(dto).toEqual({
+      episodeId: 'ep-1',
+      seasonNumber: 1,
+      episodeNumber: '1',
+      title: ' Pilot ',
+      airDate: '2021-10-22T00:00:00.000Z',
+      stillUrl: null,
+      hasFile: true,
+      quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+    });
+  });
+
+  it('reports a malformed quality slot as null instead of guessing (#112 rule)', () => {
+    for (const quality of [{ oops: true }, { resolution: '4K', source: 'web', gradedFrom: 'filename' }, '1080p']) {
+      expect(toDetailEpisodeDto(detailEpisodeRow({ quality })).quality).toBeNull();
+    }
+  });
+
+  it('reports null air dates and no file as they are', () => {
+    const dto = toDetailEpisodeDto(detailEpisodeRow({ airDate: null }));
+    expect(dto.airDate).toBeNull();
+    expect(dto.hasFile).toBe(false);
+  });
+});
+
+describe('groupSeasons', () => {
+  it('groups by season and orders each season for display', () => {
+    const seasons = groupSeasons([
+      detailEpisodeRow({ episodeId: 'ep-10', seasonNumber: 1, episodeNumber: '10' }),
+      detailEpisodeRow({ episodeId: 'ep-2', seasonNumber: 2, episodeNumber: '1' }),
+      detailEpisodeRow({ episodeId: 'ep-1', seasonNumber: 1, episodeNumber: '2' }),
+      detailEpisodeRow({ episodeId: 'ep-3', seasonNumber: 0, episodeNumber: '1' }),
+    ]);
+    expect(seasons.map((season) => season.seasonNumber)).toEqual([0, 1, 2]);
+    expect(seasons[1]?.episodes.map((episode) => episode.episodeNumber)).toEqual(['2', '10']);
+    expect(seasons[0]?.episodes.map((episode) => episode.episodeId)).toEqual(['ep-3']);
+  });
+
+  it('returns an empty tree for no episodes', () => {
+    expect(groupSeasons([])).toEqual([]);
+  });
+});
+
+describe('toSeriesListItemDto / toSeriesDetailDto', () => {
+  it('serializes the grid row with ISO first-air date and stats', () => {
+    const dto = toSeriesListItemDto(
+      seriesRow({ firstAiredAt: new Date('2021-10-22T00:00:00.000Z') }),
+      { total: 3, aired: 2, withFile: 1 },
+    );
+    expect(dto).toEqual({
+      id: 'series-1',
+      title: 'Inside Job',
+      tmdbId: 97727,
+      monitored: true,
+      qualityProfileId: null,
+      qualityProfileName: null,
+      posterUrl: null,
+      status: 'Returning Series',
+      network: 'Netflix',
+      firstAiredAt: '2021-10-22T00:00:00.000Z',
+      stats: { total: 3, aired: 2, withFile: 1 },
+    });
+  });
+
+  it('keeps the needs-identify and default-profile states nullable', () => {
+    const dto = toSeriesListItemDto(seriesRow({ tmdbId: null }), {
+      total: 0,
+      aired: 0,
+      withFile: 0,
+    });
+    expect(dto.tmdbId).toBeNull();
+    expect(dto.qualityProfileId).toBeNull();
+    expect(dto.qualityProfileName).toBeNull();
+  });
+
+  it('extends the list shape with overview, path and the seasons tree', () => {
+    const dto = toSeriesDetailDto({
+      series: seriesRow({
+        qualityProfileId: 'qp-1',
+        qualityProfileName: 'HD',
+        path: '/tv/Inside Job',
+      }),
+      stats: { total: 1, aired: 1, withFile: 0 },
+      episodes: [detailEpisodeRow()],
+    });
+    expect(dto.overview).toBe('A conspiracy-theory action comedy.');
+    expect(dto.path).toBe('/tv/Inside Job');
+    expect(dto.qualityProfileName).toBe('HD');
+    expect(dto.seasons).toEqual([
+      {
+        seasonNumber: 1,
+        episodes: [
+          {
+            episodeId: 'ep-1',
+            seasonNumber: 1,
+            episodeNumber: '1',
+            title: ' Pilot ',
+            airDate: '2021-10-22T00:00:00.000Z',
+            stillUrl: null,
+            hasFile: false,
+            quality: null,
+          },
+        ],
+      },
+    ]);
+    // The list-item surface rides along untouched.
+    expect(dto.title).toBe('Inside Job');
+    expect(dto.stats).toEqual({ total: 1, aired: 1, withFile: 0 });
+  });
+});

@@ -1,7 +1,7 @@
 import type { TvMetadataSearchHit } from '@mediarr/shared';
 import type { TvMetadataProvider } from './types.js';
 import { TvMetadataError } from './types.js';
-import type { TvRefreshStore } from './refresh-store.js';
+import type { TvRefreshStore, TvSeriesMetadataValues } from './refresh-store.js';
 
 /**
  * Future-episode metadata refresh (issue #103): fills air dates (and titles/
@@ -21,12 +21,24 @@ import type { TvRefreshStore } from './refresh-store.js';
  * the hit set is unambiguous — so a newly adopted id refreshes in the same
  * run. Ambiguous titles stay unmatched for the manual lookup flow that
  * lands with slice F (#28).
+ *
+ * Series-metadata backfill (issue #123): each matched series' provider
+ * details also write the series-level columns (posterUrl, overview, status,
+ * network, firstAiredAt) that nothing populated before — the fields ride
+ * the getSeries call the sweep already makes, write-through and never
+ * destructive like the episode refresh. The series title stays untouched:
+ * the import engine owns it.
  */
 
 export interface TvMetadataRefreshSummary {
   seriesRefreshed: number;
   /** Provider said the series is gone, or the provider failed for it. */
   seriesFailed: number;
+  /**
+   * Series whose row received at least one provider value this run
+   * (issue #123 backfill): poster/overview/status/network/firstAired.
+   */
+  seriesMetadataUpdated: number;
   /** Title-only series that adopted a provider id (#107). */
   seriesMatched: number;
   /**
@@ -101,6 +113,7 @@ export async function runTvMetadataRefresh(
   const summary: TvMetadataRefreshSummary = {
     seriesRefreshed: 0,
     seriesFailed: 0,
+    seriesMetadataUpdated: 0,
     seriesMatched: 0,
     seriesUnresolved: 0,
     seasonsCreated: 0,
@@ -141,6 +154,20 @@ export async function runTvMetadataRefresh(
       if (meta === null) {
         summary.seriesFailed += 1;
         continue;
+      }
+      // Series-level backfill (issue #123): write the fields the provider
+      // reports, never the ones it doesn't — same write-through rule as the
+      // episode refresh below.
+      const seriesValues: TvSeriesMetadataValues = {};
+      if (meta.posterUrl !== null) seriesValues.posterUrl = meta.posterUrl;
+      if (meta.overview !== null) seriesValues.overview = meta.overview;
+      if (meta.status !== null) seriesValues.status = meta.status;
+      if (meta.network !== null) seriesValues.network = meta.network;
+      const firstAired = toAirDate(meta.firstAiredAt);
+      if (firstAired !== null) seriesValues.firstAiredAt = firstAired;
+      if (Object.keys(seriesValues).length > 0) {
+        await store.updateSeriesMetadata(tracked.id, seriesValues);
+        summary.seriesMetadataUpdated += 1;
       }
       for (const seasonRef of meta.seasons) {
         let season = await store.findSeason(tracked.id, seasonRef.seasonNumber);
