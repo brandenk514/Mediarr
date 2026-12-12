@@ -201,6 +201,8 @@ export const TV_SERIES_DTO = z.object({
   monitored: z.boolean(),
   /** Series folder on disk; null until a root folder assigns one. */
   path: z.string().nullable(),
+  /** Quality profile (issue #109); null → the default profile. */
+  qualityProfileId: z.string().nullable(),
   createdAt: z.string(),
 });
 export type TvSeriesDto = z.infer<typeof TV_SERIES_DTO>;
@@ -311,6 +313,61 @@ export const TV_MISSING_RESPONSE_DTO = z.object({
   episodes: z.array(TV_CALENDAR_EPISODE_DTO),
 });
 export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
+
+/**
+ * Quality model (issue #109). A quality is a resolution/source pair; the
+ * catalogs below are the static, code-managed vocabulary (no DB rows, no
+ * definition CRUD — Sonarr's DB catalog exists mainly for user-defined
+ * custom qualities, which Mediarr doesn't support yet). Array order is the
+ * preference order, best first — grading (#110) compares against it.
+ */
+export const QUALITY_RESOLUTIONS = ['2160p', '1080p', '720p', '576p', '480p'] as const;
+export const QUALITY_SOURCES = ['bluray', 'web', 'hdtv', 'dvd'] as const;
+
+export const QUALITY = z.object({
+  resolution: z.enum(QUALITY_RESOLUTIONS),
+  source: z.enum(QUALITY_SOURCES),
+});
+export type TvQuality = z.infer<typeof QUALITY>;
+
+/** Every catalog combination, best first — the seeded "Any" profile's list. */
+export function allQualities(): TvQuality[] {
+  return QUALITY_RESOLUTIONS.flatMap((resolution) =>
+    QUALITY_SOURCES.map((source) => ({ resolution, source })),
+  );
+}
+
+/** The graded result stored in tv_episodes.quality (contract from #109). */
+export const TV_EPISODE_QUALITY = QUALITY.extend({
+  /** How the quality was determined; filename tokens for now (#110). */
+  gradedFrom: z.literal('filename'),
+});
+export type TvEpisodeQuality = z.infer<typeof TV_EPISODE_QUALITY>;
+
+export const QUALITY_PROFILE_REQUEST = z.object({
+  name: z.string().trim().min(1).max(100),
+  /** Non-empty allow-list; duplicate resolution/source pairs are rejected. */
+  qualities: z.array(QUALITY).min(1),
+  upgradeAllowed: z.boolean(),
+});
+export type QualityProfileRequest = z.infer<typeof QUALITY_PROFILE_REQUEST>;
+
+export const TV_QUALITY_PROFILE_DTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** The seeded default ("Any"); protected from deletion. */
+  isDefault: z.boolean(),
+  qualities: z.array(QUALITY),
+  upgradeAllowed: z.boolean(),
+  createdAt: z.string(),
+});
+export type TvQualityProfileDto = z.infer<typeof TV_QUALITY_PROFILE_DTO>;
+
+/** Series→profile assignment; null resets the series to the default profile. */
+export const SERIES_PROFILE_REQUEST = z.object({
+  profileId: z.uuid().nullable(),
+});
+export type SeriesProfileRequest = z.infer<typeof SERIES_PROFILE_REQUEST>;
 
 export const ERROR_RESPONSE = z.object({
   error: z.string(),

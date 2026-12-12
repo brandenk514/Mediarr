@@ -12,8 +12,9 @@ import { loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisClient } from './lib/redis.js';
 import { createRedisSessionStore } from './auth/sessions.js';
-import { bootstrapAdminUser } from './db/bootstrap.js';
+import { bootstrapAdminUser, bootstrapDefaultQualityProfile } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
+import { createQualityProfileStore } from './quality-profiles/store.js';
 import { createApp } from './app.js';
 import {
   MEDIA_SERVER_HEALTH_INTERVAL_MS,
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
   logger.info('Redis connection established');
 
   await bootstrapAdminUser(db, config, logger);
+  await bootstrapDefaultQualityProfile(createQualityProfileStore(db), logger);
 
   const connection = connectionOptionsFromUrl(config.redisUrl);
   const queue = createQueue(connection);
