@@ -3,6 +3,7 @@ import {
   EPISODE_NAMING_DEFAULT_FORMAT,
   MOVIE_NAMING_DEFAULT_FORMAT,
   MUSIC_NAMING_DEFAULT_FORMAT,
+  toPlacedName,
   type RootFolderModule,
 } from '@mediarr/shared';
 import { renderBookEditionFileName } from '@mediarr/module-books';
@@ -29,12 +30,6 @@ import {
  * arrive with the post-sync import, not at placement time.
  */
 
-// Characters illegal (or awkward) in filenames on Windows, macOS and
-// Linux, plus DEL — the same strip the module renderers apply to titles,
-// applied here to the DIRECTORY segments and to fallback names.
-// eslint-disable-next-line no-control-regex -- intentional \x00-\x1f + \x7f strip: control and delete characters are illegal in filenames on every supported OS
-const UNSAFE_SEGMENT_CHARACTERS = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
-const SPACE_RUN = / {2,}/g;
 const LEADING_SEPARATORS = /^[\s_-]+/;
 const TRAILING_SEPARATORS = /[\s_-]+$/;
 
@@ -45,12 +40,12 @@ export interface LayoutTarget {
   fileName: string;
 }
 
-/** Filesystem-safe segment: illegal characters become spaces, runs collapse, ends trim. */
+/**
+ * Filesystem-safe DIRECTORY segments and fallback names. The rule is shared
+ * because the library imports match tracked names against it.
+ */
 export function sanitizePathSegment(value: string): string {
-  return value
-    .replaceAll(UNSAFE_SEGMENT_CHARACTERS, ' ')
-    .replace(SPACE_RUN, ' ')
-    .trim();
+  return toPlacedName(value);
 }
 
 export function joinPath(base: string, segment: string): string {

@@ -97,6 +97,7 @@ function stubToolDeps(): McpToolDeps {
     musicMetadataProvider: {
       searchArtists: async () => [],
       getArtist: async () => null,
+      listReleaseGroups: async () => [],
       getAlbum: async () => null,
       getRelease: async () => null,
     },

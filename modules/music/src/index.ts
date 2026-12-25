@@ -38,6 +38,7 @@ export type {
 } from './metadata/musicbrainz.js';
 export { MusicMetadataError } from './metadata/types.js';
 export type { MusicMetadataProvider } from './metadata/types.js';
+export { planAlbumSeeds, type AlbumSeedPlan, type TrackedAlbum } from './album-seeds.js';
 export {
   createMusicAddStore,
   type MusicAddStore,

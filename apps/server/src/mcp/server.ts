@@ -25,7 +25,7 @@ export const MCP_INSTRUCTIONS = [
   'Authenticate with a per-user API token sent as `Authorization: Bearer <token>`; tokens are created and revoked in the web UI under Settings.',
   'This endpoint is stateless: every POST is an independent JSON-RPC exchange, and no Mcp-Session-Id is issued or expected.',
   'Read tools are available: search_library, get_item, get_calendar, get_missing, search_metadata and search_releases.',
-  'Mutation tools: add_series, add_movie, add_artist, add_author and add_book track a new item from its provider id — admin tokens only. Re-adding an already-tracked item is idempotent and answers created: false; title_conflict means an unidentified library item with the same title has to be identified in the web UI first, and add_book answers ambiguous_author when a work names no single author.',
+  'Mutation tools: add_series, add_movie, add_artist, add_author and add_book track a new item from its provider id — admin tokens only. Re-adding an already-tracked item is safe and answers created: false, but re-adding an artist or author also adds and downloads the albums or books it lacks. title_conflict means the library holds an unidentified item with the same title or name that may be the one asked for: a series or movie has to be identified in the web UI first, an artist through its MusicBrainz id in the media server, and an author or book cannot be identified yet. add_book answers ambiguous_author when a work names no single author.',
   'A failing tool answers an isError result whose text is a static reason code.',
 ].join(' ');
 

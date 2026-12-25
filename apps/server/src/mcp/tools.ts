@@ -611,13 +611,16 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
     {
       name: 'add_artist',
       description:
-        'Track a new music artist from MusicBrainz: the MBID (search_metadata returns it) becomes ' +
-        'a monitored, tracked artist — its release groups are seeded as file-less albums, so they ' +
-        'show in the wanted view and enter auto-search immediately. Admin tokens only. Re-adding ' +
-        'an already-tracked artist is idempotent: created is false and the existing item comes ' +
-        'back. Answers not_found when the provider does not know the id, title_conflict when the ' +
-        'library holds an artist with the same name but no MusicBrainz id that may be this one — ' +
-        'it has to be identified in the web UI first.',
+        'Track a music artist from MusicBrainz: the MBID (search_metadata returns it) becomes ' +
+        'a monitored, tracked artist, and every release group the library lacks is added as a ' +
+        'file-less album that auto-search starts downloading. Admin tokens only. An artist that is ' +
+        'already tracked answers created: false, but its missing albums are added and downloaded ' +
+        'all the same — use search_library and get_item to only check what is there. albumsAdded ' +
+        'counts them. An artist gets one album per title. When albumsSeeded is false, MusicBrainz ' +
+        'failed: the artist is tracked, and only adding it again later fetches the albums. Answers ' +
+        'not_found when the provider does not know the id, title_conflict when the library holds ' +
+        'an artist with the same name but no MusicBrainz id that may be this one. To settle that, ' +
+        'the user gives the artist its MusicBrainz id in the media server and syncs the library.',
       inputSchema: ADD_ARTIST_INPUT.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       run: async (args, ctx) => {
@@ -644,6 +647,8 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             return toolResult(
               MCP_ADD_ARTIST_RESPONSE.parse({
                 created: outcome.created,
+                albumsSeeded: outcome.albumsSeeded,
+                albumsAdded: outcome.albumsAdded,
                 artist: {
                   artist: toMusicArtistDto(outcome.detail.artist),
                   albums: outcome.detail.albums.map(toMusicAlbumDto),
@@ -656,11 +661,16 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
     {
       name: 'add_author',
       description:
-        'Track a new book author from OpenLibrary: the author key (an OLID ending in A) becomes a ' +
-        'monitored, tracked author — the first page of the bibliography is seeded as file-less ' +
-        'books, so they show in the wanted view and enter auto-search immediately. Admin tokens ' +
-        'only. Re-adding an already-tracked author is idempotent: created is false and the ' +
-        'existing item comes back. Answers not_found when the provider does not know the key.',
+        'Track a book author from OpenLibrary: the author key (an OLID ending in A) becomes a ' +
+        'monitored, tracked author, and the first page of the bibliography (up to 100 works) is ' +
+        'added as file-less books that auto-search starts downloading. Admin tokens only. An ' +
+        'author that is already tracked answers created: false, but the missing books are added ' +
+        'and downloaded all the same — use search_library and get_item to only check what is ' +
+        'there. booksAdded counts them. When booksSeeded is false, OpenLibrary failed: the author ' +
+        'is tracked, and only adding it again later fetches the books. Answers not_found when the ' +
+        'provider does not know the key, title_conflict when the library holds an author with the ' +
+        'same name whose books do not show whether it is this one. Mediarr has no way to settle ' +
+        'that yet, so report it to the user instead of retrying.',
       inputSchema: ADD_AUTHOR_INPUT.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       run: async (args, ctx) => {
@@ -681,10 +691,14 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         switch (outcome.status) {
           case 'not_found':
             return toolError('not_found');
+          case 'title_conflict':
+            return toolError('title_conflict');
           case 'tracked':
             return toolResult(
               MCP_ADD_AUTHOR_RESPONSE.parse({
                 created: outcome.created,
+                booksSeeded: outcome.booksSeeded,
+                booksAdded: outcome.booksAdded,
                 author: outcome.detail,
               }),
             );
@@ -696,12 +710,14 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
       description:
         'Track a new book from OpenLibrary: the work key (an OLID ending in W, which ' +
         'search_metadata returns) becomes a monitored, tracked book under its author — created ' +
-        'with no editions, so it shows in the wanted view and enters auto-search immediately; ' +
-        'edition attribution is left to the import engine. Admin tokens only. Re-adding an ' +
-        'already-tracked book is idempotent: created is false and the existing item comes back. ' +
-        'Answers not_found when the provider does not know the key, ambiguous_author when the ' +
-        'work names no single author, title_conflict when the library holds a book with the same ' +
-        'title but no work key that may be this one — it has to be identified in the web UI first.',
+        'with no editions, so auto-search starts looking for it; edition attribution is left to ' +
+        'the import engine. Admin tokens only. Re-adding an already-tracked book is idempotent: ' +
+        'created is false and the existing item comes back. When authorMonitored is false, ' +
+        'auto-search skips the book until the user monitors its author in the web UI. Answers ' +
+        'not_found when the provider does not know the key, ambiguous_author when the work names ' +
+        'no single author, title_conflict when the library already holds a book with the same ' +
+        'title, or an author with the same name, that may be this one. Mediarr has no way to ' +
+        'settle that yet, so report it to the user instead of retrying.',
       inputSchema: ADD_BOOK_INPUT.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       run: async (args, ctx) => {
@@ -730,6 +746,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             return toolResult(
               MCP_ADD_BOOK_RESPONSE.parse({
                 created: outcome.created,
+                authorMonitored: outcome.authorMonitored,
                 book: outcome.detail,
               }),
             );

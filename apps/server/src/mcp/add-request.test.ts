@@ -21,6 +21,7 @@ import {
   type BooksAddStore,
   type BooksTrackedAuthorInsert,
   type BooksTrackedBookInsert,
+  type TrackedBook,
 } from '@mediarr/module-books';
 import type {
   MovieAddStore,
@@ -33,8 +34,10 @@ import type {
 import {
   MusicMetadataError,
   type MusicAddStore,
+  type MusicMetadataProvider,
   type MusicSeededAlbumInsert,
   type MusicTrackedArtistInsert,
+  type TrackedAlbum,
 } from '@mediarr/module-music';
 import {
   TvMetadataError,
@@ -43,7 +46,7 @@ import {
   type TvSeriesDetailRow,
   type TvTrackedSeriesInsert,
 } from '@mediarr/module-tv';
-import type { BookWorkMetadata } from '@mediarr/shared';
+import type { BookWorkMetadata, MusicReleaseGroupRef } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import {
   createAddRequestService,
@@ -162,10 +165,38 @@ function musicArtistMeta() {
     type: 'Group',
     country: 'GB',
     beginDate: '1992',
-    releases: [
-      { releaseGroupId: 'rg-1', title: 'Pablo Honey', disambiguation: null },
-      { releaseGroupId: 'rg-2', title: 'OK Computer', disambiguation: null },
-    ],
+    // A lookup's list is capped, so the seeding must not read it.
+    releases: [],
+  };
+}
+
+function releaseGroup(overrides: Partial<MusicReleaseGroupRef> = {}): MusicReleaseGroupRef {
+  return {
+    releaseGroupId: 'rg-1',
+    title: 'Pablo Honey',
+    disambiguation: null,
+    primaryType: 'Album',
+    firstReleaseYear: 1993,
+    ...overrides,
+  };
+}
+
+function discography(): MusicReleaseGroupRef[] {
+  return [
+    releaseGroup(),
+    releaseGroup({ releaseGroupId: 'rg-2', title: 'OK Computer', firstReleaseYear: 1997 }),
+  ];
+}
+
+/** A music provider over the fixtures; each test overrides what it drives. */
+function musicProvider(overrides: Partial<MusicMetadataProvider> = {}): MusicMetadataProvider {
+  return {
+    searchArtists: async () => [],
+    getArtist: async () => musicArtistMeta(),
+    listReleaseGroups: async () => discography(),
+    getAlbum: async () => null,
+    getRelease: async () => null,
+    ...overrides,
   };
 }
 
@@ -444,6 +475,8 @@ function fakeMusicAddStore() {
     unmatched: [] as { id: string; name: string }[],
     inserts: [] as MusicTrackedArtistInsert[],
     albums: [] as MusicSeededAlbumInsert[],
+    /** Albums the import created before the add. */
+    owned: [] as (TrackedAlbum & { artistId: string })[],
   };
   let nextId = 0;
   const store: MusicAddStore = {
@@ -464,10 +497,11 @@ function fakeMusicAddStore() {
       state.rows.set(row.artistMbid, created);
       return { id: created.id };
     },
-    async listSeededReleaseGroupIds(artistId) {
-      return state.albums
-        .filter((album) => album.artistId === artistId)
-        .map((album) => album.releaseGroupId);
+    async listAlbums(artistId) {
+      return [
+        ...state.owned,
+        ...state.albums.map((album, index) => ({ ...album, id: `album-${index}`, year: null })),
+      ].filter((album) => album.artistId === artistId);
     },
     async insertSeededAlbum(row) {
       state.albums.push(row);
@@ -478,7 +512,10 @@ function fakeMusicAddStore() {
 
 /** The import store's set-when-null MBID write, for matched unmatched rows. */
 function fakeMusicImportStore() {
-  const state = { rows: [] as { id: string; name: string; artistMbid: string | null }[] };
+  const state = {
+    rows: [] as { id: string; name: string; artistMbid: string | null }[],
+    albumIds: [] as { albumId: string; releaseGroupId: string }[],
+  };
   const store: AddRequestDeps['musicImportStore'] = {
     async backfillArtistMbid(artistId, artistMbid) {
       const row = state.rows.find((artist) => artist.id === artistId);
@@ -486,6 +523,10 @@ function fakeMusicImportStore() {
         return false;
       }
       row.artistMbid = artistMbid;
+      return true;
+    },
+    async backfillAlbumReleaseGroupId(albumId, releaseGroupId) {
+      state.albumIds.push({ albumId, releaseGroupId });
       return true;
     },
   };
@@ -500,14 +541,11 @@ function fakeMusicImportStore() {
 function fakeBooksAddStore() {
   const state = {
     authors: new Map<string, { id: string; name: string }>(),
+    /** Authors the import created: it writes no keys. */
+    unmatchedAuthors: [] as { id: string; name: string; authorKey: string | null }[],
+    unmonitoredAuthors: new Set<string>(),
     books: new Map<string, { id: string; authorId: string }>(),
-    unmatchedBooks: [] as {
-      id: string;
-      authorId: string;
-      title: string;
-      year: number | null;
-      workKey: string | null;
-    }[],
+    unmatchedBooks: [] as (TrackedBook & { authorId: string })[],
     authorInserts: [] as BooksTrackedAuthorInsert[],
     bookInserts: [] as BooksTrackedBookInsert[],
   };
@@ -517,6 +555,23 @@ function fakeBooksAddStore() {
     async findAuthorByKey(authorKey) {
       const row = state.authors.get(authorKey);
       return row === undefined ? null : { id: row.id };
+    },
+    async findUnmatchedAuthorsByName(name) {
+      return state.unmatchedAuthors
+        .filter((author) => author.name === name && author.authorKey === null)
+        .map(({ id }) => ({ id }));
+    },
+    async backfillAuthorKey(authorId, authorKey) {
+      const row = state.unmatchedAuthors.find((author) => author.id === authorId);
+      if (row === undefined || row.authorKey !== null || state.authors.has(authorKey)) {
+        return false;
+      }
+      row.authorKey = authorKey;
+      state.authors.set(authorKey, row);
+      return true;
+    },
+    async isAuthorMonitored(authorId) {
+      return !state.unmonitoredAuthors.has(authorId);
     },
     async createAuthorTracked(row) {
       state.authorInserts.push(row);
@@ -538,20 +593,20 @@ function fakeBooksAddStore() {
         return null;
       }
       nextBookId += 1;
-      const created = { id: `book-${nextBookId}`, authorId: row.authorId };
+      const created = { ...row, id: `book-${nextBookId}` };
       state.books.set(row.workKey, created);
       return { id: created.id };
     },
-    async findUnmatchedBooksByTitle(authorId, title) {
-      return state.unmatchedBooks
-        .filter(
-          (book) => book.authorId === authorId && book.title === title && book.workKey === null,
-        )
-        .map(({ id, year }) => ({ id, year }));
+    async listBooks(authorId) {
+      const added = state.bookInserts.map((row) => ({
+        ...row,
+        id: state.books.get(row.workKey)?.id ?? '',
+      }));
+      return [...state.unmatchedBooks, ...added].filter((book) => book.authorId === authorId);
     },
     async backfillBookWorkKey(bookId, workKey) {
       const row = state.unmatchedBooks.find((book) => book.id === bookId);
-      if (row === undefined || row.workKey !== null) {
+      if (row === undefined || row.workKey !== null || state.books.has(workKey)) {
         return false;
       }
       row.workKey = workKey;
@@ -595,12 +650,7 @@ function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
     movieImportStore: movieImport.store,
     movieRefreshStore: movieRefresh.store,
     // MusicBrainz and OpenLibrary are anonymous: never-null providers (#219).
-    musicMetadataProvider: {
-      searchArtists: async () => [],
-      getArtist: async () => musicArtistMeta(),
-      getAlbum: async () => null,
-      getRelease: async () => null,
-    },
+    musicMetadataProvider: musicProvider(),
     booksMetadataProvider: {
       searchBooks: async () => [],
       getAuthor: async () => bookAuthorMeta(),
@@ -1129,36 +1179,23 @@ describe('add-request service — music and books (issue #219)', () => {
     const withSearch = (
       hits: ReturnType<typeof artistHit>[],
       unmatched: { id: string; name: string }[],
-      importRows?: { id: string; name: string; artistMbid: string | null }[],
     ) => {
       const fakes = fakeDeps({
-        musicMetadataProvider: {
-          searchArtists: async () => hits,
-          getArtist: async () => musicArtistMeta(),
-          getAlbum: async () => null,
-          getRelease: async () => null,
-        },
+        musicMetadataProvider: musicProvider({ searchArtists: async () => hits }),
       });
       fakes.musicAdd.state.unmatched = unmatched;
-      if (importRows !== undefined) {
-        fakes.musicImport.state.rows = importRows;
-      }
+      fakes.musicImport.state.rows = unmatched.map((row) => ({ ...row, artistMbid: null }));
       return fakes;
     };
+    const add = (deps: AddRequestDeps, artistMbid = ARTIST_MBID) =>
+      createAddRequestService(deps).addArtist({ artistMbid });
 
     it('answers not_found when the provider does not know the id, without inserting', async () => {
       const { deps, musicAdd } = fakeDeps({
-        musicMetadataProvider: {
-          searchArtists: async () => [],
-          getArtist: async () => null,
-          getAlbum: async () => null,
-          getRelease: async () => null,
-        },
+        musicMetadataProvider: musicProvider({ getArtist: async () => null }),
       });
 
-      await expect(
-        createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID }),
-      ).resolves.toEqual({ status: 'not_found' });
+      await expect(add(deps)).resolves.toEqual({ status: 'not_found' });
       expect(musicAdd.state.inserts).toEqual([]);
       expect(musicAdd.state.albums).toEqual([]);
     });
@@ -1166,74 +1203,141 @@ describe('add-request service — music and books (issue #219)', () => {
     it('tracks a new artist and seeds its release groups as file-less albums', async () => {
       const { deps, musicAdd } = fakeDeps();
 
-      const outcome = await createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID });
-
-      expect(outcome).toMatchObject({ status: 'tracked', created: true });
-      if (outcome.status !== 'tracked') {
-        throw new Error('unreachable');
-      }
-      expect(outcome.detail.artist.id).toBe('artist-1');
+      await expect(add(deps)).resolves.toMatchObject({
+        status: 'tracked',
+        created: true,
+        albumsSeeded: true,
+        albumsAdded: 2,
+        detail: { artist: { id: 'artist-1' } },
+      });
       expect(musicAdd.state.inserts).toEqual([
         { artistMbid: ARTIST_MBID, name: 'Radiohead', sortName: null },
       ]);
-      // The seed's dedupe set is empty on a fresh add: both release groups
-      // go in, file-less and monitored — the wanted sweep's missing state.
       expect(musicAdd.state.albums).toEqual([
         { artistId: 'artist-1', title: 'Pablo Honey', releaseGroupId: 'rg-1' },
         { artistId: 'artist-1', title: 'OK Computer', releaseGroupId: 'rg-2' },
       ]);
     });
 
-    it('answers a re-add with created: false and heals the seed through the dedupe', async () => {
-      const getArtist = vi.fn(async () => musicArtistMeta());
-      const { deps, musicAdd } = fakeDeps({
-        musicMetadataProvider: {
-          searchArtists: async () => [],
-          getArtist,
-          getAlbum: async () => null,
-          getRelease: async () => null,
-        },
-      });
+    it('answers a re-add with created: false and adds only what is missing', async () => {
+      const { deps, musicAdd } = fakeDeps();
       musicAdd.state.rows.set(ARTIST_MBID, { id: 'artist-9', name: 'Radiohead' });
 
-      await expect(
-        createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID }),
-      ).resolves.toMatchObject({ status: 'tracked', created: false });
-      expect(musicAdd.state.albums).toHaveLength(2);
-
-      // A second re-add: the dedupe knows both groups, nothing new goes in.
-      await expect(
-        createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID }),
-      ).resolves.toMatchObject({ status: 'tracked', created: false });
+      await expect(add(deps)).resolves.toMatchObject({ created: false, albumsAdded: 2 });
+      await expect(add(deps)).resolves.toMatchObject({ created: false, albumsAdded: 0 });
       expect(musicAdd.state.albums).toHaveLength(2);
       expect(musicAdd.state.inserts).toEqual([]);
-      // Unlike a series re-add, the provider IS consulted: the re-seed
-      // needs the release-group refs, and neither module has a sweep.
-      expect(getArtist).toHaveBeenCalledTimes(2);
     });
 
-    it('keeps the tracked artist when the provider fails during a re-add seed', async () => {
-      const { deps, musicAdd, warn } = fakeDeps({
-        musicMetadataProvider: {
-          searchArtists: async () => [],
-          getArtist: async () => {
-            throw new MusicMetadataError('rate_limited');
-          },
-          getAlbum: async () => null,
-          getRelease: async () => null,
-        },
-      });
+    it('never adds an album the library already holds, and gives it its id', async () => {
+      const { deps, musicAdd, musicImport } = fakeDeps();
+      musicAdd.state.rows.set(ARTIST_MBID, { id: 'artist-9', name: 'Radiohead' });
+      musicAdd.state.owned = [
+        { id: 'owned', artistId: 'artist-9', title: 'OK Computer', releaseGroupId: null, year: 1997 },
+      ];
+
+      await expect(add(deps)).resolves.toMatchObject({ albumsAdded: 1 });
+      expect(musicAdd.state.albums.map((album) => album.title)).toEqual(['Pablo Honey']);
+      expect(musicImport.state.albumIds).toEqual([{ albumId: 'owned', releaseGroupId: 'rg-2' }]);
+    });
+
+    it('finds the tracked artist for an uppercase MBID', async () => {
+      const { deps, musicAdd } = fakeDeps();
       musicAdd.state.rows.set(ARTIST_MBID, { id: 'artist-9', name: 'Radiohead' });
 
-      const outcome = await createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID });
+      await expect(add(deps, ARTIST_MBID.toUpperCase())).resolves.toMatchObject({
+        created: false,
+        detail: { artist: { id: 'artist-9' } },
+      });
+      expect(musicAdd.state.inserts).toEqual([]);
+    });
 
-      // The row stands, so an error answer would tell the agent it does not.
-      expect(outcome).toMatchObject({ status: 'tracked', created: false });
-      expect(warn).toHaveBeenCalledWith(
-        { artistMbid: ARTIST_MBID, reason: 'rate_limited' },
-        expect.any(String),
-      );
-      expect(musicAdd.state.albums).toEqual([]);
+    it('stores a new artist under the lowercase MBID', async () => {
+      const { deps, musicAdd } = fakeDeps();
+
+      await add(deps, ARTIST_MBID.toUpperCase());
+      expect(musicAdd.state.inserts[0]?.artistMbid).toBe(ARTIST_MBID);
+    });
+
+    it("follows a merged artist's old MBID to the tracked artist", async () => {
+      const { deps, musicAdd } = fakeDeps();
+      musicAdd.state.rows.set(ARTIST_MBID, { id: 'artist-9', name: 'Radiohead' });
+
+      await expect(add(deps, '00000000-0000-4000-8000-00000000000a')).resolves.toMatchObject({
+        created: false,
+        detail: { artist: { id: 'artist-9' } },
+      });
+      expect(musicAdd.state.inserts).toEqual([]);
+    });
+
+    it.each([true, false])(
+      'says so when the provider fails while seeding (artist tracked before: %s)',
+      async (tracked) => {
+        const { deps, musicAdd, warn } = fakeDeps({
+          musicMetadataProvider: musicProvider({
+            listReleaseGroups: async () => {
+              throw new MusicMetadataError('rate_limited');
+            },
+          }),
+        });
+        if (tracked) {
+          musicAdd.state.rows.set(ARTIST_MBID, { id: 'artist-9', name: 'Radiohead' });
+        }
+
+        // The row stands, so an error answer would tell the agent it does not.
+        await expect(add(deps)).resolves.toMatchObject({
+          status: 'tracked',
+          created: !tracked,
+          albumsSeeded: false,
+          albumsAdded: 0,
+        });
+        expect(warn).toHaveBeenCalledWith(
+          { artistMbid: ARTIST_MBID, reason: 'rate_limited' },
+          expect.any(String),
+        );
+        expect(musicAdd.state.albums).toEqual([]);
+      },
+    );
+
+    it('adds each album once when two calls for one artist overlap', async () => {
+      const { deps, musicAdd } = fakeDeps();
+      const insert = deps.musicAddStore.insertSeededAlbum;
+      deps.musicAddStore.insertSeededAlbum = async (row) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        await insert(row);
+      };
+      const service = createAddRequestService(deps);
+
+      const outcomes = await Promise.all([
+        service.addArtist({ artistMbid: ARTIST_MBID }),
+        service.addArtist({ artistMbid: ARTIST_MBID }),
+      ]);
+
+      expect(musicAdd.state.albums.map((album) => album.title)).toEqual([
+        'Pablo Honey',
+        'OK Computer',
+      ]);
+      expect(outcomes).toMatchObject([
+        { created: true, albumsAdded: 2 },
+        { created: false, albumsAdded: 0 },
+      ]);
+    });
+
+    it('seeds again after a seeding that threw', async () => {
+      const { deps, musicAdd } = fakeDeps();
+      const insert = deps.musicAddStore.insertSeededAlbum;
+      deps.musicAddStore.insertSeededAlbum = async () => {
+        throw new Error('db down');
+      };
+      const service = createAddRequestService(deps);
+
+      await expect(service.addArtist({ artistMbid: ARTIST_MBID })).rejects.toThrow('db down');
+      deps.musicAddStore.insertSeededAlbum = insert;
+      await expect(service.addArtist({ artistMbid: ARTIST_MBID })).resolves.toMatchObject({
+        created: false,
+        albumsAdded: 2,
+      });
+      expect(musicAdd.state.albums).toHaveLength(2);
     });
 
     describe('with an unmatched library row of the same name', () => {
@@ -1241,16 +1345,13 @@ describe('add-request service — music and books (issue #219)', () => {
         const { deps, musicAdd, musicImport } = withSearch(
           [artistHit(ARTIST_MBID), artistHit('00000000-0000-4000-8000-000000000001', 'Radiohead (US)')],
           [{ id: 'old', name: 'Radiohead' }],
-          [{ id: 'old', name: 'Radiohead', artistMbid: null }],
         );
 
-        const outcome = await createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID });
-
-        expect(outcome).toMatchObject({ status: 'tracked', created: false });
-        if (outcome.status !== 'tracked') {
-          throw new Error('unreachable');
-        }
-        expect(outcome.detail.artist.id).toBe('old');
+        await expect(add(deps)).resolves.toMatchObject({
+          status: 'tracked',
+          created: false,
+          detail: { artist: { id: 'old' } },
+        });
         expect(musicImport.state.rows[0]?.artistMbid).toBe(ARTIST_MBID);
         expect(musicAdd.state.inserts).toEqual([]);
         expect(musicAdd.state.albums.map((album) => album.artistId)).toEqual(['old', 'old']);
@@ -1267,12 +1368,9 @@ describe('add-request service — music and books (issue #219)', () => {
         const { deps, musicAdd, musicImport } = withSearch(
           hits,
           rowIds.map((id) => ({ id, name: 'Radiohead' })),
-          rowIds.map((id) => ({ id, name: 'Radiohead', artistMbid: null })),
         );
 
-        await expect(
-          createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID }),
-        ).resolves.toEqual({ status: 'title_conflict' });
+        await expect(add(deps)).resolves.toEqual({ status: 'title_conflict' });
         expect(musicImport.state.rows.every((row) => row.artistMbid === null)).toBe(true);
         expect(musicAdd.state.inserts).toEqual([]);
         expect(musicAdd.state.albums).toEqual([]);
@@ -1284,50 +1382,33 @@ describe('add-request service — music and books (issue #219)', () => {
           [{ id: 'old', name: 'Radiohead' }],
         );
 
-        await expect(
-          createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID }),
-        ).resolves.toMatchObject({ status: 'tracked', created: true });
+        await expect(add(deps)).resolves.toMatchObject({ status: 'tracked', created: true });
         expect(musicAdd.state.inserts).toHaveLength(1);
       });
     });
 
-    it('answers the winner\'s row when a concurrent add won the unique index', async () => {
-      const findByMbid = vi
-        .fn(async (): Promise<{ id: string } | null> => null)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValue({ id: 'winner-artist' });
-      const insertTracked = vi.fn(async () => null);
-      const insertSeededAlbum = vi.fn(async () => {});
-      const { deps } = fakeDeps({
-        musicAddStore: {
-          findByMbid,
-          insertTracked,
-          findUnmatchedByName: async () => [],
-          listSeededReleaseGroupIds: async () => [],
-          insertSeededAlbum,
-        },
+    it("answers the winner's row when a concurrent add won the unique index", async () => {
+      const { deps, musicAdd } = fakeDeps();
+      deps.musicAddStore.findByMbid = vi
+        .fn(async (): Promise<{ id: string } | null> => ({ id: 'winner-artist' }))
+        .mockResolvedValueOnce(null);
+      deps.musicAddStore.insertTracked = async () => null;
+
+      await expect(add(deps)).resolves.toMatchObject({
+        status: 'tracked',
+        created: false,
+        detail: { artist: { id: 'winner-artist' } },
       });
-
-      const outcome = await createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID });
-
-      expect(outcome).toMatchObject({ status: 'tracked', created: false });
-      if (outcome.status !== 'tracked') {
-        throw new Error('unreachable');
-      }
-      expect(outcome.detail.artist.id).toBe('winner-artist');
-      expect(insertTracked).toHaveBeenCalledOnce();
-      expect(findByMbid).toHaveBeenCalledTimes(2);
-      // The loser never seeds — the winner's own add owns the seeding.
-      expect(insertSeededAlbum).not.toHaveBeenCalled();
+      // Whoever seeds first, the other finds nothing left to add.
+      expect(musicAdd.state.albums).toHaveLength(2);
     });
 
     it('throws when the detail read returns no row after a successful insert', async () => {
-      const getArtistWithAlbums = vi.fn(async () => null);
-      const { deps } = fakeDeps({ musicLibraryStore: { getArtistWithAlbums } });
+      const { deps } = fakeDeps({ musicLibraryStore: { getArtistWithAlbums: async () => null } });
 
-      await expect(
-        createAddRequestService(deps).addArtist({ artistMbid: ARTIST_MBID }),
-      ).rejects.toThrow('add_artist: detail read returned no row after insert');
+      await expect(add(deps)).rejects.toThrow(
+        'add_artist: detail read returned no row after insert',
+      );
     });
   });
 
@@ -1362,8 +1443,7 @@ describe('add-request service — music and books (issue #219)', () => {
       expect(booksAdd.state.authorInserts).toEqual([
         { authorKey: AUTHOR_KEY, name: 'Ursula K. Le Guin' },
       ]);
-      // The seed's dedupe IS the unique workKey: the works go in with a null
-      // year — the work refs carry none.
+      // The works go in with a null year — the work refs carry none.
       expect(booksAdd.state.bookInserts).toEqual([
         { authorId: 'author-1', title: 'A Wizard of Earthsea', workKey: 'OL9331W', year: null },
         {
@@ -1392,7 +1472,7 @@ describe('add-request service — music and books (issue #219)', () => {
       ).resolves.toMatchObject({ status: 'tracked', created: false });
       expect(booksAdd.state.books.size).toBe(2);
 
-      // A second re-add: the unique workKey turns the seed into a no-op.
+      // A second re-add finds nothing left to add.
       await expect(
         createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY }),
       ).resolves.toMatchObject({ status: 'tracked', created: false });
@@ -1416,7 +1496,7 @@ describe('add-request service — music and books (issue #219)', () => {
 
       const outcome = await createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY });
 
-      expect(outcome).toMatchObject({ status: 'tracked', created: false });
+      expect(outcome).toMatchObject({ status: 'tracked', created: false, booksSeeded: false });
       expect(warn).toHaveBeenCalledWith(
         { authorKey: AUTHOR_KEY, reason: 'timeout' },
         expect.any(String),
@@ -1430,17 +1510,8 @@ describe('add-request service — music and books (issue #219)', () => {
         .mockResolvedValueOnce(null)
         .mockResolvedValue({ id: 'winner-author' });
       const createAuthorTracked = vi.fn(async () => null);
-      const createBookTracked = vi.fn(async () => ({ id: 'unused' }));
-      const { deps } = fakeDeps({
-        booksAddStore: {
-          findAuthorByKey,
-          createAuthorTracked,
-          findBookByWorkKey: async () => null,
-          createBookTracked,
-          findUnmatchedBooksByTitle: async () => [],
-          backfillBookWorkKey: async () => false,
-        },
-      });
+      const { deps } = fakeDeps();
+      Object.assign(deps.booksAddStore, { findAuthorByKey, createAuthorTracked });
 
       const outcome = await createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY });
 
@@ -1451,8 +1522,90 @@ describe('add-request service — music and books (issue #219)', () => {
       expect(outcome.detail.author.id).toBe('winner-author');
       expect(createAuthorTracked).toHaveBeenCalledOnce();
       expect(findAuthorByKey).toHaveBeenCalledTimes(2);
-      // The loser never seeds — the winner's own add owns the seeding.
-      expect(createBookTracked).not.toHaveBeenCalled();
+    });
+
+    describe('with an imported author of the same name', () => {
+      const imported = (titles: string[], ids = ['old']) => {
+        const fakes = fakeDeps();
+        fakes.booksAdd.state.unmatchedAuthors = ids.map((id) => ({
+          id,
+          name: 'Ursula K. Le Guin',
+          authorKey: null,
+        }));
+        fakes.booksAdd.state.unmatchedBooks = titles.map((title, index) => ({
+          id: `owned-${index}`,
+          authorId: 'old',
+          title,
+          workKey: null,
+          year: null,
+        }));
+        return fakes;
+      };
+
+      it('takes that author over and leaves the owned book alone', async () => {
+        const { deps, booksAdd } = imported(['A Wizard of Earthsea']);
+
+        await expect(
+          createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY }),
+        ).resolves.toMatchObject({
+          status: 'tracked',
+          created: false,
+          booksSeeded: true,
+          booksAdded: 1,
+          detail: { author: { id: 'old' } },
+        });
+        expect(booksAdd.state.authorInserts).toEqual([]);
+        expect(booksAdd.state.bookInserts.map((book) => book.title)).toEqual([
+          'The Left Hand of Darkness',
+        ]);
+      });
+
+      it('recognizes the author by a book whose title carries a series note', async () => {
+        const { deps } = imported(['A Wizard of Earthsea (Earthsea Cycle, 1)']);
+
+        await expect(
+          createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY }),
+        ).resolves.toMatchObject({ created: false, detail: { author: { id: 'old' } } });
+      });
+
+      it('takes over an author without any books', async () => {
+        const { deps, booksAdd } = imported([]);
+
+        await expect(
+          createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY }),
+        ).resolves.toMatchObject({ created: false, booksAdded: 2 });
+        expect(booksAdd.state.authorInserts).toEqual([]);
+      });
+
+      it.each([
+        ['none of its books is known', ['Somebody Else Entirely'], ['old']],
+        ['two authors share the name', ['A Wizard of Earthsea'], ['old', 'older']],
+      ])('answers title_conflict when %s, writing nothing', async (_case, titles, ids) => {
+        const { deps, booksAdd } = imported(titles, ids);
+
+        await expect(
+          createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY }),
+        ).resolves.toEqual({ status: 'title_conflict' });
+        expect(booksAdd.state.unmatchedAuthors.every((row) => row.authorKey === null)).toBe(true);
+        expect(booksAdd.state.authorInserts).toEqual([]);
+        expect(booksAdd.state.bookInserts).toEqual([]);
+      });
+    });
+
+    it('adds one book when OpenLibrary lists it as two works', async () => {
+      const { deps, booksAdd } = fakeDeps();
+      deps.booksMetadataProvider.getAuthor = async () => ({
+        ...bookAuthorMeta(),
+        works: [
+          { workKey: 'OL1W', title: 'The Dispossessed', coverImageUrl: null },
+          { workKey: 'OL2W', title: 'The dispossessed', coverImageUrl: null },
+        ],
+      });
+
+      await expect(
+        createAddRequestService(deps).addAuthor({ authorKey: AUTHOR_KEY }),
+      ).resolves.toMatchObject({ booksAdded: 1 });
+      expect(booksAdd.state.bookInserts.map((book) => book.workKey)).toEqual(['OL1W']);
     });
 
     it('throws when the detail read returns no row after a successful insert', async () => {
@@ -1469,8 +1622,8 @@ describe('add-request service — music and books (issue #219)', () => {
 
   describe('add_book', () => {
     const unmatchedRow = (
-      overrides: Partial<{ id: string; year: number | null; workKey: string | null }> = {},
-    ) => ({
+      overrides: Partial<TrackedBook & { authorId: string }> = {},
+    ): TrackedBook & { authorId: string } => ({
       id: 'old',
       authorId: 'author-9',
       title: 'A Wizard of Earthsea',
@@ -1622,6 +1775,48 @@ describe('add-request service — music and books (issue #219)', () => {
       expect(outcome.detail.book.id).toBe('book-9');
     });
 
+    it('tracks the book under the imported author who owns other books', async () => {
+      const { deps, booksAdd } = fakeDeps();
+      booksAdd.state.unmatchedAuthors = [
+        { id: 'old', name: 'Ursula K. Le Guin', authorKey: null },
+      ];
+      booksAdd.state.unmatchedBooks = [
+        unmatchedRow({ authorId: 'old', title: 'The Left Hand of Darkness' }),
+      ];
+
+      await expect(
+        createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+      ).resolves.toMatchObject({ status: 'tracked', created: true });
+      expect(booksAdd.state.authorInserts).toEqual([]);
+      expect(booksAdd.state.bookInserts).toMatchObject([{ authorId: 'old' }]);
+    });
+
+    it('matches the owned book of an imported author instead of adding it again', async () => {
+      const { deps, booksAdd } = fakeDeps();
+      booksAdd.state.unmatchedAuthors = [
+        { id: 'old', name: 'Ursula K. Le Guin', authorKey: null },
+      ];
+      booksAdd.state.unmatchedBooks = [unmatchedRow({ id: 'owned', authorId: 'old' })];
+
+      await expect(
+        createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+      ).resolves.toMatchObject({ created: false, detail: { book: { id: 'owned' } } });
+      expect(booksAdd.state.authorInserts).toEqual([]);
+      expect(booksAdd.state.bookInserts).toEqual([]);
+    });
+
+    it('says when auto-search will skip the book because of its author', async () => {
+      const { deps, booksAdd } = fakeDeps();
+      await expect(
+        createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+      ).resolves.toMatchObject({ created: true, authorMonitored: true });
+
+      booksAdd.state.unmonitoredAuthors.add(AUTHOR_ID);
+      await expect(
+        createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+      ).resolves.toMatchObject({ created: false, authorMonitored: false });
+    });
+
     describe('with an unmatched library row of the same title', () => {
       it('gives the row the work key instead of tracking the book twice', async () => {
         const { deps, booksAdd } = withAuthor([unmatchedRow()]);
@@ -1650,8 +1845,35 @@ describe('add-request service — music and books (issue #219)', () => {
         expect(booksAdd.state.bookInserts).toEqual([]);
       });
 
-      it('tracks a new book beside one already carrying a work key', async () => {
-        const { deps, booksAdd } = withAuthor([unmatchedRow({ workKey: 'OL999W' })]);
+      it.each([1968, null])(
+        'answers title_conflict for a second work of a tracked book (year %s)',
+        async (year) => {
+          const { deps, booksAdd } = withAuthor([unmatchedRow({ workKey: 'OL999W', year })]);
+
+          await expect(
+            createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+          ).resolves.toEqual({ status: 'title_conflict' });
+          expect(booksAdd.state.bookInserts).toEqual([]);
+        },
+      );
+
+      it('answers the tracked book when another add took the key meanwhile', async () => {
+        const { deps, booksAdd } = withAuthor([unmatchedRow()]);
+        const findBook = deps.booksAddStore.findBookByWorkKey;
+        deps.booksAddStore.findBookByWorkKey = vi.fn(findBook).mockResolvedValueOnce(null);
+        booksAdd.state.books.set(WORK_KEY, { id: 'seeded', authorId: 'author-9' });
+
+        await expect(
+          createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+        ).resolves.toMatchObject({
+          status: 'tracked',
+          created: false,
+          detail: { book: { id: 'seeded' } },
+        });
+      });
+
+      it('tracks a new book beside one of another year', async () => {
+        const { deps, booksAdd } = withAuthor([unmatchedRow({ year: 2004 })]);
 
         await expect(
           createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
@@ -1666,16 +1888,8 @@ describe('add-request service — music and books (issue #219)', () => {
         .mockResolvedValueOnce(null)
         .mockResolvedValue({ id: 'winner-book' });
       const createBookTracked = vi.fn(async () => null);
-      const { deps } = fakeDeps({
-        booksAddStore: {
-          findAuthorByKey: async () => ({ id: 'author-9' }),
-          createAuthorTracked: async () => ({ id: 'unused' }),
-          findBookByWorkKey,
-          createBookTracked,
-          findUnmatchedBooksByTitle: async () => [],
-          backfillBookWorkKey: async () => false,
-        },
-      });
+      const { deps } = fakeDeps();
+      Object.assign(deps.booksAddStore, { findBookByWorkKey, createBookTracked });
 
       const outcome = await createAddRequestService(deps).addBook({ workKey: WORK_KEY });
 

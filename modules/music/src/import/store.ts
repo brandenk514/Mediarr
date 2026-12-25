@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
-import type { MusicFileQuality } from '@mediarr/shared';
+import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
+import { matchPlacedName, type MusicFileQuality } from '@mediarr/shared';
 
 /**
  * Minimal persistence surface the music import engine (issue #160) needs,
@@ -88,18 +88,23 @@ export interface MusicImportStore {
   /**
    * Backfills an artist's MusicBrainz id from its synced container item's
    * provider ids (issue #173), only when null — an already-matched or
-   * user-confirmed id is never overwritten; resolves true when THIS call
-   * wrote the id.
+   * user-confirmed id is never overwritten, and an id another artist holds
+   * is left there; resolves true when THIS call wrote the id.
    */
   backfillArtistMbid(artistId: string, artistMbid: string): Promise<boolean>;
   /** Set-when-null release-group backfill (issue #173); same contract. */
   backfillAlbumReleaseGroupId(albumId: string, releaseGroupId: string): Promise<boolean>;
   findArtistByMbid(artistMbid: string): Promise<MusicArtistRow | null>;
+  /**
+   * The artist with this exact name, or else the only one whose name reads
+   * like this in a path ("AC DC" for "AC/DC", see toPlacedName).
+   */
   findArtistByName(name: string): Promise<MusicArtistRow | null>;
   createArtist(row: { name: string; artistMbid: string | null }): Promise<MusicArtistRow>;
   findAlbumByReleaseGroupId(releaseGroupId: string): Promise<MusicAlbumRow | null>;
-  /** All exact-title matches under one artist — the engine breaks ties by
-   *  year, never guesses (editions share artist+title by design). */
+  /** All title matches under one artist, exact ones or else those that read
+   *  like this in a path — the engine breaks ties by year, never guesses
+   *  (editions share artist+title by design). */
   findAlbumsByTitle(artistId: string, title: string): Promise<MusicAlbumRow[]>;
   createAlbum(row: {
     artistId: string;
@@ -216,6 +221,19 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
     },
 
     async backfillArtistMbid(artistId, artistMbid) {
+      // Conflict check first: artist_mbid is UNIQUE, and a row that took the
+      // id meanwhile must make this a no-op, not a constraint error (mirrors
+      // backfillMovieTmdbId).
+      const [conflict] = await db
+        .select({ id: schema.musicArtists.id })
+        .from(schema.musicArtists)
+        .where(
+          and(eq(schema.musicArtists.artistMbid, artistMbid), ne(schema.musicArtists.id, artistId)),
+        )
+        .limit(1);
+      if (conflict !== undefined) {
+        return false;
+      }
       const updated = await db
         .update(schema.musicArtists)
         .set({ artistMbid })
@@ -255,7 +273,18 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         .from(schema.musicArtists)
         .where(eq(schema.musicArtists.name, name))
         .limit(1);
-      return row ?? null;
+      if (row !== undefined) {
+        return row;
+      }
+      const placed = matchPlacedName(
+        await db
+          .select({ id: schema.musicArtists.id, name: schema.musicArtists.name })
+          .from(schema.musicArtists)
+          .where(holdsUnsafeCharacter(schema.musicArtists.name)),
+        name,
+        (artist) => artist.name,
+      );
+      return placed.length === 1 ? (placed[0] ?? null) : null;
     },
 
     async createArtist(row) {
@@ -286,7 +315,7 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
     },
 
     async findAlbumsByTitle(artistId, title) {
-      return db
+      const albums = await db
         .select({
           id: schema.musicAlbums.id,
           artistId: schema.musicAlbums.artistId,
@@ -296,7 +325,8 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
           mediaItemId: schema.musicAlbums.mediaItemId,
         })
         .from(schema.musicAlbums)
-        .where(and(eq(schema.musicAlbums.artistId, artistId), eq(schema.musicAlbums.title, title)));
+        .where(eq(schema.musicAlbums.artistId, artistId));
+      return matchPlacedName(albums, title, (album) => album.title);
     },
 
     async createAlbum(row) {

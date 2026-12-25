@@ -1,5 +1,7 @@
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { toPlacedName } from '@mediarr/shared';
+import type { TrackedAlbum } from './album-seeds.js';
 
 /**
  * The write surface the add-artist flow needs (M16 slice D2, issue #219):
@@ -32,8 +34,9 @@ export interface MusicAddStore {
    */
   findByMbid(artistMbid: string): Promise<{ id: string } | null>;
   /**
-   * Tracked artists with this exact name and no provider id yet: the
-   * library may already hold the artist the add asks for.
+   * Tracked artists with this name and no provider id yet: the library may
+   * already hold the artist the add asks for. An artist imported from a
+   * folder carries the name as a path can hold it, so that form counts too.
    */
   findUnmatchedByName(name: string): Promise<{ id: string }[]>;
   /**
@@ -46,12 +49,11 @@ export interface MusicAddStore {
    */
   insertTracked(row: MusicTrackedArtistInsert): Promise<{ id: string } | null>;
   /**
-   * The release-group MBIDs this artist's albums already carry — the seed's
-   * dedupe set, so re-adding an artist never duplicates an album. The
-   * release_group_id column is indexed but not unique (editions of one
-   * album share a group), so the dedupe is a check, not a constraint.
+   * The artist's albums, which the seeding compares the discography with.
+   * The release_group_id column is indexed but not unique (editions of one
+   * album share a group), so nothing but that comparison stops a duplicate.
    */
-  listSeededReleaseGroupIds(artistId: string): Promise<string[]>;
+  listAlbums(artistId: string): Promise<TrackedAlbum[]>;
   /**
    * Inserts a file-less, monitored album from a release-group ref. The year
    * stays null — the ref carries none and the wanted-album sweep (#161)
@@ -76,7 +78,12 @@ export function createMusicAddStore(db: MediarrDb): MusicAddStore {
       return db
         .select({ id: schema.musicArtists.id })
         .from(schema.musicArtists)
-        .where(and(eq(schema.musicArtists.name, name), isNull(schema.musicArtists.artistMbid)));
+        .where(
+          and(
+            inArray(schema.musicArtists.name, [name, toPlacedName(name)]),
+            isNull(schema.musicArtists.artistMbid),
+          ),
+        );
     },
 
     async insertTracked(row) {
@@ -93,19 +100,16 @@ export function createMusicAddStore(db: MediarrDb): MusicAddStore {
       return created ?? null;
     },
 
-    async listSeededReleaseGroupIds(artistId) {
-      const rows = await db
-        .select({ releaseGroupId: schema.musicAlbums.releaseGroupId })
+    async listAlbums(artistId) {
+      return db
+        .select({
+          id: schema.musicAlbums.id,
+          title: schema.musicAlbums.title,
+          releaseGroupId: schema.musicAlbums.releaseGroupId,
+          year: schema.musicAlbums.year,
+        })
         .from(schema.musicAlbums)
-        .where(
-          and(
-            eq(schema.musicAlbums.artistId, artistId),
-            isNotNull(schema.musicAlbums.releaseGroupId),
-          ),
-        );
-      return rows
-        .map((row) => row.releaseGroupId)
-        .filter((releaseGroupId): releaseGroupId is string => releaseGroupId !== null);
+        .where(eq(schema.musicAlbums.artistId, artistId));
     },
 
     async insertSeededAlbum(row) {

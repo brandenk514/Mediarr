@@ -1,4 +1,4 @@
-import { ilike, or, type SQL } from 'drizzle-orm';
+import { ilike, or, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgSelect } from 'drizzle-orm/pg-core';
 
 /**
@@ -18,6 +18,17 @@ export function containsText(text: string | undefined, ...columns: PgColumn[]): 
   if (text === undefined) return undefined;
   const pattern = `%${escapeLikePattern(text)}%`;
   return or(...columns.map((column) => ilike(column, pattern)));
+}
+
+/** What @mediarr/shared's toPlacedName changes in the middle of a name, as a POSIX pattern. */
+const UNSAFE_CHARACTER_PATTERN = '[\\\\/:*?"<>|[:cntrl:]]|  ';
+
+/**
+ * Condition for "this name is written differently in a path". It keeps a
+ * lookup by placed name from loading every row of the table.
+ */
+export function holdsUnsafeCharacter(column: PgColumn): SQL {
+  return sql`${column} ~ ${UNSAFE_CHARACTER_PATTERN}`;
 }
 
 /**

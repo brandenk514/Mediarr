@@ -1,7 +1,7 @@
 import { and, eq, exists, isNotNull, isNull, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { schema, type MediarrDb } from '@mediarr/db';
-import type { BookFileQuality } from '@mediarr/shared';
+import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
+import { matchPlacedName, type BookFileQuality } from '@mediarr/shared';
 
 /**
  * Minimal persistence surface the books import engine (issue #175) needs,
@@ -53,14 +53,18 @@ export interface BookEditionWrite {
 export interface BooksImportStore {
   /** Every book item under libraries mapped to the 'books' module. */
   listBookItems(): Promise<BooksImportItemRow[]>;
+  /**
+   * The author with this exact name, or else the only one whose name reads
+   * like this in a path (see toPlacedName).
+   */
   findAuthorByName(name: string): Promise<BookAuthorRow | null>;
   createAuthor(row: { name: string }): Promise<BookAuthorRow>;
   /** Distinct books tracked under an ISBN (either column), with their
    *  author — the engine attributes only when exactly one book carries it;
    *  dirty data repeats ISBNs, so ties fall through to filename attribution. */
   findBookRefsByIsbn(isbn13: string | null, isbn10: string | null): Promise<BookRefByIsbn[]>;
-  /** All exact-title matches under one author — the engine breaks ties by
-   *  year, never guesses. */
+  /** All title matches under one author, exact ones or else those that read
+   *  like this in a path — the engine breaks ties by year, never guesses. */
   findBooksByTitle(authorId: string, title: string): Promise<BookRow[]>;
   createBook(row: { authorId: string; title: string; year: number | null }): Promise<BookRow>;
   /** Insert-or-refresh the edition linked to one media item; re-imports
@@ -124,7 +128,18 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
         .from(schema.bookAuthors)
         .where(eq(schema.bookAuthors.name, name))
         .limit(1);
-      return row ?? null;
+      if (row !== undefined) {
+        return row;
+      }
+      const placed = matchPlacedName(
+        await db
+          .select({ id: schema.bookAuthors.id, name: schema.bookAuthors.name })
+          .from(schema.bookAuthors)
+          .where(holdsUnsafeCharacter(schema.bookAuthors.name)),
+        name,
+        (author) => author.name,
+      );
+      return placed.length === 1 ? (placed[0] ?? null) : null;
     },
 
     async createAuthor(row) {
@@ -164,7 +179,7 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
     },
 
     async findBooksByTitle(authorId, title) {
-      return db
+      const books = await db
         .select({
           id: schema.bookBooks.id,
           authorId: schema.bookBooks.authorId,
@@ -172,7 +187,8 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
           year: schema.bookBooks.year,
         })
         .from(schema.bookBooks)
-        .where(and(eq(schema.bookBooks.authorId, authorId), eq(schema.bookBooks.title, title)));
+        .where(eq(schema.bookBooks.authorId, authorId));
+      return matchPlacedName(books, title, (book) => book.title);
     },
 
     async createBook(row) {

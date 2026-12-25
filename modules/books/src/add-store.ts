@@ -1,5 +1,6 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { toPlacedName } from '@mediarr/shared';
 
 /**
  * The write surface the add-author and add-book flows need (M16 slice D2,
@@ -25,6 +26,14 @@ export interface BooksTrackedBookInsert {
   year: number | null;
 }
 
+/** What the add flows need to know about a book an author already has. */
+export interface TrackedBook {
+  id: string;
+  title: string;
+  workKey: string | null;
+  year: number | null;
+}
+
 export interface BooksAddStore {
   /**
    * The tracked author holding a provider key, if any — the idempotency
@@ -32,6 +41,19 @@ export interface BooksAddStore {
    * find-or-create step.
    */
   findAuthorByKey(authorKey: string): Promise<{ id: string } | null>;
+  /**
+   * Tracked authors with this name and no provider key yet. The import
+   * writes no keys, so every author it created is one of these. Their name
+   * may be the form a path can hold.
+   */
+  findUnmatchedAuthorsByName(name: string): Promise<{ id: string }[]>;
+  /**
+   * Gives an author its OpenLibrary key, only when it has none and no other
+   * author holds it; resolves true when THIS call wrote the key.
+   */
+  backfillAuthorKey(authorId: string, authorKey: string): Promise<boolean>;
+  /** The wanted sweep skips every book of an author who is not monitored. */
+  isAuthorMonitored(authorId: string): Promise<boolean>;
   /**
    * Inserts a provider-tracked, monitored author with no file backing.
    * Null when another row already holds the key: the unique index on
@@ -55,20 +77,14 @@ export interface BooksAddStore {
    * book enters auto-search immediately.
    */
   createBookTracked(row: BooksTrackedBookInsert): Promise<{ id: string } | null>;
-  /**
-   * Tracked books with this exact title under one author and no provider
-   * key yet: the library may already hold the book the add asks for. The
-   * year rides along so the add flow can apply its proof rule.
-   */
-  findUnmatchedBooksByTitle(
-    authorId: string,
-    title: string,
-  ): Promise<{ id: string; year: number | null }[]>;
+  /** The author's books: the library may already hold the one an add asks for. */
+  listBooks(authorId: string): Promise<TrackedBook[]>;
   /**
    * Backfills a book's OpenLibrary work key from a certain title+year
    * match, only when null — an already-matched or user-confirmed key is
-   * never overwritten; resolves true when THIS call wrote the key (the
-   * backfillArtistMbid contract, #173).
+   * never overwritten, and a key another book holds is left there; resolves
+   * true when THIS call wrote the key (the backfillArtistMbid contract,
+   * #173).
    */
   backfillBookWorkKey(bookId: string, workKey: string): Promise<boolean>;
 }
@@ -82,6 +98,45 @@ export function createBooksAddStore(db: MediarrDb): BooksAddStore {
         .where(eq(schema.bookAuthors.authorKey, authorKey))
         .limit(1);
       return row ?? null;
+    },
+
+    async findUnmatchedAuthorsByName(name) {
+      return db
+        .select({ id: schema.bookAuthors.id })
+        .from(schema.bookAuthors)
+        .where(
+          and(
+            inArray(schema.bookAuthors.name, [name, toPlacedName(name)]),
+            isNull(schema.bookAuthors.authorKey),
+          ),
+        );
+    },
+
+    async backfillAuthorKey(authorId, authorKey) {
+      // Conflict check first, as in backfillBookWorkKey.
+      const [conflict] = await db
+        .select({ id: schema.bookAuthors.id })
+        .from(schema.bookAuthors)
+        .where(and(eq(schema.bookAuthors.authorKey, authorKey), ne(schema.bookAuthors.id, authorId)))
+        .limit(1);
+      if (conflict !== undefined) {
+        return false;
+      }
+      const updated = await db
+        .update(schema.bookAuthors)
+        .set({ authorKey })
+        .where(and(eq(schema.bookAuthors.id, authorId), isNull(schema.bookAuthors.authorKey)))
+        .returning({ id: schema.bookAuthors.id });
+      return updated.length > 0;
+    },
+
+    async isAuthorMonitored(authorId) {
+      const [row] = await db
+        .select({ monitored: schema.bookAuthors.monitored })
+        .from(schema.bookAuthors)
+        .where(eq(schema.bookAuthors.id, authorId))
+        .limit(1);
+      return row?.monitored ?? false;
     },
 
     async createAuthorTracked(row) {
@@ -117,20 +172,30 @@ export function createBooksAddStore(db: MediarrDb): BooksAddStore {
       return created ?? null;
     },
 
-    async findUnmatchedBooksByTitle(authorId, title) {
+    async listBooks(authorId) {
       return db
-        .select({ id: schema.bookBooks.id, year: schema.bookBooks.year })
+        .select({
+          id: schema.bookBooks.id,
+          title: schema.bookBooks.title,
+          workKey: schema.bookBooks.workKey,
+          year: schema.bookBooks.year,
+        })
         .from(schema.bookBooks)
-        .where(
-          and(
-            eq(schema.bookBooks.authorId, authorId),
-            eq(schema.bookBooks.title, title),
-            isNull(schema.bookBooks.workKey),
-          ),
-        );
+        .where(eq(schema.bookBooks.authorId, authorId));
     },
 
     async backfillBookWorkKey(bookId, workKey) {
+      // Conflict check first: work_key is UNIQUE, and a book that took the
+      // key meanwhile must make this a no-op, not a constraint error
+      // (mirrors backfillMovieTmdbId).
+      const [conflict] = await db
+        .select({ id: schema.bookBooks.id })
+        .from(schema.bookBooks)
+        .where(and(eq(schema.bookBooks.workKey, workKey), ne(schema.bookBooks.id, bookId)))
+        .limit(1);
+      if (conflict !== undefined) {
+        return false;
+      }
       const updated = await db
         .update(schema.bookBooks)
         .set({ workKey })

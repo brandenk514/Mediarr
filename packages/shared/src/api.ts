@@ -1998,6 +1998,13 @@ export type MusicLibraryDetailDto = z.infer<typeof MUSIC_LIBRARY_DETAIL_DTO>;
  */
 export const MCP_ADD_ARTIST_RESPONSE = z.object({
   created: z.boolean(),
+  /**
+   * False when the provider failed before every album was in: the artist is
+   * tracked, and only re-adding it fetches the rest.
+   */
+  albumsSeeded: z.boolean(),
+  /** How many albums this call added, and so queued for auto-search. */
+  albumsAdded: z.number().int(),
   artist: MUSIC_LIBRARY_DETAIL_DTO,
 });
 export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
@@ -2056,6 +2063,17 @@ export const MUSIC_METADATA_RELEASE_REF = z.object({
   disambiguation: z.string().nullable(),
 });
 export type MusicMetadataReleaseRef = z.infer<typeof MUSIC_METADATA_RELEASE_REF>;
+
+/**
+ * One entry of an artist's full discography (issue #219). The type and the
+ * year tell release groups with the same title apart: an album and its
+ * title track's single share theirs.
+ */
+export interface MusicReleaseGroupRef extends MusicMetadataReleaseRef {
+  /** MB primary type ("Album", "Single", "EP", …); null when unset. */
+  primaryType: string | null;
+  firstReleaseYear: number | null;
+}
 
 /**
  * Full artist details from MusicBrainz (M6, issue #39). MusicBrainz stores
@@ -2374,12 +2392,21 @@ export type BookBookDetailDto = z.infer<typeof BOOK_BOOK_DETAIL_DTO>;
  */
 export const MCP_ADD_AUTHOR_RESPONSE = z.object({
   created: z.boolean(),
+  /**
+   * False when the provider failed before the books were in: the author is
+   * tracked, and only re-adding it fetches them.
+   */
+  booksSeeded: z.boolean(),
+  /** How many books this call added, and so queued for auto-search. */
+  booksAdded: z.number().int(),
   author: BOOK_LIBRARY_DETAIL_DTO,
 });
 export type McpAddAuthorResponse = z.infer<typeof MCP_ADD_AUTHOR_RESPONSE>;
 
 export const MCP_ADD_BOOK_RESPONSE = z.object({
   created: z.boolean(),
+  /** Auto-search skips every book of an author who is not monitored. */
+  authorMonitored: z.boolean(),
   book: BOOK_BOOK_DETAIL_DTO,
 });
 export type McpAddBookResponse = z.infer<typeof MCP_ADD_BOOK_RESPONSE>;

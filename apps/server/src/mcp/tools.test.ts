@@ -266,6 +266,7 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
     musicMetadataProvider: {
       searchArtists: async () => [],
       getArtist: async () => null,
+      listReleaseGroups: async () => [],
       getAlbum: async () => null,
       getRelease: async () => null,
     },
@@ -711,6 +712,7 @@ describe('MCP read tools (issue #217)', () => {
         musicMetadataProvider: {
           searchArtists,
           getArtist: async () => null,
+          listReleaseGroups: async () => [],
           getAlbum: async () => null,
           getRelease: async () => null,
         },
@@ -754,6 +756,7 @@ describe('MCP read tools (issue #217)', () => {
         musicMetadataProvider: {
           searchArtists: failing(new MusicMetadataError('upstream')),
           getArtist: async () => null,
+          listReleaseGroups: async () => [],
           getAlbum: async () => null,
           getRelease: async () => null,
         },
@@ -1126,6 +1129,8 @@ describe('MCP music and books add tools (issue #219)', () => {
     const addArtist = vi.fn(async (): Promise<AddArtistOutcome> => ({
       status: 'tracked',
       created: true,
+      albumsSeeded: false,
+      albumsAdded: 1,
       detail: { artist: artistRow(), albums: [albumRow()] },
     }));
 
@@ -1139,6 +1144,8 @@ describe('MCP music and books add tools (issue #219)', () => {
     expect(result.isError).toBeUndefined();
     expect(payload(result)).toMatchObject({
       created: true,
+      albumsSeeded: false,
+      albumsAdded: 1,
       artist: {
         artist: { id: ARTIST_ID, name: 'Radiohead' },
         albums: [{ id: ALBUM_ID, title: 'OK Computer' }],
@@ -1150,6 +1157,8 @@ describe('MCP music and books add tools (issue #219)', () => {
     const addAuthor = vi.fn(async (): Promise<AddAuthorOutcome> => ({
       status: 'tracked',
       created: true,
+      booksSeeded: true,
+      booksAdded: 1,
       detail: { author: bookAuthor, books: [book] },
     }));
 
@@ -1161,6 +1170,8 @@ describe('MCP music and books add tools (issue #219)', () => {
     expect(result.isError).toBeUndefined();
     expect(payload(result)).toMatchObject({
       created: true,
+      booksSeeded: true,
+      booksAdded: 1,
       // The author field IS the library-detail DTO: author + its books.
       author: { author: { id: AUTHOR_ID, name: 'Ursula K. Le Guin' } },
     });
@@ -1170,6 +1181,7 @@ describe('MCP music and books add tools (issue #219)', () => {
     const addBook = vi.fn(async (): Promise<AddBookOutcome> => ({
       status: 'tracked',
       created: true,
+      authorMonitored: false,
       detail: { book, editions: [bookEdition] },
     }));
 
@@ -1181,6 +1193,7 @@ describe('MCP music and books add tools (issue #219)', () => {
     expect(result.isError).toBeUndefined();
     expect(payload(result)).toMatchObject({
       created: true,
+      authorMonitored: false,
       // The book field IS the book-detail DTO: book + its editions.
       book: { book: { id: BOOK_ID, title: 'A Wizard of Earthsea', workKey: 'OL1W' } },
     });
@@ -1206,7 +1219,14 @@ describe('MCP music and books add tools (issue #219)', () => {
       'ambiguous_author',
     );
 
-    const conflict = addDeps({ addBook: async () => ({ status: 'title_conflict' }) });
+    const conflict = addDeps({
+      addAuthor: async () => ({ status: 'title_conflict' }),
+      addBook: async () => ({ status: 'title_conflict' }),
+    });
+    expectToolError(
+      await tool(conflict, 'add_author').run({ authorKey: 'OL1A' }, ADMIN_CTX),
+      'title_conflict',
+    );
     expectToolError(
       await tool(conflict, 'add_book').run({ workKey: 'OL1W' }, ADMIN_CTX),
       'title_conflict',

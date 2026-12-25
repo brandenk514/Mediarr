@@ -2,6 +2,7 @@ import type {
   MusicAlbumMetadata,
   MusicMetadata,
   MusicMetadataSearchHit,
+  MusicReleaseGroupRef,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
 
@@ -23,6 +24,11 @@ export interface MusicMetadataProvider {
   searchArtists(query: string): Promise<MusicMetadataSearchHit[]>;
   /** Null when MusicBrainz has no artist with that MBID. */
   getArtist(artistMbid: string): Promise<MusicMetadata | null>;
+  /**
+   * The artist's whole discography. getArtist's `releases` stop at the 25
+   * entries MusicBrainz puts in a lookup.
+   */
+  listReleaseGroups(artistMbid: string): Promise<MusicReleaseGroupRef[]>;
   /** Null when MusicBrainz has no release group with that MBID. */
   getAlbum(releaseGroupId: string): Promise<MusicAlbumMetadata | null>;
   /** Null when MusicBrainz has no release with that MBID. */

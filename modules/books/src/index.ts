@@ -40,6 +40,7 @@ export {
   type BooksAddStore,
   type BooksTrackedAuthorInsert,
   type BooksTrackedBookInsert,
+  type TrackedBook,
 } from './add-store.js';
 export {
   runBooksImport,
