@@ -244,6 +244,7 @@ describe('Movies accessibility', () => {
 
   it('names the monitored state of each card (#390)', async () => {
     vi.mocked(api.movieLibrary).mockResolvedValue({
+      total: 2,
       movies: [movieItem(), movieItem({ id: 'movie-2', title: 'Inception', monitored: false })],
     });
     renderMovies();

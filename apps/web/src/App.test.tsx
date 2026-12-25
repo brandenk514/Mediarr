@@ -56,7 +56,7 @@ const MOVIE: MovieLibraryDetailDto = {
 describe('page titles (#393)', () => {
   beforeEach(() => {
     vi.mocked(api.modules).mockResolvedValue([]);
-    vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [] });
+    vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [], total: 0 });
     vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
     vi.mocked(api.movieQualityProfiles).mockResolvedValue([]);
     document.title = 'The previous page';
