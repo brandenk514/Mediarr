@@ -281,10 +281,21 @@ export function createGrabService(deps: GrabServiceDeps): GrabService {
         try {
           magnet = await resolver.resolve(request.downloadUrl);
         } catch (error) {
-          if (error instanceof IndexerClientError && error.code === 'solver_unreachable') {
+          if (!(error instanceof IndexerClientError)) {
+            // Every page and fetch failure carries a static code; anything
+            // else is this server's fault (a failed query, a corrupt
+            // solver setting), so it surfaces as itself, unrecorded.
+            throw error;
+          }
+          if (error.code === 'solver_unreachable') {
             // The solver is down — the release is not at fault (#252):
             // nothing is recorded, and the next sweep retries it.
             throw new GrabError(503, 'solver_unreachable');
+          }
+          if (error.code === 'not_resolvable') {
+            // The indexer was edited since the gate check above — the
+            // same answer as when the gate refuses, and no request was made.
+            throw new GrabError(400, 'not_grabbable');
           }
           // The page carried no usable magnet, or the fetch failed: the
           // release is at fault — its guid enters the failed-grab

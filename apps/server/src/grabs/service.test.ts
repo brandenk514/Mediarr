@@ -560,6 +560,27 @@ describe('createGrabService — detail-page resolution (#252)', () => {
     expect(addCalls).toHaveLength(0);
   });
 
+  it('records nothing when the indexer changed between the gate check and the fetch', async () => {
+    const { resolver } = fakeResolver({ error: new IndexerClientError('not_resolvable') });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+    ).toBe('400:not_grabbable');
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it('records nothing when the resolver itself breaks — a server fault, not the release\'s', async () => {
+    // A failed query or a corrupt solver setting must surface as itself,
+    // not put the release into the failed-grab cooldown.
+    const fault = new Error('connection terminated');
+    const { resolver } = fakeResolver({ error: fault });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    await expect(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))).rejects.toBe(fault);
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
   it('fails a resolved magnet without the 40-hex shape like a missing one', async () => {
     // Defense in depth: the resolver's contract is a 40-hex magnet; a
     // malformed one must not reach the client with a null torrentId.
