@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
@@ -12,7 +12,7 @@ import { schema, type MediarrDb } from '@mediarr/db';
 /** The columns an added series row carries: the provider key + display title. */
 export interface TvTrackedSeriesInsert {
   tmdbId: number;
-  /** The tracked display title — the provider's, or the agent's override. */
+  /** The provider's title — the wanted sweep matches releases against it. */
   title: string;
 }
 
@@ -22,6 +22,11 @@ export interface TvAddStore {
    * lookup the add flow answers `created: false` from.
    */
   findByTmdbId(tmdbId: number): Promise<{ id: string } | null>;
+  /**
+   * Tracked series with this exact title and no provider id yet: the
+   * library may already hold the show the add asks for.
+   */
+  findUnmatchedByTitle(title: string): Promise<{ id: string }[]>;
   /**
    * Inserts a provider-tracked, monitored series with no file backing.
    * Null when another row already holds the id: the unique index on
@@ -42,6 +47,13 @@ export function createTvAddStore(db: MediarrDb): TvAddStore {
         .where(eq(schema.tvSeries.tmdbId, tmdbId))
         .limit(1);
       return row ?? null;
+    },
+
+    async findUnmatchedByTitle(title) {
+      return db
+        .select({ id: schema.tvSeries.id })
+        .from(schema.tvSeries)
+        .where(and(eq(schema.tvSeries.title, title), isNull(schema.tvSeries.tmdbId)));
     },
 
     async insertTracked(row) {

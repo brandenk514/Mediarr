@@ -88,6 +88,7 @@ export {
 } from './series/store.js';
 export { createTmdbClient } from './metadata/tmdb.js';
 export {
+  pickUnambiguousMatch,
   refreshTrackedSeries,
   runTvMetadataRefresh,
   toAirDate,

@@ -17,7 +17,7 @@ import { schema, type MediarrDb } from '@mediarr/db';
  */
 export interface MovieTrackedInsert {
   tmdbId: number;
-  /** The tracked display title — the provider's, or the agent's override. */
+  /** The provider's title — the wanted sweep matches releases against it. */
   title: string;
   year: number | null;
   overview: string | null;

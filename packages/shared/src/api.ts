@@ -1878,6 +1878,11 @@ export type McpReleaseSearchResponse = z.infer<typeof MCP_RELEASE_SEARCH_RESPONS
  */
 export const MCP_ADD_SERIES_RESPONSE = z.object({
   created: z.boolean(),
+  /**
+   * False when the provider failed before every season was in: the series is
+   * tracked, and re-adding it (or the daily refresh) fetches the rest.
+   */
+  episodesSeeded: z.boolean(),
   series: TV_SERIES_DETAIL_DTO,
 });
 export type McpAddSeriesResponse = z.infer<typeof MCP_ADD_SERIES_RESPONSE>;

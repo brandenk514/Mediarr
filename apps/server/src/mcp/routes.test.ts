@@ -238,7 +238,7 @@ describe('MCP endpoint (issue #216)', () => {
       Object.keys(
         tools.tools.find((tool) => tool.name === 'add_series')?.inputSchema?.properties ?? {},
       ),
-    ).toEqual(['tmdbId', 'title']);
+    ).toEqual(['tmdbId']);
 
     // The bearer path reaches real tool execution end to end.
     const missing = await client.callTool({ name: 'get_missing', arguments: {} });

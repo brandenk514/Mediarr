@@ -25,7 +25,7 @@ export const MCP_INSTRUCTIONS = [
   'Authenticate with a per-user API token sent as `Authorization: Bearer <token>`; tokens are created and revoked in the web UI under Settings.',
   'This endpoint is stateless: every POST is an independent JSON-RPC exchange, and no Mcp-Session-Id is issued or expected.',
   'Read tools are available: search_library, get_item, get_calendar, get_missing, search_metadata and search_releases.',
-  'Mutation tools: add_series and add_movie track a new TV series or movie from TMDB by provider id — admin tokens only. Re-adding an already-tracked item is idempotent and answers created: false.',
+  'Mutation tools: add_series and add_movie track a new TV series or movie from TMDB by provider id — admin tokens only. Re-adding an already-tracked item is idempotent and answers created: false; title_conflict means an unidentified library item with the same title has to be identified in the web UI first.',
   'A failing tool answers an isError result whose text is a static reason code.',
 ].join(' ');
 

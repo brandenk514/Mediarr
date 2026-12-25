@@ -136,6 +136,7 @@ type ToolErrorCode =
   | 'not_found'
   | 'forbidden'
   | 'provider_not_configured'
+  | 'title_conflict'
   | 'indexer_search_unavailable'
   | 'invalid_window'
   | 'window_order'
@@ -236,12 +237,12 @@ const SEARCH_RELEASES_INPUT = z.object({
   module: MODULE_SCHEMA,
   limit: RELEASE_LIMIT_SCHEMA.optional(),
 });
-// Matches the module routes' TMDB id bounds (issues #23/#34). The display
-// title is an optional override — the provider's title is the default.
+// Matches the module routes' TMDB id bounds (issues #23/#34). There is no
+// title input: the tracked title is what the wanted sweeps match releases
+// against, so an agent's own wording would stop every automatic grab.
 const TMDB_ID_SCHEMA = z.coerce.number().int().positive().max(2_147_483_647);
 const ADD_ITEM_INPUT = z.object({
   tmdbId: TMDB_ID_SCHEMA,
-  title: z.string().trim().min(1).max(200).optional(),
 });
 
 /** Default search_library cap per entity type; the REST grids paginate none. */
@@ -504,8 +505,11 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'a monitored, tracked series — seasons and episodes seeded from TMDB, so aired episodes ' +
         'without files show in get_missing immediately. Admin tokens only. Re-adding an ' +
         'already-tracked series is idempotent: created is false and the existing item comes ' +
-        'back. Answers provider_not_configured without a TMDB API key, not_found when the ' +
-        'provider does not know the id.',
+        'back. When episodesSeeded is false, TMDB failed part-way: the series is tracked, and ' +
+        'adding it again later fetches the rest. Answers provider_not_configured without a TMDB ' +
+        'API key, not_found when the provider does not know the id, title_conflict when the ' +
+        'library holds a series with the same title but no TMDB id that may be this one — it ' +
+        'has to be identified in the web UI first.',
       inputSchema: ADD_ITEM_INPUT.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       run: async (args, ctx) => {
@@ -528,10 +532,13 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             return toolError('provider_not_configured');
           case 'not_found':
             return toolError('not_found');
+          case 'title_conflict':
+            return toolError('title_conflict');
           case 'tracked':
             return toolResult(
               MCP_ADD_SERIES_RESPONSE.parse({
                 created: outcome.created,
+                episodesSeeded: outcome.episodesSeeded,
                 series: toSeriesDetailDto(outcome.detail),
               }),
             );
@@ -546,7 +553,9 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'so it shows in the missing and wanted views until a file is imported. Admin tokens ' +
         'only. Re-adding an already-tracked movie is idempotent: created is false and the ' +
         'existing item comes back. Answers provider_not_configured without a TMDB API key, ' +
-        'not_found when the provider does not know the id.',
+        'not_found when the provider does not know the id, title_conflict when the library ' +
+        'holds a movie with the same title but no TMDB id that may be this one — it has to be ' +
+        'identified in the web UI first.',
       inputSchema: ADD_ITEM_INPUT.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       run: async (args, ctx) => {
@@ -569,6 +578,8 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             return toolError('provider_not_configured');
           case 'not_found':
             return toolError('not_found');
+          case 'title_conflict':
+            return toolError('title_conflict');
           case 'tracked':
             return toolResult(
               MCP_ADD_MOVIE_RESPONSE.parse({

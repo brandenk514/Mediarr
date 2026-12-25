@@ -3,7 +3,8 @@
  * the orchestration behind the add_series / add_movie tools against fake
  * stores and providers — the same fake-seam discipline as the TV refresh
  * tests. The load-bearing branches are the idempotent re-add (no provider
- * spend, no re-seed), the unique-index conflict race, the movie collection
+ * spend, no re-seed), the seeding cut short by the provider, unmatched
+ * library rows with the same title, the unique-index conflict race, the movie collection
  * resolution, and the provider-gap anomaly during seeding. The tool-layer
  * role gate and reason-code mapping are tools.test.ts's job; the wire
  * registration is routes.test.ts's job.
@@ -12,14 +13,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   MovieAddStore,
   MovieDetailRow,
+  MovieMetadataValues,
   MovieRefreshStore,
+  MovieRow,
   MovieTrackedInsert,
 } from '@mediarr/module-movies';
-import type {
-  TvAddStore,
-  TvRefreshStore,
-  TvSeriesDetailRow,
-  TvTrackedSeriesInsert,
+import {
+  TvMetadataError,
+  type TvAddStore,
+  type TvRefreshStore,
+  type TvSeriesDetailRow,
+  type TvTrackedSeriesInsert,
 } from '@mediarr/module-tv';
 import type { Logger } from '../lib/logger.js';
 import { createAddRequestService, type AddRequestDeps } from './add-request.js';
@@ -122,6 +126,8 @@ function movieMeta() {
 function fakeTvAddStore() {
   const state = {
     rows: new Map<number, { id: string; title: string }>(),
+    /** Title-only rows: tracked, but never matched to the provider. */
+    unmatched: [] as { id: string; title: string }[],
     inserts: [] as TvTrackedSeriesInsert[],
   };
   let nextId = 0;
@@ -139,6 +145,28 @@ function fakeTvAddStore() {
       const created = { id: `series-${nextId}`, title: row.title };
       state.rows.set(row.tmdbId, created);
       return { id: created.id };
+    },
+    async findUnmatchedByTitle(title) {
+      return state.unmatched.filter((row) => row.title === title).map(({ id }) => ({ id }));
+    },
+  };
+  return { store, state };
+}
+
+/** The import store's title lookup and set-when-null id write. */
+function fakeMovieImportStore() {
+  const state = { rows: [] as (MovieRow & { title: string })[] };
+  const store: AddRequestDeps['movieImportStore'] = {
+    async findMoviesByTitle(title) {
+      return state.rows.filter((row) => row.title === title);
+    },
+    async backfillMovieTmdbId(movieId, tmdbId) {
+      const row = state.rows.find((movie) => movie.id === movieId);
+      if (row === undefined || row.tmdbId !== null) {
+        return false;
+      }
+      row.tmdbId = tmdbId;
+      return true;
     },
   };
   return { store, state };
@@ -188,6 +216,7 @@ function fakeTvRefreshStore() {
       monitored: boolean;
     }[],
     seriesWrites: [] as { id: string; values: object }[],
+    adopted: [] as { id: string; tmdbId: number }[],
   };
   // Per-prefix counters, so season and episode ids stay intuitive.
   const counters = new Map<string, number>();
@@ -199,7 +228,10 @@ function fakeTvRefreshStore() {
   const store: TvRefreshStore = {
     listMonitoredIdentifiedSeries: async () => [],
     listUnmatchedMonitoredSeries: async () => [],
-    adoptSeriesTmdbId: async () => false,
+    async adoptSeriesTmdbId(id, tmdbId) {
+      state.adopted.push({ id, tmdbId });
+      return true;
+    },
     async findSeason(seriesId, seasonNumber) {
       return (
         state.seasons.find(
@@ -252,6 +284,7 @@ function fakeMovieRefreshStore() {
   const state = {
     collections: [] as { id: string; tmdbId: number; name: string }[],
     created: [] as { tmdbId: number; name: string }[],
+    updates: [] as { id: string; values: MovieMetadataValues }[],
   };
   let nextId = 0;
   const store: MovieRefreshStore = {
@@ -266,8 +299,8 @@ function fakeMovieRefreshStore() {
       state.collections.push(created);
       return created;
     },
-    async updateMovieMetadata() {
-      return;
+    async updateMovieMetadata(id, values) {
+      state.updates.push({ id, values });
     },
   };
   return { store, state };
@@ -281,6 +314,7 @@ function fakeMovieRefreshStore() {
 function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
   const tvAdd = fakeTvAddStore();
   const movieAdd = fakeMovieAddStore();
+  const movieImport = fakeMovieImportStore();
   const tvRefresh = fakeTvRefreshStore();
   const movieRefresh = fakeMovieRefreshStore();
   const warn = vi.fn();
@@ -300,13 +334,14 @@ function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
     tvAddStore: tvAdd.store,
     tvRefreshStore: tvRefresh.store,
     movieAddStore: movieAdd.store,
+    movieImportStore: movieImport.store,
     movieRefreshStore: movieRefresh.store,
     tvSeriesStore: { getSeriesDetail: async (id) => seriesDetail(id) },
     movieLibraryStore: { getMovie: async (id) => movieDetail(id) },
     logger: { warn, error: vi.fn(), info: vi.fn() } as unknown as Logger,
     ...overrides,
   };
-  return { deps, tvAdd, movieAdd, tvRefresh, movieRefresh, warn };
+  return { deps, tvAdd, movieAdd, movieImport, tvRefresh, movieRefresh, warn };
 }
 
 describe('add-request service (issue #218)', () => {
@@ -385,12 +420,119 @@ describe('add-request service (issue #218)', () => {
       });
     });
 
-    it('honours a title override', async () => {
-      const { deps, tvAdd } = fakeDeps();
+    it('keeps the add when the provider fails mid-seed, and a re-add seeds the rest', async () => {
+      let failing = true;
+      const { deps, tvAdd, tvRefresh, warn } = fakeDeps({
+        tvMetadataProvider: {
+          searchSeries: async () => [],
+          getSeries: async () => tvSeriesMeta(),
+          getSeasonEpisodes: async (_tmdbId, seasonNumber) => {
+            if (seasonNumber === 1 && failing) {
+              throw new TvMetadataError('rate_limited');
+            }
+            return [tvEpisode(seasonNumber, 1)];
+          },
+        },
+      });
+      const service = createAddRequestService(deps);
 
-      await createAddRequestService(deps).addSeries({ tmdbId: 95557, title: 'Severance (alt)' });
+      // The row stands, so an error answer would tell the agent it does not.
+      await expect(service.addSeries({ tmdbId: 95557 })).resolves.toMatchObject({
+        status: 'tracked',
+        created: true,
+        episodesSeeded: false,
+      });
+      expect(warn).toHaveBeenCalledWith(
+        { tmdbId: 95557, reason: 'rate_limited' },
+        expect.any(String),
+      );
+      expect(tvRefresh.state.episodes).toHaveLength(1);
 
-      expect(tvAdd.state.inserts).toEqual([{ tmdbId: 95557, title: 'Severance (alt)' }]);
+      await expect(service.addSeries({ tmdbId: 95557 })).resolves.toMatchObject({
+        created: false,
+        episodesSeeded: false,
+      });
+
+      failing = false;
+      await expect(service.addSeries({ tmdbId: 95557 })).resolves.toMatchObject({
+        created: false,
+        episodesSeeded: true,
+      });
+      expect(tvRefresh.state.episodes).toHaveLength(2);
+      expect(tvAdd.state.inserts).toHaveLength(1);
+    });
+
+    it('fails on a seeding error that is not the provider, and a re-add still seeds', async () => {
+      const { deps, tvRefresh } = fakeDeps();
+      const insertEpisode = tvRefresh.store.insertEpisode;
+      tvRefresh.store.insertEpisode = async () => {
+        throw new Error('db down');
+      };
+      const service = createAddRequestService(deps);
+
+      await expect(service.addSeries({ tmdbId: 95557 })).rejects.toThrow('db down');
+
+      tvRefresh.store.insertEpisode = insertEpisode;
+      await expect(service.addSeries({ tmdbId: 95557 })).resolves.toMatchObject({
+        created: false,
+        episodesSeeded: true,
+      });
+      expect(tvRefresh.state.episodes).toHaveLength(3);
+    });
+
+    describe('with an unmatched library row of the same title', () => {
+      const hit = (tmdbId: number, title = 'Severance') => ({
+        tmdbId,
+        title,
+        overview: null,
+        posterUrl: null,
+        firstAiredAt: null,
+      });
+      const withHits = (hits: ReturnType<typeof hit>[], rowIds: string[]) => {
+        const fakes = fakeDeps({
+          tvMetadataProvider: {
+            searchSeries: async () => hits,
+            getSeries: async () => tvSeriesMeta(),
+            getSeasonEpisodes: async (_tmdbId, seasonNumber) => [tvEpisode(seasonNumber, 1)],
+          },
+        });
+        fakes.tvAdd.state.unmatched = rowIds.map((id) => ({ id, title: 'Severance' }));
+        return fakes;
+      };
+
+      it('gives the row the id and seeds it instead of tracking the show twice', async () => {
+        const { deps, tvAdd, tvRefresh } = withHits([hit(95557), hit(1, 'Severance 2')], ['old']);
+
+        const outcome = await createAddRequestService(deps).addSeries({ tmdbId: 95557 });
+
+        expect(outcome).toMatchObject({ status: 'tracked', created: false, episodesSeeded: true });
+        expect(tvRefresh.state.adopted).toEqual([{ id: 'old', tmdbId: 95557 }]);
+        expect(tvAdd.state.inserts).toEqual([]);
+        expect(tvRefresh.state.seasons.map((season) => season.seriesId)).toEqual(['old', 'old']);
+      });
+
+      it.each([
+        ['several shows share the title', [hit(95557), hit(1)], ['old']],
+        ['several rows share the title', [hit(95557)], ['old', 'older']],
+      ])('answers title_conflict when %s, writing nothing', async (_case, hits, rowIds) => {
+        const { deps, tvAdd, tvRefresh } = withHits(hits, rowIds);
+
+        await expect(createAddRequestService(deps).addSeries({ tmdbId: 95557 })).resolves.toEqual({
+          status: 'title_conflict',
+        });
+        expect(tvRefresh.state.adopted).toEqual([]);
+        expect(tvAdd.state.inserts).toEqual([]);
+      });
+
+      it('tracks a new series when the title belongs to another show', async () => {
+        const { deps, tvAdd, tvRefresh } = withHits([hit(1)], ['old']);
+
+        await expect(
+          createAddRequestService(deps).addSeries({ tmdbId: 95557 }),
+        ).resolves.toMatchObject({ status: 'tracked', created: true });
+        expect(tvRefresh.state.adopted).toEqual([]);
+        expect(tvAdd.state.inserts).toHaveLength(1);
+      });
     });
 
     it('answers an existing row with created: false, without consulting the provider', async () => {
@@ -425,7 +567,7 @@ describe('add-request service (issue #218)', () => {
         .fn(async (): Promise<TvSeriesDetailRow | null> => seriesDetail())
         .mockResolvedValueOnce(null);
       const { deps } = fakeDeps({
-        tvAddStore: { findByTmdbId, insertTracked },
+        tvAddStore: { findByTmdbId, insertTracked, findUnmatchedByTitle: async () => [] },
         tvSeriesStore: { getSeriesDetail },
       });
 
@@ -449,7 +591,7 @@ describe('add-request service (issue #218)', () => {
         async (): Promise<TvSeriesDetailRow | null> => seriesDetail('winner-series'),
       );
       const { deps, tvRefresh } = fakeDeps({
-        tvAddStore: { findByTmdbId, insertTracked },
+        tvAddStore: { findByTmdbId, insertTracked, findUnmatchedByTitle: async () => [] },
         tvSeriesStore: { getSeriesDetail },
       });
 
@@ -483,7 +625,7 @@ describe('add-request service (issue #218)', () => {
       const outcome = await createAddRequestService(deps).addSeries({ tmdbId: 95557 });
 
       // The row stands and the sweep retries; the add itself succeeds.
-      expect(outcome).toMatchObject({ status: 'tracked', created: true });
+      expect(outcome).toMatchObject({ status: 'tracked', created: true, episodesSeeded: false });
       expect(warn).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledWith({ tmdbId: 95557 }, expect.any(String));
       expect(tvAdd.state.inserts).toHaveLength(1);
@@ -576,12 +718,66 @@ describe('add-request service (issue #218)', () => {
       expect(movieAdd.state.inserts[0]).toMatchObject({ collectionId: null, year: null });
     });
 
-    it('honours a title override', async () => {
-      const { deps, movieAdd } = fakeDeps();
+    describe('with an unmatched library row of the same title', () => {
+      const libraryRow = (overrides: Partial<MovieRow> = {}) => ({
+        id: 'old',
+        tmdbId: null,
+        title: 'Inception',
+        year: 2010,
+        mediaItemId: 'item-1',
+        ...overrides,
+      });
 
-      await createAddRequestService(deps).addMovie({ tmdbId: 27205, title: 'Inception (NT)' });
+      it('gives the row the id and metadata instead of tracking the movie twice', async () => {
+        const { deps, movieAdd, movieImport, movieRefresh } = fakeDeps();
+        movieImport.state.rows = [libraryRow()];
 
-      expect(movieAdd.state.inserts[0]?.title).toBe('Inception (NT)');
+        const outcome = await createAddRequestService(deps).addMovie({ tmdbId: 27205 });
+
+        expect(outcome).toMatchObject({
+          status: 'tracked',
+          created: false,
+          detail: { id: 'old' },
+        });
+        expect(movieImport.state.rows[0]?.tmdbId).toBe(27205);
+        expect(movieRefresh.state.updates).toEqual([
+          {
+            id: 'old',
+            values: {
+              overview: 'A thief who steals secrets dreams them.',
+              posterUrl: 'https://tmdb.example/inception.jpg',
+            },
+          },
+        ]);
+        expect(movieAdd.state.inserts).toEqual([]);
+      });
+
+      it.each([
+        ['the row has no year', [libraryRow({ year: null })]],
+        ['two rows fit', [libraryRow(), libraryRow({ id: 'older' })]],
+      ])('answers title_conflict when %s, writing nothing', async (_case, rows) => {
+        const { deps, movieAdd, movieImport } = fakeDeps();
+        movieImport.state.rows = rows;
+
+        await expect(createAddRequestService(deps).addMovie({ tmdbId: 27205 })).resolves.toEqual({
+          status: 'title_conflict',
+        });
+        expect(movieImport.state.rows.every((row) => row.tmdbId === null)).toBe(true);
+        expect(movieAdd.state.inserts).toEqual([]);
+      });
+
+      it.each([
+        ['from another year', libraryRow({ year: 1995 })],
+        ['matched to another movie', libraryRow({ tmdbId: 1 })],
+      ])('tracks a new movie beside one %s', async (_case, row) => {
+        const { deps, movieAdd, movieImport } = fakeDeps();
+        movieImport.state.rows = [row];
+
+        await expect(
+          createAddRequestService(deps).addMovie({ tmdbId: 27205 }),
+        ).resolves.toMatchObject({ status: 'tracked', created: true });
+        expect(movieAdd.state.inserts).toHaveLength(1);
+      });
     });
 
     it('answers an existing row with created: false, without consulting the provider', async () => {

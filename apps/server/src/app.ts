@@ -11,6 +11,7 @@ import {
 } from '@mediarr/module-tv';
 import {
   createMovieAddStore,
+  createMovieImportStore,
   createMovieLibraryStore,
   createMovieRefreshStore,
 } from '@mediarr/module-movies';
@@ -285,6 +286,7 @@ export function createApp(deps: AppDeps): Express {
       tvAddStore: createTvAddStore(deps.db),
       tvRefreshStore: createTvRefreshStore(deps.db),
       movieAddStore: createMovieAddStore(deps.db),
+      movieImportStore: createMovieImportStore(deps.db),
       movieRefreshStore: createMovieRefreshStore(deps.db),
       tvSeriesStore: mcpSeriesStore,
       movieLibraryStore: mcpMovieStore,

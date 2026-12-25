@@ -332,8 +332,8 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('get_missing')).toEqual(['limit', 'offset']);
       expect(shapeOf('search_metadata')).toEqual(['module', 'query']);
       expect(shapeOf('search_releases')).toEqual(['query', 'module', 'limit']);
-      expect(shapeOf('add_series')).toEqual(['tmdbId', 'title']);
-      expect(shapeOf('add_movie')).toEqual(['tmdbId', 'title']);
+      expect(shapeOf('add_series')).toEqual(['tmdbId']);
+      expect(shapeOf('add_movie')).toEqual(['tmdbId']);
     });
   });
 
@@ -932,18 +932,21 @@ describe('MCP add tools (issue #218)', () => {
     const addSeries = vi.fn(async (): Promise<AddSeriesOutcome> => ({
       status: 'tracked',
       created: true,
+      episodesSeeded: false,
       detail: seriesDetail(),
     }));
 
     const result = await tool(addDeps({ addSeries }), 'add_series').run(
-      { tmdbId: 95557, title: 'Severance' },
+      // A title is no input: the sweeps match releases against the tracked one.
+      { tmdbId: 95557, title: 'Severance (2022)' },
       ADMIN_CTX,
     );
 
-    expect(addSeries).toHaveBeenCalledWith({ tmdbId: 95557, title: 'Severance' });
+    expect(addSeries).toHaveBeenCalledWith({ tmdbId: 95557 });
     expect(result.isError).toBeUndefined();
     expect(payload(result)).toMatchObject({
       created: true,
+      episodesSeeded: false,
       series: { id: SERIES_ID, title: 'Severance', tmdbId: 95557 },
     });
   });
@@ -952,6 +955,7 @@ describe('MCP add tools (issue #218)', () => {
     const addSeries = vi.fn(async (): Promise<AddSeriesOutcome> => ({
       status: 'tracked',
       created: false,
+      episodesSeeded: true,
       detail: seriesDetail(),
     }));
 
@@ -961,7 +965,7 @@ describe('MCP add tools (issue #218)', () => {
     );
 
     expect(result.isError).toBeUndefined();
-    expect(payload(result)).toMatchObject({ created: false });
+    expect(payload(result)).toMatchObject({ created: false, episodesSeeded: true });
   });
 
   it('tracks a new movie and answers the detail DTO with created: true', async () => {
@@ -980,7 +984,19 @@ describe('MCP add tools (issue #218)', () => {
     });
   });
 
-  it('maps provider_not_configured and not_found outcomes to reason codes', async () => {
+  it('maps provider_not_configured, not_found and title_conflict to reason codes', async () => {
+    const conflict = addDeps({
+      addSeries: async () => ({ status: 'title_conflict' }),
+      addMovie: async () => ({ status: 'title_conflict' }),
+    });
+    expectToolError(
+      await tool(conflict, 'add_series').run({ tmdbId: 95557 }, ADMIN_CTX),
+      'title_conflict',
+    );
+    expectToolError(
+      await tool(conflict, 'add_movie').run({ tmdbId: 27205 }, ADMIN_CTX),
+      'title_conflict',
+    );
     expectToolError(
       await tool(addDeps(), 'add_series').run({ tmdbId: 95557 }, ADMIN_CTX),
       'provider_not_configured',
