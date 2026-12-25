@@ -3,9 +3,10 @@
  * Streamable HTTP wiring on a bare express app behind the real requireAuth
  * chain — the bearer resolver stands in for the token service, which is
  * slice A's tested surface — with the SDK's own client driving the protocol
- * paths, exactly as an agent would. Slice C's read tools register through
- * the real createMcpServer over neutral stub deps, so these tests prove the
- * wire registration shape and both auth paths end to end.
+ * paths, exactly as an agent would. Slice C's read tools and slice D's add
+ * tools register through the real createMcpServer over neutral stub deps,
+ * so these tests prove the wire registration shape, both auth paths, and
+ * the add tools' admin role gate end to end.
  */
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -30,13 +31,24 @@ import { mcpRoutes } from './routes.js';
 const servers: Server[] = [];
 
 const USER_ID = randomUUID();
+const ADMIN_USER_ID = randomUUID();
 const AGENT_TOKEN = `mdr_${'a'.repeat(43)}`;
+const ADMIN_TOKEN = `mdr_${'b'.repeat(43)}`;
 const MCP_ACCEPT = 'application/json, text/event-stream';
 
 const AGENT_SESSION: SessionData = {
   userId: USER_ID,
   username: 'agent-owner',
   role: 'user',
+  epoch: '0',
+  createdAt: '2026-12-19T00:00:00.000Z',
+};
+
+/** The admin half of the role gate the add tools enforce (issue #218). */
+const ADMIN_SESSION: SessionData = {
+  userId: ADMIN_USER_ID,
+  username: 'admin-owner',
+  role: 'admin',
   epoch: '0',
   createdAt: '2026-12-19T00:00:00.000Z',
 };
@@ -59,8 +71,9 @@ function fakeSessionStore(): SessionStore {
 /**
  * Neutral tool deps for the registration-level assertions: every store
  * answers empty and the unconfigured providers are null, so createMcpServer
- * registers the six read tools without touching anything real. Each tool's
- * behaviour is tools.test.ts's job.
+ * registers the read and add tools without touching anything real. Each
+ * tool's behaviour is tools.test.ts's job; the add stub answers
+ * provider_not_configured, which is what an ungated add call produces.
  */
 function stubToolDeps(): McpToolDeps {
   return {
@@ -93,6 +106,10 @@ function stubToolDeps(): McpToolDeps {
       getWork: async () => null,
       getEdition: async () => null,
     },
+    addRequest: {
+      addSeries: async () => ({ status: 'provider_not_configured' }),
+      addMovie: async () => ({ status: 'provider_not_configured' }),
+    },
     logger: { error: vi.fn() } as unknown as Logger,
   };
 }
@@ -112,16 +129,20 @@ function initializeBody(id = 1) {
 
 async function mount(createServer?: () => McpServer): Promise<{
   url: string;
-  live: Set<string>;
+  live: Map<string, SessionData>;
   sessionStore: SessionStore;
 }> {
   const sessionStore = fakeSessionStore();
-  // The bearer resolver stands in for the token service: AGENT_TOKEN
-  // resolves, everything else — including a token removed from `live` to
-  // simulate revocation — does not.
-  const live = new Set([AGENT_TOKEN]);
+  // The bearer resolver stands in for the token service: AGENT_TOKEN and
+  // ADMIN_TOKEN resolve to their sessions (the role-gate tests drive both),
+  // everything else — including a token removed from `live` to simulate
+  // revocation — does not.
+  const live = new Map<string, SessionData>([
+    [AGENT_TOKEN, AGENT_SESSION],
+    [ADMIN_TOKEN, ADMIN_SESSION],
+  ]);
   const resolveSession = async (plaintext: string): Promise<SessionData | null> =>
-    live.has(plaintext) ? AGENT_SESSION : null;
+    live.get(plaintext) ?? null;
   const app = express();
   // Mirrors app.ts: JSON bodies parsed before the routers run.
   app.use(express.json());
@@ -143,10 +164,10 @@ async function mount(createServer?: () => McpServer): Promise<{
   return { url: `http://127.0.0.1:${port}/api/v1/mcp`, live, sessionStore };
 }
 
-function sdkClient(url: string) {
+function sdkClient(url: string, token = AGENT_TOKEN) {
   const client = new Client({ name: 'mediarr-test-client', version: '0.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(url), {
-    requestInit: { headers: { authorization: `Bearer ${AGENT_TOKEN}` } },
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
   });
   return { client, transport };
 }
@@ -179,9 +200,9 @@ describe('MCP endpoint (issue #216)', () => {
       version: SERVER_VERSION,
     });
     expect(client.getInstructions()).toBe(MCP_INSTRUCTIONS);
-    // Slice C's read tools, registered through the real factory: the wire
-    // shape (names, converted input schemas, annotations) is what agents
-    // see. Mutation tools land in slices D/E.
+    // The read tools (slice C) and add tools (slice D), registered through
+    // the real factory: the wire shape (names, converted input schemas,
+    // annotations) is what agents see. Manage tools land in slice E.
     const tools = await client.listTools();
     expect(tools.tools.map((tool) => tool.name)).toEqual([
       'search_library',
@@ -190,15 +211,34 @@ describe('MCP endpoint (issue #216)', () => {
       'get_missing',
       'search_metadata',
       'search_releases',
+      'add_series',
+      'add_movie',
+    ]);
+    const READ_TOOLS = new Set([
+      'search_library',
+      'get_item',
+      'get_calendar',
+      'get_missing',
+      'search_metadata',
+      'search_releases',
     ]);
     for (const tool of tools.tools) {
-      expect(tool.annotations).toEqual({ readOnlyHint: true });
+      expect(tool.annotations).toEqual(
+        READ_TOOLS.has(tool.name)
+          ? { readOnlyHint: true }
+          : { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      );
     }
     expect(
       Object.keys(
         tools.tools.find((tool) => tool.name === 'search_library')?.inputSchema?.properties ?? {},
       ),
     ).toEqual(['query', 'module', 'limit']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'add_series')?.inputSchema?.properties ?? {},
+      ),
+    ).toEqual(['tmdbId']);
 
     // The bearer path reaches real tool execution end to end.
     const missing = await client.callTool({ name: 'get_missing', arguments: {} });
@@ -228,6 +268,31 @@ describe('MCP endpoint (issue #216)', () => {
     expect(jsonText(missing)).toEqual({ episodes: [], total: 0, truncated: false });
 
     await client.close();
+  });
+
+  it('gates the add tools by role: user tokens are forbidden, admin tokens reach the service', async () => {
+    const { url } = await mount();
+    // The user-role token passes auth but not the tool gate — the static
+    // reason code comes back and the stub service is never reached.
+    const { client: userClient, transport: userTransport } = sdkClient(url);
+    await userClient.connect(userTransport);
+    const forbidden = await userClient.callTool({
+      name: 'add_series',
+      arguments: { tmdbId: 95557 },
+    });
+    expect(jsonText(forbidden)).toEqual({ error: 'forbidden' });
+    await userClient.close();
+
+    // The admin token passes the gate: the neutral stub answers
+    // provider_not_configured, which only an ungated call can produce.
+    const { client: adminClient, transport: adminTransport } = sdkClient(url, ADMIN_TOKEN);
+    await adminClient.connect(adminTransport);
+    const reached = await adminClient.callTool({
+      name: 'add_movie',
+      arguments: { tmdbId: 27205 },
+    });
+    expect(jsonText(reached)).toEqual({ error: 'provider_not_configured' });
+    await adminClient.close();
   });
 
   it('rejects missing, invalid, and revoked tokens with the REST 401 envelope', async () => {

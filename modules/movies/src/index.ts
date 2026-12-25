@@ -76,6 +76,11 @@ export {
   type MovieLibraryStore,
   type MovieQualityProfileRow,
 } from './library/store.js';
+export {
+  createMovieAddStore,
+  type MovieAddStore,
+  type MovieTrackedInsert,
+} from './library/add-store.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runMovieRegrade, type MovieRegradeSummary } from './quality/regrade.js';
 export {
