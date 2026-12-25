@@ -49,7 +49,14 @@ function fakeStore(state: Partial<FakeState> = {}): MovieRefreshStore & { state:
 }
 
 function movieRow(overrides: Partial<MovieRefreshRow> = {}): MovieRefreshRow {
-  return { id: 'movie-1', tmdbId: 603, year: 1999, collectionId: null, ...overrides };
+  return {
+    id: 'movie-1',
+    tmdbId: 603,
+    year: 1999,
+    collectionId: null,
+    hasFile: true,
+    ...overrides,
+  };
 }
 
 function fakeProvider(getMovie: MovieMetadataProvider['getMovie']): MovieMetadataProvider {
@@ -140,6 +147,28 @@ describe('runMovieMetadataRefresh — write-through', () => {
     );
     // Every other value is null and the year exists — nothing to write.
     expect(hasYear.state.updates).toEqual([]);
+  });
+
+  it('follows a moved release date while the movie has no file', async () => {
+    const bare = { overview: null, posterUrl: null, collection: null };
+    const store = fakeStore({ movies: [movieRow({ year: 2026, hasFile: false })] });
+
+    await runMovieMetadataRefresh(
+      store,
+      fakeProvider(async () => meta({ ...bare, releaseDate: '2027-03-12' })),
+    );
+    expect(store.state.updates).toEqual([{ movieId: 'movie-1', values: { year: 2027 } }]);
+
+    // Unchanged or withdrawn dates write nothing.
+    await runMovieMetadataRefresh(
+      store,
+      fakeProvider(async () => meta({ ...bare, releaseDate: '2027-05-01' })),
+    );
+    await runMovieMetadataRefresh(
+      store,
+      fakeProvider(async () => meta({ ...bare, releaseDate: null })),
+    );
+    expect(store.state.updates).toHaveLength(1);
   });
 
   it('reuses an existing collection row and counts no link change when already linked', async () => {
