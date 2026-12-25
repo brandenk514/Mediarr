@@ -28,27 +28,11 @@ import { GrabError, type GrabService } from './service.js';
  * and /api/v1/books/grabs in app.ts — one service, module-explicit routes.
  */
 
-const TV_LIST_QUERY = z.object({
-  seriesId: z.string().uuid(),
-});
-
-const MOVIE_LIST_QUERY = z.object({
-  movieId: z.string().uuid(),
-});
-
-const MUSIC_LIST_QUERY = z.object({
-  albumId: z.string().uuid(),
-});
-
-const BOOK_LIST_QUERY = z.object({
-  bookId: z.string().uuid(),
-});
-
 /**
  * The wire mapping — the same boundary-validation posture as the
  * download-import surface: rows stay loose (the reason column is text),
  * the DTO schemas enforce the static vocabularies on the way out. The
- * shared fields map once; each module's mapper adds its scope id.
+ * shared fields map once; each module adds its scope id.
  */
 function grabDtoBase(row: DownloadGrabRowWithClient) {
   return {
@@ -69,56 +53,40 @@ function grabDtoBase(row: DownloadGrabRowWithClient) {
   };
 }
 
-function toDto(row: DownloadGrabRowWithClient) {
-  return {
-    // TV grabs always carry the series scope; the fallback only exists so
-    // the row shape (nullable for other modules' scope columns) typechecks.
-    seriesId: row.seriesId ?? '',
-    ...grabDtoBase(row),
-  };
-}
-
-function toMovieDto(row: DownloadGrabRowWithClient) {
-  return {
-    // Movie grabs always carry the movie scope (#145); same fallback note.
-    movieId: row.movieId ?? '',
-    ...grabDtoBase(row),
-  };
-}
-
-function toMusicDto(row: DownloadGrabRowWithClient) {
-  return {
-    // Music grabs always carry the album scope (#161); same fallback note.
-    albumId: row.albumId ?? '',
-    ...grabDtoBase(row),
-  };
-}
-
-function toBookDto(row: DownloadGrabRowWithClient) {
-  return {
-    // Book grabs always carry the book scope (#176); same fallback note.
-    bookId: row.bookId ?? '',
-    ...grabDtoBase(row),
-  };
-}
-
-export interface TvGrabRouteDeps {
+export interface GrabRouteDeps {
   service: GrabService;
 }
 
-export function tvGrabRoutes(deps: TvGrabRouteDeps): Router {
-  const router = Router();
+/** What one module's grab API does differently: its scope id and schemas. */
+interface GrabApi {
+  scope: 'seriesId' | 'movieId' | 'albumId' | 'bookId';
+  request: z.ZodType<Parameters<GrabService['grab']>[0]>;
+  grab: z.ZodType;
+  list: z.ZodType;
+  /** The scope's grab history, newest first. */
+  listByScope(id: string): Promise<DownloadGrabRowWithClient[]>;
+}
 
-  // The series' grab history, newest first.
+function grabRoutes(service: GrabService, api: GrabApi): Router {
+  const router = Router();
+  const listQuery = z.object({ [api.scope]: z.string().uuid() });
+  // A module's grabs always carry its scope; the fallback only exists so the
+  // row shape (nullable for other modules' scope columns) typechecks.
+  const toDto = (row: DownloadGrabRowWithClient) => ({
+    [api.scope]: row[api.scope] ?? '',
+    ...grabDtoBase(row),
+  });
+
   router.get('/', async (req, res, next) => {
     try {
-      const parsed = TV_LIST_QUERY.safeParse(req.query);
-      if (!parsed.success) {
+      const parsed = listQuery.safeParse(req.query);
+      const id = parsed.data?.[api.scope];
+      if (id === undefined) {
         res.status(400).json({ error: 'invalid_request' });
         return;
       }
-      const grabs = await deps.service.listBySeries(parsed.data.seriesId);
-      res.json(TV_GRAB_LIST_RESPONSE.parse({ grabs: grabs.map(toDto) }));
+      const grabs = await api.listByScope(id);
+      res.json(api.list.parse({ grabs: grabs.map(toDto) }));
     } catch (error) {
       next(error);
     }
@@ -126,12 +94,12 @@ export function tvGrabRoutes(deps: TvGrabRouteDeps): Router {
 
   router.post('/', async (req, res, next) => {
     try {
-      const parsed = TV_GRAB_REQUEST.safeParse(req.body);
+      const parsed = api.request.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: 'invalid_request' });
         return;
       }
-      res.status(201).json(TV_GRAB_DTO.parse(toDto(await deps.service.grab(parsed.data))));
+      res.status(201).json(api.grab.parse(toDto(await service.grab(parsed.data))));
     } catch (error) {
       respondError(res, next, error);
     }
@@ -140,133 +108,44 @@ export function tvGrabRoutes(deps: TvGrabRouteDeps): Router {
   return router;
 }
 
-export interface MovieGrabRouteDeps {
-  service: GrabService;
+export function tvGrabRoutes({ service }: GrabRouteDeps): Router {
+  return grabRoutes(service, {
+    scope: 'seriesId',
+    request: TV_GRAB_REQUEST,
+    grab: TV_GRAB_DTO,
+    list: TV_GRAB_LIST_RESPONSE,
+    listByScope: (id) => service.listBySeries(id),
+  });
 }
 
-/**
- * The movie grab API (#145): the movie-side mirror of tvGrabRoutes — same
- * static codes, same admin gating (the mount's concern), same wire
- * boundary, module-explicit scope id.
- */
-export function movieGrabRoutes(deps: MovieGrabRouteDeps): Router {
-  const router = Router();
-
-  // The movie's grab history, newest first.
-  router.get('/', async (req, res, next) => {
-    try {
-      const parsed = MOVIE_LIST_QUERY.safeParse(req.query);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_request' });
-        return;
-      }
-      const grabs = await deps.service.listByMovie(parsed.data.movieId);
-      res.json(MOVIE_GRAB_LIST_RESPONSE.parse({ grabs: grabs.map(toMovieDto) }));
-    } catch (error) {
-      next(error);
-    }
+export function movieGrabRoutes({ service }: GrabRouteDeps): Router {
+  return grabRoutes(service, {
+    scope: 'movieId',
+    request: MOVIE_GRAB_REQUEST,
+    grab: MOVIE_GRAB_DTO,
+    list: MOVIE_GRAB_LIST_RESPONSE,
+    listByScope: (id) => service.listByMovie(id),
   });
-
-  router.post('/', async (req, res, next) => {
-    try {
-      const parsed = MOVIE_GRAB_REQUEST.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_request' });
-        return;
-      }
-      res.status(201).json(MOVIE_GRAB_DTO.parse(toMovieDto(await deps.service.grab(parsed.data))));
-    } catch (error) {
-      respondError(res, next, error);
-    }
-  });
-
-  return router;
 }
 
-export interface MusicGrabRouteDeps {
-  service: GrabService;
+export function musicGrabRoutes({ service }: GrabRouteDeps): Router {
+  return grabRoutes(service, {
+    scope: 'albumId',
+    request: MUSIC_GRAB_REQUEST,
+    grab: MUSIC_GRAB_DTO,
+    list: MUSIC_GRAB_LIST_RESPONSE,
+    listByScope: (id) => service.listByAlbum(id),
+  });
 }
 
-/**
- * The music grab API (#161): the music-side mirror of movieGrabRoutes —
- * same static codes, same admin gating (the mount's concern), same wire
- * boundary, module-explicit scope id.
- */
-export function musicGrabRoutes(deps: MusicGrabRouteDeps): Router {
-  const router = Router();
-
-  // The album's grab history, newest first.
-  router.get('/', async (req, res, next) => {
-    try {
-      const parsed = MUSIC_LIST_QUERY.safeParse(req.query);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_request' });
-        return;
-      }
-      const grabs = await deps.service.listByAlbum(parsed.data.albumId);
-      res.json(MUSIC_GRAB_LIST_RESPONSE.parse({ grabs: grabs.map(toMusicDto) }));
-    } catch (error) {
-      next(error);
-    }
+export function bookGrabRoutes({ service }: GrabRouteDeps): Router {
+  return grabRoutes(service, {
+    scope: 'bookId',
+    request: BOOK_GRAB_REQUEST,
+    grab: BOOK_GRAB_DTO,
+    list: BOOK_GRAB_LIST_RESPONSE,
+    listByScope: (id) => service.listByBook(id),
   });
-
-  router.post('/', async (req, res, next) => {
-    try {
-      const parsed = MUSIC_GRAB_REQUEST.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_request' });
-        return;
-      }
-      res.status(201).json(MUSIC_GRAB_DTO.parse(toMusicDto(await deps.service.grab(parsed.data))));
-    } catch (error) {
-      respondError(res, next, error);
-    }
-  });
-
-  return router;
-}
-
-export interface BookGrabRouteDeps {
-  service: GrabService;
-}
-
-/**
- * The book grab API (#176): the books-side mirror of musicGrabRoutes —
- * same static codes, same admin gating (the mount's concern), same wire
- * boundary, module-explicit scope id.
- */
-export function bookGrabRoutes(deps: BookGrabRouteDeps): Router {
-  const router = Router();
-
-  // The book's grab history, newest first.
-  router.get('/', async (req, res, next) => {
-    try {
-      const parsed = BOOK_LIST_QUERY.safeParse(req.query);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_request' });
-        return;
-      }
-      const grabs = await deps.service.listByBook(parsed.data.bookId);
-      res.json(BOOK_GRAB_LIST_RESPONSE.parse({ grabs: grabs.map(toBookDto) }));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post('/', async (req, res, next) => {
-    try {
-      const parsed = BOOK_GRAB_REQUEST.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'invalid_request' });
-        return;
-      }
-      res.status(201).json(BOOK_GRAB_DTO.parse(toBookDto(await deps.service.grab(parsed.data))));
-    } catch (error) {
-      respondError(res, next, error);
-    }
-  });
-
-  return router;
 }
 
 function respondError(res: Response, next: NextFunction, error: unknown): void {
