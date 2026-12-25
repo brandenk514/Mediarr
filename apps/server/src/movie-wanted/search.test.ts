@@ -370,14 +370,13 @@ describe('runMovieWantedSearch — gating and budget', () => {
 });
 
 describe('runMovieWantedSearch — profile resolution', () => {
-  it('reads the assigned profile once per movie', async () => {
+  it('reads a profile once, however many movies it is assigned to', async () => {
     const h = createHarness({
       wanted: [movieRow({ movieId: 'movie-1' }), movieRow({ movieId: 'movie-2' })],
       searchResults: [],
     });
     await runMovieWantedSearch(h.deps, logger);
-    // The cache is per-movie (each movie's assignment is its own read).
-    expect(h.profileGetCalls).toEqual([PROFILE_ID, PROFILE_ID]);
+    expect(h.profileGetCalls).toEqual([PROFILE_ID]);
   });
 
   it('reads the default directly for a movie without an assigned profile', async () => {

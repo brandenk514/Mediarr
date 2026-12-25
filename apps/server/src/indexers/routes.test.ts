@@ -184,14 +184,14 @@ describe('indexer config routes (issue #76)', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as Array<Record<string, unknown>>;
     expect(Array.isArray(body)).toBe(true);
-    // Slice F (#246) adds definitions; the proof definition is the stable
-    // anchor, so the assertion is contain-equal rather than a full match.
     expect(body).toContainEqual({
-      id: 'proof-table',
-      displayName: 'Proof Table (framework fixture)',
+      id: 'nyaa',
+      displayName: 'Nyaa',
       format: 'html',
-      defaultBaseUrl: 'https://proof.example.org',
+      defaultBaseUrl: 'https://nyaa.si',
     });
+    // Real sites only: the framework's test definition is not on offer (#401).
+    expect(body.map(({ id }) => id)).not.toContain('proof-table');
   });
 
   it('creates with 201, applies request defaults, and normalizes the URL', async () => {
