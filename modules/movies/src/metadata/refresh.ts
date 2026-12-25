@@ -16,7 +16,10 @@ import type { MovieMetadataValues, MovieRefreshStore } from './refresh-store.js'
  * the provider leaves an existing value alone. That includes collections —
  * a movie TMDB reports without one KEEPS its existing link, because null
  * means "the provider has nothing to say", not "membership removed".
- * The year is backfill-only: the server/filename year (#144) always wins.
+ * The year of a movie with a file is backfill-only: the server/filename
+ * year (#144) always wins. Without a file the year came from the provider
+ * (add_movie, #218), so it follows the provider when a release date moves —
+ * the wanted sweep skips releases that carry another year.
  */
 
 export interface MovieMetadataRefreshSummary {
@@ -76,10 +79,10 @@ export async function runMovieMetadataRefresh(
       const values: MovieMetadataValues = {};
       if (meta.overview !== null) values.overview = meta.overview;
       if (meta.posterUrl !== null) values.posterUrl = meta.posterUrl;
-      // The year is backfill-only: the server/filename year (#144) wins.
-      if (movie.year === null) {
+      // Backfill-only once a file backs the row: its year (#144) wins.
+      if (movie.year === null || !movie.hasFile) {
         const year = toReleaseYear(meta.releaseDate);
-        if (year !== null) values.year = year;
+        if (year !== null && year !== movie.year) values.year = year;
       }
       if (meta.collection !== null) {
         let collection = await store.findCollectionByTmdbId(meta.collection.tmdbId);

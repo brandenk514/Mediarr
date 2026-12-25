@@ -16,18 +16,18 @@ import {
 
 describe('scraper definition registry (#244, #246)', () => {
   it('resolves built-ins by id and refuses unknown ids', () => {
-    expect(resolveScraperDefinition('proof-table')?.id).toBe('proof-table');
     expect(resolveScraperDefinition('tpb')?.id).toBe('tpb');
     expect(resolveScraperDefinition('nyaa')?.id).toBe('nyaa');
     expect(resolveScraperDefinition('1337x')?.id).toBe('1337x');
     expect(resolveScraperDefinition('no-such-site')).toBeUndefined();
+    // The framework's test definition used to ship as a real one (#401).
+    expect(resolveScraperDefinition('proof-table')).toBeUndefined();
     expect(resolveScraperDefinition(undefined)).toBeUndefined();
   });
 
   it('reports which built-ins declare the solver (#245)', () => {
     // 1337x is Cloudflare-challenged (verified 2026-12-20); the API- and
     // HTML-reachable sites declare no solver.
-    expect(definitionNeedsSolver('proof-table')).toBe(false);
     expect(definitionNeedsSolver('tpb')).toBe(false);
     expect(definitionNeedsSolver('nyaa')).toBe(false);
     expect(definitionNeedsSolver('1337x')).toBe(true);
@@ -73,12 +73,6 @@ describe('scraper definition registry (#244, #246)', () => {
 
   it('lists the built-ins as settings-UI summaries', () => {
     expect(listScraperDefinitions()).toEqual([
-      {
-        id: 'proof-table',
-        displayName: 'Proof Table (framework fixture)',
-        format: 'html',
-        defaultBaseUrl: 'https://proof.example.org',
-      },
       {
         id: 'tpb',
         displayName: 'The Pirate Bay (apibay API)',
