@@ -1,10 +1,11 @@
 /**
- * Tool-layer tests for the MCP read tools (issue #217, M16 slice C): the
- * per-tool behaviour against fake stores/providers — the same fake-seam
- * discipline the module router tests use — plus the error paths and the
- * internal-failure guard. The registration shape over the real SDK
- * (names, converted JSON schemas, annotations) is asserted in
- * routes.test.ts, where the transport runs.
+ * Tool-layer tests for the MCP tools: the read tools (issue #217, M16
+ * slice C) and the add mutations (issue #218, slice D) — per-tool behaviour
+ * against fake stores/providers, the add tools' admin role gate and
+ * idempotent outcomes, the error paths and the internal-failure guard. The
+ * same fake-seam discipline the module router tests use. The registration
+ * shape over the real SDK (names, converted JSON schemas, annotations) is
+ * asserted in routes.test.ts, where the transport runs.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -23,7 +24,17 @@ import type {
 } from '@mediarr/module-music';
 import type { MovieDetailRow } from '@mediarr/module-movies';
 import type { Logger } from '../lib/logger.js';
-import { createMcpTools, type McpToolDefinition, type McpToolDeps } from './tools.js';
+import type {
+  AddMovieOutcome,
+  AddRequestService,
+  AddSeriesOutcome,
+} from './add-request.js';
+import {
+  createMcpTools,
+  type McpToolContext,
+  type McpToolDefinition,
+  type McpToolDeps,
+} from './tools.js';
 
 // RFC-4122 v4-shaped ids: z.string().uuid() guards every library id the
 // tools accept, and the fixtures stay readable.
@@ -261,6 +272,11 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
       getWork: async () => null,
       getEdition: async () => null,
     },
+    /** Neutral add stub: the add-tool tests override what they assert on. */
+    addRequest: {
+      addSeries: async () => ({ status: 'provider_not_configured' }),
+      addMovie: async () => ({ status: 'provider_not_configured' }),
+    },
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     ...overrides,
   };
@@ -289,7 +305,7 @@ function expectToolError(result: CallToolResult, code: string): void {
 
 describe('MCP read tools (issue #217)', () => {
   describe('registration', () => {
-    it('registers the six read tools in order, each with an agent-facing description', () => {
+    it('registers the read and add tools in order, each with an agent-facing description', () => {
       const tools = createMcpTools(stubDeps());
       expect(tools.map((t) => t.name)).toEqual([
         'search_library',
@@ -298,6 +314,8 @@ describe('MCP read tools (issue #217)', () => {
         'get_missing',
         'search_metadata',
         'search_releases',
+        'add_series',
+        'add_movie',
       ]);
       for (const definition of tools) {
         expect(definition.description.length).toBeGreaterThan(0);
@@ -314,6 +332,8 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('get_missing')).toEqual(['limit', 'offset']);
       expect(shapeOf('search_metadata')).toEqual(['module', 'query']);
       expect(shapeOf('search_releases')).toEqual(['query', 'module', 'limit']);
+      expect(shapeOf('add_series')).toEqual(['tmdbId', 'title']);
+      expect(shapeOf('add_movie')).toEqual(['tmdbId', 'title']);
     });
   });
 
@@ -870,5 +890,152 @@ describe('MCP read tools (issue #217)', () => {
       expectToolError(result, 'internal_error');
       expect(errorSpy).toHaveBeenCalledOnce();
     });
+  });
+});
+
+describe('MCP add tools (issue #218)', () => {
+  const ADMIN_CTX: McpToolContext = {
+    userId: SERIES_ID,
+    username: 'admin-owner',
+    role: 'admin',
+  };
+  const USER_CTX: McpToolContext = {
+    userId: MOVIE_ID,
+    username: 'agent-owner',
+    role: 'user',
+  };
+
+  /** Neutral add stubs: each test overrides the method it drives. */
+  function addDeps(overrides: Partial<AddRequestService> = {}): McpToolDeps {
+    return stubDeps({
+      addRequest: {
+        addSeries: async () => ({ status: 'provider_not_configured' }),
+        addMovie: async () => ({ status: 'provider_not_configured' }),
+        ...overrides,
+      },
+    });
+  }
+
+  it('answers forbidden for non-admin callers and a missing context, before touching the service', async () => {
+    const addSeries = vi.fn(async (): Promise<AddSeriesOutcome> => ({ status: 'not_found' }));
+    const addMovie = vi.fn(async (): Promise<AddMovieOutcome> => ({ status: 'not_found' }));
+    const deps = addDeps({ addSeries, addMovie });
+
+    expectToolError(await tool(deps, 'add_series').run({ tmdbId: 95557 }, USER_CTX), 'forbidden');
+    expectToolError(await tool(deps, 'add_series').run({ tmdbId: 95557 }), 'forbidden');
+    expectToolError(await tool(deps, 'add_movie').run({ tmdbId: 27205 }, null), 'forbidden');
+    expect(addSeries).not.toHaveBeenCalled();
+    expect(addMovie).not.toHaveBeenCalled();
+  });
+
+  it('tracks a new series and answers the detail DTO with created: true', async () => {
+    const addSeries = vi.fn(async (): Promise<AddSeriesOutcome> => ({
+      status: 'tracked',
+      created: true,
+      detail: seriesDetail(),
+    }));
+
+    const result = await tool(addDeps({ addSeries }), 'add_series').run(
+      { tmdbId: 95557, title: 'Severance' },
+      ADMIN_CTX,
+    );
+
+    expect(addSeries).toHaveBeenCalledWith({ tmdbId: 95557, title: 'Severance' });
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toMatchObject({
+      created: true,
+      series: { id: SERIES_ID, title: 'Severance', tmdbId: 95557 },
+    });
+  });
+
+  it('answers created: false when the series is already tracked', async () => {
+    const addSeries = vi.fn(async (): Promise<AddSeriesOutcome> => ({
+      status: 'tracked',
+      created: false,
+      detail: seriesDetail(),
+    }));
+
+    const result = await tool(addDeps({ addSeries }), 'add_series').run(
+      { tmdbId: 95557 },
+      ADMIN_CTX,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toMatchObject({ created: false });
+  });
+
+  it('tracks a new movie and answers the detail DTO with created: true', async () => {
+    const addMovie = vi.fn(async (): Promise<AddMovieOutcome> => ({
+      status: 'tracked',
+      created: true,
+      detail: movieDetail(),
+    }));
+
+    const result = await tool(addDeps({ addMovie }), 'add_movie').run({ tmdbId: 27205 }, ADMIN_CTX);
+
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toMatchObject({
+      created: true,
+      movie: { id: MOVIE_ID, title: 'Inception', tmdbId: 27205 },
+    });
+  });
+
+  it('maps provider_not_configured and not_found outcomes to reason codes', async () => {
+    expectToolError(
+      await tool(addDeps(), 'add_series').run({ tmdbId: 95557 }, ADMIN_CTX),
+      'provider_not_configured',
+    );
+    expectToolError(
+      await tool(addDeps({ addMovie: async () => ({ status: 'not_found' }) }), 'add_movie').run(
+        { tmdbId: 27205 },
+        ADMIN_CTX,
+      ),
+      'not_found',
+    );
+  });
+
+  it('maps provider failures to their static reason codes', async () => {
+    const deps = addDeps({
+      addSeries: async () => {
+        throw new TvMetadataError('rate_limited');
+      },
+      addMovie: async () => {
+        throw new MovieMetadataError('unauthorized');
+      },
+    });
+
+    expectToolError(await tool(deps, 'add_series').run({ tmdbId: 95557 }, ADMIN_CTX), 'rate_limited');
+    expectToolError(
+      await tool(deps, 'add_movie').run({ tmdbId: 27205 }, ADMIN_CTX),
+      'unauthorized',
+    );
+  });
+
+  it('guards escaping failures like the read tools', async () => {
+    const errorSpy = vi.fn();
+    const deps = stubDeps({
+      logger: { error: errorSpy } as unknown as Logger,
+      addRequest: {
+        addSeries: async () => {
+          throw new Error('db down');
+        },
+        addMovie: async () => ({ status: 'not_found' }),
+      },
+    });
+
+    const result = await tool(deps, 'add_series').run({ tmdbId: 95557 }, ADMIN_CTX);
+
+    expectToolError(result, 'internal_error');
+    expect(errorSpy).toHaveBeenCalledOnce();
+  });
+
+  it('re-parses the input and guards schema failures', async () => {
+    const errorSpy = vi.fn();
+    const deps = stubDeps({ logger: { error: errorSpy } as unknown as Logger });
+
+    const result = await tool(deps, 'add_series').run({ tmdbId: 'not-a-number' }, ADMIN_CTX);
+
+    expectToolError(result, 'internal_error');
+    expect(errorSpy).toHaveBeenCalledOnce();
   });
 });

@@ -1,8 +1,10 @@
 /**
- * MCP read tools (issue #217, M16 slice C): the read-only surface agents
- * use before any mutation — library search and detail, the TV calendar and
- * missing views, provider metadata search, and the indexer release
- * fan-out. Mutations (the add-new and manage tools) land with slices D/E.
+ * MCP tools: the read-only surface agents use before any mutation (issue
+ * #217, M16 slice C) — library search and detail, the TV calendar and
+ * missing views, provider metadata search, and the indexer release fan-out
+ * — plus the add-new mutations of slice D (issue #218), which track a
+ * provider item as a monitored library row. The manage tools land with
+ * slice E.
  *
  * Two disciplines carry over from the REST routes: every success validates
  * against a shared DTO before serializing, and every failure answers a
@@ -19,13 +21,15 @@
  * themselves are stateless and built once by app.ts.
  */
 import { z } from 'zod';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import type { IndexerSearch } from '@mediarr/module-api';
 import {
   BOOK_BOOK_DETAIL_DTO,
   BOOK_LIBRARY_DETAIL_DTO,
   BOOK_METADATA_SEARCH_HIT,
   LIBRARY_SEARCH_RESPONSE,
+  MCP_ADD_MOVIE_RESPONSE,
+  MCP_ADD_SERIES_RESPONSE,
   MCP_CALENDAR_RESPONSE,
   MCP_MISSING_RESPONSE,
   MCP_RELEASE_SEARCH_RESPONSE,
@@ -68,6 +72,11 @@ import {
 } from '@mediarr/module-books';
 import type { Logger } from '../lib/logger.js';
 import type { LibrarySearch } from './library-search.js';
+import type {
+  AddMovieOutcome,
+  AddRequestService,
+  AddSeriesOutcome,
+} from './add-request.js';
 
 export interface McpToolDeps {
   librarySearch: LibrarySearch;
@@ -83,21 +92,39 @@ export interface McpToolDeps {
   booksMetadataProvider: BooksMetadataProvider;
   /** The module-capability indexer fan-out; absent when the server wires none. */
   indexerSearch?: IndexerSearch;
+  /** The add-request service (slice D, #218) behind add_series / add_movie. */
+  addRequest: AddRequestService;
   logger: Logger;
 }
 
 /**
+ * The caller a tool runs for — the session mcpAuthContext resolved, mapped
+ * from the SDK's per-request AuthInfo (server.ts). Mutation tools gate on
+ * `role`: slice D's add tools are admin-only, and slice E's manage tools
+ * reuse the same seam.
+ */
+export interface McpToolContext {
+  userId: string;
+  username: string;
+  role: 'admin' | 'user';
+}
+
+/**
  * A tool as the endpoint registers it: name, agent-facing description, the
- * zod raw shape the SDK converts to the JSON inputSchema, and the handler.
- * The handler re-parses its args with the same schema — the SDK's protocol
- * validation already ran, and the re-parse is what types the internals (and
- * keeps direct calls in tests honest).
+ * zod raw shape the SDK converts to the JSON inputSchema, the wire
+ * annotations, and the handler. The handler re-parses its args with the
+ * same schema — the SDK's protocol validation already ran, and the re-parse
+ * is what types the internals (and keeps direct calls in tests honest).
  */
 export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchema?: z.ZodRawShape;
-  run(args: Record<string, unknown>): Promise<CallToolResult>;
+  annotations: ToolAnnotations;
+  run(
+    args: Record<string, unknown>,
+    ctx?: McpToolContext | null,
+  ): Promise<CallToolResult>;
 }
 
 /**
@@ -107,6 +134,7 @@ export interface McpToolDefinition {
  */
 type ToolErrorCode =
   | 'not_found'
+  | 'forbidden'
   | 'provider_not_configured'
   | 'indexer_search_unavailable'
   | 'invalid_window'
@@ -208,6 +236,13 @@ const SEARCH_RELEASES_INPUT = z.object({
   module: MODULE_SCHEMA,
   limit: RELEASE_LIMIT_SCHEMA.optional(),
 });
+// Matches the module routes' TMDB id bounds (issues #23/#34). The display
+// title is an optional override — the provider's title is the default.
+const TMDB_ID_SCHEMA = z.coerce.number().int().positive().max(2_147_483_647);
+const ADD_ITEM_INPUT = z.object({
+  tmdbId: TMDB_ID_SCHEMA,
+  title: z.string().trim().min(1).max(200).optional(),
+});
 
 /** Default search_library cap per entity type; the REST grids paginate none. */
 const SEARCH_LIMIT_DEFAULT = 25;
@@ -250,6 +285,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'to narrow to one media type. Every entity type contributes at most limit hits (default 25), ' +
         'best title matches first; truncated is true when more matched.',
       inputSchema: SEARCH_LIBRARY_INPUT.shape,
+      annotations: { readOnlyHint: true },
       run: async (args) => {
         const input = SEARCH_LIBRARY_INPUT.parse(args);
         const response = await deps.librarySearch.search({
@@ -267,6 +303,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'Music and books resolve artist/author and album/book alike from the same id; answers ' +
         'not_found when no tracked entity has the id.',
       inputSchema: GET_ITEM_INPUT.shape,
+      annotations: { readOnlyHint: true },
       run: async (args) => {
         const input = GET_ITEM_INPUT.parse(args);
         const now = new Date();
@@ -332,6 +369,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'start (or after today when the start is missing too). Windows are capped at 366 days. Answers ' +
         'at most limit episodes (default 100) by air date; when truncated is true, pass offset for more.',
       inputSchema: GET_CALENDAR_INPUT.shape,
+      annotations: { readOnlyHint: true },
       run: async (args) => {
         const input = GET_CALENDAR_INPUT.parse(args);
         const startProvided = input.start !== undefined && input.start.trim() !== '';
@@ -376,6 +414,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'oldest first. Specials (season 0) are left out. Answers at most limit episodes (default 100); ' +
         'total counts them all, and when truncated is true, pass offset for more.',
       inputSchema: GET_MISSING_INPUT.shape,
+      annotations: { readOnlyHint: true },
       run: async (args) => {
         const input = GET_MISSING_INPUT.parse(args);
         const episodes = await deps.tvCalendarStore.listMissingEpisodes(new Date());
@@ -396,6 +435,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'provider_not_configured until the server has a TMDB API key), MusicBrainz for music ' +
         'artists, OpenLibrary for books.',
       inputSchema: SEARCH_METADATA_INPUT.shape,
+      annotations: { readOnlyHint: true },
       run: async (args) => {
         const input = SEARCH_METADATA_INPUT.parse(args);
         switch (input.module) {
@@ -432,6 +472,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'first; total counts them all. Download links are left out because they can carry indexer ' +
         'credentials. Answers indexer_search_unavailable when the server has no indexer search wired.',
       inputSchema: SEARCH_RELEASES_INPUT.shape,
+      annotations: { readOnlyHint: true },
       run: async (args) => {
         const input = SEARCH_RELEASES_INPUT.parse(args);
         const indexerSearch = deps.indexerSearch;
@@ -456,6 +497,88 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         );
       },
     },
+    {
+      name: 'add_series',
+      description:
+        'Track a new TV series from TMDB: the provider id (search_metadata returns it) becomes ' +
+        'a monitored, tracked series — seasons and episodes seeded from TMDB, so aired episodes ' +
+        'without files show in get_missing immediately. Admin tokens only. Re-adding an ' +
+        'already-tracked series is idempotent: created is false and the existing item comes ' +
+        'back. Answers provider_not_configured without a TMDB API key, not_found when the ' +
+        'provider does not know the id.',
+      inputSchema: ADD_ITEM_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = ADD_ITEM_INPUT.parse(args);
+        let outcome: AddSeriesOutcome;
+        try {
+          outcome = await deps.addRequest.addSeries(input);
+        } catch (error) {
+          const reason = metadataToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        switch (outcome.status) {
+          case 'provider_not_configured':
+            return toolError('provider_not_configured');
+          case 'not_found':
+            return toolError('not_found');
+          case 'tracked':
+            return toolResult(
+              MCP_ADD_SERIES_RESPONSE.parse({
+                created: outcome.created,
+                series: toSeriesDetailDto(outcome.detail),
+              }),
+            );
+        }
+      },
+    },
+    {
+      name: 'add_movie',
+      description:
+        'Track a new movie from TMDB: the provider id (search_metadata returns it) becomes a ' +
+        'monitored, tracked movie — linked to its franchise collection when TMDB reports one — ' +
+        'so it shows in the missing and wanted views until a file is imported. Admin tokens ' +
+        'only. Re-adding an already-tracked movie is idempotent: created is false and the ' +
+        'existing item comes back. Answers provider_not_configured without a TMDB API key, ' +
+        'not_found when the provider does not know the id.',
+      inputSchema: ADD_ITEM_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = ADD_ITEM_INPUT.parse(args);
+        let outcome: AddMovieOutcome;
+        try {
+          outcome = await deps.addRequest.addMovie(input);
+        } catch (error) {
+          const reason = metadataToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        switch (outcome.status) {
+          case 'provider_not_configured':
+            return toolError('provider_not_configured');
+          case 'not_found':
+            return toolError('not_found');
+          case 'tracked':
+            return toolResult(
+              MCP_ADD_MOVIE_RESPONSE.parse({
+                created: outcome.created,
+                movie: toMovieDetailDto(outcome.detail),
+              }),
+            );
+        }
+      },
+    },
   ];
 
   // The guard: the SDK would surface a thrown error's message to the agent
@@ -463,9 +586,12 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
   // a static internal_error here, logged server-side instead.
   return definitions.map((tool) => ({
     ...tool,
-    run: async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    run: async (
+      args: Record<string, unknown>,
+      ctx?: McpToolContext | null,
+    ): Promise<CallToolResult> => {
       try {
-        return await tool.run(args);
+        return await tool.run(args, ctx);
       } catch (error) {
         deps.logger.error({ err: error }, `MCP tool ${tool.name} failed`);
         return toolError('internal_error');
