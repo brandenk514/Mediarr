@@ -4,6 +4,7 @@ import type { GrabService } from '../grabs/service.js';
 import { isGrabbableLink } from '../grabs/service.js';
 import { isGuidBlocked, pickBetterRelease, searchErrorCode } from '../grabs/release-selection.js';
 import { RECENT_IMPORT_GRAB_WINDOW_MS, type DownloadGrabStore } from '../grabs/store.js';
+import type { MagnetResolver } from '../indexers/resolver.js';
 import type { IndexerSearchService } from '../indexers/search.js';
 import type { IndexerStore } from '../indexers/store.js';
 import type { Logger } from '../lib/logger.js';
@@ -54,6 +55,13 @@ export interface WantedSweepDeps {
   /** The early bail: no enabled indexer means nothing to search. */
   indexerStore: Pick<IndexerStore, 'list'>;
   profileStore: Pick<QualityProfileStore, 'getById' | 'getDefault'>;
+  /**
+   * Detail-page magnet resolution (#252): a release whose link the
+   * resolver's gate accepts passes the release filter even though
+   * isGrabbableLink rejects it — the same check the grab service runs,
+   * with no request. Absent = the strict link rule only.
+   */
+  detailResolver?: Pick<MagnetResolver, 'canResolve'>;
 }
 
 /** The chosen release, as every grab request carries it. */
@@ -153,7 +161,15 @@ async function findRelease<Row, Quality>(
 
   let best: IndexerRelease | null = null;
   for (const release of results) {
-    if (!isGrabbableLink(release.downloadUrl) || !sweep.matches(release.title, row)) {
+    // The link rule (#29) or the resolver's gate (#252): a detail-page
+    // link the resolver could handle passes the filter — the same check
+    // the grab service runs, with no request. isGrabbableLink stays
+    // strict; the gate never fetches.
+    const grabbable =
+      isGrabbableLink(release.downloadUrl) ||
+      (deps.detailResolver !== undefined &&
+        (await deps.detailResolver.canResolve(release.downloadUrl)));
+    if (!grabbable || !sweep.matches(release.title, row)) {
       continue;
     }
     // Quality-profile enforcement (#110): an ungraded release never

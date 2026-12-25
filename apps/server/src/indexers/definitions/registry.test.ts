@@ -39,6 +39,15 @@ describe('scraper definition registry (#244, #246)', () => {
     expect(SCRAPER_DEFINITIONS.size).toBe(listScraperDefinitions().length);
   });
 
+  it('declares the detail-page resolver where the rows need it (#252)', () => {
+    // 1337x rows link only to their detail page; tpb and nyaa rows carry
+    // grabbable links directly (a magnet template and direct downloads),
+    // so neither declares a detail page.
+    expect(resolveScraperDefinition('1337x')?.detailPage).toBeDefined();
+    expect(resolveScraperDefinition('tpb')?.detailPage).toBeUndefined();
+    expect(resolveScraperDefinition('nyaa')?.detailPage).toBeUndefined();
+  });
+
   it('passes every defaultBaseUrl through the normalizeIndexerUrl posture', () => {
     for (const definition of SCRAPER_DEFINITIONS.values()) {
       // The normalizer throws IndexerError(400) on non-http schemes,
@@ -62,6 +71,12 @@ describe('scraper definition registry (#244, #246)', () => {
         expect(definition.pagination.maxRequests).toBeGreaterThanOrEqual(1);
         // A pagination declaration only means something with {page}.
         expect(definition.searchPath).toContain('{page}');
+      }
+      if (definition.detailPage !== undefined) {
+        // The resolver fetches only what the pattern names — the anchor
+        // keeps a stray path prefix from widening the gate (#252).
+        expect(definition.detailPage.pathPattern.startsWith('^')).toBe(true);
+        expect(definition.detailPage.magnet.selector).not.toBe('');
       }
       if (definition.searchPath.includes('{category}')) {
         // A category placeholder requires an explicit mapping — auto

@@ -25,8 +25,9 @@ export interface GrabErrorLabels {
 /**
  * Error text for the grab button (issue #29/#145): the codes a user can
  * act on get specific sentences — an ungrabbable link, a missing
- * acquisition default, a vanished scope, and the download-client's own
- * refusals. The codes are static server-side; none leaks upstream text.
+ * acquisition default, a vanished scope, the resolution verdicts (#252),
+ * and the download-client's own refusals. The codes are static
+ * server-side; none leaks upstream text.
  */
 export function grabErrorText(error: unknown, labels: GrabErrorLabels): string {
   if (error instanceof ApiError) {
@@ -39,6 +40,17 @@ export function grabErrorText(error: unknown, labels: GrabErrorLabels): string {
     }
     if (code === 'not_found') {
       return `The ${labels.scope} or download client no longer exists.`;
+    }
+    // Resolution verdicts (#252) — the 502/503 fallbacks below describe
+    // the download client, which is never reached when resolution fails.
+    if (code === 'link_unresolved') {
+      return 'Couldn’t resolve this release’s magnet from its detail page — the indexer may have removed it.';
+    }
+    if (code === 'solver_unreachable') {
+      return 'The Cloudflare solver didn’t answer — check it in Settings → Infrastructure.';
+    }
+    if (code === 'indexer_unavailable') {
+      return 'The indexer’s site didn’t deliver this release’s page — it may be down or blocking requests. Try again later.';
     }
     if (error.status === 502) {
       return 'The download client didn’t accept the torrent — check its health in Settings.';

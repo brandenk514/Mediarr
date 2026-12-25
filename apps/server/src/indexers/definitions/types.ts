@@ -41,6 +41,33 @@ export interface ScraperPagination {
   maxRequests: number;
 }
 
+/**
+ * The detail-page declaration (issue #252): a site whose search rows link
+ * only to their detail page — the page that carries the magnet — declares
+ * how detail pages are recognized and where the magnet lives, so the grab
+ * layer resolves a row at grab time (one solver round-trip per grab)
+ * instead of rejecting the row's link. Only definitions whose rows carry
+ * no grabbable link declare it; the framework stays neutral about what a
+ * site exposes.
+ */
+export interface ScraperDetailPage {
+  /**
+   * Regex the detail-page URL's pathname must match — code-reviewed like
+   * every other definition regex, kept linear, and anchored at the start
+   * (the registry test enforces the anchor). The resolver pairs it with
+   * the row's stored base URL: only links on an enabled indexer's own
+   * origin, on a path this pattern matches, are ever fetched.
+   */
+  pathPattern: string;
+  /**
+   * The magnet field on the detail page — a ScraperFieldMapping within
+   * the page document (typically the href of the magnet link). The
+   * resolved value must be a magnet carrying a 40-hex info hash; anything
+   * else fails the grab as an unresolved link.
+   */
+  magnet: ScraperFieldMapping;
+}
+
 export interface ScraperDefinition {
   /** Stable site id — what an indexer row's `definition` column stores. */
   id: string;
@@ -90,9 +117,12 @@ export interface ScraperDefinition {
     title: ScraperFieldMapping;
     /**
      * The grabbable link — a magnet: URI or an href resolving to an
-     * http(s) .torrent download. A definition that maps a comments-page
-     * href yields rows the grab layer rejects (isGrabbableLink, M10); the
-     * framework stays neutral about what a site exposes.
+     * http(s) .torrent download. A definition that maps a detail-page
+     * href instead declares `detailPage` below, and the grab layer
+     * resolves the magnet at grab time (#252); a link neither shape
+     * produces (a comments page, an .nzb) is rejected by the grab layer
+     * (isGrabbableLink, M10). The framework stays neutral about what a
+     * site exposes.
      */
     downloadUrl: ScraperFieldMapping;
     /**
@@ -113,4 +143,12 @@ export interface ScraperDefinition {
    */
   categories?: Record<string, string | number>;
   pagination?: ScraperPagination;
+  /**
+   * Optional detail-page resolution (#252): how a row whose downloadUrl
+   * links only to the site's detail page becomes a grabbable magnet at
+   * grab time. The resolver (indexers/resolver.ts) gates the fetch on
+   * this declaration — origin, declared path pattern — so the request
+   * body can never point it at another host.
+   */
+  detailPage?: ScraperDetailPage;
 }

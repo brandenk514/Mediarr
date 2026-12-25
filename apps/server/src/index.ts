@@ -137,6 +137,7 @@ import {
 import { createMediaServerStore } from './media-servers/store.js';
 import { createMediaServerService } from './media-servers/service.js';
 import { createIndexerStore } from './indexers/store.js';
+import { createMagnetResolver } from './indexers/resolver.js';
 import { createIndexerSearchService } from './indexers/search.js';
 import { createIndexerService } from './indexers/service.js';
 import { createIndexerSolverSettingsStore } from './indexers/solver.js';
@@ -195,6 +196,14 @@ async function main(): Promise<void> {
   // The solver settings (#245) — one store backs the worker-side probes
   // and searches; the admin API builds its own in app.ts.
   const indexerSolverSettings = createIndexerSolverSettingsStore(db);
+  // Detail-page magnet resolution (#252): one resolver backs the worker's
+  // grab services and the wanted sweeps' release filter. It reuses the
+  // indexer store and solver settings above, and re-reads both per call,
+  // so an edit to either takes effect on the next grab.
+  const magnetResolver = createMagnetResolver({
+    store: indexerStore,
+    solverSettings: indexerSolverSettings,
+  });
   const indexerHealthService = createIndexerService({
     store: indexerStore,
     credentialKey: config.credentialKey,
@@ -231,6 +240,7 @@ async function main(): Promise<void> {
     clientService: downloadClientService,
     defaultsStore: createDownloadDefaultsStore(db),
     rootFolderStore: createRootFolderStore(db),
+    detailResolver: magnetResolver,
     scopeExists: async (seriesId) => {
       const [row] = await db
         .select({ id: schema.tvSeries.id })
@@ -248,6 +258,7 @@ async function main(): Promise<void> {
     clientService: downloadClientService,
     defaultsStore: createDownloadDefaultsStore(db),
     rootFolderStore: createRootFolderStore(db),
+    detailResolver: magnetResolver,
     scopeExists: async (movieId) => {
       const [row] = await db
         .select({ id: schema.movies.id })
@@ -265,6 +276,7 @@ async function main(): Promise<void> {
     clientService: downloadClientService,
     defaultsStore: createDownloadDefaultsStore(db),
     rootFolderStore: createRootFolderStore(db),
+    detailResolver: magnetResolver,
     scopeExists: async (albumId) => {
       const [row] = await db
         .select({ id: schema.musicAlbums.id })
@@ -282,6 +294,7 @@ async function main(): Promise<void> {
     clientService: downloadClientService,
     defaultsStore: createDownloadDefaultsStore(db),
     rootFolderStore: createRootFolderStore(db),
+    detailResolver: magnetResolver,
     scopeExists: async (bookId) => {
       const [row] = await db
         .select({ id: schema.bookBooks.id })
@@ -325,6 +338,7 @@ async function main(): Promise<void> {
     wantedStore: createTvWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: tvGrabService,
+    detailResolver: magnetResolver,
     indexerSearch: indexerSearchService,
     indexerStore,
     profileStore: createQualityProfileStore(db, 'tv'),
@@ -333,6 +347,7 @@ async function main(): Promise<void> {
     wantedStore: createMovieWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: movieGrabService,
+    detailResolver: magnetResolver,
     indexerSearch: indexerSearchService,
     indexerStore,
     profileStore: createQualityProfileStore(db, 'movies'),
@@ -341,6 +356,7 @@ async function main(): Promise<void> {
     wantedStore: createMusicWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: musicGrabService,
+    detailResolver: magnetResolver,
     indexerSearch: indexerSearchService,
     indexerStore,
     profileStore: createQualityProfileStore(db, 'music'),
@@ -349,6 +365,7 @@ async function main(): Promise<void> {
     wantedStore: createBookWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: bookGrabService,
+    detailResolver: magnetResolver,
     indexerSearch: indexerSearchService,
     indexerStore,
     profileStore: createQualityProfileStore(db, 'books'),

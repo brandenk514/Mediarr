@@ -11,6 +11,8 @@ import type {
 } from '@mediarr/shared';
 import { DownloadClientError } from '../download-clients/service.js';
 import type { RootFolderRow } from '../root-folders/store.js';
+import { IndexerClientError } from '../indexers/clients.js';
+import type { MagnetResolver } from '../indexers/resolver.js';
 import type { DownloadGrabNewRow, DownloadGrabStore, GrabVerdict } from './store.js';
 import type { GrabModule } from './service.js';
 import {
@@ -32,6 +34,9 @@ import {
 
 const HASH = 'ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12';
 const MAGNET = `magnet:?xt=urn:btih:${HASH}&tr=http://tracker.example/announce`;
+/** A 1337x detail-page link (#252) — not a statically grabbable link. */
+const DETAIL_URL =
+  'https://www.1337x.to/torrent/3223403/Solo-A-Star-Wars-Story-2018-BluRay-1080p-YTS-YIFY/';
 const SERIES_ID = '11111111-1111-4111-8111-111111111111';
 const MOVIE_ID = '22222222-2222-4222-8222-222222222222';
 const ALBUM_ID = '33333333-3333-4333-8333-333333333333';
@@ -190,6 +195,8 @@ interface ServiceHarnessOptions {
   defaults?: Partial<DownloadAcquisitionDefaults>;
   rootFolders?: RootFolderRow[];
   scopeExists?: boolean;
+  /** The detail-page resolver (#252); absent = the resolver is disabled. */
+  detailResolver?: MagnetResolver;
 }
 
 function createHarness(options: ServiceHarnessOptions = {}) {
@@ -231,8 +238,35 @@ function createHarness(options: ServiceHarnessOptions = {}) {
       },
     },
     scopeExists: async () => options.scopeExists ?? true,
+    detailResolver: options.detailResolver,
   });
   return { service, grabStore, addCalls };
+}
+
+/**
+ * The resolver fake (#252): records every gate check and resolution, and
+ * answers with a canned magnet or error.
+ */
+function fakeResolver(options: {
+  canResolve?: boolean;
+  magnet?: string;
+  error?: Error;
+} = {}) {
+  const calls = { canResolve: [] as string[], resolve: [] as string[] };
+  const resolver: MagnetResolver = {
+    async canResolve(link) {
+      calls.canResolve.push(link);
+      return options.canResolve ?? true;
+    },
+    async resolve(link) {
+      calls.resolve.push(link);
+      if (options.error !== undefined) {
+        throw options.error;
+      }
+      return options.magnet ?? MAGNET;
+    },
+  };
+  return { resolver, calls };
 }
 
 async function grabErrorCode(promise: Promise<unknown>): Promise<string> {
@@ -445,6 +479,209 @@ describe('createGrabService — grab', () => {
     const { service, grabStore } = createHarness({ addError: outage });
     await expect(service.grab(grabRequest())).rejects.toBe(outage);
     expect(grabStore.inserts).toHaveLength(0);
+  });
+});
+
+describe('createGrabService — detail-page resolution (#252)', () => {
+  it('pushes the resolved magnet and records its info hash as the torrentId', async () => {
+    const { resolver, calls } = fakeResolver();
+    const { service, grabStore, addCalls } = createHarness({
+      detailResolver: resolver,
+      // qBittorrent's add endpoint returns no body identity — the
+      // resolved magnet's hash is the fallback.
+      addResult: { id: null, name: null, duplicate: false },
+    });
+    const result = await service.grab(
+      grabRequest({ downloadUrl: DETAIL_URL, guid: '3223403' }),
+    );
+    expect(calls.canResolve).toEqual([DETAIL_URL]);
+    expect(calls.resolve).toEqual([DETAIL_URL]);
+    // The client receives the resolved magnet — never the detail link.
+    expect(addCalls).toHaveLength(1);
+    expect(addCalls[0]!.request).toEqual({ link: MAGNET, category: 'tv' });
+    expect(grabStore.inserts).toHaveLength(1);
+    expect(grabStore.inserts[0]!.row).toMatchObject({
+      // The row keeps the detail-page link (#252).
+      downloadUrl: DETAIL_URL,
+      guid: '3223403',
+      torrentId: HASH,
+      status: 'sent',
+      reason: null,
+    });
+    expect(result.torrentId).toBe(HASH);
+  });
+
+  it('prefers the client\'s identity over the resolved hash', async () => {
+    const { resolver } = fakeResolver();
+    const { service, grabStore, addCalls } = createHarness({
+      detailResolver: resolver,
+      addResult: { id: 'added-by-client', name: null, duplicate: false },
+    });
+    await service.grab(grabRequest({ downloadUrl: DETAIL_URL }));
+    expect(addCalls[0]!.request).toEqual({ link: MAGNET, category: 'tv' });
+    expect(grabStore.inserts[0]!.row.torrentId).toBe('added-by-client');
+  });
+
+  it('records a failed grab and reports the refusal when the page carries no magnet', async () => {
+    const { resolver, calls } = fakeResolver({ error: new IndexerClientError('no_magnet') });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(
+        service.grab(grabRequest({ downloadUrl: DETAIL_URL, guid: '3223403' }), {
+          episodeIds: ['ep-1'],
+        }),
+      ),
+    ).toBe('502:link_unresolved');
+    // The release is at fault: the guid enters the failed-grab cooldown
+    // (#284's add_rejected posture), and the client is never reached.
+    expect(grabStore.inserts).toHaveLength(1);
+    expect(grabStore.inserts[0]).toMatchObject({
+      row: {
+        downloadUrl: DETAIL_URL,
+        torrentId: null,
+        status: 'failed',
+        reason: 'link_unresolved',
+      },
+      episodeIds: ['ep-1'],
+    });
+    expect(addCalls).toHaveLength(0);
+    expect(calls.resolve).toEqual([DETAIL_URL]);
+  });
+
+  it('records nothing when the solver is unreachable — the release is not at fault', async () => {
+    const { resolver } = fakeResolver({
+      error: new IndexerClientError('solver_unreachable'),
+    });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+    ).toBe('503:solver_unreachable');
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it('records nothing when the indexer changed between the gate check and the fetch', async () => {
+    const { resolver } = fakeResolver({ error: new IndexerClientError('not_resolvable') });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+    ).toBe('400:not_grabbable');
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it('records nothing when the resolver itself breaks — a server fault, not the release\'s', async () => {
+    // A failed query or a corrupt solver setting must surface as itself,
+    // not put the release into the failed-grab cooldown.
+    const fault = new Error('connection terminated');
+    const { resolver } = fakeResolver({ error: fault });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    await expect(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))).rejects.toBe(fault);
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it.each([
+    'timeout',
+    'unreachable',
+    'rate_limited',
+    'access_denied',
+    'malformed_feed',
+    'unexpected_status_503',
+  ])('records nothing when the site did not deliver the page (%s)', async (code) => {
+    const { resolver } = fakeResolver({ error: new IndexerClientError(code) });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+    ).toBe('503:indexer_unavailable');
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it.each(['unexpected_status_404', 'solver_error'])(
+    'still records the release as unresolved on %s',
+    async (code) => {
+      const { resolver } = fakeResolver({ error: new IndexerClientError(code) });
+      const { service, grabStore } = createHarness({ detailResolver: resolver });
+      expect(
+        await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+      ).toBe('502:link_unresolved');
+      expect(grabStore.inserts[0]!.row.reason).toBe('link_unresolved');
+    },
+  );
+
+  it('fails a resolved magnet without the 40-hex shape like a missing one', async () => {
+    // Defense in depth: the resolver's contract is a 40-hex magnet; a
+    // malformed one must not reach the client with a null torrentId.
+    const { resolver } = fakeResolver({ magnet: 'magnet:?xt=urn:btih:tooshort' });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+    ).toBe('502:link_unresolved');
+    expect(grabStore.inserts).toHaveLength(1);
+    expect(grabStore.inserts[0]!.row).toMatchObject({
+      status: 'failed',
+      reason: 'link_unresolved',
+    });
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it('fetches nothing when an earlier check fails', async () => {
+    // The gate itself refuses the link.
+    const refused = fakeResolver({ canResolve: false });
+    const refusedHarness = createHarness({ detailResolver: refused.resolver });
+    expect(
+      await grabErrorCode(
+        refusedHarness.service.grab(grabRequest({ downloadUrl: DETAIL_URL })),
+      ),
+    ).toBe('400:not_grabbable');
+    expect(refused.calls.resolve).toHaveLength(0);
+    expect(refusedHarness.addCalls).toHaveLength(0);
+    expect(refusedHarness.grabStore.inserts).toHaveLength(0);
+
+    // The scope, client and root-folder checks all run before the
+    // resolution — each failing stops it, and the fetch never happens.
+    const cases: {
+      options: ServiceHarnessOptions;
+      request: TvGrabRequest;
+      code: string;
+    }[] = [
+      {
+        options: { scopeExists: false },
+        request: grabRequest({ downloadUrl: DETAIL_URL }),
+        code: '404:not_found',
+      },
+      {
+        options: {
+          defaults: { defaultClients: { tv: null, movies: null, music: null, books: null } },
+        },
+        request: grabRequest({ downloadUrl: DETAIL_URL }),
+        code: '400:no_default_client',
+      },
+      {
+        options: { rootFolders: [] },
+        request: grabRequest({ downloadUrl: DETAIL_URL, rootFolderId: 'rf-unknown' }),
+        code: '400:not_found',
+      },
+    ];
+    for (const testCase of cases) {
+      const { resolver, calls } = fakeResolver();
+      const harness = createHarness({ detailResolver: resolver, ...testCase.options });
+      expect(await grabErrorCode(harness.service.grab(testCase.request))).toBe(testCase.code);
+      expect(calls.resolve).toHaveLength(0);
+      expect(harness.addCalls).toHaveLength(0);
+    }
+  });
+
+  it('leaves statically grabbable links alone', async () => {
+    const { resolver, calls } = fakeResolver();
+    const { service, addCalls } = createHarness({ detailResolver: resolver });
+    await service.grab(grabRequest());
+    // A magnet never consults the resolver — the gate only guards links
+    // isGrabbableLink rejects.
+    expect(calls.canResolve).toHaveLength(0);
+    expect(calls.resolve).toHaveLength(0);
+    expect(addCalls[0]!.request).toEqual({ link: MAGNET, category: 'tv' });
   });
 });
 

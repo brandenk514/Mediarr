@@ -11,6 +11,9 @@ import { retryDownloadImport } from '../download-import/pipeline.js';
 import { createFsOps } from '../download-import/fsops.js';
 import { createDownloadGrabStore } from '../grabs/store.js';
 import { createGrabService, type GrabModule, type GrabService } from '../grabs/service.js';
+import { createMagnetResolver } from '../indexers/resolver.js';
+import { createIndexerStore } from '../indexers/store.js';
+import { createIndexerSolverSettingsStore } from '../indexers/solver.js';
 import { createBookNamingStore } from '../book-naming/store.js';
 import { createMusicNamingStore } from '../music-naming/store.js';
 import { createMovieNamingStore } from '../movie-naming/store.js';
@@ -43,6 +46,14 @@ export function createModuleGrabs(
     grabStore: createDownloadGrabStore(deps.db),
     rootFolderStore: createRootFolderStore(deps.db),
     scopeExists,
+    // Detail-page resolution (#252): the API-side grabs resolve through
+    // the same gate and solver route as the worker's. The resolver reads
+    // the enabled rows and the solver setting per call, so an edit to
+    // either takes effect on the next grab.
+    detailResolver: createMagnetResolver({
+      store: createIndexerStore(deps.db),
+      solverSettings: createIndexerSolverSettingsStore(deps.db),
+    }),
   });
 }
 

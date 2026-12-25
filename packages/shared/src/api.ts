@@ -1617,6 +1617,10 @@ export const DOWNLOAD_IMPORT_REASON = z.enum([
   // Grab-time verdict (#284): the download client refused the release, so
   // there was never a torrent to import. A release fault as well.
   'add_rejected',
+  // Grab-time verdict (#252): the site's detail page carried no usable
+  // magnet, so there was never a torrent to push. A release fault — the
+  // guid enters the failed-grab cooldown and the sweeps try another.
+  'link_unresolved',
 ]);
 export type DownloadImportReason = z.infer<typeof DOWNLOAD_IMPORT_REASON>;
 
