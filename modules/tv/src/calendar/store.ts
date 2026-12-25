@@ -1,6 +1,11 @@
-import { and, asc, eq, gte, isNull, lte, lt, ne } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
-import { TV_EPISODE_QUALITY, type TvCalendarEpisodeDto, type TvEpisodeQuality } from '@mediarr/shared';
+import { and, asc, count, eq, gte, isNull, lte, lt, ne } from 'drizzle-orm';
+import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import {
+  TV_EPISODE_QUALITY,
+  type ListQuery,
+  type TvCalendarEpisodeDto,
+  type TvEpisodeQuality,
+} from '@mediarr/shared';
 
 /**
  * Query surface the calendar / missing-episode routes (issue #102) need, so
@@ -38,9 +43,12 @@ export interface TvCalendarStore {
    * unmonitored episodes are never "missing"; episode air date drives this,
    * not the series-level monitored flag. Specials (season 0) are left out
    * like the wanted sweep leaves them out (#297): rows tracked before that
-   * rule are still monitored, and nothing in the UI can change it.
+   * rule are still monitored, and nothing in the UI can change it. A search
+   * looks at the series and episode titles.
    */
-  listMissingEpisodes(now: Date): Promise<TvCalendarEpisodeRow[]>;
+  listMissingEpisodes(now: Date, query?: ListQuery): Promise<TvCalendarEpisodeRow[]>;
+  /** How many episodes listMissingEpisodes finds across all pages. */
+  countMissingEpisodes(now: Date, q?: string): Promise<number>;
 }
 
 /**
@@ -102,6 +110,17 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
     asc(schema.tvEpisodes.id),
   ];
 
+  function isMissing(now: Date, q?: string) {
+    return and(
+      lt(schema.tvEpisodes.airDate, now),
+      eq(schema.tvEpisodes.monitored, true),
+      ne(schema.tvSeasons.seasonNumber, 0),
+      isNull(schema.tvEpisodes.mediaItemId),
+      isNull(schema.tvEpisodes.filePath),
+      containsText(q, schema.tvSeries.title, schema.tvEpisodes.title),
+    );
+  }
+
   return {
     async listEpisodesInWindow(start, end) {
       // gte/lte against a nullable column already excludes NULL air dates.
@@ -111,19 +130,25 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
       return rows.map((row) => ({ ...row, airDate: row.airDate as Date }));
     },
 
-    async listMissingEpisodes(now) {
-      const rows = await base()
-        .where(
-          and(
-            lt(schema.tvEpisodes.airDate, now),
-            eq(schema.tvEpisodes.monitored, true),
-            ne(schema.tvSeasons.seasonNumber, 0),
-            isNull(schema.tvEpisodes.mediaItemId),
-            isNull(schema.tvEpisodes.filePath),
-          ),
-        )
-        .orderBy(...order);
+    async listMissingEpisodes(now, query = {}) {
+      const rows = await onPage(
+        base()
+          .where(isMissing(now, query.q))
+          .orderBy(...order)
+          .$dynamic(),
+        query,
+      );
       return rows.map((row) => ({ ...row, airDate: row.airDate as Date }));
+    },
+
+    async countMissingEpisodes(now, q) {
+      const [row] = await db
+        .select({ total: count() })
+        .from(schema.tvEpisodes)
+        .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+        .innerJoin(schema.tvSeries, eq(schema.tvSeasons.seriesId, schema.tvSeries.id))
+        .where(isMissing(now, q));
+      return row?.total ?? 0;
     },
   };
 }

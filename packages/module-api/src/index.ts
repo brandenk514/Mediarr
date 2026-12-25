@@ -1,6 +1,11 @@
-import type { Router } from 'express';
+import type { Request, Response, Router } from 'express';
 import type { MediarrDb } from '@mediarr/db';
-import type { IndexerSearchResponse } from '@mediarr/shared';
+import {
+  ERROR_RESPONSE,
+  LIST_QUERY,
+  type IndexerSearchResponse,
+  type ListQuery,
+} from '@mediarr/shared';
 
 /**
  * Minimal logging surface modules may use. The server adapts pino to this,
@@ -54,4 +59,31 @@ export interface MediarrModule {
   readonly descriptor: ModuleDescriptor;
   createRouter(ctx: ModuleContext): Router;
   onStartup?(ctx: ModuleContext): Promise<void>;
+}
+
+/**
+ * Reads the search and paging parameters every module's lists share (issue
+ * #395). Answers 400 and returns null when they are invalid.
+ */
+export function readListQuery(req: Request, res: Response): ListQuery | null {
+  const parsed = LIST_QUERY.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json(ERROR_RESPONSE.parse({ error: 'invalid_query' }));
+    return null;
+  }
+  return parsed.data;
+}
+
+/** One page of a list that is only complete once the rows are in memory. */
+export function pageOf<T>(rows: readonly T[], { limit, offset = 0 }: ListQuery): T[] {
+  return rows.slice(offset, limit === undefined ? undefined : offset + limit);
+}
+
+/** How many rows match, asking the database only when `rows` is one page of them. */
+export async function totalOf(
+  rows: readonly unknown[],
+  { limit, offset }: ListQuery,
+  count: () => Promise<number>,
+): Promise<number> {
+  return limit === undefined && offset === undefined ? rows.length : count();
 }

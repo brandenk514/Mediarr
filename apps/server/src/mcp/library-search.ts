@@ -1,15 +1,14 @@
 /**
  * Library text search behind the MCP search_library tool (issue #217).
  *
- * The tracked libraries have no server-side text search yet — the web UI
- * filters its grids client-side — so this is the first one: parameterized
- * case-insensitive LIKE queries over the title-bearing tables, one per
- * entity type, each capped at the caller's limit. It lives in the MCP
- * subsystem because that is its only consumer; a REST surface that ever
- * needs it should move the queries to a shared home then.
+ * Parameterized case-insensitive LIKE queries over the title-bearing
+ * tables, one per entity type, each capped at the caller's limit and ranked
+ * by how well the title matches. It lives in the MCP subsystem because that
+ * is its only consumer: the web lists search one module at a time, through
+ * the module stores (#395).
  */
 import { eq, ilike, sql, type AnyColumn, type SQL } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';
 import type { LibrarySearchHit, LibrarySearchResponse } from '@mediarr/shared';
 
 /** The modules a library search can cover — the tracked media types. */
@@ -25,15 +24,6 @@ export interface LibrarySearchInput {
 
 export interface LibrarySearch {
   search(input: LibrarySearchInput): Promise<LibrarySearchResponse>;
-}
-
-/**
- * Escape the LIKE metacharacters so a query's % and _ stay literal.
- * Drizzle parameterizes the pattern, but LIKE itself still reads the
- * backslash escape PostgreSQL applies by default.
- */
-export function escapeLikePattern(query: string): string {
-  return query.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 /**

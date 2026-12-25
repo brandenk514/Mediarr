@@ -1,6 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
+import {
+  pageOf,
+  readListQuery,
+  totalOf,
+  type MediarrModule,
+  type ModuleContext,
+} from '@mediarr/module-api';
 import {
   ERROR_RESPONSE,
   MUSIC_ALBUM_DETAIL_DTO,
@@ -161,16 +167,18 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
       // their artist's effective profile cutoff. Pure selection over store
       // rows; user-scoped read like the movies wanted route (#37). The
       // rows carry artist/album context (#42) so the UI can render them.
-      router.get('/wanted', async (_req: Request, res: Response) => {
+      router.get('/wanted', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
         const [tracks, profiles] = await Promise.all([
-          library.listUpgradeCandidateTracks(),
+          library.listUpgradeCandidateTracks(query.q),
           library.listQualityProfiles(),
         ]);
+        const candidates = selectMusicUpgradeCandidates(tracks, profiles);
         res.json(
           MUSIC_WANTED_RESPONSE_DTO.parse({
-            upgradeCandidates: selectMusicUpgradeCandidates(tracks, profiles).map(
-              toMusicWantedTrackDto,
-            ),
+            upgradeCandidates: pageOf(candidates, query).map(toMusicWantedTrackDto),
+            upgradeCandidatesTotal: candidates.length,
           }),
         );
       });
@@ -179,9 +187,14 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
       // detail reads the Music page consumes — user-scoped like the other
       // library reads; the mutations (monitored toggles) are admin-only
       // under /api/v1/music.
-      router.get('/library', async (_req: Request, res: Response) => {
-        const artists = await library.listArtists();
-        res.json(MUSIC_LIBRARY_LIST_RESPONSE_DTO.parse({ artists: artists.map(toMusicArtistDto) }));
+      router.get('/library', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const artists = await library.listArtists(query);
+        const total = await totalOf(artists, query, () => library.countArtists(query.q));
+        res.json(
+          MUSIC_LIBRARY_LIST_RESPONSE_DTO.parse({ artists: artists.map(toMusicArtistDto), total }),
+        );
       });
 
       router.get('/library/:artistId', async (req: Request, res: Response) => {

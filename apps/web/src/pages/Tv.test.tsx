@@ -63,6 +63,7 @@ const CALENDAR: TvCalendarResponse = {
 };
 
 const MISSING: TvMissingResponse = {
+  total: 1,
   episodes: [
     episode({
       episodeId: 'ep-0',
@@ -77,6 +78,7 @@ const MISSING: TvMissingResponse = {
 // One matched series (poster, badge, files) and one needs-identify series
 // (no poster, no provider id, zero stats) — the two grid states together.
 const LIBRARY: TvSeriesListResponse = {
+  total: 2,
   series: [
     seriesItem(),
     seriesItem({
@@ -111,9 +113,9 @@ beforeEach(() => {
   vi.mocked(api.tvMissing).mockReset();
   vi.mocked(api.tvSeries).mockReset();
   // Sensible defaults so tests that do not exercise a view stay quiet.
-  vi.mocked(api.tvSeries).mockResolvedValue({ series: [] });
+  vi.mocked(api.tvSeries).mockResolvedValue({ series: [], total: 0 });
   vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
-  vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [] });
+  vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
 });
 
 describe('TV series grid (issue #124)', () => {
@@ -199,7 +201,7 @@ describe('TV calendar page', () => {
   it('renders the calendar window with episodes grouped by air date', async () => {
     const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [] });
+    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
     renderTv();
     await openCalendarView(user);
 
@@ -227,7 +229,7 @@ describe('TV calendar page', () => {
   it('shows the empty-calendar state', async () => {
     const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [] });
+    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
     renderTv();
     await openCalendarView(user);
 
@@ -237,7 +239,7 @@ describe('TV calendar page', () => {
   it('shifts the window forward and back with the navigation buttons', async () => {
     const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [] });
+    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
     renderTv();
     await openCalendarView(user);
     await screen.findByText('Game On');
@@ -261,7 +263,7 @@ describe('TV calendar page', () => {
   it('reports a calendar load failure', async () => {
     const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockRejectedValue(new Error('network down'));
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [] });
+    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
     renderTv();
     await openCalendarView(user);
 
@@ -279,6 +281,7 @@ describe('TV calendar page', () => {
       ],
     });
     vi.mocked(api.tvMissing).mockResolvedValue({
+      total: 1,
       episodes: [
         episode({
           episodeId: 'ep-0',

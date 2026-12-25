@@ -1,6 +1,6 @@
-import { asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   BOOK_FILE_QUALITY,
   BOOK_QUALITY,
@@ -10,6 +10,7 @@ import {
   type BookFileQuality,
   type BookQuality,
   type BookWantedEditionDto,
+  type ListQuery,
 } from '@mediarr/shared';
 
 /**
@@ -79,12 +80,17 @@ export interface BookLibraryRow {
 }
 
 export interface BooksLibraryStore {
-  /** Every edition row that has a file path — the wanted candidates. */
-  listUpgradeCandidateEditions(): Promise<BookEditionCandidateRow[]>;
+  /**
+   * Every edition row that has a file path — the wanted candidates, by author
+   * and book. A search looks at both names. The caller grades the rows, so
+   * they cannot be paged here.
+   */
+  listUpgradeCandidateEditions(q?: string): Promise<BookEditionCandidateRow[]>;
   /** Every quality profile (#45); the allow-lists are validated here. */
   listQualityProfiles(): Promise<BookQualityProfileRow[]>;
   /**
-   * Every author, name order — the library grid (#46).
+   * Every author, name order — the library grid (#46). A search looks at
+   * the name.
    *
    * The library-view reads return DTO-shaped results so the module
    * router's handlers only validate and serialize. Their get* names are
@@ -93,7 +99,9 @@ export interface BooksLibraryStore {
    * — "listAuthors" tripped it (PR #182). Don't rename without checking
    * the query.
    */
-  getAuthors(): Promise<BookAuthorDto[]>;
+  getAuthors(query?: ListQuery): Promise<BookAuthorDto[]>;
+  /** How many authors getAuthors finds across all pages. */
+  getAuthorCount(q?: string): Promise<number>;
   /**
    * One author with its books (#46 detail); null when the author is
    * absent. Books year-order with unknown years last (Postgres asc
@@ -211,7 +219,7 @@ const EDITION_COLUMNS = {
 
 export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
   return {
-    async listUpgradeCandidateEditions() {
+    async listUpgradeCandidateEditions(q) {
       const rows = await db
         .select({
           ...EDITION_COLUMNS,
@@ -224,7 +232,17 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
         .from(schema.bookEditions)
         .innerJoin(schema.bookBooks, eq(schema.bookEditions.bookId, schema.bookBooks.id))
         .innerJoin(schema.bookAuthors, eq(schema.bookBooks.authorId, schema.bookAuthors.id))
-        .where(isNotNull(schema.bookEditions.filePath));
+        .where(
+          and(
+            isNotNull(schema.bookEditions.filePath),
+            containsText(q, schema.bookAuthors.name, schema.bookBooks.title),
+          ),
+        )
+        .orderBy(
+          asc(schema.bookAuthors.name),
+          asc(schema.bookBooks.title),
+          asc(schema.bookEditions.id),
+        );
       // The candidate row type keeps filePath nullable (the DTO contract),
       // so the SQL filter's output is already type-honest — no cast.
       return rows;
@@ -245,14 +263,23 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       }));
     },
 
-    async getAuthors() {
+    async getAuthors(query = {}) {
       // Name order matches the music grid (#42); the web UI owns any
       // further display ordering.
-      const rows = await db
-        .select(AUTHOR_COLUMNS)
-        .from(schema.bookAuthors)
-        .orderBy(asc(schema.bookAuthors.name));
+      const rows = await onPage(
+        db
+          .select(AUTHOR_COLUMNS)
+          .from(schema.bookAuthors)
+          .where(containsText(query.q, schema.bookAuthors.name))
+          .orderBy(asc(schema.bookAuthors.name), asc(schema.bookAuthors.id))
+          .$dynamic(),
+        query,
+      );
       return rows.map(toBookAuthorDto);
+    },
+
+    async getAuthorCount(q) {
+      return db.$count(schema.bookAuthors, containsText(q, schema.bookAuthors.name));
     },
 
     async getAuthorWithBooks(authorId) {

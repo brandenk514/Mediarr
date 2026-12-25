@@ -1,6 +1,7 @@
-import { and, asc, eq } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import type {
+  ListQuery,
   TvEpisodeQuality,
   TvSeriesDetailDto,
   TvSeriesDetailEpisodeDto,
@@ -80,9 +81,12 @@ export interface TvSeriesStore {
   /**
    * Every tracked series with its profile join, episode stats and
    * representative quality, ordered by title. `now` drives the "aired" stat
-   * with the missing view's predicate (air date strictly in the past).
+   * with the missing view's predicate (air date strictly in the past). A
+   * search looks at the title.
    */
-  listSeries(now: Date): Promise<TvSeriesLibraryEntry[]>;
+  listSeries(now: Date, query?: ListQuery): Promise<TvSeriesLibraryEntry[]>;
+  /** How many series listSeries finds across all pages. */
+  countSeries(q?: string): Promise<number>;
   /** The detail surface for one series; null when no such series exists. */
   getSeriesDetail(id: string, now: Date): Promise<TvSeriesDetailRow | null>;
 }
@@ -271,7 +275,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       );
   }
 
-  async function episodeStatRows(seriesId?: string): Promise<TvSeriesEpisodeStatRow[]> {
+  async function episodeStatRows(seriesIds?: string[]): Promise<TvSeriesEpisodeStatRow[]> {
     const query = db
       .select({
         seriesId: schema.tvSeasons.seriesId,
@@ -282,16 +286,26 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       })
       .from(schema.tvEpisodes)
       .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id));
-    if (seriesId === undefined) {
+    if (seriesIds === undefined) {
       return query;
     }
-    return query.where(eq(schema.tvSeasons.seriesId, seriesId));
+    return query.where(inArray(schema.tvSeasons.seriesId, seriesIds));
   }
 
   return {
-    async listSeries(now) {
-      const seriesRows = await seriesBase().orderBy(asc(schema.tvSeries.title));
-      const statRows = await episodeStatRows();
+    async listSeries(now, query = {}) {
+      const seriesRows = await onPage(
+        seriesBase()
+          .where(containsText(query.q, schema.tvSeries.title))
+          .orderBy(asc(schema.tvSeries.title), asc(schema.tvSeries.id))
+          .$dynamic(),
+        query,
+      );
+      // A page needs only its own episodes. The full list reads them all
+      // instead of naming every series in the query.
+      const statRows = await episodeStatRows(
+        query.limit === undefined ? undefined : seriesRows.map((row) => row.id),
+      );
       const stats = aggregateEpisodeStatsBySeries(statRows, now);
       // The badge groups the slots per series and lets pickBestQuality
       // apply the one ranking rule (files-only, never-guessed).
@@ -315,13 +329,17 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       }));
     },
 
+    async countSeries(q) {
+      return db.$count(schema.tvSeries, containsText(q, schema.tvSeries.title));
+    },
+
     async getSeriesDetail(id, now) {
       const [series] = await seriesBase().where(eq(schema.tvSeries.id, id)).limit(1);
       if (series === undefined) {
         return null;
       }
       const stats =
-        aggregateEpisodeStatsBySeries(await episodeStatRows(id), now).get(id) ?? emptyStats();
+        aggregateEpisodeStatsBySeries(await episodeStatRows([id]), now).get(id) ?? emptyStats();
       const episodes = await db
         .select({
           episodeId: schema.tvEpisodes.id,

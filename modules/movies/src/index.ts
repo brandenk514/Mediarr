@@ -1,6 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
+import {
+  pageOf,
+  readListQuery,
+  totalOf,
+  type MediarrModule,
+  type ModuleContext,
+} from '@mediarr/module-api';
 import {
   ERROR_RESPONSE,
   MOVIE_COLLECTIONS_RESPONSE_DTO,
@@ -171,25 +177,35 @@ export function createMoviesModule(options: MoviesModuleOptions = {}): MediarrMo
       // like the TV module's calendar/missing (#102) — any signed-in user
       // may query them. Mutations (the collection monitored toggle, the
       // refresh trigger) are admin-only under /api/v1/movies.
-      router.get('/missing', async (_req: Request, res: Response) => {
-        const rows = await library.listMissingMovies();
-        res.json(MOVIE_MISSING_RESPONSE_DTO.parse({ movies: rows.map(toMovieDto) }));
+      router.get('/missing', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const rows = await library.listMissingMovies(query);
+        const total = await totalOf(rows, query, () => library.countMissingMovies(query.q));
+        res.json(MOVIE_MISSING_RESPONSE_DTO.parse({ movies: rows.map(toMovieDto), total }));
       });
 
       // Wanted list (issue #37): the Radarr-parity pair — movies with no
       // file plus movies whose stored grade ranks below their effective
       // profile's cutoff. Pure selection over store rows; user-scoped
-      // read like the other library views.
-      router.get('/wanted', async (_req: Request, res: Response) => {
+      // read like the other library views. Search and paging apply to each
+      // half on its own; grading happens here, so the candidates are paged
+      // here too.
+      router.get('/wanted', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
         const [missing, withFile, profiles] = await Promise.all([
-          library.listMissingMovies(),
-          library.listMoviesWithFile(),
+          library.listMissingMovies(query),
+          library.listMoviesWithFile(query.q),
           library.listQualityProfiles(),
         ]);
+        const candidates = selectUpgradeCandidates(withFile, profiles);
         res.json(
           MOVIE_WANTED_RESPONSE_DTO.parse({
             missing: missing.map(toMovieDto),
-            upgradeCandidates: selectUpgradeCandidates(withFile, profiles).map(toMovieDto),
+            missingTotal: await totalOf(missing, query, () => library.countMissingMovies(query.q)),
+            upgradeCandidates: pageOf(candidates, query).map(toMovieDto),
+            upgradeCandidatesTotal: candidates.length,
           }),
         );
       });
@@ -199,11 +215,14 @@ export function createMoviesModule(options: MoviesModuleOptions = {}): MediarrMo
       // reads (#123). User-scoped reads like the other library views; the
       // mutations (monitored toggle, identify) are admin-only under
       // /api/v1/movies.
-      router.get('/library', async (_req: Request, res: Response) => {
-        const rows = await library.listMovies();
+      router.get('/library', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const rows = await library.listMovies(query);
         res.json(
           MOVIE_LIBRARY_LIST_RESPONSE_DTO.parse({
             movies: rows.map(toMovieGridItemDto),
+            total: await totalOf(rows, query, () => library.countMovies(query.q)),
           }),
         );
       });
