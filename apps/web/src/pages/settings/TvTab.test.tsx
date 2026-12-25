@@ -75,7 +75,7 @@ function mockAdminData() {
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE]);
   vi.mocked(api.episodeNaming).mockResolvedValue({ format: EPISODE_NAMING_DEFAULT_FORMAT });
-  vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [] });
+  vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
   vi.mocked(api.filenameAttribution).mockResolvedValue({ enabled: false });
 }
 
@@ -120,7 +120,7 @@ describe('TvTab', () => {
 
   it('previews the stored format against a tracked episode', async () => {
     mockAdminData();
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [EPISODE] });
+    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [EPISODE], total: 1 });
     vi.mocked(api.previewEpisodeNaming).mockResolvedValue({
       episodeId: 'ep-1',
       fileName: 'Inside Job - S01E01 - Pilot.mkv',

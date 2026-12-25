@@ -1,6 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
+import {
+  readListQuery,
+  totalOf,
+  type MediarrModule,
+  type ModuleContext,
+} from '@mediarr/module-api';
 import {
   ERROR_RESPONSE,
   TV_CALENDAR_RESPONSE_DTO,
@@ -211,20 +216,29 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
         );
       });
 
-      router.get('/missing', async (_req: Request, res: Response) => {
-        const rows = await calendar.listMissingEpisodes(new Date());
-        res.json(TV_MISSING_RESPONSE_DTO.parse({ episodes: rows.map(toCalendarEpisodeDto) }));
+      router.get('/missing', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const now = new Date();
+        const rows = await calendar.listMissingEpisodes(now, query);
+        const total = await totalOf(rows, query, () => calendar.countMissingEpisodes(now, query.q));
+        res.json(
+          TV_MISSING_RESPONSE_DTO.parse({ episodes: rows.map(toCalendarEpisodeDto), total }),
+        );
       });
 
       // Series library reads (issue #123): the grid/list and detail surfaces
       // the web UI consumes. Read-only views over the tracked library, so —
       // like calendar/missing — any signed-in user may query them. Mutations
       // (monitored toggle, manual identify) are admin-only under /api/v1/tv.
-      router.get('/series', async (_req: Request, res: Response) => {
-        const rows = await series.listSeries(new Date());
+      router.get('/series', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const rows = await series.listSeries(new Date(), query);
         res.json(
           TV_SERIES_LIST_RESPONSE_DTO.parse({
             series: rows.map((row) => toSeriesListItemDto(row)),
+            total: await totalOf(rows, query, () => series.countSeries(query.q)),
           }),
         );
       });

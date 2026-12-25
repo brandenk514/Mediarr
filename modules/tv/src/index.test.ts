@@ -185,6 +185,7 @@ function fakeCalendarStore(overrides: Partial<TvCalendarStore> = {}): TvCalendar
   return {
     listEpisodesInWindow: vi.fn().mockResolvedValue([]),
     listMissingEpisodes: vi.fn().mockResolvedValue([]),
+    countMissingEpisodes: vi.fn().mockResolvedValue(0),
     ...overrides,
   };
 }
@@ -314,6 +315,7 @@ describe('TV calendar routes (issue #102)', () => {
           quality: null,
         },
       ],
+      total: 1,
     });
   });
 });
@@ -321,6 +323,7 @@ describe('TV calendar routes (issue #102)', () => {
 function fakeSeriesStore(overrides: Partial<TvSeriesStore> = {}): TvSeriesStore {
   return {
     listSeries: vi.fn().mockResolvedValue([]),
+    countSeries: vi.fn().mockResolvedValue(0),
     getSeriesDetail: vi.fn().mockResolvedValue(null),
     ...overrides,
   };
@@ -408,6 +411,7 @@ describe('TV series routes (issue #123)', () => {
           bestQuality: null,
         },
       ],
+      total: 2,
     });
   });
 

@@ -56,9 +56,11 @@ function wantedTrack(overrides: Partial<MusicWantedTrackDto> = {}): MusicWantedT
 // One monitored artist and one unmonitored artist — the two grid states.
 const LIBRARY: MusicLibraryListResponse = {
   artists: [artistDto(), artistDto({ id: 'artist-2', name: 'Akon', monitored: false })],
+  total: 2,
 };
 
 const WANTED: MusicWantedResponse = {
+  upgradeCandidatesTotal: 2,
   upgradeCandidates: [
     wantedTrack(),
     wantedTrack({
@@ -93,8 +95,8 @@ beforeEach(() => {
   vi.mocked(api.musicLibrary).mockReset();
   vi.mocked(api.musicWanted).mockReset();
   // Sensible defaults so tests that do not exercise a view stay quiet.
-  vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [] });
-  vi.mocked(api.musicWanted).mockResolvedValue({ upgradeCandidates: [] });
+  vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [], total: 0 });
+  vi.mocked(api.musicWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
 describe('music artist grid (issue #42)', () => {
@@ -112,6 +114,7 @@ describe('music artist grid (issue #42)', () => {
   it('renders media-server artwork when the artist row carries an artworkUrl (#172)', async () => {
     vi.mocked(api.musicLibrary).mockResolvedValue({
       artists: [artistDto({ artworkUrl: '/api/v1/media-servers/items/mi-9/artwork' })],
+      total: 1,
     });
     renderMusic();
 

@@ -1,6 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
+import {
+  pageOf,
+  readListQuery,
+  totalOf,
+  type MediarrModule,
+  type ModuleContext,
+} from '@mediarr/module-api';
 import {
   BOOK_BOOK_DETAIL_DTO,
   BOOK_LIBRARY_DETAIL_DTO,
@@ -166,16 +172,18 @@ export function createBooksModule(options: BooksModuleOptions = {}): MediarrModu
       // their author's effective profile cutoff. Pure selection over store
       // rows; the rows carry the author/book context (#46) so the UI can
       // render them — the music wanted route's additive superset path (#42).
-      router.get('/wanted', async (_req: Request, res: Response) => {
+      router.get('/wanted', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
         const [editions, profiles] = await Promise.all([
-          library.listUpgradeCandidateEditions(),
+          library.listUpgradeCandidateEditions(query.q),
           library.listQualityProfiles(),
         ]);
+        const candidates = selectBookUpgradeCandidates(editions, profiles);
         res.json(
           BOOK_WANTED_RESPONSE_DTO.parse({
-            upgradeCandidates: selectBookUpgradeCandidates(editions, profiles).map(
-              toBookWantedEditionDto,
-            ),
+            upgradeCandidates: pageOf(candidates, query).map(toBookWantedEditionDto),
+            upgradeCandidatesTotal: candidates.length,
           }),
         );
       });
@@ -186,9 +194,12 @@ export function createBooksModule(options: BooksModuleOptions = {}): MediarrModu
       // under /api/v1/books. The store's view methods return DTO-shaped
       // results (see its naming note), so the handlers only validate and
       // serialize.
-      router.get('/library', async (_req: Request, res: Response) => {
-        const authors = await library.getAuthors();
-        res.json(BOOK_LIBRARY_LIST_RESPONSE_DTO.parse({ authors }));
+      router.get('/library', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const authors = await library.getAuthors(query);
+        const total = await totalOf(authors, query, () => library.getAuthorCount(query.q));
+        res.json(BOOK_LIBRARY_LIST_RESPONSE_DTO.parse({ authors, total }));
       });
 
       router.get('/library/:authorId', async (req: Request, res: Response) => {
