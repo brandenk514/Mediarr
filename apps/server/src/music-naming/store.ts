@@ -1,13 +1,8 @@
 import { eq } from 'drizzle-orm';
-import { schema, StoredDataError, type MediarrDb } from '@mediarr/db';
+import { schema, type MediarrDb } from '@mediarr/db';
+import { createNamingFormatStore, type NamingFormatStore } from '../naming/store.js';
 
-/**
- * Minimal persistence surface the music-naming service (issue #41) needs —
- * the third consumer of the generic `settings` table, following the key
- * convention the episode-naming store (#111) set: dot-namespaced by
- * module. This feature owns 'music.naming-format'. Same test seam as
- * MovieNamingStore in movie-naming/store.ts.
- */
+/** The music-naming format's key in the generic `settings` table (#41). */
 export const MUSIC_NAMING_FORMAT_KEY = 'music.naming-format';
 
 /** One tracked track, in the shape the preview renderer needs (#41). */
@@ -22,44 +17,13 @@ export interface MusicNamingPreviewRow {
   artistPath: string | null;
 }
 
-export interface MusicNamingStore {
-  /** The stored format, or null when nothing was ever PUT. */
-  getFormat(): Promise<string | null>;
-  setFormat(format: string): Promise<void>;
+export interface MusicNamingStore extends NamingFormatStore {
   getTrackPreviewRow(trackId: string): Promise<MusicNamingPreviewRow | null>;
 }
 
 export function createMusicNamingStore(db: MediarrDb): MusicNamingStore {
   return {
-    async getFormat() {
-      const [row] = await db
-        .select({ value: schema.settings.value })
-        .from(schema.settings)
-        .where(eq(schema.settings.key, MUSIC_NAMING_FORMAT_KEY))
-        .limit(1);
-      if (!row) {
-        return null;
-      }
-      // The value is jsonb and only this service writes it, so a
-      // non-string means data corruption, not user error.
-      if (typeof row.value !== 'string') {
-        throw new StoredDataError(
-          `invalid_setting.${MUSIC_NAMING_FORMAT_KEY}`,
-          'Stored music-naming format is not a string',
-        );
-      }
-      return row.value;
-    },
-
-    async setFormat(format) {
-      await db
-        .insert(schema.settings)
-        .values({ key: MUSIC_NAMING_FORMAT_KEY, value: format })
-        .onConflictDoUpdate({
-          target: schema.settings.key,
-          set: { value: format, updatedAt: new Date() },
-        });
-    },
+    ...createNamingFormatStore(db, MUSIC_NAMING_FORMAT_KEY, 'music'),
 
     async getTrackPreviewRow(trackId) {
       const [row] = await db
