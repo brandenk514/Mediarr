@@ -274,7 +274,9 @@ resolves the page through the solver at grab time (one round-trip per
 grab, gated to the indexer's own stored origin) and pushes the magnet the
 page carries, recording the resolved info hash as the torrent's identity.
 A page that carries no usable magnet fails the grab as `link_unresolved`,
-and the item's auto-search tries another release.
+and the item's auto-search tries another release. When the site is down or
+blocks the request, the grab answers `indexer_unavailable` and records
+nothing, so the release stays eligible for auto-search.
 
 ## Downloads
 

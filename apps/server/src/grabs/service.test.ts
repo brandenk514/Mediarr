@@ -581,6 +581,35 @@ describe('createGrabService — detail-page resolution (#252)', () => {
     expect(addCalls).toHaveLength(0);
   });
 
+  it.each([
+    'timeout',
+    'unreachable',
+    'rate_limited',
+    'access_denied',
+    'malformed_feed',
+    'unexpected_status_503',
+  ])('records nothing when the site did not deliver the page (%s)', async (code) => {
+    const { resolver } = fakeResolver({ error: new IndexerClientError(code) });
+    const { service, grabStore, addCalls } = createHarness({ detailResolver: resolver });
+    expect(
+      await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+    ).toBe('503:indexer_unavailable');
+    expect(grabStore.inserts).toHaveLength(0);
+    expect(addCalls).toHaveLength(0);
+  });
+
+  it.each(['unexpected_status_404', 'solver_error'])(
+    'still records the release as unresolved on %s',
+    async (code) => {
+      const { resolver } = fakeResolver({ error: new IndexerClientError(code) });
+      const { service, grabStore } = createHarness({ detailResolver: resolver });
+      expect(
+        await grabErrorCode(service.grab(grabRequest({ downloadUrl: DETAIL_URL }))),
+      ).toBe('502:link_unresolved');
+      expect(grabStore.inserts[0]!.row.reason).toBe('link_unresolved');
+    },
+  );
+
   it('fails a resolved magnet without the 40-hex shape like a missing one', async () => {
     // Defense in depth: the resolver's contract is a 40-hex magnet; a
     // malformed one must not reach the client with a null torrentId.

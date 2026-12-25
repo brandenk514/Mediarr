@@ -39,6 +39,12 @@ describe('grabErrorText', () => {
     expect(solver).not.toContain('download client');
   });
 
+  it('blames the indexer, not the client or the release, when the site is unavailable', () => {
+    const text = grabErrorText(new ApiError(503, { error: 'indexer_unavailable' }), LABELS);
+    expect(text).toContain('indexer’s site');
+    expect(text).not.toContain('download client');
+  });
+
   it('keeps the download-client sentence for the client\'s own 502s', () => {
     // #284's refusal: the client was reached and said no.
     expect(

@@ -175,6 +175,24 @@ export function torrentIdFromMagnet(link: string): string | null {
   return hash === undefined ? null : hash.toLowerCase();
 }
 
+/**
+ * Resolver failures that say nothing about the release (#252): the site
+ * timed out, refused or throttled the request, broke off mid-page or
+ * answered a server error. Another try later may well succeed.
+ */
+const SITE_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  'timeout',
+  'unreachable',
+  'rate_limited',
+  'access_denied',
+  // fetchFeed's code for a body that could not be read.
+  'malformed_feed',
+]);
+
+function isSiteUnavailable(code: string): boolean {
+  return SITE_UNAVAILABLE_CODES.has(code) || code.startsWith('unexpected_status_5');
+}
+
 /** History cap — the per-module surfaces show recent activity, not everything. */
 const HISTORY_LIMIT = 100;
 
@@ -297,10 +315,15 @@ export function createGrabService(deps: GrabServiceDeps): GrabService {
             // same answer as when the gate refuses, and no request was made.
             throw new GrabError(400, 'not_grabbable');
           }
-          // The page carried no usable magnet, or the fetch failed: the
-          // release is at fault — its guid enters the failed-grab
-          // cooldown, so the next sweep tries another release (the
-          // add_rejected posture, #284).
+          if (isSiteUnavailable(error.code)) {
+            // The site never delivered the page — like a solver that is
+            // down, no reason to hold it against the release.
+            throw new GrabError(503, 'indexer_unavailable');
+          }
+          // The page is gone or carried no usable magnet, or the solver
+          // could not deliver it: the release is at fault — its guid enters
+          // the failed-grab cooldown, so the next sweep tries another
+          // release (the add_rejected posture, #284).
           await record({ torrentId: null, status: 'failed', reason: 'link_unresolved' });
           throw new GrabError(502, 'link_unresolved');
         }

@@ -49,6 +49,9 @@ export function grabErrorText(error: unknown, labels: GrabErrorLabels): string {
     if (code === 'solver_unreachable') {
       return 'The Cloudflare solver didn’t answer — check it in Settings → Infrastructure.';
     }
+    if (code === 'indexer_unavailable') {
+      return 'The indexer’s site didn’t deliver this release’s page — it may be down or blocking requests. Try again later.';
+    }
     if (error.status === 502) {
       return 'The download client didn’t accept the torrent — check its health in Settings.';
     }
