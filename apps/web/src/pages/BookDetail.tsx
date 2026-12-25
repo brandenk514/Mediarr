@@ -147,7 +147,7 @@ function BookDetailBody({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.book.title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.book.title}</h1>
               <MonitoredDot monitored={detail.book.monitored} />
             </div>
 
@@ -155,7 +155,7 @@ function BookDetailBody({
               {authorName !== null ? (
                 <Link
                   to={`/books/authors/${detail.book.authorId}`}
-                  className="transition hover:text-zinc-200"
+                  className="transition wrap-anywhere hover:text-zinc-200"
                 >
                   {authorName}
                 </Link>
@@ -171,7 +171,7 @@ function BookDetailBody({
                 : `${trackedFiles}/${detail.editions.length} files present`}
             </p>
             {detail.book.workKey !== null && (
-              <p className="font-mono text-xs text-zinc-600">OpenLibrary {detail.book.workKey}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">OpenLibrary {detail.book.workKey}</p>
             )}
 
             {isAdmin && (
@@ -205,12 +205,12 @@ function BookDetailBody({
             {detail.editions.map((edition) => {
               const badge = bookQualityBadgeText(edition.quality);
               return (
-                <li key={edition.id} className="flex items-baseline gap-3 py-2.5 text-sm">
+                <li key={edition.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 text-sm sm:flex-nowrap">
                   <span className="w-32 shrink-0 font-mono text-xs text-zinc-500">
                     {edition.isbn13 ?? edition.isbn10 ?? '—'}
                   </span>
                   <span
-                    className="min-w-0 flex-1 truncate text-zinc-400"
+                    className="order-last w-full min-w-0 truncate text-zinc-400 sm:order-none sm:w-auto sm:flex-1"
                     title={edition.filePath ?? undefined}
                   >
                     {edition.filePath ?? '—'}

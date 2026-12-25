@@ -151,7 +151,7 @@ function AlbumDetailBody({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.album.title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.album.title}</h1>
               <MonitoredDot monitored={detail.album.monitored} />
             </div>
 
@@ -159,7 +159,7 @@ function AlbumDetailBody({
               {artistName !== null ? (
                 <Link
                   to={`/music/artists/${detail.album.artistId}`}
-                  className="transition hover:text-zinc-200"
+                  className="transition wrap-anywhere hover:text-zinc-200"
                 >
                   {artistName}
                 </Link>
@@ -175,7 +175,7 @@ function AlbumDetailBody({
                 : `${trackedFiles}/${detail.tracks.length} files present`}
             </p>
             {detail.album.releaseMbid !== null && (
-              <p className="font-mono text-xs text-zinc-600">MBID {detail.album.releaseMbid}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">MBID {detail.album.releaseMbid}</p>
             )}
 
             {isAdmin && (

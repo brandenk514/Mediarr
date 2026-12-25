@@ -164,3 +164,10 @@ export function seriesReplaceConfirmLabel(
   const target = year === null ? `"${hit.title}"` : `"${hit.title}" (${year})`;
   return `Replace the match with ${target}? The series is currently matched to TMDB ${currentTmdbId}.`;
 }
+
+/**
+ * Episode title in a row of facts. On a phone the fixed columns leave it no
+ * room, so it takes a line of its own below them (#394).
+ */
+export const episodeTitleClass =
+  'order-last w-full truncate text-zinc-200 sm:order-none sm:w-auto sm:flex-1';

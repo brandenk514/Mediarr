@@ -117,7 +117,7 @@ function AuthorDetailBody({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.author.name}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.author.name}</h1>
               <MonitoredDot monitored={detail.author.monitored} />
             </div>
 
@@ -125,12 +125,12 @@ function AuthorDetailBody({
               {detail.books.length} book{detail.books.length === 1 ? '' : 's'}
             </p>
             {detail.author.authorKey !== null && (
-              <p className="font-mono text-xs text-zinc-600">
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">
                 OpenLibrary {detail.author.authorKey}
               </p>
             )}
             {detail.author.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.author.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.author.path}</p>
             )}
 
             {isAdmin && (

@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import {
   CALENDAR_WINDOW_DAYS,
   calendarWindow,
+  episodeTitleClass,
   formatSeasonEpisode,
   groupEpisodesByDate,
   needsIdentifyLabel,
@@ -178,7 +179,7 @@ function CalendarAndMissing() {
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">Calendar</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setDaysFromToday((days) => days - CALENDAR_WINDOW_DAYS)}
               className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800"
@@ -227,15 +228,17 @@ function CalendarAndMissing() {
                     return (
                       <li
                         key={episode.episodeId}
-                        className="flex items-baseline gap-3 text-sm"
+                        className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm sm:flex-nowrap"
                       >
                         <span className="w-16 shrink-0 font-mono text-zinc-400">
                           {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
                         </span>
-                        <span className="flex-1 truncate text-zinc-200">
+                        <span className={episodeTitleClass}>
                           {episode.title ?? 'Unknown title'}
                         </span>
-                        <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
+                        <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
+                    {episode.seriesTitle}
+                  </span>
                         {badge !== null && (
                           <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                             {badge}
@@ -275,7 +278,7 @@ function CalendarAndMissing() {
               return (
                 <li
                   key={episode.episodeId}
-                  className="flex items-baseline gap-3 py-2.5 text-sm"
+                  className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-sm sm:flex-nowrap"
                 >
                   <span className="w-24 shrink-0 text-zinc-500">
                     {episode.airDate.slice(0, 10)}
@@ -283,10 +286,12 @@ function CalendarAndMissing() {
                   <span className="w-16 shrink-0 font-mono text-zinc-400">
                     {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
                   </span>
-                  <span className="flex-1 truncate text-zinc-200">
+                  <span className={episodeTitleClass}>
                     {episode.title ?? 'Unknown title'}
                   </span>
-                  <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
+                    {episode.seriesTitle}
+                  </span>
                   {badge !== null && (
                     <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                       {badge}
