@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { writeMonitored } from '../management/store.js';
 
 /**
  * Persistence surface the books-management service (issue #46) needs, so
@@ -19,23 +20,9 @@ export interface BookAdminStore {
 
 export function createBooksManagementStore(db: MediarrDb): BookAdminStore {
   return {
-    async setAuthorMonitored(id, monitored) {
-      const [updated] = await db
-        .update(schema.bookAuthors)
-        .set({ monitored })
-        .where(eq(schema.bookAuthors.id, id))
-        .returning({ id: schema.bookAuthors.id });
-      return updated !== undefined;
-    },
+    setAuthorMonitored: (id, monitored) => writeMonitored(db, schema.bookAuthors, id, monitored),
 
-    async setBookMonitored(id, monitored) {
-      const [updated] = await db
-        .update(schema.bookBooks)
-        .set({ monitored })
-        .where(eq(schema.bookBooks.id, id))
-        .returning({ id: schema.bookBooks.id });
-      return updated !== undefined;
-    },
+    setBookMonitored: (id, monitored) => writeMonitored(db, schema.bookBooks, id, monitored),
 
     async getBook(id) {
       const [row] = await db

@@ -5,6 +5,7 @@ import {
   replaceSeriesTmdbId,
   type TvTmdbReplaceOutcome,
 } from '@mediarr/module-tv';
+import { writeMonitored } from '../management/store.js';
 
 /**
  * Persistence surface the series-admin service (issue #123) needs, so the
@@ -60,14 +61,7 @@ export function createTvSeriesAdminStore(db: MediarrDb): TvSeriesAdminStore {
       return row ?? null;
     },
 
-    async setMonitored(id, monitored) {
-      const [updated] = await db
-        .update(schema.tvSeries)
-        .set({ monitored })
-        .where(eq(schema.tvSeries.id, id))
-        .returning({ id: schema.tvSeries.id });
-      return updated !== undefined;
-    },
+    setMonitored: (id, monitored) => writeMonitored(db, schema.tvSeries, id, monitored),
 
     adoptSeriesTmdbId(id, tmdbId) {
       return refreshStore.adoptSeriesTmdbId(id, tmdbId);

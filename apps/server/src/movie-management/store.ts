@@ -1,5 +1,6 @@
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { writeMonitored } from '../management/store.js';
 
 /**
  * Persistence surface the movie-management service (issue #38) needs, so
@@ -59,14 +60,7 @@ export function createMovieManagementStore(db: MediarrDb): MovieAdminStore {
       return row ?? null;
     },
 
-    async setMonitored(id, monitored) {
-      const [updated] = await db
-        .update(schema.movies)
-        .set({ monitored })
-        .where(eq(schema.movies.id, id))
-        .returning({ id: schema.movies.id });
-      return updated !== undefined;
-    },
+    setMonitored: (id, monitored) => writeMonitored(db, schema.movies, id, monitored),
 
     async setTmdbId(id, tmdbId, previousTmdbId) {
       return db.transaction(async (tx) => {
