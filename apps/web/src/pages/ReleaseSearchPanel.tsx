@@ -7,13 +7,8 @@ import {
   releaseSearchFailureNote,
   seedersLabel,
 } from '../lib/media-helpers';
+import { activeButtonClass, secondaryButtonClass } from '../lib/button-classes';
 import { ErrorMessage } from '../components/Message';
-
-const secondaryButtonClass =
-  'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
-
-const grabbedButtonClass =
-  'rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-sm text-emerald-300 transition hover:bg-emerald-900/40 disabled:opacity-40';
 
 /**
  * The grab capability (issue #29): present for admins on modules whose grab
@@ -162,7 +157,7 @@ export function ReleaseSearchPanel({
                       onClick={() => grabMutation.mutate(release)}
                       className={
                         grabMutation.isSuccess && grabMutation.variables === release
-                          ? grabbedButtonClass
+                          ? activeButtonClass
                           : secondaryButtonClass
                       }
                     >

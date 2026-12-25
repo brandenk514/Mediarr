@@ -202,10 +202,6 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
       const calendar = options.calendarStore ?? createTvCalendarStore(ctx.db);
       const series = options.seriesStore ?? createTvSeriesStore(ctx.db);
 
-      router.get('/library', (_req, res) => {
-        res.json({ module: 'tv', status: 'not-implemented', milestone: 'M3', library: [] });
-      });
-
       // Calendar + missing episodes (issue #102): read-only views over the
       // tracked library, so any signed-in user may query them.
       router.get('/calendar', async (req: Request, res: Response) => {

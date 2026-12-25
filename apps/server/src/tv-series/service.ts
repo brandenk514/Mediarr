@@ -1,15 +1,7 @@
+import { ManagementError, monitoredToggle } from '../management/service.js';
 import type { TvSeriesAdminStore } from './store.js';
 
-/** Static error codes only — never derived from user input or upstream bodies. */
-export class TvSeriesError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-  ) {
-    super(code);
-    this.name = 'TvSeriesError';
-  }
-}
+export { ManagementError as TvSeriesError } from '../management/service.js';
 
 export interface TvSeriesServiceDeps {
   store: TvSeriesAdminStore;
@@ -48,17 +40,14 @@ export interface TvSeriesService {
 
 export function createTvSeriesService(deps: TvSeriesServiceDeps): TvSeriesService {
   return {
-    async setSeriesMonitored(seriesId, monitored) {
-      if (!(await deps.store.setMonitored(seriesId, monitored))) {
-        throw new TvSeriesError(404, 'series_not_found');
-      }
-      return { seriesId, monitored };
-    },
+    setSeriesMonitored: monitoredToggle('seriesId', 'series_not_found', (id, monitored) =>
+      deps.store.setMonitored(id, monitored),
+    ),
 
     async identifySeriesTmdbId(seriesId, tmdbId, replace = false) {
       const series = await deps.store.getSeries(seriesId);
       if (series === null) {
-        throw new TvSeriesError(404, 'series_not_found');
+        throw new ManagementError(404, 'series_not_found');
       }
       if (series.tmdbId !== null) {
         // Re-identifying to the same provider id is a no-op; a different
@@ -68,14 +57,14 @@ export function createTvSeriesService(deps: TvSeriesServiceDeps): TvSeriesServic
           return { seriesId, tmdbId, purged: 0, retained: 0 };
         }
         if (!replace) {
-          throw new TvSeriesError(409, 'already_matched');
+          throw new ManagementError(409, 'already_matched');
         }
         const outcome = await deps.store.replaceTmdbId(seriesId, series.tmdbId, tmdbId);
         if (outcome.status === 'replaced') {
           return { seriesId, tmdbId, purged: outcome.purged, retained: outcome.retained };
         }
         if (outcome.status === 'conflict') {
-          throw new TvSeriesError(409, 'tmdb_id_conflict');
+          throw new ManagementError(409, 'tmdb_id_conflict');
         }
         // The guarded swap didn't fire: the series' match changed between
         // the read and the transaction. Re-read to classify — a concurrent
@@ -86,9 +75,9 @@ export function createTvSeriesService(deps: TvSeriesServiceDeps): TvSeriesServic
           return { seriesId, tmdbId, purged: 0, retained: 0 };
         }
         if (fresh?.tmdbId !== null) {
-          throw new TvSeriesError(409, 'already_matched');
+          throw new ManagementError(409, 'already_matched');
         }
-        throw new TvSeriesError(409, 'tmdb_id_conflict');
+        throw new ManagementError(409, 'tmdb_id_conflict');
       }
       if (await deps.store.adoptSeriesTmdbId(seriesId, tmdbId)) {
         return { seriesId, tmdbId, purged: 0, retained: 0 };
@@ -102,9 +91,9 @@ export function createTvSeriesService(deps: TvSeriesServiceDeps): TvSeriesServic
         return { seriesId, tmdbId, purged: 0, retained: 0 };
       }
       if (fresh?.tmdbId !== null) {
-        throw new TvSeriesError(409, 'already_matched');
+        throw new ManagementError(409, 'already_matched');
       }
-      throw new TvSeriesError(409, 'tmdb_id_conflict');
+      throw new ManagementError(409, 'tmdb_id_conflict');
     },
   };
 }

@@ -1,22 +1,18 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BookDto, BookLibraryDetailDto } from '@mediarr/shared';
-import { api, ApiError } from '../lib/api';
+import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { bookManagementErrorText } from './book-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { DetailHeader, DetailStatus } from '../components/DetailPage';
+import { MonitoredButton, QualityProfileSelect } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
 import { BackToList } from '../components/ListLink';
 import { usePageTitle } from '../lib/page-title';
-
-const secondaryButtonClass =
-  'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
-
-const monitoredButtonClass =
-  'rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-sm text-emerald-300 transition hover:bg-emerald-900/40 disabled:opacity-40';
 
 /**
  * Author detail page (issue #46): the header and the management flows the
@@ -41,14 +37,7 @@ export default function AuthorDetail() {
     <div className="space-y-8">
       <BackToList to="/books">Back to books</BackToList>
 
-      {detail.isError && (
-        <ErrorMessage>
-          {detail.error instanceof ApiError && detail.error.status === 404
-            ? 'Author not found.'
-            : 'Could not load the author.'}
-        </ErrorMessage>
-      )}
-      {detail.isLoading && <p className="text-sm text-zinc-500">Loading author…</p>}
+      <DetailStatus query={detail} noun="author" />
 
       {detail.data && <AuthorDetailBody detail={detail.data} isAdmin={user?.role === 'admin'} />}
     </div>
@@ -70,107 +59,64 @@ function AuthorDetailBody({
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Shares the Settings cache key so both surfaces see one profile list.
-  const profiles = useQuery({
-    queryKey: ['book-quality-profiles'],
-    queryFn: api.bookQualityProfiles,
-    enabled: isAdmin,
-  });
-
   function invalidateBooks() {
     // The grid and the detail share the ['books', 'library'] prefix — one
     // invalidation refreshes both (the monitored dot vanishes from the grid).
     void queryClient.invalidateQueries({ queryKey: ['books', 'library'] });
   }
 
-  const monitoredMutation = useMutation({
-    mutationFn: (monitored: boolean) => api.setAuthorMonitored(detail.author.id, monitored),
-    onSuccess: invalidateBooks,
-    onError: (err) => setActionError(bookManagementErrorText(err)),
-  });
-
-  const profileMutation = useMutation({
-    mutationFn: (profileId: string | null) =>
-      api.setAuthorQualityProfile(detail.author.id, profileId),
-    onSuccess: invalidateBooks,
-    onError: (err) => setActionError(bookManagementErrorText(err)),
-  });
+  const showError = (error: unknown) =>
+    setActionError(error === null ? null : bookManagementErrorText(error));
 
   return (
     <>
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="flex flex-col gap-6 sm:flex-row">
-          <div
-            className={`w-40 shrink-0 overflow-hidden rounded-lg border border-zinc-800 ${
-              detail.author.monitored ? '' : 'opacity-60'
-            }`}
-          >
-            {/* Book rows carry no media-server artwork — #172 is music-only. */}
-            <ArtworkImage
-              src={null}
-              name={detail.author.name}
-              fallbackClassName="flex aspect-square items-center justify-center bg-zinc-800/60 text-5xl font-bold text-zinc-600"
-              imageClassName="aspect-square w-full object-cover"
+      <DetailHeader
+        title={detail.author.name}
+        monitored={detail.author.monitored}
+        badges={<MonitoredDot monitored={detail.author.monitored} />}
+        // Book rows carry no media-server artwork — #172 is music-only.
+        artwork={
+          <ArtworkImage
+            src={null}
+            name={detail.author.name}
+            fallbackClassName="flex aspect-square items-center justify-center bg-zinc-800/60 text-5xl font-bold text-zinc-600"
+            imageClassName="aspect-square w-full object-cover"
+          />
+        }
+      >
+        <p className="text-sm text-zinc-500">
+          {detail.books.length} book{detail.books.length === 1 ? '' : 's'}
+        </p>
+        {detail.author.authorKey !== null && (
+          <p className="font-mono text-xs text-zinc-600 wrap-anywhere">
+            OpenLibrary {detail.author.authorKey}
+          </p>
+        )}
+        {detail.author.path !== null && (
+          <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.author.path}</p>
+        )}
+
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <MonitoredButton
+              monitored={detail.author.monitored}
+              save={(monitored) => api.setAuthorMonitored(detail.author.id, monitored)}
+              onSaved={invalidateBooks}
+              onError={showError}
+            />
+            <QualityProfileSelect
+              profileId={detail.author.qualityProfileId}
+              queryKey="book-quality-profiles"
+              load={api.bookQualityProfiles}
+              save={(profileId) => api.setAuthorQualityProfile(detail.author.id, profileId)}
+              onSaved={invalidateBooks}
+              onError={showError}
             />
           </div>
+        )}
 
-          <div className="min-w-0 flex-1 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.author.name}</h1>
-              <MonitoredDot monitored={detail.author.monitored} />
-            </div>
-
-            <p className="text-sm text-zinc-500">
-              {detail.books.length} book{detail.books.length === 1 ? '' : 's'}
-            </p>
-            {detail.author.authorKey !== null && (
-              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">
-                OpenLibrary {detail.author.authorKey}
-              </p>
-            )}
-            {detail.author.path !== null && (
-              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.author.path}</p>
-            )}
-
-            {isAdmin && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  aria-pressed={detail.author.monitored}
-                  disabled={monitoredMutation.isPending}
-                  onClick={() => {
-                    setActionError(null);
-                    monitoredMutation.mutate(!detail.author.monitored);
-                  }}
-                  className={detail.author.monitored ? monitoredButtonClass : secondaryButtonClass}
-                >
-                  {detail.author.monitored ? 'Monitored' : 'Unmonitored'}
-                </button>
-
-                <select
-                  aria-label="Quality profile"
-                  value={detail.author.qualityProfileId ?? ''}
-                  disabled={profileMutation.isPending || profiles.isPending}
-                  onChange={(event) => {
-                    setActionError(null);
-                    profileMutation.mutate(event.target.value === '' ? null : event.target.value);
-                  }}
-                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-300 outline-none focus:border-indigo-500"
-                >
-                  <option value="">Default profile</option>
-                  {profiles.data?.map((profile) => (
-                    <option key={profile.id} value={profile.id}>
-                      {profile.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
-          </div>
-        </div>
-      </section>
+        {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
+      </DetailHeader>
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="flex items-center justify-between">
