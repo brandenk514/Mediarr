@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, notExists, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, notExists } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-book sweep (#176): which books are
@@ -82,19 +83,10 @@ export function createBookWantedStore(db: MediarrDb): BookWantedStore {
                 .from(editions)
                 .where(and(eq(editions.bookId, books.id), isNotNull(editions.mediaItemId))),
             ),
-            excludeIds.size > 0 ? notInArray(books.id, [...excludeIds]) : undefined,
-            // Cooldown: recently searched books are skipped; NULL (never
-            // searched) always qualifies.
-            or(
-              isNull(books.lastWantedSearchAt),
-              lt(books.lastWantedSearchAt, cooldownBefore),
-            ),
+            dueForSearch(books, cooldownBefore, excludeIds),
           ),
         )
-        .orderBy(
-          sql`coalesce(${books.lastWantedSearchAt}, '-infinity'::timestamptz) ASC`,
-          asc(books.createdAt),
-        )
+        .orderBy(longestWaitingFirst(books), asc(books.createdAt))
         .limit(limit);
     },
 

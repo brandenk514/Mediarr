@@ -1,0 +1,81 @@
+import type { Express, RequestHandler } from 'express';
+import { API_PREFIX } from '@mediarr/shared';
+import type { JobName } from '@mediarr/queue';
+import type { ModuleContext } from '@mediarr/module-api';
+import type { MediarrDb } from '@mediarr/db';
+import type { Redis } from 'ioredis';
+import type { Logger } from '../lib/logger.js';
+import { requireAdmin } from '../auth/middleware.js';
+import type { ImportLock } from '../download-import/lock.js';
+import type { McpToolDeps } from '../mcp/tools.js';
+import type { ModuleRegistry } from '../modules/registry.js';
+import type { ServerConfig } from '../config.js';
+import type { SessionStore } from '../auth/sessions.js';
+
+export interface AppDeps {
+  db: MediarrDb;
+  redis: Redis;
+  store: SessionStore;
+  config: ServerConfig;
+  logger: Logger;
+  registry: ModuleRegistry;
+  moduleCtx: ModuleContext;
+  /**
+   * The metadata clients the MCP tools search with. Each client throttles
+   * and caches per instance, so these must be the process's existing
+   * instances — a second one would double the request rate the anonymous
+   * providers allow.
+   */
+  metadataProviders: Pick<
+    McpToolDeps,
+    | 'tvMetadataProvider'
+    | 'movieMetadataProvider'
+    | 'musicMetadataProvider'
+    | 'booksMetadataProvider'
+  >;
+  startedAt: number;
+  /** The worker's import lock: the manual retry (#281) must not overlap the sweep. */
+  importLock: ImportLock;
+  /**
+   * Enqueues a background job and returns the (possibly deduplicated) job
+   * id. Distinct from moduleCtx.enqueueJob because sync triggers pass BullMQ
+   * opts (dedupe ids, removal policies) that the module contract lacks.
+   */
+  enqueueJob(
+    jobName: JobName,
+    data: unknown,
+    opts?: {
+      jobId?: string;
+      /** Retries with backoff — the post-import scan outlasts a media-server outage (#294). */
+      attempts?: number;
+      backoff?: { type: string; delay: number };
+      deduplication?: { id: string; keepLastIfActive?: boolean };
+      removeOnComplete?: boolean;
+      removeOnFail?: boolean;
+    },
+  ): Promise<string>;
+}
+
+/**
+ * Mounts under the API prefix, by who may call them. Everything but health
+ * and the sign-in routes goes through one of these.
+ */
+export interface Routes {
+  /** Any signed-in user, by cookie or bearer token. */
+  signedIn(path: string, ...handlers: RequestHandler[]): void;
+  /** One GET route for any signed-in user; unlike a mount, it covers no subpaths. */
+  signedInGet(path: string, handler: RequestHandler): void;
+  /** Admins only: configuration, and everything that changes the library. */
+  admin(path: string, ...handlers: RequestHandler[]): void;
+}
+
+export function createRoutes(app: Express, requireSession: RequestHandler): Routes {
+  return {
+    signedIn: (path, ...handlers) =>
+      void app.use(`${API_PREFIX}${path}`, requireSession, ...handlers),
+    signedInGet: (path, handler) =>
+      void app.get(`${API_PREFIX}${path}`, requireSession, handler),
+    admin: (path, ...handlers) =>
+      void app.use(`${API_PREFIX}${path}`, requireSession, requireAdmin, ...handlers),
+  };
+}

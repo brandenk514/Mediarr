@@ -1,15 +1,7 @@
+import { ManagementError, monitoredToggle } from '../management/service.js';
 import type { MovieAdminStore } from './store.js';
 
-/** Static error codes only — never derived from user input or upstream bodies. */
-export class MovieManagementError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-  ) {
-    super(code);
-    this.name = 'MovieManagementError';
-  }
-}
+export { ManagementError as MovieManagementError } from '../management/service.js';
 
 export interface MovieManagementServiceDeps {
   store: MovieAdminStore;
@@ -34,17 +26,14 @@ export function createMovieManagementService(
   deps: MovieManagementServiceDeps,
 ): MovieManagementService {
   return {
-    async setMovieMonitored(movieId, monitored) {
-      if (!(await deps.store.setMonitored(movieId, monitored))) {
-        throw new MovieManagementError(404, 'movie_not_found');
-      }
-      return { movieId, monitored };
-    },
+    setMovieMonitored: monitoredToggle('movieId', 'movie_not_found', (id, monitored) =>
+      deps.store.setMonitored(id, monitored),
+    ),
 
     async identifyMovieTmdbId(movieId, tmdbId) {
       const movie = await deps.store.getMovie(movieId);
       if (movie === null) {
-        throw new MovieManagementError(404, 'movie_not_found');
+        throw new ManagementError(404, 'movie_not_found');
       }
       if (movie.tmdbId === tmdbId) {
         // Re-identifying to the same provider id is a no-op success.
@@ -55,14 +44,14 @@ export function createMovieManagementService(
         return { movieId, tmdbId };
       }
       if (outcome.status === 'conflict') {
-        throw new MovieManagementError(409, 'tmdb_id_conflict');
+        throw new ManagementError(409, 'tmdb_id_conflict');
       }
       // The guarded write didn't fire: the movie's match changed between
       // the read and the transaction. Re-read to classify — a concurrent
       // write to the same id already left the state right.
       const fresh = await deps.store.getMovie(movieId);
       if (fresh === null) {
-        throw new MovieManagementError(404, 'movie_not_found');
+        throw new ManagementError(404, 'movie_not_found');
       }
       if (fresh.tmdbId === tmdbId) {
         return { movieId, tmdbId };
@@ -70,7 +59,7 @@ export function createMovieManagementService(
       // Matched to a different id now: the client should retry the
       // identify — movies allow re-identification, nothing needs a
       // replacement decision first.
-      throw new MovieManagementError(409, 'match_changed');
+      throw new ManagementError(409, 'match_changed');
     },
   };
 }

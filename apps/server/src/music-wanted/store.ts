@@ -1,5 +1,6 @@
-import { and, asc, eq, exists, inArray, isNull, lt, notExists, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, isNull, notExists, or } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-album sweep (#161): which albums are
@@ -84,19 +85,10 @@ export function createMusicWantedStore(db: MediarrDb): MusicWantedStore {
                   .where(and(eq(tracks.albumId, albums.id), isNull(tracks.filePath))),
               ),
             ),
-            excludeIds.size > 0 ? notInArray(albums.id, [...excludeIds]) : undefined,
-            // Cooldown: recently searched albums are skipped; NULL (never
-            // searched) always qualifies.
-            or(
-              isNull(albums.lastWantedSearchAt),
-              lt(albums.lastWantedSearchAt, cooldownBefore),
-            ),
+            dueForSearch(albums, cooldownBefore, excludeIds),
           ),
         )
-        .orderBy(
-          sql`coalesce(${albums.lastWantedSearchAt}, '-infinity'::timestamptz) ASC`,
-          asc(albums.createdAt),
-        )
+        .orderBy(longestWaitingFirst(albums), asc(albums.createdAt))
         .limit(limit);
     },
 
