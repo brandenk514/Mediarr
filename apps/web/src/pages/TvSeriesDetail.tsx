@@ -6,6 +6,7 @@ import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import {
+  episodeTitleClass,
   formatReleaseSize,
   formatSeasonEpisode,
   needsIdentifyLabel,
@@ -189,7 +190,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.title}</h1>
               {badge !== null && (
                 <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                   {badge}
@@ -210,7 +211,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
               {detail.qualityProfileName ?? 'Default profile'}
             </p>
             {detail.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.path}</p>
             )}
             {detail.overview !== null && (
               <p className="text-sm leading-relaxed text-zinc-300">{detail.overview}</p>
@@ -514,7 +515,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
             {season.episodes.map((episode) => {
               const episodeBadge = qualityBadgeText(episode.quality);
               return (
-                <li key={episode.episodeId} className="flex items-center gap-3 py-2.5 text-sm">
+                <li key={episode.episodeId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm sm:flex-nowrap">
                   {episode.stillUrl !== null && (
                     <img
                       src={episode.stillUrl}
@@ -526,7 +527,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
                   <span className="w-16 shrink-0 font-mono text-zinc-400">
                     {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
                   </span>
-                  <span className="flex-1 truncate text-zinc-200">
+                  <span className={episodeTitleClass}>
                     {episode.title ?? 'Unknown title'}
                   </span>
                   <span className="w-24 shrink-0 text-zinc-500">

@@ -181,7 +181,7 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.title}</h1>
               {badge !== null && (
                 <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                   {badge}
@@ -202,7 +202,7 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
               {detail.qualityProfileName ?? 'Default profile'}
             </p>
             {detail.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.path}</p>
             )}
             {detail.overview !== null && (
               <p className="text-sm leading-relaxed text-zinc-300">{detail.overview}</p>

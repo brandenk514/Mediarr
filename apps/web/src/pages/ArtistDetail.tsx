@@ -116,7 +116,7 @@ function ArtistDetailBody({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.artist.name}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.artist.name}</h1>
               <MonitoredDot monitored={detail.artist.monitored} />
             </div>
 
@@ -124,10 +124,10 @@ function ArtistDetailBody({
               {detail.albums.length} album{detail.albums.length === 1 ? '' : 's'}
             </p>
             {detail.artist.artistMbid !== null && (
-              <p className="font-mono text-xs text-zinc-600">MBID {detail.artist.artistMbid}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">MBID {detail.artist.artistMbid}</p>
             )}
             {detail.artist.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.artist.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.artist.path}</p>
             )}
 
             {isAdmin && (
