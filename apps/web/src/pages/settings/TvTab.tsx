@@ -6,8 +6,10 @@ import { FilenameAttributionManager } from './FilenameAttributionManager';
 import { NamingManager } from './NamingManager';
 import { TV_NAMING, TV_QUALITY_PROFILES } from './module-config';
 import { QualityProfilesManager } from './QualityProfilesManager';
+import { usePageTitle } from '../../lib/page-title';
 
 export default function TvTab() {
+  usePageTitle('TV · Settings');
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
 

@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { inputClass, labelClass, solverSettingsErrorText } from './helpers';
+import { ErrorMessage, SuccessMessage } from '../../components/Message';
 
 export function FlareSolverrSettings() {
   const queryClient = useQueryClient();
@@ -36,7 +37,7 @@ export function FlareSolverrSettings() {
   }
 
   if (query.isError) {
-    return <p className="text-sm text-red-400">{solverSettingsErrorText(query.error)}</p>;
+    return <ErrorMessage>{solverSettingsErrorText(query.error)}</ErrorMessage>;
   }
 
   return (
@@ -79,14 +80,14 @@ export function FlareSolverrSettings() {
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <ErrorMessage>
           {error}
-        </p>
+        </ErrorMessage>
       )}
       {saved && (
-        <p role="status" className="text-sm text-emerald-400">
+        <SuccessMessage>
           Settings saved.
-        </p>
+        </SuccessMessage>
       )}
 
       <button

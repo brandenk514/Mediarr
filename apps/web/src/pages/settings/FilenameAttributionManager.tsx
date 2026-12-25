@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { filenameAttributionErrorText } from './helpers';
+import { ErrorMessage, SuccessMessage } from '../../components/Message';
 
 /**
  * Filename→series attribution opt-in (issue #98, UI in #120): a single
@@ -48,9 +49,9 @@ export function FilenameAttributionManager() {
         import.
       </p>
       {query.isError && (
-        <p role="alert" className="text-sm text-red-400">
+        <ErrorMessage>
           {filenameAttributionErrorText(query.error)}
-        </p>
+        </ErrorMessage>
       )}
       <div className="flex items-center gap-3">
         <button
@@ -75,14 +76,14 @@ export function FilenameAttributionManager() {
         </span>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <ErrorMessage>
           {error}
-        </p>
+        </ErrorMessage>
       )}
       {saved && (
-        <p role="status" className="text-sm text-emerald-400">
+        <SuccessMessage>
           Setting saved.
-        </p>
+        </SuccessMessage>
       )}
     </div>
   );

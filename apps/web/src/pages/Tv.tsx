@@ -13,6 +13,9 @@ import {
   seriesFileCountLabel,
   seriesInitial,
 } from './tv-helpers';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot, OnDiskDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 /**
  * Series-first TV page (issue #124): the tracked library renders as a Seerr-
@@ -24,6 +27,7 @@ import {
 type TvView = 'series' | 'calendar';
 
 export default function Tv() {
+  usePageTitle('TV');
   const [view, setView] = useState<TvView>('series');
 
   return (
@@ -78,7 +82,7 @@ function SeriesLibrary() {
 
   return (
     <section className="space-y-4">
-      {series.isError && <p className="text-sm text-red-400">Could not load your series.</p>}
+      {series.isError && <ErrorMessage>Could not load your series.</ErrorMessage>}
       {series.isLoading && <p className="text-sm text-zinc-500">Loading series…</p>}
       {series.data && series.data.series.length === 0 && (
         <p className="text-sm text-zinc-500">No series tracked yet.</p>
@@ -149,12 +153,7 @@ function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
               {identify}
             </span>
           )}
-          <span
-            className={`size-1.5 rounded-full ${
-              item.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-            }`}
-            title={item.monitored ? 'Monitored' : 'Not monitored'}
-          />
+          <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
     </Link>
@@ -208,7 +207,7 @@ function CalendarAndMissing() {
         </div>
 
         {calendar.isError && (
-          <p className="text-sm text-red-400">Could not load the calendar.</p>
+          <ErrorMessage>Could not load the calendar.</ErrorMessage>
         )}
         {calendar.isLoading && <p className="text-sm text-zinc-500">Loading calendar…</p>}
         {calendar.data && groups.length === 0 && (
@@ -242,12 +241,7 @@ function CalendarAndMissing() {
                             {badge}
                           </span>
                         )}
-                        <span
-                          className={`size-1.5 shrink-0 rounded-full ${
-                            episode.hasFile ? 'bg-emerald-500' : 'bg-zinc-600'
-                          }`}
-                          title={episode.hasFile ? 'On disk' : 'No file'}
-                        />
+                        <OnDiskDot hasFile={episode.hasFile} />
                       </li>
                     );
                   })}
@@ -267,7 +261,7 @@ function CalendarAndMissing() {
             </span>
           )}
         </div>
-        {missing.isError && <p className="text-sm text-red-400">Could not load missing episodes.</p>}
+        {missing.isError && <ErrorMessage>Could not load missing episodes.</ErrorMessage>}
         {missing.isLoading && <p className="text-sm text-zinc-500">Loading…</p>}
         {missing.data && missing.data.episodes.length === 0 && (
           <p className="text-sm text-zinc-500">

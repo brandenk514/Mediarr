@@ -7,6 +7,9 @@ import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { bookManagementErrorText } from './book-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -31,6 +34,7 @@ export default function AuthorDetail() {
     queryFn: () => api.bookAuthorDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.author.name ?? 'Author');
 
   return (
     <div className="space-y-8">
@@ -39,11 +43,11 @@ export default function AuthorDetail() {
       </Link>
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Author not found.'
             : 'Could not load the author.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading author…</p>}
 
@@ -114,12 +118,7 @@ function AuthorDetailBody({
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight">{detail.author.name}</h1>
-              <span
-                className={`size-2 rounded-full ${
-                  detail.author.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-                }`}
-                title={detail.author.monitored ? 'Monitored' : 'Not monitored'}
-              />
+              <MonitoredDot monitored={detail.author.monitored} />
             </div>
 
             <p className="text-sm text-zinc-500">
@@ -169,7 +168,7 @@ function AuthorDetailBody({
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
           </div>
         </div>
       </section>
@@ -218,10 +217,7 @@ function BookRow({ book }: { book: BookDto }) {
         {book.title}
       </Link>
       {book.year !== null && <span className="shrink-0 font-mono text-xs text-zinc-500">{book.year}</span>}
-      <span
-        className={`size-1.5 shrink-0 rounded-full ${book.monitored ? 'bg-emerald-500' : 'bg-zinc-600'}`}
-        title={book.monitored ? 'Monitored' : 'Not monitored'}
-      />
+      <MonitoredDot monitored={book.monitored} />
     </li>
   );
 }

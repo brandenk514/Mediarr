@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { HealthResponse } from '@mediarr/shared';
 import { ApiError, api } from '../lib/api';
 import { formatUptime } from '../lib/uptime';
+import { ErrorMessage } from '../components/Message';
+import { usePageTitle } from '../lib/page-title';
 
 // The milestone each registered module shipped in; games joins with M15.
 const MODULE_MILESTONES: Record<string, string> = {
@@ -27,6 +29,7 @@ function StatusPill({ label, state }: { label: string; state: 'up' | 'down' | 'u
 }
 
 export default function Home() {
+  usePageTitle('Dashboard');
   const health = useQuery({ queryKey: ['health'], queryFn: api.health });
   const modules = useQuery({ queryKey: ['modules'], queryFn: api.modules });
   // Hidden modules drop out of the dashboard (#166); until the visibility
@@ -77,11 +80,11 @@ export default function Home() {
           <StatusPill label="Redis" state={healthData?.checks.redis ?? 'unknown'} />
         </div>
         {downServices.length > 0 ? (
-          <p className="mt-3 text-sm text-red-400">
+          <ErrorMessage className="mt-3 text-sm">
             {downServices.join(' and ')} {downServices.length === 1 ? 'is' : 'are'} down.
-          </p>
+          </ErrorMessage>
         ) : health.isError ? (
-          <p className="mt-3 text-sm text-red-400">Could not reach the API.</p>
+          <ErrorMessage className="mt-3 text-sm">Could not reach the API.</ErrorMessage>
         ) : null}
       </section>
 

@@ -15,8 +15,9 @@ import { IndexersManager } from './IndexersManager';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { RootFoldersManager } from './RootFoldersManager';
 import { QualityProfilesManager } from './QualityProfilesManager';
+import { UsersManager } from './UsersManager';
 import { TV_QUALITY_PROFILES } from './module-config';
-import { api } from '../../lib/api';
+import { ApiError, api } from '../../lib/api';
 import type {
   DownloadAcquisitionDefaults,
   DownloadClientDto,
@@ -44,9 +45,13 @@ vi.mock('../../lib/api', async (importOriginal) => {
       updateRootFolder: vi.fn(),
       qualityProfiles: vi.fn(),
       updateQualityProfile: vi.fn(),
+      users: vi.fn(),
+      createUser: vi.fn(),
     },
   };
 });
+
+vi.mock('../../lib/auth', () => ({ useAuth: () => ({ user: null }) }));
 
 const TS = '2026-12-18T00:00:00.000Z';
 
@@ -196,6 +201,8 @@ beforeEach(() => {
   vi.mocked(api.updateRootFolder).mockReset();
   vi.mocked(api.qualityProfiles).mockReset();
   vi.mocked(api.updateQualityProfile).mockReset();
+  vi.mocked(api.users).mockReset();
+  vi.mocked(api.createUser).mockReset();
 });
 
 describe('settings manager edit forms (#279)', () => {
@@ -461,5 +468,107 @@ describe('settings manager edit forms (#279)', () => {
     for (const button of screen.getAllByRole('button', { name: 'Edit' })) {
       expect(button).toBeEnabled();
     }
+  });
+});
+
+describe('settings manager focus (#392)', () => {
+  beforeEach(() => {
+    vi.mocked(api.mediaServers).mockResolvedValue([SERVER_A, SERVER_B]);
+    vi.mocked(api.updateMediaServer).mockResolvedValue(SERVER_A);
+    vi.mocked(api.indexers).mockResolvedValue([INDEXER_A, INDEXER_B]);
+    vi.mocked(api.indexerDefinitions).mockResolvedValue([]);
+    vi.mocked(api.updateIndexer).mockResolvedValue(INDEXER_A);
+    vi.mocked(api.downloadClients).mockResolvedValue([CLIENT_A, CLIENT_B]);
+    vi.mocked(api.downloadClientDefaults).mockResolvedValue(DEFAULTS);
+    vi.mocked(api.updateDownloadClient).mockResolvedValue(CLIENT_A);
+    vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A, FOLDER_B]);
+    vi.mocked(api.libraries).mockResolvedValue([]);
+    vi.mocked(api.updateRootFolder).mockResolvedValue(FOLDER_A);
+    vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE_A, PROFILE_B]);
+    vi.mocked(api.updateQualityProfile).mockResolvedValue(PROFILE_A);
+    vi.mocked(api.users).mockResolvedValue([]);
+    vi.mocked(api.createUser).mockResolvedValue({
+      id: 'u-1',
+      username: 'sam',
+      role: 'user',
+      createdAt: TS,
+    });
+  });
+
+  const EDITABLE = [
+    { name: 'media servers', manager: <MediaServersManager />, add: 'Add media server', field: 'Name' },
+    { name: 'indexers', manager: <IndexersManager />, add: 'Add indexer', field: 'Name' },
+    { name: 'download clients', manager: <DownloadClientsManager />, add: 'Add download client', field: 'Name' },
+    { name: 'root folders', manager: <RootFoldersManager />, add: 'Add root folder', field: 'Module' },
+    {
+      name: 'quality profiles',
+      manager: <QualityProfilesManager config={TV_QUALITY_PROFILES} />,
+      add: TV_QUALITY_PROFILES.addLabel,
+      field: 'Name',
+    },
+  ];
+
+  it.each([
+    ...EDITABLE,
+    { name: 'users', manager: <UsersManager />, add: 'Add user', field: 'Username' },
+  ])('moves into the add form and back for $name', async ({ manager, add, field }) => {
+    const user = userEvent.setup();
+    renderManager(manager);
+
+    await user.click(await screen.findByRole('button', { name: add }));
+    expect(screen.getByLabelText(field)).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: add })).toHaveFocus();
+  });
+
+  it.each(EDITABLE)(
+    'follows Edit from row to row and returns to it for $name',
+    async ({ manager, field }) => {
+      const user = userEvent.setup();
+      renderManager(manager);
+
+      await clickRowEdit(user, 1);
+      expect(screen.getByLabelText(field)).toHaveFocus();
+      await clickRowEdit(user, 0);
+      expect(screen.getByLabelText(field)).toHaveFocus();
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(rowItem(screen.getAllByRole('button', { name: 'Edit' }), 0)).toHaveFocus();
+
+      // Edit is disabled while the save settles, so focus has to wait for it.
+      await clickRowEdit(user, 0);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(rowItem(screen.getAllByRole('button', { name: 'Edit' }), 0)).toHaveFocus(),
+      );
+    },
+  );
+
+  it('returns to the add button when the edited row is gone', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.rootFolders).mockResolvedValueOnce([FOLDER_A, FOLDER_B]).mockResolvedValue([FOLDER_B]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <RootFoldersManager />
+      </QueryClientProvider>,
+    );
+
+    await clickRowEdit(user, 0);
+    await client.invalidateQueries({ queryKey: ['root-folders'] });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Add root folder' })).toHaveFocus();
+  });
+
+  it('stays in the form when the save fails, and announces why (#391)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.updateRootFolder).mockRejectedValue(new ApiError(500, { error: 'internal' }));
+    renderManager(<RootFoldersManager />);
+
+    await clickRowEdit(user, 0);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByLabelText('Path')).toBeInTheDocument();
   });
 });

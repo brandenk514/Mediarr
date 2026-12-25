@@ -19,6 +19,9 @@ import {
   trackPositionLabel,
 } from './music-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -45,6 +48,7 @@ export default function AlbumDetail() {
     queryFn: () => api.musicAlbumDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.album.title ?? 'Album');
 
   // The artist name for the back link and the search prefill — shares the
   // artist-detail cache with the artist page, so navigating from there is
@@ -72,11 +76,11 @@ export default function AlbumDetail() {
       )}
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Album not found.'
             : 'Could not load the album.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading album…</p>}
 
@@ -148,12 +152,7 @@ function AlbumDetailBody({
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight">{detail.album.title}</h1>
-              <span
-                className={`size-2 rounded-full ${
-                  detail.album.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-                }`}
-                title={detail.album.monitored ? 'Monitored' : 'Not monitored'}
-              />
+              <MonitoredDot monitored={detail.album.monitored} />
             </div>
 
             <p className="text-sm text-zinc-400">
@@ -196,7 +195,7 @@ function AlbumDetailBody({
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
           </div>
         </div>
       </section>

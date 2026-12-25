@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate } from 'react-router-dom';
 import { api, ApiError, onUnauthorized } from './api';
 import type { UserDto } from '@mediarr/shared';
+import { ErrorMessage } from '../components/Message';
+import { usePageTitle } from '../lib/page-title';
 
 interface AuthContextValue {
   user: UserDto | null;
@@ -111,6 +113,7 @@ export function loginErrorMessage(err: unknown): string {
 }
 
 export function LoginPage() {
+  usePageTitle('Sign in');
   const { user, login } = useAuth();
   const [error, setError] = useState<string | null>(null);
 
@@ -165,9 +168,9 @@ export function LoginPage() {
             />
           </div>
           {error && (
-            <p role="alert" className="text-sm text-red-400">
+            <ErrorMessage>
               {error}
-            </p>
+            </ErrorMessage>
           )}
           <button
             type="submit"
