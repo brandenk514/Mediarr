@@ -14,6 +14,8 @@ export interface MovieRefreshRow {
   tmdbId: number;
   year: number | null;
   collectionId: string | null;
+  /** Whether a library file backs the row; without one the year is the provider's. */
+  hasFile: boolean;
 }
 
 /** A movie_collections row as the engine needs it. */
@@ -35,6 +37,10 @@ export interface MovieRefreshStore {
   /** Every movie with a provider id, in title order. */
   listIdentifiedMovies(): Promise<MovieRefreshRow[]>;
   findCollectionByTmdbId(tmdbId: number): Promise<MovieCollectionRefRow | null>;
+  /**
+   * Creates a collection, or answers the existing row when another run
+   * created it first: two movies of one franchise can be added together.
+   */
   createCollection(row: { tmdbId: number; name: string }): Promise<MovieCollectionRefRow>;
   updateMovieMetadata(movieId: string, values: MovieMetadataValues): Promise<void>;
 }
@@ -48,6 +54,8 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
           tmdbId: schema.movies.tmdbId,
           year: schema.movies.year,
           collectionId: schema.movies.collectionId,
+          mediaItemId: schema.movies.mediaItemId,
+          filePath: schema.movies.filePath,
         })
         .from(schema.movies)
         .where(isNotNull(schema.movies.tmdbId))
@@ -61,6 +69,7 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
           tmdbId: row.tmdbId as number,
           year: row.year,
           collectionId: row.collectionId,
+          hasFile: row.mediaItemId !== null || row.filePath !== null,
         }));
     },
 
@@ -81,15 +90,20 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
       const [created] = await db
         .insert(schema.movieCollections)
         .values({ tmdbId: row.tmdbId, name: row.name })
+        .onConflictDoNothing({ target: schema.movieCollections.tmdbId })
         .returning({
           id: schema.movieCollections.id,
           tmdbId: schema.movieCollections.tmdbId,
           name: schema.movieCollections.name,
         });
-      if (!created) {
-        throw new Error('Collection insert returned no row');
+      if (created) {
+        return created;
       }
-      return created;
+      const existing = await this.findCollectionByTmdbId(row.tmdbId);
+      if (existing === null) {
+        throw new Error('Collection insert conflicted with no existing row');
+      }
+      return existing;
     },
 
     async updateMovieMetadata(movieId, values) {

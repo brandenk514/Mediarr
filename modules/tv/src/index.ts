@@ -88,10 +88,18 @@ export {
 } from './series/store.js';
 export { createTmdbClient } from './metadata/tmdb.js';
 export {
+  pickUnambiguousMatch,
+  refreshTrackedSeries,
   runTvMetadataRefresh,
   toAirDate,
+  type TvSeriesRefreshCounts,
   type TvMetadataRefreshSummary,
 } from './metadata/refresh.js';
+export {
+  createTvAddStore,
+  type TvAddStore,
+  type TvTrackedSeriesInsert,
+} from './series/add-store.js';
 export {
   createTvRefreshStore,
   type TvEpisodeMetadataWrite,
@@ -193,10 +201,6 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
       const router = Router();
       const calendar = options.calendarStore ?? createTvCalendarStore(ctx.db);
       const series = options.seriesStore ?? createTvSeriesStore(ctx.db);
-
-      router.get('/library', (_req, res) => {
-        res.json({ module: 'tv', status: 'not-implemented', milestone: 'M3', library: [] });
-      });
 
       // Calendar + missing episodes (issue #102): read-only views over the
       // tracked library, so any signed-in user may query them.

@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-episode sweep (#29): which episodes
@@ -84,19 +85,10 @@ export function createTvWantedStore(db: MediarrDb): TvWantedStore {
             isNull(episodes.filePath),
             isNull(episodes.mediaItemId),
             sql`${episodes.episodeNumber} ~ '^[0-9]+$'`,
-            excludeIds.size > 0 ? notInArray(episodes.id, [...excludeIds]) : undefined,
-            // Cooldown: recently searched episodes are skipped; NULL
-            // (never searched) always qualifies.
-            or(
-              isNull(episodes.lastWantedSearchAt),
-              lt(episodes.lastWantedSearchAt, cooldownBefore),
-            ),
+            dueForSearch(episodes, cooldownBefore, excludeIds),
           ),
         )
-        .orderBy(
-          sql`coalesce(${episodes.lastWantedSearchAt}, '-infinity'::timestamptz) ASC`,
-          asc(episodes.airDate),
-        )
+        .orderBy(longestWaitingFirst(episodes), asc(episodes.airDate))
         .limit(limit);
       return rows;
     },
