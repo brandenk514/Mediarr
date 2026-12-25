@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import type { TvSeriesListItemDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import {
@@ -15,8 +14,13 @@ import {
   seriesInitial,
 } from './tv-helpers';
 import { ErrorMessage } from '../components/Message';
+import { ListLink } from '../components/ListLink';
+import { ListSearch } from '../components/ListSearch';
+import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot, OnDiskDot } from '../components/StatusDot';
+import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
+import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 
 /**
  * Series-first TV page (issue #124): the tracked library renders as a Seerr-
@@ -25,11 +29,9 @@ import { usePageTitle } from '../lib/page-title';
  * itself lands with sub-issue c (#125).
  */
 
-type TvView = 'series' | 'calendar';
-
 export default function Tv() {
   usePageTitle('TV');
-  const [view, setView] = useState<TvView>('series');
+  const [view, setView] = useViewParam(['series', 'calendar']);
 
   return (
     <div className="space-y-8">
@@ -79,22 +81,33 @@ export default function Tv() {
 
 /** The series grid (#124): one card per tracked series. */
 function SeriesLibrary() {
-  const series = useQuery({ queryKey: ['tv', 'series'], queryFn: api.tvSeries });
+  const library = usePagedList({
+    queryKey: ['tv', 'series'],
+    load: async (query) => {
+      const { series, total } = await api.tvSeries(query);
+      return { rows: series, total };
+    },
+    pageSize: GRID_PAGE_SIZE,
+  });
 
   return (
     <section className="space-y-4">
-      {series.isError && <ErrorMessage>Could not load your series.</ErrorMessage>}
-      {series.isLoading && <p className="text-sm text-zinc-500">Loading series…</p>}
-      {series.data && series.data.series.length === 0 && (
-        <p className="text-sm text-zinc-500">No series tracked yet.</p>
-      )}
-      {series.data && series.data.series.length > 0 && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-          {series.data.series.map((item) => (
-            <SeriesCard key={item.id} item={item} />
-          ))}
-        </div>
-      )}
+      <ListSearch label="Search series" />
+      <PagedRows
+        list={library}
+        name="Series"
+        error="Could not load your series."
+        loading="Loading series…"
+        empty="No series tracked yet."
+      >
+        {(rows) => (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            {rows.map((item) => (
+              <SeriesCard key={item.id} item={item} />
+            ))}
+          </div>
+        )}
+      </PagedRows>
     </section>
   );
 }
@@ -108,7 +121,7 @@ function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
   const badge = qualityBadgeText(item.bestQuality);
   const identify = needsIdentifyLabel(item.tmdbId);
   return (
-    <Link
+    <ListLink
       to={`/tv/series/${item.id}`}
       className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
     >
@@ -157,7 +170,7 @@ function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
           <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
-    </Link>
+    </ListLink>
   );
 }
 
@@ -170,7 +183,14 @@ function CalendarAndMissing() {
     queryKey: ['tv', 'calendar', range.start, range.end],
     queryFn: () => api.tvCalendar(range.start, range.end),
   });
-  const missing = useQuery({ queryKey: ['tv', 'missing'], queryFn: api.tvMissing });
+  const missing = usePagedList({
+    queryKey: ['tv', 'missing'],
+    load: async (query) => {
+      const { episodes, total } = await api.tvMissing(query);
+      return { rows: episodes, total };
+    },
+    pageSize: ROWS_PAGE_SIZE,
+  });
 
   const groups = groupEpisodesByDate(calendar.data?.episodes ?? []);
 
@@ -258,50 +278,54 @@ function CalendarAndMissing() {
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Missing episodes</h2>
-          {missing.data && (
+          {missing.total !== undefined && (
             <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-              {missing.data.episodes.length}
+              {missing.total}
             </span>
           )}
         </div>
-        {missing.isError && <ErrorMessage>Could not load missing episodes.</ErrorMessage>}
-        {missing.isLoading && <p className="text-sm text-zinc-500">Loading…</p>}
-        {missing.data && missing.data.episodes.length === 0 && (
-          <p className="text-sm text-zinc-500">
-            Nothing missing — every aired episode has a file.
-          </p>
-        )}
-        {missing.data && missing.data.episodes.length > 0 && (
-          <ul className="divide-y divide-zinc-800">
-            {missing.data.episodes.map((episode) => {
-              const badge = qualityBadgeText(episode.quality);
-              return (
-                <li
-                  key={episode.episodeId}
-                  className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-sm sm:flex-nowrap"
-                >
-                  <span className="w-24 shrink-0 text-zinc-500">
-                    {episode.airDate.slice(0, 10)}
-                  </span>
-                  <span className="w-16 shrink-0 font-mono text-zinc-400">
-                    {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
-                  </span>
-                  <span className={episodeTitleClass}>
-                    {episode.title ?? 'Unknown title'}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
-                    {episode.seriesTitle}
-                  </span>
-                  {badge !== null && (
-                    <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                      {badge}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <div className="space-y-4">
+          <ListSearch label="Search missing episodes" />
+          <PagedRows
+            list={missing}
+            name="Missing episode"
+            error="Could not load missing episodes."
+            loading="Loading…"
+            empty="Nothing missing — every aired episode has a file."
+          >
+            {(rows) => (
+              <ul className="divide-y divide-zinc-800">
+                {rows.map((episode) => {
+                  const badge = qualityBadgeText(episode.quality);
+                  return (
+                    <li
+                      key={episode.episodeId}
+                      className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-sm sm:flex-nowrap"
+                    >
+                      <span className="w-24 shrink-0 text-zinc-500">
+                        {episode.airDate.slice(0, 10)}
+                      </span>
+                      <span className="w-16 shrink-0 font-mono text-zinc-400">
+                        {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
+                      </span>
+                      <span className={episodeTitleClass}>
+                        {episode.title ?? 'Unknown title'}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
+                        {episode.seriesTitle}
+                      </span>
+                      {badge !== null && (
+                        <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
+                          {badge}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </PagedRows>
+        </div>
       </section>
     </>
   );

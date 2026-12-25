@@ -1,12 +1,13 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import type { MovieDto, MovieLibraryItemDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { needsIdentifyLabel, posterInitial, qualityBadgeText } from '../lib/media-helpers';
-import { ErrorMessage } from '../components/Message';
+import { ListLink } from '../components/ListLink';
+import { ListSearch } from '../components/ListSearch';
+import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot } from '../components/StatusDot';
+import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
+import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 
 /**
  * Movie page (issue #38): the tracked library renders as the same Seerr-style
@@ -15,11 +16,9 @@ import { usePageTitle } from '../lib/page-title';
  * the /movies/:id detail route, which carries the management flows.
  */
 
-type MoviesView = 'library' | 'wanted';
-
 export default function Movies() {
   usePageTitle('Movies');
-  const [view, setView] = useState<MoviesView>('library');
+  const [view, setView] = useViewParam(['library', 'wanted']);
 
   return (
     <div className="space-y-8">
@@ -69,22 +68,33 @@ export default function Movies() {
 
 /** The movie grid (#38): one card per tracked movie. */
 function MovieLibrary() {
-  const library = useQuery({ queryKey: ['movies', 'library'], queryFn: api.movieLibrary });
+  const library = usePagedList({
+    queryKey: ['movies', 'library'],
+    load: async (query) => {
+      const { movies, total } = await api.movieLibrary(query);
+      return { rows: movies, total };
+    },
+    pageSize: GRID_PAGE_SIZE,
+  });
 
   return (
     <section className="space-y-4">
-      {library.isError && <ErrorMessage>Could not load your movies.</ErrorMessage>}
-      {library.isLoading && <p className="text-sm text-zinc-500">Loading movies…</p>}
-      {library.data && library.data.movies.length === 0 && (
-        <p className="text-sm text-zinc-500">No movies tracked yet.</p>
-      )}
-      {library.data && library.data.movies.length > 0 && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-          {library.data.movies.map((item) => (
-            <MovieCard key={item.id} item={item} />
-          ))}
-        </div>
-      )}
+      <ListSearch label="Search movies" />
+      <PagedRows
+        list={library}
+        name="Movies"
+        error="Could not load your movies."
+        loading="Loading movies…"
+        empty="No movies tracked yet."
+      >
+        {(rows) => (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            {rows.map((item) => (
+              <MovieCard key={item.id} item={item} />
+            ))}
+          </div>
+        )}
+      </PagedRows>
     </section>
   );
 }
@@ -100,7 +110,7 @@ function MovieCard({ item }: { item: MovieLibraryItemDto }) {
   const badge = qualityBadgeText(item.quality);
   const identify = needsIdentifyLabel(item.tmdbId);
   return (
-    <Link
+    <ListLink
       to={`/movies/${item.id}`}
       className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
     >
@@ -144,66 +154,82 @@ function MovieCard({ item }: { item: MovieLibraryItemDto }) {
           <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
-    </Link>
+    </ListLink>
   );
 }
 
 /** The wanted view (#37/#38): missing movies plus upgrade candidates. */
 function WantedList() {
-  const wanted = useQuery({ queryKey: ['movies', 'wanted'], queryFn: api.movieWanted });
-
-  // One gate for the load states: both sections render from the same
-  // response, so a failure or the loading pass replaces the whole view.
-  if (wanted.isError) {
-    return <ErrorMessage>Could not load your wanted list.</ErrorMessage>;
-  }
-  if (wanted.isLoading) {
-    return <p className="text-sm text-zinc-500">Loading…</p>;
-  }
-  if (!wanted.data) {
-    return null;
-  }
+  const missing = usePagedList({
+    queryKey: ['movies', 'wanted', 'missing'],
+    load: async (query) => {
+      const { movies, total } = await api.movieMissing(query);
+      return { rows: movies, total };
+    },
+    pageSize: ROWS_PAGE_SIZE,
+  });
+  const upgrades = usePagedList({
+    queryKey: ['movies', 'wanted', 'upgrades'],
+    load: async (query) => {
+      const { upgradeCandidates, upgradeCandidatesTotal } = await api.movieWanted(query);
+      return { rows: upgradeCandidates, total: upgradeCandidatesTotal };
+    },
+    pageSize: ROWS_PAGE_SIZE,
+    pageParam: 'upgradePage',
+  });
 
   return (
     <>
+      <ListSearch label="Search wanted movies" />
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Missing</h2>
-          <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-            {wanted.data.missing.length}
-          </span>
+          {missing.total !== undefined && (
+            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
+              {missing.total}
+            </span>
+          )}
         </div>
-        {wanted.data.missing.length === 0 ? (
-          <p className="text-sm text-zinc-500">
-            Nothing missing — every monitored movie has a file.
-          </p>
-        ) : (
-          <ul className="divide-y divide-zinc-800">
-            {wanted.data.missing.map((movie) => (
-              <WantedRow key={movie.id} movie={movie} />
-            ))}
-          </ul>
-        )}
+        <PagedRows
+          list={missing}
+          name="Missing"
+          error="Could not load missing movies."
+          loading="Loading…"
+          empty="Nothing missing — every monitored movie has a file."
+        >
+          {(rows) => (
+            <ul className="divide-y divide-zinc-800">
+              {rows.map((movie) => (
+                <WantedRow key={movie.id} movie={movie} />
+              ))}
+            </ul>
+          )}
+        </PagedRows>
       </section>
-
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Upgrade candidates</h2>
-          <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-            {wanted.data.upgradeCandidates.length}
-          </span>
+          {upgrades.total !== undefined && (
+            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
+              {upgrades.total}
+            </span>
+          )}
         </div>
-        {wanted.data.upgradeCandidates.length === 0 ? (
-          <p className="text-sm text-zinc-500">
-            No upgrade candidates — every graded file meets its profile&apos;s cutoff.
-          </p>
-        ) : (
-          <ul className="divide-y divide-zinc-800">
-            {wanted.data.upgradeCandidates.map((movie) => (
-              <WantedRow key={movie.id} movie={movie} showQuality />
-            ))}
-          </ul>
-        )}
+        <PagedRows
+          list={upgrades}
+          name="Upgrade candidate"
+          error="Could not load upgrade candidates."
+          loading="Loading…"
+          empty="No upgrade candidates — every graded file meets its profile's cutoff."
+        >
+          {(rows) => (
+            <ul className="divide-y divide-zinc-800">
+              {rows.map((movie) => (
+                <WantedRow key={movie.id} movie={movie} showQuality />
+              ))}
+            </ul>
+          )}
+        </PagedRows>
       </section>
     </>
   );
@@ -218,13 +244,13 @@ function WantedRow({ movie, showQuality = false }: { movie: MovieDto; showQualit
   const badge = showQuality ? qualityBadgeText(movie.quality) : null;
   return (
     <li className="flex items-baseline gap-3 py-2.5 text-sm">
-      <Link
+      <ListLink
         to={`/movies/${movie.id}`}
         className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
       >
         {movie.title}
         {movie.year !== null ? ` (${movie.year})` : ''}
-      </Link>
+      </ListLink>
       {badge !== null && (
         <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
           {badge}

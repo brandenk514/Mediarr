@@ -16,7 +16,7 @@ vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { movieLibrary: vi.fn(), movieWanted: vi.fn() },
+    api: { movieLibrary: vi.fn(), movieMissing: vi.fn(), movieWanted: vi.fn() },
   };
 });
 
@@ -107,9 +107,11 @@ async function openWantedView(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   vi.mocked(api.movieLibrary).mockReset();
+  vi.mocked(api.movieMissing).mockReset();
   vi.mocked(api.movieWanted).mockReset();
   // Sensible defaults so tests that do not exercise a view stay quiet.
   vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [], total: 0 });
+  vi.mocked(api.movieMissing).mockResolvedValue({ movies: [], total: 0 });
   vi.mocked(api.movieWanted).mockResolvedValue({ missing: [], missingTotal: 0, upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
@@ -173,6 +175,7 @@ describe('movies wanted view (issue #38)', () => {
   it('renders the missing list and upgrade candidates behind the toggle', async () => {
     const user = userEvent.setup();
     vi.mocked(api.movieLibrary).mockResolvedValue(LIBRARY);
+    vi.mocked(api.movieMissing).mockResolvedValue({ movies: WANTED.missing, total: 1 });
     vi.mocked(api.movieWanted).mockResolvedValue(WANTED);
     renderMovies();
 
@@ -199,6 +202,7 @@ describe('movies wanted view (issue #38)', () => {
 
   it('links wanted rows to the movie detail route', async () => {
     const user = userEvent.setup();
+    vi.mocked(api.movieMissing).mockResolvedValue({ movies: WANTED.missing, total: 1 });
     vi.mocked(api.movieWanted).mockResolvedValue(WANTED);
     renderMovies();
     await openWantedView(user);
@@ -220,13 +224,16 @@ describe('movies wanted view (issue #38)', () => {
     ).toBeInTheDocument();
   });
 
-  it('reports a wanted load failure', async () => {
+  it('reports which half failed to load and keeps the other', async () => {
     const user = userEvent.setup();
     vi.mocked(api.movieWanted).mockRejectedValue(new Error('network down'));
     renderMovies();
     await openWantedView(user);
 
-    expect(await screen.findByText('Could not load your wanted list.')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load upgrade candidates.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Nothing missing — every monitored movie has a file.'),
+    ).toBeInTheDocument();
   });
 });
 

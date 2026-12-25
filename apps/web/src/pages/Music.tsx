@@ -1,13 +1,14 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import type { MusicArtistDto, MusicWantedTrackDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { musicQualityBadgeText, wantedTrackLabel } from './music-helpers';
-import { ErrorMessage } from '../components/Message';
+import { ListLink } from '../components/ListLink';
+import { ListSearch } from '../components/ListSearch';
+import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot } from '../components/StatusDot';
+import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
+import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 
 /**
  * Music page (issue #42): the tracked artist library renders as the same
@@ -19,11 +20,9 @@ import { usePageTitle } from '../lib/page-title';
  * detail route.
  */
 
-type MusicView = 'library' | 'wanted';
-
 export default function Music() {
   usePageTitle('Music');
-  const [view, setView] = useState<MusicView>('library');
+  const [view, setView] = useViewParam(['library', 'wanted']);
 
   return (
     <div className="space-y-8">
@@ -71,22 +70,33 @@ export default function Music() {
 
 /** The artist grid (#42): one card per tracked artist. */
 function MusicLibrary() {
-  const library = useQuery({ queryKey: ['music', 'library'], queryFn: api.musicLibrary });
+  const library = usePagedList({
+    queryKey: ['music', 'library'],
+    load: async (query) => {
+      const { artists, total } = await api.musicLibrary(query);
+      return { rows: artists, total };
+    },
+    pageSize: GRID_PAGE_SIZE,
+  });
 
   return (
     <section className="space-y-4">
-      {library.isError && <ErrorMessage>Could not load your music library.</ErrorMessage>}
-      {library.isLoading && <p className="text-sm text-zinc-500">Loading artists…</p>}
-      {library.data && library.data.artists.length === 0 && (
-        <p className="text-sm text-zinc-500">No artists tracked yet.</p>
-      )}
-      {library.data && library.data.artists.length > 0 && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-          {library.data.artists.map((artist) => (
-            <ArtistCard key={artist.id} artist={artist} />
-          ))}
-        </div>
-      )}
+      <ListSearch label="Search artists" />
+      <PagedRows
+        list={library}
+        name="Artist"
+        error="Could not load your music library."
+        loading="Loading artists…"
+        empty="No artists tracked yet."
+      >
+        {(rows) => (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            {rows.map((artist) => (
+              <ArtistCard key={artist.id} artist={artist} />
+            ))}
+          </div>
+        )}
+      </PagedRows>
     </section>
   );
 }
@@ -99,7 +109,7 @@ function MusicLibrary() {
  */
 function ArtistCard({ artist }: { artist: MusicArtistDto }) {
   return (
-    <Link
+    <ListLink
       to={`/music/artists/${artist.id}`}
       className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
     >
@@ -122,7 +132,7 @@ function ArtistCard({ artist }: { artist: MusicArtistDto }) {
           <MonitoredDot monitored={artist.monitored} />
         </div>
       </div>
-    </Link>
+    </ListLink>
   );
 }
 
@@ -132,38 +142,44 @@ function ArtistCard({ artist }: { artist: MusicArtistDto }) {
  * Rows carry the artist/album context (#42) and link to the album detail.
  */
 function WantedList() {
-  const wanted = useQuery({ queryKey: ['music', 'wanted'], queryFn: api.musicWanted });
-
-  if (wanted.isError) {
-    return <ErrorMessage>Could not load your wanted list.</ErrorMessage>;
-  }
-  if (wanted.isLoading) {
-    return <p className="text-sm text-zinc-500">Loading…</p>;
-  }
-  if (!wanted.data) {
-    return null;
-  }
+  const upgrades = usePagedList({
+    queryKey: ['music', 'wanted'],
+    load: async (query) => {
+      const { upgradeCandidates, upgradeCandidatesTotal } = await api.musicWanted(query);
+      return { rows: upgradeCandidates, total: upgradeCandidatesTotal };
+    },
+    pageSize: ROWS_PAGE_SIZE,
+  });
 
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Upgrade candidates</h2>
-        <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-          {wanted.data.upgradeCandidates.length}
-        </span>
-      </div>
-      {wanted.data.upgradeCandidates.length === 0 ? (
-        <p className="text-sm text-zinc-500">
-          No upgrade candidates — every graded track meets its artist&apos;s profile cutoff.
-        </p>
-      ) : (
-        <ul className="divide-y divide-zinc-800">
-          {wanted.data.upgradeCandidates.map((track) => (
-            <WantedRow key={track.id} track={track} />
-          ))}
-        </ul>
-      )}
-    </section>
+    <>
+      <ListSearch label="Search wanted tracks" />
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Upgrade candidates</h2>
+          {upgrades.total !== undefined && (
+            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
+              {upgrades.total}
+            </span>
+          )}
+        </div>
+        <PagedRows
+          list={upgrades}
+          name="Upgrade candidate"
+          error="Could not load your wanted list."
+          loading="Loading…"
+          empty="No upgrade candidates — every graded track meets its artist's profile cutoff."
+        >
+          {(rows) => (
+            <ul className="divide-y divide-zinc-800">
+              {rows.map((track) => (
+                <WantedRow key={track.id} track={track} />
+              ))}
+            </ul>
+          )}
+        </PagedRows>
+      </section>
+    </>
   );
 }
 
@@ -176,12 +192,12 @@ function WantedRow({ track }: { track: MusicWantedTrackDto }) {
   const badge = musicQualityBadgeText(track.quality);
   return (
     <li className="flex items-baseline gap-3 py-2.5 text-sm">
-      <Link
+      <ListLink
         to={`/music/albums/${track.albumId}`}
         className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
       >
         {track.artistName} — {track.albumTitle}
-      </Link>
+      </ListLink>
       <span className="shrink-0 text-xs text-zinc-500">{wantedTrackLabel(track)}</span>
       {badge !== null && (
         <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">

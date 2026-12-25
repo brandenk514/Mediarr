@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MovieLibraryDetailDto, MovieMetadataSearchHit } from '@mediarr/shared';
 import { api, ApiError } from '../lib/api';
@@ -20,6 +20,7 @@ import {
 import { movieIdentifyConfirmLabel, movieManagementErrorText } from './movie-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import { ErrorMessage } from '../components/Message';
+import { BackToList } from '../components/ListLink';
 import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
@@ -54,12 +55,7 @@ export default function MovieDetail() {
 
   return (
     <div className="space-y-8">
-      <Link
-        to="/movies"
-        className="inline-block text-sm text-zinc-400 transition hover:text-zinc-200"
-      >
-        ← Back to movies
-      </Link>
+      <BackToList to="/movies">Back to movies</BackToList>
 
       {detail.isError && (
         <ErrorMessage>

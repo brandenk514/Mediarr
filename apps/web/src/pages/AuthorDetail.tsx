@@ -9,6 +9,7 @@ import { bookManagementErrorText } from './book-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
+import { BackToList } from '../components/ListLink';
 import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
@@ -38,9 +39,7 @@ export default function AuthorDetail() {
 
   return (
     <div className="space-y-8">
-      <Link to="/books" className="inline-block text-sm text-zinc-400 transition hover:text-zinc-200">
-        ← Back to books
-      </Link>
+      <BackToList to="/books">Back to books</BackToList>
 
       {detail.isError && (
         <ErrorMessage>

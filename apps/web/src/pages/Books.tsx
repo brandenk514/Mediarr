@@ -1,13 +1,14 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import type { BookAuthorDto, BookWantedEditionDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { authorPhotoUrl, bookQualityBadgeText, wantedEditionLabel } from './book-helpers';
-import { ErrorMessage } from '../components/Message';
+import { ListLink } from '../components/ListLink';
+import { ListSearch } from '../components/ListSearch';
+import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot } from '../components/StatusDot';
+import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
+import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 
 /**
  * Books page (issue #46): the tracked author library renders as the same
@@ -19,11 +20,9 @@ import { usePageTitle } from '../lib/page-title';
  * /books/authors/:id detail route.
  */
 
-type BooksView = 'library' | 'wanted';
-
 export default function Books() {
   usePageTitle('Books');
-  const [view, setView] = useState<BooksView>('library');
+  const [view, setView] = useViewParam(['library', 'wanted']);
 
   return (
     <div className="space-y-8">
@@ -71,22 +70,33 @@ export default function Books() {
 
 /** The author grid (#46): one card per tracked author. */
 function BooksLibrary() {
-  const library = useQuery({ queryKey: ['books', 'library'], queryFn: api.booksLibrary });
+  const library = usePagedList({
+    queryKey: ['books', 'library'],
+    load: async (query) => {
+      const { authors, total } = await api.booksLibrary(query);
+      return { rows: authors, total };
+    },
+    pageSize: GRID_PAGE_SIZE,
+  });
 
   return (
     <section className="space-y-4">
-      {library.isError && <ErrorMessage>Could not load your book library.</ErrorMessage>}
-      {library.isLoading && <p className="text-sm text-zinc-500">Loading authors…</p>}
-      {library.data && library.data.authors.length === 0 && (
-        <p className="text-sm text-zinc-500">No authors tracked yet.</p>
-      )}
-      {library.data && library.data.authors.length > 0 && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-          {library.data.authors.map((author) => (
-            <AuthorCard key={author.id} author={author} />
-          ))}
-        </div>
-      )}
+      <ListSearch label="Search authors" />
+      <PagedRows
+        list={library}
+        name="Author"
+        error="Could not load your book library."
+        loading="Loading authors…"
+        empty="No authors tracked yet."
+      >
+        {(rows) => (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            {rows.map((author) => (
+              <AuthorCard key={author.id} author={author} />
+            ))}
+          </div>
+        )}
+      </PagedRows>
     </section>
   );
 }
@@ -100,7 +110,7 @@ function BooksLibrary() {
  */
 function AuthorCard({ author }: { author: BookAuthorDto }) {
   return (
-    <Link
+    <ListLink
       to={`/books/authors/${author.id}`}
       className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
     >
@@ -123,7 +133,7 @@ function AuthorCard({ author }: { author: BookAuthorDto }) {
           <MonitoredDot monitored={author.monitored} />
         </div>
       </div>
-    </Link>
+    </ListLink>
   );
 }
 
@@ -134,38 +144,44 @@ function AuthorCard({ author }: { author: BookAuthorDto }) {
  * book detail.
  */
 function WantedList() {
-  const wanted = useQuery({ queryKey: ['books', 'wanted'], queryFn: api.bookWanted });
-
-  if (wanted.isError) {
-    return <ErrorMessage>Could not load your wanted list.</ErrorMessage>;
-  }
-  if (wanted.isLoading) {
-    return <p className="text-sm text-zinc-500">Loading…</p>;
-  }
-  if (!wanted.data) {
-    return null;
-  }
+  const upgrades = usePagedList({
+    queryKey: ['books', 'wanted'],
+    load: async (query) => {
+      const { upgradeCandidates, upgradeCandidatesTotal } = await api.bookWanted(query);
+      return { rows: upgradeCandidates, total: upgradeCandidatesTotal };
+    },
+    pageSize: ROWS_PAGE_SIZE,
+  });
 
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Upgrade candidates</h2>
-        <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-          {wanted.data.upgradeCandidates.length}
-        </span>
-      </div>
-      {wanted.data.upgradeCandidates.length === 0 ? (
-        <p className="text-sm text-zinc-500">
-          No upgrade candidates — every graded edition meets its author&apos;s profile cutoff.
-        </p>
-      ) : (
-        <ul className="divide-y divide-zinc-800">
-          {wanted.data.upgradeCandidates.map((edition) => (
-            <WantedRow key={edition.id} edition={edition} />
-          ))}
-        </ul>
-      )}
-    </section>
+    <>
+      <ListSearch label="Search wanted books" />
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Upgrade candidates</h2>
+          {upgrades.total !== undefined && (
+            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
+              {upgrades.total}
+            </span>
+          )}
+        </div>
+        <PagedRows
+          list={upgrades}
+          name="Upgrade candidate"
+          error="Could not load your wanted list."
+          loading="Loading…"
+          empty="No upgrade candidates — every graded edition meets its author's profile cutoff."
+        >
+          {(rows) => (
+            <ul className="divide-y divide-zinc-800">
+              {rows.map((edition) => (
+                <WantedRow key={edition.id} edition={edition} />
+              ))}
+            </ul>
+          )}
+        </PagedRows>
+      </section>
+    </>
   );
 }
 
@@ -178,12 +194,12 @@ function WantedRow({ edition }: { edition: BookWantedEditionDto }) {
   const badge = bookQualityBadgeText(edition.quality);
   return (
     <li className="flex items-baseline gap-3 py-2.5 text-sm">
-      <Link
+      <ListLink
         to={`/books/books/${edition.bookId}`}
         className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
       >
         {edition.authorName} — {edition.bookTitle}
-      </Link>
+      </ListLink>
       <span className="shrink-0 text-xs text-zinc-500">{wantedEditionLabel(edition)}</span>
       {badge !== null && (
         <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
