@@ -42,6 +42,7 @@ import { createDownloadImportTrigger, downloadImportRoutes } from './download-im
 import { retryDownloadImport } from './download-import/pipeline.js';
 import { createFsOps } from './download-import/fsops.js';
 import type { ImportLock } from './download-import/lock.js';
+import { createRegradeTrigger, regradeRoutes } from './regrade/routes.js';
 import { createDownloadGrabStore } from './grabs/store.js';
 import { createGrabService } from './grabs/service.js';
 import { bookGrabRoutes, movieGrabRoutes, musicGrabRoutes, tvGrabRoutes } from './grabs/routes.js';
@@ -49,14 +50,12 @@ import { createTvImportTrigger, tvImportRoutes } from './tv-import/routes.js';
 import { createMoviesImportTrigger, moviesImportRoutes } from './movies-import/routes.js';
 import { createMusicImportTrigger, musicImportRoutes } from './music-import/routes.js';
 import { createBooksImportTrigger, booksImportRoutes } from './books-import/routes.js';
-import { createBookRegradeTrigger, bookRegradeRoutes } from './book-regrade/routes.js';
 import { createBookNamingStore } from './book-naming/store.js';
 import { createBookNamingService } from './book-naming/service.js';
 import { bookNamingRoutes } from './book-naming/routes.js';
 import { createBooksManagementStore } from './books-management/store.js';
 import { createBookManagementService } from './books-management/service.js';
 import { bookManagementRoutes } from './books-management/routes.js';
-import { createMusicRegradeTrigger, musicRegradeRoutes } from './music-regrade/routes.js';
 import { createMusicNamingStore } from './music-naming/store.js';
 import { createMusicNamingService } from './music-naming/service.js';
 import { musicNamingRoutes } from './music-naming/routes.js';
@@ -69,7 +68,6 @@ import {
 } from './movies-refresh/routes.js';
 import { createMovieCollectionAdminStore } from './movies-collections/store.js';
 import { moviesCollectionRoutes } from './movies-collections/routes.js';
-import { createMoviesRegradeTrigger, moviesRegradeRoutes } from './movies-regrade/routes.js';
 import { createMovieManagementStore } from './movie-management/store.js';
 import { createMovieManagementService } from './movie-management/service.js';
 import { movieManagementRoutes } from './movie-management/routes.js';
@@ -77,7 +75,6 @@ import { createMovieNamingStore } from './movie-naming/store.js';
 import { createMovieNamingService } from './movie-naming/service.js';
 import { movieNamingRoutes } from './movie-naming/routes.js';
 import { createTvMetadataRefreshTrigger, tvMetadataRefreshRoutes } from './tv-refresh/routes.js';
-import { createTvRegradeTrigger, tvRegradeRoutes } from './tv-regrade/routes.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createRootFolderService } from './root-folders/service.js';
 import { createBoundedProbe, probeRootFolderPath } from './root-folders/path-probe.js';
@@ -447,7 +444,7 @@ export function createApp(deps: AppDeps): Express {
     db: deps.db,
     // Profile edits, removals and author reassignments sweep the library
     // (#45); same fixed dedupe id as the manual trigger.
-    triggerRegrade: createBookRegradeTrigger(deps.enqueueJob),
+    triggerRegrade: createRegradeTrigger('books', deps.enqueueJob),
   });
   app.use(
     `${API_PREFIX}/books/quality-profiles`,
@@ -469,7 +466,7 @@ export function createApp(deps: AppDeps): Express {
     `${API_PREFIX}/books`,
     requireAuthMiddleware,
     requireAdmin,
-    bookRegradeRoutes({ triggerRegrade: createBookRegradeTrigger(deps.enqueueJob) }),
+    regradeRoutes({ triggerRegrade: createRegradeTrigger('books', deps.enqueueJob) }),
   );
   // Book naming (issue #45): settings-level books configuration and its
   // preview — admin-only like the rest of the /books config surface.
@@ -528,7 +525,7 @@ export function createApp(deps: AppDeps): Express {
     db: deps.db,
     // Profile edits, removals and artist reassignments sweep the library
     // (#41); same fixed dedupe id as the manual trigger.
-    triggerRegrade: createMusicRegradeTrigger(deps.enqueueJob),
+    triggerRegrade: createRegradeTrigger('music', deps.enqueueJob),
   });
   app.use(
     `${API_PREFIX}/music/quality-profiles`,
@@ -589,7 +586,7 @@ export function createApp(deps: AppDeps): Express {
     `${API_PREFIX}/music`,
     requireAuthMiddleware,
     requireAdmin,
-    musicRegradeRoutes({ triggerRegrade: createMusicRegradeTrigger(deps.enqueueJob) }),
+    regradeRoutes({ triggerRegrade: createRegradeTrigger('music', deps.enqueueJob) }),
   );
   // Music naming (issue #41): settings-level music configuration and its
   // preview — admin-only like the rest of the /music config surface.
@@ -631,7 +628,7 @@ export function createApp(deps: AppDeps): Express {
     db: deps.db,
     // Profile edits, removals and movie reassignments sweep the library
     // (#37); same fixed dedupe id as the manual trigger.
-    triggerRegrade: createMoviesRegradeTrigger(deps.enqueueJob),
+    triggerRegrade: createRegradeTrigger('movies', deps.enqueueJob),
   });
   app.use(
     `${API_PREFIX}/movies/quality-profiles`,
@@ -693,7 +690,7 @@ export function createApp(deps: AppDeps): Express {
     `${API_PREFIX}/movies`,
     requireAuthMiddleware,
     requireAdmin,
-    moviesRegradeRoutes({ triggerRegrade: createMoviesRegradeTrigger(deps.enqueueJob) }),
+    regradeRoutes({ triggerRegrade: createRegradeTrigger('movies', deps.enqueueJob) }),
   );
   // Movie naming (issue #37): settings-level movie configuration and its
   // preview — admin-only like the rest of the /movies config surface.
@@ -725,7 +722,7 @@ export function createApp(deps: AppDeps): Express {
     `${API_PREFIX}/tv`,
     requireAuthMiddleware,
     requireAdmin,
-    tvRegradeRoutes({ triggerRegrade: createTvRegradeTrigger(deps.enqueueJob) }),
+    regradeRoutes({ triggerRegrade: createRegradeTrigger('tv', deps.enqueueJob) }),
   );
   // Root folders say where each module's content lives (issue #22) — likewise
   // admin-only infrastructure configuration. Saves verify the path exists and
@@ -749,7 +746,7 @@ export function createApp(deps: AppDeps): Express {
     db: deps.db,
     // Profile edits, removals and series reassignments sweep the library
     // (issue #110); same fixed dedupe id as the manual trigger.
-    triggerRegrade: createTvRegradeTrigger(deps.enqueueJob),
+    triggerRegrade: createRegradeTrigger('tv', deps.enqueueJob),
   });
   app.use(
     `${API_PREFIX}/tv/quality-profiles`,
