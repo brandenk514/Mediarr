@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import {
   CALENDAR_WINDOW_DAYS,
   calendarWindow,
+  episodeTitleClass,
   formatSeasonEpisode,
   groupEpisodesByDate,
   needsIdentifyLabel,
@@ -13,6 +14,9 @@ import {
   seriesFileCountLabel,
   seriesInitial,
 } from './tv-helpers';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot, OnDiskDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 /**
  * Series-first TV page (issue #124): the tracked library renders as a Seerr-
@@ -24,6 +28,7 @@ import {
 type TvView = 'series' | 'calendar';
 
 export default function Tv() {
+  usePageTitle('TV');
   const [view, setView] = useState<TvView>('series');
 
   return (
@@ -78,7 +83,7 @@ function SeriesLibrary() {
 
   return (
     <section className="space-y-4">
-      {series.isError && <p className="text-sm text-red-400">Could not load your series.</p>}
+      {series.isError && <ErrorMessage>Could not load your series.</ErrorMessage>}
       {series.isLoading && <p className="text-sm text-zinc-500">Loading series…</p>}
       {series.data && series.data.series.length === 0 && (
         <p className="text-sm text-zinc-500">No series tracked yet.</p>
@@ -149,12 +154,7 @@ function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
               {identify}
             </span>
           )}
-          <span
-            className={`size-1.5 rounded-full ${
-              item.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-            }`}
-            title={item.monitored ? 'Monitored' : 'Not monitored'}
-          />
+          <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
     </Link>
@@ -179,7 +179,7 @@ function CalendarAndMissing() {
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">Calendar</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setDaysFromToday((days) => days - CALENDAR_WINDOW_DAYS)}
               className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800"
@@ -208,7 +208,7 @@ function CalendarAndMissing() {
         </div>
 
         {calendar.isError && (
-          <p className="text-sm text-red-400">Could not load the calendar.</p>
+          <ErrorMessage>Could not load the calendar.</ErrorMessage>
         )}
         {calendar.isLoading && <p className="text-sm text-zinc-500">Loading calendar…</p>}
         {calendar.data && groups.length === 0 && (
@@ -228,26 +228,23 @@ function CalendarAndMissing() {
                     return (
                       <li
                         key={episode.episodeId}
-                        className="flex items-baseline gap-3 text-sm"
+                        className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm sm:flex-nowrap"
                       >
                         <span className="w-16 shrink-0 font-mono text-zinc-400">
                           {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
                         </span>
-                        <span className="flex-1 truncate text-zinc-200">
+                        <span className={episodeTitleClass}>
                           {episode.title ?? 'Unknown title'}
                         </span>
-                        <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
+                        <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
+                    {episode.seriesTitle}
+                  </span>
                         {badge !== null && (
                           <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                             {badge}
                           </span>
                         )}
-                        <span
-                          className={`size-1.5 shrink-0 rounded-full ${
-                            episode.hasFile ? 'bg-emerald-500' : 'bg-zinc-600'
-                          }`}
-                          title={episode.hasFile ? 'On disk' : 'No file'}
-                        />
+                        <OnDiskDot hasFile={episode.hasFile} />
                       </li>
                     );
                   })}
@@ -267,7 +264,7 @@ function CalendarAndMissing() {
             </span>
           )}
         </div>
-        {missing.isError && <p className="text-sm text-red-400">Could not load missing episodes.</p>}
+        {missing.isError && <ErrorMessage>Could not load missing episodes.</ErrorMessage>}
         {missing.isLoading && <p className="text-sm text-zinc-500">Loading…</p>}
         {missing.data && missing.data.episodes.length === 0 && (
           <p className="text-sm text-zinc-500">
@@ -281,7 +278,7 @@ function CalendarAndMissing() {
               return (
                 <li
                   key={episode.episodeId}
-                  className="flex items-baseline gap-3 py-2.5 text-sm"
+                  className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-sm sm:flex-nowrap"
                 >
                   <span className="w-24 shrink-0 text-zinc-500">
                     {episode.airDate.slice(0, 10)}
@@ -289,10 +286,12 @@ function CalendarAndMissing() {
                   <span className="w-16 shrink-0 font-mono text-zinc-400">
                     {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
                   </span>
-                  <span className="flex-1 truncate text-zinc-200">
+                  <span className={episodeTitleClass}>
                     {episode.title ?? 'Unknown title'}
                   </span>
-                  <span className="truncate text-zinc-500">{episode.seriesTitle}</span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
+                    {episode.seriesTitle}
+                  </span>
                   {badge !== null && (
                     <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                       {badge}

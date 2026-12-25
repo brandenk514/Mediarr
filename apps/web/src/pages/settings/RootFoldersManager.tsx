@@ -13,6 +13,8 @@ import {
   rootFolderErrorText,
   secondaryButtonClass,
 } from './helpers';
+import { ErrorMessage } from '../../components/Message';
+import { useFormFocus } from '../../lib/form-focus';
 
 export function RootFoldersManager() {
   const queryClient = useQueryClient();
@@ -27,6 +29,7 @@ export function RootFoldersManager() {
   // Switching rows remounts the form, which would drop the pending save's
   // error and list refetch — so Edit waits for the save to settle.
   const savePending = useIsMutating({ mutationKey: ['save-root-folder'] }) > 0;
+  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteRootFolder(id),
@@ -57,7 +60,7 @@ export function RootFoldersManager() {
   return (
     <div className="space-y-4">
       {rootFolders.isError && (
-        <p className="text-sm text-red-400">{rootFolderErrorText(rootFolders.error)}</p>
+        <ErrorMessage>{rootFolderErrorText(rootFolders.error)}</ErrorMessage>
       )}
 
       {unmappedModules.length > 0 && (
@@ -116,7 +119,8 @@ export function RootFoldersManager() {
                           type="button"
                           className={secondaryButtonClass}
                           disabled={savePending}
-                          onClick={() => {
+                          onClick={(event) => {
+                            formFocus.openedFrom(event.currentTarget);
                             setActionError(null);
                             setShowForm(false);
                             setEditing(folder);
@@ -147,22 +151,26 @@ export function RootFoldersManager() {
         })}
       </ul>
 
-      {actionError && <p className="text-sm text-red-400">{actionError}</p>}
+      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
       {showForm || editing ? (
         // Keyed by the edited row: the form seeds its state from `initial`
         // once, so switching Edit targets must remount it (#279).
-        <RootFolderForm
-          key={editing?.id ?? 'new'}
-          initial={editing}
-          onSaved={closeForm}
-          onCancel={closeForm}
-        />
+        <div ref={formFocus.formRef}>
+          <RootFolderForm
+            key={editing?.id ?? 'new'}
+            initial={editing}
+            onSaved={closeForm}
+            onCancel={closeForm}
+          />
+        </div>
       ) : (
         <button
+          ref={formFocus.addButtonRef}
           type="button"
           className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
           onClick={() => {
+            formFocus.openedFrom(null);
             setActionError(null);
             setShowForm(true);
           }}
@@ -251,7 +259,7 @@ function RootFolderForm({
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
 
       <div className="flex gap-2 pt-1">
         <button

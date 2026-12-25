@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
@@ -26,19 +27,74 @@ export default function Shell() {
     (item) => item.moduleId === undefined || !hidden.includes(item.moduleId),
   );
 
+  // Below `md` the sidebar is a menu behind a button (#394). From `md` up it
+  // is always there and `menuOpen` has no effect.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+
+  function closeMenu() {
+    setMenuOpen(false);
+    menuButtonRef.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    navRef.current?.querySelector('a')?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMenuOpen(false);
+      menuButtonRef.current?.focus();
+    };
+    // Rotating or widening past `md` would leave the page inert behind a
+    // menu that no longer looks open.
+    const wide = window.matchMedia?.('(min-width: 48rem)');
+    const onWide = () => setMenuOpen(false);
+    window.addEventListener('keydown', onKeyDown);
+    wide?.addEventListener('change', onWide);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      wide?.removeEventListener('change', onWide);
+    };
+  }, [menuOpen]);
+
   return (
-    <div className="flex min-h-screen">
-      <aside className="fixed inset-y-0 left-0 flex w-56 flex-col border-r border-zinc-800 bg-zinc-900/60 p-4">
-        <div className="mb-8 px-2">
+    <div className="min-h-screen md:flex">
+      <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-zinc-800 bg-zinc-900 px-4 md:hidden">
+        <button
+          ref={menuButtonRef}
+          type="button"
+          aria-expanded={menuOpen}
+          aria-controls="main-menu"
+          onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
+          className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800"
+        >
+          Menu
+        </button>
+        <span className="text-lg font-bold tracking-tight text-indigo-400">Mediarr</span>
+      </header>
+      {menuOpen && (
+        <div className="fixed inset-0 z-30 bg-black/70 md:hidden" onClick={closeMenu} />
+      )}
+      <aside
+        id="main-menu"
+        className={`fixed bottom-0 left-0 top-14 z-40 w-56 flex-col overflow-y-auto border-r border-zinc-800 bg-zinc-900 p-4 md:top-0 md:flex md:bg-zinc-900/60 ${
+          menuOpen ? 'flex' : 'hidden'
+        }`}
+      >
+        <div className="mb-8 hidden px-2 md:block">
           <span className="text-xl font-bold tracking-tight text-indigo-400">Mediarr</span>
           <p className="text-xs text-zinc-500">media management suite</p>
         </div>
-        <nav className="flex flex-1 flex-col gap-1">
+        <nav ref={navRef} className="flex flex-1 flex-col gap-1">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
+              onClick={() => {
+                if (menuOpen) closeMenu();
+              }}
               className={({ isActive }) =>
                 `rounded-lg px-3 py-2 text-sm font-medium transition ${
                   isActive
@@ -62,7 +118,7 @@ export default function Shell() {
           </button>
         </div>
       </aside>
-      <main className="ml-56 flex-1 p-8">
+      <main className="min-w-0 flex-1 p-4 md:ml-56 md:p-8" inert={menuOpen}>
         <Outlet />
       </main>
     </div>

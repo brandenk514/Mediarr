@@ -6,6 +6,7 @@ import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import {
+  episodeTitleClass,
   formatReleaseSize,
   formatSeasonEpisode,
   needsIdentifyLabel,
@@ -23,6 +24,9 @@ import {
   grabStatusText,
   type GrabErrorLabels,
 } from '../lib/grab-helpers';
+import { ErrorMessage, SuccessMessage } from '../components/Message';
+import { OnDiskDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 const grabErrorLabels: GrabErrorLabels = { module: 'TV', scope: 'series' };
 
@@ -52,6 +56,7 @@ export default function TvSeriesDetail() {
     queryFn: () => api.tvSeriesDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.title ?? 'Series');
 
   return (
     <div className="space-y-8">
@@ -63,11 +68,11 @@ export default function TvSeriesDetail() {
       </Link>
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Series not found.'
             : 'Could not load the series.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading series…</p>}
 
@@ -185,7 +190,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.title}</h1>
               {badge !== null && (
                 <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                   {badge}
@@ -206,7 +211,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
               {detail.qualityProfileName ?? 'Default profile'}
             </p>
             {detail.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.path}</p>
             )}
             {detail.overview !== null && (
               <p className="text-sm leading-relaxed text-zinc-300">{detail.overview}</p>
@@ -265,9 +270,9 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
             {replaceSummary !== null && (
-              <p className="text-sm text-emerald-400">{replaceSummary}</p>
+              <SuccessMessage>{replaceSummary}</SuccessMessage>
             )}
           </div>
         </div>
@@ -388,14 +393,14 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
           </form>
 
           {searchMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {seriesManagementErrorText(searchMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {identifyMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {seriesManagementErrorText(identifyMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {panelMode === 'replace' && detail.tmdbId !== null && pendingReplace !== null && (
             <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
@@ -510,7 +515,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
             {season.episodes.map((episode) => {
               const episodeBadge = qualityBadgeText(episode.quality);
               return (
-                <li key={episode.episodeId} className="flex items-center gap-3 py-2.5 text-sm">
+                <li key={episode.episodeId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm sm:flex-nowrap">
                   {episode.stillUrl !== null && (
                     <img
                       src={episode.stillUrl}
@@ -522,7 +527,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
                   <span className="w-16 shrink-0 font-mono text-zinc-400">
                     {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
                   </span>
-                  <span className="flex-1 truncate text-zinc-200">
+                  <span className={episodeTitleClass}>
                     {episode.title ?? 'Unknown title'}
                   </span>
                   <span className="w-24 shrink-0 text-zinc-500">
@@ -533,12 +538,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
                       {episodeBadge}
                     </span>
                   )}
-                  <span
-                    className={`size-1.5 shrink-0 rounded-full ${
-                      episode.hasFile ? 'bg-emerald-500' : 'bg-zinc-600'
-                    }`}
-                    title={episode.hasFile ? 'On disk' : 'No file'}
-                  />
+                  <OnDiskDot hasFile={episode.hasFile} />
                 </li>
               );
             })}

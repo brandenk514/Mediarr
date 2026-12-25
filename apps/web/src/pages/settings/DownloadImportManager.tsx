@@ -14,6 +14,7 @@ import {
   inputClass,
   labelClass,
 } from './helpers';
+import { ErrorMessage, SuccessMessage } from '../../components/Message';
 
 export function DownloadImportManager() {
   const queryClient = useQueryClient();
@@ -57,7 +58,7 @@ export function DownloadImportManager() {
   }
 
   if (query.isError) {
-    return <p className="text-sm text-red-400">{downloadImportSettingsErrorText(query.error)}</p>;
+    return <ErrorMessage>{downloadImportSettingsErrorText(query.error)}</ErrorMessage>;
   }
 
   return (
@@ -110,14 +111,14 @@ export function DownloadImportManager() {
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <ErrorMessage>
           {error}
-        </p>
+        </ErrorMessage>
       )}
       {saved && (
-        <p role="status" className="text-sm text-emerald-400">
+        <SuccessMessage>
           Settings saved.
-        </p>
+        </SuccessMessage>
       )}
 
       <button

@@ -10,4 +10,6 @@ body {
   color: var(--color-zinc-100);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+  /* Titles and paths can be one long word; let them break, not widen the page. */
+  overflow-wrap: break-word;
 }

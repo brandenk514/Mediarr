@@ -5,6 +5,9 @@ import type { BookAuthorDto, BookWantedEditionDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { authorPhotoUrl, bookQualityBadgeText, wantedEditionLabel } from './book-helpers';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 /**
  * Books page (issue #46): the tracked author library renders as the same
@@ -19,6 +22,7 @@ import { authorPhotoUrl, bookQualityBadgeText, wantedEditionLabel } from './book
 type BooksView = 'library' | 'wanted';
 
 export default function Books() {
+  usePageTitle('Books');
   const [view, setView] = useState<BooksView>('library');
 
   return (
@@ -71,7 +75,7 @@ function BooksLibrary() {
 
   return (
     <section className="space-y-4">
-      {library.isError && <p className="text-sm text-red-400">Could not load your book library.</p>}
+      {library.isError && <ErrorMessage>Could not load your book library.</ErrorMessage>}
       {library.isLoading && <p className="text-sm text-zinc-500">Loading authors…</p>}
       {library.data && library.data.authors.length === 0 && (
         <p className="text-sm text-zinc-500">No authors tracked yet.</p>
@@ -116,12 +120,7 @@ function AuthorCard({ author }: { author: BookAuthorDto }) {
           {author.name}
         </p>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
-          <span
-            className={`size-1.5 rounded-full ${
-              author.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-            }`}
-            title={author.monitored ? 'Monitored' : 'Not monitored'}
-          />
+          <MonitoredDot monitored={author.monitored} />
         </div>
       </div>
     </Link>
@@ -138,7 +137,7 @@ function WantedList() {
   const wanted = useQuery({ queryKey: ['books', 'wanted'], queryFn: api.bookWanted });
 
   if (wanted.isError) {
-    return <p className="text-sm text-red-400">Could not load your wanted list.</p>;
+    return <ErrorMessage>Could not load your wanted list.</ErrorMessage>;
   }
   if (wanted.isLoading) {
     return <p className="text-sm text-zinc-500">Loading…</p>;

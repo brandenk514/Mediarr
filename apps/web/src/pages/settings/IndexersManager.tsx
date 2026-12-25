@@ -23,6 +23,8 @@ import {
   parseIndexerCategories,
   secondaryButtonClass,
 } from './helpers';
+import { ErrorMessage, ResultMessage } from '../../components/Message';
+import { useFormFocus } from '../../lib/form-focus';
 
 export function IndexersManager() {
   const queryClient = useQueryClient();
@@ -60,6 +62,7 @@ export function IndexersManager() {
   // Switching rows remounts the form, which would drop the pending save's
   // error and list refetch — so Edit waits for the save to settle.
   const savePending = useIsMutating({ mutationKey: ['save-indexer'] }) > 0;
+  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteIndexer(id),
@@ -76,7 +79,7 @@ export function IndexersManager() {
   return (
     <div className="space-y-4">
       {indexers.isError && (
-        <p className="text-sm text-red-400">{indexerErrorText(indexers.error)}</p>
+        <ErrorMessage>{indexerErrorText(indexers.error)}</ErrorMessage>
       )}
 
       {indexers.data?.length === 0 && !showForm && (
@@ -142,9 +145,9 @@ export function IndexersManager() {
                   <p className="text-xs text-zinc-500">Not checked yet</p>
                 )}
                 {probeOutcome !== null && probeOutcome.id === indexer.id && (
-                  <p className={`text-xs ${probeOutcome.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+                  <ResultMessage ok={probeOutcome.ok} className="text-xs">
                     {probeOutcome.text}
-                  </p>
+                  </ResultMessage>
                 )}
               </div>
               <div className="flex gap-2">
@@ -176,7 +179,8 @@ export function IndexersManager() {
                   type="button"
                   className={secondaryButtonClass}
                   disabled={savePending}
-                  onClick={() => {
+                  onClick={(event) => {
+                    formFocus.openedFrom(event.currentTarget);
                     setActionError(null);
                     setShowForm(false);
                     setEditing(indexer);
@@ -203,23 +207,27 @@ export function IndexersManager() {
         })}
       </ul>
 
-      {actionError && <p className="text-sm text-red-400">{actionError}</p>}
+      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
       {showForm || editing ? (
         // Keyed by the edited row: the form seeds its state from `initial`
         // once, so switching Edit targets must remount it (#279).
-        <IndexerForm
-          key={editing?.id ?? 'new'}
-          initial={editing}
-          definitions={definitions.data ?? []}
-          onSaved={closeForm}
-          onCancel={closeForm}
-        />
+        <div ref={formFocus.formRef}>
+          <IndexerForm
+            key={editing?.id ?? 'new'}
+            initial={editing}
+            definitions={definitions.data ?? []}
+            onSaved={closeForm}
+            onCancel={closeForm}
+          />
+        </div>
       ) : (
         <button
+          ref={formFocus.addButtonRef}
           type="button"
           className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
           onClick={() => {
+            formFocus.openedFrom(null);
             setActionError(null);
             setShowForm(true);
           }}
@@ -479,7 +487,7 @@ function IndexerForm({
         Enabled — include this indexer in searches and health checks
       </label>
 
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
 
       <div className="flex gap-2 pt-1">
         <button

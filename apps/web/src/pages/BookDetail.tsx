@@ -14,6 +14,9 @@ import {
 } from '../lib/grab-helpers';
 import { bookManagementErrorText, bookQualityBadgeText } from './book-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -40,6 +43,7 @@ export default function BookDetail() {
     queryFn: () => api.bookDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.book.title ?? 'Book');
 
   // The author name for the back link and the search prefill — shares the
   // author-detail cache with the author page, so navigating from there is
@@ -67,11 +71,11 @@ export default function BookDetail() {
       )}
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Book not found.'
             : 'Could not load the book.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading book…</p>}
 
@@ -143,20 +147,15 @@ function BookDetailBody({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.book.title}</h1>
-              <span
-                className={`size-2 rounded-full ${
-                  detail.book.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-                }`}
-                title={detail.book.monitored ? 'Monitored' : 'Not monitored'}
-              />
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.book.title}</h1>
+              <MonitoredDot monitored={detail.book.monitored} />
             </div>
 
             <p className="text-sm text-zinc-400">
               {authorName !== null ? (
                 <Link
                   to={`/books/authors/${detail.book.authorId}`}
-                  className="transition hover:text-zinc-200"
+                  className="transition wrap-anywhere hover:text-zinc-200"
                 >
                   {authorName}
                 </Link>
@@ -172,7 +171,7 @@ function BookDetailBody({
                 : `${trackedFiles}/${detail.editions.length} files present`}
             </p>
             {detail.book.workKey !== null && (
-              <p className="font-mono text-xs text-zinc-600">OpenLibrary {detail.book.workKey}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">OpenLibrary {detail.book.workKey}</p>
             )}
 
             {isAdmin && (
@@ -192,7 +191,7 @@ function BookDetailBody({
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
           </div>
         </div>
       </section>
@@ -206,12 +205,12 @@ function BookDetailBody({
             {detail.editions.map((edition) => {
               const badge = bookQualityBadgeText(edition.quality);
               return (
-                <li key={edition.id} className="flex items-baseline gap-3 py-2.5 text-sm">
+                <li key={edition.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 text-sm sm:flex-nowrap">
                   <span className="w-32 shrink-0 font-mono text-xs text-zinc-500">
                     {edition.isbn13 ?? edition.isbn10 ?? '—'}
                   </span>
                   <span
-                    className="min-w-0 flex-1 truncate text-zinc-400"
+                    className="order-last w-full min-w-0 truncate text-zinc-400 sm:order-none sm:w-auto sm:flex-1"
                     title={edition.filePath ?? undefined}
                   >
                     {edition.filePath ?? '—'}

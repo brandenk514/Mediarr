@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { MediaLibraryDto } from '@mediarr/shared';
 import { apiErrorText, MODULE_LABEL, secondaryButtonClass, syncErrorText } from './helpers';
+import { ErrorMessage } from '../../components/Message';
 
 export function LibrariesManager() {
   const queryClient = useQueryClient();
@@ -47,7 +48,7 @@ export function LibrariesManager() {
   return (
     <div className="space-y-4">
       {libraries.isError && (
-        <p className="text-sm text-red-400">{apiErrorText(libraries.error)}</p>
+        <ErrorMessage>{apiErrorText(libraries.error)}</ErrorMessage>
       )}
 
       {libraries.data?.length === 0 && (
@@ -108,7 +109,7 @@ export function LibrariesManager() {
         })}
       </ul>
 
-      {actionError && <p className="text-sm text-red-400">{actionError}</p>}
+      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
     </div>
   );
 }

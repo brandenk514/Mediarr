@@ -9,6 +9,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
 import type { ProfileFields, QualityProfilesConfig } from './module-config';
 import { inputClass, labelClass, secondaryButtonClass } from './helpers';
+import { ErrorMessage } from '../../components/Message';
+import { useFormFocus } from '../../lib/form-focus';
 
 export function QualityProfilesManager<
   TProfile extends ProfileFields<TQuality>,
@@ -24,6 +26,7 @@ export function QualityProfilesManager<
   // Switching rows remounts the form, which would drop the pending save's
   // error and list refetch — so Edit waits for the save to settle.
   const savePending = useIsMutating({ mutationKey: ['save', ...config.queryKey] }) > 0;
+  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => config.remove(id),
@@ -38,7 +41,7 @@ export function QualityProfilesManager<
     <div className="space-y-4">
       <p className="text-sm text-zinc-400">{config.description}</p>
       {profiles.isError && (
-        <p className="text-sm text-red-400">{config.errorText(profiles.error)}</p>
+        <ErrorMessage>{config.errorText(profiles.error)}</ErrorMessage>
       )}
 
       <ul className="space-y-2">
@@ -66,7 +69,8 @@ export function QualityProfilesManager<
                   type="button"
                   className={secondaryButtonClass}
                   disabled={savePending}
-                  onClick={() => {
+                  onClick={(event) => {
+                    formFocus.openedFrom(event.currentTarget);
                     setActionError(null);
                     setShowForm(false);
                     setEditing(profile);
@@ -105,23 +109,27 @@ export function QualityProfilesManager<
         ))}
       </ul>
 
-      {actionError && <p className="text-sm text-red-400">{actionError}</p>}
+      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
       {showForm || editing ? (
         // Keyed by the edited row: the form seeds its state from `initial`
         // once, so switching Edit targets must remount it (#279).
-        <QualityProfileForm
-          key={editing?.id ?? 'new'}
-          config={config}
-          initial={editing}
-          onSaved={closeForm}
-          onCancel={closeForm}
-        />
+        <div ref={formFocus.formRef}>
+          <QualityProfileForm
+            key={editing?.id ?? 'new'}
+            config={config}
+            initial={editing}
+            onSaved={closeForm}
+            onCancel={closeForm}
+          />
+        </div>
       ) : (
         <button
+          ref={formFocus.addButtonRef}
           type="button"
           className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
           onClick={() => {
+            formFocus.openedFrom(null);
             setActionError(null);
             setShowForm(true);
           }}
@@ -281,7 +289,7 @@ function QualityProfileForm<
         Allow automatic upgrades within the list
       </label>
 
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
 
       <div className="flex gap-2 pt-1">
         <button

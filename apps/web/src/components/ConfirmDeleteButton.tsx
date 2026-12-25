@@ -26,12 +26,20 @@ export function ConfirmDeleteButton({
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+
+  /** Closes without deleting; focus goes back to where it came from. */
+  function dismiss() {
+    setOpen(false);
+    deleteButtonRef.current?.focus();
+  }
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpen(false);
+        deleteButtonRef.current?.focus();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -60,6 +68,7 @@ export function ConfirmDeleteButton({
   return (
     <>
       <button
+        ref={deleteButtonRef}
         type="button"
         className="rounded-lg border border-red-900 px-3 py-1.5 text-sm text-red-400 transition hover:bg-red-950 disabled:opacity-50"
         disabled={disabled}
@@ -71,7 +80,7 @@ export function ConfirmDeleteButton({
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setOpen(false)}
+          onClick={dismiss}
         >
           <div
             ref={dialogRef}
@@ -95,7 +104,7 @@ export function ConfirmDeleteButton({
                 type="button"
                 autoFocus
                 className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 transition hover:bg-zinc-800"
-                onClick={() => setOpen(false)}
+                onClick={dismiss}
               >
                 Cancel
               </button>

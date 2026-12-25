@@ -1,9 +1,12 @@
+import { usePageTitle } from '../lib/page-title';
+
 interface ModulePageProps {
   name: string;
   milestone: string;
 }
 
 export default function ModulePage({ name, milestone }: ModulePageProps) {
+  usePageTitle(name);
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold tracking-tight">{name}</h1>

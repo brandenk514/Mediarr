@@ -19,6 +19,8 @@ import {
 } from '../lib/grab-helpers';
 import { movieIdentifyConfirmLabel, movieManagementErrorText } from './movie-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { ErrorMessage } from '../components/Message';
+import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -48,6 +50,7 @@ export default function MovieDetail() {
     queryFn: () => api.movieLibraryDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.title ?? 'Movie');
 
   return (
     <div className="space-y-8">
@@ -59,11 +62,11 @@ export default function MovieDetail() {
       </Link>
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Movie not found.'
             : 'Could not load the movie.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading movie…</p>}
 
@@ -178,7 +181,7 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.title}</h1>
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.title}</h1>
               {badge !== null && (
                 <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                   {badge}
@@ -199,7 +202,7 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
               {detail.qualityProfileName ?? 'Default profile'}
             </p>
             {detail.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.path}</p>
             )}
             {detail.overview !== null && (
               <p className="text-sm leading-relaxed text-zinc-300">{detail.overview}</p>
@@ -257,7 +260,7 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
           </div>
         </div>
       </section>
@@ -376,14 +379,14 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
           </form>
 
           {searchMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {movieManagementErrorText(searchMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {identifyMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {movieManagementErrorText(identifyMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {panelMode === 'replace' && detail.tmdbId !== null && pendingReplace !== null && (
             <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">

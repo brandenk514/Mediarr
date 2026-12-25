@@ -5,8 +5,10 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ChangePasswordForm } from './ChangePasswordForm';
 import { ModuleVisibilityManager } from './ModuleVisibilityManager';
+import { usePageTitle } from '../../lib/page-title';
 
 export default function GeneralTab() {
+  usePageTitle('General · Settings');
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const health = useQuery({ queryKey: ['health'], queryFn: api.health });

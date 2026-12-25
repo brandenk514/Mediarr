@@ -7,6 +7,9 @@ import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { musicManagementErrorText } from './music-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -31,6 +34,7 @@ export default function ArtistDetail() {
     queryFn: () => api.musicArtistDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.artist.name ?? 'Artist');
 
   return (
     <div className="space-y-8">
@@ -39,11 +43,11 @@ export default function ArtistDetail() {
       </Link>
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Artist not found.'
             : 'Could not load the artist.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading artist…</p>}
 
@@ -112,23 +116,18 @@ function ArtistDetailBody({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">{detail.artist.name}</h1>
-              <span
-                className={`size-2 rounded-full ${
-                  detail.artist.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-                }`}
-                title={detail.artist.monitored ? 'Monitored' : 'Not monitored'}
-              />
+              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.artist.name}</h1>
+              <MonitoredDot monitored={detail.artist.monitored} />
             </div>
 
             <p className="text-sm text-zinc-500">
               {detail.albums.length} album{detail.albums.length === 1 ? '' : 's'}
             </p>
             {detail.artist.artistMbid !== null && (
-              <p className="font-mono text-xs text-zinc-600">MBID {detail.artist.artistMbid}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">MBID {detail.artist.artistMbid}</p>
             )}
             {detail.artist.path !== null && (
-              <p className="font-mono text-xs text-zinc-600">{detail.artist.path}</p>
+              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">{detail.artist.path}</p>
             )}
 
             {isAdmin && (
@@ -166,7 +165,7 @@ function ArtistDetailBody({
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
           </div>
         </div>
       </section>
@@ -215,10 +214,7 @@ function AlbumRow({ album }: { album: MusicAlbumDto }) {
         {album.title}
       </Link>
       {album.year !== null && <span className="shrink-0 font-mono text-xs text-zinc-500">{album.year}</span>}
-      <span
-        className={`size-1.5 shrink-0 rounded-full ${album.monitored ? 'bg-emerald-500' : 'bg-zinc-600'}`}
-        title={album.monitored ? 'Monitored' : 'Not monitored'}
-      />
+      <MonitoredDot monitored={album.monitored} />
     </li>
   );
 }

@@ -4,8 +4,10 @@ import { useAuth } from '../../lib/auth';
 import { MOVIES_NAMING, MOVIES_QUALITY_PROFILES } from './module-config';
 import { NamingManager } from './NamingManager';
 import { QualityProfilesManager } from './QualityProfilesManager';
+import { usePageTitle } from '../../lib/page-title';
 
 export default function MoviesTab() {
+  usePageTitle('Movies · Settings');
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
 

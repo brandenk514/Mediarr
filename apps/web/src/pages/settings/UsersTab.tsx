@@ -1,8 +1,10 @@
 // Users tab (issue #206): admin-only user management.
 import { useAuth } from '../../lib/auth';
 import { UsersManager } from './UsersManager';
+import { usePageTitle } from '../../lib/page-title';
 
 export default function UsersTab() {
+  usePageTitle('Users · Settings');
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
 
