@@ -1870,6 +1870,30 @@ export const MCP_RELEASE_SEARCH_RESPONSE = INDEXER_SEARCH_RESPONSE.extend({
 export type McpReleaseSearchResponse = z.infer<typeof MCP_RELEASE_SEARCH_RESPONSE>;
 
 /**
+ * An MCP add-tool outcome (M16 slice D1, issue #218): `created` says
+ * whether this call inserted the row or found it already tracked —
+ * re-adding is idempotent and never errors. The detail is the same shape
+ * get_item answers for the library id, so an agent can chain get_item or
+ * the slice-E manage tools straight off an add.
+ */
+export const MCP_ADD_SERIES_RESPONSE = z.object({
+  created: z.boolean(),
+  /**
+   * False when the provider failed before every season was in: the series is
+   * tracked, and re-adding it (or the daily refresh) fetches the rest.
+   */
+  episodesSeeded: z.boolean(),
+  series: TV_SERIES_DETAIL_DTO,
+});
+export type McpAddSeriesResponse = z.infer<typeof MCP_ADD_SERIES_RESPONSE>;
+
+export const MCP_ADD_MOVIE_RESPONSE = z.object({
+  created: z.boolean(),
+  movie: MOVIE_LIBRARY_DETAIL_DTO,
+});
+export type McpAddMovieResponse = z.infer<typeof MCP_ADD_MOVIE_RESPONSE>;
+
+/**
  * A tracked music artist (M6, issue #40). Artists anchor the Lidarr-parity
  * album/track hierarchy; artistMbid is the MusicBrainz provider key (#39),
  * null until the artist is matched.

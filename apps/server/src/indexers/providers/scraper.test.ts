@@ -84,6 +84,29 @@ function providerWith(definition: ScraperDefinition) {
   return createScraperProvider(new Map([[definition.id, definition]]));
 }
 
+/**
+ * The proof definition: a generic table-based site shape, the one most
+ * scraped torrent sites carry, exercising the framework end to end.
+ */
+const proofTableDefinition: ScraperDefinition = {
+  id: 'proof-table',
+  displayName: 'Proof Table',
+  defaultBaseUrl: 'https://proof.example.org',
+  searchPath: '/search/{query}/all/',
+  format: 'html',
+  rowsSelector: 'table tr.result-row',
+  fields: {
+    title: { selector: '.cell-title a' },
+    downloadUrl: { selector: '.cell-title a', attr: 'href' },
+    size: { selector: '.cell-size' },
+    seeders: { selector: '.cell-seed' },
+    leechers: { selector: '.cell-leech' },
+    guid: { selector: '.cell-id', attr: 'data-id' },
+  },
+};
+
+const proofProvider = providerWith(proofTableDefinition);
+
 /** A minimal table page carrying `count` rows (zero = an empty page). */
 function tablePage(count: number): string {
   const rows = Array.from(
@@ -144,7 +167,7 @@ describe('scraper provider (M17 slice D, #244)', () => {
 
   it('maps a recorded table page into normalized releases', async () => {
     const captured: CapturedCall[] = [];
-    const releases = await scraperProvider.search(SEARCH, {
+    const releases = await proofProvider.search(SEARCH, {
       fetchImpl: fakeFetch({ body: fixture('scraper-table.html') }, captured),
     });
     expect(releases).toEqual([
@@ -192,7 +215,7 @@ describe('scraper provider (M17 slice D, #244)', () => {
 
   it('sends browser-like baseline headers', async () => {
     const captured: CapturedCall[] = [];
-    await scraperProvider.search(SEARCH, {
+    await proofProvider.search(SEARCH, {
       fetchImpl: fakeFetch({ body: fixture('scraper-table.html') }, captured),
     });
     const headers = captured[0]?.headers ?? {};
@@ -279,7 +302,7 @@ describe('scraper provider (M17 slice D, #244)', () => {
   });
 
   it('slices results to the request limit', async () => {
-    const releases = await scraperProvider.search(
+    const releases = await proofProvider.search(
       { ...SEARCH, limit: 2 },
       { fetchImpl: fakeFetch({ body: fixture('scraper-table.html') }) },
     );
@@ -308,7 +331,7 @@ describe('scraper provider (M17 slice D, #244)', () => {
     // linkedom is as lenient about broken markup as the wire parser: a
     // structurally wrong page yields zero rows (and an empty page is the
     // pagination stop signal), never a thrown error.
-    const releases = await scraperProvider.search(SEARCH, {
+    const releases = await proofProvider.search(SEARCH, {
       fetchImpl: fakeFetch({ body: '<<<scraper.example.org truncated' }),
     });
     expect(releases).toEqual([]);
@@ -318,14 +341,14 @@ describe('scraper provider (M17 slice D, #244)', () => {
     const captured: CapturedCall[] = [];
     const fetchImpl = fakeFetch({ body: fixture('scraper-table.html') }, captured);
     await expectProviderError(
-      scraperProvider.search({ ...SEARCH, definition: 'gone' }, { fetchImpl }),
+      proofProvider.search({ ...SEARCH, definition: 'gone' }, { fetchImpl }),
       'unknown_definition',
     );
     await expectProviderError(
-      scraperProvider.search({ ...SEARCH, definition: undefined }, { fetchImpl }),
+      proofProvider.search({ ...SEARCH, definition: undefined }, { fetchImpl }),
       'unknown_definition',
     );
-    const probe = await scraperProvider.probe(
+    const probe = await proofProvider.probe(
       { baseUrl: BASE_URL, categories: [] },
       { fetchImpl },
     );
@@ -337,7 +360,7 @@ describe('scraper provider (M17 slice D, #244)', () => {
   it('probes the first search page and maps failures to static codes', async () => {
     const probeConfig = { baseUrl: BASE_URL, categories: [], definition: 'proof-table' };
     const captured: CapturedCall[] = [];
-    const outcome = await scraperProvider.probe(probeConfig, {
+    const outcome = await proofProvider.probe(probeConfig, {
       fetchImpl: fakeFetch({ body: fixture('scraper-table.html') }, captured),
     });
     expect(outcome).toEqual({ ok: true });
@@ -347,28 +370,28 @@ describe('scraper provider (M17 slice D, #244)', () => {
     ]);
     // A valid-but-empty page is healthy (#79's posture).
     expect(
-      await scraperProvider.probe(probeConfig, {
+      await proofProvider.probe(probeConfig, {
         fetchImpl: fakeFetch({ body: tablePage(0) }),
       }),
     ).toEqual({ ok: true });
     expect(
-      await scraperProvider.probe(probeConfig, {
+      await proofProvider.probe(probeConfig, {
         fetchImpl: fakeFetch({ status: 404 }),
       }),
     ).toEqual({ ok: false, message: 'unexpected_status_404' });
     // A keyless scraper row refused with 401/403 is access_denied (#240).
     expect(
-      await scraperProvider.probe(probeConfig, {
+      await proofProvider.probe(probeConfig, {
         fetchImpl: fakeFetch({ status: 403 }),
       }),
     ).toEqual({ ok: false, message: 'access_denied' });
     expect(
-      await scraperProvider.probe(probeConfig, {
+      await proofProvider.probe(probeConfig, {
         fetchImpl: fakeFetch({ status: 429 }),
       }),
     ).toEqual({ ok: false, message: 'rate_limited' });
     expect(
-      await scraperProvider.probe(probeConfig, {
+      await proofProvider.probe(probeConfig, {
         fetchImpl: fakeFetch({ error: new Error('boom') }),
       }),
     ).toEqual({ ok: false, message: 'unreachable' });

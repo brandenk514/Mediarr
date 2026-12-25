@@ -1,0 +1,270 @@
+import { z } from 'zod';
+import type { IndexerRelease, RootFolderModule } from '@mediarr/shared';
+import type { GrabService } from '../grabs/service.js';
+import { isGrabbableLink } from '../grabs/service.js';
+import { isGuidBlocked, pickBetterRelease, searchErrorCode } from '../grabs/release-selection.js';
+import { RECENT_IMPORT_GRAB_WINDOW_MS, type DownloadGrabStore } from '../grabs/store.js';
+import type { IndexerSearchService } from '../indexers/search.js';
+import type { IndexerStore } from '../indexers/store.js';
+import type { Logger } from '../lib/logger.js';
+import type { QualityProfileStore } from '../quality-profiles/store.js';
+
+/**
+ * The wanted auto-search every module runs (#29, #145, #161, #176; merged in
+ * #397): the automatic half of the acquisition chain. Missing items are
+ * searched through the indexer fan-out, filtered to releases that name the
+ * item, comply with its quality profile and aren't already grabbed — then
+ * the best one is pushed through the same grab service the manual flow uses.
+ * A module supplies only what differs: which items are missing, what to
+ * search for, which releases match, and what the grab is for.
+ *
+ * Below-cutoff auto-upgrades are deliberately out: upgrades stay manual via
+ * the /wanted lists and release search.
+ */
+
+/** The sweep's cadence — the worker's job schedulers register this. */
+export const WANTED_SEARCH_INTERVAL_MS = 15 * 60 * 1000;
+
+/**
+ * Most items searched per sweep. Bounded so a large backlog can't hammer
+ * the indexers; never-searched items sort first, so the budget rotates
+ * through the backlog across sweeps instead of starving behind a block of
+ * unmatchable releases.
+ */
+export const WANTED_SEARCH_BUDGET = 10;
+
+/** How long an item waits before the sweep searches it again. */
+export const WANTED_SEARCH_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+/** A failed grab keeps its release guid out of auto-search for this long — transient client failures deserve a retry. */
+export const FAILED_GRAB_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/** Per-item search-result cap fed into the filter. */
+const SEARCH_RESULT_LIMIT = 25;
+
+/** What every module's sweep needs; each adds its own store and grab lookups. */
+export interface WantedSweepDeps {
+  wantedStore: {
+    /** Stamps the search time so the cooldown applies; empty input is a no-op. */
+    markSearched(ids: string[], at: Date): Promise<void>;
+  };
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids'>;
+  grabService: Pick<GrabService, 'grab'>;
+  indexerSearch: Pick<IndexerSearchService, 'search'>;
+  /** The early bail: no enabled indexer means nothing to search. */
+  indexerStore: Pick<IndexerStore, 'list'>;
+  profileStore: Pick<QualityProfileStore, 'getById' | 'getDefault'>;
+}
+
+/** The chosen release, as every grab request carries it. */
+export type WantedRelease = Pick<
+  IndexerRelease,
+  'title' | 'downloadUrl' | 'guid' | 'size' | 'seeders' | 'category'
+>;
+
+/** What one module's sweep does differently. */
+export interface WantedSweep<Row, Quality> {
+  module: RootFolderModule;
+  /** For the log: "Movie wanted search failed for a movie". */
+  label: string;
+  item: string;
+
+  /** Items with a grab in flight. */
+  inFlightIds(): Promise<Iterable<string>>;
+  /** Items imported since then, while the library may not have caught up. */
+  recentlyImportedIds(since: Date): Promise<Iterable<string>>;
+  listWanted(
+    now: Date,
+    cooldownBefore: Date,
+    limit: number,
+    excludeIds: ReadonlySet<string>,
+  ): Promise<Row[]>;
+
+  id(row: Row): string;
+  /** The assigned quality profile; null → the module's default. */
+  profileId(row: Row): string | null;
+  /** What the log names an item by. */
+  logIds(row: Row): Record<string, string>;
+  /** What the log names when the profile is unusable, if not the item itself. */
+  profileLogIds?(row: Row): Record<string, string>;
+
+  query(row: Row): string;
+  /**
+   * Whether a release title names this item. A release that can't be parsed
+   * to it is never auto-grabbed.
+   */
+  matches(title: string, row: Row): boolean;
+  quality: z.ZodType<Quality>;
+  /** Whether a release title's quality is in the profile; ungraded is not. */
+  complies(title: string, qualities: Quality[]): boolean;
+
+  /**
+   * Grabs the release for the item. Returns every item the grab fills, when
+   * that is more than the one searched for.
+   */
+  grab(release: WantedRelease, row: Row): Promise<Iterable<string> | void>;
+}
+
+export interface WantedSearchSummary {
+  /** Items selected for this sweep (after dedupe and the budget). */
+  candidates: number;
+  searched: number;
+  grabbed: number;
+  /** Items skipped because they have no usable quality profile. */
+  skipped: number;
+  /** Per-item failures (search or grab) — one bad item never sinks the sweep. */
+  errors: number;
+}
+
+/**
+ * The allow-list of an assigned profile, or of the default when none is
+ * assigned or the assigned one was deleted. Null means unusable: there is no
+ * profile, or its stored list is corrupted — the sweep skips rather than
+ * grabbing against a profile it can't read.
+ */
+async function profileQualities<Quality>(
+  store: WantedSweepDeps['profileStore'],
+  quality: z.ZodType<Quality>,
+  profileId: string | null,
+): Promise<Quality[] | null> {
+  const assigned = profileId === null ? null : await store.getById(profileId);
+  const profile = assigned ?? (await store.getDefault());
+  const parsed = z.array(quality).safeParse(profile?.qualities);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Searches one item and picks the best compliant release, if any. */
+async function findRelease<Row, Quality>(
+  sweep: WantedSweep<Row, Quality>,
+  deps: WantedSweepDeps,
+  row: Row,
+  qualities: Quality[],
+  now: Date,
+): Promise<IndexerRelease | null> {
+  const { results } = await deps.indexerSearch.search({
+    query: sweep.query(row),
+    mediaType: sweep.module,
+    limit: SEARCH_RESULT_LIMIT,
+  });
+  const guids = results
+    .map((release) => release.guid)
+    .filter((guid): guid is string => guid !== null);
+  const existing = await deps.grabStore.grabsByGuids(sweep.module, guids);
+
+  let best: IndexerRelease | null = null;
+  for (const release of results) {
+    if (!isGrabbableLink(release.downloadUrl) || !sweep.matches(release.title, row)) {
+      continue;
+    }
+    // Quality-profile enforcement (#110): an ungraded release never
+    // auto-grabs — manual grabs bypass this (the user's judgment), the
+    // sweep never guesses.
+    if (!sweep.complies(release.title, qualities)) {
+      continue;
+    }
+    // Guid dedupe: a sent or imported grab is never re-grabbed; a failed
+    // grab blocks its guid only inside the cooldown, an expired one for
+    // good. Guid-less releases can't be deduped — the item's own state
+    // (file, in-flight grab) is the guard there.
+    if (
+      release.guid !== null &&
+      isGuidBlocked(existing.get(release.guid), now, FAILED_GRAB_COOLDOWN_MS)
+    ) {
+      continue;
+    }
+    best = pickBetterRelease(best, release);
+  }
+  return best;
+}
+
+export async function runWantedSweep<Row, Quality>(
+  sweep: WantedSweep<Row, Quality>,
+  deps: WantedSweepDeps,
+  logger: Pick<Logger, 'warn'>,
+): Promise<WantedSearchSummary> {
+  const summary: WantedSearchSummary = {
+    candidates: 0,
+    searched: 0,
+    grabbed: 0,
+    skipped: 0,
+    errors: 0,
+  };
+  const now = new Date();
+
+  // No enabled indexer means nothing to search — bail before querying.
+  if (!(await deps.indexerStore.list()).some((row) => row.enabled)) {
+    return summary;
+  }
+
+  // Left out in the query, before its limit: dropped afterwards, they would
+  // hold their place at the front of the queue and block everything behind
+  // them (#389). Two kinds: items with a grab in flight, and the #294
+  // shield — an item whose import landed recently, while the library has not
+  // caught up. In-flight is read first, so a grab that finishes importing
+  // between the two reads shows up in the second.
+  const inFlight = await sweep.inFlightIds();
+  const recentlyImported = await sweep.recentlyImportedIds(
+    new Date(now.getTime() - RECENT_IMPORT_GRAB_WINDOW_MS),
+  );
+  const targets = await sweep.listWanted(
+    now,
+    new Date(now.getTime() - WANTED_SEARCH_COOLDOWN_MS),
+    WANTED_SEARCH_BUDGET,
+    new Set([...inFlight, ...recentlyImported]),
+  );
+  summary.candidates = targets.length;
+
+  // One read per distinct profile, cached for the sweep.
+  const profiles = new Map<string | null, Quality[] | null>();
+  const searchedIds: string[] = [];
+  // Items an earlier grab of this sweep already covers: `inFlight` was read
+  // before it, and searching them again would grab a second pack.
+  const coveredIds = new Set<string>();
+  for (const row of targets) {
+    const id = sweep.id(row);
+    if (coveredIds.has(id)) {
+      continue;
+    }
+    try {
+      const profileId = sweep.profileId(row);
+      let qualities = profiles.get(profileId);
+      if (qualities === undefined) {
+        qualities = await profileQualities(deps.profileStore, sweep.quality, profileId);
+        profiles.set(profileId, qualities);
+      }
+      if (qualities === null) {
+        summary.skipped += 1;
+        logger.warn(
+          (sweep.profileLogIds ?? sweep.logIds)(row),
+          `${sweep.label} wanted search skipped ${sweep.item}: no usable quality profile`,
+        );
+        continue;
+      }
+      searchedIds.push(id);
+      const best = await findRelease(sweep, deps, row, qualities, now);
+      if (best !== null) {
+        const { title, downloadUrl, guid, size, seeders, category } = best;
+        const filled = await sweep.grab(
+          { title, downloadUrl, guid, size, seeders, category },
+          row,
+        );
+        summary.grabbed += 1;
+        for (const filledId of filled ?? []) {
+          coveredIds.add(filledId);
+        }
+      }
+      summary.searched += 1;
+    } catch (error) {
+      // One bad item never sinks the sweep; the cooldown keeps the next
+      // attempt from hammering whatever failed.
+      summary.errors += 1;
+      logger.warn(
+        { ...sweep.logIds(row), code: searchErrorCode(error) },
+        `${sweep.label} wanted search failed for ${sweep.item}`,
+      );
+    }
+  }
+
+  await deps.wantedStore.markSearched(searchedIds, now);
+  return summary;
+}
