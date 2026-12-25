@@ -39,6 +39,12 @@ export type {
 export { MusicMetadataError } from './metadata/types.js';
 export type { MusicMetadataProvider } from './metadata/types.js';
 export {
+  createMusicAddStore,
+  type MusicAddStore,
+  type MusicSeededAlbumInsert,
+  type MusicTrackedArtistInsert,
+} from './add-store.js';
+export {
   runMusicImport,
   type MusicImportSummary,
   type MusicUnparsedReason,

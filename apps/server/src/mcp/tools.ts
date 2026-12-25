@@ -28,6 +28,9 @@ import {
   BOOK_LIBRARY_DETAIL_DTO,
   BOOK_METADATA_SEARCH_HIT,
   LIBRARY_SEARCH_RESPONSE,
+  MCP_ADD_ARTIST_RESPONSE,
+  MCP_ADD_AUTHOR_RESPONSE,
+  MCP_ADD_BOOK_RESPONSE,
   MCP_ADD_MOVIE_RESPONSE,
   MCP_ADD_SERIES_RESPONSE,
   MCP_CALENDAR_RESPONSE,
@@ -73,6 +76,9 @@ import {
 import type { Logger } from '../lib/logger.js';
 import type { LibrarySearch } from './library-search.js';
 import type {
+  AddArtistOutcome,
+  AddAuthorOutcome,
+  AddBookOutcome,
   AddMovieOutcome,
   AddRequestService,
   AddSeriesOutcome,
@@ -92,7 +98,7 @@ export interface McpToolDeps {
   booksMetadataProvider: BooksMetadataProvider;
   /** The module-capability indexer fan-out; absent when the server wires none. */
   indexerSearch?: IndexerSearch;
-  /** The add-request service (slice D, #218) behind add_series / add_movie. */
+  /** The add-request service (slice D, #218/#219) behind the add tools. */
   addRequest: AddRequestService;
   logger: Logger;
 }
@@ -137,6 +143,7 @@ type ToolErrorCode =
   | 'forbidden'
   | 'provider_not_configured'
   | 'title_conflict'
+  | 'ambiguous_author'
   | 'indexer_search_unavailable'
   | 'invalid_window'
   | 'window_order'
@@ -244,6 +251,17 @@ const TMDB_ID_SCHEMA = z.coerce.number().int().positive().max(2_147_483_647);
 const ADD_ITEM_INPUT = z.object({
   tmdbId: TMDB_ID_SCHEMA,
 });
+// MusicBrainz ids are UUIDs — the same guard the music module's routes put
+// on their artist/release MBIDs (#39).
+const ARTIST_MBID_SCHEMA = z.string().uuid();
+// OpenLibrary keys are OLIDs ("OL26320A"), not UUIDs — the suffix letter
+// identifies the entity type (A=author, W=work), the same guards the books
+// module's routes put on their metadata routes (#43).
+const AUTHOR_KEY_SCHEMA = z.string().regex(/^OL\d+A$/);
+const WORK_KEY_SCHEMA = z.string().regex(/^OL\d+W$/);
+const ADD_ARTIST_INPUT = z.object({ artistMbid: ARTIST_MBID_SCHEMA });
+const ADD_AUTHOR_INPUT = z.object({ authorKey: AUTHOR_KEY_SCHEMA });
+const ADD_BOOK_INPUT = z.object({ workKey: WORK_KEY_SCHEMA });
 
 /** Default search_library cap per entity type; the REST grids paginate none. */
 const SEARCH_LIMIT_DEFAULT = 25;
@@ -585,6 +603,134 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
               MCP_ADD_MOVIE_RESPONSE.parse({
                 created: outcome.created,
                 movie: toMovieDetailDto(outcome.detail),
+              }),
+            );
+        }
+      },
+    },
+    {
+      name: 'add_artist',
+      description:
+        'Track a new music artist from MusicBrainz: the MBID (search_metadata returns it) becomes ' +
+        'a monitored, tracked artist — its release groups are seeded as file-less albums, so they ' +
+        'show in the wanted view and enter auto-search immediately. Admin tokens only. Re-adding ' +
+        'an already-tracked artist is idempotent: created is false and the existing item comes ' +
+        'back. Answers not_found when the provider does not know the id, title_conflict when the ' +
+        'library holds an artist with the same name but no MusicBrainz id that may be this one — ' +
+        'it has to be identified in the web UI first.',
+      inputSchema: ADD_ARTIST_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = ADD_ARTIST_INPUT.parse(args);
+        let outcome: AddArtistOutcome;
+        try {
+          outcome = await deps.addRequest.addArtist(input);
+        } catch (error) {
+          const reason = metadataToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        switch (outcome.status) {
+          case 'not_found':
+            return toolError('not_found');
+          case 'title_conflict':
+            return toolError('title_conflict');
+          case 'tracked':
+            return toolResult(
+              MCP_ADD_ARTIST_RESPONSE.parse({
+                created: outcome.created,
+                artist: {
+                  artist: toMusicArtistDto(outcome.detail.artist),
+                  albums: outcome.detail.albums.map(toMusicAlbumDto),
+                },
+              }),
+            );
+        }
+      },
+    },
+    {
+      name: 'add_author',
+      description:
+        'Track a new book author from OpenLibrary: the author key (an OLID ending in A) becomes a ' +
+        'monitored, tracked author — the first page of the bibliography is seeded as file-less ' +
+        'books, so they show in the wanted view and enter auto-search immediately. Admin tokens ' +
+        'only. Re-adding an already-tracked author is idempotent: created is false and the ' +
+        'existing item comes back. Answers not_found when the provider does not know the key.',
+      inputSchema: ADD_AUTHOR_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = ADD_AUTHOR_INPUT.parse(args);
+        let outcome: AddAuthorOutcome;
+        try {
+          outcome = await deps.addRequest.addAuthor(input);
+        } catch (error) {
+          const reason = metadataToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        switch (outcome.status) {
+          case 'not_found':
+            return toolError('not_found');
+          case 'tracked':
+            return toolResult(
+              MCP_ADD_AUTHOR_RESPONSE.parse({
+                created: outcome.created,
+                author: outcome.detail,
+              }),
+            );
+        }
+      },
+    },
+    {
+      name: 'add_book',
+      description:
+        'Track a new book from OpenLibrary: the work key (an OLID ending in W, which ' +
+        'search_metadata returns) becomes a monitored, tracked book under its author — created ' +
+        'with no editions, so it shows in the wanted view and enters auto-search immediately; ' +
+        'edition attribution is left to the import engine. Admin tokens only. Re-adding an ' +
+        'already-tracked book is idempotent: created is false and the existing item comes back. ' +
+        'Answers not_found when the provider does not know the key, ambiguous_author when the ' +
+        'work names no single author, title_conflict when the library holds a book with the same ' +
+        'title but no work key that may be this one — it has to be identified in the web UI first.',
+      inputSchema: ADD_BOOK_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = ADD_BOOK_INPUT.parse(args);
+        let outcome: AddBookOutcome;
+        try {
+          outcome = await deps.addRequest.addBook(input);
+        } catch (error) {
+          const reason = metadataToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        switch (outcome.status) {
+          case 'not_found':
+            return toolError('not_found');
+          case 'ambiguous_author':
+            return toolError('ambiguous_author');
+          case 'title_conflict':
+            return toolError('title_conflict');
+          case 'tracked':
+            return toolResult(
+              MCP_ADD_BOOK_RESPONSE.parse({
+                created: outcome.created,
+                book: outcome.detail,
               }),
             );
         }

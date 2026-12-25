@@ -36,6 +36,12 @@ export type {
 export { BooksMetadataError } from './metadata/types.js';
 export type { BooksMetadataProvider } from './metadata/types.js';
 export {
+  createBooksAddStore,
+  type BooksAddStore,
+  type BooksTrackedAuthorInsert,
+  type BooksTrackedBookInsert,
+} from './add-store.js';
+export {
   runBooksImport,
   type BooksImportSummary,
   type BooksUnparsedReason,

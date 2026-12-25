@@ -109,6 +109,9 @@ function stubToolDeps(): McpToolDeps {
     addRequest: {
       addSeries: async () => ({ status: 'provider_not_configured' }),
       addMovie: async () => ({ status: 'provider_not_configured' }),
+      addArtist: async () => ({ status: 'not_found' }),
+      addAuthor: async () => ({ status: 'not_found' }),
+      addBook: async () => ({ status: 'not_found' }),
     },
     logger: { error: vi.fn() } as unknown as Logger,
   };
@@ -213,6 +216,9 @@ describe('MCP endpoint (issue #216)', () => {
       'search_releases',
       'add_series',
       'add_movie',
+      'add_artist',
+      'add_author',
+      'add_book',
     ]);
     const READ_TOOLS = new Set([
       'search_library',
@@ -239,6 +245,11 @@ describe('MCP endpoint (issue #216)', () => {
         tools.tools.find((tool) => tool.name === 'add_series')?.inputSchema?.properties ?? {},
       ),
     ).toEqual(['tmdbId']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'add_book')?.inputSchema?.properties ?? {},
+      ),
+    ).toEqual(['workKey']);
 
     // The bearer path reaches real tool execution end to end.
     const missing = await client.callTool({ name: 'get_missing', arguments: {} });
@@ -281,6 +292,11 @@ describe('MCP endpoint (issue #216)', () => {
       arguments: { tmdbId: 95557 },
     });
     expect(jsonText(forbidden)).toEqual({ error: 'forbidden' });
+    const forbiddenBook = await userClient.callTool({
+      name: 'add_book',
+      arguments: { workKey: 'OL1W' },
+    });
+    expect(jsonText(forbiddenBook)).toEqual({ error: 'forbidden' });
     await userClient.close();
 
     // The admin token passes the gate: the neutral stub answers
@@ -292,6 +308,13 @@ describe('MCP endpoint (issue #216)', () => {
       arguments: { tmdbId: 27205 },
     });
     expect(jsonText(reached)).toEqual({ error: 'provider_not_configured' });
+    // The music/books stubs answer not_found — the neutral marker there,
+    // since an anonymous provider has no provider_not_configured to answer.
+    const reachedBook = await adminClient.callTool({
+      name: 'add_book',
+      arguments: { workKey: 'OL1W' },
+    });
+    expect(jsonText(reachedBook)).toEqual({ error: 'not_found' });
     await adminClient.close();
   });
 

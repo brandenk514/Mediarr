@@ -1990,6 +1990,18 @@ export const MUSIC_LIBRARY_DETAIL_DTO = z.object({
 });
 export type MusicLibraryDetailDto = z.infer<typeof MUSIC_LIBRARY_DETAIL_DTO>;
 
+/**
+ * An MCP add-artist outcome (M16 slice D2, issue #219): the same contract
+ * MCP_ADD_SERIES_RESPONSE's `created` carries — re-adding is idempotent
+ * and never errors — with the detail get_item answers for the library id,
+ * so an agent can chain the manage tools straight off an add.
+ */
+export const MCP_ADD_ARTIST_RESPONSE = z.object({
+  created: z.boolean(),
+  artist: MUSIC_LIBRARY_DETAIL_DTO,
+});
+export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
+
 export const MUSIC_ALBUM_DETAIL_DTO = z.object({
   album: MUSIC_ALBUM_DTO,
   tracks: z.array(MUSIC_TRACK_DTO),
@@ -2353,6 +2365,24 @@ export const BOOK_BOOK_DETAIL_DTO = z.object({
   editions: z.array(BOOK_EDITION_DTO),
 });
 export type BookBookDetailDto = z.infer<typeof BOOK_BOOK_DETAIL_DTO>;
+
+/**
+ * The MCP add-author and add-book outcomes (M16 slice D2, issue #219):
+ * the same contract MCP_ADD_SERIES_RESPONSE's `created` carries —
+ * re-adding is idempotent and never errors — with the detail get_item
+ * answers for the library id.
+ */
+export const MCP_ADD_AUTHOR_RESPONSE = z.object({
+  created: z.boolean(),
+  author: BOOK_LIBRARY_DETAIL_DTO,
+});
+export type McpAddAuthorResponse = z.infer<typeof MCP_ADD_AUTHOR_RESPONSE>;
+
+export const MCP_ADD_BOOK_RESPONSE = z.object({
+  created: z.boolean(),
+  book: BOOK_BOOK_DETAIL_DTO,
+});
+export type McpAddBookResponse = z.infer<typeof MCP_ADD_BOOK_RESPONSE>;
 
 /**
  * A book search hit from OpenLibrary (M7, issue #43). Search answers with

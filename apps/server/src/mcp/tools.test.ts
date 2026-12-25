@@ -25,6 +25,9 @@ import type {
 import type { MovieDetailRow } from '@mediarr/module-movies';
 import type { Logger } from '../lib/logger.js';
 import type {
+  AddArtistOutcome,
+  AddAuthorOutcome,
+  AddBookOutcome,
   AddMovieOutcome,
   AddRequestService,
   AddSeriesOutcome,
@@ -276,6 +279,9 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
     addRequest: {
       addSeries: async () => ({ status: 'provider_not_configured' }),
       addMovie: async () => ({ status: 'provider_not_configured' }),
+      addArtist: async () => ({ status: 'not_found' }),
+      addAuthor: async () => ({ status: 'not_found' }),
+      addBook: async () => ({ status: 'not_found' }),
     },
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     ...overrides,
@@ -316,6 +322,9 @@ describe('MCP read tools (issue #217)', () => {
         'search_releases',
         'add_series',
         'add_movie',
+        'add_artist',
+        'add_author',
+        'add_book',
       ]);
       for (const definition of tools) {
         expect(definition.description.length).toBeGreaterThan(0);
@@ -334,6 +343,9 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('search_releases')).toEqual(['query', 'module', 'limit']);
       expect(shapeOf('add_series')).toEqual(['tmdbId']);
       expect(shapeOf('add_movie')).toEqual(['tmdbId']);
+      expect(shapeOf('add_artist')).toEqual(['artistMbid']);
+      expect(shapeOf('add_author')).toEqual(['authorKey']);
+      expect(shapeOf('add_book')).toEqual(['workKey']);
     });
   });
 
@@ -911,6 +923,9 @@ describe('MCP add tools (issue #218)', () => {
       addRequest: {
         addSeries: async () => ({ status: 'provider_not_configured' }),
         addMovie: async () => ({ status: 'provider_not_configured' }),
+        addArtist: async () => ({ status: 'not_found' }),
+        addAuthor: async () => ({ status: 'not_found' }),
+        addBook: async () => ({ status: 'not_found' }),
         ...overrides,
       },
     });
@@ -1036,6 +1051,9 @@ describe('MCP add tools (issue #218)', () => {
           throw new Error('db down');
         },
         addMovie: async () => ({ status: 'not_found' }),
+        addArtist: async () => ({ status: 'not_found' }),
+        addAuthor: async () => ({ status: 'not_found' }),
+        addBook: async () => ({ status: 'not_found' }),
       },
     });
 
@@ -1053,5 +1071,186 @@ describe('MCP add tools (issue #218)', () => {
 
     expectToolError(result, 'internal_error');
     expect(errorSpy).toHaveBeenCalledOnce();
+  });
+});
+
+describe('MCP music and books add tools (issue #219)', () => {
+  const ADMIN_CTX: McpToolContext = {
+    userId: ARTIST_ID,
+    username: 'admin-owner',
+    role: 'admin',
+  };
+  const USER_CTX: McpToolContext = {
+    userId: BOOK_ID,
+    username: 'agent-owner',
+    role: 'user',
+  };
+  // The MusicBrainz id the music fixtures carry (#39's UUID guard).
+  const ARTIST_MBID = 'b10bbbfc-cf9e-42d4-a682-388eaa2304e4';
+
+  /** Neutral add stubs: each test overrides the method it drives. */
+  function addDeps(overrides: Partial<AddRequestService> = {}): McpToolDeps {
+    return stubDeps({
+      addRequest: {
+        addSeries: async () => ({ status: 'provider_not_configured' }),
+        addMovie: async () => ({ status: 'provider_not_configured' }),
+        addArtist: async () => ({ status: 'not_found' }),
+        addAuthor: async () => ({ status: 'not_found' }),
+        addBook: async () => ({ status: 'not_found' }),
+        ...overrides,
+      },
+    });
+  }
+
+  it('answers forbidden for non-admin callers and a missing context, before touching the service', async () => {
+    const addArtist = vi.fn(async (): Promise<AddArtistOutcome> => ({ status: 'not_found' }));
+    const addAuthor = vi.fn(async (): Promise<AddAuthorOutcome> => ({ status: 'not_found' }));
+    const addBook = vi.fn(async (): Promise<AddBookOutcome> => ({ status: 'not_found' }));
+    const deps = addDeps({ addArtist, addAuthor, addBook });
+
+    expectToolError(
+      await tool(deps, 'add_artist').run({ artistMbid: ARTIST_MBID }, USER_CTX),
+      'forbidden',
+    );
+    expectToolError(await tool(deps, 'add_author').run({ authorKey: 'OL1A' }), 'forbidden');
+    expectToolError(
+      await tool(deps, 'add_book').run({ workKey: 'OL1W' }, null),
+      'forbidden',
+    );
+    expect(addArtist).not.toHaveBeenCalled();
+    expect(addAuthor).not.toHaveBeenCalled();
+    expect(addBook).not.toHaveBeenCalled();
+  });
+
+  it('tracks a new artist and answers the detail DTO with created: true', async () => {
+    const addArtist = vi.fn(async (): Promise<AddArtistOutcome> => ({
+      status: 'tracked',
+      created: true,
+      detail: { artist: artistRow(), albums: [albumRow()] },
+    }));
+
+    const result = await tool(addDeps({ addArtist }), 'add_artist').run(
+      // The name is no input: the sweeps match releases against the tracked one.
+      { artistMbid: ARTIST_MBID, name: 'Radiohead (2)' },
+      ADMIN_CTX,
+    );
+
+    expect(addArtist).toHaveBeenCalledWith({ artistMbid: ARTIST_MBID });
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toMatchObject({
+      created: true,
+      artist: {
+        artist: { id: ARTIST_ID, name: 'Radiohead' },
+        albums: [{ id: ALBUM_ID, title: 'OK Computer' }],
+      },
+    });
+  });
+
+  it('tracks a new author and answers the detail DTO with created: true', async () => {
+    const addAuthor = vi.fn(async (): Promise<AddAuthorOutcome> => ({
+      status: 'tracked',
+      created: true,
+      detail: { author: bookAuthor, books: [book] },
+    }));
+
+    const result = await tool(addDeps({ addAuthor }), 'add_author').run(
+      { authorKey: 'OL1A' },
+      ADMIN_CTX,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toMatchObject({
+      created: true,
+      // The author field IS the library-detail DTO: author + its books.
+      author: { author: { id: AUTHOR_ID, name: 'Ursula K. Le Guin' } },
+    });
+  });
+
+  it('tracks a new book and answers the detail DTO with created: true', async () => {
+    const addBook = vi.fn(async (): Promise<AddBookOutcome> => ({
+      status: 'tracked',
+      created: true,
+      detail: { book, editions: [bookEdition] },
+    }));
+
+    const result = await tool(addDeps({ addBook }), 'add_book').run(
+      { workKey: 'OL1W' },
+      ADMIN_CTX,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toMatchObject({
+      created: true,
+      // The book field IS the book-detail DTO: book + its editions.
+      book: { book: { id: BOOK_ID, title: 'A Wizard of Earthsea', workKey: 'OL1W' } },
+    });
+  });
+
+  it('maps not_found, title_conflict and ambiguous_author to reason codes', async () => {
+    const deps = addDeps({
+      addArtist: async () => ({ status: 'title_conflict' }),
+      addAuthor: async () => ({ status: 'not_found' }),
+      addBook: async () => ({ status: 'ambiguous_author' }),
+    });
+
+    expectToolError(
+      await tool(deps, 'add_artist').run({ artistMbid: ARTIST_MBID }, ADMIN_CTX),
+      'title_conflict',
+    );
+    expectToolError(
+      await tool(deps, 'add_author').run({ authorKey: 'OL1A' }, ADMIN_CTX),
+      'not_found',
+    );
+    expectToolError(
+      await tool(deps, 'add_book').run({ workKey: 'OL1W' }, ADMIN_CTX),
+      'ambiguous_author',
+    );
+
+    const conflict = addDeps({ addBook: async () => ({ status: 'title_conflict' }) });
+    expectToolError(
+      await tool(conflict, 'add_book').run({ workKey: 'OL1W' }, ADMIN_CTX),
+      'title_conflict',
+    );
+  });
+
+  it('maps music and books provider failures to their static reason codes', async () => {
+    const deps = addDeps({
+      addArtist: async () => {
+        throw new MusicMetadataError('rate_limited');
+      },
+      addBook: async () => {
+        throw new BooksMetadataError('timeout');
+      },
+    });
+
+    expectToolError(
+      await tool(deps, 'add_artist').run({ artistMbid: ARTIST_MBID }, ADMIN_CTX),
+      'rate_limited',
+    );
+    expectToolError(
+      await tool(deps, 'add_book').run({ workKey: 'OL1W' }, ADMIN_CTX),
+      'timeout',
+    );
+  });
+
+  it('re-parses the music and books keys and guards schema failures', async () => {
+    const errorSpy = vi.fn();
+    const deps = stubDeps({ logger: { error: errorSpy } as unknown as Logger });
+
+    // The module-route guards (#39/#43): MBIDs are UUIDs, OLIDs carry their
+    // entity-type suffix — a wrong-shape key never reaches the service.
+    expectToolError(
+      await tool(deps, 'add_artist').run({ artistMbid: 'not-a-uuid' }, ADMIN_CTX),
+      'internal_error',
+    );
+    expectToolError(
+      await tool(deps, 'add_author').run({ authorKey: 'OL26320W' }, ADMIN_CTX),
+      'internal_error',
+    );
+    expectToolError(
+      await tool(deps, 'add_book').run({ workKey: 'OL26320A' }, ADMIN_CTX),
+      'internal_error',
+    );
+    expect(errorSpy).toHaveBeenCalledTimes(3);
   });
 });
