@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { writeMonitored } from '../management/store.js';
 
 /**
  * Persistence surface the music-management service (issue #42) needs, so
@@ -19,23 +20,9 @@ export interface MusicAdminStore {
 
 export function createMusicManagementStore(db: MediarrDb): MusicAdminStore {
   return {
-    async setArtistMonitored(id, monitored) {
-      const [updated] = await db
-        .update(schema.musicArtists)
-        .set({ monitored })
-        .where(eq(schema.musicArtists.id, id))
-        .returning({ id: schema.musicArtists.id });
-      return updated !== undefined;
-    },
+    setArtistMonitored: (id, monitored) => writeMonitored(db, schema.musicArtists, id, monitored),
 
-    async setAlbumMonitored(id, monitored) {
-      const [updated] = await db
-        .update(schema.musicAlbums)
-        .set({ monitored })
-        .where(eq(schema.musicAlbums.id, id))
-        .returning({ id: schema.musicAlbums.id });
-      return updated !== undefined;
-    },
+    setAlbumMonitored: (id, monitored) => writeMonitored(db, schema.musicAlbums, id, monitored),
 
     async getAlbum(id) {
       const [row] = await db

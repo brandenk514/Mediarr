@@ -1,29 +1,52 @@
 /**
- * MCP server identity and tool registry (issues #216/#217).
+ * MCP server identity and tool registry (issues #216/#217/#218).
  *
  * The endpoint is stateless Streamable HTTP (see routes.ts): every request
  * gets a fresh server + transport pair, so nothing here may hold per-client
- * state. Slice C registers the read tools on the server this factory
- * returns; the add/manage tools of slices D/E register here too.
+ * state. Slice C's read tools and slice D's add tools register on the
+ * server this factory returns; the manage tools of slice E join them.
  */
+import { z } from 'zod';
+import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { SERVER_VERSION } from '../version.js';
-import { createMcpTools, type McpToolDeps } from './tools.js';
+import { createMcpTools, type McpToolContext, type McpToolDeps } from './tools.js';
 
 /** The name clients see in the initialize response. */
 export const MCP_SERVER_NAME = 'mediarr';
 
 /**
  * Usage guidance handed to connecting agents at initialize time. It must
- * stay honest about what the endpoint actually does — the mutation half of
- * the tool loop arrives with slices D/E, and this text grows with them.
+ * stay honest about what the endpoint actually does — the manage half of
+ * the tool loop arrives with slice E, and this text grows with it.
  */
 export const MCP_INSTRUCTIONS = [
   'Mediarr is a self-hosted media management suite (TV, movies, music, books).',
   'Authenticate with a per-user API token sent as `Authorization: Bearer <token>`; tokens are created and revoked in the web UI under Settings.',
   'This endpoint is stateless: every POST is an independent JSON-RPC exchange, and no Mcp-Session-Id is issued or expected.',
-  'Read tools are available: search_library, get_item, get_calendar, get_missing, search_metadata and search_releases. A failing tool answers an isError result whose text is a static reason code.',
+  'Read tools are available: search_library, get_item, get_calendar, get_missing, search_metadata and search_releases.',
+  'Mutation tools: add_series and add_movie track a new TV series or movie from TMDB by provider id — admin tokens only. Re-adding an already-tracked item is idempotent and answers created: false; title_conflict means an unidentified library item with the same title has to be identified in the web UI first.',
+  'A failing tool answers an isError result whose text is a static reason code.',
 ].join(' ');
+
+const TOOL_CONTEXT_SCHEMA = z.object({
+  userId: z.string(),
+  username: z.string(),
+  role: z.enum(['admin', 'user']),
+});
+
+/**
+ * The caller context a tool runs for, parsed from the SDK's per-request
+ * AuthInfo — mcpAuthContext put the resolved session's userId/username/role
+ * there. A missing or malformed context yields null: the mutation tools
+ * treat that as non-admin and answer forbidden, failing closed.
+ */
+export function toolContextFrom(
+  extra: { authInfo?: AuthInfo } | undefined,
+): McpToolContext | null {
+  const parsed = TOOL_CONTEXT_SCHEMA.safeParse(extra?.authInfo?.extra);
+  return parsed.success ? parsed.data : null;
+}
 
 export function createMcpServer(deps: McpToolDeps): McpServer {
   const server = new McpServer(
@@ -43,12 +66,14 @@ export function createMcpServer(deps: McpToolDeps): McpServer {
       {
         description: tool.description,
         inputSchema: tool.inputSchema,
-        annotations: { readOnlyHint: true },
+        annotations: tool.annotations,
       },
       // The SDK delivers args pre-validated against the tool's schema and
-      // calls zero-argument tools with undefined; the re-parse inside each
-      // handler types the internals. The cast bridges the untyped loop.
-      (args) => tool.run((args ?? {}) as Record<string, unknown>),
+      // the per-request auth context as extra; the re-parse inside each
+      // handler types the internals, and toolContextFrom maps the caller
+      // onto the role gate the mutation tools enforce. The cast bridges
+      // the untyped loop.
+      (args, extra) => tool.run((args ?? {}) as Record<string, unknown>, toolContextFrom(extra)),
     );
   }
   return server;

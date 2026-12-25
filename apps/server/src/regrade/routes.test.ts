@@ -4,14 +4,14 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { JOB_NAMES } from '@mediarr/queue';
-import { createBookRegradeTrigger, bookRegradeRoutes, type BookRegradeEnqueue } from './routes.js';
+import { createRegradeTrigger, regradeRoutes, type RegradeEnqueue } from './routes.js';
 
 const servers: Server[] = [];
 
 async function mount(triggerRegrade: () => Promise<string>): Promise<string> {
   const app = express();
   app.use(express.json());
-  app.use('/books', bookRegradeRoutes({ triggerRegrade }));
+  app.use('/movies', regradeRoutes({ triggerRegrade }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const { port } = server.address() as AddressInfo;
@@ -21,28 +21,35 @@ async function mount(triggerRegrade: () => Promise<string>): Promise<string> {
 
 afterAll(async () => {
   await Promise.all(
-    servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
+    servers.map(
+      (server) => new Promise<void>((resolve) => server.close(() => resolve())),
+    ),
   );
 });
 
-describe('createBookRegradeTrigger', () => {
-  it('enqueues books.regrade under a fixed dedupe id with removal policies', async () => {
-    const enqueueJob = vi.fn<BookRegradeEnqueue>(async () => 'job-1');
-    const jobId = await createBookRegradeTrigger(enqueueJob)();
+describe('createRegradeTrigger', () => {
+  it.each([
+    ['tv', JOB_NAMES.tvRegrade, 'tv-regrade'],
+    ['movies', JOB_NAMES.movieRegrade, 'movie-regrade'],
+    ['music', JOB_NAMES.musicRegrade, 'music-regrade'],
+    ['books', JOB_NAMES.booksRegrade, 'books-regrade'],
+  ] as const)('enqueues the %s job under a fixed dedupe id with removal policies', async (module, jobName, dedupeId) => {
+    const enqueueJob = vi.fn<RegradeEnqueue>(async () => 'job-1');
+    const jobId = await createRegradeTrigger(module, enqueueJob)();
 
     expect(jobId).toBe('job-1');
     expect(enqueueJob).toHaveBeenCalledWith(
-      JOB_NAMES.booksRegrade,
+      jobName,
       {},
-      { jobId: 'books-regrade', removeOnComplete: true, removeOnFail: true },
+      { jobId: dedupeId, removeOnComplete: true, removeOnFail: true },
     );
   });
 });
 
-describe('POST /books/regrade', () => {
+describe('POST /<module>/regrade', () => {
   it('answers 202 with the job id that will run', async () => {
     const url = await mount(async () => 'job-42');
-    const res = await fetch(`${url}/books/regrade`, { method: 'POST' });
+    const res = await fetch(`${url}/movies/regrade`, { method: 'POST' });
 
     expect(res.status).toBe(202);
     await expect(res.json()).resolves.toEqual({ jobId: 'job-42' });
@@ -52,8 +59,8 @@ describe('POST /books/regrade', () => {
     const app = express();
     app.use(express.json());
     app.use(
-      '/books',
-      bookRegradeRoutes({
+      '/movies',
+      regradeRoutes({
         triggerRegrade: async () => {
           throw new Error('redis down');
         },
@@ -67,7 +74,7 @@ describe('POST /books/regrade', () => {
     const { port } = server.address() as AddressInfo;
     servers.push(server);
 
-    const res = await fetch(`http://127.0.0.1:${port}/books/regrade`, { method: 'POST' });
+    const res = await fetch(`http://127.0.0.1:${port}/movies/regrade`, { method: 'POST' });
     expect(res.status).toBe(500);
     await expect(res.json()).resolves.toEqual({ error: 'internal_error' });
   });

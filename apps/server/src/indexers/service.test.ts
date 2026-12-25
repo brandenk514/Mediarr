@@ -675,7 +675,7 @@ describe('indexer health test (issue #79)', () => {
     const seeded = seedWithKey({
       name: 'scraper-one',
       protocol: 'scraper',
-      definition: 'proof-table',
+      definition: 'nyaa',
       baseUrl: 'https://scraper.example.org',
       apiKey: null,
     });
@@ -691,8 +691,8 @@ describe('indexer health test (issue #79)', () => {
           headers: { get: () => null },
           json: async () => ({}),
           text: async () =>
-            '<html><body><table><tr class="result-row"><td class="cell-title">' +
-            '<a href="/download/1.torrent">Release</a></td></tr></table></body></html>',
+            '<html><body><table class="torrent-list"><tbody><tr><td><a href="/view/1">Release</a>' +
+            '<a href="magnet:?xt=urn:btih:1">Magnet</a></td></tr></tbody></table></body></html>',
         };
       },
     });
@@ -701,25 +701,31 @@ describe('indexer health test (issue #79)', () => {
     if (!url) throw new Error('expected the probe to fetch');
     // The probe URL is the definition's template against the stored base,
     // carrying the health-probe query (#79).
-    expect(url).toBe('https://scraper.example.org/search/mediarr/all/');
+    expect(url).toBe('https://scraper.example.org/?f=0&c=0_0&q=mediarr');
   });
 
-  it('reports a scraper row with an unresolvable definition as unknown_definition without a request', async () => {
-    const seeded = seedWithKey({
-      name: 'scraper-gone',
-      protocol: 'scraper',
-      definition: 'no-such-site',
-      baseUrl: 'https://scraper.example.org',
-      apiKey: null,
-    });
-    const service = createIndexerService({
-      store: createFakeStore([seeded]),
-      fetchImpl: async () => {
-        throw new Error('the probe must not fetch an unresolvable definition');
-      },
-    });
-    expect(await service.test(seeded.id)).toEqual({ ok: false, message: 'unknown_definition' });
-  });
+  // 'proof-table' shipped as a selectable definition until #401, so a stored row may still name it.
+  it.each(['no-such-site', 'proof-table'])(
+    'reports the unresolvable definition %s without a request, and can delete its row',
+    async (definition) => {
+      const seeded = seedWithKey({
+        name: 'scraper-gone',
+        protocol: 'scraper',
+        definition,
+        baseUrl: 'https://scraper.example.org',
+        apiKey: null,
+      });
+      const service = createIndexerService({
+        store: createFakeStore([seeded]),
+        fetchImpl: async () => {
+          throw new Error('the probe must not fetch an unresolvable definition');
+        },
+      });
+      expect(await service.test(seeded.id)).toEqual({ ok: false, message: 'unknown_definition' });
+      await service.remove(seeded.id);
+      expect(await service.list()).toEqual([]);
+    },
+  );
 
   it('404s unknown ids and 503s a keyed probe without a credential key', async () => {
     const seeded = seedWithKey();
@@ -795,7 +801,7 @@ describe('scraper definition validation (M17 slice D, #244)', () => {
   const SCRAPER_REQUEST = {
     name: 'Scraper One',
     protocol: 'scraper' as const,
-    definition: 'proof-table',
+    definition: 'nyaa',
     baseUrl: 'https://scraper.example.org',
     categories: [],
     enabled: true,
@@ -805,10 +811,10 @@ describe('scraper definition validation (M17 slice D, #244)', () => {
     const store = createFakeStore();
     const dto = await createService(store).create(SCRAPER_REQUEST);
     expect(dto.protocol).toBe('scraper');
-    expect(dto.definition).toBe('proof-table');
+    expect(dto.definition).toBe('nyaa');
     const [row] = await store.list();
     if (!row) throw new Error('expected the created row');
-    expect(row.definition).toBe('proof-table');
+    expect(row.definition).toBe('nyaa');
   });
 
   it('refuses a missing, unknown or misplaced definition with 400', async () => {
@@ -826,7 +832,7 @@ describe('scraper definition validation (M17 slice D, #244)', () => {
     );
     // A definition is meaningless on a wire protocol.
     await expectIndexerError(
-      service.create({ ...BASE_REQUEST, definition: 'proof-table' }),
+      service.create({ ...BASE_REQUEST, definition: 'nyaa' }),
       400,
       'invalid_request',
     );
