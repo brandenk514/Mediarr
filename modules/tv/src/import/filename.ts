@@ -53,6 +53,9 @@ const MAX_EPISODE_RANGE_SPAN = 50;
 /** 1x02 shorthand; the lookbehind keeps "1080x1920"-style resolutions out. */
 const SHORTHAND_PATTERN = /(?<![0-9])(\d{1,3})x(\d{1,3})(?![0-9a-z])/gi;
 
+/** The "episode" in "DD5.1x264" or "AAC2.0x265": a codec behind an audio format. */
+const CODEC_NUMBERS: ReadonlySet<string> = new Set(['264', '265']);
+
 const EPISODE_WORD_PATTERN = /(?:^|[^0-9a-z])(?:episode|ep)\.?\s*(\d{1,3})/i;
 
 function baseName(path: string): string {
@@ -61,9 +64,21 @@ function baseName(path: string): string {
   return segments[segments.length - 1] ?? '';
 }
 
+/**
+ * Only these are cut off as an extension: a release name has none, and its
+ * last dot may sit anywhere ("Mr. Robot S01E05 …", #286).
+ */
+const MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
+  'mkv', 'mp4', 'avi', 'm4v', 'mov', 'wmv', 'flv', 'webm',
+  'ogv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'vob', 'iso',
+  'divx', 'asf', 'rmvb', '3gp',
+]);
+
 function stripExtension(name: string): string {
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(0, dot) : name;
+  if (dot <= 0) return name;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return MEDIA_EXTENSIONS.has(ext) ? name.slice(0, dot) : name;
 }
 
 /** Release separators (. _ - +) all become single spaces; case folds. */
@@ -124,7 +139,11 @@ export function parseEpisodePath(path: string): FilenameParseResult {
   const text = normalizeForEpisodes(baseName(path));
 
   const seasonTokens = [...text.matchAll(SEASON_EPISODE_PATTERN)];
-  const shorthandTokens = [...text.matchAll(SHORTHAND_PATTERN)];
+  const allShorthand = [...text.matchAll(SHORTHAND_PATTERN)];
+  // Next to other numbering, 1x264 is a codec (#286); alone, it is an episode.
+  const nonCodec = allShorthand.filter((token) => !CODEC_NUMBERS.has(token[2] ?? ''));
+  const shorthandTokens =
+    seasonTokens.length + nonCodec.length > 0 ? nonCodec : allShorthand;
 
   if (seasonTokens.length + shorthandTokens.length > 1) {
     return { kind: 'unparsed', reason: 'ambiguous' };
