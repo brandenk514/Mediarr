@@ -1,10 +1,11 @@
-import { asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   MUSIC_FILE_QUALITY,
   MUSIC_QUALITY,
   mediaItemArtworkPath,
+  type ListQuery,
   type MusicAlbumDto,
   type MusicArtistDto,
   type MusicFileQuality,
@@ -91,12 +92,18 @@ export interface MusicAlbumLibraryRow {
 }
 
 export interface MusicLibraryStore {
-  /** Every track row that has a file path — the wanted candidates. */
-  listUpgradeCandidateTracks(): Promise<MusicTrackCandidateRow[]>;
+  /**
+   * Every track row that has a file path — the wanted candidates, by artist,
+   * album and position. A search looks at the artist, album and track names.
+   * The caller grades the rows, so they cannot be paged here.
+   */
+  listUpgradeCandidateTracks(q?: string): Promise<MusicTrackCandidateRow[]>;
   /** Every quality profile (#41); the allow-lists are validated here. */
   listQualityProfiles(): Promise<MusicQualityProfileRow[]>;
-  /** Every artist, name order — the library grid (#42). */
-  listArtists(): Promise<MusicArtistLibraryRow[]>;
+  /** Every artist, name order — the library grid (#42). A search looks at the name. */
+  listArtists(query?: ListQuery): Promise<MusicArtistLibraryRow[]>;
+  /** How many artists listArtists finds across all pages. */
+  countArtists(q?: string): Promise<number>;
   /**
    * One artist with its albums (#42 detail); null when the artist is
    * absent. Albums year-order with unknown years last (Postgres asc
@@ -237,7 +244,7 @@ const TRACK_COLUMNS = {
 
 export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
   return {
-    async listUpgradeCandidateTracks() {
+    async listUpgradeCandidateTracks(q) {
       const rows = await db
         .select({
           ...TRACK_COLUMNS,
@@ -253,7 +260,24 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           eq(schema.musicTracks.albumId, schema.musicAlbums.id),
         )
         .innerJoin(schema.musicArtists, eq(schema.musicAlbums.artistId, schema.musicArtists.id))
-        .where(isNotNull(schema.musicTracks.filePath));
+        .where(
+          and(
+            isNotNull(schema.musicTracks.filePath),
+            containsText(
+              q,
+              schema.musicArtists.name,
+              schema.musicAlbums.title,
+              schema.musicTracks.title,
+            ),
+          ),
+        )
+        .orderBy(
+          asc(schema.musicArtists.name),
+          asc(schema.musicAlbums.title),
+          asc(schema.musicTracks.discNumber),
+          asc(schema.musicTracks.trackNumber),
+          asc(schema.musicTracks.id),
+        );
       // The candidate row type keeps filePath nullable (the DTO contract),
       // so the SQL filter's output is already type-honest — no cast.
       return rows;
@@ -274,15 +298,24 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
       }));
     },
 
-    async listArtists() {
+    async listArtists(query = {}) {
       // Name order matches the movies grid (#38); the web UI owns any
       // further display ordering. The left join feeds the artwork decision
       // (#172) — an unlinked artist simply joins to nothing.
-      return db
-        .select({ ...ARTIST_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
-        .from(schema.musicArtists)
-        .leftJoin(schema.mediaItems, eq(schema.musicArtists.mediaItemId, schema.mediaItems.id))
-        .orderBy(asc(schema.musicArtists.name));
+      return onPage(
+        db
+          .select({ ...ARTIST_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
+          .from(schema.musicArtists)
+          .leftJoin(schema.mediaItems, eq(schema.musicArtists.mediaItemId, schema.mediaItems.id))
+          .where(containsText(query.q, schema.musicArtists.name))
+          .orderBy(asc(schema.musicArtists.name), asc(schema.musicArtists.id))
+          .$dynamic(),
+        query,
+      );
+    },
+
+    async countArtists(q) {
+      return db.$count(schema.musicArtists, containsText(q, schema.musicArtists.name));
     },
 
     async getArtistWithAlbums(artistId) {

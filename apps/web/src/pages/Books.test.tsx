@@ -54,9 +54,11 @@ function wantedEdition(overrides: Partial<BookWantedEditionDto> = {}): BookWante
 // One monitored author and one unmonitored author — the two grid states.
 const LIBRARY: BookLibraryListResponse = {
   authors: [authorDto(), authorDto({ id: 'author-2', name: 'Andy Weir', monitored: false })],
+  total: 2,
 };
 
 const WANTED: BookWantedResponse = {
+  upgradeCandidatesTotal: 2,
   upgradeCandidates: [
     wantedEdition(),
     wantedEdition({
@@ -94,8 +96,8 @@ beforeEach(() => {
   vi.mocked(api.booksLibrary).mockReset();
   vi.mocked(api.bookWanted).mockReset();
   // Sensible defaults so tests that do not exercise a view stay quiet.
-  vi.mocked(api.booksLibrary).mockResolvedValue({ authors: [] });
-  vi.mocked(api.bookWanted).mockResolvedValue({ upgradeCandidates: [] });
+  vi.mocked(api.booksLibrary).mockResolvedValue({ authors: [], total: 0 });
+  vi.mocked(api.bookWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
 describe('books author grid (issue #46)', () => {
@@ -118,6 +120,7 @@ describe('books author grid (issue #46)', () => {
   it('keeps the initial tile for unmatched authors (#192)', async () => {
     vi.mocked(api.booksLibrary).mockResolvedValue({
       authors: [authorDto({ id: 'author-3', authorKey: null, name: 'Unknown Author' })],
+      total: 1,
     });
     renderBooks();
 

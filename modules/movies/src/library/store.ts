@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import { MOVIE_FILE_QUALITY, QUALITY } from '@mediarr/shared';
 import type {
+  ListQuery,
   MovieCollectionDto,
   MovieCollectionMemberDto,
   MovieDto,
@@ -94,21 +95,25 @@ export interface MovieLibraryStore {
   /**
    * Monitored movies without a file — the movie counterpart of the TV
    * missing view (#102). Movies have no air dates, so no temporal
-   * predicate.
+   * predicate. Searches here and below look at the title.
    */
-  listMissingMovies(): Promise<MovieLibraryRow[]>;
+  listMissingMovies(query?: ListQuery): Promise<MovieLibraryRow[]>;
+  /** How many movies listMissingMovies finds across all pages. */
+  countMissingMovies(q?: string): Promise<number>;
   /**
    * Monitored movies WITH a file — the re-grade/upgrade-candidate input
    * (#37). The caller grades against the movie's effective profile; this
-   * query itself makes no quality judgement.
+   * query itself makes no quality judgement, so it cannot page either.
    */
-  listMoviesWithFile(): Promise<MovieLibraryRow[]>;
+  listMoviesWithFile(q?: string): Promise<MovieLibraryRow[]>;
   /**
    * Every tracked movie with its profile join — the library grid (#38).
    * Unmonitored movies are included: the grid shows the whole library and
    * the monitoring state renders per card.
    */
-  listMovies(): Promise<MovieGridRow[]>;
+  listMovies(query?: ListQuery): Promise<MovieGridRow[]>;
+  /** How many movies listMovies finds across all pages. */
+  countMovies(q?: string): Promise<number>;
   /** One movie with profile + collection joins (#38); null when absent. */
   getMovie(id: string): Promise<MovieDetailRow | null>;
   /** Every quality profile (#37); the allow-lists are validated here. */
@@ -213,48 +218,76 @@ const MEMBER_COLUMNS = {
   collectionId: schema.movies.collectionId,
 } as const;
 
+// The id settles ties between remakes that share a title, so paging never
+// repeats or skips one.
+const MOVIE_ORDER = [asc(schema.movies.title), asc(schema.movies.id)];
+
+function isMissing(q?: string) {
+  return and(
+    eq(schema.movies.monitored, true),
+    isNull(schema.movies.mediaItemId),
+    isNull(schema.movies.filePath),
+    containsText(q, schema.movies.title),
+  );
+}
+
 export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
   return {
-    async listMissingMovies() {
+    async listMissingMovies(query = {}) {
+      return onPage(
+        db
+          .select(MOVIE_COLUMNS)
+          .from(schema.movies)
+          .where(isMissing(query.q))
+          .orderBy(...MOVIE_ORDER)
+          .$dynamic(),
+        query,
+      );
+    },
+
+    async countMissingMovies(q) {
+      return db.$count(schema.movies, isMissing(q));
+    },
+
+    async listMoviesWithFile(q) {
       return db
         .select(MOVIE_COLUMNS)
         .from(schema.movies)
         .where(
           and(
             eq(schema.movies.monitored, true),
-            isNull(schema.movies.mediaItemId),
-            isNull(schema.movies.filePath),
+            isNotNull(schema.movies.filePath),
+            containsText(q, schema.movies.title),
           ),
         )
-        .orderBy(asc(schema.movies.title));
+        .orderBy(...MOVIE_ORDER);
     },
 
-    async listMoviesWithFile() {
-      return db
-        .select(MOVIE_COLUMNS)
-        .from(schema.movies)
-        .where(
-          and(eq(schema.movies.monitored, true), isNotNull(schema.movies.filePath)),
-        )
-        .orderBy(asc(schema.movies.title));
-    },
-
-    async listMovies() {
+    async listMovies(query = {}) {
       // Title order matches the TV series grid (#123); the web UI owns any
       // further display ordering.
-      return db
-        .select({ ...MOVIE_COLUMNS, qualityProfileName: schema.qualityProfiles.name })
-        .from(schema.movies)
-        // The shared profile table (#205): the join also pins the module,
-        // so a cross-module id can never surface another module's name.
-        .leftJoin(
-          schema.qualityProfiles,
-          and(
-            eq(schema.movies.qualityProfileId, schema.qualityProfiles.id),
-            eq(schema.qualityProfiles.module, 'movies'),
-          ),
-        )
-        .orderBy(asc(schema.movies.title));
+      return onPage(
+        db
+          .select({ ...MOVIE_COLUMNS, qualityProfileName: schema.qualityProfiles.name })
+          .from(schema.movies)
+          // The shared profile table (#205): the join also pins the module,
+          // so a cross-module id can never surface another module's name.
+          .leftJoin(
+            schema.qualityProfiles,
+            and(
+              eq(schema.movies.qualityProfileId, schema.qualityProfiles.id),
+              eq(schema.qualityProfiles.module, 'movies'),
+            ),
+          )
+          .where(containsText(query.q, schema.movies.title))
+          .orderBy(...MOVIE_ORDER)
+          .$dynamic(),
+        query,
+      );
+    },
+
+    async countMovies(q) {
+      return db.$count(schema.movies, containsText(q, schema.movies.title));
     },
 
     async getMovie(id) {

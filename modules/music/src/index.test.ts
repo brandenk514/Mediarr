@@ -53,6 +53,7 @@ function fakeLibraryStore(
     listUpgradeCandidateTracks: vi.fn(async () => options.upgradeCandidates ?? []),
     listQualityProfiles: vi.fn(async () => options.profiles ?? []),
     listArtists: vi.fn(async () => [] as MusicArtistLibraryRow[]),
+    countArtists: vi.fn(async () => 0),
     getArtistWithAlbums: vi.fn(async () => null),
     getAlbumWithTracks: vi.fn(async () => null),
     ...options,
@@ -392,6 +393,7 @@ describe('GET /wanted (issue #41)', () => {
           albumTitle: 'Please Please Me',
         },
       ],
+      upgradeCandidatesTotal: 1,
     });
   });
 
@@ -405,7 +407,7 @@ describe('GET /wanted (issue #41)', () => {
 
     const res = await fetch(`${url}/wanted`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ upgradeCandidates: [] });
+    await expect(res.json()).resolves.toEqual({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
   });
 });
 
@@ -432,6 +434,7 @@ describe('GET /library (issue #42)', () => {
           createdAt: '2026-12-15T00:00:00.000Z',
         },
       ],
+      total: 1,
     });
   });
 
@@ -473,7 +476,7 @@ describe('GET /library (issue #42)', () => {
 
     const res = await fetch(`${url}/library`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ artists: [] });
+    await expect(res.json()).resolves.toEqual({ artists: [], total: 0 });
   });
 });
 

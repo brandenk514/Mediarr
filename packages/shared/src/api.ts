@@ -13,6 +13,37 @@ export function mediaItemArtworkPath(mediaItemId: string): string {
   return `${API_PREFIX}/media-servers/items/${mediaItemId}/artwork`;
 }
 
+/** The most rows one page of a library, missing or wanted list may hold. */
+export const LIST_PAGE_LIMIT_MAX = 200;
+
+const QUERY_COUNT = z
+  .string()
+  .regex(/^\d{1,9}$/)
+  .transform(Number);
+
+/**
+ * Search and paging for the library, missing and wanted lists (issue #395).
+ * Everything is optional: without `limit` a list answers with every match,
+ * so clients written before paging keep working.
+ */
+export const LIST_QUERY = z.object({
+  /** Case-insensitive text to look for; blank means no search. */
+  q: z
+    .string()
+    .trim()
+    .max(200)
+    // Postgres text cannot hold NUL: it would fail the query, not match nothing.
+    .refine((value) => !value.includes('\0'))
+    .transform((value) => (value === '' ? undefined : value))
+    .optional(),
+  limit: QUERY_COUNT.pipe(z.number().min(1).max(LIST_PAGE_LIMIT_MAX)).optional(),
+  offset: QUERY_COUNT.optional(),
+});
+export type ListQuery = z.infer<typeof LIST_QUERY>;
+
+/** Matches across all pages, so a client can tell how many pages there are. */
+const LIST_TOTAL = z.number().int().nonnegative();
+
 export const USER_ROLE = z.enum(['admin', 'user']);
 
 export const HEALTH_RESPONSE = z.object({
@@ -497,6 +528,7 @@ export type MovieCollectionsResponse = z.infer<typeof MOVIE_COLLECTIONS_RESPONSE
  */
 export const MOVIE_MISSING_RESPONSE_DTO = z.object({
   movies: z.array(MOVIE_DTO),
+  total: LIST_TOTAL,
 });
 export type MovieMissingResponse = z.infer<typeof MOVIE_MISSING_RESPONSE_DTO>;
 
@@ -509,7 +541,9 @@ export type MovieMissingResponse = z.infer<typeof MOVIE_MISSING_RESPONSE_DTO>;
  */
 export const MOVIE_WANTED_RESPONSE_DTO = z.object({
   missing: z.array(MOVIE_DTO),
+  missingTotal: LIST_TOTAL,
   upgradeCandidates: z.array(MOVIE_DTO),
+  upgradeCandidatesTotal: LIST_TOTAL,
 });
 export type MovieWantedResponse = z.infer<typeof MOVIE_WANTED_RESPONSE_DTO>;
 
@@ -590,6 +624,7 @@ export type MovieLibraryItemDto = z.infer<typeof MOVIE_LIBRARY_ITEM_DTO>;
 /** Movie library listing: every tracked movie, ordered by title. */
 export const MOVIE_LIBRARY_LIST_RESPONSE_DTO = z.object({
   movies: z.array(MOVIE_LIBRARY_ITEM_DTO),
+  total: LIST_TOTAL,
 });
 export type MovieLibraryListResponse = z.infer<typeof MOVIE_LIBRARY_LIST_RESPONSE_DTO>;
 
@@ -658,6 +693,7 @@ export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
 /** Missing-episode list: monitored episodes that aired without a file. */
 export const TV_MISSING_RESPONSE_DTO = z.object({
   episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+  total: LIST_TOTAL,
 });
 export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
 
@@ -707,6 +743,7 @@ export type TvSeriesListItemDto = z.infer<typeof TV_SERIES_LIST_ITEM_DTO>;
 /** Series library listing: every tracked series, ordered by title. */
 export const TV_SERIES_LIST_RESPONSE_DTO = z.object({
   series: z.array(TV_SERIES_LIST_ITEM_DTO),
+  total: LIST_TOTAL,
 });
 export type TvSeriesListResponse = z.infer<typeof TV_SERIES_LIST_RESPONSE_DTO>;
 
@@ -1919,6 +1956,7 @@ export type MusicTrackDto = z.infer<typeof MUSIC_TRACK_DTO>;
  */
 export const MUSIC_LIBRARY_LIST_RESPONSE_DTO = z.object({
   artists: z.array(MUSIC_ARTIST_DTO),
+  total: LIST_TOTAL,
 });
 export type MusicLibraryListResponse = z.infer<typeof MUSIC_LIBRARY_LIST_RESPONSE_DTO>;
 
@@ -1956,6 +1994,7 @@ export type MusicWantedTrackDto = z.infer<typeof MUSIC_WANTED_TRACK_DTO>;
  */
 export const MUSIC_WANTED_RESPONSE_DTO = z.object({
   upgradeCandidates: z.array(MUSIC_WANTED_TRACK_DTO),
+  upgradeCandidatesTotal: LIST_TOTAL,
 });
 export type MusicWantedResponse = z.infer<typeof MUSIC_WANTED_RESPONSE_DTO>;
 
@@ -2275,6 +2314,7 @@ export type BookEditionDto = z.infer<typeof BOOK_EDITION_DTO>;
  */
 export const BOOK_LIBRARY_LIST_RESPONSE_DTO = z.object({
   authors: z.array(BOOK_AUTHOR_DTO),
+  total: LIST_TOTAL,
 });
 export type BookLibraryListResponse = z.infer<typeof BOOK_LIBRARY_LIST_RESPONSE_DTO>;
 
@@ -2397,5 +2437,6 @@ export type BookWantedEditionDto = z.infer<typeof BOOK_WANTED_EDITION_DTO>;
  */
 export const BOOK_WANTED_RESPONSE_DTO = z.object({
   upgradeCandidates: z.array(BOOK_WANTED_EDITION_DTO),
+  upgradeCandidatesTotal: LIST_TOTAL,
 });
 export type BookWantedResponse = z.infer<typeof BOOK_WANTED_RESPONSE_DTO>;

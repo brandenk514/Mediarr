@@ -59,6 +59,7 @@ function movieDto(overrides: Partial<MovieDto> = {}): MovieDto {
 // One matched movie (poster, badge, year) and one needs-identify movie (no
 // poster, no provider id, ungraded) — the two grid states together.
 const LIBRARY: MovieLibraryListResponse = {
+  total: 2,
   movies: [
     movieItem({
       posterUrl: 'https://image.invalid/matrix.jpg',
@@ -74,6 +75,8 @@ const LIBRARY: MovieLibraryListResponse = {
 };
 
 const WANTED: MovieWantedResponse = {
+  missingTotal: 1,
+  upgradeCandidatesTotal: 1,
   missing: [movieDto({ id: 'movie-9', title: 'Oppenheimer', year: 2023 })],
   upgradeCandidates: [
     movieDto({
@@ -106,8 +109,8 @@ beforeEach(() => {
   vi.mocked(api.movieLibrary).mockReset();
   vi.mocked(api.movieWanted).mockReset();
   // Sensible defaults so tests that do not exercise a view stay quiet.
-  vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [] });
-  vi.mocked(api.movieWanted).mockResolvedValue({ missing: [], upgradeCandidates: [] });
+  vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [], total: 0 });
+  vi.mocked(api.movieWanted).mockResolvedValue({ missing: [], missingTotal: 0, upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
 describe('movies library grid (issue #38)', () => {

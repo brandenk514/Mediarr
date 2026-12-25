@@ -55,6 +55,7 @@ function fakeLibraryStore(
     listUpgradeCandidateEditions: vi.fn(async () => options.upgradeCandidates ?? []),
     listQualityProfiles: vi.fn(async () => options.profiles ?? []),
     getAuthors: vi.fn(async () => [] as BookAuthorDto[]),
+    getAuthorCount: vi.fn(async () => 0),
     getAuthorWithBooks: vi.fn(async () => null),
     getBookWithEditions: vi.fn(async () => null),
     ...options,
@@ -419,6 +420,7 @@ describe('GET /wanted (issue #45)', () => {
           bookTitle: 'The Martian',
         },
       ],
+      upgradeCandidatesTotal: 1,
     });
   });
 
@@ -432,7 +434,7 @@ describe('GET /wanted (issue #45)', () => {
 
     const res = await fetch(`${url}/wanted`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ upgradeCandidates: [] });
+    await expect(res.json()).resolves.toEqual({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
   });
 });
 
@@ -458,6 +460,7 @@ describe('GET /library (issue #46)', () => {
           createdAt: '2026-12-15T00:00:00.000Z',
         },
       ],
+      total: 1,
     });
   });
 
@@ -470,7 +473,7 @@ describe('GET /library (issue #46)', () => {
 
     const res = await fetch(`${url}/library`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ authors: [] });
+    await expect(res.json()).resolves.toEqual({ authors: [], total: 0 });
   });
 });
 

@@ -218,8 +218,10 @@ function movieRow(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
 function fakeLibrary(overrides: Partial<MovieLibraryStore> = {}): MovieLibraryStore {
   return {
     listMissingMovies: vi.fn().mockResolvedValue([]),
+    countMissingMovies: vi.fn().mockResolvedValue(0),
     listMoviesWithFile: vi.fn().mockResolvedValue([]),
     listMovies: vi.fn().mockResolvedValue([]),
+    countMovies: vi.fn().mockResolvedValue(0),
     getMovie: vi.fn().mockResolvedValue(null),
     listQualityProfiles: vi.fn().mockResolvedValue([]),
     listCollections: vi.fn().mockResolvedValue([]),
@@ -265,6 +267,7 @@ describe('movies library views (issue #36)', () => {
           createdAt: '2026-12-13T00:00:00.000Z',
         },
       ],
+      total: 1,
     });
   });
 
@@ -274,7 +277,7 @@ describe('movies library views (issue #36)', () => {
 
     const res = await fetch(`${url}/missing`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ movies: [] });
+    await expect(res.json()).resolves.toEqual({ movies: [], total: 0 });
   });
 
   it('GET /missing propagates store failures to the error handler', async () => {
@@ -411,7 +414,7 @@ describe('movies wanted view (issue #37)', () => {
 
     const res = await fetch(`${url}/wanted`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ missing: [], upgradeCandidates: [] });
+    await expect(res.json()).resolves.toEqual({ missing: [], upgradeCandidates: [], missingTotal: 0, upgradeCandidatesTotal: 0 });
   });
 
   it('GET /wanted respects upgradeAllowed and assigned profiles', async () => {
@@ -456,7 +459,7 @@ describe('movies wanted view (issue #37)', () => {
 
     const res = await fetch(`${url}/wanted`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ missing: [], upgradeCandidates: [] });
+    await expect(res.json()).resolves.toEqual({ missing: [], upgradeCandidates: [], missingTotal: 0, upgradeCandidatesTotal: 0 });
   });
 
   it('GET /wanted propagates store failures to the error handler', async () => {
@@ -518,6 +521,7 @@ describe('movies library grid + detail (issue #38)', () => {
           quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
         },
       ],
+      total: 2,
     });
   });
 
@@ -535,6 +539,7 @@ describe('movies library grid + detail (issue #38)', () => {
       movies: [
         expect.objectContaining({ id: 'movie-1', quality: null }),
       ],
+      total: 1,
     });
   });
 
@@ -543,7 +548,7 @@ describe('movies library grid + detail (issue #38)', () => {
 
     const res = await fetch(`${url}/library`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ movies: [] });
+    await expect(res.json()).resolves.toEqual({ movies: [], total: 0 });
   });
 
   it('GET /library/:movieId returns the full row plus display joins', async () => {
