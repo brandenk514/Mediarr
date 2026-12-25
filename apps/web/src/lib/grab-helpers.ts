@@ -1,4 +1,4 @@
-import type { GrabStatus } from '@mediarr/shared';
+import type { GrabStatus, IndexerRelease } from '@mediarr/shared';
 import { ApiError } from './api';
 
 /**
@@ -70,4 +70,10 @@ export function grabStatusBadgeClass(status: GrabStatus): string {
     case 'failed':
       return 'bg-red-500/15 text-red-400';
   }
+}
+
+/** The part of a grab request that comes from the release itself. */
+export function releaseGrabFields(release: IndexerRelease) {
+  const { title, downloadUrl, guid, size, seeders, category } = release;
+  return { title, downloadUrl, guid, size, seeders, category };
 }

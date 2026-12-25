@@ -1,29 +1,20 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BookBookDetailDto } from '@mediarr/shared';
-import { api, ApiError } from '../lib/api';
+import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
-import { formatReleaseSize, seedersLabel } from '../lib/media-helpers';
-import {
-  grabErrorText,
-  grabStatusBadgeClass,
-  grabStatusText,
-  type GrabErrorLabels,
-} from '../lib/grab-helpers';
+import { grabErrorText, releaseGrabFields, type GrabErrorLabels } from '../lib/grab-helpers';
+import { GrabHistory } from '../components/GrabHistory';
 import { bookManagementErrorText, bookQualityBadgeText } from './book-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { DetailHeader, DetailStatus } from '../components/DetailPage';
+import { MonitoredButton } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
 import { BackToList } from '../components/ListLink';
 import { usePageTitle } from '../lib/page-title';
-
-const secondaryButtonClass =
-  'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
-
-const monitoredButtonClass =
-  'rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-sm text-emerald-300 transition hover:bg-emerald-900/40 disabled:opacity-40';
 
 const grabErrorLabels: GrabErrorLabels = { module: 'Books', scope: 'book' };
 
@@ -69,14 +60,7 @@ export default function BookDetail() {
         <BackToList to="/books">Back to books</BackToList>
       )}
 
-      {detail.isError && (
-        <ErrorMessage>
-          {detail.error instanceof ApiError && detail.error.status === 404
-            ? 'Book not found.'
-            : 'Could not load the book.'}
-        </ErrorMessage>
-      )}
-      {detail.isLoading && <p className="text-sm text-zinc-500">Loading book…</p>}
+      <DetailStatus query={detail} noun="book" />
 
       {detail.data && (
         <BookDetailBody
@@ -106,15 +90,14 @@ function BookDetailBody({
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const monitoredMutation = useMutation({
-    mutationFn: (monitored: boolean) => api.setBookMonitored(detail.book.id, monitored),
-    onSuccess: () => {
-      // The whole ['books'] prefix: this page, the author's book rows and
-      // the grid all render the book's monitored state.
-      void queryClient.invalidateQueries({ queryKey: ['books'] });
-    },
-    onError: (err) => setActionError(bookManagementErrorText(err)),
-  });
+  function invalidateBooks() {
+    // The whole ['books'] prefix: this page, the author's book rows and
+    // the grid all render the book's monitored state.
+    void queryClient.invalidateQueries({ queryKey: ['books'] });
+  }
+
+  const showError = (error: unknown) =>
+    setActionError(error === null ? null : bookManagementErrorText(error));
 
   // The book's grab history (#176) — admin-only like the rest of the
   // acquisition surface; a successful grab invalidates it.
@@ -128,72 +111,56 @@ function BookDetailBody({
 
   return (
     <>
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="flex flex-col gap-6 sm:flex-row">
-          <div
-            className={`w-40 shrink-0 overflow-hidden rounded-lg border border-zinc-800 ${
-              detail.book.monitored ? '' : 'opacity-60'
-            }`}
-          >
-            {/* Book rows carry no media-server artwork — #172 is music-only. */}
-            <ArtworkImage
-              src={null}
-              name={detail.book.title}
-              fallbackClassName="flex aspect-square items-center justify-center bg-zinc-800/60 text-5xl font-bold text-zinc-600"
-              imageClassName="aspect-square w-full object-cover"
+      <DetailHeader
+        title={detail.book.title}
+        monitored={detail.book.monitored}
+        badges={<MonitoredDot monitored={detail.book.monitored} />}
+        // Book rows carry no media-server artwork — #172 is music-only.
+        artwork={
+          <ArtworkImage
+            src={null}
+            name={detail.book.title}
+            fallbackClassName="flex aspect-square items-center justify-center bg-zinc-800/60 text-5xl font-bold text-zinc-600"
+            imageClassName="aspect-square w-full object-cover"
+          />
+        }
+      >
+        <p className="text-sm text-zinc-400">
+          {authorName !== null ? (
+            <Link
+              to={`/books/authors/${detail.book.authorId}`}
+              className="transition wrap-anywhere hover:text-zinc-200"
+            >
+              {authorName}
+            </Link>
+          ) : (
+            'Unknown author'
+          )}
+          {detail.book.year !== null ? ` · ${detail.book.year}` : ''}
+        </p>
+        <p className="text-sm text-zinc-500">
+          {detail.editions.length} edition{detail.editions.length === 1 ? '' : 's'} ·{' '}
+          {trackedFiles === detail.editions.length
+            ? 'All files present'
+            : `${trackedFiles}/${detail.editions.length} files present`}
+        </p>
+        {detail.book.workKey !== null && (
+          <p className="font-mono text-xs text-zinc-600 wrap-anywhere">OpenLibrary {detail.book.workKey}</p>
+        )}
+
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <MonitoredButton
+              monitored={detail.book.monitored}
+              save={(monitored) => api.setBookMonitored(detail.book.id, monitored)}
+              onSaved={invalidateBooks}
+              onError={showError}
             />
           </div>
+        )}
 
-          <div className="min-w-0 flex-1 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.book.title}</h1>
-              <MonitoredDot monitored={detail.book.monitored} />
-            </div>
-
-            <p className="text-sm text-zinc-400">
-              {authorName !== null ? (
-                <Link
-                  to={`/books/authors/${detail.book.authorId}`}
-                  className="transition wrap-anywhere hover:text-zinc-200"
-                >
-                  {authorName}
-                </Link>
-              ) : (
-                'Unknown author'
-              )}
-              {detail.book.year !== null ? ` · ${detail.book.year}` : ''}
-            </p>
-            <p className="text-sm text-zinc-500">
-              {detail.editions.length} edition{detail.editions.length === 1 ? '' : 's'} ·{' '}
-              {trackedFiles === detail.editions.length
-                ? 'All files present'
-                : `${trackedFiles}/${detail.editions.length} files present`}
-            </p>
-            {detail.book.workKey !== null && (
-              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">OpenLibrary {detail.book.workKey}</p>
-            )}
-
-            {isAdmin && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  aria-pressed={detail.book.monitored}
-                  disabled={monitoredMutation.isPending}
-                  onClick={() => {
-                    setActionError(null);
-                    monitoredMutation.mutate(!detail.book.monitored);
-                  }}
-                  className={detail.book.monitored ? monitoredButtonClass : secondaryButtonClass}
-                >
-                  {detail.book.monitored ? 'Monitored' : 'Unmonitored'}
-                </button>
-              </div>
-            )}
-
-            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
-          </div>
-        </div>
-      </section>
+        {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
+      </DetailHeader>
 
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <h2 className="mb-4 text-lg font-semibold">Editions</h2>
@@ -255,12 +222,7 @@ function BookDetailBody({
             ? {
                 grab: (release) =>
                   api.bookGrabRelease({
-                    title: release.title,
-                    downloadUrl: release.downloadUrl,
-                    guid: release.guid,
-                    size: release.size,
-                    seeders: release.seeders,
-                    category: release.category,
+                    ...releaseGrabFields(release),
                     bookId: detail.book.id,
                   }),
                 errorText: (error) => grabErrorText(error, grabErrorLabels),
@@ -274,39 +236,7 @@ function BookDetailBody({
         }
       />
 
-      {isAdmin && grabs.data !== undefined && grabs.data.grabs.length > 0 && (
-        <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-          <div>
-            <h2 className="text-lg font-semibold">Grabs</h2>
-            <p className="text-sm text-zinc-500">
-              Releases pushed to download clients — manual grabs and the
-              wanted-book sweep alike. The import pipeline stamps each one
-              once it places the files.
-            </p>
-          </div>
-          <ul className="divide-y divide-zinc-800">
-            {grabs.data.grabs.map((grab) => (
-              <li key={grab.id} className="flex items-center gap-3 py-2.5 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-zinc-200">{grab.title}</p>
-                  <p className="text-xs text-zinc-500">
-                    {grab.clientName} · {formatReleaseSize(grab.size)} ·{' '}
-                    {seedersLabel(grab.seeders)} · {grab.createdAt.slice(0, 16).replace('T', ' ')}
-                  </p>
-                  {grab.status === 'failed' && grab.reason !== null && (
-                    <p className="text-xs text-red-400">Import failed: {grab.reason}</p>
-                  )}
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${grabStatusBadgeClass(grab.status)}`}
-                >
-                  {grabStatusText(grab.status)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {isAdmin && <GrabHistory grabs={grabs.data?.grabs} wanted="book" />}
     </>
   );
 }

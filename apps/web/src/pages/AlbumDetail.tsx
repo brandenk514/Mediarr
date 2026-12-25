@@ -1,17 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MusicAlbumDetailDto } from '@mediarr/shared';
-import { api, ApiError } from '../lib/api';
+import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
-import { formatReleaseSize, seedersLabel } from '../lib/media-helpers';
-import {
-  grabErrorText,
-  grabStatusBadgeClass,
-  grabStatusText,
-  type GrabErrorLabels,
-} from '../lib/grab-helpers';
+import { grabErrorText, releaseGrabFields, type GrabErrorLabels } from '../lib/grab-helpers';
+import { GrabHistory } from '../components/GrabHistory';
 import {
   formatTrackDuration,
   musicManagementErrorText,
@@ -19,16 +14,12 @@ import {
   trackPositionLabel,
 } from './music-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { DetailHeader, DetailStatus } from '../components/DetailPage';
+import { MonitoredButton } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
 import { BackToList } from '../components/ListLink';
 import { usePageTitle } from '../lib/page-title';
-
-const secondaryButtonClass =
-  'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
-
-const monitoredButtonClass =
-  'rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-sm text-emerald-300 transition hover:bg-emerald-900/40 disabled:opacity-40';
 
 const grabErrorLabels: GrabErrorLabels = { module: 'Music', scope: 'album' };
 
@@ -74,14 +65,7 @@ export default function AlbumDetail() {
         <BackToList to="/music">Back to music</BackToList>
       )}
 
-      {detail.isError && (
-        <ErrorMessage>
-          {detail.error instanceof ApiError && detail.error.status === 404
-            ? 'Album not found.'
-            : 'Could not load the album.'}
-        </ErrorMessage>
-      )}
-      {detail.isLoading && <p className="text-sm text-zinc-500">Loading album…</p>}
+      <DetailStatus query={detail} noun="album" />
 
       {detail.data && (
         <AlbumDetailBody
@@ -111,15 +95,14 @@ function AlbumDetailBody({
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const monitoredMutation = useMutation({
-    mutationFn: (monitored: boolean) => api.setAlbumMonitored(detail.album.id, monitored),
-    onSuccess: () => {
-      // The whole ['music'] prefix: this page, the artist's album rows and
-      // the grid all render the album's monitored state.
-      void queryClient.invalidateQueries({ queryKey: ['music'] });
-    },
-    onError: (err) => setActionError(musicManagementErrorText(err)),
-  });
+  function invalidateMusic() {
+    // The whole ['music'] prefix: this page, the artist's album rows and
+    // the grid all render the album's monitored state.
+    void queryClient.invalidateQueries({ queryKey: ['music'] });
+  }
+
+  const showError = (error: unknown) =>
+    setActionError(error === null ? null : musicManagementErrorText(error));
 
   // The album's grab history (#161) — admin-only like the rest of the
   // acquisition surface; a successful grab invalidates it.
@@ -133,71 +116,55 @@ function AlbumDetailBody({
 
   return (
     <>
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="flex flex-col gap-6 sm:flex-row">
-          <div
-            className={`w-40 shrink-0 overflow-hidden rounded-lg border border-zinc-800 ${
-              detail.album.monitored ? '' : 'opacity-60'
-            }`}
-          >
-            <ArtworkImage
-              src={detail.album.artworkUrl}
-              name={detail.album.title}
-              fallbackClassName="flex aspect-square items-center justify-center bg-zinc-800/60 text-5xl font-bold text-zinc-600"
-              imageClassName="aspect-square w-full object-cover"
+      <DetailHeader
+        title={detail.album.title}
+        monitored={detail.album.monitored}
+        badges={<MonitoredDot monitored={detail.album.monitored} />}
+        artwork={
+          <ArtworkImage
+            src={detail.album.artworkUrl}
+            name={detail.album.title}
+            fallbackClassName="flex aspect-square items-center justify-center bg-zinc-800/60 text-5xl font-bold text-zinc-600"
+            imageClassName="aspect-square w-full object-cover"
+          />
+        }
+      >
+        <p className="text-sm text-zinc-400">
+          {artistName !== null ? (
+            <Link
+              to={`/music/artists/${detail.album.artistId}`}
+              className="transition wrap-anywhere hover:text-zinc-200"
+            >
+              {artistName}
+            </Link>
+          ) : (
+            'Unknown artist'
+          )}
+          {detail.album.year !== null ? ` · ${detail.album.year}` : ''}
+        </p>
+        <p className="text-sm text-zinc-500">
+          {detail.tracks.length} track{detail.tracks.length === 1 ? '' : 's'} ·{' '}
+          {trackedFiles === detail.tracks.length
+            ? 'All files present'
+            : `${trackedFiles}/${detail.tracks.length} files present`}
+        </p>
+        {detail.album.releaseMbid !== null && (
+          <p className="font-mono text-xs text-zinc-600 wrap-anywhere">MBID {detail.album.releaseMbid}</p>
+        )}
+
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <MonitoredButton
+              monitored={detail.album.monitored}
+              save={(monitored) => api.setAlbumMonitored(detail.album.id, monitored)}
+              onSaved={invalidateMusic}
+              onError={showError}
             />
           </div>
+        )}
 
-          <div className="min-w-0 flex-1 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight wrap-anywhere">{detail.album.title}</h1>
-              <MonitoredDot monitored={detail.album.monitored} />
-            </div>
-
-            <p className="text-sm text-zinc-400">
-              {artistName !== null ? (
-                <Link
-                  to={`/music/artists/${detail.album.artistId}`}
-                  className="transition wrap-anywhere hover:text-zinc-200"
-                >
-                  {artistName}
-                </Link>
-              ) : (
-                'Unknown artist'
-              )}
-              {detail.album.year !== null ? ` · ${detail.album.year}` : ''}
-            </p>
-            <p className="text-sm text-zinc-500">
-              {detail.tracks.length} track{detail.tracks.length === 1 ? '' : 's'} ·{' '}
-              {trackedFiles === detail.tracks.length
-                ? 'All files present'
-                : `${trackedFiles}/${detail.tracks.length} files present`}
-            </p>
-            {detail.album.releaseMbid !== null && (
-              <p className="font-mono text-xs text-zinc-600 wrap-anywhere">MBID {detail.album.releaseMbid}</p>
-            )}
-
-            {isAdmin && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  aria-pressed={detail.album.monitored}
-                  disabled={monitoredMutation.isPending}
-                  onClick={() => {
-                    setActionError(null);
-                    monitoredMutation.mutate(!detail.album.monitored);
-                  }}
-                  className={detail.album.monitored ? monitoredButtonClass : secondaryButtonClass}
-                >
-                  {detail.album.monitored ? 'Monitored' : 'Unmonitored'}
-                </button>
-              </div>
-            )}
-
-            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
-          </div>
-        </div>
-      </section>
+        {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
+      </DetailHeader>
 
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <h2 className="mb-4 text-lg font-semibold">Tracks</h2>
@@ -259,12 +226,7 @@ function AlbumDetailBody({
             ? {
                 grab: (release) =>
                   api.musicGrabRelease({
-                    title: release.title,
-                    downloadUrl: release.downloadUrl,
-                    guid: release.guid,
-                    size: release.size,
-                    seeders: release.seeders,
-                    category: release.category,
+                    ...releaseGrabFields(release),
                     albumId: detail.album.id,
                   }),
                 errorText: (error) => grabErrorText(error, grabErrorLabels),
@@ -278,39 +240,7 @@ function AlbumDetailBody({
         }
       />
 
-      {isAdmin && grabs.data !== undefined && grabs.data.grabs.length > 0 && (
-        <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-          <div>
-            <h2 className="text-lg font-semibold">Grabs</h2>
-            <p className="text-sm text-zinc-500">
-              Releases pushed to download clients — manual grabs and the
-              wanted-album sweep alike. The import pipeline stamps each one
-              once it places the files.
-            </p>
-          </div>
-          <ul className="divide-y divide-zinc-800">
-            {grabs.data.grabs.map((grab) => (
-              <li key={grab.id} className="flex items-center gap-3 py-2.5 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-zinc-200">{grab.title}</p>
-                  <p className="text-xs text-zinc-500">
-                    {grab.clientName} · {formatReleaseSize(grab.size)} ·{' '}
-                    {seedersLabel(grab.seeders)} · {grab.createdAt.slice(0, 16).replace('T', ' ')}
-                  </p>
-                  {grab.status === 'failed' && grab.reason !== null && (
-                    <p className="text-xs text-red-400">Import failed: {grab.reason}</p>
-                  )}
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${grabStatusBadgeClass(grab.status)}`}
-                >
-                  {grabStatusText(grab.status)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {isAdmin && <GrabHistory grabs={grabs.data?.grabs} wanted="album" />}
     </>
   );
 }
