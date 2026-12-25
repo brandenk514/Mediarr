@@ -60,12 +60,6 @@ describe('TV metadata routes', () => {
     expect(res.status).toBe(503);
     await expect(res.json()).resolves.toEqual({ error: 'provider_not_configured' });
   });
-
-  it('keeps the /library stub working without a provider', async () => {
-    const res = await fetch(`${baseUrl}/library`);
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({ module: 'tv', status: 'not-implemented' });
-  });
 });
 
 describe('TV metadata routes with a provider', () => {

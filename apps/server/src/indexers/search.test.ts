@@ -585,7 +585,7 @@ describe('scraper fan-out (M17 slice D, #244)', () => {
     const scraperRow = seedRow({
       name: 'scraper-one',
       protocol: 'scraper',
-      definition: 'proof-table',
+      definition: 'nyaa',
       baseUrl: 'https://scraper.example.org',
       apiKey: null,
       // Ids that do not overlap the TV mapping: scrapers carry no category
@@ -595,22 +595,24 @@ describe('scraper fan-out (M17 slice D, #244)', () => {
     const service = createService(
       [scraperRow],
       routedFetch(
-        [{ baseUrl: 'https://scraper.example.org', body: fixture('scraper-table.html') }],
+        [{ baseUrl: 'https://scraper.example.org', body: fixture('nyaa-search.html') }],
         captured,
       ),
     );
-    const response = await service.search({ query: 'Abbott', mediaType: 'tv' });
+    const response = await service.search({ query: 'naruto', mediaType: 'tv' });
     expect(response.errors).toEqual([]);
     expect(response.results.map((release) => release.title)).toEqual([
-      'Abbott Elementary S01E01 1080p WEB-DD P5 H264-iND',
-      'Abbott Elementary S01E02 720p WEB-DL AAC2.0 H264-KOGi',
-      'Abbott Elementary S01E03 1080p WEB-DL DD P5 H264-iND',
+      '[Naruto-Kun.Hu] Black Clover S2 - 12 [1080p].mkv',
+      'Boruto - Naruto Next Generations (2017) Parte 1 [BluRay.Mux.1080p.x264.EAC3.ITA.FLAC.JPN.Subs.Ita.Eng] [47.3GB] [stress]',
+      'Boruto - Naruto the Movie (2015) [BluRay.Mux.1036p.x264.FLAC.ITA.JPN.Subs.Ita.Eng] [13.9GB] [stress]',
+      '[Naruto-Kun.Hu] Bleach - 072 [1080p].mkv',
+      'The Last - Naruto the Movie (2014) [BluRay.Mux.1080p.x264.FLAC.ITA.JPN.Subs.Ita.Eng] [10.4GB] [stress]',
     ]);
     const [url] = captured;
     if (!url) throw new Error('expected the scraper to fetch');
     // The definition's template against the stored base — the query is
-    // URL-encoded, and the proof-table definition maps no {category}.
-    expect(url).toBe('https://scraper.example.org/search/Abbott/all/');
+    // URL-encoded, and the nyaa definition maps no {category}.
+    expect(url).toBe('https://scraper.example.org/?f=0&c=0_0&q=naruto');
   });
 
   it('isolates an unresolvable definition into the errors array without a request', async () => {

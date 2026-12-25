@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-movie sweep (#145): which movies are
@@ -58,19 +59,10 @@ export function createMovieWantedStore(db: MediarrDb): MovieWantedStore {
             eq(movies.monitored, true),
             isNull(movies.filePath),
             isNull(movies.mediaItemId),
-            excludeIds.size > 0 ? notInArray(movies.id, [...excludeIds]) : undefined,
-            // Cooldown: recently searched movies are skipped; NULL (never
-            // searched) always qualifies.
-            or(
-              isNull(movies.lastWantedSearchAt),
-              lt(movies.lastWantedSearchAt, cooldownBefore),
-            ),
+            dueForSearch(movies, cooldownBefore, excludeIds),
           ),
         )
-        .orderBy(
-          sql`coalesce(${movies.lastWantedSearchAt}, '-infinity'::timestamptz) ASC`,
-          asc(movies.createdAt),
-        )
+        .orderBy(longestWaitingFirst(movies), asc(movies.createdAt))
         .limit(limit);
     },
 

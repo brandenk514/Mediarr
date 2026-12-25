@@ -1,20 +1,17 @@
 /**
  * The built-in scraper definition registry (M17 slice D, #244).
- * Code-owned and curated: the framework's proof definition plus the
- * curated real sites (slice F, #246). A definition id is what an
- * indexer row's `definition` column stores; an id that no longer resolves
+ * Code-owned and curated: real sites only (slice F, #246). A definition id
+ * is what an indexer row's `definition` column stores; an id that no longer resolves
  * (a corrupted row, or a definition dropped by an upgrade) is a static
  * failure code, never a guess.
  */
 import type { IndexerDefinitionDto } from '@mediarr/shared';
 import { definition1337x } from './1337x.js';
 import { nyaaDefinition } from './nyaa.js';
-import { proofTableDefinition } from './proof-table.js';
 import { tpbDefinition } from './tpb.js';
 import type { ScraperDefinition } from './types.js';
 
 const definitions: readonly ScraperDefinition[] = [
-  proofTableDefinition,
   tpbDefinition,
   nyaaDefinition,
   definition1337x,

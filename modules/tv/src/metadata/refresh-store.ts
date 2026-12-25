@@ -72,6 +72,10 @@ export interface TvRefreshStore {
    */
   adoptSeriesTmdbId(id: string, tmdbId: number): Promise<boolean>;
   findSeason(seriesId: string, seasonNumber: number): Promise<{ id: string } | null>;
+  /**
+   * Creates a season, or answers the existing row when another run created
+   * it first: the sweep and an add's seeding can reach one series together.
+   */
   createSeason(seriesId: string, seasonNumber: number): Promise<{ id: string }>;
   listEpisodes(seasonId: string): Promise<TvRefreshEpisodeRow[]>;
   /**
@@ -83,7 +87,11 @@ export interface TvRefreshStore {
     id: string,
     values: { title?: string; airDate?: Date; stillUrl?: string },
   ): Promise<void>;
-  /** Creates a tracked episode the provider knows about but no file matches yet. */
+  /**
+   * Creates a tracked episode the provider knows about but no file matches
+   * yet. A no-op when the season already has the number (same race as
+   * createSeason): the row that got there first may carry a file.
+   */
   insertEpisode(row: TvEpisodeMetadataWrite): Promise<void>;
   /**
    * Removes file-less provider-created episodes belonging to a previous match
@@ -171,11 +179,18 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
       const [created] = await db
         .insert(schema.tvSeasons)
         .values({ seriesId, seasonNumber })
+        .onConflictDoNothing({
+          target: [schema.tvSeasons.seriesId, schema.tvSeasons.seasonNumber],
+        })
         .returning({ id: schema.tvSeasons.id });
-      if (!created) {
-        throw new Error('TV season insert returned no row');
+      if (created) {
+        return created;
       }
-      return created;
+      const existing = await this.findSeason(seriesId, seasonNumber);
+      if (existing === null) {
+        throw new Error('TV season insert conflicted with no existing row');
+      }
+      return existing;
     },
 
     async listEpisodes(seasonId) {
@@ -196,15 +211,20 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
     },
 
     async insertEpisode(row) {
-      await db.insert(schema.tvEpisodes).values({
-        seasonId: row.seasonId,
-        episodeNumber: row.episodeNumber,
-        title: row.title,
-        airDate: row.airDate,
-        stillUrl: row.stillUrl,
-        providerCreated: row.providerCreated,
-        ...(row.monitored !== undefined ? { monitored: row.monitored } : {}),
-      });
+      await db
+        .insert(schema.tvEpisodes)
+        .values({
+          seasonId: row.seasonId,
+          episodeNumber: row.episodeNumber,
+          title: row.title,
+          airDate: row.airDate,
+          stillUrl: row.stillUrl,
+          providerCreated: row.providerCreated,
+          ...(row.monitored !== undefined ? { monitored: row.monitored } : {}),
+        })
+        .onConflictDoNothing({
+          target: [schema.tvEpisodes.seasonId, schema.tvEpisodes.episodeNumber],
+        });
     },
 
     async purgeStaleProviderEpisodes(seriesId, tmdbId, keepBySeason) {
