@@ -305,10 +305,9 @@ export const TV_NAMING: NamingConfig<TvMissingResponse> = {
     'The filename template for tracked episodes. This configures and previews only — renaming files on disk executes in M10.',
   inputId: 'episode-naming-format',
   previewSource: {
-    // The missing list is the smallest stable source and shares its cache
-    // with the TV page.
-    libraryQueryKey: ['tv', 'missing'],
-    loadLibrary: api.tvMissing,
+    // One missing episode is enough to preview with.
+    libraryQueryKey: ['tv', 'missing', 'first'],
+    loadLibrary: () => api.tvMissing({ limit: 1 }),
     firstEntityId: (library) => library.episodes[0]?.episodeId ?? null,
     loadingText: 'Loading a tracked episode…',
     emptyText: 'No missing episodes to preview right now.',
@@ -331,10 +330,9 @@ export const MOVIES_NAMING: NamingConfig<MovieLibraryListResponse> = {
     'The filename template for tracked movies. This configures and previews only — renaming files on disk executes in M10.',
   inputId: 'movie-naming-format',
   previewSource: {
-    // The library grid is the smallest stable source and shares its cache
-    // with the Movies page.
-    libraryQueryKey: ['movies', 'library'],
-    loadLibrary: api.movieLibrary,
+    // One tracked movie is enough to preview with.
+    libraryQueryKey: ['movies', 'library', 'first'],
+    loadLibrary: () => api.movieLibrary({ limit: 1 }),
     firstEntityId: (library) => library.movies[0]?.id ?? null,
     loadingText: 'Loading a tracked movie…',
     emptyText: 'No tracked movies yet — import a movie library to see a live preview.',
@@ -359,8 +357,8 @@ export const MUSIC_NAMING: NamingConfig<MusicLibraryListResponse> = {
   previewSource: {
     // The preview needs a tracked track; walk the first artist → first
     // album → first track chain through the detail reads.
-    libraryQueryKey: ['music', 'library'],
-    loadLibrary: api.musicLibrary,
+    libraryQueryKey: ['music', 'library', 'first'],
+    loadLibrary: () => api.musicLibrary({ limit: 1 }),
     firstEntityId: (library) => library.artists[0]?.id ?? null,
     resolveEntity: {
       queryKey: (artistId) => ['music', 'naming-preview-track', artistId],
@@ -397,8 +395,8 @@ export const BOOKS_NAMING: NamingConfig<BookLibraryListResponse> = {
   previewSource: {
     // The preview needs a tracked edition; walk the first author → first
     // book → first edition chain through the detail reads.
-    libraryQueryKey: ['books', 'library'],
-    loadLibrary: api.booksLibrary,
+    libraryQueryKey: ['books', 'library', 'first'],
+    loadLibrary: () => api.booksLibrary({ limit: 1 }),
     firstEntityId: (library) => library.authors[0]?.id ?? null,
     resolveEntity: {
       queryKey: (authorId) => ['books', 'naming-preview-edition', authorId],

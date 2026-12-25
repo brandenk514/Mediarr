@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TvMetadataSearchHit, TvSeriesDetailDto } from '@mediarr/shared';
 import { api, ApiError } from '../lib/api';
@@ -26,6 +26,7 @@ import {
 } from '../lib/grab-helpers';
 import { ErrorMessage, SuccessMessage } from '../components/Message';
 import { OnDiskDot } from '../components/StatusDot';
+import { BackToList } from '../components/ListLink';
 import { usePageTitle } from '../lib/page-title';
 
 const grabErrorLabels: GrabErrorLabels = { module: 'TV', scope: 'series' };
@@ -60,12 +61,7 @@ export default function TvSeriesDetail() {
 
   return (
     <div className="space-y-8">
-      <Link
-        to="/tv"
-        className="inline-block text-sm text-zinc-400 transition hover:text-zinc-200"
-      >
-        ← Back to series
-      </Link>
+      <BackToList to="/tv">Back to series</BackToList>
 
       {detail.isError && (
         <ErrorMessage>

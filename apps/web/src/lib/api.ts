@@ -29,6 +29,7 @@ import type {
   IndexerSearchResponse,
   IndexerSolverDto,
   IndexerTestResult,
+  ListQuery,
   LoginRequest,
   MediaLibraryDto,
   MediaServerDto,
@@ -52,6 +53,7 @@ import type {
   MovieGrabListResponse,
   MovieGrabRequest,
   MovieLibraryDetailDto,
+  MovieMissingResponse,
   MovieLibraryListResponse,
   MovieMetadataSearchHit,
   MovieNamingDto,
@@ -142,6 +144,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** Search and paging for the library, missing and wanted lists (#395). */
+function listParams({ q, limit, offset }: ListQuery): string {
+  const params = new URLSearchParams();
+  if (q !== undefined) params.set('q', q);
+  if (limit !== undefined) params.set('limit', String(limit));
+  if (offset !== undefined) params.set('offset', String(offset));
+  return params.size === 0 ? '' : `?${params}`;
 }
 
 export const api = {
@@ -300,9 +311,11 @@ export const api = {
     request<TvCalendarResponse>(
       `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
     ),
-  tvMissing: () => request<TvMissingResponse>('/api/v1/modules/tv/missing'),
+  tvMissing: (query: ListQuery) =>
+    request<TvMissingResponse>(`/api/v1/modules/tv/missing${listParams(query)}`),
   // Series library grid (issue #124).
-  tvSeries: () => request<TvSeriesListResponse>('/api/v1/modules/tv/series'),
+  tvSeries: (query: ListQuery) =>
+    request<TvSeriesListResponse>(`/api/v1/modules/tv/series${listParams(query)}`),
   // Series detail + management (issue #125). The detail read and the TMDB
   // search are user-scoped (module router); the three mutations are
   // admin-only under /api/v1/tv. Identify conflicts answer 409 with
@@ -354,10 +367,14 @@ export const api = {
   // Movie library (issue #38): the grid, detail and wanted reads on the
   // module router — user-scoped like the TV series reads. The movie
   // metadata search feeds the identify panel on the detail page.
-  movieLibrary: () => request<MovieLibraryListResponse>('/api/v1/modules/movies/library'),
+  movieLibrary: (query: ListQuery) =>
+    request<MovieLibraryListResponse>(`/api/v1/modules/movies/library${listParams(query)}`),
   movieLibraryDetail: (id: string) =>
     request<MovieLibraryDetailDto>(`/api/v1/modules/movies/library/${encodeURIComponent(id)}`),
-  movieWanted: () => request<MovieWantedResponse>('/api/v1/modules/movies/wanted'),
+  movieMissing: (query: ListQuery) =>
+    request<MovieMissingResponse>(`/api/v1/modules/movies/missing${listParams(query)}`),
+  movieWanted: (query: ListQuery) =>
+    request<MovieWantedResponse>(`/api/v1/modules/movies/wanted${listParams(query)}`),
   movieMetadataSearch: (q: string) =>
     request<MovieMetadataSearchHit[]>(
       `/api/v1/modules/movies/metadata/search?q=${encodeURIComponent(q)}`,
@@ -432,14 +449,16 @@ export const api = {
   // TV and movies reads. Release search goes through the module router at
   // mediaType 'music'; the shared category map (#42) decides which indexer
   // categories contribute.
-  musicLibrary: () => request<MusicLibraryListResponse>('/api/v1/modules/music/library'),
+  musicLibrary: (query: ListQuery) =>
+    request<MusicLibraryListResponse>(`/api/v1/modules/music/library${listParams(query)}`),
   musicArtistDetail: (artistId: string) =>
     request<MusicLibraryDetailDto>(
       `/api/v1/modules/music/library/${encodeURIComponent(artistId)}`,
     ),
   musicAlbumDetail: (albumId: string) =>
     request<MusicAlbumDetailDto>(`/api/v1/modules/music/albums/${encodeURIComponent(albumId)}`),
-  musicWanted: () => request<MusicWantedResponse>('/api/v1/modules/music/wanted'),
+  musicWanted: (query: ListQuery) =>
+    request<MusicWantedResponse>(`/api/v1/modules/music/wanted${listParams(query)}`),
   musicReleasesSearch: (q: string, limit?: number) =>
     request<IndexerSearchResponse>(
       `/api/v1/modules/music/releases/search?q=${encodeURIComponent(q)}` +
@@ -508,14 +527,16 @@ export const api = {
   // TV, movies and music reads. Release search goes through the module
   // router at mediaType 'books'; the shared category map (#46) decides
   // which indexer categories contribute.
-  booksLibrary: () => request<BookLibraryListResponse>('/api/v1/modules/books/library'),
+  booksLibrary: (query: ListQuery) =>
+    request<BookLibraryListResponse>(`/api/v1/modules/books/library${listParams(query)}`),
   bookAuthorDetail: (authorId: string) =>
     request<BookLibraryDetailDto>(
       `/api/v1/modules/books/library/${encodeURIComponent(authorId)}`,
     ),
   bookDetail: (bookId: string) =>
     request<BookBookDetailDto>(`/api/v1/modules/books/books/${encodeURIComponent(bookId)}`),
-  bookWanted: () => request<BookWantedResponse>('/api/v1/modules/books/wanted'),
+  bookWanted: (query: ListQuery) =>
+    request<BookWantedResponse>(`/api/v1/modules/books/wanted${listParams(query)}`),
   bookReleasesSearch: (q: string, limit?: number) =>
     request<IndexerSearchResponse>(
       `/api/v1/modules/books/releases/search?q=${encodeURIComponent(q)}` +

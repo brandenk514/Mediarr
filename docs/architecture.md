@@ -303,6 +303,12 @@ shell (General, Infrastructure, Users, one tab per module) with deep-linkable
 sections. The UI ships with the server at the same version; it is not a
 separate API.
 
+The library, missing and wanted lists can be searched and are shown a page at
+a time. The search, page and view are part of the address, so a list can be
+bookmarked and Back returns to it as it was. Their endpoints take the same
+optional parameters, `q`, `limit` (1–200) and `offset`; without them they
+answer with everything.
+
 ## What is not here yet
 
 The roadmap (see the milestone table in the README) puts these further out:
