@@ -1,7 +1,8 @@
 /**
  * Tool-layer tests for the MCP tools: the read tools (issue #217, M16
- * slice C) and the add mutations (issue #218, slice D) — per-tool behaviour
- * against fake stores/providers, the add tools' admin role gate and
+ * slice C), the add mutations (issue #218, slice D) and the manage
+ * mutations (issue #220, slice E) — per-tool behaviour against fake
+ * stores/providers/services, the mutation tools' admin role gates and
  * idempotent outcomes, the error paths and the internal-failure guard. The
  * same fake-seam discipline the module router tests use. The registration
  * shape over the real SDK (names, converted JSON schemas, annotations) is
@@ -24,6 +25,8 @@ import type {
 } from '@mediarr/module-music';
 import type { MovieDetailRow } from '@mediarr/module-movies';
 import type { Logger } from '../lib/logger.js';
+import { ManagementError } from '../management/service.js';
+import { QualityProfileError } from '../quality-profiles/service.js';
 import type {
   AddArtistOutcome,
   AddAuthorOutcome,
@@ -32,6 +35,7 @@ import type {
   AddRequestService,
   AddSeriesOutcome,
 } from './add-request.js';
+import type { McpManageService } from './manage.js';
 import {
   createMcpTools,
   type McpToolContext,
@@ -50,6 +54,7 @@ const AUTHOR_ID = 'f6a7b8c9-d0e1-4f2a-9b4c-5d6e7f8091a2';
 const BOOK_ID = 'a7b8c9d0-e1f2-4a3b-8c5d-6e7f8091a2b3';
 const EDITION_ID = 'b8c9d0e1-f2a3-4b4c-9d6e-7f8091a2b3c4';
 const EPISODE_ID = 'c9d0e1f2-a3b4-4c5d-8e7f-8091a2b3c4d5';
+const PROFILE_ID = 'd5e6f7a8-b9c0-4d1e-8f9a-4b5c6d7e8f90';
 
 const CREATED_AT = new Date('2026-01-01T00:00:00.000Z');
 const CREATED_AT_ISO = '2026-01-01T00:00:00.000Z';
@@ -284,6 +289,15 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
       addAuthor: async () => ({ status: 'not_found' }),
       addBook: async () => ({ status: 'not_found' }),
     },
+    /** Neutral manage stub: the manage-tool tests override what they assert on. */
+    manage: {
+      setMonitored: async () => {},
+      assignQualityProfile: async () => null,
+      listQualityProfiles: async () => [],
+      triggerImport: async () => 'job-id',
+      triggerMetadataRefresh: async () => 'job-id',
+      triggerRegrade: async () => 'job-id',
+    },
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     ...overrides,
   };
@@ -312,7 +326,7 @@ function expectToolError(result: CallToolResult, code: string): void {
 
 describe('MCP read tools (issue #217)', () => {
   describe('registration', () => {
-    it('registers the read and add tools in order, each with an agent-facing description', () => {
+    it('registers the read, add and manage tools in order, each with an agent-facing description', () => {
       const tools = createMcpTools(stubDeps());
       expect(tools.map((t) => t.name)).toEqual([
         'search_library',
@@ -326,6 +340,12 @@ describe('MCP read tools (issue #217)', () => {
         'add_artist',
         'add_author',
         'add_book',
+        'set_monitored',
+        'assign_quality_profile',
+        'list_quality_profiles',
+        'trigger_import',
+        'trigger_metadata_refresh',
+        'trigger_regrade',
       ]);
       for (const definition of tools) {
         expect(definition.description.length).toBeGreaterThan(0);
@@ -347,6 +367,12 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('add_artist')).toEqual(['artistMbid']);
       expect(shapeOf('add_author')).toEqual(['authorKey']);
       expect(shapeOf('add_book')).toEqual(['workKey']);
+      expect(shapeOf('set_monitored')).toEqual(['entity', 'id', 'monitored']);
+      expect(shapeOf('assign_quality_profile')).toEqual(['entity', 'id', 'profileId']);
+      expect(shapeOf('list_quality_profiles')).toEqual(['module']);
+      expect(shapeOf('trigger_import')).toEqual(['module']);
+      expect(shapeOf('trigger_metadata_refresh')).toEqual(['module']);
+      expect(shapeOf('trigger_regrade')).toEqual(['module']);
     });
   });
 
@@ -1269,6 +1295,267 @@ describe('MCP music and books add tools (issue #219)', () => {
     );
     expectToolError(
       await tool(deps, 'add_book').run({ workKey: 'OL26320A' }, ADMIN_CTX),
+      'internal_error',
+    );
+    expect(errorSpy).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('MCP manage tools (issue #220)', () => {
+  const ADMIN_CTX: McpToolContext = {
+    userId: SERIES_ID,
+    username: 'admin-owner',
+    role: 'admin',
+  };
+  const USER_CTX: McpToolContext = {
+    userId: MOVIE_ID,
+    username: 'agent-owner',
+    role: 'user',
+  };
+
+  /** Neutral manage stubs: each test overrides the method it drives. */
+  function manageDeps(overrides: Partial<McpManageService> = {}): McpToolDeps {
+    return stubDeps({
+      manage: {
+        setMonitored: async () => {},
+        assignQualityProfile: async () => null,
+        listQualityProfiles: async () => [],
+        triggerImport: async () => 'job-id',
+        triggerMetadataRefresh: async () => 'job-id',
+        triggerRegrade: async () => 'job-id',
+        ...overrides,
+      },
+    });
+  }
+
+  it('describes trigger_import as an import of synced media-server items, not a disk scan', () => {
+    // Agents pick tools by description: the import engines read the synced
+    // media_items rows and never touch the filesystem.
+    const description = createMcpTools(stubDeps()).find(
+      (definition) => definition.name === 'trigger_import',
+    )?.description;
+    expect(description).toContain('synced from the media servers');
+    expect(description).not.toContain('files on disk');
+  });
+
+  const MANAGE_CALLS = [
+    ['set_monitored', { entity: 'series', id: SERIES_ID, monitored: true }],
+    ['assign_quality_profile', { entity: 'series', id: SERIES_ID, profileId: null }],
+    ['list_quality_profiles', { module: 'tv' }],
+    ['trigger_import', { module: 'tv' }],
+    ['trigger_metadata_refresh', { module: 'tv' }],
+    ['trigger_regrade', { module: 'tv' }],
+  ] as const;
+
+  it('answers forbidden for non-admin callers and a missing context, before touching the service', async () => {
+    const setMonitored = vi.fn(async () => {});
+    const assignQualityProfile = vi.fn(async (): Promise<string | null> => null);
+    const listQualityProfiles = vi.fn(async () => []);
+    const triggerImport = vi.fn(async () => 'job-id');
+    const triggerMetadataRefresh = vi.fn(async () => 'job-id');
+    const triggerRegrade = vi.fn(async () => 'job-id');
+    const deps = manageDeps({
+      setMonitored,
+      assignQualityProfile,
+      listQualityProfiles,
+      triggerImport,
+      triggerMetadataRefresh,
+      triggerRegrade,
+    });
+
+    for (const [name, args] of MANAGE_CALLS) {
+      expectToolError(await tool(deps, name).run(args, USER_CTX), 'forbidden');
+      expectToolError(await tool(deps, name).run(args), 'forbidden');
+    }
+    for (const spy of [
+      setMonitored,
+      assignQualityProfile,
+      listQualityProfiles,
+      triggerImport,
+      triggerMetadataRefresh,
+      triggerRegrade,
+    ]) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  });
+
+  it('toggles an entity and answers the resulting state', async () => {
+    const setMonitored = vi.fn(async () => {});
+
+    const result = await tool(manageDeps({ setMonitored }), 'set_monitored').run(
+      { entity: 'album', id: ALBUM_ID, monitored: false },
+      ADMIN_CTX,
+    );
+
+    expect(setMonitored).toHaveBeenCalledWith('album', ALBUM_ID, false);
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toEqual({ id: ALBUM_ID, monitored: false });
+  });
+
+  it('maps the management-service not-found codes and guards unmapped ones', async () => {
+    const deps = manageDeps({
+      setMonitored: async () => {
+        throw new ManagementError(404, 'book_not_found');
+      },
+    });
+    expectToolError(
+      await tool(deps, 'set_monitored').run(
+        { entity: 'book', id: BOOK_ID, monitored: true },
+        ADMIN_CTX,
+      ),
+      'book_not_found',
+    );
+
+    // A code outside the manage vocabulary escapes to the guard: the tool's
+    // static vocabulary stays closed even when the service gains codes.
+    const errorSpy = vi.fn();
+    const guardDeps = stubDeps({
+      manage: {
+        ...manageDeps().manage,
+        setMonitored: async () => {
+          throw new ManagementError(409, 'already_matched');
+        },
+      },
+      logger: { error: errorSpy } as unknown as Logger,
+    });
+    expectToolError(
+      await tool(guardDeps, 'set_monitored').run(
+        { entity: 'series', id: SERIES_ID, monitored: true },
+        ADMIN_CTX,
+      ),
+      'internal_error',
+    );
+    expect(errorSpy).toHaveBeenCalledOnce();
+  });
+
+  it('assigns a profile, answers it, and answers null for a reset', async () => {
+    const assignQualityProfile = vi.fn(async (): Promise<string | null> => PROFILE_ID);
+
+    const result = await tool(manageDeps({ assignQualityProfile }), 'assign_quality_profile').run(
+      { entity: 'artist', id: ARTIST_ID, profileId: PROFILE_ID },
+      ADMIN_CTX,
+    );
+
+    expect(assignQualityProfile).toHaveBeenCalledWith('artist', ARTIST_ID, PROFILE_ID);
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toEqual({ id: ARTIST_ID, profileId: PROFILE_ID });
+
+    // A null assignment resets the entity to its module's default profile.
+    const reset = vi.fn(async (): Promise<string | null> => null);
+    const resetResult = await tool(
+      manageDeps({ assignQualityProfile: reset }),
+      'assign_quality_profile',
+    ).run({ entity: 'series', id: SERIES_ID, profileId: null }, ADMIN_CTX);
+
+    expect(reset).toHaveBeenCalledWith('series', SERIES_ID, null);
+    expect(payload(resetResult)).toEqual({ id: SERIES_ID, profileId: null });
+  });
+
+  it('maps the assignment-service error codes', async () => {
+    const deps = manageDeps({
+      assignQualityProfile: async () => {
+        throw new QualityProfileError(400, 'unknown_profile');
+      },
+    });
+
+    expectToolError(
+      await tool(deps, 'assign_quality_profile').run(
+        { entity: 'series', id: SERIES_ID, profileId: PROFILE_ID },
+        ADMIN_CTX,
+      ),
+      'unknown_profile',
+    );
+  });
+
+  it('lists the module profiles against the module criteria schema', async () => {
+    const tvRow = {
+      id: PROFILE_ID,
+      name: 'Any',
+      isDefault: true,
+      qualities: [{ resolution: '1080p', source: 'web' }],
+      upgradeAllowed: true,
+      createdAt: CREATED_AT_ISO,
+    };
+
+    const result = await tool(
+      manageDeps({ listQualityProfiles: async () => [tvRow] }),
+      'list_quality_profiles',
+    ).run({ module: 'tv' }, ADMIN_CTX);
+
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toEqual([tvRow]);
+
+    // The same row under a module whose criteria it doesn't satisfy is data
+    // corruption: the guard answers it, logged.
+    const errorSpy = vi.fn();
+    const deps = stubDeps({
+      manage: {
+        ...manageDeps().manage,
+        listQualityProfiles: async () => [tvRow],
+      },
+      logger: { error: errorSpy } as unknown as Logger,
+    });
+    expectToolError(
+      await tool(deps, 'list_quality_profiles').run({ module: 'music' }, ADMIN_CTX),
+      'internal_error',
+    );
+    expect(errorSpy).toHaveBeenCalledOnce();
+  });
+
+  it('answers jobId from the triggers and the provider gate', async () => {
+    const triggerImport = vi.fn(async (): Promise<string> => 'import-job');
+    const triggerMetadataRefresh = vi.fn(async (): Promise<string> => 'refresh-job');
+    const triggerRegrade = vi.fn(async (): Promise<string> => 'regrade-job');
+    const deps = manageDeps({ triggerImport, triggerMetadataRefresh, triggerRegrade });
+
+    expect(payload(await tool(deps, 'trigger_import').run({ module: 'books' }, ADMIN_CTX))).toEqual({
+      jobId: 'import-job',
+    });
+    expect(triggerImport).toHaveBeenCalledWith('books');
+    expect(
+      payload(await tool(deps, 'trigger_metadata_refresh').run({ module: 'movies' }, ADMIN_CTX)),
+    ).toEqual({ jobId: 'refresh-job' });
+    expect(triggerMetadataRefresh).toHaveBeenCalledWith('movies');
+    expect(payload(await tool(deps, 'trigger_regrade').run({ module: 'music' }, ADMIN_CTX))).toEqual(
+      { jobId: 'regrade-job' },
+    );
+    expect(triggerRegrade).toHaveBeenCalledWith('music');
+
+    // The refresh trigger's provider gate maps like the REST route's 503.
+    const gated = manageDeps({
+      triggerMetadataRefresh: async () => {
+        throw new ManagementError(503, 'provider_not_configured');
+      },
+    });
+    expectToolError(
+      await tool(gated, 'trigger_metadata_refresh').run({ module: 'tv' }, ADMIN_CTX),
+      'provider_not_configured',
+    );
+  });
+
+  it('re-parses the manage inputs and guards schema failures', async () => {
+    const errorSpy = vi.fn();
+    const deps = stubDeps({ logger: { error: errorSpy } as unknown as Logger });
+
+    // The entity/module enums are schema guards: an unknown entity kind, a
+    // non-assignable entity, or a module without a refresh job never
+    // reaches the service.
+    expectToolError(
+      await tool(deps, 'set_monitored').run(
+        { entity: 'episode', id: SERIES_ID, monitored: true },
+        ADMIN_CTX,
+      ),
+      'internal_error',
+    );
+    expectToolError(
+      await tool(deps, 'assign_quality_profile').run(
+        { entity: 'album', id: ALBUM_ID, profileId: null },
+        ADMIN_CTX,
+      ),
+      'internal_error',
+    );
+    expectToolError(
+      await tool(deps, 'trigger_metadata_refresh').run({ module: 'music' }, ADMIN_CTX),
       'internal_error',
     );
     expect(errorSpy).toHaveBeenCalledTimes(3);
