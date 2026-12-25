@@ -1,7 +1,11 @@
 import type { TvMetadataSearchHit } from '@mediarr/shared';
 import type { TvMetadataProvider } from './types.js';
 import { TvMetadataError } from './types.js';
-import type { TvRefreshStore, TvSeriesMetadataValues } from './refresh-store.js';
+import type {
+  TvRefreshSeriesRow,
+  TvRefreshStore,
+  TvSeriesMetadataValues,
+} from './refresh-store.js';
 
 /**
  * Future-episode metadata refresh (issue #103): fills air dates (and titles/
@@ -108,6 +112,147 @@ function coveredByRange(episodeNumbers: Iterable<string>, target: string): boole
   return false;
 }
 
+/**
+ * The per-series counts one refreshTrackedSeries run produced. The sweep
+ * aggregates these into TvMetadataRefreshSummary; the add flow reads them
+ * to report what its seeding created.
+ */
+export interface TvSeriesRefreshCounts {
+  /** At least one provider value landed on the series row (#123). */
+  seriesMetadataUpdated: boolean;
+  seasonsCreated: number;
+  /** Episodes the provider knows about that we had no row for. */
+  episodesCreated: number;
+  /** Existing rows refreshed with non-null provider values. */
+  episodesUpdated: number;
+  /** Provider episodes whose local row is a range that covers them. */
+  episodesSkipped: number;
+  /** File-less provider-created episodes purged because the current match omits them (#359). */
+  episodesPurged: number;
+}
+
+/**
+ * Syncs one tracked series against the metadata provider: the series-level
+ * backfill (#123), then per-season episode creation/refresh (#103), then
+ * the stale-provider purge (#359). The one implementation the refresh
+ * sweep and the add_series MCP tool (M16 slice D1, issue #218) share —
+ * the add flow seeds a brand-new series through exactly this path, so an
+ * added series gets the same episode tracking as a synced one: provider
+ * rows marked providerCreated (#131), specials unmonitored (#297).
+ *
+ * Returns null when the provider no longer knows the series. Provider
+ * failures (TvMetadataError) propagate to the caller — the sweep isolates
+ * them per series, the add tool maps them to static reason codes.
+ */
+export async function refreshTrackedSeries(
+  store: TvRefreshStore,
+  provider: TvMetadataProvider,
+  tracked: TvRefreshSeriesRow,
+): Promise<TvSeriesRefreshCounts | null> {
+  const meta = await provider.getSeries(tracked.tmdbId);
+  if (meta === null) {
+    return null;
+  }
+  // Series-level backfill (issue #123): write the fields the provider
+  // reports, never the ones it doesn't — same write-through rule as the
+  // episode refresh below.
+  const seriesValues: TvSeriesMetadataValues = {};
+  if (meta.posterUrl !== null) seriesValues.posterUrl = meta.posterUrl;
+  if (meta.overview !== null) seriesValues.overview = meta.overview;
+  if (meta.status !== null) seriesValues.status = meta.status;
+  if (meta.network !== null) seriesValues.network = meta.network;
+  const firstAired = toAirDate(meta.firstAiredAt);
+  if (firstAired !== null) seriesValues.firstAiredAt = firstAired;
+  let seriesMetadataUpdated = false;
+  if (Object.keys(seriesValues).length > 0) {
+    await store.updateSeriesMetadata(tracked.id, seriesValues);
+    seriesMetadataUpdated = true;
+  }
+  let seasonsCreated = 0;
+  let episodesCreated = 0;
+  let episodesUpdated = 0;
+  let episodesSkipped = 0;
+  const keepBySeason = new Map<number, Set<string>>();
+  for (const seasonRef of meta.seasons) {
+    let season = await store.findSeason(tracked.id, seasonRef.seasonNumber);
+    if (season === null) {
+      season = await store.createSeason(tracked.id, seasonRef.seasonNumber);
+      seasonsCreated += 1;
+    }
+    const episodes = await provider.getSeasonEpisodes(tracked.tmdbId, seasonRef.seasonNumber);
+    const keepNumbers = new Set<string>();
+    keepBySeason.set(seasonRef.seasonNumber, keepNumbers);
+    const local = await store.listEpisodes(season.id);
+    const localByNumber = new Map(local.map((row) => [row.episodeNumber, row]));
+    // Array, not a live iterator: coveredByRange runs per episode and a
+    // Map keys iterator would be exhausted after the first check.
+    const allNumbers = [...localByNumber.keys()];
+    // No episodes for a season the provider says has some is a gap in
+    // its answer, not a removal: keep everything we track there.
+    if (episodes.length === 0 && seasonRef.episodeCount > 0) {
+      for (const number of allNumbers) {
+        keepNumbers.add(number);
+      }
+    }
+
+    for (const episode of episodes) {
+      const episodeNumber = String(episode.episodeNumber);
+      keepNumbers.add(episodeNumber);
+      const airDate = toAirDate(episode.airDate);
+      const existing = localByNumber.get(episodeNumber);
+      if (existing !== undefined) {
+        // Write-through, never destructive: only non-null provider
+        // values touch the row.
+        const values: { title?: string; airDate?: Date; stillUrl?: string } = {};
+        if (episode.title !== null) values.title = episode.title;
+        if (airDate !== null) values.airDate = airDate;
+        if (episode.stillUrl !== null) values.stillUrl = episode.stillUrl;
+        if (Object.keys(values).length > 0) {
+          await store.updateEpisodeMetadata(existing.id, values);
+          episodesUpdated += 1;
+        }
+        continue;
+      }
+      if (coveredByRange(allNumbers, episodeNumber)) {
+        episodesSkipped += 1;
+        continue;
+      }
+      await store.insertEpisode({
+        seasonId: season.id,
+        episodeNumber,
+        title: episode.title,
+        airDate,
+        stillUrl: episode.stillUrl,
+        providerCreated: true,
+        // Season 0 is specials (Sonarr convention); leave them unmonitored
+        // so the wanted sweep does not auto-search extras (#297).
+        ...(seasonRef.seasonNumber === 0 ? { monitored: false } : {}),
+      });
+      episodesCreated += 1;
+    }
+  }
+  // Every season fetched cleanly: drop file-less provider-created rows
+  // from a previous match that are absent from the current one (#359).
+  // Guard on meta.seasons.length > 0 so an empty response never wipes rows;
+  // the season loop above does the same for a single empty season.
+  let episodesPurged = 0;
+  if (meta.seasons.length > 0) {
+    episodesPurged = await store.purgeStaleProviderEpisodes(
+      tracked.id,
+      tracked.tmdbId,
+      keepBySeason,
+    );
+  }
+  return {
+    seriesMetadataUpdated,
+    seasonsCreated,
+    episodesCreated,
+    episodesUpdated,
+    episodesSkipped,
+    episodesPurged,
+  };
+}
+
 export async function runTvMetadataRefresh(
   store: TvRefreshStore,
   provider: TvMetadataProvider,
@@ -153,95 +298,19 @@ export async function runTvMetadataRefresh(
   const series = await store.listMonitoredIdentifiedSeries();
   for (const tracked of series) {
     try {
-      const meta = await provider.getSeries(tracked.tmdbId);
-      if (meta === null) {
+      const counts = await refreshTrackedSeries(store, provider, tracked);
+      if (counts === null) {
         summary.seriesFailed += 1;
         continue;
       }
-      // Series-level backfill (issue #123): write the fields the provider
-      // reports, never the ones it doesn't — same write-through rule as the
-      // episode refresh below.
-      const seriesValues: TvSeriesMetadataValues = {};
-      if (meta.posterUrl !== null) seriesValues.posterUrl = meta.posterUrl;
-      if (meta.overview !== null) seriesValues.overview = meta.overview;
-      if (meta.status !== null) seriesValues.status = meta.status;
-      if (meta.network !== null) seriesValues.network = meta.network;
-      const firstAired = toAirDate(meta.firstAiredAt);
-      if (firstAired !== null) seriesValues.firstAiredAt = firstAired;
-      if (Object.keys(seriesValues).length > 0) {
-        await store.updateSeriesMetadata(tracked.id, seriesValues);
+      if (counts.seriesMetadataUpdated) {
         summary.seriesMetadataUpdated += 1;
       }
-      const keepBySeason = new Map<number, Set<string>>();
-      for (const seasonRef of meta.seasons) {
-        let season = await store.findSeason(tracked.id, seasonRef.seasonNumber);
-        if (season === null) {
-          season = await store.createSeason(tracked.id, seasonRef.seasonNumber);
-          summary.seasonsCreated += 1;
-        }
-        const episodes = await provider.getSeasonEpisodes(tracked.tmdbId, seasonRef.seasonNumber);
-        const keepNumbers = new Set<string>();
-        keepBySeason.set(seasonRef.seasonNumber, keepNumbers);
-        const local = await store.listEpisodes(season.id);
-        const localByNumber = new Map(local.map((row) => [row.episodeNumber, row]));
-        // Array, not a live iterator: coveredByRange runs per episode and a
-        // Map keys iterator would be exhausted after the first check.
-        const allNumbers = [...localByNumber.keys()];
-        // No episodes for a season the provider says has some is a gap in
-        // its answer, not a removal: keep everything we track there.
-        if (episodes.length === 0 && seasonRef.episodeCount > 0) {
-          for (const number of allNumbers) {
-            keepNumbers.add(number);
-          }
-        }
-
-        for (const episode of episodes) {
-          const episodeNumber = String(episode.episodeNumber);
-          keepNumbers.add(episodeNumber);
-          const airDate = toAirDate(episode.airDate);
-          const existing = localByNumber.get(episodeNumber);
-          if (existing !== undefined) {
-            // Write-through, never destructive: only non-null provider
-            // values touch the row.
-            const values: { title?: string; airDate?: Date; stillUrl?: string } = {};
-            if (episode.title !== null) values.title = episode.title;
-            if (airDate !== null) values.airDate = airDate;
-            if (episode.stillUrl !== null) values.stillUrl = episode.stillUrl;
-            if (Object.keys(values).length > 0) {
-              await store.updateEpisodeMetadata(existing.id, values);
-              summary.episodesUpdated += 1;
-            }
-            continue;
-          }
-          if (coveredByRange(allNumbers, episodeNumber)) {
-            summary.episodesSkipped += 1;
-            continue;
-          }
-          await store.insertEpisode({
-            seasonId: season.id,
-            episodeNumber,
-            title: episode.title,
-            airDate,
-            stillUrl: episode.stillUrl,
-            providerCreated: true,
-            // Season 0 is specials (Sonarr convention); leave them unmonitored
-            // so the wanted sweep does not auto-search extras (#297).
-            ...(seasonRef.seasonNumber === 0 ? { monitored: false } : {}),
-          });
-          summary.episodesCreated += 1;
-        }
-      }
-      // Every season fetched cleanly: drop file-less provider-created rows
-      // from a previous match that are absent from the current one (#359).
-      // Guard on meta.seasons.length > 0 so an empty response never wipes rows;
-      // the season loop above does the same for a single empty season.
-      if (meta.seasons.length > 0) {
-        summary.episodesPurged += await store.purgeStaleProviderEpisodes(
-          tracked.id,
-          tracked.tmdbId,
-          keepBySeason,
-        );
-      }
+      summary.seasonsCreated += counts.seasonsCreated;
+      summary.episodesCreated += counts.episodesCreated;
+      summary.episodesUpdated += counts.episodesUpdated;
+      summary.episodesSkipped += counts.episodesSkipped;
+      summary.episodesPurged += counts.episodesPurged;
       summary.seriesRefreshed += 1;
     } catch (error) {
       // One series' provider failure never aborts the sweep — same isolation

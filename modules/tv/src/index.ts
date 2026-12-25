@@ -88,10 +88,18 @@ export {
 } from './series/store.js';
 export { createTmdbClient } from './metadata/tmdb.js';
 export {
+  pickUnambiguousMatch,
+  refreshTrackedSeries,
   runTvMetadataRefresh,
   toAirDate,
+  type TvSeriesRefreshCounts,
   type TvMetadataRefreshSummary,
 } from './metadata/refresh.js';
+export {
+  createTvAddStore,
+  type TvAddStore,
+  type TvTrackedSeriesInsert,
+} from './series/add-store.js';
 export {
   createTvRefreshStore,
   type TvEpisodeMetadataWrite,
