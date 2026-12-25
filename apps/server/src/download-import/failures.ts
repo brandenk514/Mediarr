@@ -25,6 +25,10 @@ const REASON_FAULT: Readonly<Record<DownloadImportReason, 'release' | 'local'>> 
   // verdict: a client that was just starting up refuses too, so the
   // release gets another chance after the failed-grab cooldown.
   add_rejected: 'release',
+  // The site's detail page carried no usable magnet at grab time (#252).
+  // A release fault — the guid enters the failed-grab cooldown, so the
+  // next sweep tries another release instead of this one again.
+  link_unresolved: 'release',
 };
 
 /**

@@ -44,7 +44,7 @@ import {
  * per-row state. Slice E's FlareSolverr wrapper composes over fetchImpl
  * and can layer its own headers on top.
  */
-const SCRAPER_HEADERS: Record<string, string> = {
+export const SCRAPER_HEADERS: Record<string, string> = {
   'User-Agent':
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -136,7 +136,7 @@ function resolveDownloadUrl(href: string, baseUrl: string): string | null {
  * tests (querySelectorAll returns a plain array) — is declared here and
  * cast once at the parse boundary; the rest of the provider stays typed.
  */
-interface PageElement {
+export interface PageElement {
   querySelector(selector: string): PageElement | null;
   getAttribute(name: string): string | null;
   textContent: string | null;
@@ -149,6 +149,17 @@ interface ParsedDocument {
 function parseRows(body: string, selector: string): PageElement[] {
   const { document } = parseHTML(body) as unknown as { document: ParsedDocument };
   return document.querySelectorAll(selector);
+}
+
+/**
+ * Parse a page body; the returned document is the query scope for
+ * document-level mappings — the detail-page resolver (#252) reads the
+ * magnet out of a detail page with the same field mapping the provider
+ * reads row fields with.
+ */
+export function parseDocument(body: string): PageElement {
+  const { document } = parseHTML(body) as unknown as { document: PageElement };
+  return document;
 }
 
 /**
@@ -167,8 +178,12 @@ function capturedValue(mapping: ScraperFieldMapping, value: string | null): stri
   return match === null ? null : (match[1] ?? null);
 }
 
-/** The html field's text (or attribute) within a row; absent = null. */
-function fieldText(row: PageElement, mapping: ScraperFieldMapping | undefined): string | null {
+/**
+ * The html field's text (or attribute) within a scope — a result row for
+ * the search provider, the page document for the detail-page resolver
+ * (#252); absent = null.
+ */
+export function fieldText(row: PageElement, mapping: ScraperFieldMapping | undefined): string | null {
   if (mapping === undefined) {
     return null;
   }

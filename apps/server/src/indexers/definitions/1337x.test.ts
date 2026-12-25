@@ -65,10 +65,10 @@ describe('the curated 1337x definition (#246)', () => {
         size: 2362232013,
         seeders: 15003,
         leechers: 6023,
-        // Search-only shape (#246): the row's only link is the detail
-        // page — resolved to an absolute http(s) URL, so the row displays
-        // fully, and the grab layer rejects it (isGrabbableLink, M10)
-        // until detail-page resolution lands in the follow-up.
+        // The row's only link is the detail page (#246) — resolved to an
+        // absolute http(s) URL; the grab layer resolves it to the page's
+        // magnet at grab time (#252), so the row displays fully and
+        // grabs through the definition's detail-page declaration.
         downloadUrl:
           'https://www.1337x.to/torrent/3223403/Solo-A-Star-Wars-Story-2018-BluRay-1080p-YTS-YIFY/',
         // The site's torrent id — no info hash exists on the search row.
@@ -131,7 +131,7 @@ describe('the curated 1337x definition (#246)', () => {
     // handler (PR #253 alerts #30/#31). The fixtures are parse inputs —
     // the provider never executes page JS — so re-recorded captures must
     // not carry handlers back in.
-    for (const name of ['1337x-search.html', '1337x-empty.html']) {
+    for (const name of ['1337x-search.html', '1337x-empty.html', '1337x-detail.html']) {
       expect(fixture(name), name).not.toMatch(/\son[a-z]+\s*=/i);
     }
   });

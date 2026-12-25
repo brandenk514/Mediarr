@@ -153,6 +153,8 @@ interface HarnessOptions {
   profile?: QualityProfileRow | null;
   defaultProfile?: QualityProfileRow | null;
   grabError?: Error;
+  /** The detail-page resolver gate (#252); absent = the strict link rule. */
+  detailResolver?: { canResolve(link: string): Promise<boolean> };
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -219,6 +221,7 @@ function createHarness(options: HarnessOptions = {}) {
         return options.indexers ?? [indexerRow()];
       },
     },
+    detailResolver: options.detailResolver,
     profileStore: {
       async getById(id) {
         profileGetCalls.push(id);
@@ -517,6 +520,109 @@ describe('runMovieWantedSearch — release filtering', () => {
     await runMovieWantedSearch(h.deps, logger);
     expect(h.grabsByGuidsModules).toEqual(['movies']);
     expect(h.grabsByGuidsGuids).toEqual([['guid-a', 'guid-b']]);
+  });
+});
+
+describe('runMovieWantedSearch — detail-page resolution (#252)', () => {
+  /** A 1337x detail-page link (#252) — isGrabbableLink rejects it. */
+  const DETAIL_URL =
+    'https://www.1337x.to/torrent/3223403/Solo-A-Star-Wars-Story-2018-BluRay-1080p-YTS-YIFY/';
+
+  it('grabs a resolver-eligible detail-page release', async () => {
+    const canResolveCalls: string[] = [];
+    const h = createHarness({
+      wanted: [movieRow({ movieId: MOVIE_ID })],
+      searchResults: [release({ downloadUrl: DETAIL_URL, guid: '3223403' })],
+      detailResolver: {
+        async canResolve(link) {
+          canResolveCalls.push(link);
+          return true;
+        },
+      },
+    });
+    const summary = await runMovieWantedSearch(h.deps, logger);
+    expect(summary).toMatchObject({ candidates: 1, searched: 1, grabbed: 1 });
+    // The gate consults the resolver — with no fetch — and the grab
+    // carries the detail-page link for the grab service to resolve.
+    expect(canResolveCalls).toEqual([DETAIL_URL]);
+    expect(h.grabCalls).toHaveLength(1);
+    expect(h.grabCalls[0]!.request.downloadUrl).toBe(DETAIL_URL);
+    expect(h.markSearchedCalls).toEqual([[MOVIE_ID]]);
+  });
+
+  it('skips a detail-page release the resolver refuses', async () => {
+    const canResolveCalls: string[] = [];
+    const h = createHarness({
+      wanted: [movieRow()],
+      searchResults: [release({ downloadUrl: DETAIL_URL })],
+      detailResolver: {
+        async canResolve(link) {
+          canResolveCalls.push(link);
+          return false;
+        },
+      },
+    });
+    const summary = await runMovieWantedSearch(h.deps, logger);
+    expect(summary).toMatchObject({ searched: 1, grabbed: 0 });
+    expect(canResolveCalls).toEqual([DETAIL_URL]);
+    expect(h.grabCalls).toHaveLength(0);
+  });
+
+  it('never asks the resolver about grabbable links', async () => {
+    const canResolveCalls: string[] = [];
+    const h = createHarness({
+      wanted: [movieRow()],
+      // The MAGNET default: isGrabbableLink passes it, so the gate never
+      // runs — the resolver only guards links the link rule rejects.
+      searchResults: [release()],
+      detailResolver: {
+        async canResolve(link) {
+          canResolveCalls.push(link);
+          return true;
+        },
+      },
+    });
+    const summary = await runMovieWantedSearch(h.deps, logger);
+    expect(summary.grabbed).toBe(1);
+    expect(canResolveCalls).toHaveLength(0);
+  });
+
+  it('blocks a resolver-eligible release inside the failed-grab cooldown, and retries after it', async () => {
+    const eligible = {
+      async canResolve() {
+        return true;
+      },
+    };
+    // The verdict the grab service records when the page carries no
+    // magnet (#252): inside the cooldown the sweep skips the guid; past
+    // it, the release gets another chance.
+    const blocked = createHarness({
+      wanted: [movieRow()],
+      searchResults: [release({ downloadUrl: DETAIL_URL })],
+      detailResolver: eligible,
+      grabsByGuids: new Map<string, GrabVerdict>([
+        ['guid-1', { status: 'failed', reason: 'link_unresolved', createdAt: new Date() }],
+      ]),
+    });
+    expect((await runMovieWantedSearch(blocked.deps, logger)).grabbed).toBe(0);
+    expect(blocked.grabCalls).toHaveLength(0);
+
+    const retried = createHarness({
+      wanted: [movieRow()],
+      searchResults: [release({ downloadUrl: DETAIL_URL })],
+      detailResolver: eligible,
+      grabsByGuids: new Map<string, GrabVerdict>([
+        [
+          'guid-1',
+          {
+            status: 'failed',
+            reason: 'link_unresolved',
+            createdAt: new Date(Date.now() - MOVIE_FAILED_GRAB_COOLDOWN_MS - 60_000),
+          },
+        ],
+      ]),
+    });
+    expect((await runMovieWantedSearch(retried.deps, logger)).grabbed).toBe(1);
   });
 });
 

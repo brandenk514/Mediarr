@@ -268,6 +268,14 @@ checks retry challenged requests through the solver, reported with distinct
 `solver_unreachable`/`solver_error` codes. Without a solver configured,
 every request stays direct — the integration is strictly additive.
 
+A site whose search rows link only to their detail page — 1337x —
+declares the detail-page shape in its definition: grabbing a result
+resolves the page through the solver at grab time (one round-trip per
+grab, gated to the indexer's own stored origin) and pushes the magnet the
+page carries, recording the resolved info hash as the torrent's identity.
+A page that carries no usable magnet fails the grab as `link_unresolved`,
+and the item's auto-search tries another release.
+
 ## Downloads
 
 Transmission and qBittorrent are supported as download clients. A download

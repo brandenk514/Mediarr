@@ -8,13 +8,16 @@ describe('LOCAL_FAILURE_REASONS', () => {
       (reason) => !LOCAL_FAILURE_REASONS.includes(reason),
     );
     // #281's expiry verdicts search again: the download died or never
-    // finished — the item is still wanted.
+    // finished — the item is still wanted. #284's refusal and #252's
+    // unresolved link are release faults too: another release is worth
+    // searching after the failed-grab cooldown.
     expect(searchesAgain).toEqual([
       'no_files',
       'unparseable',
       'torrent_gone',
       'stale',
       'add_rejected',
+      'link_unresolved',
     ]);
   });
 });
