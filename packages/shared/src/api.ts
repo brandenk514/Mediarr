@@ -2412,6 +2412,29 @@ export const MCP_ADD_BOOK_RESPONSE = z.object({
 export type McpAddBookResponse = z.infer<typeof MCP_ADD_BOOK_RESPONSE>;
 
 /**
+ * The MCP set_monitored outcome (M16 slice E, issue #220): the entity's
+ * resulting monitored state. The REST toggles echo the entity under its
+ * own id key (seriesId, albumId, …); the MCP caller already named the
+ * entity, so one unified shape serves every kind.
+ */
+export const MCP_SET_MONITORED_RESPONSE = z.object({
+  id: z.string().uuid(),
+  monitored: z.boolean(),
+});
+export type McpSetMonitoredResponse = z.infer<typeof MCP_SET_MONITORED_RESPONSE>;
+
+/**
+ * The MCP assign_quality_profile outcome (M16 slice E, issue #220): the
+ * profile the entity now carries — null after a reset, meaning the
+ * module's seeded default profile applies.
+ */
+export const MCP_ASSIGN_QUALITY_PROFILE_RESPONSE = z.object({
+  id: z.string().uuid(),
+  profileId: z.string().uuid().nullable(),
+});
+export type McpAssignQualityProfileResponse = z.infer<typeof MCP_ASSIGN_QUALITY_PROFILE_RESPONSE>;
+
+/**
  * A book search hit from OpenLibrary (M7, issue #43). Search answers with
  * works and editions alike; exactly one of workKey/editionKey is set per
  * hit (bare OLIDs, same convention as the library tables). Author names

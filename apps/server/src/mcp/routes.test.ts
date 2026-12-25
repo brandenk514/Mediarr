@@ -1,12 +1,13 @@
 /**
- * HTTP-level tests for the MCP endpoint (issues #216/#217): the stateless
- * Streamable HTTP wiring on a bare express app behind the real requireAuth
- * chain — the bearer resolver stands in for the token service, which is
- * slice A's tested surface — with the SDK's own client driving the protocol
- * paths, exactly as an agent would. Slice C's read tools and slice D's add
- * tools register through the real createMcpServer over neutral stub deps,
- * so these tests prove the wire registration shape, both auth paths, and
- * the add tools' admin role gate end to end.
+ * HTTP-level tests for the MCP endpoint (issues #216/#217/#220): the
+ * stateless Streamable HTTP wiring on a bare express app behind the real
+ * requireAuth chain — the bearer resolver stands in for the token service,
+ * which is slice A's tested surface — with the SDK's own client driving the
+ * protocol paths, exactly as an agent would. Slice C's read tools, slice
+ * D's add tools and slice E's manage tools register through the real
+ * createMcpServer over neutral stub deps, so these tests prove the wire
+ * registration shape, both auth paths, and the mutation tools' admin role
+ * gate end to end.
  */
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -44,7 +45,7 @@ const AGENT_SESSION: SessionData = {
   createdAt: '2026-12-19T00:00:00.000Z',
 };
 
-/** The admin half of the role gate the add tools enforce (issue #218). */
+/** The admin half of the role gate the add and manage tools enforce. */
 const ADMIN_SESSION: SessionData = {
   userId: ADMIN_USER_ID,
   username: 'admin-owner',
@@ -70,10 +71,11 @@ function fakeSessionStore(): SessionStore {
 
 /**
  * Neutral tool deps for the registration-level assertions: every store
- * answers empty and the unconfigured providers are null, so createMcpServer
- * registers the read and add tools without touching anything real. Each
- * tool's behaviour is tools.test.ts's job; the add stub answers
- * provider_not_configured, which is what an ungated add call produces.
+ * answers empty, the unconfigured providers are null, and the manage stub
+ * answers neutrally, so createMcpServer registers the read, add and manage
+ * tools without touching anything real. Each tool's behaviour is
+ * tools.test.ts's job; the add stub answers provider_not_configured, which
+ * is what an ungated add call produces.
  */
 function stubToolDeps(): McpToolDeps {
   return {
@@ -113,6 +115,14 @@ function stubToolDeps(): McpToolDeps {
       addArtist: async () => ({ status: 'not_found' }),
       addAuthor: async () => ({ status: 'not_found' }),
       addBook: async () => ({ status: 'not_found' }),
+    },
+    manage: {
+      setMonitored: async () => {},
+      assignQualityProfile: async () => null,
+      listQualityProfiles: async () => [],
+      triggerImport: async () => 'job-id',
+      triggerMetadataRefresh: async () => 'job-id',
+      triggerRegrade: async () => 'job-id',
     },
     logger: { error: vi.fn() } as unknown as Logger,
   };
@@ -204,9 +214,9 @@ describe('MCP endpoint (issue #216)', () => {
       version: SERVER_VERSION,
     });
     expect(client.getInstructions()).toBe(MCP_INSTRUCTIONS);
-    // The read tools (slice C) and add tools (slice D), registered through
-    // the real factory: the wire shape (names, converted input schemas,
-    // annotations) is what agents see. Manage tools land in slice E.
+    // The read tools (slice C), add tools (slice D) and manage tools (slice
+    // E), registered through the real factory: the wire shape (names,
+    // converted input schemas, annotations) is what agents see.
     const tools = await client.listTools();
     expect(tools.tools.map((tool) => tool.name)).toEqual([
       'search_library',
@@ -220,6 +230,12 @@ describe('MCP endpoint (issue #216)', () => {
       'add_artist',
       'add_author',
       'add_book',
+      'set_monitored',
+      'assign_quality_profile',
+      'list_quality_profiles',
+      'trigger_import',
+      'trigger_metadata_refresh',
+      'trigger_regrade',
     ]);
     const READ_TOOLS = new Set([
       'search_library',
@@ -228,12 +244,22 @@ describe('MCP endpoint (issue #216)', () => {
       'get_missing',
       'search_metadata',
       'search_releases',
+      'list_quality_profiles',
+    ]);
+    // The trigger tools queue work per call — not idempotent in effect,
+    // even though their fixed job ids/dedupe collapse concurrent ones.
+    const TRIGGER_TOOLS = new Set([
+      'trigger_import',
+      'trigger_metadata_refresh',
+      'trigger_regrade',
     ]);
     for (const tool of tools.tools) {
       expect(tool.annotations).toEqual(
         READ_TOOLS.has(tool.name)
           ? { readOnlyHint: true }
-          : { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+          : TRIGGER_TOOLS.has(tool.name)
+            ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+            : { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       );
     }
     expect(
@@ -251,6 +277,22 @@ describe('MCP endpoint (issue #216)', () => {
         tools.tools.find((tool) => tool.name === 'add_book')?.inputSchema?.properties ?? {},
       ),
     ).toEqual(['workKey']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'set_monitored')?.inputSchema?.properties ?? {},
+      ),
+    ).toEqual(['entity', 'id', 'monitored']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'assign_quality_profile')?.inputSchema
+          ?.properties ?? {},
+      ),
+    ).toEqual(['entity', 'id', 'profileId']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'trigger_import')?.inputSchema?.properties ?? {},
+      ),
+    ).toEqual(['module']);
 
     // The bearer path reaches real tool execution end to end.
     const missing = await client.callTool({ name: 'get_missing', arguments: {} });
@@ -316,6 +358,43 @@ describe('MCP endpoint (issue #216)', () => {
       arguments: { workKey: 'OL1W' },
     });
     expect(jsonText(reachedBook)).toEqual({ error: 'not_found' });
+    await adminClient.close();
+  });
+
+  it('gates the manage tools by role: user tokens are forbidden, admin tokens reach the service', async () => {
+    const { url } = await mount();
+    // Every slice-E tool is admin-gated: the user-role token passes auth
+    // but not the tool gate, on every one of them.
+    const { client: userClient, transport: userTransport } = sdkClient(url);
+    await userClient.connect(userTransport);
+    for (const [name, args] of [
+      ['set_monitored', { entity: 'series', id: ADMIN_USER_ID, monitored: true }],
+      ['assign_quality_profile', { entity: 'series', id: ADMIN_USER_ID, profileId: null }],
+      ['list_quality_profiles', { module: 'tv' }],
+      ['trigger_import', { module: 'tv' }],
+      ['trigger_metadata_refresh', { module: 'tv' }],
+      ['trigger_regrade', { module: 'tv' }],
+    ] as const) {
+      const gated = await userClient.callTool({ name, arguments: args });
+      expect(jsonText(gated)).toEqual({ error: 'forbidden' });
+    }
+    await userClient.close();
+
+    // The admin token passes the gate: the neutral manage stub answers, so
+    // the toggle comes back as the state the tool was told to set, and the
+    // trigger tools answer the stub's job id.
+    const { client: adminClient, transport: adminTransport } = sdkClient(url, ADMIN_TOKEN);
+    await adminClient.connect(adminTransport);
+    const toggled = await adminClient.callTool({
+      name: 'set_monitored',
+      arguments: { entity: 'series', id: ADMIN_USER_ID, monitored: true },
+    });
+    expect(jsonText(toggled)).toEqual({ id: ADMIN_USER_ID, monitored: true });
+    const triggered = await adminClient.callTool({
+      name: 'trigger_regrade',
+      arguments: { module: 'tv' },
+    });
+    expect(jsonText(triggered)).toEqual({ jobId: 'job-id' });
     await adminClient.close();
   });
 

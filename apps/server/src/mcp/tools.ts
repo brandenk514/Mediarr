@@ -2,9 +2,10 @@
  * MCP tools: the read-only surface agents use before any mutation (issue
  * #217, M16 slice C) — library search and detail, the TV calendar and
  * missing views, provider metadata search, and the indexer release fan-out
- * — plus the add-new mutations of slice D (issue #218), which track a
- * provider item as a monitored library row. The manage tools land with
- * slice E.
+ * — the add-new mutations of slice D (issue #218), which track a provider
+ * item as a monitored library row, and the manage mutations of slice E
+ * (issue #220) — the library toggles, the quality-profile assignments and
+ * the admin job triggers, all through the REST surface's own services.
  *
  * Two disciplines carry over from the REST routes: every success validates
  * against a shared DTO before serializing, and every failure answers a
@@ -15,8 +16,8 @@
  * escapes its known-error mapping.
  *
  * Deps are injected (module stores, metadata providers, the library search,
- * the indexer fan-out) — the same seam pattern the module routers use — so
- * tests run the tools against fakes. The stateless endpoint builds a fresh
+ * the indexer fan-out, the manage service) — the same seam pattern the
+ * module routers use — so tests run the tools against fakes. The stateless endpoint builds a fresh
  * McpServer per request and registers these tools on each; the deps
  * themselves are stateless and built once by app.ts.
  */
@@ -27,21 +28,28 @@ import {
   BOOK_BOOK_DETAIL_DTO,
   BOOK_LIBRARY_DETAIL_DTO,
   BOOK_METADATA_SEARCH_HIT,
+  BOOK_QUALITY_PROFILE_DTO,
   LIBRARY_SEARCH_RESPONSE,
   MCP_ADD_ARTIST_RESPONSE,
   MCP_ADD_AUTHOR_RESPONSE,
   MCP_ADD_BOOK_RESPONSE,
   MCP_ADD_MOVIE_RESPONSE,
   MCP_ADD_SERIES_RESPONSE,
+  MCP_ASSIGN_QUALITY_PROFILE_RESPONSE,
   MCP_CALENDAR_RESPONSE,
   MCP_MISSING_RESPONSE,
   MCP_RELEASE_SEARCH_RESPONSE,
+  MCP_SET_MONITORED_RESPONSE,
   MOVIE_LIBRARY_DETAIL_DTO,
   MOVIE_METADATA_SEARCH_HIT,
+  MOVIE_QUALITY_PROFILE_DTO,
   MUSIC_ALBUM_DETAIL_DTO,
   MUSIC_LIBRARY_DETAIL_DTO,
   MUSIC_METADATA_SEARCH_HIT,
+  MUSIC_QUALITY_PROFILE_DTO,
+  SYNC_JOB_DTO,
   TV_METADATA_SEARCH_HIT,
+  TV_QUALITY_PROFILE_DTO,
   TV_SERIES_DETAIL_DTO,
   type IndexerRelease,
 } from '@mediarr/shared';
@@ -74,6 +82,8 @@ import {
   type BooksMetadataProvider,
 } from '@mediarr/module-books';
 import type { Logger } from '../lib/logger.js';
+import { ManagementError } from '../management/service.js';
+import { QualityProfileError } from '../quality-profiles/service.js';
 import type { LibrarySearch } from './library-search.js';
 import type {
   AddArtistOutcome,
@@ -83,6 +93,7 @@ import type {
   AddRequestService,
   AddSeriesOutcome,
 } from './add-request.js';
+import type { McpManageService } from './manage.js';
 
 export interface McpToolDeps {
   librarySearch: LibrarySearch;
@@ -100,14 +111,16 @@ export interface McpToolDeps {
   indexerSearch?: IndexerSearch;
   /** The add-request service (slice D, #218/#219) behind the add tools. */
   addRequest: AddRequestService;
+  /** The manage service (slice E, #220) behind the manage tools. */
+  manage: McpManageService;
   logger: Logger;
 }
 
 /**
  * The caller a tool runs for — the session mcpAuthContext resolved, mapped
  * from the SDK's per-request AuthInfo (server.ts). Mutation tools gate on
- * `role`: slice D's add tools are admin-only, and slice E's manage tools
- * reuse the same seam.
+ * `role`: slice D's add tools and slice E's manage tools are admin-only
+ * through this seam.
  */
 export interface McpToolContext {
   userId: string;
@@ -148,6 +161,15 @@ type ToolErrorCode =
   | 'invalid_window'
   | 'window_order'
   | 'window_too_large'
+  // The manage service's static codes (#220): the toggles' and the
+  // assignment's entity codes, the assignment's unknown profile.
+  | 'series_not_found'
+  | 'movie_not_found'
+  | 'artist_not_found'
+  | 'album_not_found'
+  | 'author_not_found'
+  | 'book_not_found'
+  | 'unknown_profile'
   | 'internal_error'
   | TvMetadataError['reason']
   | MovieMetadataError['reason']
@@ -178,6 +200,35 @@ function metadataToolError(error: unknown): ToolErrorCode | null {
     error instanceof BooksMetadataError
   ) {
     return error.reason;
+  }
+  return null;
+}
+
+/**
+ * The codes the manage service's errors can carry (#220): the toggles' and
+ * the assignment's entity codes, the assignment's unknown profile, and the
+ * refresh trigger's provider gate. The whitelist keeps the tool vocabulary
+ * closed: any other code from those classes escapes to the guard instead.
+ */
+const MANAGE_ERROR_CODES: readonly string[] = [
+  'series_not_found',
+  'movie_not_found',
+  'artist_not_found',
+  'album_not_found',
+  'author_not_found',
+  'book_not_found',
+  'unknown_profile',
+  'provider_not_configured',
+];
+
+/**
+ * Map a management-service failure to its static reason code — the REST
+ * error mapper's discipline, minus the status (the MCP envelope carries
+ * codes only). Anything unmapped escapes to the tool guard.
+ */
+function manageToolError(error: unknown): ToolErrorCode | null {
+  if (error instanceof ManagementError || error instanceof QualityProfileError) {
+    return MANAGE_ERROR_CODES.includes(error.code) ? (error.code as ToolErrorCode) : null;
   }
   return null;
 }
@@ -262,6 +313,42 @@ const WORK_KEY_SCHEMA = z.string().regex(/^OL\d+W$/);
 const ADD_ARTIST_INPUT = z.object({ artistMbid: ARTIST_MBID_SCHEMA });
 const ADD_AUTHOR_INPUT = z.object({ authorKey: AUTHOR_KEY_SCHEMA });
 const ADD_BOOK_INPUT = z.object({ workKey: WORK_KEY_SCHEMA });
+
+// The entity kinds set_monitored covers (#220) — the six the REST API
+// toggles. The entity decides the module, so there is no redundant module
+// parameter and no invalid module+entity combination. Edition-level
+// monitoring has no schema support (book_editions carries no monitored
+// column) and movie collections keep their REST-only toggle.
+const MANAGE_ENTITY_SCHEMA = z.enum(['series', 'movie', 'artist', 'album', 'author', 'book']);
+// The entities quality profiles assign to (#205): music per artist, books
+// per author — the units those modules grade.
+const PROFILE_ENTITY_SCHEMA = z.enum(['series', 'movie', 'artist', 'author']);
+// Only the modules that carry a metadata-refresh job (#103/#36).
+const REFRESH_MODULE_SCHEMA = z.enum(['tv', 'movies']);
+
+const SET_MONITORED_INPUT = z.object({
+  entity: MANAGE_ENTITY_SCHEMA,
+  id: LIBRARY_ID_SCHEMA,
+  monitored: z.boolean(),
+});
+const ASSIGN_QUALITY_PROFILE_INPUT = z.object({
+  entity: PROFILE_ENTITY_SCHEMA,
+  id: LIBRARY_ID_SCHEMA,
+  /** Null resets the entity to its module's default profile (#205). */
+  profileId: LIBRARY_ID_SCHEMA.nullable(),
+});
+const LIST_QUALITY_PROFILES_INPUT = z.object({ module: MODULE_SCHEMA });
+const TRIGGER_IMPORT_INPUT = z.object({ module: MODULE_SCHEMA });
+const TRIGGER_METADATA_REFRESH_INPUT = z.object({ module: REFRESH_MODULE_SCHEMA });
+const TRIGGER_REGRADE_INPUT = z.object({ module: MODULE_SCHEMA });
+
+/** The per-module profile DTO the list tool validates its rows against. */
+const MODULE_PROFILE_DTO = {
+  tv: TV_QUALITY_PROFILE_DTO,
+  movies: MOVIE_QUALITY_PROFILE_DTO,
+  music: MUSIC_QUALITY_PROFILE_DTO,
+  books: BOOK_QUALITY_PROFILE_DTO,
+} as const;
 
 /** Default search_library cap per entity type; the REST grids paginate none. */
 const SEARCH_LIMIT_DEFAULT = 25;
@@ -751,6 +838,155 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
               }),
             );
         }
+      },
+    },
+    {
+      name: 'set_monitored',
+      description:
+        'Set or clear an entity\'s monitored flag — the toggle the web UI\'s library pages use. ' +
+        'entity picks the kind: series (tv), movie (movies), artist or album (music), author or ' +
+        'book (books). Monitored entities feed the wanted and auto-search sweeps; unmonitored ' +
+        'ones are skipped until re-enabled. Admin tokens only. Answers an <entity>_not_found ' +
+        'code (series_not_found, album_not_found, …) when no such entity has the id.',
+      inputSchema: SET_MONITORED_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = SET_MONITORED_INPUT.parse(args);
+        try {
+          await deps.manage.setMonitored(input.entity, input.id, input.monitored);
+        } catch (error) {
+          const reason = manageToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        return toolResult(
+          MCP_SET_MONITORED_RESPONSE.parse({ id: input.id, monitored: input.monitored }),
+        );
+      },
+    },
+    {
+      name: 'assign_quality_profile',
+      description:
+        'Assign a quality profile to an entity — the profile deciding which qualities the wanted ' +
+        'searches and regrades accept. entity picks the kind: series (tv), movie (movies), artist ' +
+        '(music), author (books) — music and books assign per artist/author, the units those ' +
+        'modules grade. profileId comes from list_quality_profiles; null resets the entity to its ' +
+        'module\'s default profile. Like the REST path, the assignment queues the module\'s ' +
+        're-grade sweep. Admin tokens only. Answers <entity>_not_found or unknown_profile.',
+      inputSchema: ASSIGN_QUALITY_PROFILE_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = ASSIGN_QUALITY_PROFILE_INPUT.parse(args);
+        let profileId: string | null;
+        try {
+          profileId = await deps.manage.assignQualityProfile(
+            input.entity,
+            input.id,
+            input.profileId,
+          );
+        } catch (error) {
+          const reason = manageToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+        return toolResult(
+          MCP_ASSIGN_QUALITY_PROFILE_RESPONSE.parse({ id: input.id, profileId }),
+        );
+      },
+    },
+    {
+      name: 'list_quality_profiles',
+      description:
+        'List a module\'s quality profiles — id, name, isDefault, the accepted qualities and ' +
+        'upgradeAllowed. assign_quality_profile consumes the ids; the seeded default ("Any") is ' +
+        'what a null assignment falls back to. Admin tokens only.',
+      inputSchema: LIST_QUALITY_PROFILES_INPUT.shape,
+      annotations: { readOnlyHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = LIST_QUALITY_PROFILES_INPUT.parse(args);
+        const profiles = await deps.manage.listQualityProfiles(input.module);
+        // The parse validates the rows against the module's criteria
+        // schema — stored rows are always written by the profile service,
+        // so a failure here means data corruption and the guard answers it.
+        const schema = MODULE_PROFILE_DTO[input.module];
+        return toolResult(z.array(schema).parse(profiles));
+      },
+    },
+    {
+      name: 'trigger_import',
+      description:
+        'Queue a module\'s library import — turns the items already synced from the media servers ' +
+        'into library entries, matching tracked ones and creating the rest. It neither scans the ' +
+        'disk nor syncs the media servers first. The same job the web UI triggers and the ' +
+        'post-sync chain queues: a trigger ' +
+        'meeting a running import collapses into it or queues one follow-up pass, so repeat ' +
+        'calls cannot amplify work. Admin tokens only. Answers jobId — the id of the job that ' +
+        'will run.',
+      inputSchema: TRIGGER_IMPORT_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = TRIGGER_IMPORT_INPUT.parse(args);
+        const jobId = await deps.manage.triggerImport(input.module);
+        return toolResult(SYNC_JOB_DTO.parse({ jobId }));
+      },
+    },
+    {
+      name: 'trigger_metadata_refresh',
+      description:
+        'Queue a module\'s metadata-refresh sweep — updates tracked series and movie metadata ' +
+        'from TMDB. Only tv and movies have one. Without a TMDB API key the job would be a ' +
+        'no-op and the tool answers provider_not_configured. Admin tokens only. Answers jobId.',
+      inputSchema: TRIGGER_METADATA_REFRESH_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = TRIGGER_METADATA_REFRESH_INPUT.parse(args);
+        try {
+          const jobId = await deps.manage.triggerMetadataRefresh(input.module);
+          return toolResult(SYNC_JOB_DTO.parse({ jobId }));
+        } catch (error) {
+          const reason = manageToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      name: 'trigger_regrade',
+      description:
+        'Queue a module\'s re-grade sweep — re-parses the quality tokens of tracked files and ' +
+        'rewrites the stored quality where it differs. Idempotent; the same job profile edits ' +
+        'queue best-effort, and the fixed job id collapses concurrent triggers into one. Admin ' +
+        'tokens only. Answers jobId.',
+      inputSchema: TRIGGER_REGRADE_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = TRIGGER_REGRADE_INPUT.parse(args);
+        const jobId = await deps.manage.triggerRegrade(input.module);
+        return toolResult(SYNC_JOB_DTO.parse({ jobId }));
       },
     },
   ];
