@@ -6,12 +6,15 @@ import { api } from '../../lib/api';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
 import { useAuth } from '../../lib/auth';
 import { inputClass, labelClass, secondaryButtonClass, userErrorText } from './helpers';
+import { ErrorMessage } from '../../components/Message';
+import { useFormFocus } from '../../lib/form-focus';
 
 export function UsersManager() {
   const queryClient = useQueryClient();
   const { user: actingUser } = useAuth();
   const users = useQuery({ queryKey: ['users'], queryFn: api.users });
   const [showForm, setShowForm] = useState(false);
+  const formFocus = useFormFocus(showForm ? 'new' : null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const roleMutation = useMutation({
@@ -31,7 +34,7 @@ export function UsersManager() {
 
   return (
     <div className="space-y-4">
-      {users.isError && <p className="text-sm text-red-400">{userErrorText(users.error)}</p>}
+      {users.isError && <ErrorMessage>{userErrorText(users.error)}</ErrorMessage>}
 
       <ul className="space-y-2">
         {users.data?.map((user) => {
@@ -96,21 +99,25 @@ export function UsersManager() {
         })}
       </ul>
 
-      {actionError && <p className="text-sm text-red-400">{actionError}</p>}
+      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
       {showForm ? (
-        <CreateUserForm
-          onSaved={() => {
-            refresh();
-            setShowForm(false);
-          }}
-          onCancel={() => setShowForm(false)}
-        />
+        <div ref={formFocus.formRef}>
+          <CreateUserForm
+            onSaved={() => {
+              refresh();
+              setShowForm(false);
+            }}
+            onCancel={() => setShowForm(false)}
+          />
+        </div>
       ) : (
         <button
+          ref={formFocus.addButtonRef}
           type="button"
           className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
           onClick={() => {
+            formFocus.openedFrom(null);
             setActionError(null);
             setShowForm(true);
           }}
@@ -199,7 +206,7 @@ function CreateUserForm({
           className={inputClass}
         />
       </div>
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
       <div className="flex gap-2 pt-1">
         <button
           type="submit"

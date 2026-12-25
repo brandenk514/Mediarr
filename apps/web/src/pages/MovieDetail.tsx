@@ -19,6 +19,8 @@ import {
 } from '../lib/grab-helpers';
 import { movieIdentifyConfirmLabel, movieManagementErrorText } from './movie-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
+import { ErrorMessage } from '../components/Message';
+import { usePageTitle } from '../lib/page-title';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -48,6 +50,7 @@ export default function MovieDetail() {
     queryFn: () => api.movieLibraryDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.title ?? 'Movie');
 
   return (
     <div className="space-y-8">
@@ -59,11 +62,11 @@ export default function MovieDetail() {
       </Link>
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Movie not found.'
             : 'Could not load the movie.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading movie…</p>}
 
@@ -257,7 +260,7 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
           </div>
         </div>
       </section>
@@ -376,14 +379,14 @@ function MovieDetailBody({ detail, isAdmin }: { detail: MovieLibraryDetailDto; i
           </form>
 
           {searchMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {movieManagementErrorText(searchMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {identifyMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {movieManagementErrorText(identifyMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {panelMode === 'replace' && detail.tmdbId !== null && pendingReplace !== null && (
             <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">

@@ -9,6 +9,7 @@ import type { ModuleVisibilityRequest } from '@mediarr/shared';
 import { api } from '../../lib/api';
 import { WEB_ONLY_MODULES } from './module-config';
 import { moduleVisibilityErrorText } from './helpers';
+import { ErrorMessage } from '../../components/Message';
 
 export function ModuleVisibilityManager() {
   const queryClient = useQueryClient();
@@ -68,9 +69,9 @@ export function ModuleVisibilityManager() {
 
   if (visibility.isError || modules.isError) {
     return (
-      <p className="text-sm text-red-400">
+      <ErrorMessage>
         {moduleVisibilityErrorText(visibility.error ?? modules.error)}
-      </p>
+      </ErrorMessage>
     );
   }
 
@@ -112,7 +113,7 @@ export function ModuleVisibilityManager() {
           );
         })}
       </ul>
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
   );
 }

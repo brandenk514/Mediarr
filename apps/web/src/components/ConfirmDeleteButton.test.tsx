@@ -82,6 +82,21 @@ describe('ConfirmDeleteButton (issue #302)', () => {
     expect(confirm).toHaveFocus();
   });
 
+  it('gives focus back to Delete when dismissed', async () => {
+    const user = userEvent.setup();
+    render(<ConfirmDeleteButton itemName="admin" consequence="Gone." onConfirm={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Delete' });
+
+    await user.click(button);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(button).toHaveFocus();
+
+    await user.click(button);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
   it('does not open when disabled', () => {
     const onConfirm = vi.fn();
     render(

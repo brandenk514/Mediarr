@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { inputClass, labelClass, userErrorText } from './helpers';
+import { ErrorMessage, SuccessMessage } from '../../components/Message';
 
 export function ChangePasswordForm() {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -90,14 +91,14 @@ export function ChangePasswordForm() {
         </div>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <ErrorMessage>
           {error}
-        </p>
+        </ErrorMessage>
       )}
       {saved && (
-        <p role="status" className="text-sm text-emerald-400">
+        <SuccessMessage>
           Password changed — other devices have been signed out.
-        </p>
+        </SuccessMessage>
       )}
       <button
         type="submit"

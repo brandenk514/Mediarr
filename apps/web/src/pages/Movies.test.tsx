@@ -226,3 +226,36 @@ describe('movies wanted view (issue #38)', () => {
     expect(await screen.findByText('Could not load your wanted list.')).toBeInTheDocument();
   });
 });
+
+describe('Movies accessibility', () => {
+  function renderMovies() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <Movies />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('names the monitored state of each card (#390)', async () => {
+    vi.mocked(api.movieLibrary).mockResolvedValue({
+      movies: [movieItem(), movieItem({ id: 'movie-2', title: 'Inception', monitored: false })],
+    });
+    renderMovies();
+
+    expect(await screen.findByRole('link', { name: /The Matrix.*Monitored/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Inception.*Not monitored/ })).toBeInTheDocument();
+    // Told apart by shape as well: only the monitored dot is filled.
+    expect(screen.getByRole('img', { name: 'Monitored' })).toHaveClass('bg-emerald-500');
+    expect(screen.getByRole('img', { name: 'Not monitored' }).className).not.toMatch(/bg-/);
+  });
+
+  it('announces a load failure (#391)', async () => {
+    vi.mocked(api.movieLibrary).mockRejectedValue(new Error('offline'));
+    renderMovies();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your movies.');
+  });
+});

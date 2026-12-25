@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NamingConfig, NamingPreview } from './module-config';
 import { inputClass, labelClass, secondaryButtonClass } from './helpers';
+import { ErrorMessage, SuccessMessage } from '../../components/Message';
 
 /** Naming-preview debounce (ms) — renders the in-progress format live (#112). */
 const NAMING_PREVIEW_DEBOUNCE_MS = 300;
@@ -110,7 +111,7 @@ export function NamingManager<TLibrary>({ config }: { config: NamingConfig<TLibr
     <div className="space-y-4">
       <p className="text-sm text-zinc-400">{config.description}</p>
       {naming.isError && (
-        <p className="text-sm text-red-400">{config.errorText(naming.error)}</p>
+        <ErrorMessage>{config.errorText(naming.error)}</ErrorMessage>
       )}
 
       <div>
@@ -164,21 +165,21 @@ export function NamingManager<TLibrary>({ config }: { config: NamingConfig<TLibr
             )}
           </div>
         ) : previewError !== null ? (
-          <p className="text-sm text-red-400">{previewError}</p>
+          <ErrorMessage>{previewError}</ErrorMessage>
         ) : (
           <p className="text-sm text-zinc-500">Rendering…</p>
         )}
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <ErrorMessage>
           {error}
-        </p>
+        </ErrorMessage>
       )}
       {saved && (
-        <p role="status" className="text-sm text-emerald-400">
+        <SuccessMessage>
           Format saved.
-        </p>
+        </SuccessMessage>
       )}
 
       <div className="flex gap-2">

@@ -23,6 +23,7 @@ import AlbumDetail from './pages/AlbumDetail';
 import Books from './pages/Books';
 import AuthorDetail from './pages/AuthorDetail';
 import BookDetail from './pages/BookDetail';
+import { usePageTitle } from './lib/page-title';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,6 +37,7 @@ const queryClient = new QueryClient({
 const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
 
 function NotFound() {
+  usePageTitle('Page not found');
   return (
     <div className="space-y-4 py-12 text-center">
       <h1 className="text-2xl font-bold tracking-tight">Page not found</h1>

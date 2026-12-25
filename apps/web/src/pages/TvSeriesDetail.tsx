@@ -23,6 +23,9 @@ import {
   grabStatusText,
   type GrabErrorLabels,
 } from '../lib/grab-helpers';
+import { ErrorMessage, SuccessMessage } from '../components/Message';
+import { OnDiskDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 const grabErrorLabels: GrabErrorLabels = { module: 'TV', scope: 'series' };
 
@@ -52,6 +55,7 @@ export default function TvSeriesDetail() {
     queryFn: () => api.tvSeriesDetail(id ?? ''),
     enabled: id !== undefined,
   });
+  usePageTitle(detail.data?.title ?? 'Series');
 
   return (
     <div className="space-y-8">
@@ -63,11 +67,11 @@ export default function TvSeriesDetail() {
       </Link>
 
       {detail.isError && (
-        <p className="text-sm text-red-400">
+        <ErrorMessage>
           {detail.error instanceof ApiError && detail.error.status === 404
             ? 'Series not found.'
             : 'Could not load the series.'}
-        </p>
+        </ErrorMessage>
       )}
       {detail.isLoading && <p className="text-sm text-zinc-500">Loading series…</p>}
 
@@ -265,9 +269,9 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
               </div>
             )}
 
-            {actionError !== null && <p className="text-sm text-red-400">{actionError}</p>}
+            {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
             {replaceSummary !== null && (
-              <p className="text-sm text-emerald-400">{replaceSummary}</p>
+              <SuccessMessage>{replaceSummary}</SuccessMessage>
             )}
           </div>
         </div>
@@ -388,14 +392,14 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
           </form>
 
           {searchMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {seriesManagementErrorText(searchMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {identifyMutation.isError && (
-            <p className="text-sm text-red-400">
+            <ErrorMessage>
               {seriesManagementErrorText(identifyMutation.error)}
-            </p>
+            </ErrorMessage>
           )}
           {panelMode === 'replace' && detail.tmdbId !== null && pendingReplace !== null && (
             <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
@@ -533,12 +537,7 @@ function SeriesDetailBody({ detail, isAdmin }: { detail: TvSeriesDetailDto; isAd
                       {episodeBadge}
                     </span>
                   )}
-                  <span
-                    className={`size-1.5 shrink-0 rounded-full ${
-                      episode.hasFile ? 'bg-emerald-500' : 'bg-zinc-600'
-                    }`}
-                    title={episode.hasFile ? 'On disk' : 'No file'}
-                  />
+                  <OnDiskDot hasFile={episode.hasFile} />
                 </li>
               );
             })}

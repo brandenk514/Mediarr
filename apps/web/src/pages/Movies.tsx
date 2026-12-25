@@ -4,6 +4,9 @@ import { Link } from 'react-router-dom';
 import type { MovieDto, MovieLibraryItemDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { needsIdentifyLabel, posterInitial, qualityBadgeText } from '../lib/media-helpers';
+import { ErrorMessage } from '../components/Message';
+import { MonitoredDot } from '../components/StatusDot';
+import { usePageTitle } from '../lib/page-title';
 
 /**
  * Movie page (issue #38): the tracked library renders as the same Seerr-style
@@ -15,6 +18,7 @@ import { needsIdentifyLabel, posterInitial, qualityBadgeText } from '../lib/medi
 type MoviesView = 'library' | 'wanted';
 
 export default function Movies() {
+  usePageTitle('Movies');
   const [view, setView] = useState<MoviesView>('library');
 
   return (
@@ -69,7 +73,7 @@ function MovieLibrary() {
 
   return (
     <section className="space-y-4">
-      {library.isError && <p className="text-sm text-red-400">Could not load your movies.</p>}
+      {library.isError && <ErrorMessage>Could not load your movies.</ErrorMessage>}
       {library.isLoading && <p className="text-sm text-zinc-500">Loading movies…</p>}
       {library.data && library.data.movies.length === 0 && (
         <p className="text-sm text-zinc-500">No movies tracked yet.</p>
@@ -137,12 +141,7 @@ function MovieCard({ item }: { item: MovieLibraryItemDto }) {
               {identify}
             </span>
           )}
-          <span
-            className={`size-1.5 rounded-full ${
-              item.monitored ? 'bg-emerald-500' : 'bg-zinc-600'
-            }`}
-            title={item.monitored ? 'Monitored' : 'Not monitored'}
-          />
+          <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
     </Link>
@@ -156,7 +155,7 @@ function WantedList() {
   // One gate for the load states: both sections render from the same
   // response, so a failure or the loading pass replaces the whole view.
   if (wanted.isError) {
-    return <p className="text-sm text-red-400">Could not load your wanted list.</p>;
+    return <ErrorMessage>Could not load your wanted list.</ErrorMessage>;
   }
   if (wanted.isLoading) {
     return <p className="text-sm text-zinc-500">Loading…</p>;

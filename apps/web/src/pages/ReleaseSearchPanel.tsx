@@ -7,6 +7,7 @@ import {
   releaseSearchFailureNote,
   seedersLabel,
 } from '../lib/media-helpers';
+import { ErrorMessage } from '../components/Message';
 
 const secondaryButtonClass =
   'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40';
@@ -123,13 +124,15 @@ export function ReleaseSearchPanel({
       </form>
 
       {searchMutation.isError && (
-        <p className="text-sm text-red-400">{releaseSearchErrorText(searchMutation.error)}</p>
+        <ErrorMessage>{releaseSearchErrorText(searchMutation.error)}</ErrorMessage>
       )}
 
       {result !== undefined && (
         <>
           {failureNote !== null && (
-            <p className="text-sm text-amber-400">{failureNote}</p>
+            <p role="status" className="text-sm text-amber-400">
+              {failureNote}
+            </p>
           )}
           {result.results.length === 0 && (
             <p className="text-sm text-zinc-500">No releases found.</p>
@@ -147,9 +150,9 @@ export function ReleaseSearchPanel({
                     {grab !== undefined &&
                       grabMutation.isError &&
                       grabMutation.variables === release && (
-                        <p className="text-xs text-red-400">
+                        <ErrorMessage className="text-xs">
                           {grab.errorText(grabMutation.error)}
-                        </p>
+                        </ErrorMessage>
                       )}
                   </div>
                   {grab !== undefined && (

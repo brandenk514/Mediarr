@@ -9,8 +9,10 @@ import { IndexersManager } from './IndexersManager';
 import { LibrariesManager } from './LibrariesManager';
 import { MediaServersManager } from './MediaServersManager';
 import { RootFoldersManager } from './RootFoldersManager';
+import { usePageTitle } from '../../lib/page-title';
 
 export default function InfrastructureTab() {
+  usePageTitle('Infrastructure · Settings');
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
 
