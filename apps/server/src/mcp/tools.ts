@@ -928,8 +928,10 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
     {
       name: 'trigger_import',
       description:
-        'Queue a module\'s library-import sweep — the scan that matches files on disk to tracked ' +
-        'entities. The same job the web UI triggers and the post-sync chain queues: a trigger ' +
+        'Queue a module\'s library import — turns the items already synced from the media servers ' +
+        'into library entries, matching tracked ones and creating the rest. It neither scans the ' +
+        'disk nor syncs the media servers first. The same job the web UI triggers and the ' +
+        'post-sync chain queues: a trigger ' +
         'meeting a running import collapses into it or queues one follow-up pass, so repeat ' +
         'calls cannot amplify work. Admin tokens only. Answers jobId — the id of the job that ' +
         'will run.',

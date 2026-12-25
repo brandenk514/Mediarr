@@ -1328,6 +1328,16 @@ describe('MCP manage tools (issue #220)', () => {
     });
   }
 
+  it('describes trigger_import as an import of synced media-server items, not a disk scan', () => {
+    // Agents pick tools by description: the import engines read the synced
+    // media_items rows and never touch the filesystem.
+    const description = createMcpTools(stubDeps()).find(
+      (definition) => definition.name === 'trigger_import',
+    )?.description;
+    expect(description).toContain('synced from the media servers');
+    expect(description).not.toContain('files on disk');
+  });
+
   const MANAGE_CALLS = [
     ['set_monitored', { entity: 'series', id: SERIES_ID, monitored: true }],
     ['assign_quality_profile', { entity: 'series', id: SERIES_ID, profileId: null }],
