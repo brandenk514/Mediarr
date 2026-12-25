@@ -10,8 +10,12 @@ import {
   createMovieLibraryStore,
   createMovieRefreshStore,
 } from '@mediarr/module-movies';
-import { createMusicLibraryStore } from '@mediarr/module-music';
-import { createBooksLibraryStore } from '@mediarr/module-books';
+import {
+  createMusicAddStore,
+  createMusicImportStore,
+  createMusicLibraryStore,
+} from '@mediarr/module-music';
+import { createBooksAddStore, createBooksLibraryStore } from '@mediarr/module-books';
 import { mcpAuthContext } from '../mcp/auth.js';
 import { mcpRoutes } from '../mcp/routes.js';
 import { createMcpServer } from '../mcp/server.js';
@@ -34,17 +38,19 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
   // providers plus the write and refresh surfaces. Built once; the
   // endpoint's per-request servers register the same stateless tools
   // against them.
-  // The series/movie read surfaces back both the tools' get_item and the
-  // add tools' detail answers — one instance each, shared.
+  // The library read surfaces back both the tools' get_item and the add
+  // tools' detail answers — one instance each, shared.
   const mcpSeriesStore = createTvSeriesStore(deps.db);
   const mcpMovieStore = createMovieLibraryStore(deps.db);
+  const mcpMusicStore = createMusicLibraryStore(deps.db);
+  const mcpBooksStore = createBooksLibraryStore(deps.db);
   const mcpToolDeps: McpToolDeps = {
     librarySearch: createDbLibrarySearch(deps.db),
     tvSeriesStore: mcpSeriesStore,
     tvCalendarStore: createTvCalendarStore(deps.db),
     movieLibraryStore: mcpMovieStore,
-    musicLibraryStore: createMusicLibraryStore(deps.db),
-    booksLibraryStore: createBooksLibraryStore(deps.db),
+    musicLibraryStore: mcpMusicStore,
+    booksLibraryStore: mcpBooksStore,
     ...deps.metadataProviders,
     indexerSearch: deps.moduleCtx.indexerSearch,
     addRequest: createAddRequestService({
@@ -57,6 +63,13 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
       movieRefreshStore: createMovieRefreshStore(deps.db),
       tvSeriesStore: mcpSeriesStore,
       movieLibraryStore: mcpMovieStore,
+      musicMetadataProvider: deps.metadataProviders.musicMetadataProvider,
+      booksMetadataProvider: deps.metadataProviders.booksMetadataProvider,
+      musicAddStore: createMusicAddStore(deps.db),
+      musicImportStore: createMusicImportStore(deps.db),
+      booksAddStore: createBooksAddStore(deps.db),
+      musicLibraryStore: mcpMusicStore,
+      booksLibraryStore: mcpBooksStore,
       logger: deps.logger,
     }),
     logger: deps.logger,

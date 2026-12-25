@@ -1990,6 +1990,25 @@ export const MUSIC_LIBRARY_DETAIL_DTO = z.object({
 });
 export type MusicLibraryDetailDto = z.infer<typeof MUSIC_LIBRARY_DETAIL_DTO>;
 
+/**
+ * An MCP add-artist outcome (M16 slice D2, issue #219): the same contract
+ * MCP_ADD_SERIES_RESPONSE's `created` carries — re-adding is idempotent
+ * and never errors — with the detail get_item answers for the library id,
+ * so an agent can chain the manage tools straight off an add.
+ */
+export const MCP_ADD_ARTIST_RESPONSE = z.object({
+  created: z.boolean(),
+  /**
+   * False when the provider failed before every album was in: the artist is
+   * tracked, and only re-adding it fetches the rest.
+   */
+  albumsSeeded: z.boolean(),
+  /** How many albums this call added, and so queued for auto-search. */
+  albumsAdded: z.number().int(),
+  artist: MUSIC_LIBRARY_DETAIL_DTO,
+});
+export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
+
 export const MUSIC_ALBUM_DETAIL_DTO = z.object({
   album: MUSIC_ALBUM_DTO,
   tracks: z.array(MUSIC_TRACK_DTO),
@@ -2044,6 +2063,17 @@ export const MUSIC_METADATA_RELEASE_REF = z.object({
   disambiguation: z.string().nullable(),
 });
 export type MusicMetadataReleaseRef = z.infer<typeof MUSIC_METADATA_RELEASE_REF>;
+
+/**
+ * One entry of an artist's full discography (issue #219). The type and the
+ * year tell release groups with the same title apart: an album and its
+ * title track's single share theirs.
+ */
+export interface MusicReleaseGroupRef extends MusicMetadataReleaseRef {
+  /** MB primary type ("Album", "Single", "EP", …); null when unset. */
+  primaryType: string | null;
+  firstReleaseYear: number | null;
+}
 
 /**
  * Full artist details from MusicBrainz (M6, issue #39). MusicBrainz stores
@@ -2353,6 +2383,33 @@ export const BOOK_BOOK_DETAIL_DTO = z.object({
   editions: z.array(BOOK_EDITION_DTO),
 });
 export type BookBookDetailDto = z.infer<typeof BOOK_BOOK_DETAIL_DTO>;
+
+/**
+ * The MCP add-author and add-book outcomes (M16 slice D2, issue #219):
+ * the same contract MCP_ADD_SERIES_RESPONSE's `created` carries —
+ * re-adding is idempotent and never errors — with the detail get_item
+ * answers for the library id.
+ */
+export const MCP_ADD_AUTHOR_RESPONSE = z.object({
+  created: z.boolean(),
+  /**
+   * False when the provider failed before the books were in: the author is
+   * tracked, and only re-adding it fetches them.
+   */
+  booksSeeded: z.boolean(),
+  /** How many books this call added, and so queued for auto-search. */
+  booksAdded: z.number().int(),
+  author: BOOK_LIBRARY_DETAIL_DTO,
+});
+export type McpAddAuthorResponse = z.infer<typeof MCP_ADD_AUTHOR_RESPONSE>;
+
+export const MCP_ADD_BOOK_RESPONSE = z.object({
+  created: z.boolean(),
+  /** Auto-search skips every book of an author who is not monitored. */
+  authorMonitored: z.boolean(),
+  book: BOOK_BOOK_DETAIL_DTO,
+});
+export type McpAddBookResponse = z.infer<typeof MCP_ADD_BOOK_RESPONSE>;
 
 /**
  * A book search hit from OpenLibrary (M7, issue #43). Search answers with

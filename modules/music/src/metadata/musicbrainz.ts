@@ -3,6 +3,7 @@ import type {
   MusicAlbumMetadata,
   MusicMetadata,
   MusicMetadataSearchHit,
+  MusicReleaseGroupRef,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
 import { MusicMetadataError, type MusicMetadataProvider } from './types.js';
@@ -47,6 +48,8 @@ const MAX_QUEUED_REQUESTS = 8;
 /** MB's UA policy wants "App/Version (contact)"; the repo URL is the contact. */
 const DEFAULT_USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const SEARCH_PAGE_SIZE = 20;
+/** The most entries MusicBrainz answers per browse request. */
+const BROWSE_PAGE_SIZE = 100;
 
 export interface MusicBrainzClientOptions {
   /** Injectable for tests; defaults to global fetch. */
@@ -106,6 +109,19 @@ const artistSchema = z.object({
   'release-groups': z
     .array(z.object({ id: z.string(), title: z.string(), disambiguation: looseField }))
     .nullish(),
+});
+
+const releaseGroupBrowseSchema = z.object({
+  'release-group-count': z.number().int(),
+  'release-groups': z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      disambiguation: looseField,
+      'primary-type': looseField,
+      'first-release-date': looseField,
+    }),
+  ),
 });
 
 const releaseGroupSchema = z.object({
@@ -477,6 +493,35 @@ export function createMusicBrainzClient(
           disambiguation: toNullableString(group.disambiguation),
         })),
       };
+    },
+
+    async listReleaseGroups(artistMbid: string): Promise<MusicReleaseGroupRef[]> {
+      const artist = toPathMbid(artistMbid, 'artist MBID');
+      const groups: MusicReleaseGroupRef[] = [];
+      for (let offset = 0; ; offset += BROWSE_PAGE_SIZE) {
+        const url = buildMbUrl(['release-group'], {
+          artist,
+          // What the MusicBrainz site lists itself: without it, a live act
+          // brings hundreds of bootleg-only entries.
+          'release-group-status': 'website-default',
+          limit: String(BROWSE_PAGE_SIZE),
+          offset: String(offset),
+        });
+        const body = await request(url, releaseGroupBrowseSchema);
+        const page = body['release-groups'];
+        for (const group of page) {
+          groups.push({
+            releaseGroupId: group.id,
+            title: group.title,
+            disambiguation: toNullableString(group.disambiguation),
+            primaryType: toNullableString(group['primary-type']),
+            firstReleaseYear: toYear(group['first-release-date']),
+          });
+        }
+        if (page.length === 0 || offset + page.length >= body['release-group-count']) {
+          return groups;
+        }
+      }
     },
 
     async getAlbum(releaseGroupId: string): Promise<MusicAlbumMetadata | null> {

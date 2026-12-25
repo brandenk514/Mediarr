@@ -28,9 +28,11 @@ export interface MusicWantedStore {
    * sweep uses (#26's posture: media-item-linked rows are managed by the
    * sync/attribution flow, never auto-searched) — and carrying at least
    * one track without a file, or no tracks at all (a synced container
-   * without track items is missing too). Album rows always arrive with
-   * their tracks (import and sync create them together), so a file-less
-   * track IS the missing state; a complete album is never re-searched —
+   * without track items is missing too). Album rows arrive with their
+   * tracks when import and sync create them together, and file-less when
+   * the MCP add flow seeds them (#219), so a file-less track — or a
+   * track-less album — IS the missing state; a complete album is never
+   * re-searched —
    * below-cutoff upgrades stay manual, like #145. Not searched within
    * the cooldown; never-searched albums sort first, so a backlog of
    * unmatchable releases can't starve the queue.

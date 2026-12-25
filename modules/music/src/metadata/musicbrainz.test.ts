@@ -359,6 +359,59 @@ describe('createMusicBrainzClient — parsing', () => {
   });
 });
 
+describe('createMusicBrainzClient — listReleaseGroups', () => {
+  const page = (count: number, from: number, size: number) => ({
+    status: 200,
+    body: {
+      'release-group-count': count,
+      'release-groups': Array.from({ length: size }, (_, index) => ({
+        id: `group-${from + index}`,
+        title: `Album ${from + index}`,
+        'primary-type': index === 0 ? 'Single' : null,
+        'first-release-date': index === 0 ? '1996-03-11' : '',
+      })),
+    },
+  });
+  const quick = { minRequestIntervalMs: 0 };
+
+  it('pages through the whole discography', async () => {
+    const { impl, urls } = fakeFetch([page(106, 0, 100), page(106, 100, 6)]);
+
+    const groups = await createMusicBrainzClient({ fetchImpl: impl, ...quick }).listReleaseGroups(
+      ARTIST_MBID,
+    );
+
+    expect(groups).toHaveLength(106);
+    expect(groups[0]).toEqual({
+      releaseGroupId: 'group-0',
+      title: 'Album 0',
+      disambiguation: null,
+      primaryType: 'Single',
+      firstReleaseYear: 1996,
+    });
+    expect(groups[1]).toMatchObject({ primaryType: null, firstReleaseYear: null });
+    expect(urls.map((url) => new URL(url).searchParams.get('offset'))).toEqual(['0', '100']);
+    expect(new URL(urls[0] ?? '').searchParams.get('artist')).toBe(ARTIST_MBID);
+  });
+
+  it('stops at an empty page even when the count promises more', async () => {
+    const { impl, urls } = fakeFetch([page(300, 0, 100), page(300, 0, 0)]);
+
+    await expect(
+      createMusicBrainzClient({ fetchImpl: impl, ...quick }).listReleaseGroups(ARTIST_MBID),
+    ).resolves.toHaveLength(100);
+    expect(urls).toHaveLength(2);
+  });
+
+  it('fails as a whole when a later page fails', async () => {
+    const { impl } = fakeFetch([page(106, 0, 100), { status: 503 }]);
+
+    await expect(
+      createMusicBrainzClient({ fetchImpl: impl, ...quick }).listReleaseGroups(ARTIST_MBID),
+    ).rejects.toMatchObject({ reason: 'rate_limited' });
+  });
+});
+
 describe('createMusicBrainzClient — error mapping', () => {
   const errorCases: Array<[number, string]> = [
     [404, 'not_found'],

@@ -30,8 +30,8 @@ export interface BookWantedStore {
    * to the edition level because the books library's files live on the
    * editions: a book is missing when NO edition has a file_path, and not
    * sync-managed when NO edition has a media_item_id (the #175 import
-   * engine writes both columns together). Books have no add-book flow —
-   * the import engine is the only row writer — so like music (#161) a
+   * engine writes both columns together). The MCP add flow seeds file-less
+   * book rows the same way music's does (#219), so like music (#161) a
    * file-less book IS the missing state; a book with a file is never
    * re-searched — below-cutoff upgrades stay manual, like #145/#161. Not
    * searched within the cooldown; never-searched books sort first, so a
