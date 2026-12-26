@@ -9,7 +9,14 @@ export default defineConfig({
   description:
     'Self-hosted media management suite for TV, movies, music, and books — modular, Postgres + Redis backed, one app instead of five.',
   base: '/Mediarr/',
+  // docs/design is a reference for contributors, not part of the site.
+  srcExclude: ['design/**'],
+  head: [
+    ['link', { rel: 'icon', href: '/Mediarr/favicon.ico', sizes: '16x16 32x32 48x48' }],
+    ['link', { rel: 'icon', href: '/Mediarr/favicon.svg', type: 'image/svg+xml', sizes: 'any' }],
+  ],
   themeConfig: {
+    logo: { light: '/mediarr-mark-on-light.svg', dark: '/mediarr-mark-on-dark.svg', alt: '' },
     nav: [
       { text: 'Home', link: '/' },
       {
