@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation } from 'react-router-dom';
 import logo from '../assets/logo/mediarr-logo-on-dark.svg';
 import skyline from '../assets/sign-in-skyline.webp';
@@ -8,13 +10,6 @@ import { ErrorMessage } from '../components/Message';
 import { ApiError } from '../lib/api';
 import { SessionNotKeptError, useAuth, type SignInState } from '../lib/auth';
 import { usePageTitle } from '../lib/page-title';
-
-function formatRetryWait(seconds: number | undefined): string | null {
-  if (seconds === undefined || seconds <= 0) return null;
-  if (seconds < 60) return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
-  const minutes = Math.ceil(seconds / 60);
-  return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-}
 
 function isInsecureRemoteOrigin(): boolean {
   const { protocol, hostname } = window.location;
@@ -26,26 +21,24 @@ function isInsecureRemoteOrigin(): boolean {
   );
 }
 
-export function signInErrorMessage(err: unknown): string {
+function pausedMessage(t: TFunction, seconds: number | undefined): string {
+  if (seconds === undefined || seconds <= 0) return t('signIn.errors.paused');
+  if (seconds < 60) return t('signIn.errors.pausedSeconds', { count: seconds });
+  return t('signIn.errors.pausedMinutes', { count: Math.ceil(seconds / 60) });
+}
+
+export function signInErrorMessage(t: TFunction, err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 401) {
-      return 'Wrong username or password. After too many tries, sign-in pauses for a while.';
-    }
-    if (err.status === 429) {
-      const wait = formatRetryWait(err.retryAfterSeconds);
-      return wait
-        ? `Too many tries, so sign-in is paused. Try again in ${wait}.`
-        : 'Too many tries, so sign-in is paused. Wait a while before trying again.';
-    }
+    if (err.status === 401) return t('signIn.errors.wrongPassword');
+    if (err.status === 429) return pausedMessage(t, err.retryAfterSeconds);
   }
-  if (err instanceof SessionNotKeptError) {
-    return 'Your password is right, but your browser didn’t keep you signed in. Check that it accepts cookies and that you opened Mediarr over HTTPS.';
-  }
-  return 'Sign-in failed. Is the server reachable?';
+  if (err instanceof SessionNotKeptError) return t('signIn.errors.sessionNotKept');
+  return t('signIn.errors.failed');
 }
 
 export default function SignIn() {
-  usePageTitle('Sign in');
+  const { t } = useTranslation();
+  usePageTitle(t('signIn.title'));
   const { user, login } = useAuth();
   const location = useLocation();
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +59,7 @@ export default function SignIn() {
     try {
       await login(String(form.get('username') ?? ''), String(form.get('password') ?? ''));
     } catch (err) {
-      setError(signInErrorMessage(err));
+      setError(signInErrorMessage(t, err));
     } finally {
       setIsPending(false);
     }
@@ -85,10 +78,12 @@ export default function SignIn() {
             height={84}
             className="-ml-2 h-auto w-62.5 max-w-full"
           />
-          <h1 className="text-3xl leading-tight font-bold tracking-tight">Sign in</h1>
+          <h1 className="text-3xl leading-tight font-bold tracking-tight">
+            {t('signIn.title')}
+          </h1>
           <form onSubmit={(event) => void handleSubmit(event)} className="space-y-5.5">
             <TextField
-              label="Username"
+              label={t('signIn.username')}
               name="username"
               size="large"
               required
@@ -98,7 +93,7 @@ export default function SignIn() {
               spellCheck={false}
             />
             <TextField
-              label="Password"
+              label={t('signIn.password')}
               name="password"
               type="password"
               size="large"
@@ -115,13 +110,12 @@ export default function SignIn() {
               aria-disabled={isPending}
               className="w-full"
             >
-              {isPending ? 'Signing in…' : 'Sign in'}
+              {isPending ? t('signIn.submitting') : t('signIn.submit')}
             </Button>
           </form>
           {isInsecureRemoteOrigin() && (
             <p className="text-[15px] leading-normal text-ink-soft">
-              This connection isn’t encrypted, so your browser may not keep you signed in. Open
-              Mediarr over HTTPS to fix that.
+              {t('signIn.insecureConnection')}
             </p>
           )}
         </div>

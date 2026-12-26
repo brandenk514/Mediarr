@@ -72,6 +72,9 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   (NodeNext resolution). `import type` where types are erased.
 - Unused vars are lint **errors**. Warnings must be resolved or explicitly
   suppressed with a `-- reason` comment.
+- Text in the web app goes in `apps/web/src/locales/en.json` and is used with
+  `t()`; new pages and components start that way (#572). How to:
+  `CONTRIBUTING.md`, "Text in the web app".
 - Tests: security-sensitive and decision logic first (crypto, auth, config,
   queue parsing). Every bug fix gets a reproducing test.
 - Database changes: edit `packages/db/src/schema.ts`, regenerate migrations,
@@ -92,9 +95,9 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   Full rules: `docs/architecture.md` (API namespaces, Settings
   architecture).
 - Gates: `npm run preflight` runs exactly what CI runs
-  (lint → build → typecheck → test → prod audit). The pre-push hook and the
-  Qwen Code hook (`scripts/push-gate.sh` via `.qwen/settings.json`) enforce
-  it — pushes that fail gates are blocked by design; fix, don't bypass.
+  (lint → translations → build → typecheck → test → prod audit). The
+  pre-push hook and the Qwen Code hook (`scripts/push-gate.sh` via
+  `.qwen/settings.json`) enforce it — pushes that fail gates are blocked by design; fix, don't bypass.
 - Dependency audits: prod deps are audited at high severity in CI and must
   stay clean; a full `npm audit` is clean too as of 2026-12-18. Two scoped
   npm overrides in the root `package.json` keep it that way — keep both:

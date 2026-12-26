@@ -7,6 +7,7 @@ import type { UserDto } from '@mediarr/shared';
 import SignIn, { signInErrorMessage } from './SignIn';
 import { api, ApiError } from '../lib/api';
 import { AuthProvider, RequireAuth, useAuth } from '../lib/auth';
+import i18n from '../lib/i18n';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
@@ -191,14 +192,16 @@ describe('the warning about the connection', () => {
 
 describe('signInErrorMessage (#296)', () => {
   it('includes the wait on 429 when Retry-After is known', () => {
-    expect(signInErrorMessage(new ApiError(429, null, 45))).toContain('Try again in 45 seconds.');
-    expect(signInErrorMessage(new ApiError(429, null, 120))).toContain('Try again in 2 minutes.');
-    expect(signInErrorMessage(new ApiError(429, null))).toContain('Wait a while');
+    expect(signInErrorMessage(i18n.t, new ApiError(429, null, 45))).toContain('Try again in 45 seconds.');
+    expect(signInErrorMessage(i18n.t, new ApiError(429, null, 120))).toContain('Try again in 2 minutes.');
+    expect(signInErrorMessage(i18n.t, new ApiError(429, null, 1))).toContain('in 1 second.');
+    expect(signInErrorMessage(i18n.t, new ApiError(429, null, 60))).toContain('in 1 minute.');
+    expect(signInErrorMessage(i18n.t, new ApiError(429, null))).toContain('Wait a while');
   });
 
   it('keeps the reachability hint for network or unexpected failures', () => {
     const hint = 'Sign-in failed. Is the server reachable?';
-    expect(signInErrorMessage(new Error('network'))).toBe(hint);
-    expect(signInErrorMessage(new ApiError(500, null))).toBe(hint);
+    expect(signInErrorMessage(i18n.t, new Error('network'))).toBe(hint);
+    expect(signInErrorMessage(i18n.t, new ApiError(500, null))).toBe(hint);
   });
 });

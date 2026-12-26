@@ -29,9 +29,11 @@
     "build": "npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/tmdb -w @mediarr/module-tv -w @mediarr/module-movies -w @mediarr/module-music -w @mediarr/module-books -w @mediarr/server -w @mediarr/web",
     "typecheck": "npm run typecheck -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/tmdb -w @mediarr/module-tv -w @mediarr/module-movies -w @mediarr/module-music -w @mediarr/module-books -w @mediarr/server -w @mediarr/web && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
+    "check:translations": "npm run check:translations -w @mediarr/web",
     "test": "vitest run",
     "dev:server": "npm run dev -w @mediarr/server",
     "dev:web": "npm run dev -w @mediarr/web",
+    "dev:long-text": "npm run dev:long-text -w @mediarr/web",
     "db:generate": "npm run db:generate -w @mediarr/db",
     "db:migrate": "npm run db:migrate -w @mediarr/db",
     "verify:import": "node scripts/tv-import-e2e.mjs",
@@ -46,6 +48,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.11",
     "eslint": "^10.17.0",
+    "eslint-plugin-i18next": "^6.1.5",
     "eslint-plugin-security": "^4.2.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0",
@@ -55,6 +58,7 @@
     "esbuild@0.25.12": true,
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": true,
-    "msgpackr-extract@3.0.7": true
+    "msgpackr-extract@3.0.7": true,
+    "@swc/core": false
   }
 }
