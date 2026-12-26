@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -12,7 +12,7 @@ vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { me: vi.fn(), moduleVisibility: vi.fn() },
+    api: { me: vi.fn(), moduleVisibility: vi.fn(), logout: vi.fn() },
   };
 });
 
@@ -23,12 +23,12 @@ const ADMIN: UserDto = {
   createdAt: '2026-12-18T00:00:00.000Z',
 };
 
-function renderShell() {
+function renderShell(path = '/') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <Shell />
         </MemoryRouter>
       </AuthProvider>
@@ -39,6 +39,7 @@ function renderShell() {
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
+  vi.mocked(api.logout).mockReset();
   vi.mocked(api.moduleVisibility).mockReset();
   vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: [] });
 });
@@ -61,7 +62,7 @@ describe('Shell navigation', () => {
     vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['books', 'music'] });
     renderShell();
 
-    // The full nav renders while the visibility list loads (so the sidebar
+    // The full nav renders while the visibility list loads (so the bar
     // never flashes empty), so poll for the hidden entries to drop out
     // before asserting the survivors.
     await vi.waitFor(() => {
@@ -75,13 +76,71 @@ describe('Shell navigation', () => {
   });
 });
 
-// Which of the two layouts shows is CSS, which jsdom does not apply: these
-// cover the menu's behaviour, not its breakpoint.
-describe('Shell menu on narrow screens (#394)', () => {
+describe('Shell top bar', () => {
+  it('marks the current page, also on the pages below it', async () => {
+    renderShell('/movies/7');
+    expect(await screen.findByRole('link', { name: 'Movies' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current');
+  });
+
+  // That they are also visible at 375 px is CSS, which jsdom does not apply.
+  // These hold because no entry is behind a menu button any more (#394).
+  it('reaches every entry with the Tab key, starting with the skip link', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByRole('link', { name: 'Home' });
+    const names = [
+      'Skip to content',
+      'Mediarr home',
+      'Home',
+      'TV',
+      'Movies',
+      'Music',
+      'Books',
+      'Settings',
+    ];
+    for (const name of names) {
+      await user.tab();
+      expect(screen.getByRole('link', { name })).toHaveFocus();
+    }
+    await user.tab();
+    expect(screen.getByRole('button', { name: /^Account/ })).toHaveFocus();
+  });
+
+  it.each([
+    ['TV', '/tv'],
+    ['Movies', '/movies'],
+    ['Music', '/music'],
+    ['Books', '/books'],
+    ['Settings', '/settings'],
+  ])('opens %s with a tap', async (name, path) => {
+    const user = userEvent.setup();
+    renderShell();
+    const link = await screen.findByRole('link', { name });
+    await user.pointer([{ keys: '[TouchA]', target: link }]);
+    expect(link).toHaveAttribute('href', path);
+    expect(link).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('skips to the content', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByRole('link', { name: 'Home' });
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('main')).toHaveFocus();
+  });
+});
+
+describe('Shell account menu', () => {
   async function openMenu() {
     const user = userEvent.setup();
     renderShell();
-    const button = await screen.findByRole('button', { name: 'Menu' });
+    const button = await screen.findByRole('button', { name: 'Account, signed in as admin' });
     expect(button).toHaveAttribute('aria-expanded', 'false');
     button.focus();
     await user.keyboard('{Enter}');
@@ -89,27 +148,52 @@ describe('Shell menu on narrow screens (#394)', () => {
     return { user, button };
   }
 
-  it('opens from the keyboard onto its first link, with the page behind it inert', async () => {
-    await openMenu();
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveFocus();
-    expect(document.querySelector('main')).toHaveAttribute('inert');
+  it('says who is signed in and signs out from the keyboard', async () => {
+    vi.mocked(api.logout).mockResolvedValue(undefined);
+    const { user } = await openMenu();
+    expect(screen.getByText('Signed in as admin')).toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByRole('link', { name: 'Account settings' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(api.logout).toHaveBeenCalledOnce();
   });
 
   it('closes on Escape and gives focus back to its button', async () => {
     const { user, button } = await openMenu();
+    await user.tab();
     await user.keyboard('{Escape}');
     expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(button).toHaveFocus();
-    expect(document.querySelector('main')).not.toHaveAttribute('inert');
   });
 
-  it('closes on navigation and gives focus back to its button', async () => {
+  it('closes on Escape after a click on its text took the focus away', async () => {
     const { user, button } = await openMenu();
-    await user.click(screen.getByRole('link', { name: 'Movies' }));
-    await waitFor(() =>
-      expect(screen.getByRole('link', { name: 'Movies' })).toHaveAttribute('aria-current', 'page'),
-    );
+    await user.click(screen.getByText('Signed in as admin'));
+    expect(document.body).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
     expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(button).toHaveFocus();
+  });
+
+  it('closes when a link in it is followed', async () => {
+    const { user, button } = await openMenu();
+    await user.click(screen.getByRole('link', { name: 'Account settings' }));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('closes when the focus or a click goes elsewhere', async () => {
+    const { user, button } = await openMenu();
+    await user.tab({ shift: true });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('main'));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 });

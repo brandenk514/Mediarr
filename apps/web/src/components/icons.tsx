@@ -37,6 +37,16 @@ export function CloseIcon() {
   );
 }
 
+export function SettingsIcon() {
+  return (
+    <LineIcon>
+      <path d="M2 6h9M15 6h3M2 14h3M9 14h9" />
+      <circle cx="13" cy="6" r="2" />
+      <circle cx="7" cy="14" r="2" />
+    </LineIcon>
+  );
+}
+
 export function BackIcon() {
   return (
     <LineIcon>
