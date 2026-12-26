@@ -51,6 +51,11 @@ services:
     # Setup guide: docs/operations/deployment.md
     # volumes:
     #   - ${MEDIARR_DATA_DIR:?MEDIARR_DATA_DIR must point at the shared host directory}:/data
+    # Backups land on their own volume (#568). An install that upgrades onto
+    # a compose without it still starts — the backup routes then answer a
+    # clear storage-unavailable code until a volume appears.
+    volumes:
+      - backups:/var/backups/mediarr
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,3 +76,4 @@ services:
 
 volumes:
   pgdata:
+  backups:

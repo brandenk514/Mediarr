@@ -81,6 +81,7 @@ import {
 } from './jobs/download-import.js';
 import type { DownloadImportDeps } from './download-import/pipeline.js';
 import { createImportLock } from './download-import/lock.js';
+import { BackupError, createBackupService } from './backups/service.js';
 import {
   createModuleImportGuard,
   enqueueModuleImports,
@@ -310,6 +311,22 @@ async function main(): Promise<void> {
   });
   // Shared with the admin API's manual retry (#281).
   const importLock = createImportLock();
+  // The backup engine (#568): the worker creates, the admin API lists,
+  // downloads and deletes. One instance backs both halves.
+  const backupService = createBackupService({
+    backupDir: config.backupDir,
+    databaseUrl: config.databaseUrl,
+    mediarrVersion: SERVER_VERSION,
+    logger,
+    db,
+  });
+  // A backup interrupted by a restart leaves a .partial dump or a dump with
+  // no manifest; sweep before serving so the list never shows a leftover
+  // (#568). A missing or unwritable directory must not block startup (#568).
+  const sweptBackups = await backupService.cleanupPartials();
+  if (sweptBackups > 0) {
+    logger.warn({ removed: sweptBackups }, 'Removed interrupted backup leftovers');
+  }
   const downloadImportDeps: DownloadImportDeps = {
     importLock,
     clientService: downloadClientService,
@@ -385,6 +402,19 @@ async function main(): Promise<void> {
     books: createModuleImportGuard(),
   };
   const worker = createWorker(connection, {
+    [JOB_NAMES.backupCreate]: async () => {
+      try {
+        await backupService.create();
+      } catch (error) {
+        // A static code is the job's whole story — upstream stderr never
+        // rides along (#568); anything unexpected stays a failed job.
+        if (error instanceof BackupError) {
+          logger.warn({ code: error.code }, 'Backup job failed');
+          return;
+        }
+        throw error;
+      }
+    },
     [JOB_NAMES.moduleSync]: async (job) => {
       const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
       logger.info(summary, 'Module sync job completed');
@@ -709,6 +739,7 @@ async function main(): Promise<void> {
     },
     startedAt,
     importLock,
+    backupService,
     enqueueJob: async (jobName, data, opts) => {
       const job = await queue.add(jobName, data, opts);
       return String(job.id);

@@ -2806,3 +2806,32 @@ export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
   libraries: z.array(STATS_LIBRARY_SYNC_DTO),
 });
 export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;
+
+/**
+ * One finished backup as the admin API lists and downloads it (#568). Only
+ * backups whose dump completed and checked get a record: a failed or
+ * interrupted run leaves neither dump nor manifest behind.
+ */
+export const BACKUP_DTO = z.object({
+  name: z.string(),
+  /** Full ISO-8601 timestamp of the completed backup. */
+  createdAt: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  mediarrVersion: z.string(),
+  /** Count of applied database migrations at backup time. */
+  schemaVersion: z.number().int().nonnegative(),
+  postgresVersion: z.string(),
+});
+export type BackupDto = z.infer<typeof BACKUP_DTO>;
+
+/**
+ * What a backup contains — and the one thing it cannot (#568): the dump
+ * carries password hashes and CREDENTIAL_KEY-encrypted credentials, but
+ * never the key itself. The API states this so the settings section
+ * (#571) warns from the server's own words instead of copying them.
+ */
+export const BACKUP_INFO_DTO = z.object({
+  credentialKeyIncluded: z.literal(false),
+  note: z.string(),
+});
+export type BackupInfoDto = z.infer<typeof BACKUP_INFO_DTO>;

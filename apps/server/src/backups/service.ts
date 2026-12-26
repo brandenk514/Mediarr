@@ -1,0 +1,338 @@
+import { spawn as nodeSpawn } from 'node:child_process';
+import { createReadStream, type ReadStream } from 'node:fs';
+import {
+  access,
+  chmod,
+  constants,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import path from 'node:path';
+import { sql } from 'drizzle-orm';
+import { BACKUP_DTO, type BackupDto } from '@mediarr/shared';
+import type { MediarrDb } from '@mediarr/db';
+import type { Logger } from '../lib/logger.js';
+
+/**
+ * The backup engine (#568): `pg_dump` runs as a background job into the
+ * backup directory, writes to a `.partial` name and renames only after the
+ * dump exited zero, and records a sidecar manifest (version stamps, size,
+ * time) in the same step. A failed or interrupted run leaves neither a listable
+ * dump nor a manifest, and a startup sweep removes what it left behind.
+ *
+ * The database password travels to `pg_dump` through libpq environment
+ * variables, never argv, so it cannot appear in the process list; upstream
+ * stderr is classified into static codes and never logged or returned.
+ *
+ * Every injectable (`toolSpawn`, `fetchVersions`, `now`) exists so the
+ * security-relevant paths are testable without a database or a pg_dump.
+ */
+
+/** Server-generated backup names: a UTC stamp and nothing else (#568). */
+export const BACKUP_NAME_PATTERN = /^backup-\d{8}T\d{6}Z\.dump$/;
+const PARTIAL_SUFFIX = '.partial';
+const FILE_MODE = 0o600;
+
+/** A static failure the API maps to a status code and reason code. */
+export class BackupError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+    this.name = 'BackupError';
+  }
+}
+
+export interface ToolSpawnResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export type ToolSpawn = (
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+) => Promise<ToolSpawnResult>;
+
+/** The default tool runner: a real child process with collected stdio. */
+export const spawnTool: ToolSpawn = (command, args, env) =>
+  new Promise((resolve) => {
+    const child = nodeSpawn(command, args, { env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', () => resolve({ code: null, stdout, stderr: 'spawn failed' }));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+
+export interface BackupVersions {
+  schemaVersion: number;
+  postgresVersion: string;
+}
+
+export interface BackupServiceDeps {
+  /** The mounted backup volume's directory (BACKUP_DIR, #568). */
+  backupDir: string;
+  /** The server's own database URL; parsed into libpq environment variables. */
+  databaseUrl: string;
+  mediarrVersion: string;
+  logger: Pick<Logger, 'warn'>;
+  db?: MediarrDb;
+  toolSpawn?: ToolSpawn;
+  fetchVersions?: () => Promise<BackupVersions>;
+  now?: () => Date;
+}
+
+export interface BackupService {
+  /** Runs one backup to completion; throws BackupError with a static code. */
+  create(): Promise<BackupDto>;
+  /** Every backup with a manifest, newest first. */
+  list(): Promise<BackupDto[]>;
+  /** Removes `.partial` dumps and dumps without a manifest (#568 acceptance). */
+  cleanupPartials(): Promise<number>;
+  /**
+   * A readable stream of a finished backup plus its manifest; throws when
+   * absent. The service owns every file access, so a route handler never
+   * touches a path (#568 acceptance: a request name cannot leave the folder).
+   */
+  openDownload(name: string): Promise<{ stream: ReadStream; record: BackupDto }>;
+  /** Removes the dump and its manifest; throws when absent. */
+  remove(name: string): Promise<boolean>;
+}
+
+function manifestNameFor(name: string): string {
+  return `${name.slice(0, -'.dump'.length)}.json`;
+}
+
+/** The libpq environment a pg_dump run needs — the password never goes in argv. */
+function libpqEnv(databaseUrl: string): NodeJS.ProcessEnv {
+  const url = new URL(databaseUrl);
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    PGHOST: url.hostname,
+    PGPORT: url.port || '5432',
+    PGUSER: decodeURIComponent(url.username),
+    PGDATABASE: url.pathname.slice(1),
+  };
+  if (url.password !== '') {
+    env.PGPASSWORD = decodeURIComponent(url.password);
+  }
+  return env;
+}
+
+/** The major version of "18.7" or pg_dump's "pg_dump (PostgreSQL) 18.7". */
+function majorOf(version: string): number | null {
+  const match = /(\d+)/.exec(version);
+  return match === null ? null : Number(match[1]);
+}
+
+function stampOf(date: Date): string {
+  return date.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+}
+
+export function createBackupService(deps: BackupServiceDeps): BackupService {
+  const spawn: ToolSpawn = deps.toolSpawn ?? spawnTool;
+  const now = deps.now ?? (() => new Date());
+  let inProgress = false;
+
+  /** The postgres-js driver hands raw query rows back as an array or under
+   * `.rows` depending on version; normalize before reading either. */
+  function rowsOf(result: unknown): Array<Record<string, unknown>> {
+    if (Array.isArray(result)) {
+      return result as Array<Record<string, unknown>>;
+    }
+    const nested = (result as { rows?: unknown } | null)?.rows;
+    return Array.isArray(nested) ? (nested as Array<Record<string, unknown>>) : [];
+  }
+
+  const defaultFetchVersions = async (): Promise<BackupVersions> => {
+    if (deps.db === undefined) {
+      throw new BackupError(503, 'backup_storage_unavailable');
+    }
+    const postgres = rowsOf(
+      await deps.db.execute(sql`SELECT current_setting('server_version') AS version`),
+    );
+    // Drizzle Kit's own migrations table (drizzle.__drizzle_migrations);
+    // one row per applied migration.
+    const applied = rowsOf(
+      await deps.db.execute(sql`SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`),
+    );
+    return {
+      schemaVersion: Number(applied[0]?.['count'] ?? 0),
+      postgresVersion: String(postgres[0]?.['version'] ?? 'unknown'),
+    };
+  };
+  const fetchVersions = deps.fetchVersions ?? defaultFetchVersions;
+
+  async function assertStorageWritable(): Promise<void> {
+    try {
+      await access(deps.backupDir, constants.W_OK);
+    } catch {
+      throw new BackupError(503, 'backup_storage_unavailable');
+    }
+  }
+
+  async function readManifest(name: string): Promise<BackupDto | null> {
+    try {
+      const raw = await readFile(path.join(deps.backupDir, manifestNameFor(name)), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      const parsed = BACKUP_DTO.safeParse(JSON.parse(raw));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    async create(): Promise<BackupDto> {
+      if (inProgress) {
+        throw new BackupError(409, 'backup_in_progress');
+      }
+      inProgress = true;
+      try {
+        await assertStorageWritable();
+        const versions = await fetchVersions();
+        const clientVersion = await spawn('pg_dump', ['--version'], libpqEnv(deps.databaseUrl));
+        const clientMajor = clientVersion.code === 0 ? majorOf(clientVersion.stdout) : null;
+        const serverMajor = majorOf(versions.postgresVersion);
+        // pg_dump refuses a server newer than itself; say so clearly instead
+        // of letting the dump fail mid-way (#568 acceptance).
+        if (clientMajor === null || serverMajor === null || serverMajor > clientMajor) {
+          throw new BackupError(503, 'server_version_mismatch');
+        }
+
+        const name = `backup-${stampOf(now())}.dump`;
+        const partial = path.join(deps.backupDir, name + PARTIAL_SUFFIX);
+        const finalPath = path.join(deps.backupDir, name);
+        const dumped = await spawn(
+          'pg_dump',
+          // The partial path is absolute: pg_dump resolves --file against its
+          // own cwd, which is the server's, not the backup directory's.
+          ['--format=custom', '--no-password', `--file=${partial}`],
+          libpqEnv(deps.databaseUrl),
+        );
+        if (dumped.code !== 0) {
+          await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          throw new BackupError(
+            502,
+            dumped.stderr.includes('No space left on device') ? 'disk_full' : 'pg_dump_failed',
+          );
+        }
+        try {
+          await rename(partial, finalPath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          // pg_dump creates its output under the process umask; the backup
+          // directory is the owner's alone (#568 acceptance).
+          await chmod(finalPath, FILE_MODE); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          const record: BackupDto = {
+            name,
+            createdAt: now().toISOString(),
+            sizeBytes: (await stat(finalPath)).size, // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+            mediarrVersion: deps.mediarrVersion,
+            schemaVersion: versions.schemaVersion,
+            postgresVersion: versions.postgresVersion,
+          };
+          await writeFile(path.join(deps.backupDir, manifestNameFor(name)), JSON.stringify(record), { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          return record;
+        } catch (error) {
+          await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          throw error;
+        }
+      } finally {
+        inProgress = false;
+      }
+    },
+
+    async list(): Promise<BackupDto[]> {
+      const records: BackupDto[] = [];
+      let entries: string[];
+      try {
+        entries = await readdir(deps.backupDir); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory
+      } catch {
+        return records;
+      }
+      for (const entry of entries) {
+        if (!BACKUP_NAME_PATTERN.test(entry)) {
+          continue;
+        }
+        const record = await readManifest(entry);
+        if (record === null) {
+          continue;
+        }
+        records.push(record);
+      }
+      return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+
+    async cleanupPartials(): Promise<number> {
+      let entries: string[];
+      try {
+        entries = await readdir(deps.backupDir); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory
+      } catch {
+        return 0;
+      }
+      let removed = 0;
+      for (const entry of entries) {
+        const isPartial = entry.endsWith(PARTIAL_SUFFIX);
+        const isOrphanDump =
+          BACKUP_NAME_PATTERN.test(entry) && (await readManifest(entry)) === null;
+        if (!isPartial && !isOrphanDump) {
+          continue;
+        }
+        try {
+          await unlink(path.join(deps.backupDir, entry)); // eslint-disable-line security/detect-non-literal-fs-filename -- entries come from the directory listing just read
+          removed += 1;
+        } catch {
+          deps.logger.warn({ code: 'cleanup_failed' }, 'Backup cleanup failed');
+        }
+      }
+      return removed;
+    },
+
+    async openDownload(name: string): Promise<{ stream: ReadStream; record: BackupDto }> {
+      if (!BACKUP_NAME_PATTERN.test(name)) {
+        throw new BackupError(400, 'invalid_name');
+      }
+      const record = await readManifest(name);
+      if (record === null) {
+        throw new BackupError(404, 'no_such_backup');
+      }
+      const filePath = path.join(deps.backupDir, name);
+      try {
+        await stat(filePath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      } catch {
+        throw new BackupError(404, 'no_such_backup');
+      }
+      // Opening the stream here — not in the route handler — keeps every
+      // file access inside the service, where the name validation lives.
+      const stream = createReadStream(filePath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      return { stream, record };
+    },
+
+    async remove(name: string): Promise<boolean> {
+      if (!BACKUP_NAME_PATTERN.test(name)) {
+        throw new BackupError(400, 'invalid_name');
+      }
+      const filePath = path.join(deps.backupDir, name);
+      try {
+        await stat(filePath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      } catch {
+        throw new BackupError(404, 'no_such_backup');
+      }
+      await unlink(filePath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      await unlink(path.join(deps.backupDir, manifestNameFor(name))).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      return true;
+    },
+  };
+}

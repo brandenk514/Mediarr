@@ -57,6 +57,7 @@ const CONFIG: ServerConfig = {
   loginRateLimitWindowSeconds: OPTIONS.windowSeconds,
   loginLockoutBaseSeconds: OPTIONS.lockoutBaseSeconds,
   loginLockoutMaxSeconds: OPTIONS.lockoutMaxSeconds,
+  backupDir: 'unused-in-tests',
 };
 
 /**

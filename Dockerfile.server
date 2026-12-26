@@ -52,6 +52,16 @@ COPY --from=build /app/apps/server apps/server
 # npm rewrites some manifests with mode 600 during the build; the unprivileged
 # runtime user must still be able to read them.
 RUN chmod -R a+rX /app
+# The Postgres 18 client for backups (#568): Alpine packages it as
+# postgresql18-client, and /usr/bin/pg_dump lands on PATH, so the tool is
+# called by name, not by an Alpine path. pg_dump refuses a server newer than
+# itself; the backup job pre-checks and reports server_version_mismatch
+# instead of failing mid-dump. The backup directory is the node user's alone
+# and a named volume seeded from it inherits that ownership.
+RUN apk add --no-cache postgresql18-client \
+  && mkdir -p /var/backups/mediarr \
+  && chown node:node /var/backups/mediarr \
+  && chmod 700 /var/backups/mediarr
 USER node
 EXPOSE 3001
 CMD ["node", "apps/server/dist/index.js"]

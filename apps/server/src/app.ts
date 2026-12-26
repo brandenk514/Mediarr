@@ -8,6 +8,7 @@ import { healthRoutes } from './routes/health.js';
 import { SERVER_VERSION } from './version.js';
 import type { AppDeps } from './setup/context.js';
 import { setupAuth } from './setup/auth.js';
+import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
 import { setupDownloads } from './setup/downloads.js';
 import { setupErrors } from './setup/errors.js';
@@ -56,6 +57,7 @@ export function createApp(deps: AppDeps): Express {
   // From here on every route needs a session: `routes` is the only way to
   // mount one, and it comes from the auth setup.
   const routes = setupAuth(app, deps);
+  setupBackups(routes, deps);
   setupMcp(routes, deps);
   setupMediaServers(routes, deps);
   setupIndexers(routes, deps);
