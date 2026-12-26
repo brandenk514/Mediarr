@@ -239,6 +239,13 @@
       "when": 1798158566590,
       "tag": "0033_mute_mockingbird",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798261046728,
+      "tag": "0034_rare_lightspeed",
+      "breakpoints": true
     }
   ]
 }

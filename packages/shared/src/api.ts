@@ -2575,3 +2575,193 @@ export const BOOK_WANTED_RESPONSE_DTO = z.object({
   upgradeCandidatesTotal: LIST_TOTAL,
 });
 export type BookWantedResponse = z.infer<typeof BOOK_WANTED_RESPONSE_DTO>;
+
+/**
+ * Library statistics (M18, issue #260) — the data contracts behind the
+ * Statistics page and the daily snapshot rollup. Every definition here was
+ * settled in #510: "have" and "missing" use each module's file-state unit
+ * (episodes for TV, movies, albums, books) with the page/wanted-sweep
+ * predicates; sizes are grabbed release bytes only, failed grabs left out;
+ * the daily row carries that UTC day's figures, never running totals and
+ * never a second source of truth for current stats. Module ids are plain
+ * text, like media_libraries.module_id, so future modules slot in without
+ * an enum change (#510).
+ */
+
+/** The unit a module's have/missing counts are expressed in (the page's cards). */
+export const STATS_COUNT_UNIT = z.enum(['episodes', 'movies', 'albums', 'books']);
+export type StatsCountUnit = z.infer<typeof STATS_COUNT_UNIT>;
+
+/** The quality label for items no grade has landed on yet (#510). */
+export const STATS_QUALITY_UNGRADED = 'ungraded';
+
+const STATS_COUNT = z.number().int().nonnegative();
+
+/** One bar of the added-per-month chart: a UTC calendar month and its titles. */
+export const STATS_MONTH_COUNT_DTO = z.object({
+  /** UTC calendar month, "YYYY-MM". */
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  count: STATS_COUNT,
+});
+export type StatsMonthCountDto = z.infer<typeof STATS_MONTH_COUNT_DTO>;
+
+/** One bar of the release-decade chart: a decade and its titles. */
+export const STATS_DECADE_COUNT_DTO = z.object({
+  /** The decade's first year, e.g. 1980. */
+  decade: z.number().int().refine((value) => value % 10 === 0),
+  count: STATS_COUNT,
+});
+export type StatsDecadeCountDto = z.infer<typeof STATS_DECADE_COUNT_DTO>;
+
+/** One bar of the quality chart: a graded slot label, or the ungraded group. */
+export const STATS_QUALITY_COUNT_DTO = z.object({
+  /** Display label of the quality slot ("1080p Web", "FLAC", "EPUB", …). */
+  label: z.string(),
+  count: STATS_COUNT,
+});
+export type StatsQualityCountDto = z.infer<typeof STATS_QUALITY_COUNT_DTO>;
+
+/**
+ * Import-pipeline figures for a window (#261): download_imports outcomes
+ * plus the files they moved. Import rows with no module_id count only in
+ * the cross-module totals (#510).
+ */
+export const STATS_IMPORTS_DTO = z.object({
+  succeeded: STATS_COUNT,
+  failed: STATS_COUNT,
+  filesImported: STATS_COUNT,
+  filesSkipped: STATS_COUNT,
+});
+export type StatsImportsDto = z.infer<typeof STATS_IMPORTS_DTO>;
+
+/**
+ * Grab pipeline figures for a window, per module and in total — the page's
+ * "Grabs and imports" card and its grabbed-size caption. `grabbed` counts
+ * every grab in the window; the result counts split it. `grabbedBytes`
+ * leaves failed grabs and unknown sizes out, with `grabbedUnknownSize`
+ * saying how many grabs had none (#510).
+ */
+export const STATS_PIPELINE_DTO = z.object({
+  grabbed: STATS_COUNT,
+  imported: STATS_COUNT,
+  /** Sent to a download client, not stamped imported or failed yet. */
+  downloading: STATS_COUNT,
+  failed: STATS_COUNT,
+  /** Bytes of grabbed releases, failed grabs and null sizes left out. */
+  grabbedBytes: STATS_COUNT,
+  grabbedUnknownSize: STATS_COUNT,
+  imports: STATS_IMPORTS_DTO,
+});
+export type StatsPipelineDto = z.infer<typeof STATS_PIPELINE_DTO>;
+
+/**
+ * The stat set every module shares — the Statistics page draws the same
+ * charts for every media type, so this is what both endpoints answer with
+ * (the overview per module, /stats/:module as its base). The page sums the
+ * per-module sets for its "All" view.
+ */
+export const STATS_MODULE_STATS_DTO = z.object({
+  /** Module-registry id ('tv', 'movies', …); text so future modules slot in. */
+  moduleId: z.string(),
+  unit: STATS_COUNT_UNIT,
+  have: STATS_COUNT,
+  missing: STATS_COUNT,
+  /** have ÷ (have + missing), rounded; 100 when nothing is missing (#510). */
+  percent: z.number().min(0).max(100),
+  /** Titles in the library: at least one file or media-server item. */
+  titles: STATS_COUNT,
+  /** Titles added per month, last 6 months including the current one, oldest first. */
+  addedPerMonth: z.array(STATS_MONTH_COUNT_DTO),
+  decades: z.array(STATS_DECADE_COUNT_DTO),
+  /** Titles left out of `decades` because they carry no release year (#261). */
+  titlesWithoutYear: STATS_COUNT,
+  /** Quality distribution, including the ungraded group (#510). */
+  quality: z.array(STATS_QUALITY_COUNT_DTO),
+  pipeline: STATS_PIPELINE_DTO,
+});
+export type StatsModuleStatsDto = z.infer<typeof STATS_MODULE_STATS_DTO>;
+
+/**
+ * The TV module's own figures on top of the shared set (#262). Per-series
+ * completion reuses the existing TV_SERIES_STATS_DTO, so it needs no new
+ * contract here.
+ */
+export const STATS_TV_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
+  series: STATS_COUNT,
+  seasons: STATS_COUNT,
+  episodes: STATS_COUNT,
+  /** Monitored episodes with an air date in the next 7 days (#262). */
+  episodesAiringInNext7Days: STATS_COUNT,
+});
+export type StatsTvModuleDto = z.infer<typeof STATS_TV_MODULE_DTO>;
+
+/** The movies module's own figures (#262); collections are Radarr parity. */
+export const STATS_MOVIES_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
+  movies: STATS_COUNT,
+  collections: STATS_COUNT,
+  monitoredCollections: STATS_COUNT,
+});
+export type StatsMoviesModuleDto = z.infer<typeof STATS_MOVIES_MODULE_DTO>;
+
+/** The music module's own figures (#262); playtime is summed track duration. */
+export const STATS_MUSIC_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
+  artists: STATS_COUNT,
+  albums: STATS_COUNT,
+  tracks: STATS_COUNT,
+  /** Total playtime in ms across music_tracks.duration_ms (#262). */
+  playtimeMs: STATS_COUNT,
+});
+export type StatsMusicModuleDto = z.infer<typeof STATS_MUSIC_MODULE_DTO>;
+
+/** The books module's own figures (#262); formats ride the shared quality set. */
+export const STATS_BOOKS_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
+  authors: STATS_COUNT,
+  books: STATS_COUNT,
+  editions: STATS_COUNT,
+});
+export type StatsBooksModuleDto = z.infer<typeof STATS_BOOKS_MODULE_DTO>;
+
+/**
+ * One library_stats_daily rollup row (#260, written by #263's job): the
+ * module's state on a UTC day. The state counts use the module's file-state
+ * unit per #510; the grabbed figures are that day's, not running totals.
+ */
+export const STATS_HISTORY_DAY_DTO = z.object({
+  moduleId: z.string(),
+  /** The UTC day the row rolls up, "YYYY-MM-DD". */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  titles: STATS_COUNT,
+  total: STATS_COUNT,
+  have: STATS_COUNT,
+  missing: STATS_COUNT,
+  monitored: STATS_COUNT,
+  playtimeMs: STATS_COUNT,
+  grabbedBytes: STATS_COUNT,
+  grabbedUnknownSize: STATS_COUNT,
+  titlesAdded: STATS_COUNT,
+});
+export type StatsHistoryDayDto = z.infer<typeof STATS_HISTORY_DAY_DTO>;
+
+/**
+ * History response (#263): chart data oldest-day-first, one row per module
+ * per day. The page sums rows across modules for "All" and drops days
+ * without a row instead of sending zeros.
+ */
+export const STATS_HISTORY_RESPONSE_DTO = z.object({
+  /** The first recorded day, "YYYY-MM-DD" — since when Mediarr counts. */
+  firstDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  rows: z.array(STATS_HISTORY_DAY_DTO),
+});
+export type StatsHistoryResponseDto = z.infer<typeof STATS_HISTORY_RESPONSE_DTO>;
+
+/**
+ * Overview response (#261): one shared set per visible module — hidden
+ * modules drop out here, the one server-side exception to presentational
+ * hiding (#510) — plus cross-module pipeline totals that include import
+ * rows with no module_id.
+ */
+export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
+  modules: z.array(STATS_MODULE_STATS_DTO),
+  totals: STATS_PIPELINE_DTO,
+});
+export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;

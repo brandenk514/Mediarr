@@ -10,6 +10,17 @@ import {
   MODULE_VISIBILITY_RESPONSE,
   MOVIE_NAMING_DEFAULT_FORMAT,
   MOVIE_NAMING_FORMAT_MAX_LENGTH,
+  STATS_BOOKS_MODULE_DTO,
+  STATS_DECADE_COUNT_DTO,
+  STATS_HISTORY_DAY_DTO,
+  STATS_HISTORY_RESPONSE_DTO,
+  STATS_MODULE_STATS_DTO,
+  STATS_MONTH_COUNT_DTO,
+  STATS_MOVIES_MODULE_DTO,
+  STATS_MUSIC_MODULE_DTO,
+  STATS_OVERVIEW_RESPONSE_DTO,
+  STATS_QUALITY_UNGRADED,
+  STATS_TV_MODULE_DTO,
   parseEpisodeNamingFormat,
   parseMovieNamingFormat,
 } from './api.js';
@@ -212,5 +223,116 @@ describe('module visibility schemas (issue #166)', () => {
       hidden: ['books'],
     });
     expect(MODULE_VISIBILITY_RESPONSE.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('stats DTOs (issue #260)', () => {
+  const pipeline = {
+    grabbed: 40,
+    imported: 33,
+    downloading: 4,
+    failed: 3,
+    grabbedBytes: 12_345_678_901,
+    grabbedUnknownSize: 2,
+    imports: { succeeded: 33, failed: 3, filesImported: 120, filesSkipped: 4 },
+  };
+  const moduleStats = {
+    moduleId: 'tv',
+    unit: 'episodes',
+    have: 27,
+    missing: 5,
+    percent: 84,
+    titles: 12,
+    addedPerMonth: [
+      { month: '2026-07', count: 3 },
+      { month: '2026-08', count: 5 },
+      { month: '2026-09', count: 2 },
+      { month: '2026-10', count: 6 },
+      { month: '2026-11', count: 4 },
+      { month: '2026-12', count: 2 },
+    ],
+    decades: [{ decade: 1980, count: 4 }],
+    titlesWithoutYear: 1,
+    quality: [{ label: STATS_QUALITY_UNGRADED, count: 1 }],
+    pipeline,
+  };
+
+  it('accepts the shared per-module stat set', () => {
+    expect(STATS_MODULE_STATS_DTO.parse(moduleStats)).toEqual(moduleStats);
+  });
+
+  it('accepts each module-specific set built on the shared set', () => {
+    expect(
+      STATS_TV_MODULE_DTO.parse({
+        ...moduleStats,
+        series: 12,
+        seasons: 30,
+        episodes: 32,
+        episodesAiringInNext7Days: 2,
+      }),
+    ).toMatchObject({ moduleId: 'tv' });
+    expect(
+      STATS_MOVIES_MODULE_DTO.parse({ ...moduleStats, movies: 3, collections: 1, monitoredCollections: 1 }),
+    ).toMatchObject({ moduleId: 'tv' });
+    expect(
+      STATS_MUSIC_MODULE_DTO.parse({
+        ...moduleStats,
+        unit: 'albums',
+        artists: 9,
+        albums: 9,
+        tracks: 112,
+        playtimeMs: 3_600_000,
+      }),
+    ).toMatchObject({ unit: 'albums' });
+    expect(
+      STATS_BOOKS_MODULE_DTO.parse({ ...moduleStats, unit: 'books', authors: 8, books: 8, editions: 10 }),
+    ).toMatchObject({ unit: 'books' });
+  });
+
+  it('rejects negative counts, out-of-range percent and unknown units', () => {
+    expect(STATS_MODULE_STATS_DTO.safeParse({ ...moduleStats, missing: -1 }).success).toBe(false);
+    expect(STATS_MODULE_STATS_DTO.safeParse({ ...moduleStats, percent: 101 }).success).toBe(false);
+    expect(STATS_MODULE_STATS_DTO.safeParse({ ...moduleStats, percent: -1 }).success).toBe(false);
+    expect(STATS_MODULE_STATS_DTO.safeParse({ ...moduleStats, unit: 'games' }).success).toBe(false);
+    expect(STATS_MODULE_STATS_DTO.safeParse({ ...moduleStats, pipeline: { ...pipeline, grabbedBytes: -1 } }).success).toBe(false);
+  });
+
+  it('rejects malformed month and decade values', () => {
+    expect(STATS_MONTH_COUNT_DTO.safeParse({ month: '2026-7', count: 1 }).success).toBe(false);
+    expect(STATS_MONTH_COUNT_DTO.safeParse({ month: '2026-12', count: 1 }).success).toBe(true);
+    expect(STATS_DECADE_COUNT_DTO.safeParse({ decade: 1985, count: 1 }).success).toBe(false);
+    expect(STATS_DECADE_COUNT_DTO.safeParse({ decade: 1980.5, count: 1 }).success).toBe(false);
+    expect(STATS_DECADE_COUNT_DTO.parse({ decade: 1980, count: 1 })).toEqual({
+      decade: 1980,
+      count: 1,
+    });
+  });
+
+  it('accepts snapshot rows and the history response, rejecting malformed days', () => {
+    const row = {
+      moduleId: 'tv',
+      day: '2026-12-02',
+      titles: 12,
+      total: 32,
+      have: 27,
+      missing: 5,
+      monitored: 30,
+      playtimeMs: 0,
+      grabbedBytes: 1_000_000_000,
+      grabbedUnknownSize: 0,
+      titlesAdded: 2,
+    };
+    expect(STATS_HISTORY_RESPONSE_DTO.parse({ firstDay: '2026-12-02', rows: [row] })).toEqual({
+      firstDay: '2026-12-02',
+      rows: [row],
+    });
+    expect(STATS_HISTORY_DAY_DTO.safeParse({ ...row, day: '2026-12-2' }).success).toBe(false);
+    expect(STATS_HISTORY_DAY_DTO.safeParse({ ...row, day: '2026-12-02T00:00:00Z' }).success).toBe(false);
+  });
+
+  it('accepts the overview response with per-module sets and cross-module totals', () => {
+    const overview = { modules: [moduleStats], totals: pipeline };
+    expect(STATS_OVERVIEW_RESPONSE_DTO.parse(overview)).toEqual(overview);
+    expect(STATS_OVERVIEW_RESPONSE_DTO.safeParse({ modules: [moduleStats] }).success).toBe(false);
   });
 });
