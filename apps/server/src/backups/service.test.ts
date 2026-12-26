@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -134,6 +134,29 @@ describe('createBackupService.create (#568)', () => {
     expect(await readdir(dir)).toEqual([]); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
   });
 
+  it('removes the finished dump when its manifest cannot be written', async () => {
+    const dir = await backupDir();
+    // A directory in the manifest's place makes that write fail.
+    await mkdir(path.join(dir, 'backup-20261226T163000Z.json')); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+    await expect(service(dir, fakeSpawn().spawn).create()).rejects.toThrow();
+    expect(await readdir(dir)).toEqual(['backup-20261226T163000Z.json']); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+  });
+
+  it('keeps the dump private while pg_dump is still writing it', async () => {
+    const dir = await backupDir();
+    const { spawn } = fakeSpawn();
+    let mode: number | undefined;
+    await service(dir, async (command, args, env) => {
+      const result = await spawn(command, args, env);
+      const file = args.find((arg) => arg.startsWith('--file='))?.slice('--file='.length);
+      if (file !== undefined) {
+        mode = (await stat(file)).mode & 0o777; // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+      }
+      return result;
+    }).create();
+    expect(mode).toBe(0o600);
+  });
+
   it('refuses a server newer than the client before dumping', async () => {
     const dir = await backupDir();
     const { spawn, calls } = fakeSpawn();
@@ -245,6 +268,15 @@ describe('createBackupService list, cleanup, download, remove (#568)', () => {
       'backup-20261226T163000Z.json',
       'unrelated.txt',
     ]);
+  });
+
+  it('keeps a dump whose manifest exists but cannot be read', async () => {
+    const dir = await backupDir();
+    await writeFile(path.join(dir, NAME), DUMP_BYTES); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+    // Reading a directory fails with EISDIR, like EACCES or EIO would.
+    await mkdir(path.join(dir, 'backup-20261226T163000Z.json')); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+    expect(await service(dir, fakeSpawn().spawn).cleanupPartials()).toBe(0);
+    expect(await readdir(dir)).toContain(NAME); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
   });
 
   it('tolerates a missing backup directory in the sweep', async () => {

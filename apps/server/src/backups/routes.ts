@@ -41,6 +41,8 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
 
   router.post('/', async (_req, res, next) => {
     try {
+      // Answer now: a job that fails on this only reaches the server log.
+      await deps.service.assertStorageWritable();
       const jobId = await deps.enqueueJob(JOB_NAMES.backupCreate, {}, {
         jobId: CREATE_JOB_ID,
         removeOnComplete: true,

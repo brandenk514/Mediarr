@@ -137,7 +137,7 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
     expect(await (await fetch(`${url}/`)).json()).toEqual([]);
   });
 
-  it('maps a missing storage to a static code, never a stack trace', async () => {
+  it('answers a static code for list and create when the storage is missing', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'mediarr-backup-gone-'));
     dirs.push(dir);
     await rm(dir, { recursive: true, force: true });
@@ -150,14 +150,19 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
       fetchVersions: async () => ({ schemaVersion: 35, postgresVersion: '18.7' }),
     });
     const app = express();
-    app.use('/api/v1/backups', backupRoutes({ service, enqueueJob: vi.fn(async () => 'job-1') }));
+    const enqueueJob = vi.fn(async () => 'job-1');
+    app.use('/api/v1/backups', backupRoutes({ service, enqueueJob }));
     const server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
     const { port } = server.address() as AddressInfo;
     servers.push(server);
 
-    // Listing tolerates the missing directory; the create job reports it.
-    expect(await (await fetch(`http://127.0.0.1:${port}/api/v1/backups/`)).json()).toEqual([]);
+    for (const method of ['GET', 'POST']) {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/backups/`, { method });
+      expect(res.status, method).toBe(503);
+      expect(await res.json()).toEqual({ error: 'backup_storage_unavailable' });
+    }
+    expect(enqueueJob).not.toHaveBeenCalled();
     await expect(service.create()).rejects.toMatchObject({ code: 'backup_storage_unavailable' });
   });
 });

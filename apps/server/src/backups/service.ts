@@ -97,9 +97,11 @@ export interface BackupServiceDeps {
 }
 
 export interface BackupService {
+  /** Throws backup_storage_unavailable unless the directory is writable. */
+  assertStorageWritable(): Promise<void>;
   /** Runs one backup to completion; throws BackupError with a static code. */
   create(): Promise<BackupDto>;
-  /** Every backup with a manifest, newest first. */
+  /** Every backup with a manifest, newest first; throws when the directory is unreadable. */
   list(): Promise<BackupDto[]>;
   /** Removes `.partial` dumps and dumps without a manifest (#568 acceptance). */
   cleanupPartials(): Promise<number>;
@@ -195,7 +197,26 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
     }
   }
 
+  /** True only when the manifest is absent or was cut short mid-write. */
+  async function isOrphanDump(name: string): Promise<boolean> {
+    let raw: string;
+    try {
+      raw = await readFile(path.join(deps.backupDir, manifestNameFor(name)), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+    } catch (error) {
+      // A manifest that exists but cannot be read (wrong owner after a copy,
+      // an I/O error) says nothing about the dump: never delete it for that.
+      return (error as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+    try {
+      return !BACKUP_DTO.safeParse(JSON.parse(raw)).success;
+    } catch {
+      return true;
+    }
+  }
+
   return {
+    assertStorageWritable,
+
     async create(): Promise<BackupDto> {
       if (inProgress) {
         throw new BackupError(409, 'backup_in_progress');
@@ -216,6 +237,9 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
         const name = `backup-${stampOf(now())}.dump`;
         const partial = path.join(deps.backupDir, name + PARTIAL_SUFFIX);
         const finalPath = path.join(deps.backupDir, name);
+        // Created up front so the dump is private while it is being written:
+        // pg_dump keeps the mode of a file that already exists.
+        await writeFile(partial, '', { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
         const dumped = await spawn(
           'pg_dump',
           // The partial path is absolute: pg_dump resolves --file against its
@@ -246,7 +270,14 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
           await writeFile(path.join(deps.backupDir, manifestNameFor(name)), JSON.stringify(record), { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
           return record;
         } catch (error) {
-          await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          // The dump may already carry its final name: remove every trace, or
+          // a full disk keeps a dump that no list shows until a restart.
+          for (const leftover of [partial, finalPath, path.join(deps.backupDir, manifestNameFor(name))]) {
+            await unlink(leftover).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          }
+          if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
+            throw new BackupError(502, 'disk_full');
+          }
           throw error;
         }
       } finally {
@@ -260,7 +291,8 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
       try {
         entries = await readdir(deps.backupDir); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory
       } catch {
-        return records;
+        // An empty list would read as "no backups yet" (#568 acceptance).
+        throw new BackupError(503, 'backup_storage_unavailable');
       }
       for (const entry of entries) {
         if (!BACKUP_NAME_PATTERN.test(entry)) {
@@ -285,9 +317,8 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
       let removed = 0;
       for (const entry of entries) {
         const isPartial = entry.endsWith(PARTIAL_SUFFIX);
-        const isOrphanDump =
-          BACKUP_NAME_PATTERN.test(entry) && (await readManifest(entry)) === null;
-        if (!isPartial && !isOrphanDump) {
+        const isOrphan = BACKUP_NAME_PATTERN.test(entry) && (await isOrphanDump(entry));
+        if (!isPartial && !isOrphan) {
           continue;
         }
         try {
