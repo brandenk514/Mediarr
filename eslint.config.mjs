@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import security from 'eslint-plugin-security';
+import i18next from 'eslint-plugin-i18next';
 
 export default tseslint.config(
   { ignores: ['**/dist/**', '**/node_modules/**', '**/drizzle/**', '.qwen/**', '**/*.sh'] },
@@ -11,6 +12,31 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'warn',
+    },
+  },
+  // Text in the web app belongs in apps/web/src/locales/en.json (#572). Add
+  // files here as they are converted, and new components from the start.
+  {
+    files: ['apps/web/src/pages/SignIn.tsx'],
+    // With types, the rule knows that variant="accent" is not text.
+    languageOptions: { parserOptions: { projectService: true } },
+    plugins: { i18next },
+    rules: {
+      'i18next/no-literal-string': [
+        'error',
+        {
+          mode: 'all',
+          'should-validate-template': true,
+          message: 'Move this text to apps/web/src/locales/en.json and use t()',
+          // Each list replaces the rule's own. Only what never reaches the
+          // user belongs here; labels, titles, alt and aria-label do.
+          words: { exclude: ['[0-9!-/:-@[-`{-~]+', 'Mediarr'] },
+          callees: { exclude: ['t', 'form.get'] },
+          'jsx-attributes': {
+            exclude: ['className', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],
+          },
+        },
+      ],
     },
   },
   // Plain-ESM Node scripts under scripts/ (no TypeScript): declare the few

@@ -5,17 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:long-text": "vite --mode long-text",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "check:translations": "i18next-cli extract --ci --dry-run",
     "preview": "vite preview"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",
     "@mediarr/shared": "^0.1.0",
     "@tanstack/react-query": "^5.108.9",
+    "i18next": "^27.2.17",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.5",
     "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
@@ -26,6 +30,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "i18next-cli": "^1.100.0",
     "jsdom": "^31.2.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",

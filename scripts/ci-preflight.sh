@@ -21,6 +21,7 @@ run_step() {
 }
 
 run_step "lint" npm run lint
+run_step "translations" npm run check:translations
 run_step "build" npm run build
 run_step "typecheck" npm run typecheck
 run_step "test" npm test
