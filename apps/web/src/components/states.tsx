@@ -38,10 +38,13 @@ export function EmptyState({
 export function ErrorState({
   children,
   onRetry,
+  isRetrying = false,
 }: {
   children: ReactNode;
   /** Shows a Try again button; leave it out when trying again can't help. */
   onRetry?: () => void;
+  /** The button says so and ignores clicks until the outcome is known. */
+  isRetrying?: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-lg bg-problem-surface px-4.5 py-4">
@@ -51,7 +54,13 @@ export function ErrorState({
           {children}
         </p>
       </div>
-      {onRetry && <Button onClick={onRetry}>Try again</Button>}
+      {onRetry && (
+        // aria-disabled, not disabled: trying again must not drop the
+        // keyboard focus from the button.
+        <Button aria-disabled={isRetrying} onClick={isRetrying ? undefined : onRetry}>
+          {isRetrying ? 'Trying again…' : 'Try again'}
+        </Button>
+      )}
     </div>
   );
 }

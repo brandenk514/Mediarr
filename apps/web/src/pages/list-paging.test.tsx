@@ -223,6 +223,42 @@ describe('paging', () => {
   });
 });
 
+describe('a list that fails to load', () => {
+  it('loads with Try again', async () => {
+    vi.mocked(api.movieLibrary).mockRejectedValueOnce(new Error('offline'));
+    const user = renderAt('/movies', <Movies />);
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Movie 1')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows that it is trying again when it had loaded before, and asks only once', async () => {
+    const user = renderAt('/movies', <Movies />);
+    await user.click(await screen.findByRole('link', { name: /Movie 1\b/ }));
+    vi.mocked(api.movieLibrary).mockRejectedValueOnce(new Error('offline'));
+    await user.click(screen.getByText('Browser back'));
+    const button = await screen.findByRole('button', { name: 'Try again' });
+
+    let fail = (_error: Error) => {};
+    vi.mocked(api.movieLibrary).mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (fail = reject)),
+    );
+    const calls = vi.mocked(api.movieLibrary).mock.calls.length;
+    await user.click(button);
+    await waitFor(() => expect(button).toHaveTextContent('Trying again…'));
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveFocus();
+    await user.click(button);
+    expect(api.movieLibrary).toHaveBeenCalledTimes(calls + 1);
+
+    fail(new Error('offline'));
+    await waitFor(() => expect(button).toHaveTextContent('Try again'));
+    expect(button).toHaveAttribute('aria-disabled', 'false');
+    await user.click(button);
+    expect(await screen.findByText('Movie 1')).toBeInTheDocument();
+  });
+});
+
 describe('leaving a list and coming back', () => {
   it.each(['Browser back', '← Back to movies'])('%s keeps the search and page', async (back) => {
     const user = renderAt('/movies?q=Movie&page=2', <Movies />);

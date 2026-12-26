@@ -31,7 +31,13 @@ export function PagedRows<T>({
     if (isPastEnd) setPage(pages, { replace: true });
   }, [isPastEnd, pages, setPage]);
 
-  if (list.isError) return <ErrorState onRetry={list.retry}>{error}</ErrorState>;
+  if (list.isError) {
+    return (
+      <ErrorState onRetry={list.retry} isRetrying={list.isRetrying}>
+        {error}
+      </ErrorState>
+    );
+  }
   if (rows === undefined || isPastEnd) return <LoadingState>{loading}</LoadingState>;
   if (total === 0) {
     return <EmptyState>{q === '' ? empty : `Nothing matches “${q}”.`}</EmptyState>;

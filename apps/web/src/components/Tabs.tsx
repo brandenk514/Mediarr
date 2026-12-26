@@ -24,6 +24,8 @@ export function Tabs<T extends string>({
   const current = tabs.findIndex((tab) => tab.id === value);
 
   function onKeyDown(event: KeyboardEvent) {
+    // With a modifier it is a browser shortcut: Alt+Left goes back.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const next = {
       ArrowRight: (current + 1) % tabs.length,
       ArrowLeft: (current - 1 + tabs.length) % tabs.length,

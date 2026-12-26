@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CompactSelect, TextField } from './fields';
 import { Switch } from './Switch';
@@ -65,6 +65,17 @@ describe('Tabs', () => {
     await user.keyboard('{Home}{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Subtitles', selected: true })).toHaveFocus();
   });
+
+  it.each(['altKey', 'ctrlKey', 'metaKey', 'shiftKey'])(
+    'leaves an arrow key with %s to the browser',
+    (modifier) => {
+      render(<Example />);
+      const tab = screen.getByRole('tab', { name: 'Episodes' });
+      // fireEvent returns false when the default action was prevented.
+      expect(fireEvent.keyDown(tab, { key: 'ArrowLeft', [modifier]: true })).toBe(true);
+      expect(tab).toHaveAttribute('aria-selected', 'true');
+    },
+  );
 });
 
 describe('fields', () => {
