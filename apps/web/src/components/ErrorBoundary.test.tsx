@@ -20,7 +20,11 @@ describe('ErrorBoundary (#303)', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByText('Something went wrong')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Something went wrong' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong');
     expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+    // Outside the router: a plain link, which also starts the app afresh.
+    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/');
+    expect(document.title).toBe('Something went wrong · Mediarr');
   });
 });

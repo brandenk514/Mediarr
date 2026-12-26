@@ -1,7 +1,48 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import logo from '../assets/logo/mediarr-logo-on-dark.svg';
+import { usePageTitle } from '../lib/page-title';
+import { Button, buttonClass } from './Button';
+import { StatusPage } from './StatusPage';
 
 interface ErrorBoundaryState {
   hasError: boolean;
+}
+
+/**
+ * Stands outside the router, so it has no navigation and its way home is a
+ * plain link. That also starts the app afresh, which gets the user out when
+ * reloading runs into the same error.
+ */
+function ErrorPage() {
+  usePageTitle('Something went wrong');
+  return (
+    <main className="px-gutter py-4.5">
+      <img
+        src={logo}
+        alt="Mediarr"
+        width={196}
+        height={66}
+        className="-ml-1.5 h-auto w-[clamp(8rem,40vw,12.25rem)] md:-my-2"
+      />
+      <div role="alert">
+        <StatusPage
+          title="Something went wrong"
+          actions={
+            <>
+              <Button variant="accent" size="large" onClick={() => window.location.reload()}>
+                Reload page
+              </Button>
+              <a href="/" className={buttonClass('neutral', 'large')}>
+                Back to home
+              </a>
+            </>
+          }
+        >
+          An unexpected error stopped this page from showing.
+        </StatusPage>
+      </div>
+    </main>
+  );
 }
 
 /** Prevents a render error in a route from blanking the entire web app. */
@@ -17,25 +58,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
   }
 
   render() {
-    if (this.state.hasError) {
-      return (
-        <div className="flex min-h-screen items-center justify-center bg-zinc-950 p-6 text-zinc-100">
-          <div className="max-w-md space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6 text-center">
-            <h1 className="text-lg font-semibold">Something went wrong</h1>
-            <p className="text-sm text-zinc-400">
-              An unexpected error prevented this page from rendering.
-            </p>
-            <button
-              type="button"
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-              onClick={() => window.location.reload()}
-            >
-              Reload page
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
+    return this.state.hasError ? <ErrorPage /> : this.props.children;
   }
 }
