@@ -1,7 +1,7 @@
 // Tabbed settings shell (issue #206, #117 decision): /settings renders this
 // shell with nested routes — General, Infrastructure, Users and one tab per
 // module. The module tabs derive from the server module registry minus the
-// hidden modules (#166); the sidebar keeps its single Settings entry. The
+// hidden modules (#166); the top navigation keeps its single Settings entry. The
 // sections live under pages/settings/.
 import { useQuery } from '@tanstack/react-query';
 import { NavLink, Outlet } from 'react-router-dom';
