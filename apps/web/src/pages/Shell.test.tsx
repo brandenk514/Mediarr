@@ -168,6 +168,16 @@ describe('Shell account menu', () => {
     expect(button).toHaveFocus();
   });
 
+  it('closes on Escape after a click on its text took the focus away', async () => {
+    const { user, button } = await openMenu();
+    await user.click(screen.getByText('Signed in as admin'));
+    expect(document.body).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+  });
+
   it('closes when a link in it is followed', async () => {
     const { user, button } = await openMenu();
     await user.click(screen.getByRole('link', { name: 'Account settings' }));

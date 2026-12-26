@@ -23,8 +23,19 @@ export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () 
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    // On the document, because the menu can be open without having the focus:
+    // after a click on its text, or in Safari, which doesn't focus buttons.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    };
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [open]);
 
   return (
@@ -37,11 +48,6 @@ export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () 
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
           setOpen(false);
         }
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !open) return;
-        event.preventDefault();
-        close();
       }}
     >
       <button
