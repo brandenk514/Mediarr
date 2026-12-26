@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  createTmdbTransport,
+  TmdbError,
+  type TmdbFetch,
+  type TmdbTransport,
+} from '@mediarr/tmdb';
 import type {
   TvMetadataEpisode,
   TvMetadataSearchHit,
@@ -6,31 +12,36 @@ import type {
 } from '@mediarr/shared';
 import { TvMetadataError, type TvMetadataProvider } from './types.js';
 
+export type { TmdbFetch, TmdbFetchResponse } from '@mediarr/tmdb';
+
 /**
  * TMDB (themoviedb.org) metadata client — the TV metadata provider (issue
  * #23). Decision: TMDB-only for now; TVDB can be added behind
  * TvMetadataProvider later if lookups start missing.
  *
- * Conventions follow the media-server clients in apps/server: an injectable
- * fetch implementation, a request timeout, and failures mapped to static
- * reason codes so upstream bodies, URLs and the API key never reach logs or
- * HTTP responses.
+ * The wire core lives in @mediarr/tmdb (issue #340): the shared transport
+ * owns the URL builder, v3/v4 credentials, timeout, throttle, bounded cache
+ * and static error codes. This module keeps the TV response schemas and the
+ * domain mapping, and translates transport failures into TvMetadataError.
+ * The server builds one transport per process and injects it, so every TMDB
+ * caller shares a single throttle and cache.
  *
- * Rate limiting + caching: every upstream call goes through a minimum-interval
- * throttle (conservative by default) and successful responses are cached with
- * a TTL, so repeated UI lookups don't burn quota.
+ * Rate limiting + caching: every upstream call goes through the transport's
+ * minimum-interval throttle and TTL cache, so repeated UI lookups don't
+ * burn quota.
  */
 
-const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/w500';
-const DEFAULT_TIMEOUT_MS = 10_000;
-/** Comfortably under TMDB's published limits; keeps bursts polite. */
-const DEFAULT_MIN_REQUEST_INTERVAL_MS = 250;
-const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
 const SEARCH_PAGE_SIZE = 20;
 
 export interface TmdbClientOptions {
-  apiKey: string;
+  /** v3 API key or v4 read token; required unless a transport is injected. */
+  apiKey?: string;
+  /**
+   * Shared transport from @mediarr/tmdb — one per process, so every caller
+   * shares one throttle and cache (issue #340).
+   */
+  transport?: TmdbTransport;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: TmdbFetch;
   now?: () => number;
@@ -39,16 +50,6 @@ export interface TmdbClientOptions {
   minRequestIntervalMs?: number;
   cacheTtlMs?: number;
 }
-
-export interface TmdbFetchResponse {
-  status: number;
-  json(): Promise<unknown>;
-}
-
-export type TmdbFetch = (
-  url: string,
-  init?: { headers?: Record<string, string>; signal?: AbortSignal },
-) => Promise<TmdbFetchResponse>;
 
 // Upstream response shapes. TMDB mixes null and "" for unknown values, so
 // string fields accept both and normalize to null via toNullable().
@@ -101,10 +102,6 @@ function toImageUrl(path: string | null): string | null {
   return path === null ? null : `${TMDB_IMAGE_BASE_URL}${path}`;
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * Guards numeric path segments at the client boundary: the route layer
  * validates with zod, but the provider must not trust callers — a
@@ -117,106 +114,29 @@ function toPathId(value: number, name: string): number {
   return value;
 }
 
-/**
- * Builds request URLs against the fixed TMDB host. Path segments are fixed
- * strings or guard-validated integers; all user input goes through
- * searchParams, where the URL API encodes it — the host and scheme can
- * never be influenced by callers.
- */
-const TMDB_API_VERSION_PATH = new URL(TMDB_BASE_URL).pathname; // '/3'
-
-function buildTmdbUrl(
-  pathSegments: ReadonlyArray<string | number>,
-  query: Record<string, string | number> = {},
-): string {
-  const url = new URL(TMDB_BASE_URL);
-  url.pathname = `${TMDB_API_VERSION_PATH}/${pathSegments.map(String).join('/')}`;
-  for (const [key, value] of Object.entries(query)) {
-    url.searchParams.set(key, String(value));
-  }
-  return url.toString();
-}
-
-interface CacheEntry {
-  expiresAt: number;
-  value: unknown;
-}
-
 export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider {
-  const fetchImpl: TmdbFetch = options.fetchImpl ?? globalThis.fetch;
-  // TMDB accepts two credential shapes: v3 API keys travel as the api_key
-  // query parameter; v4 read tokens are JWTs and travel as bearer tokens.
-  const useBearer = /^ey[^.]+\.[^.]+\.[^.]+$/.test(options.apiKey);
-  const authQuery: Record<string, string> = useBearer ? {} : { api_key: options.apiKey };
-  const authHeader: Record<string, string> = useBearer
-    ? { authorization: `Bearer ${options.apiKey}` }
-    : {};
-  const now = options.now ?? (() => Date.now());
-  const sleep = options.sleep ?? defaultSleep;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const minIntervalMs = options.minRequestIntervalMs ?? DEFAULT_MIN_REQUEST_INTERVAL_MS;
-  const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  const transport = resolveTransport(options);
 
-  const cache = new Map<string, CacheEntry>();
-  // -Infinity so the first request is never throttled.
-  let lastRequestAt = Number.NEGATIVE_INFINITY;
-
-  async function request<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-    const cached = cache.get(path);
-    const timestamp = now();
-    if (cached && cached.expiresAt > timestamp) {
-      return cached.value as T;
-    }
-
-    // Throttle: never issue requests closer together than minIntervalMs.
-    const waitMs = lastRequestAt + minIntervalMs - timestamp;
-    if (waitMs > 0) {
-      await sleep(waitMs);
-    }
-
-    let response: TmdbFetchResponse;
+  async function request<T>(
+    pathSegments: ReadonlyArray<string | number>,
+    schema: z.ZodType<T>,
+    query: Record<string, string | number> = {},
+  ): Promise<T> {
     try {
-      response = await fetchImpl(path, {
-        headers: { accept: 'application/json', ...authHeader },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      return await transport.getJson(pathSegments, schema, query);
     } catch (error) {
-      throw new TvMetadataError(classifyFetchError(error));
+      if (error instanceof TmdbError) {
+        throw new TvMetadataError(error.reason);
+      }
+      // Anything else — e.g. the transport's segment guard — propagates
+      // untouched.
+      throw error;
     }
-    lastRequestAt = now();
-
-    if (response.status === 404) {
-      throw new TvMetadataError('not_found');
-    }
-    if (response.status === 401) {
-      throw new TvMetadataError('unauthorized');
-    }
-    if (response.status === 429) {
-      throw new TvMetadataError('rate_limited');
-    }
-    if (response.status < 200 || response.status >= 300) {
-      throw new TvMetadataError('upstream');
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      throw new TvMetadataError('invalid_response');
-    }
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-      throw new TvMetadataError('invalid_response');
-    }
-
-    cache.set(path, { expiresAt: now() + cacheTtlMs, value: parsed.data });
-    return parsed.data;
   }
 
   return {
     async searchSeries(query: string): Promise<TvMetadataSearchHit[]> {
-      const url = buildTmdbUrl(['search', 'tv'], { query, page: 1, ...authQuery });
-      const body = await request(url, searchResponseSchema);
+      const body = await request(['search', 'tv'], searchResponseSchema, { query, page: 1 });
       return body.results.slice(0, SEARCH_PAGE_SIZE).map((hit) => ({
         tmdbId: hit.id,
         title: hit.name,
@@ -227,8 +147,7 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
     },
 
     async getSeries(tmdbId: number): Promise<TvMetadataSeries | null> {
-      const url = buildTmdbUrl(['tv', toPathId(tmdbId, 'series id')], authQuery);
-      const body = await request(url, seriesResponseSchema);
+      const body = await request(['tv', toPathId(tmdbId, 'series id')], seriesResponseSchema);
       return {
         tmdbId: body.id,
         title: body.name,
@@ -245,11 +164,10 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
     },
 
     async getSeasonEpisodes(tmdbId: number, seasonNumber: number): Promise<TvMetadataEpisode[]> {
-      const url = buildTmdbUrl(
+      const body = await request(
         ['tv', toPathId(tmdbId, 'series id'), 'season', toPathId(seasonNumber, 'season number')],
-        authQuery,
+        seasonResponseSchema,
       );
-      const body = await request(url, seasonResponseSchema);
       return body.episodes.map((episode) => ({
         seasonNumber,
         episodeNumber: episode.episode_number,
@@ -262,10 +180,24 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
   };
 }
 
-/** Maps a thrown fetch error to a static reason code (mirrors clients.ts). */
-export function classifyFetchError(error: unknown): 'timeout' | 'unreachable' {
-  if (error instanceof Error && error.name === 'TimeoutError') {
-    return 'timeout';
+/**
+ * Uses the injected shared transport when one is given; otherwise builds a
+ * standalone transport from the API key (tests and standalone use).
+ */
+function resolveTransport(options: TmdbClientOptions): TmdbTransport {
+  if (options.transport !== undefined) {
+    return options.transport;
   }
-  return 'unreachable';
+  if (options.apiKey === undefined) {
+    throw new Error('TMDB client requires an apiKey or an injected transport');
+  }
+  return createTmdbTransport({
+    apiKey: options.apiKey,
+    fetchImpl: options.fetchImpl,
+    now: options.now,
+    sleep: options.sleep,
+    timeoutMs: options.timeoutMs,
+    minRequestIntervalMs: options.minRequestIntervalMs,
+    cacheTtlMs: options.cacheTtlMs,
+  });
 }
