@@ -227,6 +227,8 @@ function mapPlexMetadata(raw: unknown): DiscoveredItem | null {
     // Plex guids are scheme-form already ("plex://movie/...", "imdb://tt...").
     guid: asString(attrs['@_guid']),
     thumbKey: asString(attrs['@_thumb']),
+    // Plex keeps the wide backdrop location in the art attribute (#586).
+    backdropKey: asString(attrs['@_art']),
     addedAt: plexEpochToSeconds(attrs['@_addedAt']),
     updatedAt: plexEpochToSeconds(attrs['@_updatedAt']),
     // Plex always reports an mtime; the fingerprint path is Jellyfin-12.x

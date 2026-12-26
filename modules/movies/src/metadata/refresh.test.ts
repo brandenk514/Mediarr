@@ -11,6 +11,7 @@ function meta(overrides: Partial<MovieMetadata> = {}): MovieMetadata {
     overview: 'A hacker discovers reality is a simulation.',
     posterUrl: 'https://image.example/poster.jpg',
     backdropUrl: null,
+    backdropPath: null,
     releaseDate: '1999-03-31',
     runtimeMinutes: 136,
     genres: ['Action', 'Sci-Fi'],
@@ -106,6 +107,22 @@ describe('runMovieMetadataRefresh — write-through', () => {
       collectionsCreated: 1,
       moviesCollectionLinked: 1,
     });
+  });
+
+  it('stores the provider backdrop and keeps a stored one when the provider reports none (#586)', async () => {
+    const store = fakeStore({ movies: [movieRow()] });
+    await runMovieMetadataRefresh(
+      store,
+      fakeProvider(async () => meta({ backdropPath: '/backdrop.jpg' })),
+    );
+    expect(store.state.updates[0]?.values.backdropPath).toBe('/backdrop.jpg');
+
+    const second = fakeStore({ movies: [movieRow()] });
+    await runMovieMetadataRefresh(
+      second,
+      fakeProvider(async () => meta({ backdropPath: null })),
+    );
+    expect(second.state.updates[0]?.values).not.toHaveProperty('backdropPath');
   });
 
   it('never writes a null over an existing value, and skips empty writes entirely', async () => {

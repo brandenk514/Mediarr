@@ -40,6 +40,8 @@ function movie(n: number): MovieLibraryItemDto {
     tmdbId: n,
     year: 2000,
     posterUrl: null,
+    backdropUrl: null,
+    backdropUrlLarge: null,
     monitored: true,
     qualityProfileId: null,
     qualityProfileName: null,

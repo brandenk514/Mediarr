@@ -130,6 +130,8 @@ describe('jellyfinItemChangeKey (issue #97)', () => {
       { ...base, ProviderIds: { Imdb: 'tt0111161', Tvdb: '99999' } },
       // A runtime probed after the first sync must reach the row (#298).
       { ...base, RunTimeTicks: 2_030_000_000 },
+      // A backdrop arriving after the first sync must reach the row (#586).
+      { ...base, ImageTags: { Primary: 'tag1', Backdrop: 'tag-b' } },
     ];
     for (const edited of edits) {
       expect(jellyfinItemChangeKey(edited)).not.toBe(jellyfinItemChangeKey(base));
@@ -219,7 +221,7 @@ describe('walkJellyfinItems', () => {
     RunTimeTicks: 10_800_000_000,
     CommunityRating: 9.3,
     ProviderIds: { Imdb: 'tt0111161', Tvdb: '12345' },
-    ImageTags: { Primary: 'abc123' },
+    ImageTags: { Primary: 'abc123', Backdrop: 'tag-backdrop' },
   };
 
   it('pages until TotalRecordCount is reached and maps every field', async () => {
@@ -243,6 +245,7 @@ describe('walkJellyfinItems', () => {
       year: 1994,
       guid: 'imdb://tt0111161',
       thumbKey: 'abc123',
+      backdropKey: 'tag-backdrop',
       addedAt: new Date(MS_2020),
       updatedAt: new Date(MS_2020),
       changeKey: expect.stringMatching(/^[0-9a-f]{64}$/),

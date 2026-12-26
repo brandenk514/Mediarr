@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
-import { MOVIE_FILE_QUALITY, QUALITY } from '@mediarr/shared';
+import { MOVIE_FILE_QUALITY, QUALITY, backdropUrlsFor } from '@mediarr/shared';
 import type {
   ListQuery,
   MovieCollectionDto,
@@ -29,6 +29,8 @@ export interface MovieLibraryRow {
   sortTitle: string | null;
   overview: string | null;
   posterUrl: string | null;
+  /** Bare TMDB backdrop path (#586); null until the refresh fills it. */
+  backdropPath: string | null;
   year: number | null;
   monitored: boolean;
   path: string | null;
@@ -140,6 +142,9 @@ export function toMovieDto(row: MovieLibraryRow): MovieDto {
     sortTitle: row.sortTitle,
     overview: row.overview,
     posterUrl: row.posterUrl,
+    // Wide artwork (#586): TMDB path when stored, the media-server
+    // backdrop through the proxy otherwise, null when there is neither.
+    ...backdropUrlsFor(row),
     year: row.year,
     monitored: row.monitored,
     path: row.path,
@@ -159,6 +164,7 @@ export function toMovieGridItemDto(row: MovieGridRow): MovieLibraryItemDto {
     tmdbId: row.tmdbId,
     year: row.year,
     posterUrl: row.posterUrl,
+    ...backdropUrlsFor(row),
     monitored: row.monitored,
     qualityProfileId: row.qualityProfileId,
     qualityProfileName: row.qualityProfileName,
@@ -197,6 +203,7 @@ const MOVIE_COLUMNS = {
   sortTitle: schema.movies.sortTitle,
   overview: schema.movies.overview,
   posterUrl: schema.movies.posterUrl,
+  backdropPath: schema.movies.backdropPath,
   year: schema.movies.year,
   monitored: schema.movies.monitored,
   path: schema.movies.path,

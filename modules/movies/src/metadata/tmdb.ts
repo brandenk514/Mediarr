@@ -137,6 +137,9 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
         overview: body.overview,
         posterUrl: toImageUrl(body.poster_path),
         backdropUrl: toImageUrl(body.backdrop_path),
+        // The bare path (#586): what the refresh stores, so the serving
+        // layer can build tile- and featured-size URLs from it.
+        backdropPath: body.backdrop_path,
         releaseDate: body.release_date,
         runtimeMinutes: body.runtime ?? null,
         genres: (body.genres ?? []).map((genre) => genre.name),

@@ -116,6 +116,10 @@ export function jellyfinItemChangeKey(record: JellyfinItemJson): string | null {
       ? record.DateCreated
       : null,
     typeof imageTags?.Primary === 'string' ? imageTags.Primary : null,
+    // The backdrop tag joins the fingerprint (#586): a wide image arriving
+    // after the first sync must rewrite the row — and the one-time key
+    // change backfills rows stored before the column existed (#144).
+    typeof imageTags?.Backdrop === 'string' ? imageTags.Backdrop : null,
     canonicalProviderIds(record.ProviderIds),
     asNumber(record.RunTimeTicks),
   ]);
@@ -299,6 +303,12 @@ function mapJellyfinItem(raw: unknown): DiscoveredItem | null {
     year: asNumber(record.ProductionYear),
     guid: jellyfinGuid(record.ProviderIds),
     thumbKey: asString(imageTags?.Primary),
+    // The wide backdrop reference for the artwork proxy (#586). Best-effort:
+    // Jellyfin 12.x omits the Backdrop tag from /Items listings even when
+    // the item has a backdrop (verified live 2026-12-26), so the proxy's
+    // Jellyfin backdrop variant defers to the item's own upstream 404
+    // instead of treating an absent tag as proof of no artwork.
+    backdropKey: asString(imageTags?.Backdrop),
     // 12.x serves DateCreated as ISO-8601, 10.x as ticks — both parse (#97).
     addedAt: jellyfinDateToMs(record.DateCreated),
     // Absent on 12.x entirely; the change key carries edits there instead.

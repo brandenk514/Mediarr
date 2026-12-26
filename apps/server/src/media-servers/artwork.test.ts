@@ -27,6 +27,7 @@ function artworkItemRow(overrides: Partial<ArtworkItemRow> = {}): ArtworkItemRow
     credential: encryptSecret(CREDENTIAL_KEY, 'jellyfin-token'),
     externalId: 'abc123def456',
     thumbKey: 'tag-primary',
+    backdropKey: null,
     ...overrides,
   };
 }
@@ -110,6 +111,99 @@ describe('GET /media-servers/items/:mediaItemId/artwork', () => {
     );
     expect(calls[0]?.headers?.['X-Emby-Token']).toBe('jellyfin-token');
     expect(calls[0]?.headers?.Authorization).toContain('Token="jellyfin-token"');
+  });
+
+  it('serves the Jellyfin Backdrop image at the requested width (#586)', async () => {
+    const { url, calls } = await mount(
+      artworkItemRow({ backdropKey: 'tag-backdrop' }),
+      async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=300`);
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe(
+      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=300',
+    );
+  });
+
+  it('tries the Jellyfin Backdrop endpoint even without a stored tag (#586)', async () => {
+    // Jellyfin 12.x omits the Backdrop tag from /Items listings even when
+    // the item has a backdrop image, so a null key is a hint, not a gate.
+    const { url, calls } = await mount(
+      artworkItemRow(),
+      async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=300`);
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(IMAGE_BYTES);
+    expect(calls[0]?.url).toBe(
+      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=300',
+    );
+  });
+
+  it('maps a Jellyfin Backdrop 404 to no_artwork (#586)', async () => {
+    const { url } = await mount(
+      artworkItemRow(),
+      async () => jsonResponse(404, null, 'not found'),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop`);
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toEqual({ error: 'no_artwork' });
+  });
+
+  it('keeps the stored-key gate for Plex backdrops (#586)', async () => {
+    const { url, calls } = await mount(
+      artworkItemRow({
+        serverType: 'plex',
+        serverUrl: 'http://plex:32400',
+        credential: encryptSecret(CREDENTIAL_KEY, 'plex-token'),
+        externalId: '1234',
+        thumbKey: null,
+      }),
+      async () => jsonResponse(200, 'image/png', IMAGE_BYTES),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop`);
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toEqual({ error: 'no_artwork' });
+    // The Plex listing records its backdrop reliably, so a null key is proof.
+    expect(calls).toHaveLength(0);
+  });
+
+  it('resolves the Plex art attribute under the backdrop variant (#586)', async () => {
+    const { url, calls } = await mount(
+      artworkItemRow({
+        serverType: 'plex',
+        serverUrl: 'http://plex:32400',
+        credential: encryptSecret(CREDENTIAL_KEY, 'plex-token'),
+        externalId: '1234',
+        // The primary gate stays independent: a thumb-less item still has
+        // its backdrop, and vice versa.
+        thumbKey: null,
+        backdropKey: ':/art/r/123',
+      }),
+      async () => jsonResponse(200, 'image/png', IMAGE_BYTES),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=1280`);
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe('http://plex:32400/:/art/r/123');
+    expect(calls[0]?.headers?.['X-Plex-Token']).toBe('plex-token');
+  });
+
+  it('rejects widths and types outside the allow-list with 400 (#586)', async () => {
+    const { url } = await mount(
+      artworkItemRow(),
+      async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
+    );
+
+    for (const query of ['width=999', 'type=poster']) {
+      const res = await fetch(`${url}/items/${ITEM_ID}/artwork?${query}`);
+      expect(res.status, query).toBe(400);
+      await expect(res.json()).resolves.toEqual({ error: 'invalid_request' });
+    }
   });
 
   it('resolves Plex thumbs and scopes the token to the issuing host (issue #53 C3)', async () => {

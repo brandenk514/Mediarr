@@ -246,6 +246,13 @@
       "when": 1798261046728,
       "tag": "0034_rare_lightspeed",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798300448685,
+      "tag": "0035_hot_virginia_dare",
+      "breakpoints": true
     }
   ]
 }

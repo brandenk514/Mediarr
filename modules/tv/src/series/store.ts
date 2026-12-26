@@ -9,6 +9,7 @@ import type {
   TvSeriesListItemDto,
   TvSeriesStatsDto,
 } from '@mediarr/shared';
+import { backdropUrlsFor } from '@mediarr/shared';
 import { parseEpisodeQuality } from '../calendar/store.js';
 import { qualityRank } from '../quality/grade.js';
 
@@ -32,6 +33,8 @@ export interface TvSeriesLibraryRow {
   qualityProfileName: string | null;
   overview: string | null;
   posterUrl: string | null;
+  /** Bare TMDB backdrop path (#586); null until the refresh fills it. */
+  backdropPath: string | null;
   status: string | null;
   network: string | null;
   firstAiredAt: Date | null;
@@ -221,6 +224,9 @@ export function toSeriesListItemDto(entry: TvSeriesLibraryEntry): TvSeriesListIt
     qualityProfileId: entry.qualityProfileId,
     qualityProfileName: entry.qualityProfileName,
     posterUrl: entry.posterUrl,
+    // Wide artwork (#586): TMDB path when stored, null otherwise — series
+    // rows carry no media-server item link of their own today.
+    ...backdropUrlsFor(entry),
     status: entry.status,
     network: entry.network,
     firstAiredAt: entry.firstAiredAt?.toISOString() ?? null,
@@ -257,6 +263,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         qualityProfileName: schema.qualityProfiles.name,
         overview: schema.tvSeries.overview,
         posterUrl: schema.tvSeries.posterUrl,
+        backdropPath: schema.tvSeries.backdropPath,
         status: schema.tvSeries.status,
         network: schema.tvSeries.network,
         firstAiredAt: schema.tvSeries.firstAiredAt,

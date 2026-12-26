@@ -72,6 +72,7 @@ const seriesResponseSchema = z.object({
   name: z.string(),
   overview: nullableString,
   poster_path: nullableString,
+  backdrop_path: nullableString,
   first_air_date: nullableString,
   status: nullableString,
   networks: z.array(z.object({ name: z.string() })).nullish(),
@@ -153,6 +154,10 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
         title: body.name,
         overview: body.overview,
         posterUrl: toImageUrl(body.poster_path),
+        backdropUrl: toImageUrl(body.backdrop_path),
+        // The bare path (#586): what the refresh stores, so the serving
+        // layer can build tile- and featured-size URLs from it.
+        backdropPath: body.backdrop_path,
         firstAiredAt: body.first_air_date,
         status: body.status,
         network: body.networks?.[0]?.name ?? null,

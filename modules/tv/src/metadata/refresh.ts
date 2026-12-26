@@ -158,6 +158,9 @@ export async function refreshTrackedSeries(
   // episode refresh below.
   const seriesValues: TvSeriesMetadataValues = {};
   if (meta.posterUrl !== null) seriesValues.posterUrl = meta.posterUrl;
+  // Wide artwork (#586): write-through like every other value here —
+  // a null from the provider never erases a stored backdrop.
+  if (meta.backdropPath !== null) seriesValues.backdropPath = meta.backdropPath;
   if (meta.overview !== null) seriesValues.overview = meta.overview;
   if (meta.status !== null) seriesValues.status = meta.status;
   if (meta.network !== null) seriesValues.network = meta.network;

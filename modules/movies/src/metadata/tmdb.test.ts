@@ -121,6 +121,7 @@ describe('createTmdbMovieClient — parsing', () => {
       overview: 'A hacker discovers reality.',
       posterUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
       backdropUrl: 'https://image.tmdb.org/t/p/w500/backdrop.jpg',
+      backdropPath: '/backdrop.jpg',
       releaseDate: '1999-03-31',
       runtimeMinutes: 136,
       genres: ['Action', 'Science Fiction'],

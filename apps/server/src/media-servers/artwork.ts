@@ -41,6 +41,13 @@ export interface ArtworkItemRow {
   externalId: string;
   /** Jellyfin ImageTags.Primary / Plex thumb attribute; null = no image. */
   thumbKey: string | null;
+  /**
+   * Jellyfin ImageTags.Backdrop / Plex art attribute (#586). A null here is
+   * a hint, not a guarantee: Jellyfin 12.x omits the tag from /Items
+   * listings even when the item has a backdrop, so the Jellyfin backdrop
+   * variant defers to the item's own upstream 404.
+   */
+  backdropKey: string | null;
 }
 
 export interface MediaItemArtworkStore {
@@ -57,6 +64,7 @@ export function createMediaItemArtworkStore(db: MediarrDb): MediaItemArtworkStor
           credential: schema.mediaServers.credential,
           externalId: schema.mediaItems.externalId,
           thumbKey: schema.mediaItems.thumbKey,
+          backdropKey: schema.mediaItems.backdropKey,
         })
         .from(schema.mediaItems)
         // The item→server path runs through the library: media_items hangs
@@ -91,11 +99,24 @@ export interface ArtworkImage {
 }
 
 export interface MediaItemArtworkService {
-  getArtwork(mediaItemId: string): Promise<ArtworkImage>;
+  /**
+   * The item's primary or wide backdrop image (#586). `width` is the
+   * allow-listed size the caller wants; Jellyfin resizes server-side, Plex
+   * serves its stored image as-is (it has no server-side resize).
+   */
+  getArtwork(
+    mediaItemId: string,
+    artwork: { type: 'primary' | 'backdrop'; width: number },
+  ): Promise<ArtworkImage>;
 }
 
-/** Album/artist tiles render far smaller; 600px covers retina detail views. */
-const JELLYFIN_IMAGE_MAX_WIDTH = 600;
+/**
+ * The widths the route accepts (#586): tile, the legacy primary default
+ * (600 — album/artist tiles render far smaller, and it covers retina detail
+ * views), and the featured size. A page of tiles asks for 300 and never
+ * downloads featured-size pictures.
+ */
+const ARTWORK_WIDTHS = [300, 600, 1280] as const;
 /** Cover art is kilobytes-to-megabytes; anything past this is not cover art. */
 const MAX_ARTWORK_BYTES = 10 * 1024 * 1024;
 /**
@@ -111,12 +132,19 @@ export function createMediaItemArtworkService(
   const fetchImpl: ArtworkFetch = deps.fetchImpl ?? globalThis.fetch;
 
   return {
-    async getArtwork(mediaItemId) {
+    async getArtwork(mediaItemId, artwork) {
       const row = await deps.store.getArtworkItem(mediaItemId);
       if (row === null) {
         throw new MediaServerError(404, 'not_found');
       }
-      if (row.thumbKey === null) {
+      const imageKey = artwork.type === 'primary' ? row.thumbKey : row.backdropKey;
+      // The stored key gates the upstream call only where the listing is a
+      // reliable record of what the server holds. Jellyfin 12.x omits the
+      // Backdrop tag from /Items listings even when the item has a backdrop
+      // image (verified live 2026-12-26), so for the Jellyfin backdrop
+      // variant a null key means "unknown", not "none": the item's own 404
+      // is the authoritative no_artwork answer and is mapped below.
+      if (imageKey === null && (artwork.type === 'primary' || row.serverType !== 'jellyfin')) {
         throw new MediaServerError(404, 'no_artwork');
       }
       if (!deps.credentialKey) {
@@ -126,7 +154,7 @@ export function createMediaItemArtworkService(
         throw new MediaServerError(400, 'credential_required');
       }
       const token = decryptSecret(deps.credentialKey, row.credential);
-      const target = artworkTarget(row, token);
+      const target = artworkTarget(row, token, artwork);
 
       let res: ArtworkFetchResponse;
       try {
@@ -182,21 +210,25 @@ export function createMediaItemArtworkService(
 function artworkTarget(
   row: ArtworkItemRow,
   token: string,
+  artwork: { type: 'primary' | 'backdrop'; width: number },
 ): { url: string; headers: Record<string, string> } {
   if (row.serverType === 'jellyfin') {
     if (!SAFE_ITEM_ID.test(row.externalId)) {
       throw new MediaServerError(404, 'no_artwork');
     }
+    const imageType = artwork.type === 'primary' ? 'Primary' : 'Backdrop';
     return {
-      url: `${row.serverUrl}/Items/${row.externalId}/Images/Primary?maxWidth=${JELLYFIN_IMAGE_MAX_WIDTH}`,
+      url: `${row.serverUrl}/Items/${row.externalId}/Images/${imageType}?maxWidth=${artwork.width}`,
       headers: jellyfinAuthHeaders(token),
     };
   }
-  const thumb = row.thumbKey ?? '';
+  // Plex keeps the image location on the item itself; the backdrop variant
+  // reads the art attribute instead of the thumb attribute.
+  const imageKey = (artwork.type === 'primary' ? row.thumbKey : row.backdropKey) ?? '';
   let url: string;
   let headers: Record<string, string>;
-  if (/^https?:\/\//i.test(thumb)) {
-    url = thumb;
+  if (/^https?:\/\//i.test(imageKey)) {
+    url = imageKey;
     let sameHost: boolean;
     try {
       sameHost = new URL(url).host === new URL(row.serverUrl).host;
@@ -205,11 +237,11 @@ function artworkTarget(
       throw new MediaServerError(404, 'no_artwork');
     }
     headers = sameHost ? { 'X-Plex-Token': token } : {};
-  } else if (thumb.startsWith('/')) {
-    url = `${row.serverUrl}${thumb}`;
+  } else if (imageKey.startsWith('/')) {
+    url = `${row.serverUrl}${imageKey}`;
     headers = { 'X-Plex-Token': token };
-  } else if (thumb.startsWith(':')) {
-    url = `${row.serverUrl}/${thumb}`;
+  } else if (imageKey.startsWith(':')) {
+    url = `${row.serverUrl}/${imageKey}`;
     headers = { 'X-Plex-Token': token };
   } else {
     throw new MediaServerError(404, 'no_artwork');
@@ -219,6 +251,17 @@ function artworkTarget(
 
 const ARTWORK_PARAM = z.object({ mediaItemId: z.string().uuid() });
 
+// The width allow-list (#586): only the sizes the serving layer builds
+// URLs for, so a caller cannot ask the proxy to fetch arbitrary widths.
+const ARTWORK_QUERY = z.object({
+  type: z.enum(['primary', 'backdrop']).default('primary'),
+  width: z.coerce
+    .number()
+    .int()
+    .pipe(z.union(ARTWORK_WIDTHS.map((width) => z.literal(width))))
+    .default(600),
+});
+
 export interface MediaItemArtworkRouteDeps {
   service: MediaItemArtworkService;
 }
@@ -227,6 +270,9 @@ export interface MediaItemArtworkRouteDeps {
  * GET /items/:mediaItemId/artwork under /api/v1/media-servers — the single
  * user-scoped route on that prefix (the rest stays admin-only). The browser
  * loads it as an <img src>: same-origin, so the session cookie rides along.
+ * `type=backdrop` serves the item's wide backdrop image (#586) with the
+ * same access and error rules as the primary image; `width` picks the
+ * allow-listed size, defaulting to the legacy primary width.
  */
 export function mediaItemArtworkRoutes(deps: MediaItemArtworkRouteDeps): Router {
   const router = Router();
@@ -237,8 +283,13 @@ export function mediaItemArtworkRoutes(deps: MediaItemArtworkRouteDeps): Router 
       res.status(400).json({ error: 'invalid_request' });
       return;
     }
+    const query = ARTWORK_QUERY.safeParse(req.query);
+    if (!query.success) {
+      res.status(400).json({ error: 'invalid_request' });
+      return;
+    }
     try {
-      const artwork = await deps.service.getArtwork(parsed.data.mediaItemId);
+      const artwork = await deps.service.getArtwork(parsed.data.mediaItemId, query.data);
       res
         .status(200)
         .set('Content-Type', artwork.contentType)

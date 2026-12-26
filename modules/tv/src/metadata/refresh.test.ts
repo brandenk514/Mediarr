@@ -156,6 +156,8 @@ function metadataSeries(overrides: Partial<TvMetadataSeries> = {}): TvMetadataSe
     title: 'Breaking Bad',
     overview: null,
     posterUrl: null,
+    backdropUrl: null,
+    backdropPath: null,
     firstAiredAt: '2008-01-20',
     status: 'Returning Series',
     network: null,
@@ -860,6 +862,26 @@ describe('series-metadata backfill (issue #123)', () => {
         },
       },
     ]);
+  });
+
+  it('stores the provider backdrop and keeps a stored one when the provider reports none (#586)', async () => {
+    const store = fakeStore();
+    trackedSeries(store.state);
+    const provider = fakeProvider({
+      getSeries: vi.fn().mockResolvedValue(
+        metadataSeries({ backdropPath: '/backdrop.jpg', seasons: [] }),
+      ),
+    });
+    await runTvMetadataRefresh(store, provider);
+    expect(store.state.seriesUpdates[0]?.values.backdropPath).toBe('/backdrop.jpg');
+
+    const second = fakeStore();
+    trackedSeries(second.state);
+    const silent = fakeProvider({
+      getSeries: vi.fn().mockResolvedValue(metadataSeries({ backdropPath: null, seasons: [] })),
+    });
+    await runTvMetadataRefresh(second, silent);
+    expect(second.state.seriesUpdates[0]?.values).not.toHaveProperty('backdropPath');
   });
 
   it('never erases with nulls and never writes the series title', async () => {

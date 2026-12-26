@@ -18,6 +18,7 @@ function row(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     sortTitle: null,
     overview: null,
     posterUrl: null,
+    backdropPath: null,
     year: 1999,
     monitored: true,
     path: null,
@@ -79,6 +80,10 @@ describe('toMovieDto — quality slot (issue #36)', () => {
       sortTitle: null,
       overview: null,
       posterUrl: null,
+      // No stored backdrop but a matched media-server item (#586): the
+      // proxy serves the item's own backdrop at both sizes.
+      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=300',
+      backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
       year: 1999,
       monitored: true,
       path: null,
@@ -148,12 +153,26 @@ describe('toMovieGridItemDto / toMovieDetailDto (issue #38)', () => {
       tmdbId: 603,
       year: 1999,
       posterUrl: null,
+      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=300',
+      backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
       monitored: true,
       qualityProfileId: null,
       qualityProfileName: 'Any',
       filePath: '/movies/The Matrix (1999)/The Matrix (1999).mkv',
       quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
     });
+  });
+
+  it('prefers the stored TMDB backdrop, then the proxy, then null (#586)', () => {
+    expect(
+      toMovieDto(row({ backdropPath: '/matrix-backdrop.jpg' })).backdropUrl,
+    ).toBe('https://image.tmdb.org/t/p/w300/matrix-backdrop.jpg');
+    expect(
+      toMovieDto(row({ backdropPath: '/matrix-backdrop.jpg' })).backdropUrlLarge,
+    ).toBe('https://image.tmdb.org/t/p/w1280/matrix-backdrop.jpg');
+    const nothing = toMovieDto(row({ backdropPath: null, mediaItemId: null }));
+    expect(nothing.backdropUrl).toBeNull();
+    expect(nothing.backdropUrlLarge).toBeNull();
   });
 
   it('the grid item reports malformed jsonb as ungraded, never guessed', () => {

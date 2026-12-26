@@ -642,6 +642,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         const values: MovieMetadataValues = {};
         if (meta.overview !== null) values.overview = meta.overview;
         if (meta.posterUrl !== null) values.posterUrl = meta.posterUrl;
+        if (meta.backdropPath !== null) values.backdropPath = meta.backdropPath;
         if (collectionId !== null) values.collectionId = collectionId;
         if (Object.keys(values).length > 0) {
           await deps.movieRefreshStore.updateMovieMetadata(unmatched.id, values);
@@ -658,6 +659,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         year,
         overview: meta.overview,
         posterUrl: meta.posterUrl,
+        backdropPath: meta.backdropPath,
         collectionId,
       });
       if (inserted === null) {

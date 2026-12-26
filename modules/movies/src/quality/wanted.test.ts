@@ -11,6 +11,7 @@ function movie(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     sortTitle: null,
     overview: null,
     posterUrl: null,
+    backdropPath: null,
     year: 1999,
     monitored: true,
     path: null,

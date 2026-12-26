@@ -42,7 +42,7 @@ const SECTIONS_XML = `<?xml version="1.0" encoding="UTF-8"?>
 // it, which is why the walker's pages parsed as empty.
 
 const VIDEO_SHAWSHANK =
-  '<Video ratingKey="1" key="/library/metadata/1" guid="plex://movie/5f1f" title="Shawshank" titleSort="shawshank" type="movie" year="1994" thumb="/library/thumb/1.jpg" addedAt="946684800" updatedAt="1600000000" originallyAvailableAt="1994-10-14" />';
+  '<Video ratingKey="1" key="/library/metadata/1" guid="plex://movie/5f1f" title="Shawshank" titleSort="shawshank" type="movie" year="1994" thumb="/library/thumb/1.jpg" art="/library/art/1.jpg" addedAt="946684800" updatedAt="1600000000" originallyAvailableAt="1994-10-14" />';
 
 const VIDEO_FIGHT_CLUB =
   '<Video ratingKey="2" title="Fight Club" type="movie" year="1999" addedAt="946684800" />';
@@ -146,6 +146,7 @@ describe('walkPlexItems', () => {
       year: 1994,
       guid: 'plex://movie/5f1f',
       thumbKey: '/library/thumb/1.jpg',
+      backdropKey: '/library/art/1.jpg',
       addedAt: new Date(946_684_800_000),
       updatedAt: new Date(1_600_000_000_000),
       // Plex reports an mtime, so it never fingerprints (issue #97).

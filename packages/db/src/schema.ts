@@ -126,6 +126,9 @@ export const mediaItems = pgTable(
     year: integer('year'),
     guid: text('guid'),
     thumbKey: text('thumb_key'),
+    // Jellyfin ImageTags.Backdrop / Plex art attribute — the item's wide
+    // backdrop image (#586); null when the server reports none.
+    backdropKey: text('backdrop_key'),
     addedAt: timestamp('added_at', { withTimezone: true }),
     // Incremental-sync cursor source (server-side mtime).
     updatedAt: timestamp('updated_at', { withTimezone: true }),
@@ -190,6 +193,10 @@ export const tvSeries = pgTable(
     sortTitle: text('sort_title'),
     overview: text('overview'),
     posterUrl: text('poster_url'),
+    // TMDB backdrop image path (e.g. "/abc.jpg"), filled by the metadata
+    // refresh (#586); null until then. Stored as the bare TMDB path so the
+    // serving layer builds the tile- and featured-size URLs from it.
+    backdropPath: text('backdrop_path'),
     firstAiredAt: timestamp('first_aired_at', { withTimezone: true }),
     network: text('network'),
     // Provider-defined series status ('continuing', 'ended', ...); kept as
@@ -293,6 +300,10 @@ export const movies = pgTable('movies', {
   sortTitle: text('sort_title'),
   overview: text('overview'),
   posterUrl: text('poster_url'),
+  // TMDB backdrop image path (e.g. "/abc.jpg"), filled by the metadata
+  // refresh (#586); null until then. Stored as the bare TMDB path so the
+  // serving layer builds the tile- and featured-size URLs from it.
+  backdropPath: text('backdrop_path'),
   year: integer('year'),
   monitored: boolean('monitored').notNull().default(true),
   // Movie folder on disk; assigned later from the root-folder mapping
