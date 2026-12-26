@@ -13,7 +13,6 @@ import {
   TV_SERIES_DETAIL_DTO,
   TV_SERIES_LIST_RESPONSE_DTO,
 } from '@mediarr/shared';
-import { createTmdbClient } from './metadata/tmdb.js';
 import {
   TvMetadataError,
   type TvMetadataErrorReason,
@@ -113,11 +112,11 @@ export type { TvMetadataProvider } from './metadata/types.js';
 
 export interface TvModuleOptions {
   /**
-   * TMDB API key (v3). Optional: without it the metadata routes answer
+   * The metadata provider — the server injects the shared TMDB client it
+   * builds once per process (issue #340); tests inject a fake without
+   * touching the network. Optional: without one the metadata routes answer
    * 503 provider_not_configured and everything else keeps working.
    */
-  tmdbApiKey?: string;
-  /** Test seam: use this provider instead of building the real TMDB client. */
   metadataProvider?: TvMetadataProvider;
   /** Test seam: use this store instead of querying ctx.db (issue #102). */
   calendarStore?: TvCalendarStore;
@@ -149,14 +148,13 @@ const RELEASE_SEARCH_SCHEMA = z.object({
 });
 
 /**
- * Creates the TV module. The metadata provider is built once per instance
- * (issue #23); passing `metadataProvider` lets tests inject a fake without
- * touching the network.
+ * Creates the TV module. The metadata provider is injected (issue #340):
+ * the server builds one shared TMDB transport per process and the module
+ * routes ride it, alongside the worker's refresh job and the MCP tools;
+ * tests inject a fake without touching the network.
  */
 export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
-  const provider: TvMetadataProvider | null =
-    options.metadataProvider ??
-    (options.tmdbApiKey ? createTmdbClient({ apiKey: options.tmdbApiKey }) : null);
+  const provider: TvMetadataProvider | null = options.metadataProvider ?? null;
 
   function requireProvider(res: Response): TvMetadataProvider | null {
     if (provider) return provider;

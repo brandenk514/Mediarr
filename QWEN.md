@@ -17,6 +17,7 @@ apps/web           React + Vite + Tailwind SPA (Seerr-style dark shell)
 packages/shared    Zod schemas + DTOs shared by server and web (@mediarr/shared)
 packages/db        Drizzle ORM schema, client, migrations (@mediarr/db)
 packages/queue     BullMQ queue/worker wrappers + Redis URL parsing (@mediarr/queue)
+packages/tmdb      TMDB transport shared by the TV/movies metadata clients (@mediarr/tmdb)
 packages/module-api  The MediarrModule contract every media module implements
 modules/tv         TV module (Sonarr parity; complete in M3)
 modules/movies     Movies module (Radarr parity; M5 in flight)
@@ -24,9 +25,9 @@ modules/music      Music module (Lidarr parity; M6 in flight)
 modules/books      Books module (Readarr parity; M7 in flight)
 ```
 
-Build order matters: `shared` → `db` → `module-api` → `queue` → `module-tv` →
-`module-movies` → `module-music` → `module-books` → `server` → `web` (root
-`npm run build` encodes this).
+Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` →
+`module-tv` → `module-movies` → `module-music` → `module-books` → `server` →
+`web` (root `npm run build` encodes this).
 
 ## Key design decisions
 
@@ -51,6 +52,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `module-
   (descriptor + `createRouter(ctx)` + optional `onStartup`). Registered in
   `apps/server/src/modules/registry.ts`, mounted at
   `/api/v1/modules/:id`. New media types = new `modules/<name>` workspace.
+- **TMDB transport (#340)**: `packages/tmdb` owns the shared TMDB wire core —
+  URL builder, v3/v4 credentials, timeout, throttle queue, bounded TTL cache,
+  static error codes. The server builds one transport per process from
+  `TMDB_API_KEY` and injects it into the TV/movies providers (module routes,
+  worker jobs, MCP tools), so every caller shares one throttle and cache;
+  the modules keep their response schemas and domain mapping.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`.
 - **API**: everything under `/api/v1`. DTOs and request schemas live in

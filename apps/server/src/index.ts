@@ -42,6 +42,7 @@ import {
   runBooksImport,
 } from '@mediarr/module-books';
 import type { ModuleContext } from '@mediarr/module-api';
+import { createTmdbTransport } from '@mediarr/tmdb';
 import { ConfigValidationError, loadConfig } from './config.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisClient } from './lib/redis.js';
@@ -180,13 +181,16 @@ async function main(): Promise<void> {
     mediaServerStore,
     credentialKey: config.credentialKey,
   };
-  // One provider instance for the worker's refresh job and the MCP tools;
-  // the module builds its own for the metadata routes.
-  const tmdbProvider = config.tmdbApiKey ? createTmdbClient({ apiKey: config.tmdbApiKey }) : null;
-  // Same posture for the movie metadata-refresh job (#36); the movies module
-  // builds its own client for its metadata routes.
-  const movieTmdbProvider = config.tmdbApiKey
-    ? createTmdbMovieClient({ apiKey: config.tmdbApiKey })
+  // One TMDB transport per process (issue #340): the TV and movies providers
+  // ride it for the worker's refresh jobs, the MCP tools and the module
+  // routes below, so the key's quota is spent through a single throttle and
+  // one shared cache.
+  const tmdbTransport = config.tmdbApiKey
+    ? createTmdbTransport({ apiKey: config.tmdbApiKey })
+    : null;
+  const tmdbProvider = tmdbTransport ? createTmdbClient({ transport: tmdbTransport }) : null;
+  const movieTmdbProvider = tmdbTransport
+    ? createTmdbMovieClient({ transport: tmdbTransport })
     : null;
   const filenameAttributionStore = createFilenameAttributionStore(db);
   // One indexer store backs both the health sweep (worker) and the module
@@ -653,8 +657,8 @@ async function main(): Promise<void> {
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();
-  registry.register(createTvModule({ tmdbApiKey: config.tmdbApiKey }));
-  registry.register(createMoviesModule({ tmdbApiKey: config.tmdbApiKey }));
+  registry.register(createTvModule({ metadataProvider: tmdbProvider ?? undefined }));
+  registry.register(createMoviesModule({ metadataProvider: movieTmdbProvider ?? undefined }));
   // MusicBrainz and OpenLibrary are anonymous — no API key, so no config
   // gating (#39/#43) — and allow about one request per second. The throttle
   // lives in the client, so the module routes and the MCP tools (#217)
