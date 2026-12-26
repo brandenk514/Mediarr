@@ -28,6 +28,7 @@ function artworkItemRow(overrides: Partial<ArtworkItemRow> = {}): ArtworkItemRow
     externalId: 'abc123def456',
     thumbKey: 'tag-primary',
     backdropKey: null,
+    parentBackdropItemId: null,
     ...overrides,
   };
 }
@@ -119,10 +120,10 @@ describe('GET /media-servers/items/:mediaItemId/artwork', () => {
       async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
     );
 
-    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=300`);
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=780`);
     expect(res.status).toBe(200);
     expect(calls[0]?.url).toBe(
-      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=300',
+      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=780',
     );
   });
 
@@ -134,11 +135,60 @@ describe('GET /media-servers/items/:mediaItemId/artwork', () => {
       async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
     );
 
-    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=300`);
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=780`);
     expect(res.status).toBe(200);
     expect(Buffer.from(await res.arrayBuffer())).toEqual(IMAGE_BYTES);
     expect(calls[0]?.url).toBe(
-      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=300',
+      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=780',
+    );
+  });
+
+  it('serves a Jellyfin episode backdrop from the parent item (#586 review)', async () => {
+    // The walker records ParentBackdropItemId for episodes whose stored
+    // backdrop is the show's — the episode's own Images/Backdrop would
+    // 404, so the proxy fetches from the parent instead.
+    const { url, calls } = await mount(
+      artworkItemRow({
+        backdropKey: 'tag-show-backdrop',
+        parentBackdropItemId: 'series-item-9',
+      }),
+      async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=780`);
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe(
+      'http://jellyfin:8096/Items/series-item-9/Images/Backdrop?maxWidth=780',
+    );
+
+    // The primary image stays the item's own — the redirect is backdrop-only.
+    const primary = await mount(
+      artworkItemRow({
+        backdropKey: 'tag-show-backdrop',
+        parentBackdropItemId: 'series-item-9',
+      }),
+      async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
+    );
+    const primaryRes = await fetch(`${primary.url}/items/${ITEM_ID}/artwork`);
+    expect(primaryRes.status).toBe(200);
+    expect(primary.calls[0]?.url).toBe(
+      'http://jellyfin:8096/Items/abc123def456/Images/Primary?maxWidth=600',
+    );
+  });
+
+  it('falls back to the item itself when the stored parent id is unsafe', async () => {
+    const { url, calls } = await mount(
+      artworkItemRow({
+        backdropKey: 'tag-backdrop',
+        parentBackdropItemId: '../../admin',
+      }),
+      async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
+    );
+
+    const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop`);
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe(
+      'http://jellyfin:8096/Items/abc123def456/Images/Backdrop?maxWidth=600',
     );
   });
 
@@ -189,7 +239,11 @@ describe('GET /media-servers/items/:mediaItemId/artwork', () => {
 
     const res = await fetch(`${url}/items/${ITEM_ID}/artwork?type=backdrop&width=1280`);
     expect(res.status).toBe(200);
-    expect(calls[0]?.url).toBe('http://plex:32400/:/art/r/123');
+    // Server-local paths ride the photo transcoder (#586 review): a page
+    // of tiles must not download full-size originals.
+    expect(calls[0]?.url).toBe(
+      'http://plex:32400/photo/:/transcode?width=1280&height=1280&url=%2F%3A%2Fart%2Fr%2F123',
+    );
     expect(calls[0]?.headers?.['X-Plex-Token']).toBe('plex-token');
   });
 
@@ -199,7 +253,9 @@ describe('GET /media-servers/items/:mediaItemId/artwork', () => {
       async () => jsonResponse(200, 'image/jpeg', IMAGE_BYTES),
     );
 
-    for (const query of ['width=999', 'type=poster']) {
+    // 300 left the allow-list when the tile width moved to 780 (#586
+    // review): only the sizes the serving layer builds URLs for remain.
+    for (const query of ['width=999', 'width=300', 'type=poster']) {
       const res = await fetch(`${url}/items/${ITEM_ID}/artwork?${query}`);
       expect(res.status, query).toBe(400);
       await expect(res.json()).resolves.toEqual({ error: 'invalid_request' });
@@ -213,12 +269,22 @@ describe('GET /media-servers/items/:mediaItemId/artwork', () => {
       sendsToken: boolean;
     }> = [
       {
+        // Server-local paths transcode (#586 review); the default width is
+        // the legacy primary 600.
         thumbKey: '/library/thumb/9.jpg',
-        expectedUrl: 'http://plex:32400/library/thumb/9.jpg',
+        expectedUrl:
+          'http://plex:32400/photo/:/transcode?width=600&height=600&url=%2Flibrary%2Fthumb%2F9.jpg',
         sendsToken: true,
       },
-      { thumbKey: ':/art/r/123', expectedUrl: 'http://plex:32400/:/art/r/123', sendsToken: true },
       {
+        thumbKey: ':/art/r/123',
+        expectedUrl:
+          'http://plex:32400/photo/:/transcode?width=600&height=600&url=%2F%3A%2Fart%2Fr%2F123',
+        sendsToken: true,
+      },
+      {
+        // Absolute URLs fetch as-is — the transcoder only resizes images
+        // the server stores under its own paths.
         thumbKey: 'http://plex:32400/library/absolute/9.jpg',
         expectedUrl: 'http://plex:32400/library/absolute/9.jpg',
         sendsToken: true,

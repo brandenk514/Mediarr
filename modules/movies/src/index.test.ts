@@ -209,6 +209,7 @@ function movieRow(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     path: null,
     qualityProfileId: null,
     mediaItemId: null,
+    mediaItemBackdropKey: null,
     filePath: null,
     quality: null,
     createdAt: new Date('2026-12-13T00:00:00.000Z'),

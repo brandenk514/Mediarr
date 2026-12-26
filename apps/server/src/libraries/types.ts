@@ -22,6 +22,9 @@ export interface DiscoveredLibrary {
  * - `seriesTitle`: string — parent series name
  * - `seriesRatingKey`: string — Plex-only series grouping key
  * - `providerIds`: object — Jellyfin-only, passed through as-is
+ * - `parentBackdropItemId`: string — Jellyfin-only (#586 review): the item
+ *   carrying the episode's stored backdrop (the show's own pictures live
+ *   there, not on the episode), so the artwork proxy serves it from there
  *
  * Keys are omitted rather than null when the server doesn't report them.
  */
@@ -40,7 +43,8 @@ export interface DiscoveredItem {
   thumbKey: string | null;
   /**
    * The item's wide backdrop image reference (#586): Jellyfin
-   * BackdropImageTags / Plex art attribute. null when the server reports
+   * BackdropImageTags — ParentBackdropImageTags for an episode, the show's
+   * (#586 review) — / Plex art attribute. null when the server reports
    * none — the artwork proxy then answers no_artwork for the backdrop
    * variant instead of guessing.
    */

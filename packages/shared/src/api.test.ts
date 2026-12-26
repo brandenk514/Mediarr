@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   API_TOKEN_DTO,
   API_TOKEN_LIMIT_PER_USER,
+  BACKDROP_FEATURED_WIDTH,
+  BACKDROP_TILE_WIDTH,
   CREATE_API_TOKEN_REQUEST,
   EPISODE_NAMING_DEFAULT_FORMAT,
   EPISODE_NAMING_FORMAT_MAX_LENGTH,
@@ -21,6 +23,7 @@ import {
   STATS_OVERVIEW_RESPONSE_DTO,
   STATS_QUALITY_UNGRADED,
   STATS_TV_MODULE_DTO,
+  backdropUrlsFor,
   parseEpisodeNamingFormat,
   parseMovieNamingFormat,
 } from './api.js';
@@ -367,5 +370,55 @@ describe('stats DTOs (issue #260)', () => {
     };
     expect(STATS_OVERVIEW_RESPONSE_DTO.parse(overview)).toEqual(overview);
     expect(STATS_OVERVIEW_RESPONSE_DTO.safeParse({ modules: [moduleStats] }).success).toBe(false);
+  });
+});
+
+describe('backdropUrlsFor (issue #586)', () => {
+  it('builds TMDB URLs at the tile and featured widths from a stored path', () => {
+    expect(BACKDROP_TILE_WIDTH).toBe(780);
+    expect(BACKDROP_FEATURED_WIDTH).toBe(1280);
+    expect(backdropUrlsFor({ backdropPath: '/backdrop.jpg', mediaItemId: null })).toEqual({
+      backdropUrl: 'https://image.tmdb.org/t/p/w780/backdrop.jpg',
+      backdropUrlLarge: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
+    });
+  });
+
+  it('serves a linked item backdrop through the proxy only with a recorded key', () => {
+    // The review finding (#586): a linked item without a synced backdrop_key
+    // must answer null, not a URL the web only learns is broken from a
+    // failed picture.
+    expect(
+      backdropUrlsFor({
+        backdropPath: null,
+        mediaItemId: 'mi-1',
+        mediaItemBackdropKey: 'tag-backdrop',
+      }),
+    ).toEqual({
+      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=780',
+      backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
+    });
+    for (const mediaItemBackdropKey of [null, '', undefined]) {
+      expect(
+        backdropUrlsFor({ backdropPath: null, mediaItemId: 'mi-1', mediaItemBackdropKey }),
+      ).toEqual({ backdropUrl: null, backdropUrlLarge: null });
+    }
+    // No linked item at all — the stored path alone decides.
+    expect(backdropUrlsFor({ backdropPath: null })).toEqual({
+      backdropUrl: null,
+      backdropUrlLarge: null,
+    });
+  });
+
+  it('lets the stored TMDB path win over the media-server item', () => {
+    expect(
+      backdropUrlsFor({
+        backdropPath: '/backdrop.jpg',
+        mediaItemId: 'mi-1',
+        mediaItemBackdropKey: 'tag-backdrop',
+      }),
+    ).toEqual({
+      backdropUrl: 'https://image.tmdb.org/t/p/w780/backdrop.jpg',
+      backdropUrlLarge: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
+    });
   });
 });

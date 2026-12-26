@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MediaServerType } from '@mediarr/shared';
@@ -48,6 +48,14 @@ export interface ArtworkItemRow {
    * item's own upstream 404.
    */
   backdropKey: string | null;
+  /**
+   * The item whose picture the stored backdrop really is (#586 review):
+   * Jellyfin sends ParentBackdropItemId with an episode, and the show's
+   * backdrop hangs on that item, not the episode's own — the walker records
+   * it in details so the backdrop variant fetches from there. Null for
+   * every other item and server.
+   */
+  parentBackdropItemId: string | null;
 }
 
 export interface MediaItemArtworkStore {
@@ -65,6 +73,10 @@ export function createMediaItemArtworkStore(db: MediarrDb): MediaItemArtworkStor
           externalId: schema.mediaItems.externalId,
           thumbKey: schema.mediaItems.thumbKey,
           backdropKey: schema.mediaItems.backdropKey,
+          // The Jellyfin episode's parent item id lives in the details jsonb
+          // (the walkers' agreed spot for payload without a column, #86);
+          // NULL details extract as NULL.
+          parentBackdropItemId: sql<string | null>`${schema.mediaItems.details}->>'parentBackdropItemId'`,
         })
         .from(schema.mediaItems)
         // The item→server path runs through the library: media_items hangs
@@ -101,8 +113,9 @@ export interface ArtworkImage {
 export interface MediaItemArtworkService {
   /**
    * The item's primary or wide backdrop image (#586). `width` is the
-   * allow-listed size the caller wants; Jellyfin resizes server-side, Plex
-   * serves its stored image as-is (it has no server-side resize).
+   * allow-listed size the caller wants: Jellyfin resizes server-side, and
+   * Plex resizes through its photo transcoder for server-local paths — a
+   * page of tiles never downloads full-size pictures.
    */
   getArtwork(
     mediaItemId: string,
@@ -111,12 +124,12 @@ export interface MediaItemArtworkService {
 }
 
 /**
- * The widths the route accepts (#586): tile, the legacy primary default
- * (600 — album/artist tiles render far smaller, and it covers retina detail
- * views), and the featured size. A page of tiles asks for 300 and never
- * downloads featured-size pictures.
+ * The widths the route accepts (#586): the wide-tile size — 780, the tiles
+ * are 220–360 px and most screens render them at 2× that — the legacy
+ * primary default (600 — album/artist tiles render far smaller, and it
+ * covers retina detail views), and the featured size.
  */
-const ARTWORK_WIDTHS = [300, 600, 1280] as const;
+const ARTWORK_WIDTHS = [600, 780, 1280] as const;
 /** Cover art is kilobytes-to-megabytes; anything past this is not cover art. */
 const MAX_ARTWORK_BYTES = 10 * 1024 * 1024;
 /**
@@ -195,8 +208,8 @@ export function createMediaItemArtworkService(
 
 /**
  * The upstream image request for one item. Jellyfin serves every item's
- * primary image at a fixed endpoint; Plex stores the image location on the
- * item itself (the synced thumb attribute), which is absolute, server-
+ * images at a fixed endpoint; Plex stores the image location on the item
+ * itself (the synced thumb/art attribute), which is absolute, server-
  * relative, or a ":/"-prefixed pseudo-path — anything else is not fetchable
  * and reports no_artwork rather than guessing.
  *
@@ -204,6 +217,12 @@ export function createMediaItemArtworkService(
  * point the proxy at any host: the token is sent only to the host that
  * issued it (issue #53 review finding C3). A cross-host target is fetched
  * anonymously — it cannot be a server-local image, which needs no token.
+ *
+ * Plex image locations on the server itself go through the photo transcoder
+ * (#586 review): `/photo/:/transcode` scales the picture to the requested
+ * width, so a page of tiles never pulls full-size originals — and originals
+ * over the 10 MB cap still fail the whole tile. Remote (absolute) URLs are
+ * fetched as-is: the transcoder only resizes images the server stores.
  */
 function artworkTarget(
   row: ArtworkItemRow,
@@ -211,12 +230,21 @@ function artworkTarget(
   artwork: { type: 'primary' | 'backdrop'; width: number },
 ): { url: string; headers: Record<string, string> } {
   if (row.serverType === 'jellyfin') {
-    if (!SAFE_ITEM_ID.test(row.externalId)) {
+    // A Jellyfin episode's stored backdrop is its parent's (#586 review):
+    // the show's picture hangs on ParentBackdropItemId, which the walker
+    // records in details — the episode's own Images/Backdrop would 404.
+    const jellyfinItemId =
+      artwork.type === 'backdrop' &&
+      row.parentBackdropItemId !== null &&
+      SAFE_ITEM_ID.test(row.parentBackdropItemId)
+        ? row.parentBackdropItemId
+        : row.externalId;
+    if (!SAFE_ITEM_ID.test(jellyfinItemId)) {
       throw new MediaServerError(404, 'no_artwork');
     }
     const imageType = artwork.type === 'primary' ? 'Primary' : 'Backdrop';
     return {
-      url: `${row.serverUrl}/Items/${row.externalId}/Images/${imageType}?maxWidth=${artwork.width}`,
+      url: `${row.serverUrl}/Items/${jellyfinItemId}/Images/${imageType}?maxWidth=${artwork.width}`,
       headers: jellyfinAuthHeaders(token),
     };
   }
@@ -235,11 +263,15 @@ function artworkTarget(
       throw new MediaServerError(404, 'no_artwork');
     }
     headers = sameHost ? { 'X-Plex-Token': token } : {};
-  } else if (imageKey.startsWith('/')) {
-    url = `${row.serverUrl}${imageKey}`;
-    headers = { 'X-Plex-Token': token };
-  } else if (imageKey.startsWith(':')) {
-    url = `${row.serverUrl}/${imageKey}`;
+  } else if (imageKey.startsWith('/') || imageKey.startsWith(':')) {
+    // Server-local paths ride the photo transcoder (#586 review). The same
+    // width sizes both box dimensions — Plex fits the picture inside it,
+    // keeping the aspect ratio. The ":/"-prefixed form keeps its leading
+    // slash exactly as the direct fetch spelled it.
+    const localPath = imageKey.startsWith(':') ? `/${imageKey}` : imageKey;
+    url =
+      `${row.serverUrl}/photo/:/transcode?width=${artwork.width}&height=${artwork.width}` +
+      `&url=${encodeURIComponent(localPath)}`;
     headers = { 'X-Plex-Token': token };
   } else {
     throw new MediaServerError(404, 'no_artwork');

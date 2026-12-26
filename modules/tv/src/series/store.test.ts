@@ -37,6 +37,10 @@ function seriesRow(overrides: Partial<TvSeriesLibraryRow> = {}): TvSeriesLibrary
     overview: 'A conspiracy-theory action comedy.',
     posterUrl: null,
     backdropPath: null,
+    // The episode-resolved media-server fallback (#586 review); tests that
+    // exercise it override both.
+    mediaItemId: null,
+    mediaItemBackdropKey: null,
     status: 'Returning Series',
     network: 'Netflix',
     firstAiredAt: null,
@@ -263,6 +267,58 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
     expect(dto.qualityProfileId).toBeNull();
     expect(dto.qualityProfileName).toBeNull();
     expect(dto.bestQuality).toBeNull();
+  });
+
+  it('serves a TMDB-unmatched series backdrop from a linked episode item (#586 review)', () => {
+    // The series row carries no item link of its own — the store resolves
+    // one episode whose media item has a backdrop, and the DTO serves it
+    // through the proxy at the tile and featured widths.
+    const dto = toSeriesListItemDto(
+      entry({
+        tmdbId: null,
+        backdropPath: null,
+        mediaItemId: 'mi-ep-3',
+        mediaItemBackdropKey: 'tag-show-backdrop',
+      }),
+    );
+    expect(dto.backdropUrl).toBe(
+      '/api/v1/media-servers/items/mi-ep-3/artwork?type=backdrop&width=780',
+    );
+    expect(dto.backdropUrlLarge).toBe(
+      '/api/v1/media-servers/items/mi-ep-3/artwork?type=backdrop&width=1280',
+    );
+
+    // The same fallback rides the detail surface.
+    const detail = toSeriesDetailDto({
+      series: seriesRow({
+        tmdbId: null,
+        mediaItemId: 'mi-ep-3',
+        mediaItemBackdropKey: 'tag-show-backdrop',
+      }),
+      stats: { total: 0, aired: 0, withFile: 0 },
+      bestQuality: null,
+      episodes: [],
+    });
+    expect(detail.backdropUrl).toBe(dto.backdropUrl);
+    expect(detail.backdropUrlLarge).toBe(dto.backdropUrlLarge);
+  });
+
+  it('lets the stored TMDB backdrop win and answers null without one (#586)', () => {
+    // A matched series keeps its TMDB backdrop even with a linked item.
+    const matched = toSeriesListItemDto(
+      entry({
+        backdropPath: '/inside-job.jpg',
+        mediaItemId: 'mi-ep-3',
+        mediaItemBackdropKey: 'tag-show-backdrop',
+      }),
+    );
+    expect(matched.backdropUrl).toBe('https://image.tmdb.org/t/p/w780/inside-job.jpg');
+    expect(matched.backdropUrlLarge).toBe('https://image.tmdb.org/t/p/w1280/inside-job.jpg');
+    // No TMDB backdrop and no episode item with one — null, never a URL
+    // the web only learns is broken from a failed picture.
+    const none = toSeriesListItemDto(entry());
+    expect(none.backdropUrl).toBeNull();
+    expect(none.backdropUrlLarge).toBeNull();
   });
 
   it('extends the list shape with overview, path and the seasons tree', () => {

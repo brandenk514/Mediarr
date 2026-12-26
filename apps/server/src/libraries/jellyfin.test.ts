@@ -132,6 +132,9 @@ describe('jellyfinItemChangeKey (issue #97)', () => {
       { ...base, RunTimeTicks: 2_030_000_000 },
       // A backdrop arriving after the first sync must reach the row (#586).
       { ...base, BackdropImageTags: ['tag-b'] },
+      // So must the parent's backdrop tags an episode reports (#586
+      // review): the show's wide picture arriving later rewrites the row.
+      { ...base, ParentBackdropImageTags: ['tag-p'] },
     ];
     for (const edited of edits) {
       expect(jellyfinItemChangeKey(edited)).not.toBe(jellyfinItemChangeKey(base));
@@ -338,6 +341,48 @@ describe('walkJellyfinItems', () => {
       episodeNumber: 1,
       episodeNumberEnd: 2,
     });
+  });
+
+  it('maps an episode backdrop to the parent item (#586 review)', async () => {
+    // Jellyfin sends the show's backdrops with an episode as
+    // ParentBackdropImageTags, and the item that carries them as
+    // ParentBackdropItemId — the episode's own tags lose, and the details
+    // record tells the artwork proxy where the picture really lives.
+    const episode = {
+      Id: 'e20',
+      Name: 'Pilot',
+      Type: 'Episode',
+      ParentIndexNumber: 1,
+      IndexNumber: 1,
+      SeriesName: 'Breaking Bad',
+      BackdropImageTags: ['tag-episode-own'],
+      ParentBackdropItemId: 'series-77',
+      ParentBackdropImageTags: ['tag-show', 'tag-show-2'],
+    };
+    const { fn } = fakeFetch([{ body: { Items: [episode], TotalRecordCount: 1 } }]);
+    const [item] = await walkJellyfinItems('http://jf.local:8096', 'api-key', 'folder-2', fn);
+    expect(item?.backdropKey).toBe('tag-show');
+    expect(item?.details).toMatchObject({ parentBackdropItemId: 'series-77' });
+  });
+
+  it('keeps the item backdrop when the episode reports no parent tags', async () => {
+    const episode = {
+      Id: 'e21',
+      Name: 'Pilot',
+      Type: 'Episode',
+      ParentIndexNumber: 1,
+      IndexNumber: 1,
+      SeriesName: 'Breaking Bad',
+      BackdropImageTags: ['tag-episode-own'],
+      ParentBackdropItemId: 'series-77',
+      ParentBackdropImageTags: [],
+    };
+    const { fn } = fakeFetch([{ body: { Items: [episode], TotalRecordCount: 1 } }]);
+    const [item] = await walkJellyfinItems('http://jf.local:8096', 'api-key', 'folder-2', fn);
+    // No parent tag in use → no redirect recorded; the item's own endpoint
+    // serves its own picture.
+    expect(item?.backdropKey).toBe('tag-episode-own');
+    expect(item?.details ?? {}).not.toHaveProperty('parentBackdropItemId');
   });
 
   it('stops on an empty page even when the server overstates the total', async () => {

@@ -84,9 +84,39 @@ function canonicalProviderIds(providerIds: unknown): string | null {
  * The item's first backdrop tag (#586). An item can have several backdrops,
  * so Jellyfin lists their tags in BackdropImageTags; ImageTags only carries
  * the image types an item has one of, such as Primary.
+ *
+ * The parent's tags win for episodes (#586 review): Jellyfin sends
+ * ParentBackdropImageTags with an episode — the show's backdrops — and that
+ * is the wide picture a series tile should serve. An episode's own tags
+ * remain the fallback for servers that report none.
  */
 function jellyfinBackdropTag(record: JellyfinItemJson): string | null {
+  const parentTags = Array.isArray(record.ParentBackdropImageTags)
+    ? record.ParentBackdropImageTags
+    : null;
+  if (parentTags !== null) {
+    const parentTag = asString(parentTags[0]);
+    if (parentTag !== null) {
+      return parentTag;
+    }
+  }
   return Array.isArray(record.BackdropImageTags) ? asString(record.BackdropImageTags[0]) : null;
+}
+
+/**
+ * The item the stored backdrop tag belongs to, for the artwork proxy
+ * (#586 review): ParentBackdropItemId when the tag came from the parent —
+ * the show's picture lives on that item, not the episode's own — and null
+ * otherwise (the item's own images endpoint then serves it).
+ */
+function jellyfinParentBackdropItemId(record: JellyfinItemJson): string | null {
+  const parentTags = Array.isArray(record.ParentBackdropImageTags)
+    ? record.ParentBackdropImageTags
+    : null;
+  if (parentTags === null || asString(parentTags[0]) === null) {
+    return null;
+  }
+  return asString(record.ParentBackdropItemId);
 }
 
 /**
@@ -166,6 +196,10 @@ interface JellyfinItemJson {
   IndexNumber?: unknown;
   IndexNumberEnd?: unknown;
   SeriesName?: unknown;
+  // The parent's backdrop reference sent with an episode (#586 review):
+  // the show's own backdrops, and the item that carries them.
+  ParentBackdropItemId?: unknown;
+  ParentBackdropImageTags?: unknown;
 }
 
 function asTicks(value: unknown): number | string | null {
@@ -301,6 +335,13 @@ function mapJellyfinItem(raw: unknown): DiscoveredItem | null {
   if (seriesName !== null) {
     details.seriesTitle = seriesName;
   }
+  // The episode's parent item (#586 review): the show's backdrop tag maps
+  // onto the row, but the picture itself hangs on the parent item, so the
+  // artwork proxy needs its id to serve it. Omitted when absent.
+  const parentBackdropItemId = jellyfinParentBackdropItemId(record);
+  if (parentBackdropItemId !== null) {
+    details.parentBackdropItemId = parentBackdropItemId;
+  }
   const imageTags =
     typeof record.ImageTags === 'object' && record.ImageTags !== null
       ? (record.ImageTags as Record<string, unknown>)
@@ -313,9 +354,11 @@ function mapJellyfinItem(raw: unknown): DiscoveredItem | null {
     year: asNumber(record.ProductionYear),
     guid: jellyfinGuid(record.ProviderIds),
     thumbKey: asString(imageTags?.Primary),
-    // The wide backdrop reference for the artwork proxy (#586). Rows synced
-    // before the column existed have none until the next walk, so the proxy
-    // still defers to the item's own upstream 404 for Jellyfin backdrops.
+    // The wide backdrop reference for the artwork proxy (#586): the item's
+    // first backdrop tag — for an episode the parent's, the show's (#586
+    // review). Rows synced before the column existed have none until the
+    // next walk, so the proxy still defers to the item's own upstream 404
+    // for Jellyfin backdrops.
     backdropKey: jellyfinBackdropTag(record),
     // 12.x serves DateCreated as ISO-8601, 10.x as ticks — both parse (#97).
     addedAt: jellyfinDateToMs(record.DateCreated),

@@ -422,11 +422,15 @@ export type MusicFileQuality = z.infer<typeof MUSIC_FILE_QUALITY>;
  * Modules store the bare TMDB backdrop path and build both URLs from it at
  * serialization time, so a page of 50 tiles never downloads featured-size
  * pictures. The widths double as the artwork proxy's allow-list (#172).
+ *
+ * The tile width is 780, not a round 300: the wide tiles render 220–360 px
+ * (TileRow.tsx) and most screens are at least 2× that in real pixels, so
+ * 300 looks blurry — 780 is TMDB's next backdrop size up.
  */
-export const BACKDROP_TILE_WIDTH = 300;
+export const BACKDROP_TILE_WIDTH = 780;
 export const BACKDROP_FEATURED_WIDTH = 1280;
 
-/** A TMDB image URL at one of the documented widths (w300, w1280, ...). */
+/** A TMDB image URL at one of the documented widths (w780, w1280, ...). */
 export function tmdbImageUrlAt(width: number, path: string): string {
   return `https://image.tmdb.org/t/p/w${width}${path}`;
 }
@@ -446,13 +450,21 @@ export function mediaServerArtworkUrl(
 
 /**
  * The two backdrop URLs a library or detail DTO carries (issue #586): the
- * stored TMDB path wins; with none but a synced media-server item, the
- * item's own backdrop rides the artwork proxy; with neither, both are null
- * and the web falls back to the poster on a blurred background.
+ * stored TMDB path wins; with none but a synced media-server item that has
+ * a backdrop recorded (`mediaItemBackdropKey` — the synced
+ * media_items.backdrop_key), the item's own backdrop rides the artwork
+ * proxy; with neither, both are null and the web falls back to the poster
+ * on a blurred background.
+ *
+ * The linked item's key gates the proxy URLs: an item without one gets no
+ * URL at all, so the web falls back to the poster directly instead of
+ * learning from a failed picture.
  */
 export function backdropUrlsFor(source: {
   backdropPath: string | null;
   mediaItemId?: string | null;
+  /** The linked item's synced backdrop key; null/empty means no picture. */
+  mediaItemBackdropKey?: string | null;
 }): { backdropUrl: string | null; backdropUrlLarge: string | null } {
   if (source.backdropPath !== null) {
     return {
@@ -460,14 +472,20 @@ export function backdropUrlsFor(source: {
       backdropUrlLarge: tmdbImageUrlAt(BACKDROP_FEATURED_WIDTH, source.backdropPath),
     };
   }
-  if (source.mediaItemId !== undefined && source.mediaItemId !== null) {
+  // Destructured into consts on purpose: tsc narrows a direct check on a
+  // const reference, but not one aliased through a boolean over mutable
+  // object properties — the alias version fails the build with TS2345.
+  const { mediaItemId, mediaItemBackdropKey } = source;
+  if (
+    mediaItemId !== undefined &&
+    mediaItemId !== null &&
+    mediaItemBackdropKey !== undefined &&
+    mediaItemBackdropKey !== null &&
+    mediaItemBackdropKey !== ''
+  ) {
     return {
-      backdropUrl: mediaServerArtworkUrl(source.mediaItemId, 'backdrop', BACKDROP_TILE_WIDTH),
-      backdropUrlLarge: mediaServerArtworkUrl(
-        source.mediaItemId,
-        'backdrop',
-        BACKDROP_FEATURED_WIDTH,
-      ),
+      backdropUrl: mediaServerArtworkUrl(mediaItemId, 'backdrop', BACKDROP_TILE_WIDTH),
+      backdropUrlLarge: mediaServerArtworkUrl(mediaItemId, 'backdrop', BACKDROP_FEATURED_WIDTH),
     };
   }
   return { backdropUrl: null, backdropUrlLarge: null };

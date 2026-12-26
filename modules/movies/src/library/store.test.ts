@@ -24,6 +24,9 @@ function row(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     path: null,
     qualityProfileId: null,
     mediaItemId: 'mi-1',
+    // The linked item's synced backdrop key (#586 review): gates the proxy
+    // URLs — tests that exercise the null case override it.
+    mediaItemBackdropKey: 'tag-backdrop',
     filePath: '/movies/The Matrix (1999)/The Matrix (1999).mkv',
     quality: null,
     createdAt: new Date('2026-12-13T00:00:00.000Z'),
@@ -80,9 +83,10 @@ describe('toMovieDto — quality slot (issue #36)', () => {
       sortTitle: null,
       overview: null,
       posterUrl: null,
-      // No stored backdrop but a matched media-server item (#586): the
-      // proxy serves the item's own backdrop at both sizes.
-      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=300',
+      // No stored backdrop but a matched media-server item with a recorded
+      // backdrop (#586): the proxy serves the item's own backdrop at both
+      // sizes — tile width 780 (#586 review), not the blurry 300.
+      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=780',
       backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
       year: 1999,
       monitored: true,
@@ -153,7 +157,7 @@ describe('toMovieGridItemDto / toMovieDetailDto (issue #38)', () => {
       tmdbId: 603,
       year: 1999,
       posterUrl: null,
-      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=300',
+      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=780',
       backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
       monitored: true,
       qualityProfileId: null,
@@ -166,13 +170,26 @@ describe('toMovieGridItemDto / toMovieDetailDto (issue #38)', () => {
   it('prefers the stored TMDB backdrop, then the proxy, then null (#586)', () => {
     expect(
       toMovieDto(row({ backdropPath: '/matrix-backdrop.jpg' })).backdropUrl,
-    ).toBe('https://image.tmdb.org/t/p/w300/matrix-backdrop.jpg');
+    ).toBe('https://image.tmdb.org/t/p/w780/matrix-backdrop.jpg');
     expect(
       toMovieDto(row({ backdropPath: '/matrix-backdrop.jpg' })).backdropUrlLarge,
     ).toBe('https://image.tmdb.org/t/p/w1280/matrix-backdrop.jpg');
     const nothing = toMovieDto(row({ backdropPath: null, mediaItemId: null }));
     expect(nothing.backdropUrl).toBeNull();
     expect(nothing.backdropUrlLarge).toBeNull();
+  });
+
+  it('answers null for a linked item without a recorded backdrop (#586 review)', () => {
+    // The review finding: the DTO has to say when there is no backdrop —
+    // a linked item whose sync recorded no backdrop_key must not answer a
+    // URL the web only learns is broken from a failed picture.
+    const dto = toMovieDto(row({ backdropPath: null, mediaItemBackdropKey: null }));
+    expect(dto.backdropUrl).toBeNull();
+    expect(dto.backdropUrlLarge).toBeNull();
+    // An empty key counts as none, the same way.
+    const empty = toMovieDto(row({ backdropPath: null, mediaItemBackdropKey: '' }));
+    expect(empty.backdropUrl).toBeNull();
+    expect(empty.backdropUrlLarge).toBeNull();
   });
 
   it('the grid item reports malformed jsonb as ungraded, never guessed', () => {

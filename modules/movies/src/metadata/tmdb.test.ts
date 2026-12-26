@@ -114,7 +114,11 @@ describe('createTmdbMovieClient — parsing', () => {
     const { impl, urls } = fakeFetch([{ status: 200, body: MOVIE_BODY }]);
     const movie = await client({ fetchImpl: impl }).getMovie(603);
 
-    expect(urls[0]).toBe('https://api.themoviedb.org/3/movie/603?api_key=test-key');
+    // The images request rides along (#586 review): append_to_response and
+    // the language filter come first, the credential is appended last.
+    expect(urls[0]).toBe(
+      'https://api.themoviedb.org/3/movie/603?append_to_response=images&include_image_language=null&api_key=test-key',
+    );
     expect(movie).toEqual({
       tmdbId: 603,
       title: 'The Matrix',
@@ -140,6 +144,80 @@ describe('createTmdbMovieClient — parsing', () => {
     expect(movie?.runtimeMinutes).toBeNull();
     expect(movie?.genres).toEqual([]);
     expect(movie?.collection).toBeNull();
+  });
+
+  it('prefers the best-voted textless backdrop over the titled default (#586 review)', async () => {
+    // include_image_language=null returns the language-null entries — the
+    // textless backdrops. The best-voted one wins over backdrop_path,
+    // which can carry the title drawn into the picture.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...MOVIE_BODY,
+          images: {
+            backdrops: [
+              // Titled art — high votes but not textless; ignored.
+              { file_path: '/titled.jpg', iso_639_1: 'en', vote_count: 30, vote_average: 5.9 },
+              // Textless but less voted; loses to the better one.
+              { file_path: '/textless-low.jpg', iso_639_1: null, vote_count: 1, vote_average: 5.0 },
+              // The winner.
+              { file_path: '/textless-best.jpg', iso_639_1: null, vote_count: 12, vote_average: 5.5 },
+              // No file path; skipped even with the most votes.
+              { file_path: null, iso_639_1: null, vote_count: 99, vote_average: 6.0 },
+            ],
+          },
+        },
+      },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603);
+    expect(movie?.backdropPath).toBe('/textless-best.jpg');
+    expect(movie?.backdropUrl).toBe('https://image.tmdb.org/t/p/w500/textless-best.jpg');
+  });
+
+  it('falls back to backdrop_path when no textless backdrop exists (#586 review)', async () => {
+    // Every entry carries a language (titled art) or no file path — the
+    // plain default stands in.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...MOVIE_BODY,
+          images: {
+            backdrops: [
+              { file_path: '/titled.jpg', iso_639_1: 'en', vote_count: 30, vote_average: 5.9 },
+              { file_path: null, iso_639_1: null, vote_count: 99, vote_average: 6.0 },
+            ],
+          },
+        },
+      },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603);
+    expect(movie?.backdropPath).toBe('/backdrop.jpg');
+    expect(movie?.backdropUrl).toBe('https://image.tmdb.org/t/p/w500/backdrop.jpg');
+  });
+
+  it('breaks textless-backdrop ties deterministically (#586 review)', async () => {
+    // Equal vote counts fall to vote_average, then to the path itself, so
+    // repeated refreshes never flip-flop between two pictures.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...MOVIE_BODY,
+          images: {
+            backdrops: [
+              { file_path: '/b.jpg', iso_639_1: null, vote_count: 4, vote_average: 5.0 },
+              { file_path: '/a.jpg', iso_639_1: null, vote_count: 4, vote_average: 5.0 },
+              { file_path: '/c.jpg', iso_639_1: null, vote_count: 4, vote_average: 5.2 },
+            ],
+          },
+        },
+      },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603);
+    // /c wins on vote_average; /a would win the path tie-break over /b.
+    expect(movie?.backdropPath).toBe('/c.jpg');
   });
 });
 

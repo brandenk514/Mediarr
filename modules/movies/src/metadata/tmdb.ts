@@ -73,6 +73,23 @@ const movieResponseSchema = z.object({
   runtime: z.number().nullish(),
   genres: z.array(z.object({ name: z.string() })).nullish(),
   belongs_to_collection: z.object({ id: z.number(), name: z.string() }).nullish(),
+  // The appended images (#586 review): asked for with
+  // append_to_response=images&include_image_language=null, so the
+  // language-null entries are the textless backdrops.
+  images: z
+    .object({
+      backdrops: z
+        .array(
+          z.object({
+            file_path: nullableString,
+            iso_639_1: nullableString,
+            vote_count: z.number().nullish(),
+            vote_average: z.number().nullish(),
+          }),
+        )
+        .nullish(),
+    })
+    .nullish(),
 });
 
 function toNullable(value: string | null | undefined): string | null {
@@ -83,6 +100,34 @@ function toNullable(value: string | null | undefined): string | null {
 
 function toImageUrl(path: string | null): string | null {
   return path === null ? null : `${TMDB_IMAGE_BASE_URL}${path}`;
+}
+
+/**
+ * The textless backdrop wins (#586 review): `backdrop_path` is TMDB's
+ * default and can carry the title drawn into the picture. The
+ * language-null images — what include_image_language=null returns — carry
+ * no text, so the best-voted one stands in: vote_count first, then
+ * vote_average, then the path, so the pick is deterministic.
+ */
+function pickTextlessBackdrop(
+  images: z.infer<typeof movieResponseSchema>['images'],
+): string | null {
+  let best: { filePath: string; voteCount: number; voteAverage: number } | null = null;
+  for (const backdrop of images?.backdrops ?? []) {
+    if (backdrop.iso_639_1 !== null || backdrop.file_path === null) continue;
+    const voteCount = backdrop.vote_count ?? 0;
+    const voteAverage = backdrop.vote_average ?? 0;
+    const better =
+      best === null ||
+      voteCount > best.voteCount ||
+      (voteCount === best.voteCount &&
+        (voteAverage > best.voteAverage ||
+          (voteAverage === best.voteAverage && backdrop.file_path < best.filePath)));
+    if (better) {
+      best = { filePath: backdrop.file_path, voteCount, voteAverage };
+    }
+  }
+  return best?.filePath ?? null;
 }
 
 /**
@@ -130,16 +175,25 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
     },
 
     async getMovie(tmdbId: number): Promise<MovieMetadata | null> {
-      const body = await request(['movie', toPathId(tmdbId, 'movie id')], movieResponseSchema);
+      // The images ride the same request (#586 review):
+      // append_to_response=images with include_image_language=null returns
+      // the language-null backdrops — the ones without the title drawn on
+      // them.
+      const body = await request(['movie', toPathId(tmdbId, 'movie id')], movieResponseSchema, {
+        append_to_response: 'images',
+        include_image_language: 'null',
+      });
+      // The textless backdrop wins; the plain default is the fallback.
+      const backdropPath = pickTextlessBackdrop(body.images) ?? body.backdrop_path;
       return {
         tmdbId: body.id,
         title: body.title,
         overview: body.overview,
         posterUrl: toImageUrl(body.poster_path),
-        backdropUrl: toImageUrl(body.backdrop_path),
+        backdropUrl: toImageUrl(backdropPath),
         // The bare path (#586): what the refresh stores, so the serving
         // layer can build tile- and featured-size URLs from it.
-        backdropPath: body.backdrop_path,
+        backdropPath,
         releaseDate: body.release_date,
         runtimeMinutes: body.runtime ?? null,
         genres: (body.genres ?? []).map((genre) => genre.name),
