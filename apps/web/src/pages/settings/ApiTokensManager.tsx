@@ -38,9 +38,12 @@ export function ApiTokensManager() {
   const [actionError, setActionError] = useState<string | null>(null);
   const formFocus = useFormFocus(showForm ? 'new' : null);
 
+  // Keyed by user: the query cache outlives a logout, and the next user must
+  // not see the previous one's tokens while their own listing loads.
   const tokens = useQuery({
-    queryKey: ['api-tokens', scope],
+    queryKey: ['api-tokens', user?.id, scope],
     queryFn: () => api.apiTokens(scope),
+    enabled: user !== null,
   });
   // The all-users listing carries user ids only; the admin-only /users
   // endpoint maps them to usernames. Tokens of deleted users cannot exist
@@ -73,7 +76,9 @@ export function ApiTokensManager() {
 
   const revokeMutation = useMutation({
     mutationFn: api.revokeApiToken,
-    onSuccess: () => {
+    onSuccess: (_result, id) => {
+      // A revoked token must not stay on offer as "copy it now".
+      setCreated((current) => (current?.token.id === id ? null : current));
       queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
     },
     onError: (error) => setActionError(apiTokenErrorText(error)),
@@ -221,6 +226,7 @@ export function ApiTokensManager() {
                 type="button"
                 className={secondaryButtonClass}
                 onClick={() => {
+                  setActionError(null);
                   setShowForm(false);
                   setName('');
                 }}
@@ -267,7 +273,10 @@ export function ApiTokensManager() {
               itemName={token.name}
               consequence="Agents and scripts signing in with this token lose access immediately."
               disabled={revokeMutation.isPending}
-              onConfirm={() => revokeMutation.mutate(token.id)}
+              onConfirm={() => {
+                setActionError(null);
+                revokeMutation.mutate(token.id);
+              }}
             />
           </li>
         ))}

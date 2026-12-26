@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiTokensManager } from './ApiTokensManager';
@@ -146,6 +146,61 @@ describe('ApiTokensManager (#221)', () => {
     expect(screen.getByRole('button', { name: 'Create token' })).toBeInTheDocument();
   });
 
+  it('clears the token-limit error once a token is revoked or the form is cancelled', async () => {
+    vi.mocked(api.apiTokens).mockResolvedValue([tokenFixture()]);
+    vi.mocked(api.revokeApiToken).mockResolvedValue(undefined);
+    vi.mocked(api.createApiToken).mockRejectedValue(
+      new ApiError(409, { error: 'token_limit_reached' }),
+    );
+    const user = userEvent.setup();
+    renderManager();
+
+    await user.click(await screen.findByRole('button', { name: 'New token' }));
+    await user.type(screen.getByLabelText('Token name'), 'One too many');
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    expect(await screen.findByText(/limit of 25 tokens per user/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    await waitFor(() =>
+      expect(screen.queryByText(/limit of 25 tokens per user/)).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    expect(await screen.findByText(/limit of 25 tokens per user/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/limit of 25 tokens per user/)).not.toBeInTheDocument();
+  });
+
+  it('drops the plaintext panel when the token it shows is revoked', async () => {
+    vi.mocked(api.createApiToken).mockResolvedValue(CREATED);
+    vi.mocked(api.apiTokens).mockResolvedValue([CREATED.token]);
+    vi.mocked(api.revokeApiToken).mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderManager();
+
+    await user.click(await screen.findByRole('button', { name: 'New token' }));
+    await user.type(screen.getByLabelText('Token name'), 'New agent');
+    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    expect(await screen.findByText(PLAINTEXT)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    await waitFor(() => expect(screen.queryByText(PLAINTEXT)).not.toBeInTheDocument());
+  });
+
+  it('does not show the previous user’s cached tokens after a user switch', async () => {
+    vi.mocked(api.apiTokens).mockResolvedValueOnce([tokenFixture()]);
+    const queryClient = renderManager();
+    expect(await screen.findByText('Home assistant')).toBeInTheDocument();
+
+    // The next user's own listing is still loading.
+    vi.mocked(api.apiTokens).mockReturnValue(new Promise(() => {}));
+    act(() => {
+      queryClient.setQueryData(['me'], { user: VIEWER });
+    });
+    await waitFor(() => expect(screen.queryByText('Home assistant')).not.toBeInTheDocument());
+  });
+
   it('revokes a token through the confirmation dialog', async () => {
     vi.mocked(api.apiTokens).mockResolvedValue([tokenFixture()]);
     vi.mocked(api.revokeApiToken).mockResolvedValue(undefined);
@@ -185,8 +240,9 @@ describe('ApiTokensManager (#221)', () => {
 
     expect(await screen.findByRole('button', { name: 'New token' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'All users' })).not.toBeInTheDocument();
+    // The listing waits for the session.
+    await waitFor(() => expect(vi.mocked(api.apiTokens)).toHaveBeenCalledWith('own'));
     expect(vi.mocked(api.users)).not.toHaveBeenCalled();
-    expect(vi.mocked(api.apiTokens)).toHaveBeenCalledWith('own');
   });
 
   it('shows a load error when the listing fails', async () => {
