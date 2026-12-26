@@ -2599,8 +2599,8 @@ const STATS_COUNT = z.number().int().nonnegative();
 
 /** One bar of the added-per-month chart: a UTC calendar month and its titles. */
 export const STATS_MONTH_COUNT_DTO = z.object({
-  /** UTC calendar month, "YYYY-MM". */
-  month: z.string().regex(/^\d{4}-\d{2}$/),
+  /** UTC calendar month, "YYYY-MM" — the month part is 01–12. */
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
   count: STATS_COUNT,
 });
 export type StatsMonthCountDto = z.infer<typeof STATS_MONTH_COUNT_DTO>;
@@ -2666,10 +2666,19 @@ export const STATS_MODULE_STATS_DTO = z.object({
   unit: STATS_COUNT_UNIT,
   have: STATS_COUNT,
   missing: STATS_COUNT,
-  /** have ÷ (have + missing), rounded; 100 when nothing is missing (#510). */
-  percent: z.number().min(0).max(100),
+  /**
+   * have ÷ (have + missing), rounded down; null when there is nothing to
+   * count, which #510's formula would divide by zero. Rounding down keeps
+   * the figure below 100 while anything is missing: 100 means nothing is
+   * missing.
+   */
+  percent: z.number().min(0).max(100).nullable(),
+  /** Monitored units in the module's file-state unit (#261). */
+  monitored: STATS_COUNT,
   /** Titles in the library: at least one file or media-server item. */
   titles: STATS_COUNT,
+  /** Rows with no provider id yet — the needs-identify state (#261). */
+  unmatched: STATS_COUNT,
   /** Titles added per month, last 6 months including the current one, oldest first. */
   addedPerMonth: z.array(STATS_MONTH_COUNT_DTO),
   decades: z.array(STATS_DECADE_COUNT_DTO),
@@ -2682,16 +2691,27 @@ export const STATS_MODULE_STATS_DTO = z.object({
 export type StatsModuleStatsDto = z.infer<typeof STATS_MODULE_STATS_DTO>;
 
 /**
- * The TV module's own figures on top of the shared set (#262). Per-series
- * completion reuses the existing TV_SERIES_STATS_DTO, so it needs no new
- * contract here.
+ * One row of the per-series completion list (#262). Uses the shared
+ * have/missing definitions rather than TV_SERIES_STATS_DTO, whose withFile
+ * counts specials and unaired episodes and whose ratio can pass 100% —
+ * #510 rejected that for the same reason.
  */
+export const STATS_SERIES_COMPLETION_DTO = z.object({
+  seriesId: z.string(),
+  seriesTitle: z.string(),
+  have: STATS_COUNT,
+  missing: STATS_COUNT,
+});
+export type StatsSeriesCompletionDto = z.infer<typeof STATS_SERIES_COMPLETION_DTO>;
+
+/** The TV module's own figures on top of the shared set (#262). */
 export const STATS_TV_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
   series: STATS_COUNT,
   seasons: STATS_COUNT,
   episodes: STATS_COUNT,
   /** Monitored episodes with an air date in the next 7 days (#262). */
   episodesAiringInNext7Days: STATS_COUNT,
+  perSeriesCompletion: z.array(STATS_SERIES_COMPLETION_DTO),
 });
 export type StatsTvModuleDto = z.infer<typeof STATS_TV_MODULE_DTO>;
 
@@ -2713,11 +2733,17 @@ export const STATS_MUSIC_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
 });
 export type StatsMusicModuleDto = z.infer<typeof STATS_MUSIC_MODULE_DTO>;
 
-/** The books module's own figures (#262); formats ride the shared quality set. */
+/**
+ * The books module's own figures (#262); formats ride the shared quality
+ * set. `booksWithoutFiles` differs from the shared `missing`, which leaves
+ * unmonitored books out.
+ */
 export const STATS_BOOKS_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
   authors: STATS_COUNT,
   books: STATS_COUNT,
   editions: STATS_COUNT,
+  /** Books with no file-bearing edition, monitored or not (#262). */
+  booksWithoutFiles: STATS_COUNT,
 });
 export type StatsBooksModuleDto = z.infer<typeof STATS_BOOKS_MODULE_DTO>;
 
@@ -2728,8 +2754,8 @@ export type StatsBooksModuleDto = z.infer<typeof STATS_BOOKS_MODULE_DTO>;
  */
 export const STATS_HISTORY_DAY_DTO = z.object({
   moduleId: z.string(),
-  /** The UTC day the row rolls up, "YYYY-MM-DD". */
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** The UTC day the row rolls up, a real "YYYY-MM-DD" date. */
+  day: z.iso.date(),
   titles: STATS_COUNT,
   total: STATS_COUNT,
   have: STATS_COUNT,
@@ -2748,20 +2774,35 @@ export type StatsHistoryDayDto = z.infer<typeof STATS_HISTORY_DAY_DTO>;
  * without a row instead of sending zeros.
  */
 export const STATS_HISTORY_RESPONSE_DTO = z.object({
-  /** The first recorded day, "YYYY-MM-DD" — since when Mediarr counts. */
-  firstDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /**
+   * The first recorded day — since when Mediarr counts. Null until the
+   * first snapshot has recorded one (#263).
+   */
+  firstDay: z.iso.date().nullable(),
   rows: z.array(STATS_HISTORY_DAY_DTO),
 });
 export type StatsHistoryResponseDto = z.infer<typeof STATS_HISTORY_RESPONSE_DTO>;
+
+/** One media library's sync freshness on the overview (#261). */
+export const STATS_LIBRARY_SYNC_DTO = z.object({
+  name: z.string(),
+  /** Mapped module id; null when no module matches the section. */
+  moduleId: z.string().nullable(),
+  /** Full ISO-8601 timestamp; null until the first sync completes. */
+  lastSyncAt: z.string().nullable(),
+  itemCount: z.number().int().nonnegative(),
+});
+export type StatsLibrarySyncDto = z.infer<typeof STATS_LIBRARY_SYNC_DTO>;
 
 /**
  * Overview response (#261): one shared set per visible module — hidden
  * modules drop out here, the one server-side exception to presentational
  * hiding (#510) — plus cross-module pipeline totals that include import
- * rows with no module_id.
+ * rows with no module_id, and every library's sync freshness (#261).
  */
 export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
   modules: z.array(STATS_MODULE_STATS_DTO),
   totals: STATS_PIPELINE_DTO,
+  libraries: z.array(STATS_LIBRARY_SYNC_DTO),
 });
 export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;
