@@ -12,6 +12,7 @@ import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { BackupService } from '../backups/service.js';
+import type { BackupStatusStore } from '../backups/status.js';
 
 export interface AppDeps {
   db: MediarrDb;
@@ -39,6 +40,8 @@ export interface AppDeps {
   importLock: ImportLock;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
   backupService: BackupService;
+  /** The stored outcome of the last backup attempt (#568): /status returns it. */
+  backupStatus: BackupStatusStore;
   /**
    * Enqueues a background job and returns the (possibly deduplicated) job
    * id. Distinct from moduleCtx.enqueueJob because sync triggers pass BullMQ

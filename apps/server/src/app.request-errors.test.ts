@@ -57,6 +57,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     startedAt: 0,
     importLock: createImportLock(),
     backupService: {} as unknown as AppDeps['backupService'],
+    backupStatus: {} as unknown as AppDeps['backupStatus'],
     enqueueJob: vi.fn(),
   });
   const listening = app.listen(0, '127.0.0.1');

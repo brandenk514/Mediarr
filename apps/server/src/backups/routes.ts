@@ -1,8 +1,9 @@
 import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
 import { JOB_NAMES, type JobName } from '@mediarr/queue';
-import type { BackupInfoDto } from '@mediarr/shared';
+import { BACKUP_STATUS_DTO, type BackupInfoDto } from '@mediarr/shared';
 import { BACKUP_NAME_PATTERN, BackupError, type BackupService } from './service.js';
+import type { BackupStatusStore } from './status.js';
 
 /**
  * The fixed job id keeps backups running one at a time (#568): a trigger
@@ -13,6 +14,8 @@ const CREATE_JOB_ID = 'mediarr-backup-create';
 
 export interface BackupRoutesDeps {
   service: BackupService;
+  /** The stored outcome of the last backup attempt (#568); /status returns it. */
+  backupStatus: BackupStatusStore;
   enqueueJob(
     jobName: JobName,
     data: unknown,
@@ -41,7 +44,8 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
 
   router.post('/', async (_req, res, next) => {
     try {
-      // Answer now: a job that fails on this only reaches the server log.
+      // Answer now: the job's outcome is recorded as the last backup result
+      // (#568), so a failure stays visible on /status after this 202.
       await deps.service.assertStorageWritable();
       const jobId = await deps.enqueueJob(JOB_NAMES.backupCreate, {}, {
         jobId: CREATE_JOB_ID,
@@ -66,6 +70,28 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
   // contains and what it cannot (#568), so the UI warns in the API's words.
   router.get('/info', (_req, res) => {
     res.json(BACKUP_INFO);
+  });
+
+  // Backup health (#568, #571): the create request answers 202 before the
+  // dump runs, so the outcome, the running state and the storage warnings
+  // (a directory baked into the image loses its backups at the next
+  // upgrade) all have to be readable after the fact.
+  router.get('/status', async (_req, res, next) => {
+    try {
+      const [warnings, lastResult] = await Promise.all([
+        deps.service.storageWarnings(),
+        deps.backupStatus.get(),
+      ]);
+      res.json(
+        BACKUP_STATUS_DTO.parse({
+          running: deps.service.isRunning(),
+          lastResult,
+          warnings,
+        }),
+      );
+    } catch (error) {
+      respondError(res, next, error);
+    }
   });
 
   router.get('/:name/download', async (req, res, next) => {

@@ -7,9 +7,10 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { JOB_NAMES } from '@mediarr/queue';
-import { BACKUP_INFO_DTO } from '@mediarr/shared';
+import { BACKUP_INFO_DTO, type BackupLastResultDto, type BackupStatusDto } from '@mediarr/shared';
 import { backupRoutes } from './routes.js';
-import { createBackupService, type ToolSpawn } from './service.js';
+import { createBackupService, type BackupService, type ToolSpawn } from './service.js';
+import type { BackupStatusStore } from './status.js';
 
 const servers: Server[] = [];
 const dirs: string[] = [];
@@ -33,9 +34,24 @@ const fakeSpawn: ToolSpawn = async (_command, args) => {
   return { code: 0, stdout: '', stderr: '' };
 };
 
-async function mount(): Promise<{
+/** A settings-store stand-in: returns what was last set, records both calls. */
+function fakeStatusStore(): BackupStatusStore {
+  let stored: BackupLastResultDto | null = null;
+  return {
+    get: vi.fn(async () => stored),
+    set: vi.fn(async (result: BackupLastResultDto) => {
+      stored = result;
+    }),
+  };
+}
+
+async function mount(
+  toolSpawn: ToolSpawn = fakeSpawn,
+): Promise<{
   url: string;
   enqueue: ReturnType<typeof vi.fn>;
+  backupStatus: BackupStatusStore;
+  service: BackupService;
   createBackup: () => Promise<string>;
 }> {
   const dir = await mkdtemp(path.join(tmpdir(), 'mediarr-backup-routes-'));
@@ -45,13 +61,14 @@ async function mount(): Promise<{
     databaseUrl: 'postgres://mediarr:s3cret@db:5432/mediarr',
     mediarrVersion: '0.10.0',
     logger: { warn: () => undefined },
-    toolSpawn: fakeSpawn,
+    toolSpawn,
     fetchVersions: async () => ({ schemaVersion: 35, postgresVersion: '18.7' }),
     now: () => new Date('2026-12-26T16:30:00.000Z'),
   });
   const enqueue = vi.fn(async () => 'job-1');
+  const backupStatus = fakeStatusStore();
   const app = express();
-  app.use('/api/v1/backups', backupRoutes({ service, enqueueJob: enqueue }));
+  app.use('/api/v1/backups', backupRoutes({ service, backupStatus, enqueueJob: enqueue }));
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: error.message });
   });
@@ -62,6 +79,8 @@ async function mount(): Promise<{
   return {
     url: `http://127.0.0.1:${port}/api/v1/backups`,
     enqueue,
+    backupStatus,
+    service,
     createBackup: async () => (await service.create()).name,
   };
 }
@@ -103,6 +122,46 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
     const info = BACKUP_INFO_DTO.parse(await res.json());
     expect(info.credentialKeyIncluded).toBe(false);
     expect(info.note).toContain('CREDENTIAL_KEY');
+  });
+
+  it('reports the last result and the storage warnings on /status', async () => {
+    const { url, backupStatus } = await mount();
+    const fresh = (await (await fetch(`${url}/status`)).json()) as BackupStatusDto;
+    expect(fresh).toMatchObject({ running: false, lastResult: null });
+    // A throwaway directory is never a mount of its own: an install without
+    // the backups volume keeps its dumps inside the container (#568 review).
+    expect(fresh.warnings).toEqual(['backup_dir_not_mounted']);
+
+    // The 202 already went out when the job runs: the outcome has to be
+    // readable after the fact (#568; #570/#571 show it).
+    await backupStatus.set({ at: '2026-12-26T16:31:00.000Z', ok: false, code: 'disk_full' });
+    const failed = (await (await fetch(`${url}/status`)).json()) as BackupStatusDto;
+    expect(failed.lastResult).toEqual({
+      at: '2026-12-26T16:31:00.000Z',
+      ok: false,
+      code: 'disk_full',
+    });
+  });
+
+  it('reports a running dump on /status', async () => {
+    let releaseDump: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseDump = resolve;
+    });
+    const { url, service } = await mount(async (command, args, env) => {
+      const result = await fakeSpawn(command, args, env);
+      if (args[0] !== '--version') {
+        await gate;
+      }
+      return result;
+    });
+    const running = service.create();
+    const during = (await (await fetch(`${url}/status`)).json()) as BackupStatusDto;
+    expect(during.running).toBe(true);
+    releaseDump?.();
+    await running;
+    const after = (await (await fetch(`${url}/status`)).json()) as BackupStatusDto;
+    expect(after).toMatchObject({ running: false, lastResult: null });
   });
 
   it('rejects names that could leave the backup directory before the service', async () => {
@@ -151,7 +210,7 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
     });
     const app = express();
     const enqueueJob = vi.fn(async () => 'job-1');
-    app.use('/api/v1/backups', backupRoutes({ service, enqueueJob }));
+    app.use('/api/v1/backups', backupRoutes({ service, backupStatus: fakeStatusStore(), enqueueJob }));
     const server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
     const { port } = server.address() as AddressInfo;

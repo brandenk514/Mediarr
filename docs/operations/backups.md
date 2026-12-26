@@ -37,6 +37,33 @@ a single box).
   ([upgrades & rollbacks](/operations/upgrades)).
 - **On a schedule** — a cron line like `0 3 * * 0 docker compose -f /path/to/compose.yml exec -T postgres pg_dump -U mediarr mediarr | gzip > /backup/mediarr-$(date +\%F).sql.gz` keeps a weekly history.
 
+## Built-in backups (admin API)
+
+The server can run `pg_dump` for you (#568). Admin-only routes under
+`/api/v1/backups`: `POST /` queues a backup and answers 202 before the dump
+runs, `GET /` lists finished backups, `GET /:name/download` serves a dump,
+`DELETE /:name` removes one, and `GET /status` reports whether a dump is
+running, the outcome of the last attempt (the 202 says nothing about it), and
+storage warnings. Dumps are custom-format (`-Fc`) files in `BACKUP_DIR`, each
+with a JSON sidecar manifest holding the version stamps; the compose stack
+mounts the `backups` volume there. The manual `pg_dump` flow above remains
+valid — it is the same tool, and your `.env` is still yours to keep.
+
+::: warning The backups volume is not optional.
+An install that upgrades onto a `compose.yml` without the
+`backups:/var/backups/mediarr` line writes its backups **inside the
+container** and loses them at the next upgrade. The directory exists in the
+image, so nothing can detect this at build time — `GET /api/v1/backups/status`
+warns `backup_dir_not_mounted` at runtime instead. Add the line (#568).
+:::
+
+A dump downloaded from one machine and placed into `BACKUP_DIR` on another is
+recognized as a backup: it is listed with its file's time and size (the
+version stamps stay unknown without a manifest) and can be downloaded or
+deleted like any other. The startup sweep removes only unfinished `.partial`
+dumps and manifests whose dump is gone — a dump with its final name is always
+complete and is never deleted.
+
 ## Restore
 
 To restore into a fresh or existing volume:

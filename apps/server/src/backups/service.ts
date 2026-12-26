@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { createReadStream, type ReadStream } from 'node:fs';
+import { createReadStream, type ReadStream, type Stats } from 'node:fs';
 import {
   access,
   chmod,
@@ -19,21 +19,32 @@ import type { Logger } from '../lib/logger.js';
 
 /**
  * The backup engine (#568): `pg_dump` runs as a background job into the
- * backup directory, writes to a `.partial` name and renames only after the
- * dump exited zero, and records a sidecar manifest (version stamps, size,
- * time) in the same step. A failed or interrupted run leaves neither a listable
- * dump nor a manifest, and a startup sweep removes what it left behind.
+ * backup directory, writes to a `.partial` name, and renames only after the
+ * dump exited zero AND `pg_restore --list` parsed the archive — and only
+ * after the sidecar manifest (version stamps, size, time) is on disk. The
+ * manifest is written before the final rename, so a file with its final
+ * name is always complete: the startup sweep removes only unfinished dumps
+ * and manifests whose dump is gone, and never a good backup — including one
+ * copied back from another machine for a restore (#569), which is listed by
+ * its file alone until a new dump replaces it.
  *
  * The database password travels to `pg_dump` through libpq environment
- * variables, never argv, so it cannot appear in the process list; upstream
+ * variables, never argv, so it cannot appear in the process list; TLS
+ * settings in the database URL ride along the same way, so a configured
+ * `sslmode` is never silently downgraded to libpq's default. Upstream
  * stderr is classified into static codes and never logged or returned.
  *
  * Every injectable (`toolSpawn`, `fetchVersions`, `now`) exists so the
  * security-relevant paths are testable without a database or a pg_dump.
  */
 
-/** Server-generated backup names: a UTC stamp and nothing else (#568). */
+/** Server-generated backup names: a UTC stamp and nothing else (#568). The
+ * sweep tells the three names a backup can carry — finished dump, unfinished
+ * dump, manifest — by that same stamp; the stamp is a frozen contract with
+ * backups already on disk, and the sweep tests pin all three patterns. */
 export const BACKUP_NAME_PATTERN = /^backup-\d{8}T\d{6}Z\.dump$/;
+const PARTIAL_NAME_PATTERN = /^backup-\d{8}T\d{6}Z\.dump\.partial$/;
+const MANIFEST_NAME_PATTERN = /^backup-\d{8}T\d{6}Z\.json$/;
 const PARTIAL_SUFFIX = '.partial';
 const FILE_MODE = 0o600;
 
@@ -99,16 +110,35 @@ export interface BackupServiceDeps {
 export interface BackupService {
   /** Throws backup_storage_unavailable unless the directory is writable. */
   assertStorageWritable(): Promise<void>;
+  /** True while a dump runs in this process (#568: the status API reports it). */
+  isRunning(): boolean;
+  /**
+   * Static warnings about the backup directory itself (#568): a directory
+   * baked into the image is always writable, so an install without the
+   * backups volume keeps its dumps inside the container and loses them at
+   * the next upgrade — the API returns these as warnings #571 can show.
+   */
+  storageWarnings(): Promise<string[]>;
   /** Runs one backup to completion; throws BackupError with a static code. */
   create(): Promise<BackupDto>;
-  /** Every backup with a manifest, newest first; throws when the directory is unreadable. */
+  /**
+   * Every backup newest first: the ones with a manifest, plus manifest-less
+   * dumps listed by their file alone (#569 restores). Throws when the
+   * directory is unreadable.
+   */
   list(): Promise<BackupDto[]>;
-  /** Removes `.partial` dumps and dumps without a manifest (#568 acceptance). */
+  /**
+   * Removes unfinished dumps (`.partial`) and manifests whose dump is gone
+   * (#568 acceptance). A dump with its final name is always complete — the
+   * manifest is written before the rename — so it is never removed, and no
+   * other file in the directory is touched.
+   */
   cleanupPartials(): Promise<number>;
   /**
-   * A readable stream of a finished backup plus its manifest; throws when
-   * absent. The service owns every file access, so a route handler never
-   * touches a path (#568 acceptance: a request name cannot leave the folder).
+   * A readable stream of a backup's dump plus its record; throws when the
+   * dump is absent. A manifest-less dump streams by its file alone. The
+   * service owns every file access, so a route handler never touches a path
+   * (#568 acceptance: a request name cannot leave the folder).
    */
   openDownload(name: string): Promise<{ stream: ReadStream; record: BackupDto }>;
   /** Removes the dump and its manifest; throws when absent. */
@@ -119,6 +149,35 @@ function manifestNameFor(name: string): string {
   return `${name.slice(0, -'.dump'.length)}.json`;
 }
 
+/**
+ * The record a manifest-less dump gets: its file attests nothing but its
+ * size and modification time, so the versions stay unknown (#569 restores).
+ */
+function fileOnlyRecord(name: string, stats: Stats): BackupDto {
+  return {
+    name,
+    createdAt: stats.mtime.toISOString(),
+    sizeBytes: stats.size,
+    mediarrVersion: null,
+    schemaVersion: null,
+    postgresVersion: null,
+  };
+}
+
+/**
+ * libpq reads its connection settings from the environment, and the URL
+ * query is the only place an operator can put them: dropping them would
+ * silently downgrade TLS to libpq's default (`prefer` neither checks the
+ * certificate nor guarantees encryption). The configured connection is the
+ * one `pg_dump` must use, so the SSL parameters ride along as they are.
+ */
+const SSL_QUERY_PARAMETERS: ReadonlyArray<readonly [parameter: string, variable: string]> = [
+  ['sslmode', 'PGSSLMODE'],
+  ['sslrootcert', 'PGSSLROOTCERT'],
+  ['sslcert', 'PGSSLCERT'],
+  ['sslkey', 'PGSSLKEY'],
+];
+
 /** The libpq environment a pg_dump run needs — the password never goes in argv. */
 function libpqEnv(databaseUrl: string): NodeJS.ProcessEnv {
   const url = new URL(databaseUrl);
@@ -127,10 +186,17 @@ function libpqEnv(databaseUrl: string): NodeJS.ProcessEnv {
     PGHOST: url.hostname,
     PGPORT: url.port || '5432',
     PGUSER: decodeURIComponent(url.username),
-    PGDATABASE: url.pathname.slice(1),
+    // A database name may be percent-encoded in the URL like credentials are.
+    PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
   };
   if (url.password !== '') {
     env.PGPASSWORD = decodeURIComponent(url.password);
+  }
+  for (const [parameter, variable] of SSL_QUERY_PARAMETERS) {
+    const value = url.searchParams.get(parameter);
+    if (value !== null && value !== '') {
+      env[variable] = value; // eslint-disable-line security/detect-object-injection -- variable comes from the fixed SSL_QUERY_PARAMETERS table, never from input
+    }
   }
   return env;
 }
@@ -197,25 +263,47 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
     }
   }
 
-  /** True only when the manifest is absent or was cut short mid-write. */
-  async function isOrphanDump(name: string): Promise<boolean> {
-    let raw: string;
+  /**
+   * The stats of a dump file, or null when it is gone or cannot be stat'ed.
+   * The list and the download both fall back to the file alone for a dump
+   * whose manifest never landed (#569 restores); the sweep uses it to tell
+   * a manifest whose dump is gone from one that still has its backup.
+   */
+  async function statDump(name: string): Promise<Stats | null> {
     try {
-      raw = await readFile(path.join(deps.backupDir, manifestNameFor(name)), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
-    } catch (error) {
-      // A manifest that exists but cannot be read (wrong owner after a copy,
-      // an I/O error) says nothing about the dump: never delete it for that.
-      return (error as NodeJS.ErrnoException).code === 'ENOENT';
-    }
-    try {
-      return !BACKUP_DTO.safeParse(JSON.parse(raw)).success;
+      return await stat(path.join(deps.backupDir, name)); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match the backup stamp patterns
     } catch {
-      return true;
+      return null;
     }
   }
 
   return {
     assertStorageWritable,
+
+    isRunning: () => inProgress,
+
+    async storageWarnings(): Promise<string[]> {
+      try {
+        await access(deps.backupDir, constants.W_OK);
+      } catch {
+        return ['backup_storage_unavailable'];
+      }
+      // A mount point sits on a different device than its parent (#568
+      // review): a directory baked into the image shares its device with the
+      // parent, so an install without the backups volume would keep its
+      // dumps inside the container and lose them at the next upgrade — and
+      // nothing else in Mediarr would say so.
+      try {
+        const [dir, parent] = await Promise.all([
+          stat(deps.backupDir), // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory
+          stat(path.dirname(deps.backupDir)), // eslint-disable-line security/detect-non-literal-fs-filename -- the parent of the configured backup directory
+        ]);
+        return dir.dev === parent.dev ? ['backup_dir_not_mounted'] : [];
+      } catch {
+        // The parent cannot be stat'ed: say nothing rather than warn falsely.
+        return [];
+      }
+    },
 
     async create(): Promise<BackupDto> {
       if (inProgress) {
@@ -226,6 +314,12 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
         await assertStorageWritable();
         const versions = await fetchVersions();
         const clientVersion = await spawn('pg_dump', ['--version'], libpqEnv(deps.databaseUrl));
+        // A tool that never started is not a version problem: a pg_dump
+        // missing from PATH would otherwise be reported as
+        // server_version_mismatch and send the admin looking at the server.
+        if (clientVersion.code === null) {
+          throw new BackupError(503, 'pg_dump_missing');
+        }
         const clientMajor = clientVersion.code === 0 ? majorOf(clientVersion.stdout) : null;
         const serverMajor = majorOf(versions.postgresVersion);
         // pg_dump refuses a server newer than itself; say so clearly instead
@@ -237,9 +331,10 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
         const name = `backup-${stampOf(now())}.dump`;
         const partial = path.join(deps.backupDir, name + PARTIAL_SUFFIX);
         const finalPath = path.join(deps.backupDir, name);
+        const manifestPath = path.join(deps.backupDir, manifestNameFor(name));
         // Created up front so the dump is private while it is being written:
         // pg_dump keeps the mode of a file that already exists.
-        await writeFile(partial, '', { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+        await writeFile(partial, '', { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
         const dumped = await spawn(
           'pg_dump',
           // The partial path is absolute: pg_dump resolves --file against its
@@ -248,32 +343,45 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
           libpqEnv(deps.databaseUrl),
         );
         if (dumped.code !== 0) {
-          await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
           throw new BackupError(
             502,
             dumped.stderr.includes('No space left on device') ? 'disk_full' : 'pg_dump_failed',
           );
         }
+        // Exit code zero says pg_dump ran, not that the archive is intact: a
+        // truncated or empty file would list as a good backup. pg_restore
+        // ships with the same package, and --list parses the archive without
+        // touching the server (#568: "complete and checked").
+        const checked = await spawn('pg_restore', ['--list', partial], libpqEnv(deps.databaseUrl));
+        if (checked.code !== 0) {
+          await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
+          throw new BackupError(502, 'pg_dump_failed');
+        }
         try {
-          await rename(partial, finalPath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
-          // pg_dump creates its output under the process umask; the backup
-          // directory is the owner's alone (#568 acceptance).
-          await chmod(finalPath, FILE_MODE); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
           const record: BackupDto = {
             name,
             createdAt: now().toISOString(),
-            sizeBytes: (await stat(finalPath)).size, // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+            sizeBytes: (await stat(partial)).size, // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
             mediarrVersion: deps.mediarrVersion,
             schemaVersion: versions.schemaVersion,
             postgresVersion: versions.postgresVersion,
           };
-          await writeFile(path.join(deps.backupDir, manifestNameFor(name)), JSON.stringify(record), { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          // The manifest is written BEFORE the dump gets its final name: a
+          // file with its final name is then always complete, so the startup
+          // sweep never has to remove a good backup — and a crash in between
+          // leaves a manifest whose dump is gone, which the sweep does remove.
+          await writeFile(manifestPath, JSON.stringify(record), { mode: FILE_MODE }); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
+          await rename(partial, finalPath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
+          // pg_dump creates its output under the process umask; the backup
+          // directory is the owner's alone (#568 acceptance).
+          await chmod(finalPath, FILE_MODE); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
           return record;
         } catch (error) {
           // The dump may already carry its final name: remove every trace, or
           // a full disk keeps a dump that no list shows until a restart.
-          for (const leftover of [partial, finalPath, path.join(deps.backupDir, manifestNameFor(name))]) {
-            await unlink(leftover).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+          for (const leftover of [partial, finalPath, manifestPath]) {
+            await unlink(leftover).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
           }
           if ((error as NodeJS.ErrnoException).code === 'ENOSPC') {
             throw new BackupError(502, 'disk_full');
@@ -299,10 +407,18 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
           continue;
         }
         const record = await readManifest(entry);
-        if (record === null) {
+        if (record !== null) {
+          records.push(record);
           continue;
         }
-        records.push(record);
+        // A dump without a usable manifest is still a backup: that is exactly
+        // what a restore copied back from another machine looks like (#569).
+        // List it by its file alone — size and the file's own time, versions
+        // unknown — instead of hiding it (#568 review).
+        const stats = await statDump(entry);
+        if (stats !== null) {
+          records.push(fileOnlyRecord(entry, stats));
+        }
       }
       return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     },
@@ -316,9 +432,17 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
       }
       let removed = 0;
       for (const entry of entries) {
-        const isPartial = entry.endsWith(PARTIAL_SUFFIX);
-        const isOrphan = BACKUP_NAME_PATTERN.test(entry) && (await isOrphanDump(entry));
-        if (!isPartial && !isOrphan) {
+        // Only two kinds of leftovers (#568 review): a dump that never got
+        // its final name, and a manifest whose dump is gone. A dump WITH its
+        // final name is always complete — the manifest is written before the
+        // rename — so the sweep never removes a good backup, including one
+        // copied back for a restore (#569), and never touches any other file
+        // in the directory, whatever it is named.
+        const unfinishedDump = PARTIAL_NAME_PATTERN.test(entry);
+        const orphanManifest =
+          MANIFEST_NAME_PATTERN.test(entry) &&
+          (await statDump(entry.slice(0, -'.json'.length) + '.dump')) === null;
+        if (!unfinishedDump && !orphanManifest) {
           continue;
         }
         try {
@@ -335,19 +459,16 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
       if (!BACKUP_NAME_PATTERN.test(name)) {
         throw new BackupError(400, 'invalid_name');
       }
-      const record = await readManifest(name);
-      if (record === null) {
+      const stats = await statDump(name);
+      if (stats === null) {
         throw new BackupError(404, 'no_such_backup');
       }
-      const filePath = path.join(deps.backupDir, name);
-      try {
-        await stat(filePath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
-      } catch {
-        throw new BackupError(404, 'no_such_backup');
-      }
+      // A manifest-less dump is listed (#568 review), so it is downloadable
+      // too: its file alone attests the size the download headers carry.
+      const record = (await readManifest(name)) ?? fileOnlyRecord(name, stats);
       // Opening the stream here — not in the route handler — keeps every
       // file access inside the service, where the name validation lives.
-      const stream = createReadStream(filePath); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
+      const stream = createReadStream(path.join(deps.backupDir, name)); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; names match BACKUP_NAME_PATTERN
       return { stream, record };
     },
 

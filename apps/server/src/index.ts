@@ -81,7 +81,9 @@ import {
 } from './jobs/download-import.js';
 import type { DownloadImportDeps } from './download-import/pipeline.js';
 import { createImportLock } from './download-import/lock.js';
-import { BackupError, createBackupService } from './backups/service.js';
+import { createBackupService } from './backups/service.js';
+import { createBackupJob } from './backups/job.js';
+import { createBackupStatusStore } from './backups/status.js';
 import {
   createModuleImportGuard,
   enqueueModuleImports,
@@ -320,9 +322,14 @@ async function main(): Promise<void> {
     logger,
     db,
   });
-  // A backup interrupted by a restart leaves a .partial dump or a dump with
-  // no manifest; sweep before serving so the list never shows a leftover
-  // (#568). A missing or unwritable directory must not block startup (#568).
+  // The last attempt's outcome, stored so the 202's silence after a failure
+  // stays visible (#568); the status API returns it for #570/#571.
+  const backupStatus = createBackupStatusStore(db);
+  // A backup interrupted by a restart leaves a .partial dump or a manifest
+  // whose dump never landed; sweep before serving (#568). A dump WITH its
+  // final name is always complete and survives — that is what a restore
+  // copied back from another machine looks like (#569). A missing or
+  // unwritable directory must not block startup (#568).
   const sweptBackups = await backupService.cleanupPartials();
   if (sweptBackups > 0) {
     logger.warn({ removed: sweptBackups }, 'Removed interrupted backup leftovers');
@@ -402,19 +409,10 @@ async function main(): Promise<void> {
     books: createModuleImportGuard(),
   };
   const worker = createWorker(connection, {
-    [JOB_NAMES.backupCreate]: async () => {
-      try {
-        await backupService.create();
-      } catch (error) {
-        // A static code is the job's whole story — upstream stderr never
-        // rides along (#568); anything unexpected stays a failed job.
-        if (error instanceof BackupError) {
-          logger.warn({ code: error.code }, 'Backup job failed');
-          return;
-        }
-        throw error;
-      }
-    },
+    // The outcome outlives the job: every attempt is recorded as the last
+    // backup result in settings (#568), so the API can show a failure that
+    // only ever answered 202.
+    [JOB_NAMES.backupCreate]: createBackupJob({ service: backupService, status: backupStatus, logger }),
     [JOB_NAMES.moduleSync]: async (job) => {
       const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
       logger.info(summary, 'Module sync job completed');
@@ -740,6 +738,7 @@ async function main(): Promise<void> {
     startedAt,
     importLock,
     backupService,
+    backupStatus,
     enqueueJob: async (jobName, data, opts) => {
       const job = await queue.add(jobName, data, opts);
       return String(job.id);

@@ -9,6 +9,10 @@ import type { AppDeps, Routes } from './context.js';
 export function setupBackups(routes: Routes, deps: AppDeps): void {
   routes.admin(
     '/backups',
-    backupRoutes({ service: deps.backupService, enqueueJob: deps.enqueueJob }),
+    backupRoutes({
+      service: deps.backupService,
+      backupStatus: deps.backupStatus,
+      enqueueJob: deps.enqueueJob,
+    }),
   );
 }
