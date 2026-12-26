@@ -34,13 +34,32 @@ import {
  *
  * Hidden modules drop out of the overview and its totals here, the one
  * documented server-side exception to presentational hiding (#510, #166);
- * /stats/:module (#262) still answers for a hidden module.
+ * /stats/:module (#262) still answers for a hidden module. The libraries
+ * section is the exception inside the user-facing overview: library
+ * topology is admin-only configuration, so it reaches admins only and the
+ * hidden list rides in the cache key (#628 review).
  */
 
 export const STATS_OVERVIEW_CACHE_KEY = 'stats:overview';
 
 /** Aggregations are cheap; the cache only smooths repeated page loads. */
 export const STATS_OVERVIEW_CACHE_TTL_SECONDS = 60;
+
+/**
+ * The cache key for the hidden list: sorted and JSON-encoded so the list's
+ * order and shape never split or collide entries. The hidden list rides in
+ * the key because the cached response drops hidden modules out — a module
+ * hidden since the last fill must miss the cached response instead of
+ * staying in the overview until the TTL expires (#628 review). The list is
+ * global, so the key is shared between users; the caller's role is applied
+ * after the cache read, not baked into the entry.
+ */
+export function statsOverviewCacheKey(hidden: readonly string[]): string {
+  if (hidden.length === 0) {
+    return STATS_OVERVIEW_CACHE_KEY;
+  }
+  return `${STATS_OVERVIEW_CACHE_KEY}:${JSON.stringify([...hidden].sort())}`;
+}
 
 /** The grab/import window the page's "Grabs and imports" card covers. */
 const PIPELINE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -68,7 +87,13 @@ export interface StatsServiceDeps {
 }
 
 export interface StatsService {
-  overview(): Promise<StatsOverviewResponseDto>;
+  /**
+   * The overview for one caller. `isAdmin` gates the libraries section:
+   * library names, modules and item counts are infrastructure configuration
+   * — the `/libraries` route is admin-only (#63) — so users who are not
+   * admins get an empty list (#628 review).
+   */
+  overview(isAdmin: boolean): Promise<StatsOverviewResponseDto>;
 }
 
 /** The last six UTC calendar months, oldest first — the chart's x-axis. */
@@ -91,7 +116,10 @@ function percent(have: number, missing: number): number | null {
   if (have + missing === 0) {
     return null;
   }
-  return Math.floor((have / (have + missing)) * 100);
+  // Multiply before dividing: 29 / 50 * 100 is 57.999… in floating point
+  // and floors to 57, while 29 * 100 / 50 is exactly 58 — the division
+  // first loses the integer (#628 review).
+  return Math.floor((have * 100) / (have + missing));
 }
 
 /** The display label of one graded slot; anything unparseable is ungraded (#510). */
@@ -229,9 +257,9 @@ function assembleModule(moduleId: StatsModuleId, rows: StatsModuleRows, keys: st
 
 export function createStatsService(deps: StatsServiceDeps): StatsService {
   /** Best effort by design: a Redis outage degrades to uncached queries. */
-  async function readCache(): Promise<StatsOverviewResponseDto | null> {
+  async function readCache(key: string): Promise<StatsOverviewResponseDto | null> {
     try {
-      const raw = await deps.redis.get(STATS_OVERVIEW_CACHE_KEY);
+      const raw = await deps.redis.get(key);
       if (!raw) {
         return null;
       }
@@ -243,10 +271,10 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
     }
   }
 
-  async function writeCache(response: StatsOverviewResponseDto): Promise<void> {
+  async function writeCache(key: string, response: StatsOverviewResponseDto): Promise<void> {
     try {
       await deps.redis.set(
-        STATS_OVERVIEW_CACHE_KEY,
+        key,
         JSON.stringify(response),
         'EX',
         STATS_OVERVIEW_CACHE_TTL_SECONDS,
@@ -257,15 +285,23 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
   }
 
   return {
-    async overview() {
-      const cached = await readCache();
+    async overview(isAdmin) {
+      // The hidden list is read before the cache and rides in its key, so
+      // a module hidden since the last fill misses the cached response
+      // instead of staying in the overview until the TTL expires (#628
+      // review's minor point).
+      const hidden = await deps.visibility.getHidden();
+      const cacheKey = statsOverviewCacheKey(hidden);
+      const cached = await readCache(cacheKey);
       if (cached) {
-        return cached;
+        // The cached entry is shared between users, but library topology
+        // is admin-only information (the /libraries route's posture, #63),
+        // so the role is applied after the cache read (#628 review).
+        return isAdmin ? cached : { ...cached, libraries: [] };
       }
       const now = deps.now ? deps.now() : new Date();
       const windowStart = new Date(now.getTime() - PIPELINE_WINDOW_MS);
       const keys = monthKeys(now);
-      const hidden = await deps.visibility.getHidden();
       // Registry order, minus hidden modules (the #510 exception) and minus
       // anything the stats engine does not know yet — a fifth module adds
       // one stat set with its slice (#262, #430).
@@ -296,19 +332,26 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
         (total, mod) => addImports(total, mod.pipeline.imports),
         EMPTY_IMPORTS,
       );
-      const libraries = (await deps.store.libraries()).map((library) => ({
-        name: library.name,
-        moduleId: library.moduleId,
-        lastSyncAt: library.lastSyncAt?.toISOString() ?? null,
-        itemCount: library.itemCount,
-      }));
+      const libraries = (await deps.store.libraries())
+        // Libraries of hidden modules drop out with the module (#510's
+        // exception); a library mapped to no module stays — it hides no
+        // module (#628 review).
+        .filter((library) => library.moduleId === null || !hidden.includes(library.moduleId))
+        .map((library) => ({
+          name: library.name,
+          moduleId: library.moduleId,
+          lastSyncAt: library.lastSyncAt?.toISOString() ?? null,
+          itemCount: library.itemCount,
+        }));
       const response: StatsOverviewResponseDto = {
         modules,
         totals: { ...totalsPipeline, imports: addImports(totalsImports, unattributed) },
         libraries,
       };
-      await writeCache(response);
-      return response;
+      await writeCache(cacheKey, response);
+      // The cache entry holds the admin view; every caller gets the role
+      // applied, the miss path included.
+      return isAdmin ? response : { ...response, libraries: [] };
     },
   };
 }

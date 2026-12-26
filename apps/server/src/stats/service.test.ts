@@ -6,14 +6,16 @@ import {
   STATS_OVERVIEW_CACHE_KEY,
   STATS_OVERVIEW_CACHE_TTL_SECONDS,
   createStatsService,
+  statsOverviewCacheKey,
 } from './service.js';
-import type { StatsModuleId, StatsModuleRows, StatsStore } from './store.js';
+import type { StatsModuleId, StatsModuleRows, StatsLibraryRow, StatsStore } from './store.js';
 
 /**
  * The engine's assembly rules (#510) against fake seams: the percent
  * formula, the six-month zero-fill, the quality labels and their merge, the
- * pipeline's failed-grab exclusions, the hidden-module drop-out and the
- * best-effort Redis cache. No live Postgres and no live Redis.
+ * pipeline's failed-grab exclusions, the hidden-module drop-out, the
+ * admin-only libraries section and the best-effort Redis cache. No live
+ * Postgres and no live Redis.
  */
 
 const NOW = new Date('2026-12-25T12:00:00Z');
@@ -56,6 +58,13 @@ const TV_ROWS = rows({
   ],
 });
 
+const MOVIES_LIBRARY: StatsLibraryRow = {
+  name: 'Movies',
+  moduleId: 'movies',
+  lastSyncAt: new Date('2026-12-20T08:00:00Z'),
+  itemCount: 3,
+};
+
 interface FakeStore extends StatsStore {
   calls: Array<{ moduleId: StatsModuleId; now: Date; windowStart: Date; monthStart: Date }>;
 }
@@ -63,6 +72,7 @@ interface FakeStore extends StatsStore {
 function fakeStore(
   byModule: Partial<Record<StatsModuleId, StatsModuleRows>>,
   unattributed: StatsModuleRows['imports'] = [],
+  libraries: StatsLibraryRow[] = [MOVIES_LIBRARY],
 ): FakeStore {
   const store: FakeStore = {
     calls: [],
@@ -75,14 +85,7 @@ function fakeStore(
       return unattributed;
     },
     async libraries() {
-      return [
-        {
-          name: 'Movies',
-          moduleId: 'movies',
-          lastSyncAt: new Date('2026-12-20T08:00:00Z'),
-          itemCount: 3,
-        },
-      ];
+      return libraries;
     },
   };
   return store;
@@ -113,7 +116,7 @@ function fakeRegistry(ids: StatsModuleId[]): ModuleRegistry {
 }
 
 function fakeVisibility(hidden: string[]): ModuleVisibilityStore {
-  return { async getHidden() { return hidden; } } as unknown as ModuleVisibilityStore;
+  return { async getHidden() { return [...hidden]; } } as unknown as ModuleVisibilityStore;
 }
 
 function serviceFor(
@@ -135,7 +138,7 @@ describe('stats service — overview assembly (#510)', () => {
   it('shapes one shared stat set per visible module', async () => {
     const store = fakeStore({ tv: TV_ROWS });
     const { redis } = fakeRedis();
-    const response = await serviceFor(store, redis).overview();
+    const response = await serviceFor(store, redis).overview(true);
 
     expect(response.modules).toHaveLength(4);
     const tv = response.modules[0];
@@ -184,6 +187,24 @@ describe('stats service — overview assembly (#510)', () => {
     expect(response.modules[1]?.percent).toBeNull();
   });
 
+  it('floors the percent from multiplied integer math (#628 review)', async () => {
+    // 29 / 50 * 100 is 57.999… in floating point and floors to 57; the
+    // multiply-first formula keeps every figure exact.
+    const state = (have: number, missing: number) =>
+      rows({
+        counts: { have, missing, monitored: 0, titles: 0, unmatched: 0, titlesWithoutYear: 0 },
+      });
+    const store = fakeStore({
+      tv: state(58, 42),
+      movies: state(29, 21),
+      music: state(29, 71),
+      books: state(57, 43),
+    });
+    const { redis } = fakeRedis();
+    const response = await serviceFor(store, redis).overview(true);
+    expect(response.modules.map((mod) => mod.percent)).toEqual([58, 58, 29, 57]);
+  });
+
   it('labels music formats with their bitrate and books by format', async () => {
     const store = fakeStore({
       music: rows({
@@ -198,7 +219,7 @@ describe('stats service — overview assembly (#510)', () => {
       }),
     });
     const { redis } = fakeRedis();
-    const response = await serviceFor(store, redis).overview();
+    const response = await serviceFor(store, redis).overview(true);
     const music = response.modules.find((mod) => mod.moduleId === 'music');
     const books = response.modules.find((mod) => mod.moduleId === 'books');
     expect(music?.quality).toEqual([
@@ -212,7 +233,7 @@ describe('stats service — overview assembly (#510)', () => {
   it('drops hidden modules from the overview and its totals (#510)', async () => {
     const store = fakeStore({ tv: TV_ROWS, music: TV_ROWS });
     const { redis } = fakeRedis();
-    const response = await serviceFor(store, redis, ['music']).overview();
+    const response = await serviceFor(store, redis, ['music']).overview(true);
     expect(response.modules.map((mod) => mod.moduleId)).toEqual(['tv', 'movies', 'books']);
     // The hidden module's pipeline never reaches the totals.
     expect(response.totals.grabbed).toBe(40);
@@ -225,7 +246,7 @@ describe('stats service — overview assembly (#510)', () => {
       [{ status: 'imported', count: 1, filesImported: 3, filesSkipped: 0 }],
     );
     const { redis } = fakeRedis();
-    const response = await serviceFor(store, redis).overview();
+    const response = await serviceFor(store, redis).overview(true);
     expect(response.totals).toEqual({
       grabbed: 40,
       imported: 33,
@@ -237,10 +258,10 @@ describe('stats service — overview assembly (#510)', () => {
     });
   });
 
-  it('maps library sync freshness and shares one window across modules', async () => {
+  it('maps library sync freshness for admins and shares one window across modules', async () => {
     const store = fakeStore({});
     const { redis } = fakeRedis();
-    const response = await serviceFor(store, redis).overview();
+    const response = await serviceFor(store, redis).overview(true);
     expect(response.libraries).toEqual([
       { name: 'Movies', moduleId: 'movies', lastSyncAt: '2026-12-20T08:00:00.000Z', itemCount: 3 },
     ]);
@@ -250,6 +271,33 @@ describe('stats service — overview assembly (#510)', () => {
     expect(first?.monthStart).toEqual(new Date(Date.UTC(2026, 6, 1)));
     expect(store.calls.every((call) => call.windowStart.getTime() === first?.windowStart.getTime())).toBe(true);
   });
+
+  it('answers an empty library list to users who are not admins (#628 review)', async () => {
+    const store = fakeStore({});
+    const { redis } = fakeRedis();
+    const response = await serviceFor(store, redis).overview(false);
+    // Library topology is infrastructure configuration — the /libraries
+    // route is admin-only — so it does not reach every signed-in user.
+    expect(response.libraries).toEqual([]);
+    // The module stats still answer: they are user content.
+    expect(response.modules).toHaveLength(4);
+  });
+
+  it('leaves libraries of hidden modules out of the overview (#628 review)', async () => {
+    const store = fakeStore({}, [], [
+      { name: 'Movies', moduleId: 'movies', lastSyncAt: null, itemCount: 3 },
+      { name: 'Music', moduleId: 'music', lastSyncAt: null, itemCount: 5 },
+      { name: 'Unmatched section', moduleId: null, lastSyncAt: null, itemCount: 0 },
+    ]);
+    const { redis } = fakeRedis();
+    const response = await serviceFor(store, redis, ['music']).overview(true);
+    // The hidden module's library drops out with it; a library mapped to
+    // no module hides no module and stays.
+    expect(response.libraries.map((library) => library.name)).toEqual([
+      'Movies',
+      'Unmatched section',
+    ]);
+  });
 });
 
 describe('stats service — the Redis cache', () => {
@@ -257,12 +305,12 @@ describe('stats service — the Redis cache', () => {
     const store = fakeStore({ tv: TV_ROWS });
     const { redis, sets } = fakeRedis();
     const service = serviceFor(store, redis);
-    const first = await service.overview();
+    const first = await service.overview(true);
     expect(sets).toHaveLength(1);
     expect(sets[0]?.key).toBe(STATS_OVERVIEW_CACHE_KEY);
     expect(sets[0]?.ttl).toBe(STATS_OVERVIEW_CACHE_TTL_SECONDS);
     const callsAfterFirst = store.calls.length;
-    const second = await service.overview();
+    const second = await service.overview(true);
     expect(store.calls).toHaveLength(callsAfterFirst);
     expect(second).toEqual(first);
   });
@@ -271,10 +319,50 @@ describe('stats service — the Redis cache', () => {
     const store = fakeStore({ tv: TV_ROWS });
     const { redis, data } = fakeRedis();
     const service = serviceFor(store, redis);
-    await service.overview();
+    await service.overview(true);
     const callsAfterFirst = store.calls.length;
     data.set(STATS_OVERVIEW_CACHE_KEY, '{not-json');
-    await service.overview();
+    await service.overview(true);
     expect(store.calls.length).toBe(callsAfterFirst * 2);
+  });
+
+  it('applies the role after the cache read: a cached admin response loses its libraries for others', async () => {
+    const store = fakeStore({});
+    const { redis } = fakeRedis();
+    const service = serviceFor(store, redis);
+    const adminResponse = await service.overview(true);
+    expect(adminResponse.libraries).toHaveLength(1);
+    const callsAfterFirst = store.calls.length;
+    const userResponse = await service.overview(false);
+    // The cached entry is shared between users — no recompute — but the
+    // admin-only section empties for the non-admin caller.
+    expect(store.calls).toHaveLength(callsAfterFirst);
+    expect(userResponse.libraries).toEqual([]);
+    expect(adminResponse.libraries).toHaveLength(1);
+  });
+
+  it('misses the cache when the hidden list changes (#628 review)', async () => {
+    const store = fakeStore({ tv: TV_ROWS, music: TV_ROWS });
+    const { redis, sets } = fakeRedis();
+    const hidden: string[] = [];
+    const service = createStatsService({
+      store,
+      redis,
+      registry: fakeRegistry(['tv', 'movies', 'music', 'books']),
+      visibility: fakeVisibility(hidden),
+      now: () => NOW,
+    });
+    await service.overview(true);
+    expect(sets).toHaveLength(1);
+    expect(sets[0]?.key).toBe(STATS_OVERVIEW_CACHE_KEY);
+    hidden.push('music');
+    const response = await service.overview(true);
+    // The hidden list rides in the cache key: the stale entry misses
+    // instead of keeping the just-hidden module in the overview until the
+    // TTL expires.
+    expect(sets).toHaveLength(2);
+    expect(sets[1]?.key).toBe(statsOverviewCacheKey(['music']));
+    expect(sets[1]?.key).toBe(`${STATS_OVERVIEW_CACHE_KEY}:["music"]`);
+    expect(response.modules.map((mod) => mod.moduleId)).toEqual(['tv', 'movies', 'books']);
   });
 });

@@ -4,20 +4,29 @@ import express from 'express';
 import type { NextFunction, Request, Response, Router } from 'express';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { StatsOverviewResponseDto } from '@mediarr/shared';
+import type { SessionData } from '../auth/sessions.js';
 import { statsRoutes } from './routes.js';
 import type { StatsService } from './service.js';
 
 /**
  * The overview route's wire contract against a fake service — the same
  * mount shape app.ts uses (minus the auth chain, which the middleware
- * tests own): the router answers GET /overview and forwards faults.
+ * tests own): the router answers GET /overview, forwards faults, and hands
+ * the service the caller's role — the libraries section is admin-only
+ * information (#628 review).
  */
 
 const servers: Server[] = [];
 
-async function mount(service: StatsService): Promise<string> {
+async function mount(service: StatsService, session?: SessionData): Promise<string> {
   const app = express();
   app.use(express.json());
+  if (session !== undefined) {
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      req.session = session;
+      next();
+    });
+  }
   const router: Router = statsRoutes({ service });
   app.use('/stats', router);
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
@@ -36,14 +45,21 @@ afterAll(async () => {
   );
 });
 
+interface FakeStatsService extends StatsService {
+  isAdminCalls: boolean[];
+}
+
 function fakeService(
-  overrides: Partial<StatsService> & {
+  overrides: {
     overviewError?: Error;
     result?: StatsOverviewResponseDto;
   } = {},
-): StatsService {
+): FakeStatsService {
+  const isAdminCalls: boolean[] = [];
   return {
-    async overview() {
+    isAdminCalls,
+    async overview(isAdmin: boolean) {
+      isAdminCalls.push(isAdmin);
       if (overrides.overviewError) {
         throw overrides.overviewError;
       }
@@ -69,5 +85,23 @@ describe('GET /stats/overview (#261)', () => {
     const res = await fetch(`${base}/stats/overview`);
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'internal_error' });
+  });
+
+  it('hands the service the caller role — the libraries section is admin-only (#628 review)', async () => {
+    const service = fakeService();
+    // No session installed: requireAuth owns that chain, and without one
+    // the route answers as a non-admin.
+    const plain = await mount(service);
+    await fetch(`${plain}/stats/overview`);
+    expect(service.isAdminCalls).toEqual([false]);
+    const adminBase = await mount(service, {
+      userId: 'u1',
+      username: 'admin',
+      role: 'admin',
+      epoch: '0',
+      createdAt: '2026-12-26T00:00:00.000Z',
+    });
+    await fetch(`${adminBase}/stats/overview`);
+    expect(service.isAdminCalls).toEqual([false, true]);
   });
 });
