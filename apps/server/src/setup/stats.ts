@@ -1,0 +1,22 @@
+import { createModuleVisibilityStore } from '../modules/visibility.js';
+import { statsRoutes } from '../stats/routes.js';
+import { createStatsService } from '../stats/service.js';
+import { createStatsStore } from '../stats/store.js';
+import type { AppDeps, Routes } from './context.js';
+
+/**
+ * The cross-module statistics surface (M18, #261): top-level infrastructure
+ * like the other global routes, because every module feeds it. Mounted for
+ * any signed-in user — the Statistics page is user content; the admin-only
+ * system stats (#266) mount ahead of these routes when they land.
+ */
+export function setupStats(routes: Routes, deps: AppDeps): void {
+  routes.signedIn('/stats', statsRoutes({
+    service: createStatsService({
+      store: createStatsStore(deps.db),
+      redis: deps.redis,
+      registry: deps.registry,
+      visibility: createModuleVisibilityStore(deps.db),
+    }),
+  }));
+}

@@ -64,7 +64,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders` | mixed — health is public; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats` | mixed — health is public, `stats` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -106,7 +106,11 @@ lives under the `modules.hidden` settings key and is served by
 renders its navigation, dashboard cards and module tabs from it),
 admin-only to write. Hiding is presentational: direct URLs, module APIs and
 background jobs keep working for hidden modules, and the registry listing
-stays unfiltered so an admin can always un-hide.
+stays unfiltered so an admin can always un-hide. The one documented
+server-side exception is the statistics overview (#261, decision #510):
+hidden modules drop out of `/api/v1/stats/overview` and its totals, while
+`/api/v1/stats/:module` still answers for a hidden module — like every
+other module surface.
 
 The global-vs-module split mirrors the API rule: settings used by
 two-or-more modules are **global** (Infrastructure tab, top-level routes);
@@ -146,8 +150,8 @@ browser
       ├─ request logging with cookie/authorization redaction
       ├─ zod-validated JSON bodies (1 MB cap)
       └─ /api/v1 routes: health (public), global infrastructure
-         (auth, users, media-servers, libraries, indexers, root-folders),
-         /<module>/ config surfaces, modules/:id module content
+         (auth, users, media-servers, libraries, indexers, root-folders,
+         stats), /<module>/ config surfaces, modules/:id module content
   → Postgres (Drizzle ORM)  +  Redis (sessions, BullMQ)
 ```
 

@@ -1,6 +1,33 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
+
+/**
+ * The tracked-movie population (#510): every monitored movie — the base the
+ * have/missing counts run over. Exported as a condition builder so the
+ * statistics overview (#261) counts with the page's and the sweep's rule
+ * instead of a copy that can drift.
+ */
+export function trackedMovies(): SQL {
+  return eq(schema.movies.monitored, true);
+}
+
+/**
+ * The missing-movie rule the movie page and the sweep share (#510):
+ * monitored, no file on disk and no synced media-server item — #26's
+ * posture: media-item-linked rows are managed by the sync/attribution
+ * flow, never auto-searched. Exported without the sweep's search cooldown
+ * so the statistics overview (#261) counts with it; #519 will adjust the
+ * rule here (unreleased movies are not missing) and the statistics follow.
+ */
+export function missingMovies(): SQL {
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(
+    trackedMovies(),
+    isNull(schema.movies.filePath),
+    isNull(schema.movies.mediaItemId),
+  ) as SQL;
+}
 
 /**
  * Persistence surface for the wanted-movie sweep (#145): which movies are
@@ -56,9 +83,7 @@ export function createMovieWantedStore(db: MediarrDb): MovieWantedStore {
         .from(movies)
         .where(
           and(
-            eq(movies.monitored, true),
-            isNull(movies.filePath),
-            isNull(movies.mediaItemId),
+            missingMovies(),
             dueForSearch(movies, cooldownBefore, excludeIds),
           ),
         )
