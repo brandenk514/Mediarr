@@ -8,6 +8,9 @@
 @theme {
   --font-sans: "Inter Variable", "Helvetica Neue", Arial, sans-serif;
 
+  /* Space between the content and the sides of the page. */
+  --spacing-gutter: clamp(1rem, 4vw, 3.625rem);
+
   /* Backgrounds, from the page up. */
   --color-canvas: #0b0b10;
   --color-surface: #17171e; /* panels and pop-ups */
@@ -44,6 +47,20 @@
 
 :root {
   color-scheme: dark;
+  /* Keeps the page in place when an open dialog takes the scroll bar away. */
+  scrollbar-gutter: stable;
+}
+
+/* The page behind an open dialog stays where it is. */
+:root:has(dialog:modal) {
+  overflow: hidden;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 2px;
+  }
 }
 
 body {

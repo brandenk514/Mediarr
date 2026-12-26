@@ -1,0 +1,94 @@
+import type { ReactNode } from 'react';
+import { Link, type LinkProps } from 'react-router-dom';
+import { ArtworkImage } from './ArtworkImage';
+import { ProgressTrack } from './ProgressBar';
+
+/**
+ * `wide` for TV and movies, `square` for albums, audiobooks and podcasts,
+ * `book` for books, `round` for artists and authors.
+ */
+export type TileShape = 'wide' | 'square' | 'book' | 'round';
+
+const SHAPE_CLASS: Record<TileShape, string> = {
+  wide: 'aspect-video rounded-[5px]',
+  square: 'aspect-square rounded-[5px]',
+  book: 'aspect-2/3 rounded-[5px]',
+  round: 'aspect-square rounded-full',
+};
+
+const CAPTION_CLASS = {
+  plain: 'text-ink-soft',
+  notice: 'text-accent-ink',
+  problem: 'text-problem',
+};
+
+type Caption =
+  | { caption?: string; dimmed?: false }
+  /** Missing or on the way. The caption has to say which. */
+  | { caption: string; dimmed: boolean };
+
+/** One title as artwork, filling the width it is given. The whole tile is one link. */
+export function PosterTile({
+  shape,
+  title,
+  artwork,
+  to,
+  state,
+  caption,
+  captionTone = 'plain',
+  dimmed = false,
+  progress,
+  action,
+}: Caption & {
+  shape: TileShape;
+  title: string;
+  artwork: string | null;
+  to: LinkProps['to'];
+  state?: LinkProps['state'];
+  captionTone?: keyof typeof CAPTION_CLASS;
+  progress?: { percent: number; of: 'watched' | 'listened' | 'read' | 'downloaded' };
+  /** A button below the tile, such as Request. */
+  action?: ReactNode;
+}) {
+  return (
+    <div>
+      <Link
+        to={to}
+        state={state}
+        className={`group relative block rounded-[5px] ${shape === 'round' ? 'text-center' : ''}`}
+      >
+        <span
+          className={`relative block overflow-hidden bg-raised group-hover:shadow-[0_14px_34px_rgba(0,0,0,.65)] motion-safe:transition motion-safe:duration-200 motion-safe:group-hover:scale-105 ${SHAPE_CLASS[shape]}`}
+        >
+          <span className={`block size-full ${dimmed ? 'brightness-[.62] grayscale-75' : ''}`}>
+            <ArtworkImage
+              src={artwork}
+              name={title}
+              fallbackClassName="grid size-full place-items-center bg-control text-4xl font-bold text-ink-soft"
+            />
+          </span>
+          {progress && (
+            <span className="absolute inset-x-2.5 bottom-2.5">
+              <ProgressTrack
+                percent={progress.percent}
+                tone={progress.of === 'downloaded' ? 'plain' : 'accent'}
+              />
+            </span>
+          )}
+        </span>
+        <span className="block px-0.5 pt-2.5 text-sm wrap-anywhere">
+          <span className="block text-[15px] font-semibold text-ink">{title}</span>{' '}
+          {caption !== undefined && (
+            <span className={`block ${CAPTION_CLASS[captionTone]}`}>{caption}</span>
+          )}{' '}
+          {progress && (
+            <span className="sr-only">
+              {Math.round(progress.percent)}% {progress.of}
+            </span>
+          )}
+        </span>
+      </Link>
+      {action && <div className="mt-2 grid">{action}</div>}
+    </div>
+  );
+}
