@@ -8,14 +8,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { DownloadGrabRowWithClient } from '../grabs/store.js';
-import type { GrabService } from '../grabs/service.js';
+import { GrabError, type GrabService } from '../grabs/service.js';
 import { McpGrabError, createMcpGrabService, type McpGrabServiceDeps } from './grab.js';
 import { putReleaseHandle, type ReleaseHandleStore } from './release-handle.js';
 
 const USER_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
 const OTHER_USER_ID = 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e';
 const SERIES_ID = USER_ID;
-const ALBUM_ID = 'c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f';
+const SCOPE_ID = 'c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f';
 
 const RELEASE = {
   title: 'Severance S01E04 1080p',
@@ -143,25 +143,36 @@ describe('MCP grab service (issue #504)', () => {
     });
   });
 
-  it('rebuilds the music request with the album scope', async () => {
+  it.each([
+    ['movies', 'movieId'],
+    ['music', 'albumId'],
+    ['books', 'bookId'],
+  ] as const)('rebuilds the %s request with its %s scope', async (module, scope) => {
     const { store, grabs, service } = build();
     const handle = await putReleaseHandle(store, { userId: USER_ID, release: RELEASE });
 
-    const outcome = await service.grab('music', ALBUM_ID, handle, USER_ID);
+    const outcome = await service.grab(module, SCOPE_ID, handle, USER_ID);
 
-    expect(grabs.music.grabbed).toEqual([
-      {
-        title: RELEASE.title,
-        downloadUrl: RELEASE.downloadUrl,
-        guid: RELEASE.guid,
-        size: RELEASE.size,
-        seeders: RELEASE.seeders,
-        category: RELEASE.category,
-        albumId: ALBUM_ID,
-      },
+    // Only this module's service is called, with only its own scope id.
+    const grabbed = Object.entries(grabs).flatMap(([name, grab]) =>
+      grab.grabbed.map((request) => [name, request]),
+    );
+    expect(grabbed).toEqual([
+      [
+        module,
+        {
+          title: RELEASE.title,
+          downloadUrl: RELEASE.downloadUrl,
+          guid: RELEASE.guid,
+          size: RELEASE.size,
+          seeders: RELEASE.seeders,
+          category: RELEASE.category,
+          [scope]: SCOPE_ID,
+        },
+      ],
     ]);
-    expect(outcome.module).toBe('music');
-    expect(outcome.id).toBe(ALBUM_ID);
+    expect(outcome.module).toBe(module);
+    expect(outcome.id).toBe(SCOPE_ID);
   });
 
   it('answers release_expired for an unknown handle', async () => {
@@ -197,19 +208,19 @@ describe('MCP grab service (issue #504)', () => {
     expect((error as McpGrabError).code).toBe('release_expired');
   });
 
-  it('lets a snapshot the module schema rejects escape to the tool guard', async () => {
+  it('answers invalid_request for a release the module schema rejects, like the REST route', async () => {
     const { store, grabs, service } = build();
-    // The structural parse passes (the title is a string), but the module's
-    // own request schema rejects the empty title — exactly as the REST
-    // route would reject its body.
-    store.values.set(
-      'empty-title',
-      JSON.stringify({ userId: USER_ID, release: { ...RELEASE, title: '' } }),
-    );
+    // Feeds are not bound by the grab request's limits: an indexer can answer
+    // a guid link longer than the 500 characters a grab accepts.
+    const handle = await putReleaseHandle(store, {
+      userId: USER_ID,
+      release: { ...RELEASE, guid: `https://indexer.example/details?token=${'a'.repeat(500)}` },
+    });
 
-    const error = await caught(service.grab('tv', SERIES_ID, 'empty-title', USER_ID));
+    const error = await caught(service.grab('tv', SERIES_ID, handle, USER_ID));
 
-    expect(error).not.toBeInstanceOf(McpGrabError);
+    expect(error).toBeInstanceOf(GrabError);
+    expect((error as GrabError).code).toBe('invalid_request');
     expect(grabs.tv.grabbed).toHaveLength(0);
   });
 });

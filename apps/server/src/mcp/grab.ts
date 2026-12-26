@@ -19,6 +19,7 @@
  * clientId/rootFolderId overrides — the module's acquisition default client
  * decides, and the import sweep resolves placement.
  */
+import type { z } from 'zod';
 import {
   BOOK_GRAB_REQUEST,
   MOVIE_GRAB_REQUEST,
@@ -28,7 +29,7 @@ import {
   type IndexerRelease,
 } from '@mediarr/shared';
 import type { DownloadGrabRowWithClient } from '../grabs/store.js';
-import type { GrabModule, GrabService } from '../grabs/service.js';
+import { GrabError, type GrabModule, type GrabService } from '../grabs/service.js';
 import { resolveReleaseHandle, type ReleaseHandleStore } from './release-handle.js';
 
 /**
@@ -83,6 +84,19 @@ export interface McpGrabService {
   grab(module: GrabModule, id: string, handle: string, userId: string): Promise<McpGrabOutcome>;
 }
 
+/**
+ * Validates the rebuilt request, answering the REST route's invalid_request
+ * on a mismatch. A real release can fail here: the grab request bounds its
+ * strings (a guid at 500 characters), the indexer feeds do not.
+ */
+function parseRequest<T>(schema: z.ZodType<T>, request: unknown): T {
+  const parsed = schema.safeParse(request);
+  if (!parsed.success) {
+    throw new GrabError(400, 'invalid_request');
+  }
+  return parsed.data;
+}
+
 function toOutcome(
   module: GrabModule,
   id: string,
@@ -115,8 +129,7 @@ export function createMcpGrabService(deps: McpGrabServiceDeps): McpGrabService {
       }
       const release: IndexerRelease = entry.release;
       // The snapshot becomes the module's grab request, validated against
-      // the module's own schema exactly as the REST route validates its
-      // body — a corrupt snapshot fails here, and the tool guard answers it.
+      // the module's own schema exactly as the REST route validates its body.
       const snapshot = {
         title: release.title,
         downloadUrl: release.downloadUrl,
@@ -130,25 +143,25 @@ export function createMcpGrabService(deps: McpGrabServiceDeps): McpGrabService {
           return toOutcome(
             'tv',
             id,
-            await deps.grabs.tv.grab(TV_GRAB_REQUEST.parse({ ...snapshot, seriesId: id })),
+            await deps.grabs.tv.grab(parseRequest(TV_GRAB_REQUEST, { ...snapshot, seriesId: id })),
           );
         case 'movies':
           return toOutcome(
             'movies',
             id,
-            await deps.grabs.movies.grab(MOVIE_GRAB_REQUEST.parse({ ...snapshot, movieId: id })),
+            await deps.grabs.movies.grab(parseRequest(MOVIE_GRAB_REQUEST, { ...snapshot, movieId: id })),
           );
         case 'music':
           return toOutcome(
             'music',
             id,
-            await deps.grabs.music.grab(MUSIC_GRAB_REQUEST.parse({ ...snapshot, albumId: id })),
+            await deps.grabs.music.grab(parseRequest(MUSIC_GRAB_REQUEST, { ...snapshot, albumId: id })),
           );
         case 'books':
           return toOutcome(
             'books',
             id,
-            await deps.grabs.books.grab(BOOK_GRAB_REQUEST.parse({ ...snapshot, bookId: id })),
+            await deps.grabs.books.grab(parseRequest(BOOK_GRAB_REQUEST, { ...snapshot, bookId: id })),
           );
       }
     },
