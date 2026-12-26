@@ -3,7 +3,7 @@ import { encryptSecret } from '../lib/crypto.js';
 import type { HttpFetch } from '../media-servers/clients.js';
 import type { MediaServerRow, MediaServerStore } from '../media-servers/store.js';
 import { msToJellyfinTicks } from './jellyfin.js';
-import { syncLibrary, syncServer } from './sync.js';
+import { syncLibrary, syncServer, type StoredCursor } from './sync.js';
 import type { DiscoveredItem } from './types.js';
 import type { LibraryInsert, LibraryPatch, LibraryRow, LibraryStore } from './store.js';
 
@@ -86,7 +86,7 @@ function fakeMediaServerStore(servers: MediaServerRow[]): MediaServerStore {
  */
 function createFakeLibraryStore() {
   const libraries = new Map<string, LibraryRow>();
-  const items = new Map<string, Map<string, { updatedAt: Date | null; changeKey: string | null }>>();
+  const items = new Map<string, Map<string, StoredCursor>>();
   let nextId = 1;
   // Intentionally NOT annotated as LibraryStore: the tests assert against
   // the vi.fn mock typing (.mock.calls) and read the internal state maps.
@@ -132,16 +132,20 @@ function createFakeLibraryStore() {
     }),
     getItemCursors: vi.fn(
       async (libraryId: string) =>
-        new Map<string, { updatedAt: Date | null; changeKey: string | null }>(
+        new Map<string, StoredCursor>(
           items.get(libraryId) ?? [],
         ),
     ),
     upsertItems: vi.fn(async (libraryId: string, discovered: DiscoveredItem[]) => {
       const bucket =
-        items.get(libraryId) ?? new Map<string, { updatedAt: Date | null; changeKey: string | null }>();
+        items.get(libraryId) ?? new Map<string, StoredCursor>();
       items.set(libraryId, bucket);
       for (const item of discovered) {
-        bucket.set(item.externalId, { updatedAt: item.updatedAt, changeKey: item.changeKey });
+        bucket.set(item.externalId, {
+          updatedAt: item.updatedAt,
+          changeKey: item.changeKey,
+          backdropKey: item.backdropKey,
+        });
       }
     }),
     deleteItems: vi.fn(async (libraryId: string, externalIds: string[]) => {
@@ -270,6 +274,29 @@ describe('syncServer (Plex)', () => {
     ]);
     await syncServer('server-1', plexDeps(store, fn), logger);
     expect(observed).toBe('syncing');
+  });
+
+  it('writes a backdrop onto an unchanged row that has none, once (#586)', async () => {
+    let itemsXml = PAGE_10_11;
+    const { store } = createFakeLibraryStore();
+    const { fn } = fakeFetch([
+      { pattern: '/library/sections', spec: () => ({ xml: SECTIONS_MOVIES_ONLY }) },
+      { pattern: '/library/sections/1/all', spec: () => ({ xml: itemsXml }) },
+    ]);
+    const deps = plexDeps(store, fn);
+    // The rows as they were synced before the column existed.
+    await syncServer('server-1', deps, logger);
+    store.upsertItems.mockClear();
+
+    // Same mtime, but the walk now reads the art attribute.
+    itemsXml = PAGE_10_11.replace('title="Movie A"', 'title="Movie A" art="/library/art/10"');
+    await syncServer('server-1', deps, logger);
+    const written = store.upsertItems.mock.calls.flatMap((call) => call[1]);
+    expect(written.map((item) => item.externalId)).toEqual(['10']);
+
+    store.upsertItems.mockClear();
+    await syncServer('server-1', deps, logger);
+    expect(store.upsertItems.mock.calls.flatMap((call) => call[1])).toEqual([]);
   });
 
   it('re-sync writes only changed rows, prunes deletions and advances cursors', async () => {
@@ -622,7 +649,7 @@ describe('syncServer (Jellyfin)', () => {
     const movies = findLibrary(store, 'vf-1');
 
     // Simulate a row synced before the change_key column existed.
-    store.items.get(movies.id)?.set('x1', { updatedAt: null, changeKey: null });
+    store.items.get(movies.id)?.set('x1', { updatedAt: null, changeKey: null, backdropKey: null });
     store.upsertItems.mockClear();
     await syncServer('server-2', deps, logger);
     expect((store.upsertItems.mock.calls[0]?.[1] ?? []).map((item) => item.externalId)).toEqual(['x1']);

@@ -48,6 +48,7 @@ export async function replaceSeriesTmdbId(
       .set({
         tmdbId: newTmdbId,
         posterUrl: null,
+        backdropPath: null,
         overview: null,
         status: null,
         network: null,

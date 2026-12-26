@@ -81,6 +81,15 @@ function canonicalProviderIds(providerIds: unknown): string | null {
 }
 
 /**
+ * The item's first backdrop tag (#586). An item can have several backdrops,
+ * so Jellyfin lists their tags in BackdropImageTags; ImageTags only carries
+ * the image types an item has one of, such as Primary.
+ */
+function jellyfinBackdropTag(record: JellyfinItemJson): string | null {
+  return Array.isArray(record.BackdropImageTags) ? asString(record.BackdropImageTags[0]) : null;
+}
+
+/**
  * Fingerprint of the listing fields Jellyfin 12.x still serves (issue #97):
  * 12.x dropped DateModified from every surface — /Items listings, item
  * details, and the /Library/Media/Updated delta — so the only way to notice
@@ -119,7 +128,7 @@ export function jellyfinItemChangeKey(record: JellyfinItemJson): string | null {
     // The backdrop tag joins the fingerprint (#586): a wide image arriving
     // after the first sync must rewrite the row — and the one-time key
     // change backfills rows stored before the column existed (#144).
-    typeof imageTags?.Backdrop === 'string' ? imageTags.Backdrop : null,
+    jellyfinBackdropTag(record),
     canonicalProviderIds(record.ProviderIds),
     asNumber(record.RunTimeTicks),
   ]);
@@ -150,6 +159,7 @@ interface JellyfinItemJson {
   CommunityRating?: unknown;
   ProviderIds?: unknown;
   ImageTags?: unknown;
+  BackdropImageTags?: unknown;
   // TV episode fields (issue #86).
   Path?: unknown;
   ParentIndexNumber?: unknown;
@@ -303,12 +313,10 @@ function mapJellyfinItem(raw: unknown): DiscoveredItem | null {
     year: asNumber(record.ProductionYear),
     guid: jellyfinGuid(record.ProviderIds),
     thumbKey: asString(imageTags?.Primary),
-    // The wide backdrop reference for the artwork proxy (#586). Best-effort:
-    // Jellyfin 12.x omits the Backdrop tag from /Items listings even when
-    // the item has a backdrop (verified live 2026-12-26), so the proxy's
-    // Jellyfin backdrop variant defers to the item's own upstream 404
-    // instead of treating an absent tag as proof of no artwork.
-    backdropKey: asString(imageTags?.Backdrop),
+    // The wide backdrop reference for the artwork proxy (#586). Rows synced
+    // before the column existed have none until the next walk, so the proxy
+    // still defers to the item's own upstream 404 for Jellyfin backdrops.
+    backdropKey: jellyfinBackdropTag(record),
     // 12.x serves DateCreated as ISO-8601, 10.x as ticks — both parse (#97).
     addedAt: jellyfinDateToMs(record.DateCreated),
     // Absent on 12.x entirely; the change key carries edits there instead.

@@ -40,7 +40,7 @@ export interface DiscoveredItem {
   thumbKey: string | null;
   /**
    * The item's wide backdrop image reference (#586): Jellyfin
-   * ImageTags.Backdrop / Plex art attribute. null when the server reports
+   * BackdropImageTags / Plex art attribute. null when the server reports
    * none — the artwork proxy then answers no_artwork for the backdrop
    * variant instead of guessing.
    */

@@ -126,7 +126,7 @@ export const mediaItems = pgTable(
     year: integer('year'),
     guid: text('guid'),
     thumbKey: text('thumb_key'),
-    // Jellyfin ImageTags.Backdrop / Plex art attribute — the item's wide
+    // Jellyfin BackdropImageTags / Plex art attribute — the item's wide
     // backdrop image (#586); null when the server reports none.
     backdropKey: text('backdrop_key'),
     addedAt: timestamp('added_at', { withTimezone: true }),

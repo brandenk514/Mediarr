@@ -42,10 +42,10 @@ export interface ArtworkItemRow {
   /** Jellyfin ImageTags.Primary / Plex thumb attribute; null = no image. */
   thumbKey: string | null;
   /**
-   * Jellyfin ImageTags.Backdrop / Plex art attribute (#586). A null here is
-   * a hint, not a guarantee: Jellyfin 12.x omits the tag from /Items
-   * listings even when the item has a backdrop, so the Jellyfin backdrop
-   * variant defers to the item's own upstream 404.
+   * Jellyfin BackdropImageTags / Plex art attribute (#586). A null here is
+   * a hint, not a guarantee: a row synced before the column existed has none
+   * until the next walk, so the Jellyfin backdrop variant defers to the
+   * item's own upstream 404.
    */
   backdropKey: string | null;
 }
@@ -138,12 +138,10 @@ export function createMediaItemArtworkService(
         throw new MediaServerError(404, 'not_found');
       }
       const imageKey = artwork.type === 'primary' ? row.thumbKey : row.backdropKey;
-      // The stored key gates the upstream call only where the listing is a
-      // reliable record of what the server holds. Jellyfin 12.x omits the
-      // Backdrop tag from /Items listings even when the item has a backdrop
-      // image (verified live 2026-12-26), so for the Jellyfin backdrop
-      // variant a null key means "unknown", not "none": the item's own 404
-      // is the authoritative no_artwork answer and is mapped below.
+      // For the Jellyfin backdrop variant a null key means "unknown", not
+      // "none" (the row may predate the column): the item's own 404 is the
+      // authoritative no_artwork answer and is mapped below. Plex needs the
+      // stored key, because it is the image's address.
       if (imageKey === null && (artwork.type === 'primary' || row.serverType !== 'jellyfin')) {
         throw new MediaServerError(404, 'no_artwork');
       }
