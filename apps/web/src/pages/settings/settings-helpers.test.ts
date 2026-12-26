@@ -17,6 +17,7 @@ import {
   INDEXER_PROTOCOL_LABEL,
   addQuality,
   apiErrorText,
+  apiTokenErrorText,
   bookAddQuality,
   bookMoveQuality,
   bookNamingErrorText,
@@ -118,6 +119,19 @@ describe('userErrorText', () => {
   it('falls back for unknown codes and non-errors', () => {
     expect(userErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
     expect(userErrorText('nope')).toBe('Something went wrong.');
+  });
+});
+
+describe('apiTokenErrorText (issue #221)', () => {
+  it('maps the token-management codes', () => {
+    expect(apiTokenErrorText(apiError(409, 'token_limit_reached'))).toContain('25 tokens per user');
+    expect(apiTokenErrorText(apiError(404, 'not_found'))).toContain('no longer exists');
+    expect(apiTokenErrorText(apiError(400, 'invalid_request'))).toContain('1-100 characters');
+  });
+
+  it('falls back for unknown codes and non-errors', () => {
+    expect(apiTokenErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
+    expect(apiTokenErrorText('nope')).toBe('Something went wrong.');
   });
 });
 

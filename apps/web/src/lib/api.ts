@@ -1,4 +1,5 @@
 import type {
+  ApiTokenDto,
   BookBookDetailDto,
   BookGrabDto,
   BookGrabListResponse,
@@ -12,6 +13,8 @@ import type {
   BookWantedResponse,
   ChangePasswordRequest,
   ChangeRoleRequest,
+  CreateApiTokenRequest,
+  CreateApiTokenResponse,
   CreateUserRequest,
   DownloadAcquisitionDefaults,
   DownloadAcquisitionDefaultsRequest,
@@ -171,6 +174,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // API tokens (M16, issue #221) — the bearer credentials agents use for the
+  // MCP endpoint and the REST API. "all" is the admin oversight listing; the
+  // plaintext token is returned exactly once, in the create response.
+  apiTokens: (scope?: 'own' | 'all') =>
+    request<ApiTokenDto[]>(
+      scope === 'all' ? '/api/v1/auth/tokens?scope=all' : '/api/v1/auth/tokens',
+    ),
+  createApiToken: (body: CreateApiTokenRequest) =>
+    request<CreateApiTokenResponse>('/api/v1/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeApiToken: (id: string) =>
+    request<void>(`/api/v1/auth/tokens/${id}`, { method: 'DELETE' }),
   users: () => request<UserDto[]>('/api/v1/users'),
   createUser: (body: CreateUserRequest) =>
     request<UserDto>('/api/v1/users', {

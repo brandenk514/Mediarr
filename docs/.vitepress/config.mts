@@ -17,6 +17,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'Configuration', link: '/configuration' },
+          { text: 'Agent access (MCP)', link: '/mcp' },
         ],
       },
       { text: 'Architecture', link: '/architecture' },
@@ -44,6 +45,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'Configuration', link: '/configuration' },
+          { text: 'Agent access (MCP)', link: '/mcp' },
         ],
       },
       {

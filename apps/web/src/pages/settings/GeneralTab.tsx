@@ -1,8 +1,9 @@
-// General tab (issue #206): account self-service + module visibility
-// (#166) + About.
+// General tab (issue #206): account self-service + API tokens (M16,
+// #221) + module visibility (#166) + About.
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { ApiTokensManager } from './ApiTokensManager';
 import { ChangePasswordForm } from './ChangePasswordForm';
 import { ModuleVisibilityManager } from './ModuleVisibilityManager';
 import { usePageTitle } from '../../lib/page-title';
@@ -18,6 +19,11 @@ export default function GeneralTab() {
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <h2 className="mb-2 text-lg font-semibold">Account</h2>
         <ChangePasswordForm />
+      </section>
+
+      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <h2 className="mb-2 text-lg font-semibold">API tokens</h2>
+        <ApiTokensManager />
       </section>
 
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
