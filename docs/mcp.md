@@ -52,7 +52,26 @@ user's tokens.
 
 ### Example agent configs
 
-**Claude Desktop** — add an entry to `claude_desktop_config.json`:
+**Claude Code**:
+
+```bash
+claude mcp add --transport http mediarr https://mediarr.example.com/api/v1/mcp \
+  --header "Authorization: Bearer mdr_your-token-here"
+```
+
+**Claude Desktop** — add Mediarr as a [custom
+connector](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)
+in the app's settings: enter the endpoint URL, choose the API key sign-in
+method, and send the token as `Authorization: Bearer`. Its
+`claude_desktop_config.json` file is for local servers only. Custom connectors
+connect from Anthropic's cloud, not from your computer, so they cannot reach a
+Mediarr that is only available on your own network; use a client that runs
+locally, such as Claude Code, for that.
+
+**Other clients** — any MCP client that supports Streamable HTTP with custom
+headers works the same way: point it at the endpoint URL and send the bearer
+header. Many read a JSON config along these lines; the exact keys vary by
+client:
 
 ```json
 {
@@ -68,16 +87,7 @@ user's tokens.
 }
 ```
 
-**Claude Code**:
-
-```bash
-claude mcp add --transport http mediarr https://mediarr.example.com/api/v1/mcp \
-  --header "Authorization: Bearer mdr_your-token-here"
-```
-
-Any MCP client that supports Streamable HTTP with custom headers works the
-same way: point it at the endpoint URL and send the bearer header. An invalid
-or revoked token is refused with `401`.
+An invalid or revoked token is refused with `401`.
 
 ## Tools
 
