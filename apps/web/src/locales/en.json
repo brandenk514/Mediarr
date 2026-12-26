@@ -1,0 +1,20 @@
+{
+  "signIn": {
+    "errors": {
+      "failed": "Sign-in failed. Is the server reachable?",
+      "paused": "Too many tries, so sign-in is paused. Wait a while before trying again.",
+      "pausedMinutes_one": "Too many tries, so sign-in is paused. Try again in {{count}} minute.",
+      "pausedMinutes_other": "Too many tries, so sign-in is paused. Try again in {{count}} minutes.",
+      "pausedSeconds_one": "Too many tries, so sign-in is paused. Try again in {{count}} second.",
+      "pausedSeconds_other": "Too many tries, so sign-in is paused. Try again in {{count}} seconds.",
+      "sessionNotKept": "Your password is right, but your browser didn’t keep you signed in. Check that it accepts cookies and that you opened Mediarr over HTTPS.",
+      "wrongPassword": "Wrong username or password. After too many tries, sign-in pauses for a while."
+    },
+    "insecureConnection": "This connection isn’t encrypted, so your browser may not keep you signed in. Open Mediarr over HTTPS to fix that.",
+    "password": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…",
+    "title": "Sign in",
+    "username": "Username"
+  }
+}

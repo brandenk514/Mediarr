@@ -9,9 +9,10 @@ ground rules below keep it shippable.
    anything merges, and direct pushes are disabled.
 2. **Every PR references an issue** (`Fixes #123`). If no issue exists, open
    one first — even for small changes.
-3. **Run the gates before pushing:** `npm run preflight` (lint → build →
-   typecheck → test → prod-dependency audit). Install the pre-push hook with
-   `bash scripts/install-hooks.sh` so git enforces this for you.
+3. **Run the gates before pushing:** `npm run preflight` (lint →
+   translations → build → typecheck → test → prod-dependency audit). Install
+   the pre-push hook with `bash scripts/install-hooks.sh` so git enforces this
+   for you.
 4. **Every bug gets a test first.** When fixing a bug, add a test that
    reproduces it and fails before the fix lands.
 5. **Disclose AI assistance.** If AI tooling wrote part of your change, say so
@@ -52,6 +53,30 @@ See the [README](README.md) for the full configuration table.
   review: a change that breaks a promised API surface, environment
   variable, or upgrade path requires a MAJOR release and a release-notes
   entry. Additive changes ship within a MINOR.
+
+## Text in the web app
+
+Text that users see, including page titles, error messages and labels for
+screen readers, lives in `apps/web/src/locales/en.json`, not in components.
+
+1. Add the text to `en.json`, grouped by page and sorted by key. Write whole
+   sentences: word order differs between languages, so don't join parts.
+2. Use it with `const { t } = useTranslation()` and `t('signIn.title')`. Values
+   go in as `{{name}}`. For a text with a number, add a `_one` and an `_other`
+   key and call `t('key', { count })`.
+3. Add the component to the hard-coded text rule in `eslint.config.mjs`, so
+   that no text slips back in.
+4. Run `npm run dev:long-text`. It shows longer text in brackets: a missing
+   bracket means the text is cut off, and text without brackets is still
+   hard-coded.
+
+`npm run typecheck` fails on a key that `en.json` lacks, and
+`npm run check:translations` on missing, unused and unsorted keys. It reads
+the code, so write keys out instead of building them from parts. Tests look
+for the English text; a plain `render()` has it.
+
+Pages that are not converted yet keep their text in the components until
+their part of #439. New pages start with `en.json`.
 
 ## Commit style
 
