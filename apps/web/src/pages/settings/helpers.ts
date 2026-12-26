@@ -4,6 +4,7 @@
 // settings-helpers.test.ts covers these functions.
 import { ApiError } from '../../lib/api';
 import {
+  API_TOKEN_LIMIT_PER_USER,
   BOOK_NAMING_FORMAT_MAX_LENGTH,
   BOOK_NAMING_PLACEHOLDERS,
   EPISODE_NAMING_FORMAT_MAX_LENGTH,
@@ -119,6 +120,24 @@ export function userErrorText(error: unknown): string {
         return 'Check the inputs — usernames are 3-64 characters, passwords at least 8.';
       case 'not_found':
         return 'That user no longer exists.';
+      default:
+        return `Request failed (HTTP ${error.status}).`;
+    }
+  }
+  return 'Something went wrong.';
+}
+
+/** Maps the static API token API codes to user-facing text (issue #221). */
+export function apiTokenErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = (error.body as { error?: string } | null)?.error;
+    switch (code) {
+      case 'token_limit_reached':
+        return `You have reached the limit of ${API_TOKEN_LIMIT_PER_USER} tokens per user — revoke one to create another.`;
+      case 'not_found':
+        return 'That token no longer exists.';
+      case 'invalid_request':
+        return 'Check the inputs — token names are 1-100 characters.';
       default:
         return `Request failed (HTTP ${error.status}).`;
     }

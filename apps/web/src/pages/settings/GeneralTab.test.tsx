@@ -23,6 +23,10 @@ vi.mock('../../lib/api', async (importOriginal) => {
       moduleVisibility: vi.fn(),
       setModuleVisibility: vi.fn(),
       changePassword: vi.fn(),
+      apiTokens: vi.fn(),
+      createApiToken: vi.fn(),
+      revokeApiToken: vi.fn(),
+      users: vi.fn(),
     },
   };
 });
@@ -72,7 +76,15 @@ beforeEach(() => {
   vi.mocked(api.moduleVisibility).mockReset();
   vi.mocked(api.setModuleVisibility).mockReset();
   vi.mocked(api.changePassword).mockReset();
+  vi.mocked(api.apiTokens).mockReset();
+  vi.mocked(api.createApiToken).mockReset();
+  vi.mocked(api.revokeApiToken).mockReset();
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
+  // The API-tokens section (#221) loads its own listing; the module tests
+  // below never interact with it, so an empty list is all they need.
+  vi.mocked(api.apiTokens).mockResolvedValue([]);
+  vi.mocked(api.users).mockReset();
+  vi.mocked(api.users).mockResolvedValue([]);
   vi.mocked(api.health).mockResolvedValue(HEALTH);
   vi.mocked(api.modules).mockResolvedValue(MODULES);
   vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['books'] });

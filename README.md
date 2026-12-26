@@ -6,7 +6,7 @@ A self-hosted media management suite for **TV, movies, music, books, and games**
 
 ## Status
 
-Early alpha. The platform foundation, media-server integration, indexers, download clients with automatic search and import, and the TV, Movies, Music, and Books modules are in place. The games, audiobooks, podcasts, and subtitles modules are still to come. See [Releases](https://github.com/brandenk514/Mediarr/releases) for the current version; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
+Early alpha. The platform foundation, media-server integration, indexers, download clients with automatic search and import, the TV, Movies, Music, and Books modules, and agent access — per-user API tokens and an MCP server for AI agents — are in place. The games, audiobooks, podcasts, and subtitles modules are still to come. See [Releases](https://github.com/brandenk514/Mediarr/releases) for the current version; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
 
 | Milestone | Scope | Parity goal | Status |
 |---|---|---|---|
@@ -25,7 +25,7 @@ Early alpha. The platform foundation, media-server integration, indexers, downlo
 | M13 | Subtitles module | [Bazarr](https://github.com/morpheus65535/bazarr) | planned |
 | M14 | Post-release follow-ups | — | complete (v0.8.1) |
 | M15 | Games module build: ROM library, directory scan + match | [RomM](https://github.com/rommapp/romm) | planned |
-| M16 | Agent access: API tokens and an MCP server | — | in progress |
+| M16 | Agent access: API tokens and an MCP server | — | complete (v0.10.0) |
 | M17 | Built-in public indexers, no Jackett or Prowlarr needed | — | complete (v0.9.0) |
 | M18 | Library statistics dashboard | — | in progress |
 | M19 | System & infrastructure statistics | — | planned |
