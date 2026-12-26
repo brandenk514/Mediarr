@@ -15,7 +15,6 @@ import {
   MOVIE_MISSING_RESPONSE_DTO,
   MOVIE_WANTED_RESPONSE_DTO,
 } from '@mediarr/shared';
-import { createTmdbMovieClient } from './metadata/tmdb.js';
 import {
   MovieMetadataError,
   type MovieMetadataErrorReason,
@@ -93,11 +92,11 @@ export { renderMovieFileName, type MovieNamingInput } from './naming/format.js';
 
 export interface MoviesModuleOptions {
   /**
-   * TMDB API key (v3 key or v4 read token). Optional: without it the
-   * metadata routes answer 503 provider_not_configured.
+   * The metadata provider — the server injects the shared TMDB client it
+   * builds once per process (issue #340); tests inject a fake without
+   * touching the network. Optional: without one the metadata routes answer
+   * 503 provider_not_configured.
    */
-  tmdbApiKey?: string;
-  /** Test seam: use this provider instead of building the real TMDB client. */
   metadataProvider?: MovieMetadataProvider;
   /** Test seam: use this store instead of querying ctx.db (issue #36). */
   libraryStore?: MovieLibraryStore;
@@ -126,14 +125,12 @@ const RELEASE_SEARCH_SCHEMA = z.object({
 
 /**
  * Creates the Movies module (M5, issue #34 lands the metadata routes). The
- * metadata provider is built once per instance; passing `metadataProvider`
- * lets tests inject a fake without touching the network — same seams as the
- * TV module.
+ * metadata provider is injected (issue #340): the server builds one shared
+ * TMDB transport per process and the module routes ride it — same seams as
+ * the TV module; tests inject a fake without touching the network.
  */
 export function createMoviesModule(options: MoviesModuleOptions = {}): MediarrModule {
-  const provider: MovieMetadataProvider | null =
-    options.metadataProvider ??
-    (options.tmdbApiKey ? createTmdbMovieClient({ apiKey: options.tmdbApiKey }) : null);
+  const provider: MovieMetadataProvider | null = options.metadataProvider ?? null;
 
   function requireProvider(res: Response): MovieMetadataProvider | null {
     if (provider) return provider;

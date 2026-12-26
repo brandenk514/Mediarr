@@ -31,11 +31,12 @@ running it in production.
 | `packages/db` | Drizzle ORM schema, client, and migrations |
 | `packages/module-api` | The `MediarrModule` contract every media module implements |
 | `packages/queue` | BullMQ queue/worker wrappers + Redis URL parsing |
+| `packages/tmdb` | TMDB v3 transport (URL building, credentials, throttle, bounded cache) shared by the TV/movies metadata clients |
 | `modules/tv` … `modules/books` | The four media modules: TV, movies, music, books |
 | `docs` | This documentation site (VitePress) |
 
 The root `npm run build` encodes the dependency order: shared → db →
-module-api → queue → modules → server → web.
+module-api → queue → tmdb → modules → server → web.
 
 ## The module system
 
