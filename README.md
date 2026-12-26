@@ -1,4 +1,9 @@
-# Mediarr
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/mediarr-logo-on-dark.svg">
+    <img src="docs/public/mediarr-logo-on-light.svg" alt="Mediarr" width="300">
+  </picture>
+</h1>
 
 A self-hosted media management suite for **TV, movies, music, books, and games** — one modular app instead of five, backed by Postgres and Redis, with a UI in the spirit of [Seerr](https://github.com/seerr-team/seerr).
 

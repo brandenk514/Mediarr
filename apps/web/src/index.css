@@ -1,14 +1,55 @@
 @import "tailwindcss";
 
+/*
+ * Colors and font of the redesign (docs/design/README.md). New and redesigned
+ * components use these names (`bg-surface`, `text-ink-muted`, `border-line`),
+ * not `zinc-*` or `indigo-*`. theme.test.ts checks their contrast.
+ */
+@theme {
+  --font-sans: "Inter Variable", "Helvetica Neue", Arial, sans-serif;
+
+  /* Backgrounds, from the page up. */
+  --color-canvas: #0b0b10;
+  --color-surface: #17171e; /* panels and pop-ups */
+  --color-raised: #24242f; /* menus */
+  --color-field: #2b2b36; /* text fields */
+  --color-control: #34343f; /* secondary buttons, selected rows */
+
+  /* Dividers are decoration. Use line-control where the edge itself has to be
+     seen to recognize a control: it has 3:1 on every background above it. */
+  --color-line: #2b2b36;
+  --color-line-strong: #34343f;
+  --color-line-control: #80808f;
+
+  /* Text. */
+  --color-ink: #f4f4f7;
+  --color-ink-soft: #c3c3cf;
+  --color-ink-muted: #b4b4c2;
+
+  /* Main action, one per view. Text on it is always on-accent. */
+  --color-accent: #ffc70f;
+  --color-on-accent: #0b0b0f;
+  --color-accent-ink: #ffdd6b; /* accent as text: notices, counts */
+  --color-accent-surface: #2e2a1c;
+
+  /* Play, Resume, Listen and Read only. */
+  --color-play: #ffffff;
+  --color-on-play: #0b0b0f;
+
+  /* States. */
+  --color-good: #8fe0b0;
+  --color-problem: #ffb4a6;
+  --color-problem-surface: #3a1f1c;
+}
+
 :root {
   color-scheme: dark;
 }
 
 body {
   margin: 0;
-  background-color: var(--color-zinc-950);
-  color: var(--color-zinc-100);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
   /* Titles and paths can be one long word; let them break, not widen the page. */
   overflow-wrap: break-word;

@@ -34,6 +34,8 @@ export default defineConfig({
           include: ['apps/web/src/**/*.test.ts', 'apps/web/src/**/*.test.tsx'],
           environment: 'jsdom',
           setupFiles: [src('./apps/web/src/test/setup.ts')],
+          // Vitest empties CSS imports by default; theme.test.ts reads the source.
+          css: { include: [/\.css\?raw$/] },
         },
       },
     ],

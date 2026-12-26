@@ -5,6 +5,10 @@ hero:
   name: Mediarr
   text: Self-hosted media management
   tagline: TV, movies, music, and books — one modular app instead of five, backed by Postgres and Redis, with a UI in the spirit of Seerr.
+  image:
+    light: /mediarr-mark-on-light.svg
+    dark: /mediarr-mark-on-dark.svg
+    alt: Mediarr logo
   actions:
     - theme: brand
       text: Get started

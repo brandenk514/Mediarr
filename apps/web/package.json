@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
     "@mediarr/shared": "^0.1.0",
     "@tanstack/react-query": "^5.108.9",
     "react": "^19.3.1",
