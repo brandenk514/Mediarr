@@ -1,10 +1,11 @@
 /**
- * MCP server identity and tool registry (issues #216/#217/#218/#220).
+ * MCP server identity and tool registry (issues #216/#217/#218/#220/#504).
  *
  * The endpoint is stateless Streamable HTTP (see routes.ts): every request
  * gets a fresh server + transport pair, so nothing here may hold per-client
- * state. Slice C's read tools, slice D's add tools and slice E's manage
- * tools all register on the server this factory returns.
+ * state. Slice C's read tools, slice D's add tools, slice E's manage tools
+ * and the grab tool of #504 all register on the server this factory
+ * returns.
  */
 import { z } from 'zod';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
@@ -27,6 +28,7 @@ export const MCP_INSTRUCTIONS = [
   'Read tools are available: search_library, get_item, get_calendar, get_missing, search_metadata and search_releases.',
   'Mutation tools: add_series, add_movie, add_artist, add_author and add_book track a new item from its provider id — admin tokens only. Re-adding an already-tracked item is safe and answers created: false, but re-adding an artist or author also adds and downloads the albums or books it lacks. title_conflict means the library holds an unidentified item with the same title or name that may be the one asked for: a series or movie has to be identified in the web UI first, an artist through its MusicBrainz id in the media server, and an author or book cannot be identified yet. add_book answers ambiguous_author when a work names no single author.',
   'Manage tools, admin tokens only: set_monitored toggles an entity\'s monitored flag (entity: series, movie, artist, album, author or book); assign_quality_profile assigns a quality profile (entity: series, movie, artist or author; a null profileId resets the entity to its module\'s default) and queues the module\'s re-grade sweep; list_quality_profiles lists the profiles to assign; trigger_import, trigger_metadata_refresh (tv and movies only) and trigger_regrade queue the library jobs and answer jobId.',
+  'Grab tool, admin tokens only: grab_release pushes a release returned by search_releases — its releaseHandle, the module, and the tracked library id — into the module\'s default download client and records the grab for the import sweep. A release_expired answer means the handle outlived its search result: search again. Signed download links never appear in tool output; release handles replace them.',
   'A failing tool answers an isError result whose text is a static reason code.',
 ].join(' ');
 

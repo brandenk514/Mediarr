@@ -3,9 +3,11 @@
  * #217, M16 slice C) — library search and detail, the TV calendar and
  * missing views, provider metadata search, and the indexer release fan-out
  * — the add-new mutations of slice D (issue #218), which track a provider
- * item as a monitored library row, and the manage mutations of slice E
+ * item as a monitored library row, the manage mutations of slice E
  * (issue #220) — the library toggles, the quality-profile assignments and
- * the admin job triggers, all through the REST surface's own services.
+ * the admin job triggers — and the grab mutation of #504, which pushes a
+ * searched release into a download client, all through the REST surface's
+ * own services.
  *
  * Two disciplines carry over from the REST routes: every success validates
  * against a shared DTO before serializing, and every failure answers a
@@ -16,8 +18,9 @@
  * escapes its known-error mapping.
  *
  * Deps are injected (module stores, metadata providers, the library search,
- * the indexer fan-out, the manage service) — the same seam pattern the
- * module routers use — so tests run the tools against fakes. The stateless endpoint builds a fresh
+ * the indexer fan-out, the manage service, the grab service and the release
+ * handles) — the same seam pattern the module routers use — so tests run
+ * the tools against fakes. The stateless endpoint builds a fresh
  * McpServer per request and registers these tools on each; the deps
  * themselves are stateless and built once by app.ts.
  */
@@ -37,6 +40,7 @@ import {
   MCP_ADD_SERIES_RESPONSE,
   MCP_ASSIGN_QUALITY_PROFILE_RESPONSE,
   MCP_CALENDAR_RESPONSE,
+  MCP_GRAB_RESPONSE,
   MCP_MISSING_RESPONSE,
   MCP_RELEASE_SEARCH_RESPONSE,
   MCP_SET_MONITORED_RESPONSE,
@@ -81,6 +85,8 @@ import {
   type BooksLibraryStore,
   type BooksMetadataProvider,
 } from '@mediarr/module-books';
+import { DownloadClientError } from '../download-clients/service.js';
+import { GrabError } from '../grabs/service.js';
 import type { Logger } from '../lib/logger.js';
 import { ManagementError } from '../management/service.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
@@ -94,6 +100,8 @@ import type {
   AddSeriesOutcome,
 } from './add-request.js';
 import type { McpManageService } from './manage.js';
+import { McpGrabError, type McpGrabService } from './grab.js';
+import { putReleaseHandle, type ReleaseHandleStore } from './release-handle.js';
 
 export interface McpToolDeps {
   librarySearch: LibrarySearch;
@@ -113,6 +121,10 @@ export interface McpToolDeps {
   addRequest: AddRequestService;
   /** The manage service (slice E, #220) behind the manage tools. */
   manage: McpManageService;
+  /** The grab service (#504) behind grab_release. */
+  grab: McpGrabService;
+  /** The release-handle store (#504): search_releases mints, grab_release consumes. */
+  releaseHandles: ReleaseHandleStore;
   logger: Logger;
 }
 
@@ -170,6 +182,27 @@ type ToolErrorCode =
   | 'author_not_found'
   | 'book_not_found'
   | 'unknown_profile'
+  // The grab surface's static codes (#504): the handoff's expired handle
+  // and the grab/download-client services' own codes, passed through 1:1 —
+  // including the unexpected_status family, whose only variable part is
+  // the status number.
+  | 'release_expired'
+  | 'no_default_client'
+  | 'not_grabbable'
+  | 'solver_unreachable'
+  | 'indexer_unavailable'
+  | 'link_unresolved'
+  | 'invalid_request'
+  | 'credential_required'
+  | 'credential_key_required'
+  | 'add_rejected'
+  | 'unauthorized'
+  | 'rpc_error'
+  | 'unexpected_response'
+  | 'invalid_torrent_file'
+  | 'unreachable'
+  | 'timeout'
+  | `unexpected_status_${number}`
   | 'internal_error'
   | TvMetadataError['reason']
   | MovieMetadataError['reason']
@@ -229,6 +262,56 @@ const MANAGE_ERROR_CODES: readonly string[] = [
 function manageToolError(error: unknown): ToolErrorCode | null {
   if (error instanceof ManagementError || error instanceof QualityProfileError) {
     return MANAGE_ERROR_CODES.includes(error.code) ? (error.code as ToolErrorCode) : null;
+  }
+  return null;
+}
+
+/**
+ * The codes the grab surface's errors can carry (#504): the handoff's
+ * release_expired, and the grab/download-client services' static codes —
+ * every one a closed-vocabulary member; the unexpected_status family
+ * matches its own pattern instead. The whitelist keeps the tool vocabulary
+ * closed: any other code from those classes escapes to the guard instead.
+ */
+const GRAB_ERROR_CODES: readonly string[] = [
+  'release_expired',
+  'no_default_client',
+  'not_found',
+  'not_grabbable',
+  'solver_unreachable',
+  'indexer_unavailable',
+  'link_unresolved',
+  'invalid_request',
+  'credential_required',
+  'credential_key_required',
+  'add_rejected',
+  'unauthorized',
+  'rpc_error',
+  'unexpected_response',
+  'invalid_torrent_file',
+  'unreachable',
+  'timeout',
+];
+const UNEXPECTED_STATUS_PATTERN = /^unexpected_status_\d{3}$/;
+
+/**
+ * Map a grab failure to its static reason code — the GrabError/
+ * DownloadClientError pass-through #504's design records. Anything unmapped
+ * escapes to the tool guard.
+ */
+function grabToolError(error: unknown): ToolErrorCode | null {
+  if (
+    error instanceof McpGrabError ||
+    error instanceof GrabError ||
+    error instanceof DownloadClientError
+  ) {
+    if (GRAB_ERROR_CODES.includes(error.code)) {
+      return error.code as ToolErrorCode;
+    }
+    if (UNEXPECTED_STATUS_PATTERN.test(error.code)) {
+      return error.code as ToolErrorCode;
+    }
+    return null;
   }
   return null;
 }
@@ -341,6 +424,13 @@ const LIST_QUALITY_PROFILES_INPUT = z.object({ module: MODULE_SCHEMA });
 const TRIGGER_IMPORT_INPUT = z.object({ module: MODULE_SCHEMA });
 const TRIGGER_METADATA_REFRESH_INPUT = z.object({ module: REFRESH_MODULE_SCHEMA });
 const TRIGGER_REGRADE_INPUT = z.object({ module: MODULE_SCHEMA });
+// The grab tool's inputs (#504): module + library id pick the grab service
+// and the tracked entity; the handle comes from search_releases.
+const GRAB_RELEASE_INPUT = z.object({
+  module: MODULE_SCHEMA,
+  id: LIBRARY_ID_SCHEMA,
+  releaseHandle: z.string().trim().min(1).max(128),
+});
 
 /** The per-module profile DTO the list tool validates its rows against. */
 const MODULE_PROFILE_DTO = {
@@ -576,10 +666,12 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'Search the configured indexers for releases of a media module — the same fan-out the ' +
         'module release-search routes use. Answers at most limit releases (default 50), best seeded ' +
         'first; total counts them all. Download links are left out because they can carry indexer ' +
-        'credentials. Answers indexer_search_unavailable when the server has no indexer search wired.',
+        'credentials; each result carries a releaseHandle that grab_release consumes to grab ' +
+        'exactly that release. Answers indexer_search_unavailable when the server has no indexer ' +
+        'search wired.',
       inputSchema: SEARCH_RELEASES_INPUT.shape,
       annotations: { readOnlyHint: true },
-      run: async (args) => {
+      run: async (args, ctx) => {
         const input = SEARCH_RELEASES_INPUT.parse(args);
         const indexerSearch = deps.indexerSearch;
         if (!indexerSearch) {
@@ -592,10 +684,23 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         const { items, total, truncated } = page([...response.results].sort(byAvailability), {
           limit: input.limit ?? RELEASE_LIMIT_DEFAULT,
         });
+        // Issue #504's handoff: every returned release gets a handle that
+        // resolves back to its full snapshot — grab_release consumes it, so
+        // the credential-bearing fields stay server-side. The handles bind
+        // to the searching user; the endpoint itself stays stateless.
+        const results = await Promise.all(
+          items.map(async (release) => ({
+            ...release,
+            releaseHandle: await putReleaseHandle(deps.releaseHandles, {
+              userId: ctx?.userId ?? '',
+              release,
+            }),
+          })),
+        );
         // The parse is what drops downloadUrl and guid (see MCP_RELEASE).
         return toolResult(
           MCP_RELEASE_SEARCH_RESPONSE.parse({
-            results: items,
+            results,
             errors: response.errors,
             total,
             truncated,
@@ -987,6 +1092,40 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         const input = TRIGGER_REGRADE_INPUT.parse(args);
         const jobId = await deps.manage.triggerRegrade(input.module);
         return toolResult(SYNC_JOB_DTO.parse({ jobId }));
+      },
+    },
+    {
+      name: 'grab_release',
+      description:
+        'Push a release returned by search_releases into the module\'s download client — the ' +
+        'manual grab the web UI\'s release search performs, through the same grab service: the ' +
+        'module\'s default download client takes the release and the import sweep later places ' +
+        'the files. releaseHandle comes from search_releases and expires with it — a grab ' +
+        'answering release_expired means search again. module + id name the tracked entity the ' +
+        'release is grabbed for: the same library ids search_library and get_item use. Admin ' +
+        'tokens only. The download link itself never appears in tool output.',
+      inputSchema: GRAB_RELEASE_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = GRAB_RELEASE_INPUT.parse(args);
+        try {
+          const outcome = await deps.grab.grab(
+            input.module,
+            input.id,
+            input.releaseHandle,
+            ctx?.userId ?? '',
+          );
+          return toolResult(MCP_GRAB_RESPONSE.parse(outcome));
+        } catch (error) {
+          const reason = grabToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
       },
     },
   ];
