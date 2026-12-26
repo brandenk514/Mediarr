@@ -2,7 +2,7 @@ import { useId, type ComponentProps, type ReactNode } from 'react';
 import { DownIcon, SearchIcon } from './icons';
 
 const EDGE = 'rounded-md border border-line-control bg-field text-base text-ink';
-const CONTROL = `${EDGE} min-h-11 w-full min-w-0 placeholder:text-ink-muted disabled:opacity-50 aria-invalid:border-problem`;
+const CONTROL = `${EDGE} w-full min-w-0 placeholder:text-ink-muted disabled:opacity-50 aria-invalid:border-problem`;
 
 interface FieldProps {
   label: string;
@@ -57,10 +57,26 @@ type FieldControl<Tag extends 'input' | 'select'> = FieldProps &
     'id' | 'className' | 'aria-label' | 'aria-describedby' | 'aria-invalid'
   >;
 
-export function TextField({ label, hint, error, ...props }: FieldControl<'input'>) {
+export function TextField({
+  label,
+  hint,
+  error,
+  size = 'normal',
+  ...props
+}: Omit<FieldControl<'input'>, 'size'> & {
+  /** `large` goes with a large button. */
+  size?: 'normal' | 'large';
+}) {
   return (
     <Field label={label} hint={hint} error={error}>
-      {(field) => <input type="text" {...props} {...field} className={`${CONTROL} px-3.5`} />}
+      {(field) => (
+        <input
+          type="text"
+          {...props}
+          {...field}
+          className={`${CONTROL} ${size === 'large' ? 'min-h-13' : 'min-h-11'} px-3.5`}
+        />
+      )}
     </Field>
   );
 }
@@ -80,7 +96,7 @@ function SelectBox({ className, ...props }: ComponentProps<'select'>) {
 export function SelectField({ label, hint, error, ...props }: FieldControl<'select'>) {
   return (
     <Field label={label} hint={hint} error={error}>
-      {(field) => <SelectBox {...props} {...field} className={`${CONTROL} pr-10 pl-3.5`} />}
+      {(field) => <SelectBox {...props} {...field} className={`${CONTROL} min-h-11 pr-10 pl-3.5`} />}
     </Field>
   );
 }
@@ -125,7 +141,7 @@ export function SearchField({
         {...props}
         type="search"
         aria-label={label}
-        className={`${CONTROL} pr-3 pl-11`}
+        className={`${CONTROL} min-h-11 pr-3 pl-11`}
       />
     </span>
   );

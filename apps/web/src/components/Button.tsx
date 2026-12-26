@@ -13,21 +13,34 @@ const VARIANTS = {
 
 export type ButtonVariant = keyof typeof VARIANTS;
 
+const SIZES = {
+  normal: 'min-h-11 px-4 text-[15px] font-semibold',
+  /** The one action of a page that has little else on it. */
+  large: 'min-h-13 px-6.5 text-lg font-bold',
+};
+
+export type ButtonSize = keyof typeof SIZES;
+
 /** The look of a button, for a link that has to look like one. */
-export function buttonClass(variant: ButtonVariant = 'neutral'): string {
-  return `inline-flex min-h-11 cursor-pointer items-center justify-center gap-2.5 rounded-md px-4 text-[15px] font-semibold motion-safe:transition-colors disabled:cursor-default disabled:opacity-40 aria-disabled:cursor-default aria-disabled:opacity-40 ${VARIANTS[variant]}`;
+export function buttonClass(
+  variant: ButtonVariant = 'neutral',
+  size: ButtonSize = 'normal',
+): string {
+  return `inline-flex cursor-pointer items-center justify-center gap-2.5 rounded-md ${SIZES[size]} motion-safe:transition-colors disabled:cursor-default disabled:opacity-40 aria-disabled:cursor-default aria-disabled:opacity-40 ${VARIANTS[variant]}`;
 }
 
 export function Button({
   variant,
+  size,
   className = '',
   ...props
 }: ComponentProps<'button'> & {
   variant?: ButtonVariant;
+  size?: ButtonSize;
   /** Placement only, such as `self-start`; the look belongs to the variant. */
   className?: string;
 }) {
-  return <button type="button" {...props} className={`${buttonClass(variant)} ${className}`} />;
+  return <button type="button" {...props} className={`${buttonClass(variant, size)} ${className}`} />;
 }
 
 /** A round button with only an icon. `label` is its name for screen readers. */

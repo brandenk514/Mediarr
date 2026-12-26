@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AuthProvider, LoginPage, RequireAuth } from './lib/auth';
+import { AuthProvider, RequireAuth } from './lib/auth';
 import Shell from './pages/Shell';
 import Home from './pages/Home';
 import ModulePage from './pages/ModulePage';
@@ -23,7 +23,8 @@ import AlbumDetail from './pages/AlbumDetail';
 import Books from './pages/Books';
 import AuthorDetail from './pages/AuthorDetail';
 import BookDetail from './pages/BookDetail';
-import { usePageTitle } from './lib/page-title';
+import NotFound from './pages/NotFound';
+import SignIn from './pages/SignIn';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,22 +37,6 @@ const queryClient = new QueryClient({
 // module. The stub mechanism stays for future roadmap modules.
 const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
 
-function NotFound() {
-  usePageTitle('Page not found');
-  return (
-    <div className="space-y-4 py-12 text-center">
-      <h1 className="text-2xl font-bold tracking-tight">Page not found</h1>
-      <p className="text-sm text-zinc-400">That page does not exist or has been moved.</p>
-      <Link
-        to="/"
-        className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-      >
-        Back to dashboard
-      </Link>
-    </div>
-  );
-}
-
 export default function App() {
   return (
     <ErrorBoundary>
@@ -59,7 +44,7 @@ export default function App() {
         <AuthProvider>
           <BrowserRouter>
             <Routes>
-              <Route path="/login" element={<LoginPage />} />
+              <Route path="/login" element={<SignIn />} />
               <Route
                 element={
                   <RequireAuth>
