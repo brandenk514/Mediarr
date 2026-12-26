@@ -38,13 +38,16 @@ import { mcpRoutes } from '../mcp/routes.js';
 import { createMcpServer } from '../mcp/server.js';
 import { createDbLibrarySearch } from '../mcp/library-search.js';
 import { createAddRequestService } from '../mcp/add-request.js';
+import { createMcpGrabService } from '../mcp/grab.js';
 import { createMcpManageService } from '../mcp/manage.js';
+import { createRedisReleaseHandleStore } from '../mcp/release-handle.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { AppDeps, Routes } from './context.js';
+import { createModuleGrabs } from './downloads.js';
 
 /** The MCP endpoint for agents. */
 export function setupMcp(routes: Routes, deps: AppDeps): void {
-  // MCP endpoint (issues #216/#217/#218/#220): stateless Streamable HTTP
+  // MCP endpoint (issues #216/#217/#218/#220/#504): stateless Streamable HTTP
   // for agents. It reuses the exact bearer chain above — a token that works
   // on REST works here — and the global express.json() has already parsed
   // POST bodies, which the SDK transport consumes through its documented
@@ -55,8 +58,10 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
   // (slice D) go through the add-request service, built over the same
   // providers plus the write and refresh surfaces. The manage tools (slice
   // E) go through the manage service below, built over the REST surface's
-  // own services and trigger factories. Built once; the endpoint's
-  // per-request servers register the same stateless tools against them.
+  // own services and trigger factories. The grab tool (#504) goes through
+  // the grab service below, built over the same grab machinery the REST
+  // grab routes mount. Built once; the endpoint's per-request servers
+  // register the same stateless tools against them.
   // The manage service (slice E, #220) over the REST surface's own
   // services: the four management services behind set_monitored, the four
   // per-module quality-profile services behind assign_quality_profile and
@@ -64,11 +69,19 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
   // exactly as the REST setup files wire them, so an assignment sweeps the
   // library like the REST path does — and the trigger factories behind the
   // three trigger tools, over the same enqueueJob the REST mounts use.
+  // The management stores behind both MCP services: the manage service's
+  // entities and the grab services' scope-existence checks read the same
+  // rows, so each store is built once and shared.
+  const mcpTvSeriesAdminStore = createTvSeriesAdminStore(deps.db);
+  const mcpMovieManagementStore = createMovieManagementStore(deps.db);
+  const mcpMusicManagementStore = createMusicManagementStore(deps.db);
+  const mcpBooksManagementStore = createBooksManagementStore(deps.db);
+
   const mcpManageService = createMcpManageService({
-    tvSeries: createTvSeriesService({ store: createTvSeriesAdminStore(deps.db) }),
-    movies: createMovieManagementService({ store: createMovieManagementStore(deps.db) }),
-    music: createMusicManagementService({ store: createMusicManagementStore(deps.db) }),
-    books: createBookManagementService({ store: createBooksManagementStore(deps.db) }),
+    tvSeries: createTvSeriesService({ store: mcpTvSeriesAdminStore }),
+    movies: createMovieManagementService({ store: mcpMovieManagementStore }),
+    music: createMusicManagementService({ store: mcpMusicManagementStore }),
+    books: createBookManagementService({ store: mcpBooksManagementStore }),
     qualityProfiles: {
       tv: createQualityProfileService({
         store: createQualityProfileStore(deps.db, 'tv'),
@@ -95,6 +108,38 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
     // TV and movies share the one TMDB key; without it the refresh tools
     // answer provider_not_configured, like the REST routes' 503.
     metadataRefreshConfigured: Boolean(deps.config.tmdbApiKey),
+  });
+
+  // The grab service (#504) over the REST surface's own grab machinery:
+  // the same createModuleGrabs factory and the same scope-existence checks
+  // the four module setups pass their REST grab routes — detail-page
+  // resolution (#252) included. search_releases mints the release handles
+  // (#504's handoff) through the Redis-backed store.
+  const mcpReleaseHandles = createRedisReleaseHandleStore(deps.redis);
+  const mcpGrabService = createMcpGrabService({
+    grabs: {
+      tv: createModuleGrabs(
+        deps,
+        'tv',
+        async (id) => (await mcpTvSeriesAdminStore.getSeries(id)) !== null,
+      ),
+      movies: createModuleGrabs(
+        deps,
+        'movies',
+        async (id) => (await mcpMovieManagementStore.getMovie(id)) !== null,
+      ),
+      music: createModuleGrabs(
+        deps,
+        'music',
+        async (id) => (await mcpMusicManagementStore.getAlbum(id)) !== null,
+      ),
+      books: createModuleGrabs(
+        deps,
+        'books',
+        async (id) => (await mcpBooksManagementStore.getBook(id)) !== null,
+      ),
+    },
+    releaseHandles: mcpReleaseHandles,
   });
 
   // The library read surfaces back both the tools' get_item and the add
@@ -132,6 +177,8 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
       logger: deps.logger,
     }),
     manage: mcpManageService,
+    grab: mcpGrabService,
+    releaseHandles: mcpReleaseHandles,
     logger: deps.logger,
   };
   routes.signedIn(

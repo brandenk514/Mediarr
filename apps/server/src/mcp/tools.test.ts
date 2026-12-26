@@ -24,6 +24,8 @@ import type {
   MusicArtistLibraryRow,
 } from '@mediarr/module-music';
 import type { MovieDetailRow } from '@mediarr/module-movies';
+import { DownloadClientError } from '../download-clients/service.js';
+import { GrabError } from '../grabs/service.js';
 import type { Logger } from '../lib/logger.js';
 import { ManagementError } from '../management/service.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
@@ -36,6 +38,8 @@ import type {
   AddSeriesOutcome,
 } from './add-request.js';
 import type { McpManageService } from './manage.js';
+import { McpGrabError } from './grab.js';
+import type { ReleaseHandleStore } from './release-handle.js';
 import {
   createMcpTools,
   type McpToolContext,
@@ -248,6 +252,41 @@ const indexerRelease = {
   category: 5040,
 };
 
+/** The neutral grab outcome (#504): a valid MCP_GRAB_RESPONSE payload the
+ * neutral stub answers, so registration-level calls succeed like the other
+ * neutral stubs. */
+function neutralGrabOutcome() {
+  return {
+    module: 'tv' as const,
+    id: SERIES_ID,
+    title: 'Severance S01E04 1080p',
+    size: 1_234_567,
+    seeders: 4,
+    category: 5040,
+    clientId: 'client-1',
+    clientName: 'Transmission',
+    torrentId: 'abc',
+    status: 'sent' as const,
+    reason: null,
+    createdAt: CREATED_AT_ISO,
+  };
+}
+
+/** In-memory release-handle store fake (#504): the mint/resolve surface
+ * without Redis; the tests read `values` to assert what search minted. */
+function fakeReleaseHandleStore(): ReleaseHandleStore & { values: Map<string, string> } {
+  const values = new Map<string, string>();
+  return {
+    values,
+    async get(handle) {
+      return values.get(handle) ?? null;
+    },
+    async put(handle, value) {
+      values.set(handle, value);
+    },
+  };
+}
+
 /** Neutral stubs: transport-level tests never drive a tool, and the
  * behaviour tests override exactly what they assert on. */
 function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
@@ -298,6 +337,10 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
       triggerMetadataRefresh: async () => 'job-id',
       triggerRegrade: async () => 'job-id',
     },
+    /** Neutral grab stub (#504): the grab-tool tests override what they assert on. */
+    grab: { grab: async () => neutralGrabOutcome() },
+    /** In-memory handle store (#504): mint/resolve without Redis. */
+    releaseHandles: fakeReleaseHandleStore(),
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     ...overrides,
   };
@@ -326,7 +369,7 @@ function expectToolError(result: CallToolResult, code: string): void {
 
 describe('MCP read tools (issue #217)', () => {
   describe('registration', () => {
-    it('registers the read, add and manage tools in order, each with an agent-facing description', () => {
+    it('registers the read, add, manage and grab tools in order, each with an agent-facing description', () => {
       const tools = createMcpTools(stubDeps());
       expect(tools.map((t) => t.name)).toEqual([
         'search_library',
@@ -346,6 +389,7 @@ describe('MCP read tools (issue #217)', () => {
         'trigger_import',
         'trigger_metadata_refresh',
         'trigger_regrade',
+        'grab_release',
       ]);
       for (const definition of tools) {
         expect(definition.description.length).toBeGreaterThan(0);
@@ -373,6 +417,7 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('trigger_import')).toEqual(['module']);
       expect(shapeOf('trigger_metadata_refresh')).toEqual(['module']);
       expect(shapeOf('trigger_regrade')).toEqual(['module']);
+      expect(shapeOf('grab_release')).toEqual(['module', 'id', 'releaseHandle']);
     });
   });
 
@@ -819,20 +864,55 @@ describe('MCP read tools (issue #217)', () => {
       });
 
       expect(search).toHaveBeenCalledWith({ query: 'severance', mediaType: 'tv' });
-      expect(payload(result)).toEqual({
-        results: [
-          {
-            title: 'Severance S01E04 1080p',
-            size: 1_234_567,
-            seeders: 4,
-            leechers: 0,
-            category: 5040,
-          },
-        ],
-        errors: [{ indexerId: 'idx-1', code: 'timeout' }],
-        total: 1,
-        truncated: false,
+      const body = payload(result) as {
+        results: Record<string, unknown>[];
+        errors: unknown[];
+        total: number;
+        truncated: boolean;
+      };
+      expect(body.errors).toEqual([{ indexerId: 'idx-1', code: 'timeout' }]);
+      expect(body.total).toBe(1);
+      expect(body.truncated).toBe(false);
+      expect(body.results).toHaveLength(1);
+      const release = body.results[0];
+      expect(release).toBeDefined();
+      expect(release).toMatchObject({
+        title: 'Severance S01E04 1080p',
+        size: 1_234_567,
+        seeders: 4,
+        leechers: 0,
+        category: 5040,
       });
+      // Issue #504's handoff: the handle stands in for the stripped fields.
+      expect(release?.releaseHandle).toEqual(expect.any(String));
+      expect(release).not.toHaveProperty('downloadUrl');
+      expect(release).not.toHaveProperty('guid');
+    });
+
+    it('mints a handle per returned release, bound to the searching user', async () => {
+      const releaseHandles = fakeReleaseHandleStore();
+      const deps = stubDeps({
+        indexerSearch: {
+          search: async () => ({
+            results: [indexerRelease, { ...indexerRelease, title: 'Severance S01E04 720p' }],
+            errors: [],
+          }),
+        },
+        releaseHandles,
+      });
+      const ctx: McpToolContext = { userId: SERIES_ID, username: 'agent-owner', role: 'user' };
+
+      const result = await tool(deps, 'search_releases').run({ query: 'x', module: 'tv' }, ctx);
+
+      expect(result.isError).toBeUndefined();
+      expect(releaseHandles.values.size).toBe(2);
+      const entries = [...releaseHandles.values.values()].map(
+        (raw) =>
+          JSON.parse(raw) as { userId: string; release: { title: string; downloadUrl: string } },
+      );
+      expect(entries.map((entry) => entry.userId)).toEqual([ctx.userId, ctx.userId]);
+      // The stored snapshot keeps the credential-bearing fields the output strips.
+      expect(entries[0]?.release.downloadUrl).toBe('magnet:xt=urn:btih:abc');
     });
 
     it('never shows credentials carried by download links or guids', async () => {
@@ -1559,5 +1639,126 @@ describe('MCP manage tools (issue #220)', () => {
       'internal_error',
     );
     expect(errorSpy).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('MCP grab tool (issue #504)', () => {
+  const GRAB_ADMIN: McpToolContext = {
+    userId: SERIES_ID,
+    username: 'admin-owner',
+    role: 'admin',
+  };
+  const GRAB_USER: McpToolContext = {
+    userId: MOVIE_ID,
+    username: 'agent-owner',
+    role: 'user',
+  };
+
+  const runGrab = (deps: McpToolDeps) =>
+    tool(deps, 'grab_release').run(
+      { module: 'tv', id: SERIES_ID, releaseHandle: 'handle-1' },
+      GRAB_ADMIN,
+    );
+
+  const grabThrowing = (error: Error) =>
+    stubDeps({
+      grab: {
+        grab: async () => {
+          throw error;
+        },
+      },
+    });
+
+  it('forbids non-admin callers and missing contexts', async () => {
+    const deps = stubDeps();
+
+    const gated = await tool(deps, 'grab_release').run(
+      { module: 'tv', id: SERIES_ID, releaseHandle: 'handle-1' },
+      GRAB_USER,
+    );
+    expectToolError(gated, 'forbidden');
+
+    // A missing context fails closed like the other mutation tools'.
+    const ungated = await tool(deps, 'grab_release').run(
+      { module: 'tv', id: SERIES_ID, releaseHandle: 'handle-1' },
+      null,
+    );
+    expectToolError(ungated, 'forbidden');
+  });
+
+  it('grabs through the grab service and answers the safe DTO', async () => {
+    const outcome = neutralGrabOutcome();
+    const grab = vi.fn(async () => outcome);
+    const deps = stubDeps({ grab: { grab } });
+
+    const result = await runGrab(deps);
+
+    expect(grab).toHaveBeenCalledWith('tv', SERIES_ID, 'handle-1', GRAB_ADMIN.userId);
+    expect(payload(result)).toEqual(outcome);
+  });
+
+  it('answers release_expired when the handle resolves to nothing', async () => {
+    const deps = stubDeps({
+      grab: {
+        grab: async () => {
+          throw new McpGrabError('release_expired');
+        },
+      },
+    });
+
+    expectToolError(await runGrab(deps), 'release_expired');
+  });
+
+  it('passes the grab and download-client static codes through', async () => {
+    expectToolError(
+      await runGrab(grabThrowing(new GrabError(400, 'not_grabbable'))),
+      'not_grabbable',
+    );
+    expectToolError(
+      await runGrab(grabThrowing(new GrabError(400, 'no_default_client'))),
+      'no_default_client',
+    );
+    expectToolError(
+      await runGrab(grabThrowing(new DownloadClientError(400, 'add_rejected'))),
+      'add_rejected',
+    );
+    expectToolError(
+      await runGrab(grabThrowing(new DownloadClientError(502, 'unexpected_status_409'))),
+      'unexpected_status_409',
+    );
+
+    // An unmapped code escapes the whitelist: the guard answers it, logged.
+    const errorSpy = vi.fn();
+    const deps = stubDeps({
+      logger: { error: errorSpy } as unknown as Logger,
+      grab: {
+        grab: async () => {
+          throw new DownloadClientError(502, 'made_up_code');
+        },
+      },
+    });
+    expectToolError(await runGrab(deps), 'internal_error');
+    expect(errorSpy).toHaveBeenCalledOnce();
+  });
+
+  it('guards schema failures on the id and the handle', async () => {
+    const errorSpy = vi.fn();
+    const deps = stubDeps({ logger: { error: errorSpy } as unknown as Logger });
+
+    expectToolError(
+      await tool(deps, 'grab_release').run(
+        { module: 'tv', id: 'not-a-uuid', releaseHandle: 'handle-1' },
+        GRAB_ADMIN,
+      ),
+      'internal_error',
+    );
+    expectToolError(
+      await tool(deps, 'grab_release').run(
+        { module: 'tv', id: SERIES_ID, releaseHandle: '' },
+        GRAB_ADMIN,
+      ),
+      'internal_error',
+    );
+    expect(errorSpy).toHaveBeenCalledTimes(2);
   });
 });

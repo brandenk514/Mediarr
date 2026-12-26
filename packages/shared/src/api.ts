@@ -1862,9 +1862,14 @@ export type McpMissingResponse = z.infer<typeof MCP_MISSING_RESPONSE>;
  * A release as the MCP search_releases tool shows it. Private indexers and
  * proxies sign download links — and guids, which are often links too — with
  * the account's API key or passkey, and tool output ends up with a model
- * provider, so neither field leaves the server here.
+ * provider, so neither field leaves the server here. `releaseHandle` is the
+ * server-side handoff that replaces them (#504): grab_release resolves it
+ * back into the full snapshot, so an agent grabs exactly what it saw
+ * without ever holding the signed link.
  */
-export const MCP_RELEASE = INDEXER_RELEASE.omit({ downloadUrl: true, guid: true });
+export const MCP_RELEASE = INDEXER_RELEASE.omit({ downloadUrl: true, guid: true }).extend({
+  releaseHandle: z.string(),
+});
 export type McpRelease = z.infer<typeof MCP_RELEASE>;
 
 export const MCP_RELEASE_SEARCH_RESPONSE = INDEXER_SEARCH_RESPONSE.extend({
@@ -1872,6 +1877,28 @@ export const MCP_RELEASE_SEARCH_RESPONSE = INDEXER_SEARCH_RESPONSE.extend({
   ...MCP_PAGE_FIELDS,
 });
 export type McpReleaseSearchResponse = z.infer<typeof MCP_RELEASE_SEARCH_RESPONSE>;
+
+/**
+ * The MCP grab_release outcome (#504): the REST grab DTO minus the
+ * credential-bearing fields — downloadUrl and guid never reach tool output
+ * (the rule MCP_RELEASE enforces on searches). `module` + `id` name the
+ * tracked entity the release was grabbed for.
+ */
+export const MCP_GRAB_RESPONSE = z.object({
+  module: z.enum(['tv', 'movies', 'music', 'books']),
+  id: z.string(),
+  title: z.string(),
+  size: z.number().nullable(),
+  seeders: z.number().nullable(),
+  category: z.number().nullable(),
+  clientId: z.string(),
+  clientName: z.string(),
+  torrentId: z.string().nullable(),
+  status: GRAB_STATUS,
+  reason: DOWNLOAD_IMPORT_REASON.nullable(),
+  createdAt: z.string(),
+});
+export type McpGrabResponse = z.infer<typeof MCP_GRAB_RESPONSE>;
 
 /**
  * An MCP add-tool outcome (M16 slice D1, issue #218): `created` says

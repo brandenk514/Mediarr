@@ -1,13 +1,13 @@
 /**
- * HTTP-level tests for the MCP endpoint (issues #216/#217/#220): the
+ * HTTP-level tests for the MCP endpoint (issues #216/#217/#220/#504): the
  * stateless Streamable HTTP wiring on a bare express app behind the real
  * requireAuth chain — the bearer resolver stands in for the token service,
  * which is slice A's tested surface — with the SDK's own client driving the
  * protocol paths, exactly as an agent would. Slice C's read tools, slice
- * D's add tools and slice E's manage tools register through the real
- * createMcpServer over neutral stub deps, so these tests prove the wire
- * registration shape, both auth paths, and the mutation tools' admin role
- * gate end to end.
+ * D's add tools, slice E's manage tools and the grab tool of #504 register
+ * through the real createMcpServer over neutral stub deps, so these tests
+ * prove the wire registration shape, both auth paths, and the mutation
+ * tools' admin role gate end to end.
  */
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -26,6 +26,7 @@ import type { Logger } from '../lib/logger.js';
 import { SERVER_VERSION } from '../version.js';
 import { createMcpServer, MCP_INSTRUCTIONS, MCP_SERVER_NAME } from './server.js';
 import { mcpAuthContext } from './auth.js';
+import type { ReleaseHandleStore } from './release-handle.js';
 import type { McpToolDeps } from './tools.js';
 import { mcpRoutes } from './routes.js';
 
@@ -69,13 +70,45 @@ function fakeSessionStore(): SessionStore {
   };
 }
 
+/** The neutral grab outcome (#504): a valid MCP_GRAB_RESPONSE payload. */
+function neutralGrabOutcome() {
+  return {
+    module: 'tv' as const,
+    id: ADMIN_USER_ID,
+    title: 'Severance S01E04 1080p',
+    size: 1_234_567,
+    seeders: 4,
+    category: 5040,
+    clientId: 'client-1',
+    clientName: 'Transmission',
+    torrentId: 'abc',
+    status: 'sent' as const,
+    reason: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+/** In-memory release-handle store fake (#504): the mint/resolve surface
+ * without Redis. */
+function fakeReleaseHandleStore(): ReleaseHandleStore {
+  const values = new Map<string, string>();
+  return {
+    async get(handle) {
+      return values.get(handle) ?? null;
+    },
+    async put(handle, value) {
+      values.set(handle, value);
+    },
+  };
+}
+
 /**
  * Neutral tool deps for the registration-level assertions: every store
- * answers empty, the unconfigured providers are null, and the manage stub
- * answers neutrally, so createMcpServer registers the read, add and manage
- * tools without touching anything real. Each tool's behaviour is
- * tools.test.ts's job; the add stub answers provider_not_configured, which
- * is what an ungated add call produces.
+ * answers empty, the unconfigured providers are null, and the manage and
+ * grab stubs answer neutrally, so createMcpServer registers the read, add,
+ * manage and grab tools without touching anything real. Each tool's
+ * behaviour is tools.test.ts's job; the add stub answers
+ * provider_not_configured, which is what an ungated add call produces.
  */
 function stubToolDeps(): McpToolDeps {
   return {
@@ -124,6 +157,8 @@ function stubToolDeps(): McpToolDeps {
       triggerMetadataRefresh: async () => 'job-id',
       triggerRegrade: async () => 'job-id',
     },
+    grab: { grab: async () => neutralGrabOutcome() },
+    releaseHandles: fakeReleaseHandleStore(),
     logger: { error: vi.fn() } as unknown as Logger,
   };
 }
@@ -236,6 +271,7 @@ describe('MCP endpoint (issue #216)', () => {
       'trigger_import',
       'trigger_metadata_refresh',
       'trigger_regrade',
+      'grab_release',
     ]);
     const READ_TOOLS = new Set([
       'search_library',
@@ -247,17 +283,19 @@ describe('MCP endpoint (issue #216)', () => {
       'list_quality_profiles',
     ]);
     // The trigger tools queue work per call — not idempotent in effect,
-    // even though their fixed job ids/dedupe collapse concurrent ones.
-    const TRIGGER_TOOLS = new Set([
+    // even though their fixed job ids/dedupe collapse concurrent ones — and
+    // grab_release pushes a new grab per call (#504).
+    const NON_IDEMPOTENT_TOOLS = new Set([
       'trigger_import',
       'trigger_metadata_refresh',
       'trigger_regrade',
+      'grab_release',
     ]);
     for (const tool of tools.tools) {
       expect(tool.annotations).toEqual(
         READ_TOOLS.has(tool.name)
           ? { readOnlyHint: true }
-          : TRIGGER_TOOLS.has(tool.name)
+          : NON_IDEMPOTENT_TOOLS.has(tool.name)
             ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
             : { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       );
@@ -293,6 +331,11 @@ describe('MCP endpoint (issue #216)', () => {
         tools.tools.find((tool) => tool.name === 'trigger_import')?.inputSchema?.properties ?? {},
       ),
     ).toEqual(['module']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'grab_release')?.inputSchema?.properties ?? {},
+      ),
+    ).toEqual(['module', 'id', 'releaseHandle']);
 
     // The bearer path reaches real tool execution end to end.
     const missing = await client.callTool({ name: 'get_missing', arguments: {} });
@@ -395,6 +438,30 @@ describe('MCP endpoint (issue #216)', () => {
       arguments: { module: 'tv' },
     });
     expect(jsonText(triggered)).toEqual({ jobId: 'job-id' });
+    await adminClient.close();
+  });
+
+  it('gates the grab tool by role: user tokens are forbidden, admin tokens reach the service', async () => {
+    const { url } = await mount();
+    // The user-role token passes auth but not the tool gate.
+    const { client: userClient, transport: userTransport } = sdkClient(url);
+    await userClient.connect(userTransport);
+    const gated = await userClient.callTool({
+      name: 'grab_release',
+      arguments: { module: 'tv', id: ADMIN_USER_ID, releaseHandle: 'handle-1' },
+    });
+    expect(jsonText(gated)).toEqual({ error: 'forbidden' });
+    await userClient.close();
+
+    // The admin token passes the gate: the neutral grab stub answers the
+    // valid outcome, which only an ungated call can produce.
+    const { client: adminClient, transport: adminTransport } = sdkClient(url, ADMIN_TOKEN);
+    await adminClient.connect(adminTransport);
+    const grabbed = await adminClient.callTool({
+      name: 'grab_release',
+      arguments: { module: 'tv', id: ADMIN_USER_ID, releaseHandle: 'handle-1' },
+    });
+    expect(jsonText(grabbed)).toEqual(neutralGrabOutcome());
     await adminClient.close();
   });
 
