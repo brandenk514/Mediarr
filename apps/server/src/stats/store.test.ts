@@ -83,6 +83,15 @@ describe('stats store — module predicates (#510)', () => {
     expect(state).not.toContain('last_wanted_search_at');
   });
 
+  it('counts a media-server-linked album as had, not only as not missing', async () => {
+    const [state] = await run('music');
+    const have = state?.sql.split('count(*) filter')[1];
+    expect(have).toMatch(
+      /a\.monitored and al\.monitored\s+and \(al\.media_item_id is not null\s+or \(exists/,
+    );
+    expect(have).not.toContain('al.media_item_id is null');
+  });
+
   it('books use the wanted sweep rule at edition level, cooldown left out', async () => {
     const queries = await run('books');
     const state = sqlOf(queries, 0);

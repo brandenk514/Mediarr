@@ -256,9 +256,12 @@ const MISSING_HAVE: Record<StatsModuleId, { from: string; missing: string; have:
     missing: `a.monitored and al.monitored and al.media_item_id is null
       and (not exists (select 1 from music_tracks t where t.album_id = al.id)
         or exists (select 1 from music_tracks t where t.album_id = al.id and t.file_path is null))`,
-    have: `a.monitored and al.monitored and al.media_item_id is null
-      and exists (select 1 from music_tracks t where t.album_id = al.id)
-      and not exists (select 1 from music_tracks t where t.album_id = al.id and t.file_path is null)`,
+    // An album matched to a media-server item is in the library, whether or
+    // not its tracks have files here, as for movies and books.
+    have: `a.monitored and al.monitored
+      and (al.media_item_id is not null
+        or (exists (select 1 from music_tracks t where t.album_id = al.id)
+          and not exists (select 1 from music_tracks t where t.album_id = al.id and t.file_path is null)))`,
   },
   books: {
     from: 'book_books b join book_authors a on b.author_id = a.id',
