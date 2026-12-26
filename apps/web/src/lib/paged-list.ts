@@ -17,6 +17,9 @@ export interface PagedList<T> {
   /** The rows still belong to the previous search or page. */
   isStale: boolean;
   isError: boolean;
+  retry: () => void;
+  /** Loading again after an error. Only a list that had loaded before stays in error meanwhile. */
+  isRetrying: boolean;
 }
 
 /** One page of a list, for the search and page in the URL (#395). */
@@ -53,5 +56,8 @@ export function usePagedList<T>({
     setPage,
     isStale: result.isPlaceholderData,
     isError: result.isError,
+    // Not cancelling: a second click must not start a slow request over.
+    retry: () => void result.refetch({ cancelRefetch: false }),
+    isRetrying: result.isError && result.isFetching,
   };
 }

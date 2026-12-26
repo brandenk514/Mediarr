@@ -13,7 +13,7 @@ interface MessageProps {
  */
 export function ErrorMessage({ children, className = 'text-sm' }: MessageProps) {
   return (
-    <p role="alert" className={`${className} text-red-400`}>
+    <p role="alert" className={`${className} text-problem`}>
       {children}
     </p>
   );
@@ -21,7 +21,7 @@ export function ErrorMessage({ children, className = 'text-sm' }: MessageProps) 
 
 export function SuccessMessage({ children, className = 'text-sm' }: MessageProps) {
   return (
-    <p role="status" className={`${className} text-emerald-400`}>
+    <p role="status" className={`${className} text-good`}>
       {children}
     </p>
   );
