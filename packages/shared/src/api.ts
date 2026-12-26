@@ -2694,7 +2694,8 @@ export type StatsModuleStatsDto = z.infer<typeof STATS_MODULE_STATS_DTO>;
  * One row of the per-series completion list (#262). Uses the shared
  * have/missing definitions rather than TV_SERIES_STATS_DTO, whose withFile
  * counts specials and unaired episodes and whose ratio can pass 100% —
- * #510 rejected that for the same reason.
+ * #510 rejected that for the same reason. Every series appears, the list
+ * sorted by title; a series with nothing tracked answers 0/0.
  */
 export const STATS_SERIES_COMPLETION_DTO = z.object({
   seriesId: z.string(),
