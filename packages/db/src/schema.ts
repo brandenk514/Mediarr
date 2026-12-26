@@ -4,6 +4,7 @@ import {
   pgTable,
   bigint,
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -735,6 +736,41 @@ export const downloadGrabEpisodes = pgTable(
     // The in-flight dedupe queries by episode.
     index().on(table.episodeId),
   ],
+);
+
+// Daily library-stats rollup (M18, issue #260): one row per module per UTC
+// day, written by the stats-snapshot job (#263). History only — current
+// stats stay computed live, so a row is never a second source of truth.
+// `module` is text, like media_libraries.module_id, so future modules (#430,
+// #469) need no enum change; the unique (module, day) key is what makes the
+// snapshot's upsert-on-day idempotent (#510).
+export const libraryStatsDaily = pgTable(
+  'library_stats_daily',
+  {
+    module: text('module').notNull(),
+    day: date('day').notNull(),
+    // Titles in the library: at least one file or media-server item. The
+    // growth chart counts titles, while the state counts below count the
+    // module's file-state unit (episodes for TV, movies, albums, books).
+    titles: integer('titles').notNull(),
+    // The module's counts by state, per the #510 definitions.
+    totalItems: integer('total_items').notNull(),
+    haveFile: integer('have_file').notNull(),
+    missing: integer('missing').notNull(),
+    monitored: integer('monitored').notNull(),
+    // Total playtime in ms (music tracks); 0 for modules without playtime.
+    playtimeMs: bigint('playtime_ms', { mode: 'number' }).notNull(),
+    // Bytes grabbed during this UTC day, failed grabs and null sizes left
+    // out (#510). A per-day figure, never a running total: grab rows are
+    // deleted with their download client, album or book, so an all-time
+    // total could go down.
+    grabbedBytes: bigint('grabbed_bytes', { mode: 'number' }).notNull(),
+    // Grabs of that day whose release reported no size (#510).
+    grabbedUnknownSize: integer('grabbed_unknown_size').notNull(),
+    // Titles added during this UTC day (the #510 added-date rule).
+    titlesAdded: integer('titles_added').notNull(),
+  },
+  (table) => [unique().on(table.module, table.day)],
 );
 
 export const settings = pgTable('settings', {
