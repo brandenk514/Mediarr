@@ -81,7 +81,9 @@ export interface TmdbTransportOptions {
 export interface TmdbTransport {
   /**
    * GETs one TMDB v3 endpoint and resolves with its body validated against
-   * `schema`. Failures throw TmdbError with a static reason code; a
+   * `schema`. The cache and the in-flight map hold the unparsed body, so
+   * callers that read one URL with different schemas each get their own
+   * fields. Failures throw TmdbError with a static reason code; a
    * malformed numeric path segment throws TypeError before any request
    * leaves.
    */
@@ -167,12 +169,12 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
   // lastRequestAt and fire together (#299).
   let throttleTail: Promise<void> = Promise.resolve();
   let queuedRequests = 0;
-  // Lookups under way, by URL, so identical parallel calls share one slot.
+  // Requests under way, by URL, so identical parallel calls share one slot.
   const inFlight = new Map<string, Promise<unknown>>();
 
-  function shareInFlight<T>(url: string, load: () => Promise<T>): Promise<T> {
+  function shareInFlight(url: string, load: () => Promise<unknown>): Promise<unknown> {
     const pending = inFlight.get(url);
-    if (pending) return pending as Promise<T>;
+    if (pending) return pending;
     const started = load().finally(() => {
       inFlight.delete(url);
     });
@@ -242,7 +244,7 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
     cache.set(url, { expiresAt: now() + cacheTtlMs, value });
   }
 
-  async function fetchAndCache<T>(url: string, schema: z.ZodType<T>): Promise<T> {
+  async function fetchBody(url: string): Promise<unknown> {
     const response = await throttledFetch(url);
 
     if (response.status === 404) {
@@ -258,18 +260,18 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
       throw new TmdbError('upstream');
     }
 
-    let body: unknown;
     try {
-      body = await response.json();
+      return await response.json();
     } catch {
       throw new TmdbError('invalid_response');
     }
+  }
+
+  function parseBody<T>(body: unknown, schema: z.ZodType<T>): T {
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       throw new TmdbError('invalid_response');
     }
-
-    setCached(url, parsed.data);
     return parsed.data;
   }
 
@@ -282,9 +284,13 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
     const cached = cache.get(url);
     const timestamp = now();
     if (cached && cached.expiresAt > timestamp) {
-      return cached.value as T;
+      return parseBody(cached.value, schema);
     }
-    return shareInFlight(url, () => fetchAndCache(url, schema));
+    const body = await shareInFlight(url, () => fetchBody(url));
+    const value = parseBody(body, schema);
+    // Only a body that parsed is cached, so a malformed one is fetched again.
+    setCached(url, body);
+    return value;
   }
 
   return { getJson };

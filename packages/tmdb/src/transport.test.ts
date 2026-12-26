@@ -183,6 +183,35 @@ describe('createTmdbTransport — caching', () => {
     expect(urls).toHaveLength(2);
   });
 
+  it('gives each caller its own fields when they read one URL with different schemas', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: { ok: true, title: 'Dune' } }]);
+    const client = transport({ fetchImpl: impl });
+    const titleSchema = z.object({ title: z.string() });
+
+    // In parallel, sharing one request, and then from the cache.
+    const [ok, title] = await Promise.all([
+      client.getJson(['movie', 1], schema),
+      client.getJson(['movie', 1], titleSchema),
+    ]);
+    expect(ok).toEqual({ ok: true });
+    expect(title).toEqual({ title: 'Dune' });
+    expect(await client.getJson(['movie', 1], schema)).toEqual({ ok: true });
+    expect(await client.getJson(['movie', 1], titleSchema)).toEqual({ title: 'Dune' });
+    expect(urls).toHaveLength(1);
+  });
+
+  it('fetches again after a body that did not match the schema', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: { nope: true } },
+      { status: 200, body: BODY },
+    ]);
+    const client = transport({ fetchImpl: impl });
+
+    await expectReason(client.getJson(['tv', 1], schema), 'invalid_response');
+    expect(await client.getJson(['tv', 1], schema)).toEqual(BODY);
+    expect(urls).toHaveLength(2);
+  });
+
   it('does not cache failures', async () => {
     const { impl, urls } = fakeFetch([
       { status: 500, body: BODY },
