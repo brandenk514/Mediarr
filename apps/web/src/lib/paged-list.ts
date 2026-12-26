@@ -17,6 +17,7 @@ export interface PagedList<T> {
   /** The rows still belong to the previous search or page. */
   isStale: boolean;
   isError: boolean;
+  retry: () => void;
 }
 
 /** One page of a list, for the search and page in the URL (#395). */
@@ -53,5 +54,6 @@ export function usePagedList<T>({
     setPage,
     isStale: result.isPlaceholderData,
     isError: result.isError,
+    retry: () => void result.refetch(),
   };
 }

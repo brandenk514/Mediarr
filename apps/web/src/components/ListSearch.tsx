@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { SearchField } from './fields';
 import { SEARCH_MAX_LENGTH, useSearchParam } from '../lib/list-params';
 
 const TYPING_PAUSE_MS = 300;
@@ -37,14 +38,13 @@ export function ListSearch({ label }: { label: string }) {
         send(text.trim());
       }}
     >
-      <input
-        type="search"
-        aria-label={label}
+      <SearchField
+        label={label}
         placeholder={`${label}…`}
         value={text}
         maxLength={SEARCH_MAX_LENGTH}
         onChange={(event) => setText(event.target.value)}
-        className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm outline-none focus:border-indigo-500 sm:max-w-sm"
+        className="sm:max-w-sm"
       />
     </form>
   );
