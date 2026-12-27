@@ -47,7 +47,7 @@ export default tseslint.config(
           // Punctuation, addresses within the app, and the name.
           words: { exclude: ['[0-9!-/:-@[-`{-~ ·]+', '/[a-z/]+', 'Mediarr'] },
           'object-properties': { exclude: ['[A-Z_-]+', 'queryKey'] },
-          callees: { exclude: ['t', 'form.get', 'kindText'] },
+          callees: { exclude: ['t', 'form.get', 'kindText', 'titleAddress'] },
           'jsx-attributes': {
             exclude: ['className', 'imageClassName', 'fallbackClassName', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],
           },
