@@ -11,7 +11,9 @@ export function TitleLink({ to, state, ...props }: Omit<LinkProps, 'to' | 'onCli
       state={popUpState ?? (state as unknown)}
       onClick={(event) => {
         // A double click must not open it twice: closing would show it again.
-        if (event.detail > 1) event.preventDefault();
+        // Pressing Enter twice doesn't count up, but the address has changed.
+        const isOpen = event.currentTarget.pathname === window.location.pathname;
+        if (event.detail > 1 || isOpen) event.preventDefault();
         // Safari doesn't focus links on click, and the pop-up returns the
         // focus to whatever had it.
         event.currentTarget.focus({ preventScroll: true });

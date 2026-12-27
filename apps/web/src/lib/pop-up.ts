@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
 import { matchPath, useLocation, useNavigate, type Location } from 'react-router-dom';
 
 /**
@@ -47,6 +47,10 @@ export function useClosePopUp(): () => void {
   const location = useLocation();
   const navigate = useNavigate();
   const isClosing = useRef(false);
+  // The way back can lead to the same title again, which must close as well.
+  useEffect(() => {
+    isClosing.current = false;
+  }, [location.key]);
   return () => {
     const current = popUpAt(location);
     // Going back takes a moment; a second Escape must not go back further.

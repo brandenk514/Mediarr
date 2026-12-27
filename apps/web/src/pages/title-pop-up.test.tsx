@@ -107,6 +107,40 @@ describe('a title opened from a list', () => {
     await noPopUp();
   });
 
+  it('opens once for Enter pressed twice before it shows', async () => {
+    const user = openAt('/movies');
+    const link = await movieLink(/Dune/);
+    // Clicks from the keyboard don't count up. Both land before React renders.
+    act(() => {
+      link.click();
+      link.click();
+    });
+    await popUp('Dune');
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe('/movies');
+  });
+
+  it('can be closed again when the same title lies before it in the history', async () => {
+    const page = { pathname: '/movies', search: '', hash: '', state: null, key: 'list' };
+    const entry = (key: string) => ({ usr: { page, steps: 1 }, key });
+    window.history.pushState(null, '', '/movies');
+    window.history.pushState(entry('first'), '', '/movies/dune');
+    window.history.pushState(entry('second'), '', '/movies/dune');
+    render(<App />);
+    const user = userEvent.setup();
+    await popUp('Dune');
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(window.history.state).toMatchObject({ key: 'first' }));
+    await popUp('Dune');
+    // The router renders the entry a moment after the address changes.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe('/movies');
+  });
+
   it('comes back with Forward', async () => {
     const user = openAt('/movies');
     await user.click(await movieLink(/Dune/));
