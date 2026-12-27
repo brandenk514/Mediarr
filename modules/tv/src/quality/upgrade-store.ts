@@ -47,7 +47,9 @@ export interface TvUpgradeStore {
   /**
    * One page by series, season and episode, and how to count all pages.
    * Episodes that aren't monitored and specials are left out, as they are of
-   * the missing list. A search looks at the series and episode titles.
+   * the missing list. So is every episode of a series that isn't monitored:
+   * its switch leaves the episodes' own flags alone, and nothing in the UI can
+   * change those. A search looks at the series and episode titles.
    */
   listUpgradeCandidates(query?: ListQuery): Promise<{
     rows: TvUpgradeCandidateRow[];
@@ -129,6 +131,7 @@ export function createTvUpgradeStore(db: MediarrDb): TvUpgradeStore {
         : [and(usesProfile(profile, profiles), inArray(gradedAs, names))];
     });
     return and(
+      eq(schema.tvSeries.monitored, true),
       eq(schema.tvEpisodes.monitored, true),
       ne(schema.tvSeasons.seasonNumber, 0),
       or(isNotNull(schema.tvEpisodes.mediaItemId), isNotNull(schema.tvEpisodes.filePath)),

@@ -58,6 +58,8 @@ async function listWith(profiles: TvUpgradeProfile[]) {
 describe('listUpgradeCandidates', () => {
   it('leaves out specials and episodes that are not monitored or have no file', async () => {
     const { sql } = await listWith([profile()]);
+    // Both flags: switching a series off leaves its episodes' own flags on.
+    expect(sql).toContain('"tv_series"."monitored" =');
     expect(sql).toContain('"tv_seasons"."season_number" <>');
     expect(sql).toContain('"tv_episodes"."monitored" =');
     expect(sql).toMatch(/"media_item_id" is not null or "tv_episodes"\."file_path" is not null/);
