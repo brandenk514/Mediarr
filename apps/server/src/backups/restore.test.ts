@@ -608,13 +608,17 @@ describe('applyArchiveDefault (#569)', () => {
     expect(chunks.join('')).not.toContain(ROLLBACK_SENTINEL_SQL);
   });
 
-  it('writes the rollback sentinel when pg_restore dies mid-archive, and labels the tools\' stderr', async () => {
+  it('writes the rollback sentinel — ending the open COPY first — when pg_restore dies mid-archive, and labels the tools\' stderr', async () => {
     const dumper = fakeProc();
     const loader = fakeProc();
     mockToolPair(dumper, loader);
 
     const pending = applyArchiveDefault('/tmp/backup.dump', { PGDATABASE: 'mediarr' });
-    dumper.stdout.write('CREATE TABLE public.users (n int);\n');
+    // The death the review found: pg_restore stops mid-COPY — the stream
+    // ends inside a data row, no terminator, and a cut in a trailing text
+    // column would make the partial row plus the sentinel a valid row that
+    // commits the half-restored database (#569 review).
+    dumper.stdout.write('COPY public.movies (id, title, backdrop_path) FROM stdin;\n41\tMovie 41\t/backdro');
     dumper.stderr.write('pg_restore: error: boom\n');
     loader.stderr.write('psql: error: unexpected end of copy file format\n');
     await new Promise((resolve) => setImmediate(resolve));
@@ -635,6 +639,10 @@ describe('applyArchiveDefault (#569)', () => {
     // The sentinel is psql's last input: it always errors, so the single
     // transaction rolls the emptying — and any partial archive — back.
     expect(chunks[chunks.length - 1]).toBe(ROLLBACK_SENTINEL_SQL);
+    // The partial row is terminated and the COPY ended before the statement
+    // that errors arrives: fed as COPY data it would be swallowed, and the
+    // half-restored database would commit behind the "unchanged" report.
+    expect(chunks.join('')).toContain('/backdro\n\\.\nSELECT * FROM ci_pg_restore_failed_sentinel;\n');
   });
 
   it('reports a tool that never started as null codes', async () => {
@@ -758,7 +766,13 @@ describe('runRestore the restore itself (#569)', () => {
     expect(PRE_RESTORE_SQL).toBe(
       'DROP SCHEMA IF EXISTS public CASCADE;\nDROP SCHEMA IF EXISTS drizzle CASCADE;\nCREATE SCHEMA public;',
     );
-    expect(ROLLBACK_SENTINEL_SQL).toBe('SELECT * FROM ci_pg_restore_failed_sentinel;');
+    // The sentinel ends any COPY the stream left open before the statement
+    // that errors: pg_restore --list reads only the archive's table of
+    // contents, so a partly copied backup reaches psql mid-COPY, and a
+    // sentinel arriving as COPY data is swallowed — with the cut in a
+    // trailing text column the half-restored database commits behind the
+    // "unchanged" report (#569 review).
+    expect(ROLLBACK_SENTINEL_SQL).toBe('\n\\.\nSELECT * FROM ci_pg_restore_failed_sentinel;\n');
   });
 
   it('never lets the database password reach a report line or the summary', async () => {

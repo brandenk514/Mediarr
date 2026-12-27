@@ -784,6 +784,181 @@ jobs:
             -c 'DROP EVENT TRIGGER IF EXISTS ci_abort' \
             -c 'DROP FUNCTION IF EXISTS ci.ci_abort_on_create_table()' \
             -c 'DROP SCHEMA IF EXISTS ci CASCADE'
+      - name: A cut-off backup is refused and the database is unchanged (#569)
+        run: |
+          set -uo pipefail
+          # pg_restore --list reads only the archive table of contents, so a
+          # partly copied backup passes it and dies mid-COPY — and psql ends a
+          # copy at the end of its input and commits, so a sentinel arriving
+          # while psql reads COPY data is data, not SQL: with the cut in a
+          # trailing text column, the half-restored database commits behind the
+          # "the database is unchanged" report (#569 review). The sentinel ends
+          # the copy first. This cuts a real backup inside a long
+          # movies.backdrop_path value — migration 0035 added that column last,
+          # so it is the COPY row trailing column — and pins the rollback with
+          # the row counts before and after.
+          src_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_cut_src
+          cut_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_cut
+          psql "$DATABASE_URL" -c 'CREATE DATABASE mediarr_cut_src OWNER mediarr' -c 'CREATE DATABASE mediarr_cut OWNER mediarr' || {
+            echo "::error::The cut-test databases were not created"
+            exit 1
+          }
+          # The source: this release schema, restored through the command
+          # itself, then a movies table the cut can land in — many rows whose
+          # trailing column is long and high-entropy, so the archive data
+          # region is that column.
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL="$src_url" -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js "$BACKUP_NAME" --yes 2>&1) || code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "$out"
+            echo "::error::The setup restore into the cut source failed"
+            exit 1
+          fi
+          docker run --rm --network host -e PGPASSWORD=ci-restore-secret-pw postgres:18-alpine \
+            psql -U mediarr -h localhost -d mediarr_cut_src -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO movies (title, overview, backdrop_path)
+                SELECT 'cut-movie-' || g, md5(g::text),
+                       md5(g::text) || md5((g + 100000)::text) || md5((g + 200000)::text)
+                         || md5((g + 300000)::text) || md5((g + 400000)::text) || md5((g + 500000)::text)
+                FROM generate_series(1, 8000) g" || {
+            echo "::error::The cut-source movies rows were not inserted"
+            exit 1
+          }
+          # The runner pg_dump is 16 and refuses the format postgres 18
+          # writes, so the dump runs through the same image as everywhere
+          # else here.
+          docker run --rm --network host -e PGPASSWORD=ci-restore-secret-pw postgres:18-alpine \
+            pg_dump --format=custom --no-password -U mediarr -h localhost -d mediarr_cut_src \
+            > "$BACKUP_DIR/backup-20200105T000000Z.dump" || {
+            echo "::error::The cut-source dump command failed"
+            exit 1
+          }
+          if [ ! -s "$BACKUP_DIR/backup-20200105T000000Z.dump" ]; then
+            echo "::error::The cut-source dump came out empty"
+            exit 1
+          fi
+          # The target: this release schema plus the operator data a
+          # half-restored commit would replace.
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL="$cut_url" -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js "$BACKUP_NAME" --yes 2>&1) || code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "$out"
+            echo "::error::The setup restore into the cut target failed"
+            exit 1
+          fi
+          docker run --rm --network host -e PGPASSWORD=ci-restore-secret-pw postgres:18-alpine \
+            psql -U mediarr -h localhost -d mediarr_cut -v ON_ERROR_STOP=1 \
+            -c 'CREATE TABLE ci_cut_probe (n int NOT NULL)' \
+            -c 'INSERT INTO ci_cut_probe SELECT g FROM generate_series(1, 50) g' \
+            -c "INSERT INTO movies (title) SELECT 'target-movie-' || g FROM generate_series(1, 50) g" \
+            -c "INSERT INTO tv_series (title) VALUES ('target-series')" || {
+            echo "::error::The cut-target operator data was not seeded"
+            exit 1
+          }
+          before=$(psql "$cut_url" -tAc \
+            "select (select count(*) from users), (select count(*) from movies), (select count(*) from tv_series), (select count(*) from ci_cut_probe)")
+          case "$before" in
+            "" | *[!0-9|]*)
+              echo "::error::The cut-target before-state query failed: $before"
+              exit 1
+              ;;
+          esac
+          # Find a cut that lands inside the movies COPY data, in the trailing
+          # column text: the table of contents and the migration journal must
+          # survive it (the command own checks), and the stream must end
+          # mid-row with the movies COPY header the last one — the shape that
+          # swallowed the old sentinel.
+          search_out=$(docker run --rm --network host -v "$BACKUP_DIR:/work" postgres:18-alpine sh -c '
+            set -u
+            dump=/work/backup-20200105T000000Z.dump
+            size=$(wc -c < "$dump")
+            fields=$(pg_restore --file=- "$dump" 2>/dev/null \
+              | sed -n "s/^COPY public\.movies (\(.*\)) FROM stdin;$/\1/p" \
+              | head -1 | awk -F"," "{print NF}")
+            if [ -z "$fields" ]; then
+              echo "the archive carries no movies COPY header"
+              exit 1
+            fi
+            echo "the archive carries $fields movies columns"
+            step=$((size / 20))
+            s=$((size / 5))
+            while [ "$s" -lt $((size - 1000)) ]; do
+              head -c "$s" "$dump" > /tmp/cut-probe.dump
+              pg_restore --list /tmp/cut-probe.dump > /dev/null 2>&1 || { s=$((s + step)); continue; }
+              pg_restore --data-only -n drizzle -t __drizzle_migrations -f - /tmp/cut-probe.dump \
+                > /tmp/cut-probe-journal.sql 2>/dev/null || { s=$((s + step)); continue; }
+              grep -q "^COPY drizzle\.__drizzle_migrations " /tmp/cut-probe-journal.sql || { s=$((s + step)); continue; }
+              pg_restore --file=- /tmp/cut-probe.dump > /tmp/cut-probe.sql 2>/dev/null
+              last=$(tail -c 8192 /tmp/cut-probe.sql | tail -n 1)
+              tabs=$(printf "%s" "$last" | awk -F"\t" "{print NF - 1}")
+              lastbyte=$(tail -c 1 /tmp/cut-probe.sql | od -An -tx1 | tr -d " \n")
+              lastcopy=$(grep "^COPY " /tmp/cut-probe.sql | tail -1)
+              case "$lastcopy" in
+                "COPY public.movies ("*)
+                  if [ "$tabs" = "$((fields - 1))" ] && [ "$lastbyte" != "0a" ]; then
+                    head -c "$s" "$dump" > /work/backup-20200106T000000Z.dump
+                    echo "the cut lands inside a movies backdrop_path value at byte $s of $size"
+                    echo "CUT=$s"
+                    exit 0
+                  fi
+                  ;;
+              esac
+              s=$((s + step))
+            done
+            echo "no cut landed inside the movies COPY data"
+            exit 1
+          ' 2>&1) || {
+            echo "$search_out"
+            echo "::error::The cut-off backup test could not place its cut — the test would prove nothing"
+            exit 1
+          }
+          echo "$search_out"
+          cut=$(sed -n "s/^CUT=//p" <<< "$search_out" | tail -1)
+          if [ -z "$cut" ]; then
+            echo "::error::The cut search printed no offset"
+            exit 1
+          fi
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL="$cut_url" -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js backup-20200106T000000Z.dump --yes 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::The cut-off backup restored"
+            exit 1
+          fi
+          grep -q "restore_failed" <<< "$out" || {
+            echo "::error::The cut-off backup was not refused as a failed restore"
+            exit 1
+          }
+          grep -q "the database is unchanged" <<< "$out" || {
+            echo "::error::The failed restore did not report the database unchanged"
+            exit 1
+          }
+          if grep -q "ci-restore-secret-pw" <<< "$out"; then
+            echo "::error::The database password reached the command output"
+            exit 1
+          fi
+          after=$(psql "$cut_url" -tAc \
+            "select (select count(*) from users), (select count(*) from movies), (select count(*) from tv_series), (select count(*) from ci_cut_probe)")
+          if [ "$after" != "$before" ]; then
+            echo "::error::The refused cut-off restore changed the database: $after instead of $before"
+            exit 1
+          fi
+          echo "the cut-off backup was refused and the database is unchanged"
       - name: An older backup replaces a newer database and migrates forward (#569)
         run: |
           set -uo pipefail

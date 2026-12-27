@@ -192,12 +192,26 @@ export const PRE_RESTORE_SQL = [
 ].join('\n');
 
 /**
- * Written to psql when pg_restore dies mid-archive: a statement that always
- * errors, so psql's single transaction rolls the emptying — and any partial
- * archive — back instead of committing whatever it happened to receive. The
- * relation name is deliberately one that cannot exist.
+ * Written to psql when pg_restore dies mid-archive: it ends any COPY the
+ * stream left open, then carries a statement that always errors, so psql's
+ * single transaction rolls the emptying — and any partial archive — back
+ * instead of committing whatever it happened to receive. The relation name
+ * is deliberately one that cannot exist.
+ *
+ * The terminator comes first because `pg_restore --list` only reads the
+ * archive's table of contents: a partly copied backup passes that check and
+ * dies mid-COPY, and psql is then still reading COPY data — where this
+ * string is data, not SQL. With the cut inside a trailing text column
+ * (movies.backdrop_path and its siblings — the columns migration 0035 added
+ * last), the half-sentinel merges into the partial row as a valid value,
+ * psql ends the copy at the end of its input, and the half-restored database
+ * commits behind the dead pg_restore's "the database is unchanged" (#569
+ * review: backups cut at 55%, 65% and 75% each replaced a database holding
+ * 50 movies and 1 series with a partial copy). Ending the copy first makes
+ * the sentinel arrive as SQL at every cut position; the partial row it
+ * terminates rolls back with everything else.
  */
-export const ROLLBACK_SENTINEL_SQL = 'SELECT * FROM ci_pg_restore_failed_sentinel;';
+export const ROLLBACK_SENTINEL_SQL = '\n\\.\nSELECT * FROM ci_pg_restore_failed_sentinel;\n';
 
 /**
  * pg_restore's SQL-output invocation: the archive is the POSITIONAL
@@ -238,7 +252,8 @@ export type ApplyArchive = (filePath: string, env: NodeJS.ProcessEnv) => Promise
  * a success leaves a database holding only what the backup holds.
  *
  * psql receives its COMMIT only after pg_restore exited zero: when
- * pg_restore dies first, the sentinel statement below makes psql error out,
+ * pg_restore dies first, the sentinel below — ending any COPY the stream
+ * left open before the statement that always errors — makes psql error out,
  * and its single transaction rolls the emptying back — a stream that ends
  * early must never commit as a half-restored database.
  */
