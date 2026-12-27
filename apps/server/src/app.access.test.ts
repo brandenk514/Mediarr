@@ -89,6 +89,8 @@ beforeAll(async () => {
     importLock: createImportLock(),
     backupService: {} as AppDeps['backupService'],
     backupStatus: {} as AppDeps['backupStatus'],
+    backupSchedule: {} as AppDeps['backupSchedule'],
+    syncBackupSchedule: {} as AppDeps['syncBackupSchedule'],
     enqueueJob: vi.fn(),
   });
   for (const [path, ...handlers] of use.mock.calls as unknown[][]) {

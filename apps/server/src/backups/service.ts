@@ -13,7 +13,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { sql } from 'drizzle-orm';
-import { BACKUP_DTO, type BackupDto } from '@mediarr/shared';
+import { BACKUP_DTO, type BackupDto, type BackupOrigin } from '@mediarr/shared';
 import type { MediarrDb } from '@mediarr/db';
 import type { Logger } from '../lib/logger.js';
 
@@ -119,8 +119,12 @@ export interface BackupService {
    * the next upgrade — the API returns these as warnings #571 can show.
    */
   storageWarnings(): Promise<string[]>;
-  /** Runs one backup to completion; throws BackupError with a static code. */
-  create(): Promise<BackupDto>;
+  /**
+   * Runs one backup to completion; throws BackupError with a static code.
+   * The origin (#570) is stamped into the manifest — retention counts and
+   * removes 'scheduled' backups by it; it defaults to 'manual'.
+   */
+  create(origin?: BackupOrigin): Promise<BackupDto>;
   /**
    * Every backup newest first: the ones with a manifest, plus manifest-less
    * dumps listed by their file alone (#569 restores). Throws when the
@@ -305,7 +309,7 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
       }
     },
 
-    async create(): Promise<BackupDto> {
+    async create(origin: BackupOrigin = 'manual'): Promise<BackupDto> {
       if (inProgress) {
         throw new BackupError(409, 'backup_in_progress');
       }
@@ -366,6 +370,9 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
             mediarrVersion: deps.mediarrVersion,
             schemaVersion: versions.schemaVersion,
             postgresVersion: versions.postgresVersion,
+            // Retention removes scheduled backups by this stamp (#570); a
+            // manifest from before #570 carries none and is never removed.
+            origin,
           };
           // The manifest is written BEFORE the dump gets its final name: a
           // file with its final name is then always complete, so the startup
