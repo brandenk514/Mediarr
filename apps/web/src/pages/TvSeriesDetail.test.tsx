@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -9,7 +9,9 @@ import { AuthProvider } from '../lib/auth';
 import type {
   TvMetadataSearchHit,
   TvQualityProfileDto,
-  TvSeriesDetailDto,
+  TvSeriesSeasonDto,
+  TvSeriesSeasonEpisodeDto,
+  TvSeriesSummaryDto,
   UserDto,
 } from '@mediarr/shared';
 
@@ -19,7 +21,9 @@ vi.mock('../lib/api', async (importOriginal) => {
     ...actual,
     api: {
       me: vi.fn(),
-      tvSeriesDetail: vi.fn(),
+      tvSeriesSummary: vi.fn(),
+      tvSeriesSeason: vi.fn(),
+      tvSeriesGrabs: vi.fn(),
       tvMetadataSearch: vi.fn(),
       tvReleasesSearch: vi.fn(),
       setSeriesMonitored: vi.fn(),
@@ -61,7 +65,7 @@ const HIT: TvMetadataSearchHit = {
   firstAiredAt: '2021-12-07',
 };
 
-function detailFixture(overrides: Partial<TvSeriesDetailDto> = {}): TvSeriesDetailDto {
+function detailFixture(overrides: Partial<TvSeriesSummaryDto> = {}): TvSeriesSummaryDto {
   return {
     id: 'series-1',
     title: 'Inside Job',
@@ -79,52 +83,66 @@ function detailFixture(overrides: Partial<TvSeriesDetailDto> = {}): TvSeriesDeta
     bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
     overview: 'A conspiracy-theory action comedy.',
     path: '/tv/Inside Job',
-    seasons: [
-      {
-        seasonNumber: 1,
-        episodes: [
-          {
-            episodeId: 'ep-1',
-            seasonNumber: 1,
-            episodeNumber: '1',
-            title: 'Pilot',
-            airDate: '2021-10-22T00:00:00.000Z',
-            stillUrl: null,
-            hasFile: true,
-            quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
-          },
-          {
-            episodeId: 'ep-2',
-            seasonNumber: 1,
-            episodeNumber: '2',
-            title: 'The Devil You Virus',
-            airDate: null,
-            stillUrl: null,
-            hasFile: false,
-            quality: null,
-          },
-        ],
-      },
-    ],
+    seasons: [{ seasonNumber: 1, episodes: 2, missing: 0 }],
+    newestSeason: 1,
     ...overrides,
   };
 }
 
+function episode(
+  episodeNumber: string,
+  overrides: Partial<TvSeriesSeasonEpisodeDto> = {},
+): TvSeriesSeasonEpisodeDto {
+  return {
+    episodeId: `ep-${episodeNumber}`,
+    seasonNumber: 1,
+    episodeNumber,
+    title: `Title ${episodeNumber}`,
+    airDate: '2021-10-22T00:00:00.000Z',
+    stillUrl: null,
+    hasFile: true,
+    quality: null,
+    state: 'inLibrary',
+    ...overrides,
+  };
+}
+
+function season(seasonNumber: number, episodes: TvSeriesSeasonEpisodeDto[]): TvSeriesSeasonDto {
+  return { seasonNumber, episodes };
+}
+
 function renderDetail() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const onUnknown = vi.fn();
+  render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <MemoryRouter initialEntries={['/tv/series/series-1']}>
           <Routes>
-            <Route path="/tv/series/:id" element={<TvSeriesDetail />} />
-            <Route path="/tv" element={<p>Series grid</p>} />
+            <Route path="/tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return { onUnknown };
 }
+
+/** Opens the pop-up on its second tab: Manage for admins, Details for everyone else. */
+async function renderManage(
+  user: ReturnType<typeof userEvent.setup>,
+  tab: 'Manage' | 'Details' = 'Manage',
+) {
+  renderDetail();
+  await user.click(await screen.findByRole('tab', { name: tab }));
+}
+
+/** What the Details list says next to a label. */
+function detailOf(label: string): HTMLElement {
+  return within(screen.getByText(label, { selector: 'dt' }).parentElement!).getByRole('definition');
+}
+
+const episodeRows = () => within(screen.getByRole('tabpanel')).queryAllByRole('listitem');
 
 /** The identify panel's open→search steps, repeated by several tests. */
 async function openIdentifyPanel(user: ReturnType<typeof userEvent.setup>) {
@@ -141,7 +159,9 @@ async function searchFor(
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
-  vi.mocked(api.tvSeriesDetail).mockReset();
+  vi.mocked(api.tvSeriesSummary).mockReset();
+  vi.mocked(api.tvSeriesSeason).mockReset();
+  vi.mocked(api.tvSeriesGrabs).mockReset();
   vi.mocked(api.tvMetadataSearch).mockReset();
   vi.mocked(api.tvReleasesSearch).mockReset();
   vi.mocked(api.setSeriesMonitored).mockReset();
@@ -150,7 +170,9 @@ beforeEach(() => {
   vi.mocked(api.qualityProfiles).mockReset();
   // Defaults: signed-in admin, a loaded detail, empty profile list and hits.
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
-  vi.mocked(api.tvSeriesDetail).mockResolvedValue(detailFixture());
+  vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture());
+  vi.mocked(api.tvSeriesSeason).mockResolvedValue(season(1, [episode('1'), episode('2')]));
+  vi.mocked(api.tvSeriesGrabs).mockResolvedValue({ grabs: [] });
   vi.mocked(api.tvMetadataSearch).mockResolvedValue([]);
   vi.mocked(api.tvReleasesSearch).mockResolvedValue({ results: [], errors: [] });
   vi.mocked(api.qualityProfiles).mockResolvedValue([]);
@@ -167,62 +189,167 @@ beforeEach(() => {
   });
 });
 
-describe('TV series detail page', () => {
-  it('renders the metadata header and the seasons tree', async () => {
+describe('the pop-up of a series (#590)', () => {
+  it('shows its status, facts and details', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(
+      detailFixture({
+        monitored: false,
+        seasons: [
+          { seasonNumber: 0, episodes: 1, missing: 0 },
+          { seasonNumber: 1, episodes: 10, missing: 1 },
+          { seasonNumber: 2, episodes: 10, missing: 2 },
+        ],
+      }),
+    );
     renderDetail();
 
+    const dialog = await screen.findByRole('dialog', { name: 'Inside Job' });
     expect(await screen.findByRole('heading', { name: 'Inside Job' })).toBeInTheDocument();
     expect(
-      screen.getByText('Returning Series · Netflix · First aired 2021-10-22'),
+      within(dialog).getByText('In your library · 3 episodes missing · Not monitored'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/23\/30 files · Default profile/)).toBeInTheDocument();
-    expect(screen.getByText('/tv/Inside Job')).toBeInTheDocument();
     expect(screen.getByText('A conspiracy-theory action comedy.')).toBeInTheDocument();
-    // The badge rides along on the header and the graded episode.
-    expect(screen.getAllByText('1080p · web')).toHaveLength(2);
+    // The specials are not a season of their own here.
+    for (const fact of ['2021 series', '2 seasons', '1080p · web', 'Netflix']) {
+      expect(screen.getByText(fact)).toBeInTheDocument();
+    }
 
-    expect(screen.getByRole('heading', { name: 'Season 1' })).toBeInTheDocument();
-    expect(screen.getByText('S01E01')).toBeInTheDocument();
-    expect(screen.getByText('Pilot')).toBeInTheDocument();
-    expect(screen.getByText('S01E02')).toBeInTheDocument();
-    expect(screen.getByText('The Devil You Virus')).toBeInTheDocument();
-    // The unaired episode shows an em dash, and the file dots follow hasFile.
-    expect(screen.getByText('—')).toBeInTheDocument();
-    expect(screen.getByTitle('On disk')).toBeInTheDocument();
-    expect(screen.getByTitle('No file')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Manage' }));
+    expect(detailOf('Status')).toHaveTextContent('Returning Series');
+    expect(detailOf('Network')).toHaveTextContent('Netflix');
+    expect(detailOf('First aired')).toHaveTextContent('October 22, 2021');
+    expect(detailOf('Files')).toHaveTextContent('23 of 30 episodes');
+    expect(detailOf('Quality profile')).toHaveTextContent('Default profile');
+    expect(detailOf('Folder')).toHaveTextContent('/tv/Inside Job');
+    expect(detailOf('TMDB')).toHaveTextContent('Matched');
   });
 
-  it('renders a poster when present and falls back to the initial tile', async () => {
-    vi.mocked(api.tvSeriesDetail).mockResolvedValue(
-      detailFixture({ posterUrl: 'https://image.invalid/inside-job.jpg' }),
-    );
-    renderDetail();
-
-    expect(await screen.findByRole('img', { name: 'Inside Job' })).toHaveAttribute(
-      'src',
-      'https://image.invalid/inside-job.jpg',
-    );
-  });
-
-  it('shows the not-found state on 404', async () => {
-    vi.mocked(api.tvSeriesDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
-    renderDetail();
-
-    expect(await screen.findByText('Series not found.')).toBeInTheDocument();
+  it('leaves an unknown series to the "not found" page', async () => {
+    vi.mocked(api.tvSeriesSummary).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+    const { onUnknown } = renderDetail();
+    await waitFor(() => expect(onUnknown).toHaveBeenCalled());
   });
 
   it('reports a load failure', async () => {
-    vi.mocked(api.tvSeriesDetail).mockRejectedValue(new Error('network down'));
+    vi.mocked(api.tvSeriesSummary).mockRejectedValue(new Error('network down'));
+    renderDetail();
+    expect(await screen.findByText('Could not load the series.')).toBeInTheDocument();
+  });
+});
+
+describe('the Episodes tab (#590)', () => {
+  it('gives each episode one state, and a row whatever is unknown about it', async () => {
+    vi.mocked(api.tvSeriesSeason).mockResolvedValue(
+      season(1, [
+        episode('1', {
+          title: 'Pilot',
+          quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+        }),
+        episode('2-3', { airDate: null }),
+        episode('4', { state: 'missing', hasFile: false }),
+        episode('5', { state: 'untracked', hasFile: false }),
+        episode('6', { state: 'notAired', hasFile: false, airDate: '2031-01-05T00:00:00.000Z' }),
+        episode('7', { state: 'notAired', hasFile: false, airDate: null, title: null }),
+      ]),
+    );
     renderDetail();
 
-    expect(await screen.findByText('Could not load the series.')).toBeInTheDocument();
+    await screen.findByText('Pilot');
+    expect(episodeRows().map((row) => [...row.querySelectorAll('p')].map((p) => p.textContent))).toEqual([
+      ['Episode 1 Pilot', 'October 22, 2021 · In your library · 1080p · web'],
+      ['Episode 2-3 Title 2-3', 'In your library'],
+      ['Episode 4 Title 4', 'Missing. Aired October 22, 2021'],
+      ['Episode 5 Title 5', 'No file · Aired October 22, 2021'],
+      ['Episode 6 Title 6', 'Airs January 5, 2031'],
+      ['Episode 7', 'No air date yet'],
+    ]);
+  });
+
+  it('opens on the newest season and loads the others when they are picked', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(
+      detailFixture({
+        seasons: [
+          { seasonNumber: 0, episodes: 1, missing: 0 },
+          { seasonNumber: 1, episodes: 10, missing: 0 },
+          { seasonNumber: 2, episodes: 8, missing: 3 },
+        ],
+        newestSeason: 2,
+      }),
+    );
+    vi.mocked(api.tvSeriesSeason).mockImplementation(async (_id, number) =>
+      season(number, [episode('1', { title: `First of ${number}` })]),
+    );
+    renderDetail();
+
+    const picker = await screen.findByRole('combobox', { name: 'Season' });
+    expect(picker).toHaveDisplayValue('Season 2');
+    expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Season 1',
+      'Season 2',
+      'Specials',
+    ]);
+    expect(screen.getByText('8 episodes · 3 missing')).toBeInTheDocument();
+    expect(await screen.findByText('First of 2')).toBeInTheDocument();
+    expect(api.tvSeriesSeason).toHaveBeenCalledTimes(1);
+
+    await user.selectOptions(picker, 'Specials');
+    expect(await screen.findByText('First of 0')).toBeInTheDocument();
+    expect(screen.getByText('1 episode')).toBeInTheDocument();
+    expect(api.tvSeriesSeason).toHaveBeenLastCalledWith('series-1', 0);
+
+    // Still picked after a look at the other tab.
+    await user.click(screen.getByRole('tab', { name: 'Manage' }));
+    await user.click(screen.getByRole('tab', { name: 'Episodes' }));
+    expect(screen.getByRole('combobox', { name: 'Season' })).toHaveDisplayValue('Specials');
+  });
+
+  it('shows the start of a long season, and the rest on request', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvSeriesSeason).mockResolvedValue(
+      season(1, Array.from({ length: 39 }, (_, index) => episode(String(index + 1)))),
+    );
+    renderDetail();
+
+    await screen.findByText('Title 10');
+    expect(episodeRows()).toHaveLength(10);
+    await user.click(screen.getByRole('button', { name: 'Show more episodes' }));
+    expect(episodeRows()).toHaveLength(39);
+    expect(episodeRows()[10]).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Show more episodes' })).not.toBeInTheDocument();
+  });
+
+  it('can try again when a season does not load', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvSeriesSeason).mockRejectedValueOnce(new Error('network down'));
+    renderDetail();
+
+    expect(await screen.findByText('Could not load the episodes.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Title 1')).toBeInTheDocument();
+  });
+
+  it('says so when there are no episodes', async () => {
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(
+      detailFixture({
+        seasons: [],
+        newestSeason: null,
+        stats: { total: 0, aired: 0, withFile: 0 },
+      }),
+    );
+    renderDetail();
+
+    expect(await screen.findByText(/^No episodes yet\./)).toBeInTheDocument();
+    expect(screen.getByText('No episodes in your library yet')).toBeInTheDocument();
+    expect(api.tvSeriesSeason).not.toHaveBeenCalled();
   });
 });
 
 describe('TV series management controls (issue #125)', () => {
   it('toggles series monitoring', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await renderManage(user);
 
     const toggle = await screen.findByRole('button', { name: 'Monitored' });
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -234,12 +361,12 @@ describe('TV series management controls (issue #125)', () => {
     const user = userEvent.setup();
     vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE]);
     // The invalidation refetch serves the assigned state, then the default.
-    vi.mocked(api.tvSeriesDetail)
+    vi.mocked(api.tvSeriesSummary)
       .mockResolvedValueOnce(detailFixture())
       .mockResolvedValueOnce(
         detailFixture({ qualityProfileId: 'qp-1', qualityProfileName: 'HD' }),
       );
-    renderDetail();
+    await renderManage(user);
 
     const select = await screen.findByRole('combobox', { name: 'Quality profile' });
     // The select stays disabled until the profile list lands — wait for an
@@ -247,19 +374,20 @@ describe('TV series management controls (issue #125)', () => {
     await screen.findByRole('option', { name: 'HD' });
     await user.selectOptions(select, 'qp-1');
     expect(api.setSeriesQualityProfile).toHaveBeenCalledWith('series-1', 'qp-1');
-    expect(await screen.findByText(/23\/30 files · HD/)).toBeInTheDocument();
+    await waitFor(() => expect(detailOf('Quality profile')).toHaveTextContent('HD'));
 
     await user.selectOptions(select, '');
     expect(api.setSeriesQualityProfile).toHaveBeenCalledWith('series-1', null);
   });
 
   it('hides the management controls from non-admin users', async () => {
+    const user = userEvent.setup();
     vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
-    vi.mocked(api.tvSeriesDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
-    renderDetail();
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture({ tmdbId: null }));
+    await renderManage(user, 'Details');
 
     // The needs-identify state stays visible — only the mutations are admin-only.
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
+    expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Quality profile' })).not.toBeInTheDocument();
     expect(
@@ -268,14 +396,78 @@ describe('TV series management controls (issue #125)', () => {
   });
 });
 
+describe('the Manage tab, after a look at the episodes', () => {
+  async function lookAtEpisodes(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('tab', { name: 'Episodes' }));
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Manage' }));
+  }
+
+  it('loads only once it is opened', async () => {
+    renderDetail();
+    await screen.findByText('Title 1');
+    expect(api.tvSeriesGrabs).not.toHaveBeenCalled();
+    expect(api.qualityProfiles).not.toHaveBeenCalled();
+  });
+
+  it('still has both searches with their results', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
+    await renderManage(user);
+    await user.click(await screen.findByRole('button', { name: 'Replace match' }));
+    await searchFor(user, 'Abbott');
+    await screen.findByText('Abbott Elementary');
+    const releases = screen.getByRole('textbox', { name: 'Release search query' });
+    await user.clear(releases);
+    await user.type(releases, 'Inside Job S01E02');
+    await user.click(screen.getByRole('button', { name: 'Search releases' }));
+    await screen.findByText('No releases found.');
+
+    await lookAtEpisodes(user);
+
+    expect(screen.getByRole('textbox', { name: 'TMDB search query' })).toHaveValue('Abbott');
+    expect(screen.getByText('Abbott Elementary')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Release search query' })).toHaveValue(
+      'Inside Job S01E02',
+    );
+    expect(screen.getByText('No releases found.')).toBeVisible();
+  });
+
+  it('says what a replacement did that finished meanwhile', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
+    let finish = () => {};
+    vi.mocked(api.identifySeriesTmdbId).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ seriesId: 'series-1', tmdbId: HIT.tmdbId, purged: 2, retained: 1 });
+        }),
+    );
+    await renderManage(user);
+    await user.click(await screen.findByRole('button', { name: 'Replace match' }));
+    await searchFor(user, 'Abbott');
+    await user.click(await screen.findByRole('button', { name: 'Replace' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+
+    await user.click(screen.getByRole('tab', { name: 'Episodes' }));
+    finish();
+    await waitFor(() => expect(api.tvSeriesSummary).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole('tab', { name: 'Manage' }));
+    expect(
+      await screen.findByText('Removed 2 wrong-match episodes; kept 1 with files.'),
+    ).toBeVisible();
+  });
+});
+
 describe('TV series manual identify flow (issue #125)', () => {
   it('searches TMDB and identifies the series', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.tvSeriesDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture({ tmdbId: null }));
     vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
-    renderDetail();
+    await renderManage(user);
 
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
+    expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     await openIdentifyPanel(user);
     expect(screen.getByText(/arrive on the next metadata refresh/)).toBeInTheDocument();
 
@@ -294,12 +486,12 @@ describe('TV series manual identify flow (issue #125)', () => {
 
   it('surfaces identify conflicts with actionable text', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.tvSeriesDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture({ tmdbId: null }));
     vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
     vi.mocked(api.identifySeriesTmdbId).mockRejectedValue(
       new ApiError(409, { error: 'tmdb_id_conflict' }),
     );
-    renderDetail();
+    await renderManage(user);
 
     await openIdentifyPanel(user);
     await searchFor(user, 'Abbott');
@@ -310,11 +502,11 @@ describe('TV series manual identify flow (issue #125)', () => {
 
   it('explains when the metadata provider is not configured', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.tvSeriesDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture({ tmdbId: null }));
     vi.mocked(api.tvMetadataSearch).mockRejectedValue(
       new ApiError(503, { error: 'provider_not_configured' }),
     );
-    renderDetail();
+    await renderManage(user);
 
     await openIdentifyPanel(user);
     await searchFor(user, 'Abbott');
@@ -326,8 +518,8 @@ describe('TV series manual identify flow (issue #125)', () => {
 
   it('reports when the search has no matches', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.tvSeriesDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
-    renderDetail();
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture({ tmdbId: null }));
+    await renderManage(user);
 
     await openIdentifyPanel(user);
     await searchFor(user, 'zzz');
@@ -339,7 +531,7 @@ describe('TV series manual identify flow (issue #125)', () => {
 describe('TV series replace-match flow (issue #132)', () => {
   it('offers replace on matched series and names the current match', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await renderManage(user);
 
     const trigger = await screen.findByRole('button', { name: 'Replace match' });
     await user.click(trigger);
@@ -348,8 +540,9 @@ describe('TV series replace-match flow (issue #132)', () => {
   });
 
   it('hides the replace control from non-admin users', async () => {
+    const user = userEvent.setup();
     vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
-    renderDetail();
+    await renderManage(user, 'Details');
 
     await screen.findByRole('heading', { name: 'Inside Job' });
     expect(screen.queryByRole('button', { name: 'Replace match' })).not.toBeInTheDocument();
@@ -364,7 +557,7 @@ describe('TV series replace-match flow (issue #132)', () => {
       purged: 2,
       retained: 1,
     });
-    renderDetail();
+    await renderManage(user);
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
@@ -391,7 +584,7 @@ describe('TV series replace-match flow (issue #132)', () => {
   it('canceling the confirmation fires no mutation', async () => {
     const user = userEvent.setup();
     vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
-    renderDetail();
+    await renderManage(user);
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
@@ -407,7 +600,7 @@ describe('TV series replace-match flow (issue #132)', () => {
   it('stays silent when a replacement changed no episodes', async () => {
     const user = userEvent.setup();
     vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
-    renderDetail();
+    await renderManage(user);
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
@@ -426,7 +619,7 @@ describe('TV series replace-match flow (issue #132)', () => {
     vi.mocked(api.identifySeriesTmdbId).mockRejectedValue(
       new ApiError(409, { error: 'tmdb_id_conflict' }),
     );
-    renderDetail();
+    await renderManage(user);
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
@@ -467,7 +660,7 @@ describe('release search panel (issue #140)', () => {
       ],
       errors: [{ indexerId: 'ix-1', code: 'rate_limited' }],
     });
-    renderDetail();
+    await renderManage(user);
 
     // The query starts as the series title; searching uses it as-is.
     const input = await screen.findByRole('textbox', { name: 'Release search query' });
@@ -487,7 +680,7 @@ describe('release search panel (issue #140)', () => {
 
   it('edits the query before searching for a specific episode', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await renderManage(user);
 
     const input = await screen.findByRole('textbox', { name: 'Release search query' });
     await user.clear(input);
@@ -503,7 +696,7 @@ describe('release search panel (issue #140)', () => {
     vi.mocked(api.tvReleasesSearch).mockRejectedValue(
       new ApiError(503, { error: 'indexer_search_unavailable' }),
     );
-    renderDetail();
+    await renderManage(user);
 
     await user.click(await screen.findByRole('button', { name: 'Search releases' }));
     expect(

@@ -113,13 +113,17 @@ const { createDb, runMigrations, schema } = await import('@mediarr/db');
 const {
   TV_SERIES_DETAIL_DTO,
   TV_SERIES_LIST_RESPONSE_DTO,
+  TV_SERIES_SUMMARY_DTO,
 } = await import('@mediarr/shared');
 const {
+  createTvCalendarStore,
   createTvSeriesStore,
   createTvRefreshStore,
   runTvMetadataRefresh,
+  toSeasonDto,
   toSeriesDetailDto,
   toSeriesListItemDto,
+  toSeriesSummaryDto,
 } = await import('@mediarr/module-tv');
 const { createTvSeriesAdminStore } = await import('../apps/server/dist/tv-series/store.js');
 const { createTvSeriesService } = await import('../apps/server/dist/tv-series/service.js');
@@ -312,6 +316,8 @@ checkEqual(
     qualityProfileId: null,
     qualityProfileName: null,
     posterUrl: null,
+    backdropUrl: null,
+    backdropUrlLarge: null,
     status: null,
     network: null,
     firstAiredAt: null,
@@ -323,6 +329,7 @@ checkEqual(
 // this shape and nothing more (no overview/path on grid rows).
 const listDto = TV_SERIES_LIST_RESPONSE_DTO.parse({
   series: list.map((row) => toSeriesListItemDto(row)),
+  total: await seriesStore.countSeries(),
 });
 checkEqual('the list DTO carries the stats and profile name', listDto.series[0]?.stats, {
   total: 5,
@@ -388,6 +395,39 @@ checkEqual(
 );
 checkEqual('firstAiredAt is null until the backfill runs', detailDto.firstAiredAt, null);
 
+step('getSeriesSummary and listSeasonEpisodes: the series in parts (#590)');
+// Aired without files: a special, and an episode that isn't monitored. The
+// missing list leaves out both, and so must the summary.
+const trackedS0 = await seedSeason(trackedId, 0);
+await seedEpisode(trackedS0, '1', { title: 'Special', airDate: aired(0.5) });
+await seedEpisode(trackedS2, '2', { title: 'Unmonitored', airDate: aired(0.5), monitored: false });
+const summary = TV_SERIES_SUMMARY_DTO.parse(
+  toSeriesSummaryDto(await seriesStore.getSeriesSummary(trackedId, now)),
+);
+checkEqual('each season is counted, and the newest regular one is named', [summary.seasons, summary.newestSeason], [
+  [
+    { seasonNumber: 0, episodes: 1, missing: 0 },
+    { seasonNumber: 1, episodes: 4, missing: 1 },
+    { seasonNumber: 2, episodes: 2, missing: 0 },
+  ],
+  2,
+]);
+checkEqual(
+  'the summary and the missing list count the same episodes',
+  summary.seasons.reduce((sum, season) => sum + season.missing, 0),
+  await createTvCalendarStore(db).countMissingEpisodes(now),
+);
+const statesOf = async (season) =>
+  toSeasonDto(season, await seriesStore.listSeasonEpisodes(trackedId, season, now), now).episodes.map(
+    (episode) => [episode.episodeNumber, episode.state],
+  );
+checkEqual('each episode has one state', [await statesOf(0), await statesOf(1), await statesOf(2)], [
+  [['1', 'untracked']],
+  [['1', 'inLibrary'], ['2', 'missing'], ['3', 'notAired'], ['10', 'inLibrary']],
+  [['1', 'inLibrary'], ['2', 'untracked']],
+]);
+checkEqual('an unknown series has no summary', await seriesStore.getSeriesSummary(randomUUID(), now), null);
+
 const emptyDetail = await seriesStore.getSeriesDetail(emptyId, now);
 checkEqual('a series without seasons reports zero stats and an empty tree', [
   emptyDetail?.stats,
@@ -422,13 +462,13 @@ step('admin service: manual identify with conflict checks (#107 adoption reused)
 checkEqual(
   'a title-only series adopts a free provider id',
   await adminService.identifySeriesTmdbId(titleOnlyId, 12345),
-  { seriesId: titleOnlyId, tmdbId: 12345 },
+  { seriesId: titleOnlyId, tmdbId: 12345, purged: 0, retained: 0 },
 );
 checkEqual('the adoption persists', (await adminStore.getSeries(titleOnlyId))?.tmdbId, 12345);
 checkEqual(
   're-identifying to the same id is an idempotent no-op',
   await adminService.identifySeriesTmdbId(titleOnlyId, 12345),
-  { seriesId: titleOnlyId, tmdbId: 12345 },
+  { seriesId: titleOnlyId, tmdbId: 12345, purged: 0, retained: 0 },
 );
 await expectServiceError(
   'a different provider id is rejected with 409 already_matched',
@@ -461,6 +501,7 @@ const fullProvider = {
     title: 'Provider Title',
     overview: 'Provider overview.',
     posterUrl: 'https://image.invalid/poster.jpg',
+    backdropPath: null,
     firstAiredAt: '2020-05-04',
     status: 'Returning Series',
     network: 'ABC',
@@ -500,15 +541,15 @@ checkEqual(
   },
 );
 checkEqual('the series title was not overwritten', backfilled.title, 'Backfill Show');
-checkEqual('the episodes were not touched', backfilled.stats, { total: 5, aired: 4, withFile: 3 });
+checkEqual('the episodes were not touched', backfilled.stats, { total: 7, aired: 6, withFile: 3 });
 
 const secondRun = await runTvMetadataRefresh(refreshStore, fullProvider);
 checkEqual('a second run is idempotent (same values rewritten, nothing new)', secondRun.seriesMetadataUpdated, 3);
 const stillBackfilled = toSeriesDetailDto(await seriesStore.getSeriesDetail(trackedId, now));
 checkEqual('the columns hold the same values', stillBackfilled.posterUrl, 'https://image.invalid/poster.jpg');
 checkEqual('and the episode stats are unchanged', stillBackfilled.stats, {
-  total: 5,
-  aired: 4,
+  total: 7,
+  aired: 6,
   withFile: 3,
 });
 
@@ -519,6 +560,7 @@ const nullProvider = {
     title: 'Provider Title',
     overview: null,
     posterUrl: null,
+    backdropPath: null,
     firstAiredAt: null,
     status: null,
     network: null,
