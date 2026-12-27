@@ -1,85 +1,42 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import type { TvSeriesListItemDto } from '@mediarr/shared';
-import { api } from '../lib/api';
-import {
-  CALENDAR_WINDOW_DAYS,
-  calendarWindow,
-  episodeTitleClass,
-  formatSeasonEpisode,
-  groupEpisodesByDate,
-  needsIdentifyLabel,
-  qualityBadgeText,
-  seriesFileCountLabel,
-  seriesInitial,
-} from './tv-helpers';
-import { ErrorMessage } from '../components/Message';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import type {
+  TvMissingEpisodeDto,
+  TvSeriesListItemDto,
+  TvUpgradeCandidateDto,
+} from '@mediarr/shared';
+import { LibraryHeader } from '../components/LibraryHeader';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
-import { MonitoredDot, OnDiskDot } from '../components/StatusDot';
-import { TitleLink } from '../components/TitleLink';
+import { PosterTile } from '../components/PosterTile';
+import { TileGrid } from '../components/TileGrid';
+import { WantedList, WantedRow } from '../components/WantedList';
+import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { dateText } from '../lib/dates';
 import { useViewParam } from '../lib/list-params';
+import { qualityBadgeText } from '../lib/media-helpers';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
+import { identifyAddress, seasonAddress, titleAddress } from '../lib/titles';
+import { TvCalendar } from './TvCalendar';
 
-/**
- * Series-first TV page (issue #124): the tracked library renders as a Seerr-
- * style grid; the calendar + missing views from #104 stay reachable behind
- * the toggle. A card opens its series in a pop-up (#590).
- */
-
-export default function Tv() {
-  usePageTitle('TV');
-  const [view, setView] = useViewParam(['series', 'calendar']);
-
-  return (
-    <div className="space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">TV</h1>
-          <p className="text-sm text-zinc-400">
-            {view === 'series'
-              ? 'Your tracked series library'
-              : 'Upcoming air dates and missing episodes'}
-          </p>
-        </div>
-        <div
-          className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1"
-          role="group"
-          aria-label="TV view"
-        >
-          <button
-            onClick={() => setView('series')}
-            aria-pressed={view === 'series'}
-            className={`rounded-md px-3 py-1.5 text-sm transition ${
-              view === 'series'
-                ? 'bg-zinc-700/60 text-zinc-100'
-                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-            }`}
-          >
-            Series
-          </button>
-          <button
-            onClick={() => setView('calendar')}
-            aria-pressed={view === 'calendar'}
-            className={`rounded-md px-3 py-1.5 text-sm transition ${
-              view === 'calendar'
-                ? 'bg-zinc-700/60 text-zinc-100'
-                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-            }`}
-          >
-            Calendar
-          </button>
-        </div>
-      </header>
-
-      {view === 'series' ? <SeriesLibrary /> : <CalendarAndMissing />}
-    </div>
-  );
+function tileCaption(t: TFunction, series: TvSeriesListItemDto): string {
+  const { withFile, total: count, missing } = series.stats;
+  const parts = [
+    count === 0 ? t('tv.noEpisodes') : t('series.details.filesOf', { withFile, count }),
+  ];
+  if (missing > 0) parts.push(t('series.episodes.missingCount', { count: missing }));
+  const quality = qualityBadgeText(series.bestQuality);
+  if (quality !== null) parts.push(quality);
+  if (series.tmdbId === null) parts.push(t('title.needsIdentify'));
+  if (!series.monitored) parts.push(t('title.notMonitored'));
+  return parts.join(' · ');
 }
 
-/** The series grid (#124): one card per tracked series. */
-function SeriesLibrary() {
+function Library() {
+  const { t } = useTranslation();
+  const isAdmin = useAuth().user?.role === 'admin';
   const library = usePagedList({
     queryKey: ['tv', 'series'],
     load: async (query) => {
@@ -88,244 +45,165 @@ function SeriesLibrary() {
     },
     pageSize: GRID_PAGE_SIZE,
   });
-
   return (
-    <section className="space-y-4">
-      <ListSearch label="Search series" />
+    <>
+      <ListSearch label={t('tv.search')} />
       <PagedRows
         list={library}
-        name="Series"
-        error="Could not load your series."
-        loading="Loading series…"
-        empty="No series tracked yet."
+        pagerLabel={t('tv.pages')}
+        error={t('tv.error')}
+        loading={t('tv.loading')}
+        empty={t('tv.empty')}
       >
         {(rows) => (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {rows.map((item) => (
-              <SeriesCard key={item.id} item={item} />
-            ))}
-          </div>
+          <TileGrid>
+            {rows.map((series) => {
+              const isUnmatched = series.tmdbId === null;
+              return (
+                <PosterTile
+                  key={series.id}
+                  shape="wide"
+                  title={series.title}
+                  artwork={series.backdropUrl}
+                  poster={series.posterUrl}
+                  to={
+                    isUnmatched && isAdmin
+                      ? identifyAddress('series', series.id)
+                      : titleAddress('series', series.id)
+                  }
+                  caption={tileCaption(t, series)}
+                  captionTone={isUnmatched ? 'notice' : 'plain'}
+                  dimmed={series.stats.withFile === 0}
+                />
+              );
+            })}
+          </TileGrid>
         )}
       </PagedRows>
-    </section>
+    </>
   );
 }
 
-/**
- * One library card: poster (with an initial fallback tile), title, and the
- * meta line — file count, the server-ranked quality badge (#124), the
- * needs-identify pill and the monitored dot. Unmonitored series dim.
- */
-function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
-  const badge = qualityBadgeText(item.bestQuality);
-  const identify = needsIdentifyLabel(item.tmdbId);
+/** One episode, with the artwork of its series. Opens the series at its season. */
+function EpisodeRow({
+  episode,
+  detail,
+}: {
+  episode: TvMissingEpisodeDto | TvUpgradeCandidateDto;
+  detail: string;
+}) {
+  const { t } = useTranslation();
   return (
-    <TitleLink
-      to={`/tv/series/${item.id}`}
-      className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
-    >
-      <div
-        className={`aspect-[2/3] overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900 ${
-          item.monitored ? '' : 'opacity-60'
-        }`}
-      >
-        {item.posterUrl === null ? (
-          <div
-            className="flex h-full w-full items-center justify-center bg-zinc-800/60 text-4xl font-bold text-zinc-600"
-            aria-hidden="true"
-          >
-            {seriesInitial(item.title)}
-          </div>
-        ) : (
-          <img
-            src={item.posterUrl}
-            alt={item.title}
-            loading="lazy"
-            className="h-full w-full object-cover transition group-hover:opacity-90"
-          />
-        )}
-      </div>
-      <div className="mt-2 space-y-1.5">
-        <p className="truncate text-sm font-medium text-zinc-200" title={item.title}>
-          {item.title}
-        </p>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
-          <span
-            className="font-mono"
-            title={`${item.stats.withFile} of ${item.stats.total} episodes have files`}
-          >
-            {seriesFileCountLabel(item.stats)}
-          </span>
-          {badge !== null && (
-            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-zinc-400">
-              {badge}
-            </span>
-          )}
-          {identify !== null && (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-400">
-              {identify}
-            </span>
-          )}
-          <MonitoredDot monitored={item.monitored} />
-        </div>
-      </div>
-    </TitleLink>
+    <WantedRow
+      title={episode.title ?? t('series.episodes.number', { number: episode.episodeNumber })}
+      detail={detail}
+      to={seasonAddress(episode.seriesId, episode.seasonNumber)}
+      artwork={episode.seriesBackdropUrl}
+      poster={episode.seriesPosterUrl}
+      artworkName={episode.seriesTitle}
+    />
   );
 }
 
-/** The #104 calendar + missing views, unchanged apart from the toggle. */
-function CalendarAndMissing() {
-  const [daysFromToday, setDaysFromToday] = useState(0);
-  const range = calendarWindow(daysFromToday);
-
-  const calendar = useQuery({
-    queryKey: ['tv', 'calendar', range.start, range.end],
-    queryFn: () => api.tvCalendar(range.start, range.end),
-  });
+/** Episodes without a file, and those whose file could be better, under one search. */
+function Wanted() {
+  const { t, i18n } = useTranslation();
   const missing = usePagedList({
-    queryKey: ['tv', 'missing'],
+    queryKey: ['tv', 'wanted', 'missing'],
     load: async (query) => {
       const { episodes, total } = await api.tvMissing(query);
       return { rows: episodes, total };
     },
     pageSize: ROWS_PAGE_SIZE,
   });
-
-  const groups = groupEpisodesByDate(calendar.data?.episodes ?? []);
-
+  const upgrades = usePagedList({
+    queryKey: ['tv', 'wanted', 'upgrades'],
+    load: async (query) => {
+      const { upgradeCandidates, upgradeCandidatesTotal } = await api.tvWanted(query);
+      return { rows: upgradeCandidates, total: upgradeCandidatesTotal };
+    },
+    pageSize: ROWS_PAGE_SIZE,
+    pageParam: 'upgradePage',
+  });
   return (
     <>
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Calendar</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setDaysFromToday((days) => days - CALENDAR_WINDOW_DAYS)}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800"
-              aria-label="Previous window"
-            >
-              ‹ Prev
-            </button>
-            <button
-              onClick={() => setDaysFromToday(0)}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40"
-              disabled={daysFromToday === 0}
-            >
-              Today
-            </button>
-            <span className="px-1 text-sm text-zinc-400">
-              {range.start} → {range.end}
-            </span>
-            <button
-              onClick={() => setDaysFromToday((days) => days + CALENDAR_WINDOW_DAYS)}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800"
-              aria-label="Next window"
-            >
-              Next ›
-            </button>
-          </div>
-        </div>
-
-        {calendar.isError && (
-          <ErrorMessage>Could not load the calendar.</ErrorMessage>
-        )}
-        {calendar.isLoading && <p className="text-sm text-zinc-500">Loading calendar…</p>}
-        {calendar.data && groups.length === 0 && (
-          <p className="text-sm text-zinc-500">Nothing airing in this window.</p>
-        )}
-        {groups.length > 0 && (
-          <div className="divide-y divide-zinc-800">
-            {groups.map((group) => (
-              <div key={group.date} className="py-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  {group.date}
-                </p>
-                <ul className="space-y-1.5">
-                  {group.episodes.map((episode) => {
-                    // Graded quality badge (issue #112); ungraded rows show none.
-                    const badge = qualityBadgeText(episode.quality);
-                    return (
-                      <li
-                        key={episode.episodeId}
-                        className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm sm:flex-nowrap"
-                      >
-                        <span className="w-16 shrink-0 font-mono text-zinc-400">
-                          {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
-                        </span>
-                        <span className={episodeTitleClass}>
-                          {episode.title ?? 'Unknown title'}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
-                    {episode.seriesTitle}
-                  </span>
-                        {badge !== null && (
-                          <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                            {badge}
-                          </span>
-                        )}
-                        <OnDiskDot hasFile={episode.hasFile} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Missing episodes</h2>
-          {missing.total !== undefined && (
-            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-              {missing.total}
-            </span>
+      <ListSearch label={t('wanted.search')} />
+      <div className="space-y-12">
+        <WantedList
+          title={
+            missing.total ? t('wanted.missingCount', { total: missing.total }) : t('wanted.missing')
+          }
+          list={missing}
+          pagerLabel={t('wanted.missingPages')}
+          error={t('tv.missingError')}
+          loading={t('wanted.loading')}
+          empty={t('wanted.nothingMissing')}
+        >
+          {(episode) => (
+            <EpisodeRow
+              key={episode.episodeId}
+              episode={episode}
+              detail={t('tv.missingEpisode', {
+                series: episode.seriesTitle,
+                season: episode.seasonNumber,
+                episode: episode.episodeNumber,
+                date: dateText(episode.airDate, i18n.language),
+              })}
+            />
           )}
-        </div>
-        <div className="space-y-4">
-          <ListSearch label="Search missing episodes" />
-          <PagedRows
-            list={missing}
-            name="Missing episode"
-            error="Could not load missing episodes."
-            loading="Loading…"
-            empty="Nothing missing — every aired episode has a file."
-          >
-            {(rows) => (
-              <ul className="divide-y divide-zinc-800">
-                {rows.map((episode) => {
-                  const badge = qualityBadgeText(episode.quality);
-                  return (
-                    <li
-                      key={episode.episodeId}
-                      className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-sm sm:flex-nowrap"
-                    >
-                      <span className="w-24 shrink-0 text-zinc-500">
-                        {episode.airDate.slice(0, 10)}
-                      </span>
-                      <span className="w-16 shrink-0 font-mono text-zinc-400">
-                        {formatSeasonEpisode(episode.seasonNumber, episode.episodeNumber)}
-                      </span>
-                      <span className={episodeTitleClass}>
-                        {episode.title ?? 'Unknown title'}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-zinc-500 sm:flex-initial">
-                        {episode.seriesTitle}
-                      </span>
-                      {badge !== null && (
-                        <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                          {badge}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </PagedRows>
-        </div>
-      </section>
+        </WantedList>
+        <WantedList
+          title={
+            upgrades.total
+              ? t('wanted.upgradesCount', { total: upgrades.total })
+              : t('wanted.upgrades')
+          }
+          list={upgrades}
+          pagerLabel={t('wanted.upgradesPages')}
+          error={t('tv.upgradesError')}
+          loading={t('wanted.loading')}
+          empty={t('wanted.nothingToUpgrade')}
+        >
+          {(episode) => (
+            <EpisodeRow
+              key={episode.episodeId}
+              episode={episode}
+              detail={t('tv.upgradeEpisode', {
+                series: episode.seriesTitle,
+                season: episode.seasonNumber,
+                episode: episode.episodeNumber,
+                current: qualityBadgeText(episode.quality),
+                preferred: qualityBadgeText(episode.preferredQuality),
+              })}
+            />
+          )}
+        </WantedList>
+      </div>
     </>
+  );
+}
+
+/** The series in the library, and what is still wanted for them (#593). */
+export default function Tv() {
+  const { t } = useTranslation();
+  usePageTitle(t('tv.title'));
+  const [view, setView] = useViewParam(['library', 'wanted', 'calendar']);
+  return (
+    <div className="space-y-6 pt-6">
+      <LibraryHeader
+        title={t('tv.title')}
+        label={t('tv.view')}
+        views={[
+          { id: 'library', label: t('library.library') },
+          { id: 'wanted', label: t('library.wanted') },
+          { id: 'calendar', label: t('tv.calendar') },
+        ]}
+        value={view}
+        onChange={setView}
+      />
+      {view === 'library' && <Library />}
+      {view === 'wanted' && <Wanted />}
+      {view === 'calendar' && <TvCalendar />}
+    </div>
   );
 }

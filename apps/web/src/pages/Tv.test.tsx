@@ -1,23 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import Tv from './Tv';
-import { api } from '../lib/api';
 import type {
   TvCalendarEpisodeDto,
   TvCalendarResponse,
-  TvMissingResponse,
   TvSeriesListItemDto,
-  TvSeriesListResponse,
+  UserDto,
 } from '@mediarr/shared';
+import Tv from './Tv';
+import { api } from '../lib/api';
+import { AuthProvider } from '../lib/auth';
+
+/** The series library, its Wanted view (issue #593) and the calendar (#104). */
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { tvCalendar: vi.fn(), tvMissing: vi.fn(), tvSeries: vi.fn() },
+    api: { me: vi.fn(), tvCalendar: vi.fn(), tvMissing: vi.fn(), tvSeries: vi.fn(), tvWanted: vi.fn() },
   };
 });
 
@@ -52,7 +54,7 @@ function seriesItem(overrides: Partial<TvSeriesListItemDto> = {}): TvSeriesListI
     status: 'Returning Series',
     network: 'Netflix',
     firstAiredAt: '2021-10-22T00:00:00.000Z',
-    stats: { total: 30, aired: 30, withFile: 23 },
+    stats: { total: 30, aired: 30, withFile: 23, missing: 5 },
     bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
     ...overrides,
   };
@@ -64,147 +66,124 @@ const CALENDAR: TvCalendarResponse = {
   episodes: [episode()],
 };
 
-const MISSING: TvMissingResponse = {
-  total: 1,
-  episodes: [
-    episode({
-      episodeId: 'ep-0',
-      episodeNumber: '6',
-      title: 'Memory Is a Wonderful Thing',
-      airDate: '2026-11-15T00:00:00.000Z',
-      hasFile: false,
-    }),
-  ],
-};
-
-// One matched series (poster, badge, files) and one needs-identify series
-// (no poster, no provider id, zero stats) — the two grid states together.
-const LIBRARY: TvSeriesListResponse = {
-  total: 2,
-  series: [
-    seriesItem(),
-    seriesItem({
-      id: 'series-2',
-      title: 'Abbott Elementary',
-      tmdbId: null,
-      posterUrl: 'https://image.invalid/abbott.jpg',
-      stats: { total: 0, aired: 0, withFile: 0 },
-      bestQuality: null,
-    }),
-  ],
-};
-
-function renderTv() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <Tv />
-      </MemoryRouter>
+function renderTv(role: UserDto['role'] = 'user', url = '/') {
+  vi.mocked(api.me).mockResolvedValue({
+    user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[url]}>
+          <Tv />
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   );
+  return userEvent.setup();
 }
 
-/** The grid is the default view; the #104 views live behind the toggle. */
 async function openCalendarView(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Calendar' }));
+  await user.click(await screen.findByRole('button', { name: 'Calendar' }));
 }
+
+const showLibrary = (...series: TvSeriesListItemDto[]) =>
+  vi.mocked(api.tvSeries).mockResolvedValue({ series, total: series.length });
 
 beforeEach(() => {
-  vi.mocked(api.tvCalendar).mockReset();
-  vi.mocked(api.tvMissing).mockReset();
-  vi.mocked(api.tvSeries).mockReset();
-  // Sensible defaults so tests that do not exercise a view stay quiet.
-  vi.mocked(api.tvSeries).mockResolvedValue({ series: [], total: 0 });
+  vi.resetAllMocks();
+  showLibrary();
   vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
   vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
+  vi.mocked(api.tvWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
-describe('TV series grid (issue #124)', () => {
-  it('renders the series grid by default with titles, counts and badges', async () => {
-    vi.mocked(api.tvSeries).mockResolvedValue(LIBRARY);
+describe('the series library', () => {
+  it.each([
+    ['its episodes and quality', {}, '23 of 30 episodes · 5 missing · 1080p · web'],
+    [
+      'nothing that does not apply',
+      { stats: { total: 1, aired: 1, withFile: 1, missing: 0 }, bestQuality: null },
+      '1 of 1 episode',
+    ],
+    [
+      'that it needs a match and is not monitored',
+      { tmdbId: null, monitored: false, stats: { total: 0, aired: 0, withFile: 0, missing: 0 }, bestQuality: null },
+      'No episodes yet · Needs identify · Not monitored',
+    ],
+  ] satisfies [string, Partial<TvSeriesListItemDto>, string][])('says %s', async (_name, overrides, caption) => {
+    showLibrary(seriesItem(overrides));
     renderTv();
-
-    expect(await screen.findByText('Inside Job')).toBeInTheDocument();
-    expect(screen.getByText('Abbott Elementary')).toBeInTheDocument();
-    expect(screen.getByText('23/30')).toBeInTheDocument();
-    expect(screen.getByText('1080p · web')).toBeInTheDocument();
-    // The untracked series shows its zero counts and no badge.
-    expect(screen.getByText('0/0')).toBeInTheDocument();
+    expect(await screen.findByText(caption)).toBeInTheDocument();
   });
 
-  it('shows the needs-identify pill only for unmatched series', async () => {
-    vi.mocked(api.tvSeries).mockResolvedValue(LIBRARY);
-    renderTv();
-
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
-    expect(screen.getAllByText('Needs identify')).toHaveLength(1);
+  it('opens a series, and for an admin the match of one that has none', async () => {
+    showLibrary(seriesItem(), seriesItem({ id: 'series-2', title: 'Abbott Elementary', tmdbId: null }));
+    renderTv('admin');
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: /Abbott/ })).toHaveAttribute('href', '/tv/series/series-2?identify'),
+    );
+    expect(screen.getByRole('link', { name: /Inside Job/ })).toHaveAttribute('href', '/tv/series/series-1');
   });
 
-  it('renders poster images and falls back to initial tiles', async () => {
-    vi.mocked(api.tvSeries).mockResolvedValue(LIBRARY);
+  it('says that it is empty', async () => {
     renderTv();
-
-    // Inside Job has no poster — the fallback tile shows its initial.
-    expect(await screen.findByText('I')).toBeInTheDocument();
-    const poster = screen.getByRole('img', { name: 'Abbott Elementary' });
-    expect(poster).toHaveAttribute('src', 'https://image.invalid/abbott.jpg');
-  });
-
-  it('links every card to its series detail route', async () => {
-    vi.mocked(api.tvSeries).mockResolvedValue(LIBRARY);
-    renderTv();
-
-    await screen.findByText('Inside Job');
-    expect(
-      screen.getAllByRole('link').map((link) => link.getAttribute('href')),
-    ).toEqual(['/tv/series/series-1', '/tv/series/series-2']);
-  });
-
-  it('shows the empty-library state', async () => {
-    renderTv();
-
     expect(await screen.findByText('No series tracked yet.')).toBeInTheDocument();
   });
 
-  it('reports a series load failure', async () => {
-    vi.mocked(api.tvSeries).mockRejectedValue(new Error('network down'));
+  it('announces a load failure', async () => {
+    vi.mocked(api.tvSeries).mockRejectedValue(new Error('offline'));
     renderTv();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your series.');
+  });
+});
 
-    expect(await screen.findByText('Could not load your series.')).toBeInTheDocument();
+describe('wanted episodes', () => {
+  const artwork = { seriesBackdropUrl: '/wide.jpg', seriesPosterUrl: null };
+
+  it('lists the missing ones and the better versions, and opens the series at their season', async () => {
+    vi.mocked(api.tvMissing).mockResolvedValue({
+      episodes: [
+        { ...episode({ airDate: '2026-11-15T00:00:00.000Z' }), ...artwork },
+        { ...episode({ episodeId: 'ep-2', episodeNumber: '8', title: null }), ...artwork },
+      ],
+      total: 1432,
+    });
+    vi.mocked(api.tvWanted).mockResolvedValue({
+      upgradeCandidates: [
+        {
+          ...episode({ title: 'Old Copy', seasonNumber: 1, hasFile: true, quality: { resolution: '720p', source: 'hdtv', gradedFrom: 'filename' } }),
+          ...artwork,
+          preferredQuality: { resolution: '1080p', source: 'web' },
+        },
+      ],
+      upgradeCandidatesTotal: 1,
+    });
+    const user = renderTv();
+    await user.click(await screen.findByRole('button', { name: 'Wanted' }));
+
+    const missing = within((await screen.findByRole('heading', { name: 'Missing, 1432' })).closest('section')!);
+    expect(missing.getByRole('link', { name: 'Game On' })).toHaveAttribute('href', '/tv/series/series-1?season=2');
+    expect(missing.getByText('Dexter: Resurrection, S2 E7. Aired November 15, 2026.')).toBeInTheDocument();
+    expect(missing.getByRole('link', { name: 'Episode 8' })).toBeInTheDocument();
+    const upgrades = within((await screen.findByRole('heading', { name: 'Better version available, 1' })).closest('section')!);
+    expect(upgrades.getByRole('link', { name: 'Old Copy' })).toHaveAttribute('href', '/tv/series/series-1?season=1');
+    expect(
+      upgrades.getByText('Dexter: Resurrection, S1 E7. You have 720p · hdtv, your profile prefers 1080p · web.'),
+    ).toBeInTheDocument();
   });
 
-  it('keeps the calendar view reachable behind the toggle', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.tvSeries).mockResolvedValue(LIBRARY);
-    vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    renderTv();
-
-    expect(await screen.findByText('Inside Job')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-
-    await openCalendarView(user);
-    expect(await screen.findByText('Game On')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.queryByText('Inside Job')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Series' }));
-    expect(await screen.findByText('Inside Job')).toBeInTheDocument();
+  it('keeps one list when the other fails', async () => {
+    vi.mocked(api.tvMissing).mockRejectedValue(new Error('offline'));
+    renderTv('user', '/?view=wanted');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the missing episodes.');
+    expect(await screen.findByText(/^Nothing to upgrade/)).toBeInTheDocument();
   });
 });
 
 describe('TV calendar page', () => {
   it('renders the calendar window with episodes grouped by air date', async () => {
-    const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
-    renderTv();
+    const user = renderTv();
     await openCalendarView(user);
 
     expect(await screen.findByText('Game On')).toBeInTheDocument();
@@ -212,37 +191,19 @@ describe('TV calendar page', () => {
     expect(screen.getByText('Dexter: Resurrection')).toBeInTheDocument();
     // The window label shows the date-only bounds the API was called with.
     expect(screen.getByText(/→/)).toBeInTheDocument();
-    expect(screen.getByText('Nothing missing — every aired episode has a file.')).toBeInTheDocument();
-  });
-
-  it('renders the missing list with its count', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
-    vi.mocked(api.tvMissing).mockResolvedValue(MISSING);
-    renderTv();
-    await openCalendarView(user);
-
-    expect(await screen.findByText('Memory Is a Wonderful Thing')).toBeInTheDocument();
-    expect(screen.getByText('2026-11-15')).toBeInTheDocument();
-    expect(screen.getByText('S02E06')).toBeInTheDocument();
-    expect(screen.getByText('1')).toBeInTheDocument();
   });
 
   it('shows the empty-calendar state', async () => {
-    const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
-    renderTv();
+    const user = renderTv();
     await openCalendarView(user);
 
     expect(await screen.findByText('Nothing airing in this window.')).toBeInTheDocument();
   });
 
   it('shifts the window forward and back with the navigation buttons', async () => {
-    const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
-    renderTv();
+    const user = renderTv();
     await openCalendarView(user);
     await screen.findByText('Game On');
     expect(api.tvCalendar).toHaveBeenCalledTimes(1);
@@ -263,17 +224,14 @@ describe('TV calendar page', () => {
   });
 
   it('reports a calendar load failure', async () => {
-    const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockRejectedValue(new Error('network down'));
-    vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
-    renderTv();
+    const user = renderTv();
     await openCalendarView(user);
 
     expect(await screen.findByText('Could not load the calendar.')).toBeInTheDocument();
   });
 
   it('shows quality badges on graded rows and none on ungraded ones (issue #112)', async () => {
-    const user = userEvent.setup();
     vi.mocked(api.tvCalendar).mockResolvedValue({
       start: '',
       end: '',
@@ -282,25 +240,12 @@ describe('TV calendar page', () => {
         episode({ episodeId: 'ep-2', episodeNumber: '8', title: 'Slow Day' }),
       ],
     });
-    vi.mocked(api.tvMissing).mockResolvedValue({
-      total: 1,
-      episodes: [
-        episode({
-          episodeId: 'ep-0',
-          title: 'Missing One',
-          airDate: '2026-11-15T00:00:00.000Z',
-          quality: { resolution: '720p', source: 'hdtv', gradedFrom: 'filename' },
-        }),
-      ],
-    });
-    renderTv();
+    const user = renderTv();
     await openCalendarView(user);
 
     expect(await screen.findByText('Game On')).toBeInTheDocument();
-    // One badge per graded row — the calendar row and the missing row.
     expect(screen.getAllByText('1080p · web')).toHaveLength(1);
-    expect(screen.getAllByText('720p · hdtv')).toHaveLength(1);
     // The ungraded calendar row renders no badge of its own.
-    expect(screen.queryAllByText(/·/)).toHaveLength(2);
+    expect(screen.queryAllByText(/·/)).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Search and paging on the nine library, missing and wanted lists (issue
+ * Search and paging on the ten library, missing and wanted lists (issue
  * #395). The modules run on their real stores over a database that records
  * each query and answers every count with 7.
  */
@@ -66,6 +66,7 @@ function listQuery() {
 const PAGED = [
   ['/tv/series', ['"tv_series"."title"'], '"tv_series"."id"'],
   ['/tv/missing', ['"tv_series"."title"', '"tv_episodes"."title"'], '"tv_episodes"."id"'],
+  ['/tv/wanted', ['"tv_series"."title"', '"tv_episodes"."title"'], '"tv_episodes"."id"'],
   ['/movies/library', ['"movies"."title"'], '"movies"."id"'],
   ['/movies/missing', ['"movies"."title"'], '"movies"."id"'],
   ['/music/library', ['"music_artists"."name"'], '"music_artists"."id"'],
@@ -133,7 +134,8 @@ describe.each(PAGED)('GET %s', (path) => {
   it('reads one page and counts every match', async () => {
     const res = await fetch(`${baseUrl}${path}?q=a&limit=20&offset=40`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ total: 7 });
+    // `total`, or `upgradeCandidatesTotal` for the wanted episodes.
+    expect(Object.values((await res.json()) as object)).toContain(7);
 
     const list = listQuery();
     expect(list.sql).toMatch(/limit \$\d+ offset \$\d+$/);

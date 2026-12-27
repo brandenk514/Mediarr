@@ -217,7 +217,10 @@ export function createMoviesModule(options: MoviesModuleOptions = {}): MediarrMo
           MOVIE_WANTED_RESPONSE_DTO.parse({
             missing: missing.map(toMovieDto),
             missingTotal: await totalOf(missing, query, () => library.countMissingMovies(query.q)),
-            upgradeCandidates: pageOf(candidates, query).map(toMovieDto),
+            upgradeCandidates: pageOf(candidates, query).map((row) => ({
+              ...toMovieDto(row),
+              preferredQuality: row.preferredQuality,
+            })),
             upgradeCandidatesTotal: candidates.length,
           }),
         );

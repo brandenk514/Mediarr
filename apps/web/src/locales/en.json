@@ -132,6 +132,16 @@
     "series": "Series",
     "seriesFrom": "{{year}} series"
   },
+  "library": {
+    "library": "Library",
+    "wanted": "Wanted"
+  },
+  "list": {
+    "next": "Next",
+    "nothingMatches": "Nothing matches “{{query}}”.",
+    "page": "Page {{page}} of {{pages}}",
+    "previous": "Previous"
+  },
   "manage": {
     "match": {
       "cancel": "Cancel",
@@ -172,6 +182,20 @@
       "question": "Which movie is this?"
     },
     "noFile": "No file yet"
+  },
+  "movies": {
+    "empty": "No movies tracked yet.",
+    "error": "Could not load your movies.",
+    "loading": "Loading movies…",
+    "missingError": "Could not load the missing movies.",
+    "notReleased": "Not released yet",
+    "pages": "Movie pages",
+    "search": "Search movies",
+    "title": "Movies",
+    "upgrade": "You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradeFrom": "{{year}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradesError": "Could not load the movies with a better version.",
+    "view": "Movies view"
   },
   "releases": {
     "category": "category {{category}}",
@@ -295,5 +319,32 @@
     "manage": "Manage",
     "needsIdentify": "Needs identify",
     "notMonitored": "Not monitored"
+  },
+  "tv": {
+    "calendar": "Calendar",
+    "empty": "No series tracked yet.",
+    "error": "Could not load your series.",
+    "loading": "Loading series…",
+    "missingEpisode": "{{series}}, S{{season}} E{{episode}}. Aired {{date}}.",
+    "missingError": "Could not load the missing episodes.",
+    "noEpisodes": "No episodes yet",
+    "pages": "Series pages",
+    "search": "Search series",
+    "title": "TV",
+    "upgradeEpisode": "{{series}}, S{{season}} E{{episode}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradesError": "Could not load the episodes with a better version.",
+    "view": "TV view"
+  },
+  "wanted": {
+    "loading": "Loading…",
+    "missing": "Missing",
+    "missingCount": "Missing, {{total}}",
+    "missingPages": "Missing pages",
+    "nothingMissing": "Nothing is missing. Everything you monitor has a file.",
+    "nothingToUpgrade": "Nothing to upgrade. Every file with a known quality is as good as its profile asks for.",
+    "search": "Search wanted",
+    "upgrades": "Better version available",
+    "upgradesCount": "Better version available, {{total}}",
+    "upgradesPages": "Better version pages"
   }
 }

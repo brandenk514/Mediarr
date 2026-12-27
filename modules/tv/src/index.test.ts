@@ -283,7 +283,11 @@ describe('TV calendar routes (issue #102)', () => {
   it('answers /missing with the episodes the store reports', async () => {
     const store = fakeCalendarStore({
       listMissingEpisodes: vi.fn().mockResolvedValue([
-        episodeRow({ episodeId: 'ep-9', episodeNumber: '9', filePath: null }),
+        {
+          ...episodeRow({ episodeId: 'ep-9', episodeNumber: '9' }),
+          seriesPosterUrl: '/poster.jpg',
+          seriesBackdropPath: '/wide.jpg',
+        },
       ]),
     });
     const url = await mount(createTvModule({ calendarStore: store }).createRouter(stubCtx));
@@ -307,9 +311,42 @@ describe('TV calendar routes (issue #102)', () => {
           monitored: true,
           hasFile: false,
           quality: null,
+          seriesPosterUrl: '/poster.jpg',
+          seriesBackdropUrl: 'https://image.tmdb.org/t/p/w780/wide.jpg',
         },
       ],
       total: 1,
+    });
+  });
+
+  it('answers /wanted with the page of candidates and the count of them all', async () => {
+    const { mediaItemId, filePath, ...row } = episodeRow({
+      quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
+    });
+    const listUpgradeCandidates = vi.fn().mockResolvedValue({
+      rows: [
+        {
+          ...row, mediaItemId, filePath, airDate: null, seriesPosterUrl: null, seriesBackdropPath: null,
+          preferredQuality: { resolution: '1080p', source: 'web' },
+        },
+      ],
+      count: async () => 12,
+    });
+    const url = await mount(
+      createTvModule({ upgradeStore: { listUpgradeCandidates } }).createRouter(stubCtx),
+    );
+
+    const res = await fetch(`${url}/wanted?limit=1&q=bad`);
+    expect(res.status).toBe(200);
+    expect(listUpgradeCandidates).toHaveBeenCalledWith(expect.objectContaining({ limit: 1, q: 'bad' }));
+    await expect(res.json()).resolves.toEqual({
+      upgradeCandidates: [
+        {
+          ...row, airDate: null, hasFile: true, seriesPosterUrl: null, seriesBackdropUrl: null,
+          preferredQuality: { resolution: '1080p', source: 'web' },
+        },
+      ],
+      upgradeCandidatesTotal: 12,
     });
   });
 });
@@ -349,7 +386,7 @@ describe('TV series routes (issue #123)', () => {
           network: 'Netflix',
           firstAiredAt: new Date('2021-10-22T00:00:00.000Z'),
           path: '/tv/Inside Job',
-          stats: { total: 30, aired: 30, withFile: 23 },
+          stats: { total: 30, aired: 30, withFile: 23, missing: 0 },
           bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         },
         {
@@ -369,7 +406,7 @@ describe('TV series routes (issue #123)', () => {
           network: null,
           firstAiredAt: null,
           path: null,
-          stats: { total: 0, aired: 0, withFile: 0 },
+          stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
           bestQuality: null,
         },
       ]),
@@ -397,7 +434,7 @@ describe('TV series routes (issue #123)', () => {
           status: 'Returning Series',
           network: 'Netflix',
           firstAiredAt: '2021-10-22T00:00:00.000Z',
-          stats: { total: 30, aired: 30, withFile: 23 },
+          stats: { total: 30, aired: 30, withFile: 23, missing: 0 },
           bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         },
         {
@@ -413,7 +450,7 @@ describe('TV series routes (issue #123)', () => {
           status: null,
           network: null,
           firstAiredAt: null,
-          stats: { total: 0, aired: 0, withFile: 0 },
+          stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
           bestQuality: null,
         },
       ],
@@ -441,7 +478,7 @@ describe('TV series routes (issue #123)', () => {
           firstAiredAt: null,
           path: null,
         },
-        stats: { total: 3, aired: 2, withFile: 1 },
+        stats: { total: 3, aired: 2, withFile: 1, missing: 0 },
         bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
         episodes: [
           {
@@ -507,7 +544,7 @@ describe('TV series routes (issue #123)', () => {
       status: 'Returning Series',
       network: 'Netflix',
       firstAiredAt: null,
-      stats: { total: 3, aired: 2, withFile: 1 },
+      stats: { total: 3, aired: 2, withFile: 1, missing: 0 },
       bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
       overview: 'A conspiracy-theory action comedy.',
       path: null,
@@ -596,7 +633,7 @@ describe('a series in parts (issue #590)', () => {
       network: null,
       firstAiredAt: null,
       path: '/tv/Inside Job',
-      stats: { total: 2, aired: 2, withFile: 1 },
+      stats: { total: 2, aired: 2, withFile: 1, missing: 0 },
       bestQuality: null,
     },
     seasons: [{ seasonNumber: 1, episodes: 2, missing: 1 }],

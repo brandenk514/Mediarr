@@ -195,6 +195,7 @@ export function toMovieGridItemDto(row: MovieGridRow): MovieLibraryItemDto {
     qualityProfileId: row.qualityProfileId,
     qualityProfileName: row.qualityProfileName,
     filePath: row.filePath,
+    released: movieIsReleased(row, new Date()),
     quality: parseMovieFileQualityOrNull(row.quality),
   };
 }

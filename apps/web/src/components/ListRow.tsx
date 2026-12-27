@@ -7,6 +7,9 @@ export function RowList({ children }: { children: ReactNode }) {
   return <ul className="border-t border-line">{children}</ul>;
 }
 
+/** For the link in a row's title: a click anywhere in the row follows it, except on an action. */
+export const ROW_LINK_CLASS = 'after:absolute after:inset-0 hover:underline';
+
 /** One item with its details, state and actions, which wrap below it on a phone. */
 export function ListRow({
   media,
@@ -17,6 +20,7 @@ export function ListRow({
 }: {
   /** A thumbnail or an avatar. */
   media?: ReactNode;
+  /** A link that should cover the whole row takes `ROW_LINK_CLASS`. */
   title: ReactNode;
   detail?: ReactNode;
   /** Always in words; the tone only supports them. */
@@ -24,7 +28,7 @@ export function ListRow({
   actions?: ReactNode;
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3">
+    <li className="relative flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3">
       <div className="flex min-w-0 flex-[1_1_220px] items-center gap-4">
         {media && <div className="shrink-0">{media}</div>}
         <div className="min-w-0 wrap-anywhere">
@@ -37,7 +41,7 @@ export function ListRow({
           {status.text}
         </span>
       )}
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="relative flex flex-wrap items-center gap-2">{actions}</div>}
     </li>
   );
 }

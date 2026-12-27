@@ -25,6 +25,7 @@ function statRow(overrides: Partial<TvSeriesEpisodeStatRow> = {}): TvSeriesEpiso
     mediaItemId: null,
     filePath: null,
     quality: null,
+    missing: false,
     ...overrides,
   };
 }
@@ -55,7 +56,7 @@ function seriesRow(overrides: Partial<TvSeriesLibraryRow> = {}): TvSeriesLibrary
 function entry(overrides: Partial<TvSeriesLibraryEntry> = {}): TvSeriesLibraryEntry {
   return {
     ...seriesRow(),
-    stats: { total: 0, aired: 0, withFile: 0 },
+    stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
     bestQuality: null,
     ...overrides,
   };
@@ -85,19 +86,19 @@ describe('aggregateEpisodeStatsBySeries', () => {
         // Aired with a file path.
         statRow({ airDate: new Date('2026-12-01T00:00:00.000Z'), filePath: '/tv/a.mkv' }),
         // Aired, no file.
-        statRow({ airDate: new Date('2026-12-02T00:00:00.000Z') }),
+        statRow({ airDate: new Date('2026-12-02T00:00:00.000Z'), missing: true }),
         // Unaired (future) with a file — counts toward total/withFile only.
         statRow({ airDate: new Date('2027-01-01T00:00:00.000Z'), filePath: '/tv/b.mkv' }),
         // No air date, matched to a media item — total/withFile only.
         statRow({ mediaItemId: 'mi-1' }),
-        // A second series keeps its own counts.
+        // A second series, whose episode aired but isn't looked for, keeps its own counts.
         statRow({ seriesId: 'series-2', airDate: new Date('2026-11-01T00:00:00.000Z') }),
       ],
       NOW,
     );
 
-    expect(stats.get('series-1')).toEqual({ total: 4, aired: 2, withFile: 3 });
-    expect(stats.get('series-2')).toEqual({ total: 1, aired: 1, withFile: 0 });
+    expect(stats.get('series-1')).toEqual({ total: 4, aired: 2, withFile: 3, missing: 1 });
+    expect(stats.get('series-2')).toEqual({ total: 1, aired: 1, withFile: 0, missing: 0 });
   });
 
   it('treats an air date exactly at `now` as unaired (strictly-before predicate)', () => {
@@ -105,7 +106,7 @@ describe('aggregateEpisodeStatsBySeries', () => {
       [statRow({ airDate: new Date(NOW) }), statRow({ airDate: new Date(NOW.getTime() - 1) })],
       NOW,
     );
-    expect(stats.get('series-1')).toEqual({ total: 2, aired: 1, withFile: 0 });
+    expect(stats.get('series-1')).toEqual({ total: 2, aired: 1, withFile: 0, missing: 0 });
   });
 
   it('returns an empty map for no rows', () => {
@@ -242,7 +243,7 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
     const dto = toSeriesListItemDto(
       entry({
         firstAiredAt: new Date('2021-10-22T00:00:00.000Z'),
-        stats: { total: 3, aired: 2, withFile: 1 },
+        stats: { total: 3, aired: 2, withFile: 1, missing: 0 },
         bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
       }),
     );
@@ -259,7 +260,7 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
       status: 'Returning Series',
       network: 'Netflix',
       firstAiredAt: '2021-10-22T00:00:00.000Z',
-      stats: { total: 3, aired: 2, withFile: 1 },
+      stats: { total: 3, aired: 2, withFile: 1, missing: 0 },
       bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
     });
   });
@@ -298,7 +299,7 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
         mediaItemId: 'mi-ep-3',
         mediaItemBackdropKey: 'tag-show-backdrop',
       }),
-      stats: { total: 0, aired: 0, withFile: 0 },
+      stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
       bestQuality: null,
       episodes: [],
     });
@@ -331,7 +332,7 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
         qualityProfileName: 'HD',
         path: '/tv/Inside Job',
       }),
-      stats: { total: 1, aired: 1, withFile: 0 },
+      stats: { total: 1, aired: 1, withFile: 0, missing: 0 },
       bestQuality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
       episodes: [detailEpisodeRow()],
     });
@@ -362,7 +363,7 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
     ]);
     // The list-item surface rides along untouched.
     expect(dto.title).toBe('Inside Job');
-    expect(dto.stats).toEqual({ total: 1, aired: 1, withFile: 0 });
+    expect(dto.stats).toEqual({ total: 1, aired: 1, withFile: 0, missing: 0 });
   });
 });
 

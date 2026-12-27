@@ -5,7 +5,7 @@ import TvTab from './TvTab';
 import { api } from '../../lib/api';
 import { AuthProvider } from '../../lib/auth';
 import { EPISODE_NAMING_DEFAULT_FORMAT } from '@mediarr/shared';
-import type { TvCalendarEpisodeDto, TvQualityProfileDto, UserDto } from '@mediarr/shared';
+import type { TvMissingEpisodeDto, TvQualityProfileDto, UserDto } from '@mediarr/shared';
 
 vi.mock('../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api')>();
@@ -45,7 +45,7 @@ const PROFILE: TvQualityProfileDto = {
   createdAt: '2026-12-18T00:00:00.000Z',
 };
 
-const EPISODE: TvCalendarEpisodeDto = {
+const EPISODE: TvMissingEpisodeDto = {
   episodeId: 'ep-1',
   seriesId: 's1',
   seriesTitle: 'Inside Job',
@@ -57,6 +57,8 @@ const EPISODE: TvCalendarEpisodeDto = {
   monitored: true,
   hasFile: false,
   quality: null,
+  seriesBackdropUrl: null,
+  seriesPosterUrl: null,
 };
 
 function renderTvTab() {

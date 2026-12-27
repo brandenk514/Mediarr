@@ -15,7 +15,7 @@ import { MovieMetadataError } from '@mediarr/module-movies';
 import { MusicMetadataError } from '@mediarr/module-music';
 import {
   TvMetadataError,
-  type TvCalendarEpisodeRow,
+  type TvMissingEpisodeRow,
   type TvSeriesDetailRow,
 } from '@mediarr/module-tv';
 import type {
@@ -82,7 +82,7 @@ function seriesDetail(): TvSeriesDetailRow {
       firstAiredAt: null,
       path: null,
     },
-    stats: { total: 0, aired: 0, withFile: 0 },
+    stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
     bestQuality: null,
     episodes: [],
   };
@@ -163,8 +163,8 @@ function trackRow(): MusicAlbumTrackRow {
 }
 
 function calendarEpisode(
-  overrides: Partial<TvCalendarEpisodeRow> = {},
-): TvCalendarEpisodeRow {
+  overrides: Partial<TvMissingEpisodeRow> = {},
+): TvMissingEpisodeRow {
   return {
     episodeId: EPISODE_ID,
     seriesId: SERIES_ID,
@@ -178,6 +178,8 @@ function calendarEpisode(
     mediaItemId: null,
     filePath: null,
     quality: null,
+    seriesPosterUrl: null,
+    seriesBackdropPath: null,
     ...overrides,
   };
 }
@@ -469,7 +471,7 @@ describe('MCP read tools (issue #217)', () => {
       expect(payload(result)).toMatchObject({
         id: SERIES_ID,
         title: 'Severance',
-        stats: { total: 0, aired: 0, withFile: 0 },
+        stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
         seasons: [],
       });
     });

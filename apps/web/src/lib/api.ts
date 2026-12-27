@@ -77,6 +77,7 @@ import type {
   TvGrabRequest,
   TvMetadataSearchHit,
   TvMissingResponse,
+  TvWantedResponse,
   TvQualityProfileDto,
   TvSeriesListResponse,
   TvSeriesSeasonDto,
@@ -339,6 +340,8 @@ export const api = {
     ),
   tvMissing: (query: ListQuery) =>
     request<TvMissingResponse>(`/api/v1/modules/tv/missing${listParams(query)}`),
+  tvWanted: (query: ListQuery) =>
+    request<TvWantedResponse>(`/api/v1/modules/tv/wanted${listParams(query)}`),
   // Series library grid (issue #124).
   tvSeries: (query: ListQuery) =>
     request<TvSeriesListResponse>(`/api/v1/modules/tv/series${listParams(query)}`),

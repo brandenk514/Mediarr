@@ -7,7 +7,7 @@
 // directly (no media server needed — these surfaces read tracked TV rows),
 // then exercises the same stores/services the routes use and asserts:
 //   - the module series store lists every series with its profile join,
-//     stats (total/aired/withFile) and the representative best quality
+//     stats (total/aired/withFile/missing) and the representative best quality
 //     (#124), ordered by title, DTO-parses cleanly,
 //   - the detail tree orders episodes numerically ("2" before "10"), groups
 //     by season, derives hasFile and reports malformed quality as null
@@ -294,9 +294,9 @@ checkEqual(
 );
 const trackedRow = list.find((row) => row.id === trackedId);
 checkEqual(
-  'the stats count total/aired/withFile with the missing-view predicates',
+  'the stats count total/aired/withFile/missing with the missing-view predicates',
   trackedRow?.stats,
-  { total: 5, aired: 4, withFile: 3 },
+  { total: 5, aired: 4, withFile: 3, missing: 1 },
 );
 checkEqual('the assigned profile name is joined onto the row', trackedRow?.qualityProfileName, 'HD');
 checkEqual(
@@ -321,7 +321,7 @@ checkEqual(
     status: null,
     network: null,
     firstAiredAt: null,
-    stats: { total: 0, aired: 0, withFile: 0 },
+    stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
     bestQuality: null,
   },
 );
@@ -335,6 +335,7 @@ checkEqual('the list DTO carries the stats and profile name', listDto.series[0]?
   total: 5,
   aired: 4,
   withFile: 3,
+  missing: 1,
 });
 const firstGridRow = listDto.series[0] ?? {};
 check(
@@ -386,7 +387,7 @@ checkEqual(
 checkEqual('the detail carries overview/path and the same stats', [detailDto.overview, detailDto.path, detailDto.stats], [
   'Tracked from the media server.',
   '/tv/Backfill Show',
-  { total: 5, aired: 4, withFile: 3 },
+  { total: 5, aired: 4, withFile: 3, missing: 1 },
 ]);
 checkEqual(
   'the detail surface applies the same best-quality rule (#124)',
@@ -433,7 +434,7 @@ checkEqual('a series without seasons reports zero stats and an empty tree', [
   emptyDetail?.stats,
   toSeriesDetailDto(emptyDetail).seasons,
 ], [
-  { total: 0, aired: 0, withFile: 0 },
+  { total: 0, aired: 0, withFile: 0, missing: 0 },
   [],
 ]);
 checkEqual('an unknown series id reports null', await seriesStore.getSeriesDetail(randomUUID(), now), null);
@@ -541,7 +542,7 @@ checkEqual(
   },
 );
 checkEqual('the series title was not overwritten', backfilled.title, 'Backfill Show');
-checkEqual('the episodes were not touched', backfilled.stats, { total: 7, aired: 6, withFile: 3 });
+checkEqual('the episodes were not touched', backfilled.stats, { total: 7, aired: 6, withFile: 3, missing: 1 });
 
 const secondRun = await runTvMetadataRefresh(refreshStore, fullProvider);
 checkEqual('a second run is idempotent (same values rewritten, nothing new)', secondRun.seriesMetadataUpdated, 3);
@@ -551,6 +552,7 @@ checkEqual('and the episode stats are unchanged', stillBackfilled.stats, {
   total: 7,
   aired: 6,
   withFile: 3,
+  missing: 1,
 });
 
 const nullProvider = {

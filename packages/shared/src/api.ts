@@ -670,6 +670,13 @@ export const MOVIE_MISSING_RESPONSE_DTO = z.object({
 export type MovieMissingResponse = z.infer<typeof MOVIE_MISSING_RESPONSE_DTO>;
 
 /**
+ * A movie whose file could be better (issue #593), with the quality that its
+ * profile prefers over the one it has.
+ */
+export const MOVIE_UPGRADE_CANDIDATE_DTO = MOVIE_DTO.extend({ preferredQuality: QUALITY });
+export type MovieUpgradeCandidateDto = z.infer<typeof MOVIE_UPGRADE_CANDIDATE_DTO>;
+
+/**
  * Wanted list (issue #37): the Radarr-parity pair — monitored movies with
  * no file at all (`missing`) plus movies whose graded file quality ranks
  * below their profile's cutoff (`upgradeCandidates`). Candidates come from
@@ -679,7 +686,7 @@ export type MovieMissingResponse = z.infer<typeof MOVIE_MISSING_RESPONSE_DTO>;
 export const MOVIE_WANTED_RESPONSE_DTO = z.object({
   missing: z.array(MOVIE_DTO),
   missingTotal: LIST_TOTAL,
-  upgradeCandidates: z.array(MOVIE_DTO),
+  upgradeCandidates: z.array(MOVIE_UPGRADE_CANDIDATE_DTO),
   upgradeCandidatesTotal: LIST_TOTAL,
 });
 export type MovieWantedResponse = z.infer<typeof MOVIE_WANTED_RESPONSE_DTO>;
@@ -764,6 +771,8 @@ export const MOVIE_LIBRARY_ITEM_DTO = z.object({
   /** Profile name for display; null when the movie falls back to the default. */
   qualityProfileName: z.string().nullable(),
   filePath: z.string().nullable(),
+  /** False while the movie is still to come out (#519), so it can't have a file yet. */
+  released: z.boolean(),
   /** Graded file quality (#37); null until the movie's file is graded. */
   quality: MOVIE_FILE_QUALITY.nullable(),
 });
@@ -860,12 +869,42 @@ export const TV_CALENDAR_RESPONSE_DTO = z.object({
 });
 export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
 
+/** A missing episode, with the artwork of its series (issue #593). */
+export const TV_MISSING_EPISODE_DTO = TV_CALENDAR_EPISODE_DTO.extend({
+  /** Wide backdrop at tile size; null when none is stored. */
+  seriesBackdropUrl: z.string().nullable(),
+  seriesPosterUrl: z.string().nullable(),
+});
+export type TvMissingEpisodeDto = z.infer<typeof TV_MISSING_EPISODE_DTO>;
+
 /** Missing-episode list: monitored episodes that aired without a file. */
 export const TV_MISSING_RESPONSE_DTO = z.object({
-  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+  episodes: z.array(TV_MISSING_EPISODE_DTO),
   total: LIST_TOTAL,
 });
 export type TvMissingResponse = z.infer<typeof TV_MISSING_RESPONSE_DTO>;
+
+/**
+ * An episode whose file could be better (issue #593), with the quality that
+ * its series' profile prefers over the one it has.
+ */
+export const TV_UPGRADE_CANDIDATE_DTO = TV_MISSING_EPISODE_DTO.extend({
+  /** A file can be there without a known air date. */
+  airDate: z.string().nullable(),
+  preferredQuality: QUALITY,
+});
+export type TvUpgradeCandidateDto = z.infer<typeof TV_UPGRADE_CANDIDATE_DTO>;
+
+/**
+ * Wanted episodes (issue #593): those whose graded file ranks below the
+ * cutoff of their series' profile, by the rules of MOVIE_WANTED_RESPONSE_DTO.
+ * The missing ones have a list of their own (TV_MISSING_RESPONSE_DTO).
+ */
+export const TV_WANTED_RESPONSE_DTO = z.object({
+  upgradeCandidates: z.array(TV_UPGRADE_CANDIDATE_DTO),
+  upgradeCandidatesTotal: LIST_TOTAL,
+});
+export type TvWantedResponse = z.infer<typeof TV_WANTED_RESPONSE_DTO>;
 
 /**
  * Per-series episode file stats (issue #123), derived with the same
@@ -876,6 +915,8 @@ export const TV_SERIES_STATS_DTO = z.object({
   total: z.number(),
   aired: z.number(),
   withFile: z.number(),
+  /** What the missing list holds of this series (issue #593). */
+  missing: z.number(),
 });
 export type TvSeriesStatsDto = z.infer<typeof TV_SERIES_STATS_DTO>;
 
@@ -2067,7 +2108,11 @@ export const MCP_CALENDAR_RESPONSE = TV_CALENDAR_RESPONSE_DTO.extend(MCP_PAGE_FI
 export type McpCalendarResponse = z.infer<typeof MCP_CALENDAR_RESPONSE>;
 
 /** The MCP get_missing output: one page of the REST missing response. */
-export const MCP_MISSING_RESPONSE = TV_MISSING_RESPONSE_DTO.extend(MCP_PAGE_FIELDS);
+export const MCP_MISSING_RESPONSE = TV_MISSING_RESPONSE_DTO.extend({
+  // Without the artwork, which is for the web app.
+  episodes: z.array(TV_CALENDAR_EPISODE_DTO),
+  ...MCP_PAGE_FIELDS,
+});
 export type McpMissingResponse = z.infer<typeof MCP_MISSING_RESPONSE>;
 
 /**

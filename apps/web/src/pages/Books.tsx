@@ -85,7 +85,7 @@ function BooksLibrary() {
       <ListSearch label="Search authors" />
       <PagedRows
         list={library}
-        name="Author"
+        pagerLabel="Author pages"
         error="Could not load your book library."
         loading="Loading authors…"
         empty="No authors tracked yet."
@@ -168,7 +168,7 @@ function WantedList() {
         </div>
         <PagedRows
           list={upgrades}
-          name="Upgrade candidate"
+          pagerLabel="Upgrade candidate pages"
           error="Could not load your wanted list."
           loading="Loading…"
           empty="No upgrade candidates — every graded edition meets its author's profile cutoff."

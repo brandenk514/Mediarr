@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 
 /** Previous and Next with the page number between them. */
@@ -13,6 +14,7 @@ export function Pager({
   pages: number;
   onChange: (page: number) => void;
 }) {
+  const { t } = useTranslation();
   function goTo(next: number) {
     if (next >= 1 && next <= pages) onChange(next);
   }
@@ -21,13 +23,13 @@ export function Pager({
   return (
     <nav aria-label={label} className="flex flex-wrap items-center gap-3.5">
       <Button aria-disabled={page <= 1} onClick={() => goTo(page - 1)}>
-        Previous
+        {t('list.previous')}
       </Button>
       <span role="status" className="text-base text-ink-soft">
-        Page {page} of {pages}
+        {t('list.page', { page, pages })}
       </span>
       <Button aria-disabled={page >= pages} onClick={() => goTo(page + 1)}>
-        Next
+        {t('list.next')}
       </Button>
     </nav>
   );
