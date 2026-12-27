@@ -958,6 +958,44 @@ export const TV_SERIES_DETAIL_DTO = TV_SERIES_LIST_ITEM_DTO.extend({
 });
 export type TvSeriesDetailDto = z.infer<typeof TV_SERIES_DETAIL_DTO>;
 
+/**
+ * Where an episode stands (issue #590). `missing` is exactly what the missing
+ * list and the statistics count. `untracked` aired too, but Mediarr doesn't
+ * look for it: a special, or an episode that isn't monitored. `notAired` has
+ * its date ahead, or none.
+ */
+export const TV_EPISODE_STATE = z.enum(['inLibrary', 'missing', 'untracked', 'notAired']);
+export type TvEpisodeState = z.infer<typeof TV_EPISODE_STATE>;
+
+/** One season in a series summary: enough for a season picker (issue #590). */
+export const TV_SEASON_SUMMARY_DTO = z.object({
+  /** 0 holds the specials. */
+  seasonNumber: z.number(),
+  episodes: z.number(),
+  missing: z.number(),
+});
+export type TvSeasonSummaryDto = z.infer<typeof TV_SEASON_SUMMARY_DTO>;
+
+/**
+ * The series detail without its episodes (issue #590), so that a series with
+ * many seasons opens quickly. Each season's episodes are read on their own.
+ */
+export const TV_SERIES_SUMMARY_DTO = TV_SERIES_DETAIL_DTO.omit({ seasons: true }).extend({
+  /** In ascending order, so the specials come first. */
+  seasons: z.array(TV_SEASON_SUMMARY_DTO),
+  /** The season with the newest episode that has aired; null without seasons. */
+  newestSeason: z.number().nullable(),
+});
+export type TvSeriesSummaryDto = z.infer<typeof TV_SERIES_SUMMARY_DTO>;
+
+/** One season's episodes in display order (issue #590). */
+export const TV_SERIES_SEASON_DTO = z.object({
+  seasonNumber: z.number(),
+  episodes: z.array(TV_SERIES_DETAIL_EPISODE_DTO.extend({ state: TV_EPISODE_STATE })),
+});
+export type TvSeriesSeasonDto = z.infer<typeof TV_SERIES_SEASON_DTO>;
+export type TvSeriesSeasonEpisodeDto = TvSeriesSeasonDto['episodes'][number];
+
 /** Admin monitored-toggle request (issue #123). */
 export const SERIES_MONITORED_REQUEST = z.object({
   monitored: z.boolean(),

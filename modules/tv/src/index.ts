@@ -12,6 +12,8 @@ import {
   TV_MISSING_RESPONSE_DTO,
   TV_SERIES_DETAIL_DTO,
   TV_SERIES_LIST_RESPONSE_DTO,
+  TV_SERIES_SEASON_DTO,
+  TV_SERIES_SUMMARY_DTO,
 } from '@mediarr/shared';
 import {
   TvMetadataError,
@@ -26,8 +28,10 @@ import {
 import { parseCalendarWindow } from './calendar/window.js';
 import {
   createTvSeriesStore,
+  toSeasonDto,
   toSeriesDetailDto,
   toSeriesListItemDto,
+  toSeriesSummaryDto,
   type TvSeriesStore,
 } from './series/store.js';
 
@@ -78,14 +82,18 @@ export {
 export {
   createTvSeriesStore,
   pickBestQuality,
+  toSeasonDto,
   toSeriesDetailDto,
   toSeriesListItemDto,
+  toSeriesSummaryDto,
+  type TvSeasonEpisodeRow,
   type TvSeriesDetailEpisodeRow,
   type TvSeriesDetailRow,
   type TvSeriesEpisodeStatRow,
   type TvSeriesLibraryEntry,
   type TvSeriesLibraryRow,
   type TvSeriesStore,
+  type TvSeriesSummaryRow,
 } from './series/store.js';
 export { createTmdbClient } from './metadata/tmdb.js';
 export {
@@ -142,6 +150,8 @@ const SEARCH_QUERY_SCHEMA = z.string().trim().min(1).max(100);
 const TMDB_ID_SCHEMA = z.coerce.number().int().positive().max(2_147_483_647);
 const SEASON_NUMBER_SCHEMA = z.coerce.number().int().min(0).max(100);
 const SERIES_ID_SCHEMA = z.string().uuid();
+// A season of the library: some shows number theirs by year.
+const TRACKED_SEASON_SCHEMA = z.coerce.number().int().min(0).max(2_147_483_647);
 
 // Matches the shared INDEXER_SEARCH_REQUEST bounds (issue #78).
 const RELEASE_SEARCH_SCHEMA = z.object({
@@ -259,6 +269,38 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
           return;
         }
         res.json(TV_SERIES_DETAIL_DTO.parse(toSeriesDetailDto(detail)));
+      });
+
+      // The same series in parts (issue #590): its seasons counted, and the
+      // episodes of one season at a time.
+      router.get('/series/:id/summary', async (req: Request, res: Response) => {
+        const parsed = SERIES_ID_SCHEMA.safeParse(req.params.id);
+        if (!parsed.success) {
+          badRequest(res, 'invalid_series_id');
+          return;
+        }
+        const summary = await series.getSeriesSummary(parsed.data, new Date());
+        if (summary === null) {
+          res.status(404).json(ERROR_RESPONSE.parse({ error: 'not_found' }));
+          return;
+        }
+        res.json(TV_SERIES_SUMMARY_DTO.parse(toSeriesSummaryDto(summary)));
+      });
+
+      router.get('/series/:id/seasons/:season', async (req: Request, res: Response) => {
+        const id = SERIES_ID_SCHEMA.safeParse(req.params.id);
+        const season = TRACKED_SEASON_SCHEMA.safeParse(req.params.season);
+        if (!id.success || !season.success) {
+          badRequest(res, id.success ? 'invalid_season' : 'invalid_series_id');
+          return;
+        }
+        const now = new Date();
+        const episodes = await series.listSeasonEpisodes(id.data, season.data, now);
+        if (episodes.length === 0) {
+          res.status(404).json(ERROR_RESPONSE.parse({ error: 'not_found' }));
+          return;
+        }
+        res.json(TV_SERIES_SEASON_DTO.parse(toSeasonDto(season.data, episodes, now)));
       });
 
       // Handlers are async so Express 5 forwards unexpected rejections to

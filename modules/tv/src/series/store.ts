@@ -1,16 +1,20 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import type {
   ListQuery,
   TvEpisodeQuality,
+  TvEpisodeState,
+  TvSeasonSummaryDto,
   TvSeriesDetailDto,
   TvSeriesDetailEpisodeDto,
   TvSeriesDetailSeasonDto,
   TvSeriesListItemDto,
+  TvSeriesSeasonDto,
   TvSeriesStatsDto,
+  TvSeriesSummaryDto,
 } from '@mediarr/shared';
 import { backdropUrlsFor } from '@mediarr/shared';
-import { parseEpisodeQuality } from '../calendar/store.js';
+import { parseEpisodeQuality, tvMissingEpisodes } from '../calendar/store.js';
 import { qualityRank } from '../quality/grade.js';
 
 /**
@@ -90,6 +94,25 @@ export interface TvSeriesDetailRow {
   episodes: TvSeriesDetailEpisodeRow[];
 }
 
+/** Per-episode facts for one series' summary (#590). */
+export interface TvSeriesSummaryEpisodeRow extends TvSeriesEpisodeStatRow {
+  seasonNumber: number;
+  /** Counted by the missing list (tvMissingEpisodes). */
+  missing: boolean;
+}
+
+/** A series and its seasons, without the episodes themselves (#590). */
+export interface TvSeriesSummaryRow {
+  series: TvSeriesLibraryEntry;
+  seasons: TvSeasonSummaryDto[];
+  newestSeason: number | null;
+}
+
+/** One episode of a season, with whether the missing list counts it (#590). */
+export interface TvSeasonEpisodeRow extends TvSeriesDetailEpisodeRow {
+  missing: boolean;
+}
+
 export interface TvSeriesStore {
   /**
    * Every tracked series with its profile join, episode stats and
@@ -102,6 +125,10 @@ export interface TvSeriesStore {
   countSeries(q?: string): Promise<number>;
   /** The detail surface for one series; null when no such series exists. */
   getSeriesDetail(id: string, now: Date): Promise<TvSeriesDetailRow | null>;
+  /** One series with its seasons counted; null when no such series exists. */
+  getSeriesSummary(id: string, now: Date): Promise<TvSeriesSummaryRow | null>;
+  /** One season's episodes, in no set order; empty when there are none. */
+  listSeasonEpisodes(id: string, seasonNumber: number, now: Date): Promise<TvSeasonEpisodeRow[]>;
 }
 
 function emptyStats(): TvSeriesStatsDto {
@@ -222,6 +249,78 @@ export function groupSeasons(
         .sort((x, y) => compareEpisodeNumbers(x.episodeNumber, y.episodeNumber))
         .map(toDetailEpisodeDto),
     }));
+}
+
+/** Counts the episodes of each season, in ascending order (#590). */
+export function summarizeSeasons(
+  episodes: readonly Pick<TvSeriesSummaryEpisodeRow, 'seasonNumber' | 'missing'>[],
+): TvSeasonSummaryDto[] {
+  const bySeason = new Map<number, TvSeasonSummaryDto>();
+  for (const { seasonNumber, missing } of episodes) {
+    const season = bySeason.get(seasonNumber) ?? { seasonNumber, episodes: 0, missing: 0 };
+    season.episodes += 1;
+    if (missing) season.missing += 1;
+    bySeason.set(seasonNumber, season);
+  }
+  return [...bySeason.values()].sort((a, b) => a.seasonNumber - b.seasonNumber);
+}
+
+/**
+ * The season with the newest episode that has aired (#590). Specials only
+ * count when there is nothing else: one between two seasons must not hide
+ * the series itself. Before anything has aired, it is the first season.
+ */
+export function pickNewestSeason(
+  episodes: readonly Pick<TvSeriesSummaryEpisodeRow, 'seasonNumber' | 'airDate'>[],
+  now: Date,
+): number | null {
+  const regular = episodes.filter(({ seasonNumber }) => seasonNumber !== 0);
+  const candidates = regular.length > 0 ? regular : episodes;
+  let first: number | null = null;
+  let newest: { seasonNumber: number; airedAt: number } | null = null;
+  for (const { seasonNumber, airDate } of candidates) {
+    first = Math.min(first ?? seasonNumber, seasonNumber);
+    const airedAt = airDate?.getTime() ?? Number.POSITIVE_INFINITY;
+    if (airedAt >= now.getTime()) continue;
+    const isNewer =
+      newest === null ||
+      airedAt > newest.airedAt ||
+      // Two seasons released on one day: the later one.
+      (airedAt === newest.airedAt && seasonNumber > newest.seasonNumber);
+    if (isNewer) newest = { seasonNumber, airedAt };
+  }
+  return newest?.seasonNumber ?? first;
+}
+
+function episodeState(row: TvSeasonEpisodeRow, now: Date): TvEpisodeState {
+  if (row.mediaItemId !== null || row.filePath !== null) return 'inLibrary';
+  if (row.missing) return 'missing';
+  return row.airDate !== null && row.airDate.getTime() < now.getTime() ? 'untracked' : 'notAired';
+}
+
+/** Serializes one season, its episodes in display order (#590). */
+export function toSeasonDto(
+  seasonNumber: number,
+  episodes: readonly TvSeasonEpisodeRow[],
+  now: Date,
+): TvSeriesSeasonDto {
+  return {
+    seasonNumber,
+    episodes: [...episodes]
+      .sort((a, b) => compareEpisodeNumbers(a.episodeNumber, b.episodeNumber))
+      .map((row) => ({ ...toDetailEpisodeDto(row), state: episodeState(row, now) })),
+  };
+}
+
+/** Serializes the summary: the list-item shape plus what the seasons hold (#590). */
+export function toSeriesSummaryDto(row: TvSeriesSummaryRow): TvSeriesSummaryDto {
+  return {
+    ...toSeriesListItemDto(row.series),
+    overview: row.series.overview,
+    path: row.series.path,
+    seasons: row.seasons,
+    newestSeason: row.newestSeason,
+  };
 }
 
 /** Serializes a library entry into the shared grid/list DTO shape. */
@@ -362,6 +461,32 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
     };
   }
 
+  /** The same media-server fallback as the list surface (#586 review). */
+  async function withBackdropFallback(
+    series: Awaited<ReturnType<typeof seriesBase>>[number],
+  ): Promise<TvSeriesLibraryRow> {
+    const fallback =
+      series.backdropPath === null
+        ? (await episodeBackdropItems([series.id])).get(series.id)
+        : undefined;
+    return { ...series, ...backdropFallbackFields(fallback) };
+  }
+
+  const detailEpisodeColumns = {
+    episodeId: schema.tvEpisodes.id,
+    seasonNumber: schema.tvSeasons.seasonNumber,
+    episodeNumber: schema.tvEpisodes.episodeNumber,
+    title: schema.tvEpisodes.title,
+    airDate: schema.tvEpisodes.airDate,
+    stillUrl: schema.tvEpisodes.stillUrl,
+    mediaItemId: schema.tvEpisodes.mediaItemId,
+    filePath: schema.tvEpisodes.filePath,
+    quality: schema.tvEpisodes.quality,
+  };
+
+  /** The missing list's own condition as a column; without a date it is null. */
+  const isMissing = (now: Date) => sql<boolean>`coalesce(${tvMissingEpisodes(now)}, false)`;
+
   return {
     async listSeries(now, query = {}) {
       const seriesRows = await onPage(
@@ -420,32 +545,14 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       }
       const stats =
         aggregateEpisodeStatsBySeries(await episodeStatRows([id]), now).get(id) ?? emptyStats();
-      // The same media-server fallback as the list surface (#586 review).
-      const episodeBackdrops: Map<string, { mediaItemId: string; mediaItemBackdropKey: string }> =
-        series.backdropPath === null ? await episodeBackdropItems([id]) : new Map();
       const episodes = await db
-        .select({
-          episodeId: schema.tvEpisodes.id,
-          seasonNumber: schema.tvSeasons.seasonNumber,
-          episodeNumber: schema.tvEpisodes.episodeNumber,
-          title: schema.tvEpisodes.title,
-          airDate: schema.tvEpisodes.airDate,
-          stillUrl: schema.tvEpisodes.stillUrl,
-          mediaItemId: schema.tvEpisodes.mediaItemId,
-          filePath: schema.tvEpisodes.filePath,
-          quality: schema.tvEpisodes.quality,
-        })
+        .select(detailEpisodeColumns)
         .from(schema.tvEpisodes)
         .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
         .where(eq(schema.tvSeasons.seriesId, id))
         .orderBy(asc(schema.tvSeasons.seasonNumber));
       return {
-        series: {
-          ...series,
-          ...backdropFallbackFields(
-            series.backdropPath === null ? episodeBackdrops.get(id) : undefined,
-          ),
-        },
+        series: await withBackdropFallback(series),
         stats,
         bestQuality: pickBestQuality(
           episodes.map((row) => ({
@@ -455,6 +562,50 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         ),
         episodes,
       };
+    },
+
+    async getSeriesSummary(id, now) {
+      const [series] = await seriesBase().where(eq(schema.tvSeries.id, id)).limit(1);
+      if (series === undefined) {
+        return null;
+      }
+      const episodes: TvSeriesSummaryEpisodeRow[] = await db
+        .select({
+          seriesId: schema.tvSeasons.seriesId,
+          seasonNumber: schema.tvSeasons.seasonNumber,
+          airDate: schema.tvEpisodes.airDate,
+          mediaItemId: schema.tvEpisodes.mediaItemId,
+          filePath: schema.tvEpisodes.filePath,
+          quality: schema.tvEpisodes.quality,
+          missing: isMissing(now),
+        })
+        .from(schema.tvEpisodes)
+        .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+        .where(eq(schema.tvSeasons.seriesId, id));
+      return {
+        series: {
+          ...(await withBackdropFallback(series)),
+          stats: aggregateEpisodeStatsBySeries(episodes, now).get(id) ?? emptyStats(),
+          bestQuality: pickBestQuality(
+            episodes.map((row) => ({
+              quality: row.quality,
+              hasFile: row.mediaItemId !== null || row.filePath !== null,
+            })),
+          ),
+        },
+        seasons: summarizeSeasons(episodes),
+        newestSeason: pickNewestSeason(episodes, now),
+      };
+    },
+
+    async listSeasonEpisodes(id, seasonNumber, now) {
+      return db
+        .select({ ...detailEpisodeColumns, missing: isMissing(now) })
+        .from(schema.tvEpisodes)
+        .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+        .where(
+          and(eq(schema.tvSeasons.seriesId, id), eq(schema.tvSeasons.seasonNumber, seasonNumber)),
+        );
     },
   };
 }

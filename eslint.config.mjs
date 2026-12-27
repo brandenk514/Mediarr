@@ -18,12 +18,15 @@ export default tseslint.config(
   // files here as they are converted, and new components from the start.
   {
     files: [
+      'apps/web/src/components/TitleDetails.tsx',
       'apps/web/src/components/TitleLink.tsx',
       'apps/web/src/components/TitlePopUp.tsx',
       'apps/web/src/pages/Home.tsx',
       'apps/web/src/pages/MovieDetail.tsx',
       'apps/web/src/pages/Search.tsx',
       'apps/web/src/pages/SignIn.tsx',
+      'apps/web/src/pages/TvEpisodes.tsx',
+      'apps/web/src/pages/TvSeriesDetail.tsx',
     ],
     // With types, the rule knows that variant="accent" is not text.
     languageOptions: { parserOptions: { projectService: true } },

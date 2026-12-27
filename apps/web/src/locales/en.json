@@ -45,22 +45,12 @@
   "movie": {
     "details": {
       "collection": "Collection",
-      "defaultProfile": "Default profile",
       "file": "File",
-      "folder": "Folder",
-      "match": "TMDB",
-      "matched": "Matched",
-      "onDisk": "On disk",
-      "profile": "Quality profile",
-      "title": "Details"
+      "onDisk": "On disk"
     },
     "error": "Could not load the movie.",
-    "inLibrary": "In your library",
     "loading": "Loading movie…",
-    "manage": "Manage",
-    "needsIdentify": "Needs identify",
-    "noFile": "No file yet",
-    "notMonitored": "Not monitored"
+    "noFile": "No file yet"
   },
   "search": {
     "error": "Could not search your library.",
@@ -75,6 +65,43 @@
     "start": "Type a title, an artist or an author in the search at the top.",
     "title": "Search",
     "titleFor": "Search for “{{query}}”"
+  },
+  "series": {
+    "details": {
+      "files": "Files",
+      "filesOf_one": "{{withFile}} of {{count}} episode",
+      "filesOf_other": "{{withFile}} of {{count}} episodes",
+      "firstAired": "First aired",
+      "network": "Network",
+      "status": "Status"
+    },
+    "episodes": {
+      "aired": "Aired {{date}}",
+      "airs": "Airs {{date}}",
+      "count_one": "{{count}} episode",
+      "count_other": "{{count}} episodes",
+      "empty": "No episodes yet. They arrive with the next import or metadata refresh.",
+      "error": "Could not load the episodes.",
+      "loading": "Loading episodes…",
+      "missingAired": "Missing. Aired {{date}}",
+      "missingCount_one": "{{count}} missing",
+      "missingCount_other": "{{count}} missing",
+      "noDate": "No air date yet",
+      "noFile": "No file",
+      "number": "Episode {{number}}",
+      "season": "Season {{number}}",
+      "seasonPicker": "Season",
+      "showMore": "Show more episodes",
+      "specials": "Specials",
+      "title": "Episodes"
+    },
+    "error": "Could not load the series.",
+    "loading": "Loading series…",
+    "missing_one": "{{count}} episode missing",
+    "missing_other": "{{count}} episodes missing",
+    "noFiles": "No episodes in your library yet",
+    "seasons_one": "{{count}} season",
+    "seasons_other": "{{count}} seasons"
   },
   "signIn": {
     "errors": {
@@ -93,5 +120,19 @@
     "submitting": "Signing in…",
     "title": "Sign in",
     "username": "Username"
+  },
+  "title": {
+    "details": {
+      "defaultProfile": "Default profile",
+      "folder": "Folder",
+      "match": "TMDB",
+      "matched": "Matched",
+      "profile": "Quality profile",
+      "title": "Details"
+    },
+    "inLibrary": "In your library",
+    "manage": "Manage",
+    "needsIdentify": "Needs identify",
+    "notMonitored": "Not monitored"
   }
 }

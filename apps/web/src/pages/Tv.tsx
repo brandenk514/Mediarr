@@ -14,10 +14,10 @@ import {
   seriesInitial,
 } from './tv-helpers';
 import { ErrorMessage } from '../components/Message';
-import { ListLink } from '../components/ListLink';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot, OnDiskDot } from '../components/StatusDot';
+import { TitleLink } from '../components/TitleLink';
 import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
@@ -25,8 +25,7 @@ import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list'
 /**
  * Series-first TV page (issue #124): the tracked library renders as a Seerr-
  * style grid; the calendar + missing views from #104 stay reachable behind
- * the toggle. Cards link to the /tv/series/:id route shell — the detail page
- * itself lands with sub-issue c (#125).
+ * the toggle. A card opens its series in a pop-up (#590).
  */
 
 export default function Tv() {
@@ -121,7 +120,7 @@ function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
   const badge = qualityBadgeText(item.bestQuality);
   const identify = needsIdentifyLabel(item.tmdbId);
   return (
-    <ListLink
+    <TitleLink
       to={`/tv/series/${item.id}`}
       className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
     >
@@ -170,7 +169,7 @@ function SeriesCard({ item }: { item: TvSeriesListItemDto }) {
           <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
-    </ListLink>
+    </TitleLink>
   );
 }
 

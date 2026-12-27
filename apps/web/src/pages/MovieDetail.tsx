@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { MovieLibraryDetailDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
+import { TitleDetails } from '../components/TitleDetails';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -12,9 +13,9 @@ import { kindText } from '../lib/titles';
 import { MovieManage } from './MovieManage';
 
 function statusText(t: TFunction, movie: MovieLibraryDetailDto): string {
-  const parts = [movie.filePath === null ? t('movie.noFile') : t('movie.inLibrary')];
-  if (movie.tmdbId === null) parts.push(t('movie.needsIdentify'));
-  if (!movie.monitored) parts.push(t('movie.notMonitored'));
+  const parts = [movie.filePath === null ? t('movie.noFile') : t('title.inLibrary')];
+  if (movie.tmdbId === null) parts.push(t('title.needsIdentify'));
+  if (!movie.monitored) parts.push(t('title.notMonitored'));
   return parts.join(' · ');
 }
 
@@ -23,26 +24,12 @@ function Details({ movie }: { movie: MovieLibraryDetailDto }) {
   const { t } = useTranslation();
   const rows = [
     { label: t('movie.details.file'), value: movie.filePath === null ? t('movie.noFile') : t('movie.details.onDisk') },
-    { label: t('movie.details.profile'), value: movie.qualityProfileName ?? t('movie.details.defaultProfile') },
-    { label: t('movie.details.folder'), value: movie.path },
-    { label: t('movie.details.match'), value: movie.tmdbId === null ? t('movie.needsIdentify') : t('movie.details.matched') },
+    { label: t('title.details.profile'), value: movie.qualityProfileName ?? t('title.details.defaultProfile') },
+    { label: t('title.details.folder'), value: movie.path },
+    { label: t('title.details.match'), value: movie.tmdbId === null ? t('title.needsIdentify') : t('title.details.matched') },
     { label: t('movie.details.collection'), value: movie.collectionName },
   ];
-  return (
-    <section>
-      <h3 className="mb-2 text-lg font-bold">{t('movie.details.title')}</h3>
-      <dl>
-        {rows
-          .filter(({ value }) => value !== null)
-          .map(({ label, value }) => (
-            <div key={label} className="flex flex-wrap gap-x-4 border-b border-line-strong py-2.5">
-              <dt className="w-36 shrink-0 text-ink-muted">{label}</dt>
-              <dd className="min-w-0 flex-[1_1_12rem] wrap-anywhere">{value}</dd>
-            </div>
-          ))}
-      </dl>
-    </section>
-  );
+  return <TitleDetails rows={rows} />;
 }
 
 /** The one tab a movie has so far: Manage for admins, Details for everyone else. */
@@ -57,7 +44,7 @@ function MovieTabs({ movie }: { movie: MovieLibraryDetailDto }) {
       tabs={[
         {
           id: 'manage',
-          label: isAdmin ? t('movie.manage') : t('movie.details.title'),
+          label: isAdmin ? t('title.manage') : t('title.details.title'),
           content: (
             <div className="space-y-8">
               <MovieManage detail={movie} isAdmin={isAdmin}>
