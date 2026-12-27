@@ -544,6 +544,9 @@ describe('GET /books/:bookId (issue #46)', () => {
     const store = fakeLibraryStore({
       getBookWithEditions: vi.fn(async () => ({
         book: bookDto(),
+        authorName: 'J.R.R. Tolkien',
+        qualityProfileName: null,
+        coverUrl: '/api/v1/media-items/mi-1/artwork',
         editions: [editionDto(), editionDto({ id: 'edition-2', quality: null })],
       })),
     });
@@ -563,6 +566,9 @@ describe('GET /books/:bookId (issue #46)', () => {
         monitored: true,
         createdAt: '2026-12-15T00:00:00.000Z',
       },
+      authorName: 'J.R.R. Tolkien',
+      qualityProfileName: null,
+      coverUrl: '/api/v1/media-items/mi-1/artwork',
       editions: [
         {
           id: EDITION_ID,

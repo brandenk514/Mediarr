@@ -21,6 +21,10 @@ export default tseslint.config(
       'apps/web/src/components/TitleDetails.tsx',
       'apps/web/src/components/TitleLink.tsx',
       'apps/web/src/components/TitlePopUp.tsx',
+      'apps/web/src/pages/AlbumDetail.tsx',
+      'apps/web/src/pages/AlbumTracks.tsx',
+      'apps/web/src/pages/BookDetail.tsx',
+      'apps/web/src/pages/BookEditions.tsx',
       'apps/web/src/pages/Home.tsx',
       'apps/web/src/pages/MovieDetail.tsx',
       'apps/web/src/pages/Search.tsx',
@@ -43,9 +47,9 @@ export default tseslint.config(
           // Punctuation, addresses within the app, and the name.
           words: { exclude: ['[0-9!-/:-@[-`{-~ ·]+', '/[a-z/]+', 'Mediarr'] },
           'object-properties': { exclude: ['[A-Z_-]+', 'queryKey'] },
-          callees: { exclude: ['t', 'form.get', 'kindText'] },
+          callees: { exclude: ['t', 'form.get', 'kindText', 'titleAddress'] },
           'jsx-attributes': {
-            exclude: ['className', 'imageClassName', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],
+            exclude: ['className', 'imageClassName', 'fallbackClassName', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],
           },
         },
       ],

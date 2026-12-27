@@ -66,10 +66,8 @@ function Pages() {
             <Route path="movies" element={<Movies />} />
             <Route path="music" element={<Music />} />
             <Route path="music/artists/:id" element={<ArtistDetail />} />
-            <Route path="music/albums/:id" element={<AlbumDetail />} />
             <Route path="books" element={<Books />} />
             <Route path="books/authors/:id" element={<AuthorDetail />} />
-            <Route path="books/books/:id" element={<BookDetail />} />
             {MODULE_ROUTES.map((mod) => (
               <Route
                 key={mod.path}
@@ -101,6 +99,8 @@ function Pages() {
         <Routes>
           <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
           <Route path="tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
+          <Route path="music/albums/:id" element={<AlbumDetail onUnknown={onUnknown} />} />
+          <Route path="books/books/:id" element={<BookDetail onUnknown={onUnknown} />} />
         </Routes>
       )}
     </>

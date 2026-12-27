@@ -2251,6 +2251,9 @@ export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
 
 export const MUSIC_ALBUM_DETAIL_DTO = z.object({
   album: MUSIC_ALBUM_DTO,
+  artistName: z.string(),
+  /** The artist's quality profile, which their albums follow; null → the default profile. */
+  qualityProfileName: z.string().nullable(),
   tracks: z.array(MUSIC_TRACK_DTO),
 });
 export type MusicAlbumDetailDto = z.infer<typeof MUSIC_ALBUM_DETAIL_DTO>;
@@ -2604,7 +2607,7 @@ export type BookEditionDto = z.infer<typeof BOOK_EDITION_DTO>;
  * Library views (issue #46): the author grid the Books page consumes and
  * the author/book detail reads behind it. authorKey doubles as the
  * OpenLibrary photo key — the grid derives each matched author's photo
- * URL from it (#192) — while the detail reads render no artwork.
+ * URL from it (#192). A book's cover comes from its editions (#591).
  */
 export const BOOK_LIBRARY_LIST_RESPONSE_DTO = z.object({
   authors: z.array(BOOK_AUTHOR_DTO),
@@ -2620,6 +2623,11 @@ export type BookLibraryDetailDto = z.infer<typeof BOOK_LIBRARY_DETAIL_DTO>;
 
 export const BOOK_BOOK_DETAIL_DTO = z.object({
   book: BOOK_DTO,
+  authorName: z.string(),
+  /** The author's quality profile, which their books follow; null → the default profile. */
+  qualityProfileName: z.string().nullable(),
+  /** The picture of one of its editions; null when none has one. */
+  coverUrl: z.string().nullable(),
   editions: z.array(BOOK_EDITION_DTO),
 });
 export type BookBookDetailDto = z.infer<typeof BOOK_BOOK_DETAIL_DTO>;

@@ -92,7 +92,7 @@ ones may need the media server's own MusicBrainz tagging to help.
 |---|---|
 | `/music` | Artist grid and the wanted view |
 | `/music/artists/:id` | Artist detail with albums and release search |
-| `/music/albums/:id` | Album detail with tracks, release search and grabs |
+| `/music/albums/:id` | Album pop-up over the page it was opened from: tracks by disc, release search and grabs |
 | `/settings/music` | Music settings tab: quality profiles (per artist), naming |
 
 Reads are available to any signed-in user; imports, regrade, grabs, naming,

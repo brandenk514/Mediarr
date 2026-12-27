@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MovieLibraryDetailDto, MovieLibraryItemDto, TvSeriesListItemDto } from '@mediarr/shared';
 import App from '../App';
@@ -20,6 +20,14 @@ vi.mock('../lib/api', async (importOriginal) => {
       tvSeries: vi.fn(),
       tvSeriesSummary: vi.fn(),
       tvSeriesSeason: vi.fn(),
+      musicLibrary: vi.fn(),
+      musicArtistDetail: vi.fn(),
+      musicAlbumDetail: vi.fn(),
+      musicWanted: vi.fn(),
+      booksLibrary: vi.fn(),
+      bookAuthorDetail: vi.fn(),
+      bookDetail: vi.fn(),
+      bookWanted: vi.fn(),
       movieLibrary: vi.fn(),
       movieLibraryDetail: vi.fn(),
       movieGrabs: vi.fn(),
@@ -28,8 +36,8 @@ vi.mock('../lib/api', async (importOriginal) => {
   };
 });
 
-// No title links to another one yet. Until an album or a book does, the
-// release search of "Dune" holds such a link here.
+// No title links to another one yet, so the release search of "Dune" holds
+// such a link here.
 vi.mock('./ReleaseSearchPanel', () => ({
   ReleaseSearchPanel: ({ initialQuery }: { initialQuery: string }) =>
     initialQuery === 'Dune' ? <TitleLink to="/movies/heat">On to Heat</TitleLink> : null,
@@ -252,6 +260,89 @@ describe('a series', () => {
     openAt('/tv/series/nothing');
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
   });
+});
+
+describe('albums and books', () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const album = {
+    id: 'planets', artistId: 'holst', title: 'The Planets', releaseMbid: null, releaseGroupId: null,
+    year: null, monitored: true, mediaItemId: null, artworkUrl: null, quality: null, createdAt,
+  };
+  const artist = {
+    id: 'holst', artistMbid: null, name: 'Gustav Holst', sortName: null, monitored: true,
+    path: null, qualityProfileId: null, artworkUrl: null, createdAt,
+  };
+  const book = {
+    id: 'machine', authorId: 'wells', title: 'The Time Machine', workKey: null, year: null,
+    monitored: true, createdAt,
+  };
+  const author = {
+    id: 'wells', authorKey: null, name: 'H. G. Wells', sortName: null, monitored: true,
+    path: null, qualityProfileId: null, createdAt,
+  };
+  const unknown = new ApiError(404, { error: 'not_found' });
+
+  beforeEach(() => {
+    vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [artist], total: 1 });
+    vi.mocked(api.musicArtistDetail).mockResolvedValue({ artist, albums: [album] });
+    vi.mocked(api.musicAlbumDetail).mockImplementation(async (id) => {
+      if (id !== album.id) throw unknown;
+      return { album, artistName: artist.name, qualityProfileName: null, tracks: [] };
+    });
+    vi.mocked(api.booksLibrary).mockResolvedValue({ authors: [author], total: 1 });
+    vi.mocked(api.bookAuthorDetail).mockResolvedValue({ author, books: [book] });
+    vi.mocked(api.bookDetail).mockImplementation(async (id) => {
+      if (id !== book.id) throw unknown;
+      return { book, authorName: author.name, qualityProfileName: null, coverUrl: null, editions: [] };
+    });
+  });
+
+  it.each([
+    ['The Planets', '/music/artists/holst', '/music/albums/planets', '/music', 'Gustav Holst'],
+    ['The Time Machine', '/books/authors/wells', '/books/books/machine', '/books', 'H. G. Wells'],
+  ])('%s opens over the page it was picked from, or over its library', async (title, page, own, library, creator) => {
+    const user = openAt(page);
+    const link = await screen.findByRole('link', { name: title });
+    await user.click(link);
+    await popUp(title);
+    expect(address()).toBe(own);
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe(page);
+    expect(link).toHaveFocus();
+
+    cleanup();
+    openAt(own);
+    await popUp(title);
+    await user.click(screen.getByRole('link', { name: `Go to ${creator}` }));
+    await noPopUp();
+    expect(address()).toBe(page);
+    expect(await screen.findByRole('heading', { name: creator })).toBeVisible();
+    // Back to the title, which then closes to its library.
+    await back();
+    await popUp(title);
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe(library);
+  });
+
+  it('keep the way back to a searched list when they lead to the page below them', async () => {
+    const user = openAt('/music?q=hol');
+    await user.click(await screen.findByRole('link', { name: /Gustav Holst/ }));
+    await user.click(await screen.findByRole('link', { name: 'The Planets' }));
+    await popUp('The Planets');
+    await user.click(screen.getByRole('link', { name: 'Go to Gustav Holst' }));
+    await noPopUp();
+    expect(screen.getByRole('link', { name: '← Back to music' })).toHaveAttribute('href', '/music?q=hol');
+  });
+
+  it.each(['/music/albums/nothing', '/books/books/nothing'])(
+    'show the "not found" page at %s',
+    async (url) => {
+      openAt(url);
+      expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+    },
+  );
 });
 
 describe('a title opened from another title', () => {

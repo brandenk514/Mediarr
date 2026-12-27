@@ -554,6 +554,8 @@ describe('GET /albums/:albumId (issue #42)', () => {
     const store = fakeLibraryStore({
       getAlbumWithTracks: vi.fn(async () => ({
         album: albumRow(),
+        artistName: 'The Beatels',
+        qualityProfileName: 'Lossless',
         tracks: [trackRow(), trackRow({ id: 'track-2', trackNumber: null, quality: 'garbage' })],
       })),
     });
@@ -577,6 +579,8 @@ describe('GET /albums/:albumId (issue #42)', () => {
         quality: null,
         createdAt: '2026-12-15T00:00:00.000Z',
       },
+      artistName: 'The Beatels',
+      qualityProfileName: 'Lossless',
       tracks: [
         {
           id: 'track-1',
