@@ -64,7 +64,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats` | mixed — health is public, `stats` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home` | mixed — health is public, `stats` and `home` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -89,7 +89,7 @@ across module pages:
 
 | Tab | Contents |
 |---|---|
-| **General** | account (change password), module visibility (#166) and About (version, API prefix) |
+| **General** | account (change password), module visibility (#166), system health and About (version, API prefix) |
 | **Infrastructure** | media servers, libraries, root folders, indexers, download clients, download import |
 | **Users** | user management |
 | **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
@@ -103,14 +103,17 @@ no tab. Non-admins see every tab; each admin-only section shows its
 Module visibility (#166) is a **global setting**: the hidden-module list
 lives under the `modules.hidden` settings key and is served by
 `/api/v1/modules/visibility` — readable by any signed-in user (the web
-renders its navigation, dashboard cards and module tabs from it),
-admin-only to write. Hiding is presentational: direct URLs, module APIs and
+renders its navigation and module tabs from it), admin-only to write. Hiding is presentational: direct URLs, module APIs and
 background jobs keep working for hidden modules, and the registry listing
-stays unfiltered so an admin can always un-hide. The one documented
-server-side exception is the statistics overview (#261, decision #510):
-hidden modules drop out of `/api/v1/stats/overview` and its totals, while
-`/api/v1/stats/:module` still answers for a hidden module — like every
-other module surface.
+stays unfiltered so an admin can always un-hide. The server
+leaves hidden modules out of its cross-module answers only: they have no row
+on Home (`/api/v1/home`, #587) and are never featured there; hidden modules
+drop out of `/api/v1/stats/overview` and its totals and of
+`/api/v1/stats/history`'s default module scope (#261/#263, decision #510),
+while `/api/v1/stats/:module` — and history asked for one module by name —
+still answer for a hidden module, like every other module surface. The daily
+`stats.snapshot` job likewise records hidden modules, so un-hiding one
+leaves no gap in its charts.
 
 The global-vs-module split mirrors the API rule: settings used by
 two-or-more modules are **global** (Infrastructure tab, top-level routes);
@@ -182,9 +185,11 @@ contract is inventoried in the
 ## Background work
 
 One BullMQ queue (`mediarr`) with a single worker (concurrency 2) handles
-fourteen job types: platform jobs (`module.sync`, `library.scan`,
-`media-server.health`, `indexer.health`) and per-module jobs (`*.import`, `*.metadata-refresh`,
-`*.regrade`).
+the job types registered in `JOB_NAMES` (`packages/queue`): platform jobs
+(`module.sync`, `library.scan`, `media-server.health`, `indexer.health`,
+`download-client.health`, `download.import`, `backup.create`,
+`stats.snapshot`) and per-module jobs (`*.import`, `*.metadata-refresh`,
+`*.regrade`, `*.wanted-search`).
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
@@ -194,6 +199,7 @@ Scheduled work (idempotent schedulers, re-armed on every boot):
 | `indexer.health` | every 5 minutes |
 | `module.sync` | every 24 hours (full sweep of every registered server) |
 | `tv.metadata-refresh` | every 24 hours — only when a TMDB key is configured |
+| `stats.snapshot` | every 24 hours (daily `library_stats_daily` rollup — history only; current stats stay live-computed) |
 
 Everything else is on demand: admin triggers enqueue import/refresh/regrade
 jobs behind fixed dedupe ids (repeat clicks collapse into the running job;
