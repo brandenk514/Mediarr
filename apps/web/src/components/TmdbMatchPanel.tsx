@@ -14,7 +14,12 @@ import { TitleSection } from './TitleSection';
 export function TmdbMatchButton<Hit extends TmdbHit>({ match }: { match: TmdbMatch<Hit> }) {
   const { t } = useTranslation();
   return (
-    <Button ref={match.buttonRef} aria-expanded={match.mode !== null} onClick={match.toggle}>
+    <Button
+      ref={match.buttonRef}
+      aria-expanded={match.mode !== null}
+      aria-disabled={match.identify.isPending}
+      onClick={match.identify.isPending ? undefined : match.toggle}
+    >
       {match.tmdbId === null ? t('manage.match.identify') : t('manage.match.replace')}
     </Button>
   );
@@ -60,7 +65,10 @@ function Confirmation({
         >
           {t('manage.match.replace')}
         </Button>
-        <Button onClick={onCancel}>{t('manage.match.cancel')}</Button>
+        {/* Too late to cancel once it is saving, and a failure is shown here. */}
+        <Button aria-disabled={isSaving} onClick={isSaving ? undefined : onCancel}>
+          {t('manage.match.cancel')}
+        </Button>
       </div>
     </div>
   );
@@ -111,7 +119,7 @@ export function TmdbMatchPanel<Hit extends TmdbHit>({
           query={match.query}
           onChange={match.setQuery}
           onSearch={match.submitSearch}
-          isSearching={search.isPending}
+          isBlocked={search.isPending || identify.isPending}
         />
 
         {search.isError && (

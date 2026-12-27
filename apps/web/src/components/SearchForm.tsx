@@ -8,7 +8,7 @@ export function SearchForm({
   query,
   onChange,
   onSearch,
-  isSearching,
+  isBlocked,
 }: {
   /** Names the field and the button: a tab can hold several searches. */
   label: string;
@@ -16,11 +16,12 @@ export function SearchForm({
   onChange: (query: string) => void;
   /** Never called with an empty query. */
   onSearch: (query: string) => void;
-  isSearching: boolean;
+  /** While it is searching, or while a new search would get in the way. */
+  isBlocked: boolean;
 }) {
   const { t } = useTranslation();
   const trimmed = query.trim();
-  const blocked = trimmed === '' || isSearching;
+  const blocked = trimmed === '' || isBlocked;
   return (
     <form
       className="flex gap-2"

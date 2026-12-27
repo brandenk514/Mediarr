@@ -462,6 +462,37 @@ describe('movie replace-match flow (issue #38)', () => {
     expect(confirmButton()).toBeInTheDocument();
   });
 
+  it('cannot be left while it saves, so that a failure is seen', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.movieMetadataSearch).mockResolvedValue([HIT]);
+    let fail: (error: Error) => void = () => {};
+    vi.mocked(api.identifyMovieTmdbId).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    renderDetail();
+
+    const trigger = await screen.findByRole('button', { name: 'Replace match' });
+    await user.click(trigger);
+    await searchFor(user, 'Matrix');
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
+    await user.click(confirmButton());
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: 'Search TMDB' }));
+    expect(confirmation()).toBeInTheDocument();
+    expect(api.movieMetadataSearch).toHaveBeenCalledTimes(1);
+
+    fail(new ApiError(409, { error: 'tmdb_id_conflict' }));
+    expect(await within(confirmation()).findByRole('alert')).toHaveTextContent(
+      'Another title in your library already has that match.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+
   it('maps the concurrent-re-match code to its retry sentence', async () => {
     const user = userEvent.setup();
     vi.mocked(api.movieLibraryDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
@@ -595,10 +626,20 @@ describe('grabbing a release for a movie', () => {
 
   it('can load the grab history again', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.movieGrabs).mockRejectedValueOnce(new Error('network down'));
+    let finish: (response: { grabs: [] }) => void = () => {};
+    vi.mocked(api.movieGrabs)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
     renderDetail();
     expect(await screen.findByText('Could not load the grab history.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
+    // It stays in place meanwhile, with the focus on its button.
+    expect(await screen.findByRole('button', { name: 'Trying again…' })).toHaveFocus();
+    finish({ grabs: [] });
     await vi.waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Grab history' })).not.toBeInTheDocument(),
     );

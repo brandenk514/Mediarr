@@ -65,7 +65,7 @@ function ArtistDetailBody({
   function invalidateMusic() {
     // The grid and the detail share the ['music', 'library'] prefix — one
     // invalidation refreshes both (the monitored dot vanishes from the grid).
-    void queryClient.invalidateQueries({ queryKey: ['music', 'library'] });
+    return queryClient.invalidateQueries({ queryKey: ['music', 'library'] });
   }
 
   const showError = (error: unknown) =>

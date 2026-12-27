@@ -16,7 +16,9 @@ type Grab = Omit<TvGrabDto, 'seriesId'>;
 export function GrabHistory({ query }: { query: UseQueryResult<{ grabs: Grab[] }> }) {
   const { t, i18n } = useTranslation();
   const grabs = query.data?.grabs ?? [];
-  if (grabs.length === 0 && !query.isError) {
+  // Trying again after a first load that failed resets the error, but not that it was fetched.
+  const hasFailed = query.isError || (query.isPending && query.isFetched);
+  if (grabs.length === 0 && !hasFailed) {
     return null;
   }
 
@@ -28,7 +30,7 @@ export function GrabHistory({ query }: { query: UseQueryResult<{ grabs: Grab[] }
 
   return (
     <TitleSection title={t('grabs.title')} note={t('grabs.note')}>
-      {query.isError && (
+      {hasFailed && (
         <ErrorState onRetry={() => void query.refetch()} isRetrying={query.isFetching}>
           {t('grabs.error')}
         </ErrorState>

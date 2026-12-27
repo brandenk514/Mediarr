@@ -119,7 +119,7 @@ export function ReleaseSearchPanel({
         query={query}
         onChange={setQuery}
         onSearch={(text) => searchMutation.mutate(text)}
-        isSearching={searchMutation.isPending}
+        isBlocked={searchMutation.isPending}
       />
 
       {searchMutation.isPending && <LoadingState>{t('releases.searching')}</LoadingState>}

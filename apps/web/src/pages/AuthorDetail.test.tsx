@@ -169,6 +169,17 @@ describe('author detail admin flows (issue #46)', () => {
     expect(api.setAuthorMonitored).toHaveBeenCalledWith('author-1', false);
   });
 
+  it('keeps showing the new value until the author has loaded again', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    vi.mocked(api.bookAuthorDetail).mockReturnValue(new Promise(() => {}));
+    await user.click(toggle);
+    await vi.waitFor(() => expect(api.bookAuthorDetail).toHaveBeenCalledTimes(2));
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
+  });
+
   it('assigns a quality profile and resets to the default', async () => {
     const user = userEvent.setup();
     vi.mocked(api.bookQualityProfiles).mockResolvedValue([PROFILE]);

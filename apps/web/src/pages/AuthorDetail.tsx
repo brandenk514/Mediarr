@@ -65,7 +65,7 @@ function AuthorDetailBody({
   function invalidateBooks() {
     // The grid and the detail share the ['books', 'library'] prefix — one
     // invalidation refreshes both (the monitored dot vanishes from the grid).
-    void queryClient.invalidateQueries({ queryKey: ['books', 'library'] });
+    return queryClient.invalidateQueries({ queryKey: ['books', 'library'] });
   }
 
   const showError = (error: unknown) =>

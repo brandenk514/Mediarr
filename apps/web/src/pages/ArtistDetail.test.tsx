@@ -176,6 +176,17 @@ describe('artist detail admin flows (issue #42)', () => {
     expect(api.setArtistMonitored).toHaveBeenCalledWith('artist-1', false);
   });
 
+  it('keeps showing the new value until the artist has loaded again', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    vi.mocked(api.musicArtistDetail).mockReturnValue(new Promise(() => {}));
+    await user.click(toggle);
+    await vi.waitFor(() => expect(api.musicArtistDetail).toHaveBeenCalledTimes(2));
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
+  });
+
   it('assigns a quality profile and resets to the default', async () => {
     const user = userEvent.setup();
     vi.mocked(api.musicQualityProfiles).mockResolvedValue([PROFILE]);
