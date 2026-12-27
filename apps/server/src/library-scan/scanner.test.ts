@@ -36,6 +36,8 @@ const runningAsRoot = process.getuid?.() === 0;
 const databaseUrl = process.env.TEST_DATABASE_URL;
 /** As on macOS; Linux has it on network shares and FAT only. */
 const ignoresCase = existsSync(import.meta.filename.toUpperCase());
+/** macOS creates no file whose name is not UTF-8. */
+const refusesOddNames = process.platform === 'darwin';
 
 let database: Awaited<ReturnType<typeof openTestDatabase>> | undefined;
 beforeAll(async () => {
@@ -128,10 +130,10 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
 
   it('writes nothing for an unchanged library, whatever order the names are in', async () => {
     // A slash sorts after a space, a minus and a dot, but before letters.
-    for (const path of ['a/x.mkv', 'a-b/x.mkv', 'a b.mkv', 'a.mkv', 'ab/x.mkv', 'A/x.mkv',
-      'é/x.mkv', 'z/x.mkv', '\u{1F600}/x.mkv', '\uFF5E/x.mkv', 'a/b/x.mkv', 'a/b.mkv', "o'\\%_.mkv"]) {
-      await put(path);
-    }
+    // Where the disk ignores case, `A` would be the folder `a`.
+    const names = ['a/x.mkv', 'a-b/x.mkv', 'a b.mkv', 'a.mkv', 'ab/x.mkv', ignoresCase ? 'B/x.mkv' : 'A/x.mkv',
+      'é/x.mkv', 'z/x.mkv', '\u{1F600}/x.mkv', '\uFF5E/x.mkv', 'a/b/x.mkv', 'a/b.mkv', "o'\\%_.mkv"];
+    for (const path of names) await put(path);
     await scan();
     const before = await test.rows();
     const writes: string[] = [];
@@ -551,7 +553,7 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     expect((await scan())?.counts.files).toBe(7);
   });
 
-  it('records names that are not UTF-8, line breaks and long paths without stopping', async () => {
+  it.skipIf(refusesOddNames)('records names that are not UTF-8, line breaks and long paths without stopping', async () => {
     const odd = (bytes: number[]) =>
       Buffer.concat([Buffer.from(`${root}/`), Buffer.from(bytes), Buffer.from('.mkv')]);
     await writeFile(odd([0x41, 0xe9]), '1');
