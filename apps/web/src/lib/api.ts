@@ -26,6 +26,7 @@ import type {
   EpisodeNamingDto,
   EpisodeNamingPreviewDto,
   HealthResponse,
+  HomeResponseDto,
   IndexerDefinitionDto,
   IndexerDto,
   IndexerRequest,
@@ -160,6 +161,8 @@ function listParams({ q, limit, offset }: ListQuery): string {
 
 export const api = {
   health: () => request<HealthResponse>('/api/v1/health'),
+  /** Everything on Home (#587). */
+  home: () => request<HomeResponseDto>('/api/v1/home'),
   me: () => request<{ user: UserDto }>(ME_PATH),
   login: (body: LoginRequest) =>
     request<{ user: UserDto }>('/api/v1/auth/login', {
@@ -202,7 +205,7 @@ export const api = {
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, { method: 'DELETE' }),
   modules: () => request<ModuleDto[]>('/api/v1/modules'),
   // Module visibility (#166): the global hidden-module list — the web
-  // filters its navigation, dashboard cards and settings tabs from it.
+  // filters its navigation and settings tabs from it.
   // The GET serves every signed-in user; the PUT is admin-only.
   moduleVisibility: () => request<ModuleVisibilityResponse>('/api/v1/modules/visibility'),
   setModuleVisibility: (body: ModuleVisibilityRequest) =>

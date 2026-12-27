@@ -1,5 +1,5 @@
 {
-  "id": "cf140d03-4370-4814-a19f-4473a95ad94a",
+  "id": "32b27f46-1a1e-4114-ad35-3758365f6148",
   "prevId": "b7e2dbca-7bd0-453f-9fa5-33cc67236d94",
   "version": "7",
   "dialect": "postgresql",
@@ -1311,6 +1311,27 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "media_items_media_library_id_added_at_index": {
+          "name": "media_items_media_library_id_added_at_index",
+          "columns": [
+            {
+              "expression": "media_library_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "added_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1611,24 +1632,6 @@
         "year": {
           "name": "year",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "theatrical_release_date": {
-          "name": "theatrical_release_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "digital_release_date": {
-          "name": "digital_release_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "physical_release_date": {
-          "name": "physical_release_date",
-          "type": "date",
           "primaryKey": false,
           "notNull": false
         },
@@ -2464,6 +2467,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "tv_episodes_unlinked_file_index": {
+          "name": "tv_episodes_unlinked_file_index",
+          "columns": [
+            {
+              "expression": "season_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"tv_episodes\".\"file_path\" is not null and \"tv_episodes\".\"media_item_id\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

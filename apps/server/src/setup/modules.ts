@@ -9,8 +9,8 @@ export function setupModules(routes: Routes, deps: AppDeps): void {
   });
   // Module visibility (#166): the global hidden-module list — a
   // presentational preference applied to every user (the issue decision).
-  // Any signed-in user reads it; the web filters its navigation, dashboard
-  // cards and settings tabs from it. The PUT re-applies requireAdmin
+  // Any signed-in user reads it; the web filters its navigation
+  // and settings tabs from it. The PUT re-applies requireAdmin
   // route-locally. Mounted ahead of the trailing /modules/:id loop so the
   // exact path wins over a module-id match.
   routes.signedIn(

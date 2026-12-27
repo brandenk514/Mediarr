@@ -79,6 +79,7 @@ import {
   DOWNLOAD_IMPORT_INTERVAL_MS,
   createDownloadImportSweep,
 } from './jobs/download-import.js';
+import { STATS_SNAPSHOT_INTERVAL_MS, runStatsSnapshot } from './jobs/stats-snapshot.js';
 import type { DownloadImportDeps } from './download-import/pipeline.js';
 import { createImportLock } from './download-import/lock.js';
 import { createBackupService } from './backups/service.js';
@@ -149,6 +150,7 @@ import { createMagnetResolver } from './indexers/resolver.js';
 import { createIndexerSearchService } from './indexers/search.js';
 import { createIndexerService } from './indexers/service.js';
 import { createIndexerSolverSettingsStore } from './indexers/solver.js';
+import { createStatsStore } from './stats/store.js';
 import { SERVER_VERSION } from './version.js';
 
 async function main(): Promise<void> {
@@ -315,6 +317,11 @@ async function main(): Promise<void> {
       return row !== undefined;
     },
   });
+  // The worker-side stats rollup writer (#263): the daily snapshot job
+  // records the library_stats_daily rows the history endpoint reads. The
+  // statistics API builds its own store instance in setup/stats.ts — the
+  // store is a stateless closure over the db, like the other shared ones.
+  const statsSnapshotStore = createStatsStore(db);
   // Shared with the admin API's manual retry (#281).
   const importLock = createImportLock();
   // The backup engine (#568): the worker creates, the admin API lists,
@@ -479,6 +486,10 @@ async function main(): Promise<void> {
       }
       logger.info(summary, 'Download import sweep completed');
     },
+    [JOB_NAMES.statsSnapshot]: async () => {
+      const summary = await runStatsSnapshot({ store: statsSnapshotStore });
+      logger.info(summary, 'Stats snapshot completed');
+    },
     [JOB_NAMES.tvWantedSearch]: async () => {
       const summary = await runTvWantedSearch(tvWantedSearchDeps, logger);
       logger.info(summary, 'TV wanted-episode search completed');
@@ -616,6 +627,19 @@ async function main(): Promise<void> {
     { every: DOWNLOAD_IMPORT_INTERVAL_MS },
     {
       name: JOB_NAMES.downloadImport,
+      data: {},
+      opts: { removeOnComplete: true, removeOnFail: true },
+    },
+  );
+  // Daily library-stats rollup (#263): one library_stats_daily row per
+  // module for the current UTC day, plus the most recent recorded day's
+  // grabbed figures completed. History only — the current stats stay
+  // live-computed behind /stats/overview and /stats/:module.
+  await queue.upsertJobScheduler(
+    JOB_NAMES.statsSnapshot,
+    { every: STATS_SNAPSHOT_INTERVAL_MS },
+    {
+      name: JOB_NAMES.statsSnapshot,
       data: {},
       opts: { removeOnComplete: true, removeOnFail: true },
     },

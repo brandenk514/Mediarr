@@ -3022,3 +3022,68 @@ export const BACKUP_STATUS_DTO = z.object({
   warnings: z.array(z.string()),
 });
 export type BackupStatusDto = z.infer<typeof BACKUP_STATUS_DTO>;
+
+/** What a title on Home is; decides its shape and where it leads (#587). */
+export const HOME_TITLE_KIND = z.enum(['series', 'movie', 'album', 'book']);
+export type HomeTitleKind = z.infer<typeof HOME_TITLE_KIND>;
+
+/** One tile in a Home row (#587). */
+export const HOME_TITLE_DTO = z.object({
+  kind: HOME_TITLE_KIND,
+  id: z.string(),
+  title: z.string(),
+  /** First aired, released or published; null when unknown. */
+  year: z.number().nullable(),
+  /** The artist of an album or the author of a book; null for TV and movies. */
+  creator: z.string().nullable(),
+  /** In the shape of the kind: a wide backdrop, or an album or book cover. */
+  artworkUrl: z.string().nullable(),
+  /** Series and movies only: stands in when there is no backdrop. */
+  posterUrl: z.string().nullable(),
+});
+export type HomeTitleDto = z.infer<typeof HOME_TITLE_DTO>;
+
+/** The title across the top of Home (#587). */
+export const HOME_FEATURED_DTO = z.object({
+  kind: z.enum(['series', 'movie']),
+  id: z.string(),
+  title: z.string(),
+  overview: z.string().nullable(),
+  year: z.number().nullable(),
+  /** Seasons with something to watch, specials left out; null for a movie. */
+  seasons: z.number().nullable(),
+  /** The resolution of a movie's file; null for a series or an ungraded file. */
+  resolution: QUALITY.shape.resolution.nullable(),
+  /** The backdrop at featured size. */
+  artworkUrl: z.string(),
+});
+export type HomeFeaturedDto = z.infer<typeof HOME_FEATURED_DTO>;
+
+export const HOME_ROW_ID = z.enum([
+  'recent-series',
+  'recent-movies',
+  'recent-albums',
+  'recent-books',
+]);
+export type HomeRowId = z.infer<typeof HOME_ROW_ID>;
+
+/**
+ * Everything on Home, in one answer (#587). The rows come in the order they
+ * are shown; later slices add theirs. A row with nothing in it is left out,
+ * and so are the rows of hidden modules (#166).
+ */
+export const HOME_RESPONSE_DTO = z.object({
+  /** The newest title in the rows that has a backdrop; null when none has. */
+  featured: HOME_FEATURED_DTO.nullable(),
+  rows: z.array(
+    z.object({
+      id: HOME_ROW_ID,
+      /** True when the row could not be loaded; `items` is empty then. */
+      failed: z.boolean(),
+      items: z.array(HOME_TITLE_DTO),
+    }),
+  ),
+  /** Nothing to show and no media server yet. Only ever true for an admin. */
+  needsMediaServer: z.boolean(),
+});
+export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
