@@ -40,10 +40,11 @@ function fakeStore(state: Partial<FakeState> = {}): MovieRefreshStore & { state:
       full.collections.push(created);
       return created;
     }),
-    updateMovieMetadata: vi.fn(async (movieId: string, values: MovieMetadataValues) => {
+    updateMovieMetadata: vi.fn(async (movieId: string, _tmdbId: number, values: MovieMetadataValues) => {
       full.updates.push({ movieId, values });
       const movie = full.movies.find((entry) => entry.id === movieId);
       if (movie) Object.assign(movie, values);
+      return true;
     }),
   };
   return store;
@@ -276,5 +277,117 @@ describe('runMovieMetadataRefresh — failure isolation', () => {
         throw new Error('bug');
       })),
     ).rejects.toThrow('bug');
+  });
+});
+
+describe('runMovieMetadataRefresh — release dates (#519)', () => {
+  it('asks for the configured country\'s dates on the movie lookup itself', async () => {
+    // The dates ride the getMovie request (#519 review): one request per
+    // movie per day, never a second one — so the country must reach the
+    // provider through the lookup's options.
+    const store = fakeStore({ movies: [movieRow()] });
+    const getMovie = vi.fn(async () =>
+      meta({
+        collection: null,
+        theatricalReleaseDate: '1999-03-31',
+        digitalReleaseDate: '1999-08-03',
+        physicalReleaseDate: '1999-09-21',
+      }),
+    );
+    const summary = await runMovieMetadataRefresh(
+      store,
+      fakeProvider(getMovie),
+      { releaseDateCountry: 'US' },
+    );
+
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: 'US' });
+    expect(store.state.updates[0]?.values).toMatchObject({
+      theatricalReleaseDate: '1999-03-31',
+      digitalReleaseDate: '1999-08-03',
+      physicalReleaseDate: '1999-09-21',
+    });
+    expect(summary.moviesUpdated).toBe(1);
+  });
+
+  it('asks without a country when none is configured', async () => {
+    const store = fakeStore({ movies: [movieRow()] });
+    const getMovie = vi.fn(async () => meta({ collection: null }));
+    await runMovieMetadataRefresh(store, fakeProvider(getMovie));
+
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: undefined });
+    expect(store.state.updates[0]?.values).not.toHaveProperty('theatricalReleaseDate');
+  });
+
+  it('writes null over stored dates when the provider reports none (#519 review)', async () => {
+    // Null IS an answer here: a successful run whose dates are missing
+    // means TMDB does not know them or no longer does. Keeping the old
+    // value would search a postponed movie on its old date, and mix two
+    // countries' calendars after a country change.
+    const store = fakeStore({ movies: [movieRow()] });
+    const getMovie = vi.fn(async () =>
+      meta({
+        collection: null,
+        theatricalReleaseDate: null,
+        digitalReleaseDate: null,
+        physicalReleaseDate: null,
+      }),
+    );
+    const summary = await runMovieMetadataRefresh(
+      store,
+      fakeProvider(getMovie),
+      { releaseDateCountry: 'DE' },
+    );
+
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: 'DE' });
+    expect(store.state.updates[0]?.values).toMatchObject({
+      theatricalReleaseDate: null,
+      digitalReleaseDate: null,
+      physicalReleaseDate: null,
+    });
+    expect(summary.moviesUpdated).toBe(1);
+  });
+
+  it('leaves stored dates alone when the provider reports none at all', async () => {
+    // A provider that does not track release dates omits the fields —
+    // indistinguishable from "nothing to say", so the columns stay.
+    const store = fakeStore({ movies: [movieRow()] });
+    const summary = await runMovieMetadataRefresh(
+      store,
+      fakeProvider(async () => meta({ collection: null })),
+      { releaseDateCountry: 'US' },
+    );
+
+    expect(summary.moviesRefreshed).toBe(1);
+    expect(store.state.updates[0]?.values).not.toHaveProperty('theatricalReleaseDate');
+    expect(store.state.updates[0]?.values).not.toHaveProperty('digitalReleaseDate');
+    expect(store.state.updates[0]?.values).not.toHaveProperty('physicalReleaseDate');
+  });
+
+  it('isolates a provider failure like any other, keeping the stored dates (#519)', async () => {
+    const store = fakeStore({ movies: [movieRow()] });
+    const summary = await runMovieMetadataRefresh(
+      store,
+      fakeProvider(async () => {
+        throw new MovieMetadataError('rate_limited');
+      }),
+      { releaseDateCountry: 'US' },
+    );
+
+    expect(summary).toMatchObject({ moviesScanned: 1, moviesFailed: 1, moviesUpdated: 0 });
+    expect(store.state.updates).toEqual([]);
+  });
+
+  it('does not count a write the store declined because the movie was re-matched', async () => {
+    const store = fakeStore({ movies: [movieRow()] });
+    store.updateMovieMetadata = vi.fn(async () => false);
+    const summary = await runMovieMetadataRefresh(store, fakeProvider(async () => meta()));
+
+    // The id the metadata was fetched for guards the write (#519).
+    expect(store.updateMovieMetadata).toHaveBeenCalledWith('movie-1', 603, expect.anything());
+    expect(summary).toMatchObject({
+      moviesRefreshed: 1,
+      moviesUpdated: 0,
+      moviesCollectionLinked: 0,
+    });
   });
 });

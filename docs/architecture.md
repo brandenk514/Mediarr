@@ -64,7 +64,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home` | mixed — health is public, `stats` and `home` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search` | mixed — health is public, `stats`, `home` and `search` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -107,8 +107,9 @@ renders its navigation and module tabs from it), admin-only to write. Hiding is 
 background jobs keep working for hidden modules, and the registry listing
 stays unfiltered so an admin can always un-hide. The server
 leaves hidden modules out of its cross-module answers only: they have no row
-on Home (`/api/v1/home`, #587) and are never featured there; hidden modules
-drop out of `/api/v1/stats/overview` and its totals and of
+on Home (`/api/v1/home`, #587) and are never featured there, and the search
+for the whole library (`/api/v1/search`, #588) does not find them; hidden
+modules drop out of `/api/v1/stats/overview` and its totals and of
 `/api/v1/stats/history`'s default module scope (#261/#263, decision #510),
 while `/api/v1/stats/:module` — and history asked for one module by name —
 still answer for a hidden module, like every other module surface. The daily

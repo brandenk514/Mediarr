@@ -10,12 +10,8 @@
     "error": "Could not load Home.",
     "featured": {
       "moreInfo": "More info",
-      "movie": "Movie",
-      "movieFrom": "{{year}} movie",
       "seasons_one": "{{count}} season",
-      "seasons_other": "{{count}} seasons",
-      "series": "Series",
-      "seriesFrom": "{{year}} series"
+      "seasons_other": "{{count}} seasons"
     },
     "loading": "Loading…",
     "recentAlbums": {
@@ -35,6 +31,30 @@
       "title": "Recently added series"
     },
     "title": "Home"
+  },
+  "kinds": {
+    "album": "Album",
+    "artist": "Artist",
+    "author": "Author",
+    "book": "Book",
+    "movie": "Movie",
+    "movieFrom": "{{year}} movie",
+    "series": "Series",
+    "seriesFrom": "{{year}} series"
+  },
+  "search": {
+    "error": "Could not search your library.",
+    "found_one": "{{count}} title found for “{{query}}”.",
+    "found_other": "{{count}} titles found for “{{query}}”.",
+    "foundMore_one": "More titles match “{{query}}” than fit here. This is the best one; type more of the title to find others.",
+    "foundMore_other": "More titles match “{{query}}” than fit here. These are the best {{count}}; type more of the title to find others.",
+    "inLibrary": "In your library",
+    "loading": "Searching…",
+    "nothing": "Nothing in your library matches “{{query}}”.",
+    "resultsFor": "Results for “{{query}}”",
+    "start": "Type a title, an artist or an author in the search at the top.",
+    "title": "Search",
+    "titleFor": "Search for “{{query}}”"
   },
   "signIn": {
     "errors": {

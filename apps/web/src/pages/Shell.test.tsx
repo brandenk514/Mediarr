@@ -101,12 +101,15 @@ describe('Shell top bar', () => {
       'Movies',
       'Music',
       'Books',
-      'Settings',
     ];
     for (const name of names) {
       await user.tab();
       expect(screen.getByRole('link', { name })).toHaveFocus();
     }
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Search' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('button', { name: /^Account/ })).toHaveFocus();
   });

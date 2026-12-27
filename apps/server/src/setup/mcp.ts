@@ -20,6 +20,7 @@ import { createBookManagementService } from '../books-management/service.js';
 import { createBooksManagementStore } from '../books-management/store.js';
 import { createMovieManagementService } from '../movie-management/service.js';
 import { createMovieManagementStore } from '../movie-management/store.js';
+import { createMovieSettingsStore } from '../movie-settings/store.js';
 import { createMusicManagementService } from '../music-management/service.js';
 import { createMusicManagementStore } from '../music-management/store.js';
 import {
@@ -36,7 +37,7 @@ import { createTvSeriesAdminStore } from '../tv-series/store.js';
 import { mcpAuthContext } from '../mcp/auth.js';
 import { mcpRoutes } from '../mcp/routes.js';
 import { createMcpServer } from '../mcp/server.js';
-import { createDbLibrarySearch } from '../mcp/library-search.js';
+import { createDbLibrarySearch } from '../library-search/library-search.js';
 import { createAddRequestService } from '../mcp/add-request.js';
 import { createMcpGrabService } from '../mcp/grab.js';
 import { createMcpManageService } from '../mcp/manage.js';
@@ -79,7 +80,11 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
 
   const mcpManageService = createMcpManageService({
     tvSeries: createTvSeriesService({ store: mcpTvSeriesAdminStore }),
-    movies: createMovieManagementService({ store: mcpMovieManagementStore }),
+    movies: createMovieManagementService({
+      store: mcpMovieManagementStore,
+      metadataProvider: deps.metadataProviders.movieMetadataProvider,
+      settings: createMovieSettingsStore(deps.db),
+    }),
     music: createMusicManagementService({ store: mcpMusicManagementStore }),
     books: createBookManagementService({ store: mcpBooksManagementStore }),
     qualityProfiles: {
@@ -165,6 +170,8 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
       movieAddStore: createMovieAddStore(deps.db),
       movieImportStore: createMovieImportStore(deps.db),
       movieRefreshStore: createMovieRefreshStore(deps.db),
+      // The release-date country the add flow's getMovie asks for (#519).
+      movieSettings: createMovieSettingsStore(deps.db),
       tvSeriesStore: mcpSeriesStore,
       movieLibraryStore: mcpMovieStore,
       musicMetadataProvider: deps.metadataProviders.musicMetadataProvider,

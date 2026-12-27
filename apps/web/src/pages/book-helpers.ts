@@ -64,26 +64,3 @@ export function bookManagementErrorText(error: unknown): string {
   }
   return 'Something went wrong.';
 }
-
-const AUTHOR_PHOTO_BASE = 'https://covers.openlibrary.org';
-/** Same OLID discipline as the books module client: bare author OLIDs only. */
-const AUTHOR_OLID_PATTERN = /^OL\d+A$/;
-
-/**
- * Author photo URL derived from an OpenLibrary author key (issue #192):
- * covers.openlibrary.org serves author photos deterministically from the
- * OLID — the same no-provider-call posture as the module's cover-URL
- * derivation. Live-verified 2026-12-20: the M variant is the largest that
- * answers 200 (S is 46×58, L redirects), and an author without a photo
- * answers 200 with a 1×1 placeholder GIF — ArtworkImage downgrades that
- * to the initial tile on load. Null for unmatched (null key) or
- * malformed keys: never a guessed URL.
- */
-export function authorPhotoUrl(authorKey: string | null): string | null {
-  if (authorKey === null || !AUTHOR_OLID_PATTERN.test(authorKey)) {
-    return null;
-  }
-  const url = new URL(AUTHOR_PHOTO_BASE);
-  url.pathname = `/a/olid/${authorKey}-M.jpg`;
-  return url.toString();
-}

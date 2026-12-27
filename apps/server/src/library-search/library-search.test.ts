@@ -1,5 +1,5 @@
 /**
- * Unit tests for the decision logic in the MCP library search (issue #217):
+ * Unit tests for the decision logic in the library search (issue #217):
  * the match ranking and the truncation flag. Per
  * repo convention the drizzle query layer itself is not unit-tested
  * (stores' query methods are covered by their module tests).

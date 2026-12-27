@@ -1,5 +1,6 @@
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import type { ReportedReleaseDates } from '@mediarr/module-movies';
 import { writeMonitored } from '../management/store.js';
 
 /**
@@ -24,6 +25,13 @@ export type MovieTmdbSetOutcome =
   | { status: 'conflict' }
   | { status: 'stale' };
 
+/** What a re-match stores about the new movie along with its id (#519). */
+export interface MovieMatchMetadata {
+  year: number | null;
+  /** Null when the provider does not track release dates. */
+  releaseDates: ReportedReleaseDates | null;
+}
+
 export interface MovieAdminStore {
   getMovie(id: string): Promise<MovieAdminRow | null>;
   /** Writes the monitored flag; false when no such movie exists. */
@@ -32,16 +40,19 @@ export interface MovieAdminStore {
    * Conflict-checked provider-id write (#38). `previousTmdbId` guards the
    * write: a concurrent re-match between the service's read and this call
    * declines it (`stale`) instead of being clobbered. Re-matching to a
-   * DIFFERENT movie also nulls the old match's provider-managed year and
-   * collection (#358) — the refresh is year-backfill-only and collection-
-   * non-destructive, so neither self-corrects, and the next refresh
-   * repopulates them from the new id. A first-time adoption
-   * (previousTmdbId null) keeps the file-owned year (#144).
+   * DIFFERENT movie also replaces the old match's provider-managed data
+   * (#358): the year and release dates come from `match`, in the same write
+   * as the id, because a row without either counts as released (#519) and
+   * would be auto-searched until the next refresh. Null `match` (no
+   * provider) clears them. The collection is always cleared; the next
+   * refresh links the new one. A first-time adoption (previousTmdbId null)
+   * ignores `match` and keeps the file-owned year (#144).
    */
   setTmdbId(
     id: string,
     tmdbId: number,
     previousTmdbId: number | null,
+    match: MovieMatchMetadata | null,
   ): Promise<MovieTmdbSetOutcome>;
 }
 
@@ -62,7 +73,7 @@ export function createMovieManagementStore(db: MediarrDb): MovieAdminStore {
 
     setMonitored: (id, monitored) => writeMonitored(db, schema.movies, id, monitored),
 
-    async setTmdbId(id, tmdbId, previousTmdbId) {
+    async setTmdbId(id, tmdbId, previousTmdbId, match) {
       return db.transaction(async (tx) => {
         // Conflict pre-check: the unique index on tmdb_id is the hard
         // guarantee; this select turns the common case into a clean result
@@ -77,23 +88,27 @@ export function createMovieManagementStore(db: MediarrDb): MovieAdminStore {
         }
 
         // A re-match onto a DIFFERENT movie must not carry the old match's
-        // provider-managed data onto the new one (#358). Year is
-        // backfill-only in the refresh and collection is non-destructive
-        // write-through, so neither self-corrects — null both here (the
-        // next refresh repopulates them from the new id). Overview and
-        // poster are write-through and harmless, so they stay. A first-time
-        // adoption (previousTmdbId null) keeps the file-owned year (#144);
-        // an unchanged id never reaches this write (the service no-ops it).
+        // provider-managed data onto the new one (#358): the year and
+        // release dates are replaced by the new match's, the collection is
+        // cleared for the next refresh to link. Overview and poster are
+        // write-through and harmless, so they stay. A first-time adoption
+        // (previousTmdbId null) keeps the file-owned year (#144); an
+        // unchanged id never reaches this write (the service no-ops it).
         const reMatched = previousTmdbId !== null && previousTmdbId !== tmdbId;
         const guard =
           previousTmdbId === null
             ? isNull(schema.movies.tmdbId)
             : eq(schema.movies.tmdbId, previousTmdbId);
-        const values: { tmdbId: number; year?: null; collectionId?: null } = { tmdbId };
-        if (reMatched) {
-          values.year = null;
-          values.collectionId = null;
-        }
+        const values = reMatched
+          ? {
+              tmdbId,
+              collectionId: null,
+              year: match?.year ?? null,
+              theatricalReleaseDate: match?.releaseDates?.theatricalReleaseDate ?? null,
+              digitalReleaseDate: match?.releaseDates?.digitalReleaseDate ?? null,
+              physicalReleaseDate: match?.releaseDates?.physicalReleaseDate ?? null,
+            }
+          : { tmdbId };
         const [updated] = await tx
           .update(schema.movies)
           .set(values)

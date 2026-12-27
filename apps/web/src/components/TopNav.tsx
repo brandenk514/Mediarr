@@ -27,8 +27,8 @@ export function TopNav({
   /** Null only until the session has loaded. */
   user: UserDto | null;
   onSignOut: () => void;
-  /** The `NavSearch`, once there is something to search (#588). */
-  search?: ReactNode;
+  /** The `NavSearch`. */
+  search: ReactNode;
 }) {
   return (
     <header className="relative z-10 flex flex-wrap items-center gap-x-2 gap-y-1.5 px-gutter py-4.5 group-has-data-under-nav/shell:absolute group-has-data-under-nav/shell:inset-x-0 md:gap-x-7.5">

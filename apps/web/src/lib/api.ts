@@ -67,6 +67,7 @@ import type {
   QualityProfileRequest,
   RootFolderDto,
   RootFolderRequest,
+  SearchResponseDto,
   SyncJobDto,
   TvCalendarResponse,
   TvFilenameAttributionDto,
@@ -163,6 +164,9 @@ export const api = {
   health: () => request<HealthResponse>('/api/v1/health'),
   /** Everything on Home (#587). */
   home: () => request<HomeResponseDto>('/api/v1/home'),
+  /** The titles in the library that match, of every kind (#588). */
+  search: (q: string, signal?: AbortSignal) =>
+    request<SearchResponseDto>(`/api/v1/search?${new URLSearchParams({ q })}`, { signal }),
   me: () => request<{ user: UserDto }>(ME_PATH),
   login: (body: LoginRequest) =>
     request<{ user: UserDto }>('/api/v1/auth/login', {
