@@ -27,6 +27,7 @@ export const JOB_NAMES = {
   booksRegrade: 'books.regrade',
   booksWantedSearch: 'books.wanted-search',
   backupCreate: 'backup.create',
+  statsSnapshot: 'stats.snapshot',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

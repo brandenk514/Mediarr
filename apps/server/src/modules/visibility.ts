@@ -10,8 +10,12 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * sweeps and sync jobs keep running for hidden modules; the web reads the
  * list to filter its navigation and settings tabs. The server leaves hidden
  * modules out of its cross-module answers only: Home (#587), and the
- * statistics overview with its totals (#261, decision #510), while
- * `/api/v1/stats/:module` still answers for them.
+ * statistics surface (#261, #263, decision #510) — hidden modules drop out
+ * of `/api/v1/stats/overview` and its totals and of
+ * `/api/v1/stats/history`'s default module scope, while
+ * `/api/v1/stats/:module` — and history asked for one module by name —
+ * still answer for them. The daily stats.snapshot job records hidden
+ * modules too, so un-hiding leaves no gap in a chart.
  */
 export const MODULE_HIDDEN_KEY = 'modules.hidden';
 
