@@ -1,16 +1,32 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { PassThrough, Writable } from 'node:stream';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { BackupDto } from '@mediarr/shared';
 import { encryptSecret } from '../lib/crypto.js';
 import type { ToolSpawn } from './service.js';
 import {
+  applyArchiveDefault,
+  PRE_RESTORE_SQL,
+  ROLLBACK_SENTINEL_SQL,
   RestoreError,
+  countMigrationRows,
+  migrationProbeArgs,
+  pgRestoreSqlArgs,
+  psqlArgs,
   runRestore,
+  type ApplyArchive,
   type RestoreDeps,
   type RestoreRedis,
 } from './restore.js';
+
+// The default apply pipeline spawns the real pg_restore and psql; the mock
+// lets the tests below drive those spawns and pin the wiring itself — the
+// emptying reaching psql's stdin, the sentinel following a dead pg_restore.
+vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
 
 const DIRS: string[] = [];
 
@@ -38,16 +54,37 @@ interface SpawnCall {
   env: NodeJS.ProcessEnv;
 }
 
+/** The probe's SQL output for a journal carrying `rows` migration rows —
+ * the shape PostgreSQL 18.7's pg_restore actually writes, `\restrict` and
+ * `\unrestrict` included. */
+function copyBlockOfRows(rows: number): string {
+  const lines = [
+    '\\restrict ci-test-token',
+    'COPY drizzle.__drizzle_migrations (id, hash, created_at) FROM stdin;',
+  ];
+  for (let index = 1; index <= rows; index += 1) {
+    lines.push(`${index}\thashi\t${index * 1000}`);
+  }
+  lines.push('\\.', '\\unrestrict ci-test-token');
+  return `${lines.join('\n')}\n`;
+}
+
 /**
- * A pg_restore stand-in: --list parses whatever was written unless told
- * otherwise, and the restore run itself answers with the configured code.
+ * The tool stand-in: --list parses whatever was written unless told
+ * otherwise, and the version probe answers with the configured COPY block.
+ * The restore itself no longer runs through here — it is the applyArchive
+ * seam (#569 review).
  */
 function fakeSpawn(
   overrides: {
     listCode?: number;
-    restoreCode?: number;
+    probeCode?: number;
+    /** Rows the probe's COPY block carries; defaults to this version's. */
+    probeRows?: number;
+    /** Raw probe stdout, replacing the generated COPY block. */
+    probeStdout?: string;
+    probeStderr?: string;
     neverStarts?: boolean;
-    restoreStderr?: string;
   } = {},
 ): { spawn: ToolSpawn; calls: SpawnCall[] } {
   const calls: SpawnCall[] = [];
@@ -59,9 +96,38 @@ function fakeSpawn(
     if (args[0] === '--list') {
       return { code: overrides.listCode ?? 0, stdout: 'table of contents', stderr: '' };
     }
-    return { code: overrides.restoreCode ?? 0, stdout: '', stderr: overrides.restoreStderr ?? '' };
+    if (args[0] === '--data-only') {
+      return {
+        code: overrides.probeCode ?? 0,
+        stdout: overrides.probeStdout ?? copyBlockOfRows(overrides.probeRows ?? CURRENT_SCHEMA),
+        stderr: overrides.probeStderr ?? '',
+      };
+    }
+    return { code: 0, stdout: '', stderr: '' };
   };
   return { spawn, calls };
+}
+
+/**
+ * The apply seam: records what it was asked to empty-and-restore, and
+ * answers with the configured exit codes. The real pipeline streams
+ * pg_restore into psql (#569 review); the CI restore job runs the real one.
+ */
+function fakeApply(
+  overrides: { psql?: number | null; pgRestore?: number | null; stderr?: string } = {},
+): { apply: ApplyArchive; calls: { filePath: string; env: NodeJS.ProcessEnv }[] } {
+  const calls: { filePath: string; env: NodeJS.ProcessEnv }[] = [];
+  const apply: ApplyArchive = async (filePath, env) => {
+    calls.push({ filePath, env });
+    return {
+      // An explicit null means "the tool never started"; undefined means
+      // the default success. ?? would collapse the two.
+      psql: overrides.psql === undefined ? 0 : overrides.psql,
+      pgRestore: overrides.pgRestore === undefined ? 0 : overrides.pgRestore,
+      stderr: overrides.stderr ?? '',
+    };
+  };
+  return { apply, calls };
 }
 
 function fakeRedis(overrides: { sessionKeys?: string[]; flushFails?: boolean } = {}): {
@@ -148,6 +214,7 @@ function deps(dir: string, overrides: Partial<RestoreDeps> = {}): RestoreDeps {
     currentSchemaVersion: CURRENT_SCHEMA,
     redis: fakeRedis().ops,
     query: fakeQuery().query,
+    applyArchive: fakeApply().apply,
     ...overrides,
   };
 }
@@ -231,21 +298,26 @@ describe('runRestore refusals (#569)', () => {
     expect(error.code).toBe('pg_restore_missing');
   });
 
-  it('refuses a backup from a newer schema and leaves the database alone', async () => {
+  it('refuses a manifest-less backup from a newer schema — the archive is the evidence', async () => {
     const dir = await backupDir();
     await writeDump(dir);
-    await writeManifest(dir, NAME, CURRENT_SCHEMA + 10);
-    const { spawn, calls } = fakeSpawn();
+    // No manifest beside the dump: the API only downloads the .dump, so a
+    // backup moved to another machine usually looks exactly like this
+    // (#569 review). The version comes from the archive itself.
+    const { spawn, calls } = fakeSpawn({ probeRows: CURRENT_SCHEMA + 10 });
     const { query, statements } = fakeQuery();
     const redis = fakeRedis();
+    const { apply, calls: applyCalls } = fakeApply();
     const error = await restoreFailure(
-      deps(dir, { toolSpawn: spawn, query, redis: redis.ops }),
+      deps(dir, { toolSpawn: spawn, query, redis: redis.ops, applyArchive: apply }),
     );
     expect(error.code).toBe('restore_schema_too_new');
     expect(error.detail).toContain(`schema v${CURRENT_SCHEMA + 10}`);
     expect(error.databaseChanged).toBe(false);
-    // The archive was checked, then the refusal — no restore, no queries.
-    expect(calls.map((call) => call.args[0])).toEqual(['--list']);
+    // The archive was checked, then the refusal — no apply, no queries.
+    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--data-only']);
+    expect(calls[1]?.args).toEqual(migrationProbeArgs(path.join(dir, NAME)));
+    expect(applyCalls).toHaveLength(0);
     expect(statements).toHaveLength(0);
     expect(redis.state.patterns).toHaveLength(0);
   });
@@ -259,7 +331,7 @@ describe('runRestore refusals (#569)', () => {
     expect(error.code).toBe('restore_database_connected');
     expect(error.detail).toContain('2 other connection(s)');
     expect(error.databaseChanged).toBe(false);
-    expect(calls.map((call) => call.args[0])).toEqual(['--list']);
+    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--data-only']);
   });
 
   it('refuses when the target database does not answer', async () => {
@@ -292,7 +364,7 @@ describe('runRestore refusals (#569)', () => {
     expect(error.detail).toContain('--yes');
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('not empty');
-    expect(calls.map((call) => call.args[0])).toEqual(['--list']);
+    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--data-only']);
   });
 
   it('refuses a non-empty database when nothing can ask', async () => {
@@ -305,25 +377,54 @@ describe('runRestore refusals (#569)', () => {
     expect(error.databaseChanged).toBe(false);
   });
 
-  it('reports a halfway failure as rolled back and unchanged, carrying the tool\'s words', async () => {
+  it('reports a halfway failure as rolled back and unchanged, carrying the tools\' words', async () => {
     const dir = await backupDir();
     await writeDump(dir);
-    const { spawn } = fakeSpawn({
-      restoreCode: 1,
-      restoreStderr: 'pg_restore: error: could not execute query',
+    const { spawn } = fakeSpawn();
+    const { apply, calls: applyCalls } = fakeApply({
+      psql: 3,
+      stderr: 'psql: error: unexpected end of copy file format',
     });
     const redis = fakeRedis();
     const error = await restoreFailure(
-      deps(dir, { toolSpawn: spawn, redis: redis.ops }),
+      deps(dir, { toolSpawn: spawn, redis: redis.ops, applyArchive: apply }),
     );
     expect(error.code).toBe('restore_failed');
     expect(error.detail).toContain('rolled back');
     expect(error.detail).toContain('unchanged');
     expect(error.databaseChanged).toBe(false);
-    // The tool's stderr rides along for diagnosis; it cannot hold the
+    // The tools' stderr rides along for diagnosis; it cannot hold the
     // password because the connection is environment-based.
-    expect(error.toolStderr).toContain('pg_restore: error');
+    expect(error.toolStderr).toContain('psql: error');
     expect(error.toolStderr).not.toContain(PASSWORD);
+    expect(applyCalls).toHaveLength(1);
+    expect(applyCalls[0]?.env.PGPASSWORD).toBe(PASSWORD);
+    expect(redis.state.patterns).toHaveLength(0);
+  });
+
+  it('reports a dead pg_restore mid-archive the same way — the sentinel kept the rollback', async () => {
+    const dir = await backupDir();
+    await writeDump(dir);
+    const { spawn } = fakeSpawn();
+    const { apply } = fakeApply({ psql: 3, pgRestore: 1 });
+    const error = await restoreFailure(deps(dir, { toolSpawn: spawn, applyArchive: apply }));
+    expect(error.code).toBe('restore_failed');
+    expect(error.detail).toContain('rolled back');
+    expect(error.databaseChanged).toBe(false);
+  });
+
+  it('reports a pipeline that never started as a missing tool', async () => {
+    const dir = await backupDir();
+    await writeDump(dir);
+    const { spawn } = fakeSpawn();
+    const redis = fakeRedis();
+    const { apply } = fakeApply({ psql: null, pgRestore: null });
+    const error = await restoreFailure(
+      deps(dir, { toolSpawn: spawn, redis: redis.ops, applyArchive: apply }),
+    );
+    expect(error.code).toBe('pg_restore_missing');
+    expect(error.databaseChanged).toBe(false);
+    // The database was never touched: the refusal came from the pipeline.
     expect(redis.state.patterns).toHaveLength(0);
   });
 
@@ -341,11 +442,16 @@ describe('runRestore refusals (#569)', () => {
 });
 
 describe('runRestore version handling (#569)', () => {
-  it('proceeds on an older schema and says migrations apply at the next start', async () => {
+  it('reads the version from the archive, not the manifest — the archive wins', async () => {
     const dir = await backupDir();
     await writeDump(dir);
-    await writeManifest(dir, NAME, CURRENT_SCHEMA - 6);
-    const { spawn } = fakeSpawn();
+    // A manifest beside the dump that disagrees with the archive: the
+    // manifest never survives a download, so it is not evidence (#569
+    // review) — the archive's own journal rows are. Six fewer rows than
+    // this installation carries is an older backup; the server migrates
+    // it forward at the next start.
+    await writeManifest(dir, NAME, CURRENT_SCHEMA + 10);
+    const { spawn } = fakeSpawn({ probeRows: CURRENT_SCHEMA - 6 });
     const lines: string[] = [];
     const summary = await runRestore(
       deps(dir, { toolSpawn: spawn, report: (line) => lines.push(line) }),
@@ -354,26 +460,196 @@ describe('runRestore version handling (#569)', () => {
     expect(lines.some((line) => line.includes('pending migrations apply'))).toBe(true);
   });
 
-  it('proceeds on a manifest-less dump with an unknown-version warning', async () => {
+  it("checks a manifest-less download's version from the archive itself", async () => {
     const dir = await backupDir();
     await writeDump(dir);
+    // The API only serves the .dump, so a downloaded backup usually looks
+    // exactly like this — no manifest beside it (#569 review). The version
+    // is read from the archive either way, and a matching one is reported
+    // as matching — never as "unknown".
     const { spawn } = fakeSpawn();
     const lines: string[] = [];
     const summary = await runRestore(
       deps(dir, { toolSpawn: spawn, report: (line) => lines.push(line) }),
     );
-    expect(summary.backupSchemaVersion).toBeNull();
-    expect(lines.some((line) => line.startsWith('warning:') && line.includes('schema version is unknown'))).toBe(true);
+    expect(summary.backupSchemaVersion).toBe(CURRENT_SCHEMA);
+    expect(lines.some((line) => line.includes("matches this version's schema"))).toBe(true);
+    expect(lines.some((line) => line.includes('schema version is unknown'))).toBe(false);
   });
 
-  it('proceeds when the manifest matches this version', async () => {
+  it('refuses an archive whose version cannot be read', async () => {
     const dir = await backupDir();
     await writeDump(dir);
-    await writeManifest(dir, NAME, CURRENT_SCHEMA);
-    const { spawn } = fakeSpawn();
-    const lines: string[] = [];
-    await runRestore(deps(dir, { toolSpawn: spawn, report: (line) => lines.push(line) }));
-    expect(lines.some((line) => line.includes("matches this version's schema"))).toBe(true);
+    const { spawn, calls } = fakeSpawn({
+      probeCode: 1,
+      probeStderr: 'pg_restore: error: could not read from input file',
+    });
+    const { query, statements } = fakeQuery();
+    const redis = fakeRedis();
+    const { apply, calls: applyCalls } = fakeApply();
+    const error = await restoreFailure(
+      deps(dir, { toolSpawn: spawn, query, redis: redis.ops, applyArchive: apply }),
+    );
+    expect(error.code).toBe('restore_schema_version_unreadable');
+    expect(error.detail).toContain('could not be read');
+    expect(error.databaseChanged).toBe(false);
+    // The tools' stderr rides along for diagnosis; it cannot hold the
+    // password because the connection is environment-based.
+    expect(error.toolStderr).toContain('could not read from input file');
+    expect(error.toolStderr).not.toContain(PASSWORD);
+    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--data-only']);
+    // Refused before the database or Redis was touched.
+    expect(applyCalls).toHaveLength(0);
+    expect(statements).toHaveLength(0);
+    expect(redis.state.patterns).toHaveLength(0);
+  });
+
+  it('refuses an archive that carries no Mediarr journal', async () => {
+    const dir = await backupDir();
+    await writeDump(dir);
+    const { spawn } = fakeSpawn({
+      // A foreign dump parses fine (--list passes) but holds no drizzle
+      // journal: no COPY block for the table, so no version to read — an
+      // unreadable version is a refusal, not a warning (#569 review).
+      probeStdout: '--\n-- PostgreSQL database dump\n--\n',
+    });
+    const { query, statements } = fakeQuery();
+    const error = await restoreFailure(deps(dir, { toolSpawn: spawn, query }));
+    expect(error.code).toBe('restore_schema_version_unreadable');
+    expect(error.databaseChanged).toBe(false);
+    expect(statements).toHaveLength(0);
+  });
+});
+
+describe('countMigrationRows (#569)', () => {
+  it('counts the rows between the journal COPY header and its terminator', () => {
+    expect(countMigrationRows(copyBlockOfRows(37))).toBe(37);
+    expect(countMigrationRows(copyBlockOfRows(0))).toBe(0);
+  });
+
+  it('returns null when the output carries no journal COPY block', () => {
+    expect(countMigrationRows('')).toBeNull();
+    expect(countMigrationRows('--\n-- PostgreSQL database dump\n--\n')).toBeNull();
+  });
+
+  it('returns null on a COPY block that never terminates', () => {
+    const truncated = [
+      '\\restrict ci-test-token',
+      'COPY drizzle.__drizzle_migrations (id, hash, created_at) FROM stdin;',
+      '1\thashi\t1000',
+    ].join('\n');
+    expect(countMigrationRows(truncated)).toBeNull();
+  });
+});
+
+/** A stdin stand-in that records every write as its own chunk, so the order
+ * the pipeline feeds psql is observable. */
+class RecordingStdin extends Writable {
+  readonly chunks: string[] = [];
+  override _write(
+    chunk: string | Buffer,
+    _encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ): void {
+    this.chunks.push(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+    callback();
+  }
+}
+
+type FakeProc = EventEmitter & {
+  stdin: RecordingStdin;
+  stdout: PassThrough;
+  stderr: PassThrough;
+};
+
+function fakeProc(): FakeProc {
+  const proc = new EventEmitter();
+  return Object.assign(proc, {
+    stdin: new RecordingStdin(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  });
+}
+
+function mockToolPair(dumper: FakeProc, loader: FakeProc): void {
+  vi.mocked(spawn).mockImplementation(((command: string) =>
+    command === 'pg_restore' ? dumper : loader) as unknown as typeof spawn);
+}
+
+/** Lets every queued stream write and event land before assertions read. */
+async function drain(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+describe('applyArchiveDefault (#569)', () => {
+  it('feeds psql the emptying first, then the archive SQL — in one stream', async () => {
+    const dumper = fakeProc();
+    const loader = fakeProc();
+    mockToolPair(dumper, loader);
+
+    const pending = applyArchiveDefault('/tmp/backup.dump', {
+      PGDATABASE: 'mediarr',
+      PGPASSWORD: PASSWORD,
+    });
+    dumper.stdout.write('CREATE TABLE public.users (n int);\n');
+    dumper.emit('close', 0);
+    loader.emit('close', 0);
+    const result = await pending;
+    await drain();
+
+    expect(result).toEqual({ psql: 0, pgRestore: 0, stderr: '' });
+    const chunks = loader.stdin.chunks;
+    // The emptying is queued into psql's stdin before the archive SQL can
+    // be piped behind it — the schemas are dropped before the archive's
+    // statements land, in the one transaction psql runs.
+    expect(chunks[0]).toBe(PRE_RESTORE_SQL);
+    expect(chunks.join('')).toContain('CREATE TABLE public.users');
+    // A success writes no sentinel: psql receives the COMMIT on EOF.
+    expect(chunks.join('')).not.toContain(ROLLBACK_SENTINEL_SQL);
+  });
+
+  it('writes the rollback sentinel when pg_restore dies mid-archive, and labels the tools\' stderr', async () => {
+    const dumper = fakeProc();
+    const loader = fakeProc();
+    mockToolPair(dumper, loader);
+
+    const pending = applyArchiveDefault('/tmp/backup.dump', { PGDATABASE: 'mediarr' });
+    dumper.stdout.write('CREATE TABLE public.users (n int);\n');
+    dumper.stderr.write('pg_restore: error: boom\n');
+    loader.stderr.write('psql: error: unexpected end of copy file format\n');
+    await new Promise((resolve) => setImmediate(resolve));
+    dumper.emit('close', 1);
+    loader.emit('close', 3);
+    const result = await pending;
+    await drain();
+
+    expect(result.psql).toBe(3);
+    expect(result.pgRestore).toBe(1);
+    // Both tools' words survive, each attributed to its tool — a tool that
+    // prefixes its own messages may show the prefix twice; the label is
+    // what guarantees the attribution.
+    expect(result.stderr).toContain('pg_restore: error: boom');
+    expect(result.stderr).toContain('psql: error: unexpected end of copy file format');
+    const chunks = loader.stdin.chunks;
+    expect(chunks[0]).toBe(PRE_RESTORE_SQL);
+    // The sentinel is psql's last input: it always errors, so the single
+    // transaction rolls the emptying — and any partial archive — back.
+    expect(chunks[chunks.length - 1]).toBe(ROLLBACK_SENTINEL_SQL);
+  });
+
+  it('reports a tool that never started as null codes', async () => {
+    const dumper = fakeProc();
+    const loader = fakeProc();
+    mockToolPair(dumper, loader);
+
+    const pending = applyArchiveDefault('/tmp/backup.dump', { PGDATABASE: 'mediarr' });
+    dumper.emit('close', null);
+    loader.emit('close', null);
+    const result = await pending;
+    await drain();
+
+    // The engine maps a null psql code to pg_restore_missing.
+    expect(result).toEqual({ psql: null, pgRestore: null, stderr: '' });
   });
 });
 
@@ -391,7 +667,7 @@ describe('runRestore confirmation (#569)', () => {
       }),
     );
     expect(summary.migrationsAfter).toBe(CURRENT_SCHEMA);
-    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--no-owner']);
+    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--data-only']);
   });
 
   it('takes --yes as the confirmation without asking', async () => {
@@ -436,35 +712,53 @@ describe('runRestore confirmation (#569)', () => {
 });
 
 describe('runRestore the restore itself (#569)', () => {
-  it('runs pg_restore in one transaction against the archive, with the password in the environment', async () => {
+  it('applies the archive through the pipeline, with the password in the environment', async () => {
     const dir = await backupDir();
     await writeDump(dir);
     const { spawn, calls } = fakeSpawn();
-    const summary = await runRestore(deps(dir, { toolSpawn: spawn }));
+    const { apply, calls: applyCalls } = fakeApply();
+    const summary = await runRestore(deps(dir, { toolSpawn: spawn, applyArchive: apply }));
 
     expect(summary).toMatchObject({ name: NAME, sessionsRemoved: 0, credentials: null });
-    expect(calls).toHaveLength(2);
-    const restoreCall = calls[1];
-    expect(restoreCall?.command).toBe('pg_restore');
-    // Verified against PostgreSQL 18.7: the archive is the POSITIONAL
-    // argument (-f/--file is pg_restore's OUTPUT file), and the target
-    // database needs an explicit --dbname= — the connection itself still
-    // rides in the libpq environment, so no password reaches an argv.
-    expect(restoreCall?.args).toEqual([
-      '--no-owner',
-      '--clean',
-      '--if-exists',
-      '--single-transaction',
-      '--exit-on-error',
-      '--dbname=mediarr',
-      path.join(dir, NAME),
-    ]);
+    // pg_restore runs twice — the --list check and the version probe — and
+    // the emptying-and-restore pipeline is the applyArchive seam (#569
+    // review); the CI restore job runs the real one.
+    expect(calls.map((call) => call.args[0])).toEqual(['--list', '--data-only']);
+    expect(applyCalls).toHaveLength(1);
+    expect(applyCalls[0]?.filePath).toBe(path.join(dir, NAME));
+    expect(applyCalls[0]?.env.PGPASSWORD).toBe(PASSWORD);
     // The password rides in the libpq environment, never an argv (#569).
-    expect(restoreCall?.env.PGPASSWORD).toBe(PASSWORD);
     for (const call of calls) {
       expect(call.args).not.toContain(PASSWORD);
       expect(call.args.join(' ')).not.toContain(PASSWORD);
     }
+  });
+
+  it('builds the pipeline invocations with fixed arguments — the wipe and the sentinel included', () => {
+    // Pinned against PostgreSQL 18.7's real tools (#569 review): the
+    // archive is pg_restore's POSITIONAL argument (-f/--file is its OUTPUT
+    // file), SQL-output mode connects to no database, and psql runs one
+    // transaction that stops at the first error.
+    expect(pgRestoreSqlArgs('/tmp/backup.dump')).toEqual([
+      '--no-owner',
+      '-f',
+      '-',
+      '/tmp/backup.dump',
+    ]);
+    expect(psqlArgs({ PGDATABASE: 'mediarr', PGPASSWORD: PASSWORD })).toEqual([
+      '--single-transaction',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '--dbname=mediarr',
+    ]);
+    // The emptying drops both schemas outright — that is what removes the
+    // tables an older backup does not contain (#569 review) — and the
+    // sentinel is a statement that can never succeed, so a pg_restore that
+    // dies mid-archive commits nothing.
+    expect(PRE_RESTORE_SQL).toBe(
+      'DROP SCHEMA IF EXISTS public CASCADE;\nDROP SCHEMA IF EXISTS drizzle CASCADE;\nCREATE SCHEMA public;',
+    );
+    expect(ROLLBACK_SENTINEL_SQL).toBe('SELECT * FROM ci_pg_restore_failed_sentinel;');
   });
 
   it('never lets the database password reach a report line or the summary', async () => {

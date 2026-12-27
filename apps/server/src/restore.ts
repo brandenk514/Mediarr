@@ -34,11 +34,14 @@ const USAGE = [
   '  <backup-name>  a backup-<stamp>.dump name, as GET /api/v1/backups lists it',
   '  --yes          confirm replacing a non-empty database without being asked',
   '',
-  'The command refuses a damaged archive, a backup from a newer schema, and a',
-  'database with live connections; it asks before replacing a non-empty one.',
-  'The restore runs in a single transaction — a failure halfway leaves the',
-  'old data in place. Afterwards Redis sessions and queued jobs are cleared,',
-  'so everyone signs in again.',
+  'The command refuses a damaged archive, a backup from a newer schema (the',
+  'version is read from the archive itself, so a backup without its manifest',
+  'is checked all the same), and a database with live connections; it asks',
+  'before replacing a non-empty one. The restore empties the database and',
+  'applies the backup in one transaction — tables the backup does not contain',
+  'are removed, and a failure halfway leaves the old data in place.',
+  'Afterwards Redis sessions and queued jobs are cleared, so everyone signs',
+  'in again.',
 ].join('\n');
 
 export interface RestoreArgs {
@@ -70,8 +73,10 @@ export function parseRestoreArgs(argv: readonly string[]): RestoreArgs {
 /**
  * The migration count this installation carries: the drizzle journal's
  * entry count, the same list the migrator walks at startup. A backup whose
- * manifest records more migrations than this is from a newer Mediarr and is
- * refused (#569).
+ * archive carries more migration rows than this is from a newer Mediarr and
+ * is refused (#569). The count is read from the dump itself, so a backup
+ * without its manifest — the usual shape of a downloaded one — is checked
+ * all the same (#569 review).
  */
 export function journalMigrationCount(): number {
   const journal = JSON.parse(
@@ -96,10 +101,14 @@ function chunk<T>(items: T[], size: number): T[][] {
  * The Redis half of the flush: sessions are gathered with SCAN (never KEYS,
  * which would block the server for a list this size) and removed with UNLINK
  * in bounded batches; the queue is emptied with BullMQ's obliterate, which
- * takes waiting, delayed and scheduled jobs with it. A Redis that is not up
- * must surface as a failure, not a hang: offline commands are refused and
- * retries are off, and the obliterate is time-boxed anyway because BullMQ
- * owns its own connection options.
+ * takes waiting, delayed and scheduled jobs with it — and, with force, the
+ * jobs that were RUNNING when the server stopped too: obliterate refuses
+ * those by default, and stopping the server mid-job leaves one behind, which
+ * would end the command with redis_flush_failed after the database was
+ * already replaced (#569 review). The server is stopped for the restore, so
+ * force is right. A Redis that is not up must surface as a failure, not a
+ * hang: offline commands are refused and retries are off, and the obliterate
+ * is time-boxed anyway because BullMQ owns its own connection options.
  */
 function createCliRedis(redisUrl: string): { ops: RestoreRedis; close: () => Promise<void> } {
   const redis = new Redis(redisUrl, {
@@ -127,7 +136,7 @@ function createCliRedis(redisUrl: string): { ops: RestoreRedis; close: () => Pro
       },
       async clearQueue(): Promise<void> {
         await Promise.race([
-          queue.obliterate(),
+          queue.obliterate({ force: true }),
           new Promise<never>((_resolve, reject) => {
             setTimeout(() => reject(new Error('the queue did not clear within 15s')), 15_000).unref();
           }),
@@ -241,10 +250,11 @@ export async function runRestoreCli(argv: readonly string[]): Promise<number> {
       console.error(`restore failed: ${error.code}`);
       console.error(error.detail);
       if (error.toolStderr !== undefined && error.toolStderr.trim() !== '') {
-        // pg_restore's own words, indented: the connection rides in the
-        // libpq environment, so no password can be in the tool's stderr —
-        // an operator diagnosing a refused restore needs them.
-        console.error('pg_restore said:');
+        // The tools' own words, indented and each labeled with its tool:
+        // the connection rides in the libpq environment, so no password can
+        // be in their stderr — an operator diagnosing a refused restore
+        // needs them.
+        console.error('the restore tools said:');
         for (const line of error.toolStderr.trimEnd().split('\n')) {
           console.error(`  ${line}`);
         }
