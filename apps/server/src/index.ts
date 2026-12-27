@@ -44,6 +44,7 @@ import {
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
 import { ConfigValidationError, loadConfig } from './config.js';
+import { createApiTrafficMetrics } from './lib/api-traffic.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisClient } from './lib/redis.js';
 import { createRedisSessionStore } from './auth/sessions.js';
@@ -799,6 +800,9 @@ async function main(): Promise<void> {
 
   const store = createRedisSessionStore(redis);
   const startedAt = Date.now();
+  // One traffic-aggregates instance per process (#266): the middleware
+  // counts every request beside the access log, the system stats read it.
+  const apiTraffic = createApiTrafficMetrics();
   const app = createApp({
     db,
     redis,
@@ -814,6 +818,8 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
+    queue,
+    apiTraffic,
     importLock,
     backupService,
     backupStatus,

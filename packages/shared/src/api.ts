@@ -3026,6 +3026,172 @@ export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
 export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;
 
 /**
+ * System statistics (M19, issue #266) — the data contracts behind
+ * `GET /api/v1/stats/system`, the admin-only system stats: what the
+ * infrastructure Mediarr runs on looks like right now, collected in-app
+ * with zero new privileges (SQL catalog queries, Redis INFO, BullMQ job
+ * counts, in-process metrics, the server container's own cgroup files).
+ * Table names, endpoint usage and infrastructure details are admin
+ * information, unlike the library stats above — user content.
+ *
+ * The shape is additive-only by design: the env-gated Docker tier (#267)
+ * adds a per-container section, the sampling tier (#515) turns the
+ * in-memory traffic aggregates into history, and #514 adds per-job-name
+ * queue outcomes — each a new field or section, never a rework of these.
+ */
+
+/** One table's stored size among the largest tables (#266). */
+export const SYSTEM_TABLE_SIZE_DTO = z.object({
+  /** Schema-qualified table name, e.g. "public.media_items". */
+  table: z.string(),
+  /** The table's total stored size: the table, its indexes and its toast. */
+  sizeBytes: STATS_COUNT,
+});
+export type SystemTableSizeDto = z.infer<typeof SYSTEM_TABLE_SIZE_DTO>;
+
+/**
+ * The Postgres section (#266): the current database's size and activity,
+ * from `pg_database_size` and `pg_stat_database` — catalog queries only,
+ * no new privileges.
+ */
+export const SYSTEM_POSTGRES_STATS_DTO = z.object({
+  /** The whole current database, toast tables and WAL-less catalogs included. */
+  databaseSizeBytes: STATS_COUNT,
+  /** The largest user tables, biggest first — capped by the endpoint. */
+  topTables: z.array(SYSTEM_TABLE_SIZE_DTO),
+  /** Backends connected to the current database (`numbackends`, active + idle). */
+  connections: STATS_COUNT,
+  /**
+   * `blks_hit / (blks_hit + blks_read)`, rounded to four decimals; null
+   * while the database has had no block accesses at all.
+   */
+  cacheHitRatio: z.number().min(0).max(1).nullable(),
+});
+export type SystemPostgresStatsDto = z.infer<typeof SYSTEM_POSTGRES_STATS_DTO>;
+
+/**
+ * The Redis section (#266): one `INFO` reading. The keyspace counters are
+ * cumulative since the server started; `opsPerSecond` is the instantaneous
+ * rate Redis reports — the live gauge, not a history (#515 owns history).
+ */
+export const SYSTEM_REDIS_STATS_DTO = z.object({
+  usedMemoryBytes: STATS_COUNT,
+  connectedClients: STATS_COUNT,
+  keyspaceHits: STATS_COUNT,
+  keyspaceMisses: STATS_COUNT,
+  opsPerSecond: STATS_COUNT,
+});
+export type SystemRedisStatsDto = z.infer<typeof SYSTEM_REDIS_STATS_DTO>;
+
+/**
+ * The queue section (#266): whole-queue job counts by state from BullMQ's
+ * `getJobCounts`. Per-job-name breakdowns and completed/failed outcomes
+ * are #514's: `getJobCounts` counts by state for the whole queue, and the
+ * jobs' `removeOnComplete`/`removeOnFail` (#289) keep the completed and
+ * failed counts at or near zero however many jobs run.
+ */
+export const SYSTEM_QUEUE_STATS_DTO = z.object({
+  waiting: STATS_COUNT,
+  active: STATS_COUNT,
+  delayed: STATS_COUNT,
+});
+export type SystemQueueStatsDto = z.infer<typeof SYSTEM_QUEUE_STATS_DTO>;
+
+/**
+ * Latency percentiles over the API-traffic sample ring (#266): nearest-rank
+ * over the most recent samples kept in memory, milliseconds. The aggregates
+ * are in-process until #515 keeps their history in Redis.
+ */
+export const SYSTEM_API_LATENCY_DTO = z.object({
+  p50Ms: z.number().nonnegative(),
+  p95Ms: z.number().nonnegative(),
+  p99Ms: z.number().nonnegative(),
+});
+export type SystemApiLatencyDto = z.infer<typeof SYSTEM_API_LATENCY_DTO>;
+
+/**
+ * One endpoint's traffic (#266). `endpoint` is the method plus the full
+ * route pattern with its mount prefix — "GET /api/v1/stats/system" — so
+ * parameterized routes aggregate under one label instead of per value.
+ * `errors` counts 5xx responses: 4xx is client behavior, not server health.
+ */
+export const SYSTEM_API_ENDPOINT_TRAFFIC_DTO = z.object({
+  endpoint: z.string(),
+  requests: STATS_COUNT,
+  errors: STATS_COUNT,
+});
+export type SystemApiEndpointTrafficDto = z.infer<typeof SYSTEM_API_ENDPOINT_TRAFFIC_DTO>;
+
+/**
+ * The API-traffic section (#266): what the request-logging middleware has
+ * seen since the process started. `requestsPerMinute` counts the samples
+ * still kept in the ring (the most recent ones — a bounded memory, not a
+ * history); `errorRate` is the cumulative 5xx share and null until the
+ * first request. The health endpoint stays out, the same as pino-http's
+ * access log.
+ */
+export const SYSTEM_API_TRAFFIC_DTO = z.object({
+  requestsPerMinute: STATS_COUNT,
+  totalRequests: STATS_COUNT,
+  errorRate: z.number().min(0).max(1).nullable(),
+  latency: SYSTEM_API_LATENCY_DTO,
+  /** The busiest endpoints, most-requested first, capped by the endpoint. */
+  topEndpoints: z.array(SYSTEM_API_ENDPOINT_TRAFFIC_DTO),
+});
+export type SystemApiTrafficDto = z.infer<typeof SYSTEM_API_TRAFFIC_DTO>;
+
+/** The server process's own memory (#266), from `process.memoryUsage()`. */
+export const SYSTEM_SERVER_PROCESS_DTO = z.object({
+  rssBytes: STATS_COUNT,
+  heapUsedBytes: STATS_COUNT,
+  heapTotalBytes: STATS_COUNT,
+});
+export type SystemServerProcessDto = z.infer<typeof SYSTEM_SERVER_PROCESS_DTO>;
+
+/**
+ * The server container's own cgroup stats (#266) — self-only by design: a
+ * container can never see its neighbours'. Every figure is null when the
+ * cgroup file is absent or unreadable (a dev run outside a container), and
+ * a memory limit is null while the container runs unlimited.
+ */
+export const SYSTEM_SERVER_CGROUP_DTO = z.object({
+  /**
+   * Cgroup memory usage minus the inactive file cache — the reclaimable
+   * page cache — the way `docker stats` computes it, so the two agree
+   * (#515). Null like every other figure when the cgroup is unreadable.
+   */
+  memoryCurrentBytes: z.number().int().nonnegative().nullable(),
+  /** Null while unlimited ("max" in cgroup v2, the kernel sentinel in v1). */
+  memoryLimitBytes: z.number().int().nonnegative().nullable(),
+  /** CPU time used since the container started; null when unreadable. */
+  cpuUsageMs: z.number().nonnegative().nullable(),
+  /** Time the container's cgroup was CPU-throttled; null when unreadable. */
+  cpuThrottledMs: z.number().nonnegative().nullable(),
+});
+export type SystemServerCgroupDto = z.infer<typeof SYSTEM_SERVER_CGROUP_DTO>;
+
+/** The server itself (#266): the process and its own container. */
+export const SYSTEM_SERVER_STATS_DTO = z.object({
+  process: SYSTEM_SERVER_PROCESS_DTO,
+  cgroup: SYSTEM_SERVER_CGROUP_DTO,
+});
+export type SystemServerStatsDto = z.infer<typeof SYSTEM_SERVER_STATS_DTO>;
+
+/**
+ * System stats response (#266): one section per in-app collector, read at
+ * request time — nothing here is cached or sampled beyond the traffic
+ * middleware's own ring. Version and uptime stay on `/health`.
+ */
+export const SYSTEM_STATS_RESPONSE_DTO = z.object({
+  postgres: SYSTEM_POSTGRES_STATS_DTO,
+  redis: SYSTEM_REDIS_STATS_DTO,
+  queue: SYSTEM_QUEUE_STATS_DTO,
+  apiTraffic: SYSTEM_API_TRAFFIC_DTO,
+  server: SYSTEM_SERVER_STATS_DTO,
+});
+export type SystemStatsResponseDto = z.infer<typeof SYSTEM_STATS_RESPONSE_DTO>;
+
+/**
  * What triggered a backup (#570): the schedule, or an admin's create
  * request. Retention counts and removes 'scheduled' backups only — a
  * manual backup, a dump copied back from another machine for a restore

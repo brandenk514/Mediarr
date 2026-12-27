@@ -43,6 +43,10 @@ export function createApp(deps: AppDeps): Express {
   // refuses or an origin the guard blocks skips every later middleware, so
   // logging mounted after them would leave those requests without a trace.
   app.use(createRequestLogging(deps.logger));
+  // The API-traffic aggregates (#266) count the same traffic the access log
+  // writes — for the admin system stats. Health stays out, the same as the
+  // access log; the counting rides the response, so it sees final statuses.
+  app.use(deps.apiTraffic.middleware);
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use(originGuard());

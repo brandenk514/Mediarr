@@ -23,6 +23,7 @@ import {
   STATS_OVERVIEW_RESPONSE_DTO,
   STATS_QUALITY_UNGRADED,
   STATS_TV_MODULE_DTO,
+  SYSTEM_STATS_RESPONSE_DTO,
   authorPhotoUrl,
   backdropUrlsFor,
   parseEpisodeNamingFormat,
@@ -371,6 +372,98 @@ describe('stats DTOs (issue #260)', () => {
     };
     expect(STATS_OVERVIEW_RESPONSE_DTO.parse(overview)).toEqual(overview);
     expect(STATS_OVERVIEW_RESPONSE_DTO.safeParse({ modules: [moduleStats] }).success).toBe(false);
+  });
+});
+
+describe('system stats DTOs (issue #266)', () => {
+  const systemStats = {
+    postgres: {
+      databaseSizeBytes: 8_421_344,
+      topTables: [{ table: 'public.media_items', sizeBytes: 2_097_152 }],
+      connections: 3,
+      cacheHitRatio: 0.9876,
+    },
+    redis: {
+      usedMemoryBytes: 1_234_567,
+      connectedClients: 4,
+      keyspaceHits: 100,
+      keyspaceMisses: 7,
+      opsPerSecond: 12,
+    },
+    queue: { waiting: 2, active: 1, delayed: 5 },
+    apiTraffic: {
+      requestsPerMinute: 30,
+      totalRequests: 1234,
+      errorRate: 0.01,
+      latency: { p50Ms: 2.5, p95Ms: 18.25, p99Ms: 40 },
+      topEndpoints: [{ endpoint: 'GET /api/v1/stats/system', requests: 10, errors: 0 }],
+    },
+    server: {
+      process: { rssBytes: 120_000_000, heapUsedBytes: 40_000_000, heapTotalBytes: 60_000_000 },
+      cgroup: {
+        memoryCurrentBytes: 200_000_000,
+        memoryLimitBytes: 512_000_000,
+        cpuUsageMs: 1500.5,
+        cpuThrottledMs: 0,
+      },
+    },
+  };
+
+  it('accepts a full system-stats response', () => {
+    expect(SYSTEM_STATS_RESPONSE_DTO.parse(systemStats)).toEqual(systemStats);
+  });
+
+  it('accepts the nulls the collectors answer outside a container', () => {
+    // No cgroup files (a dev run outside a container), no block accesses
+    // and no requests recorded yet.
+    const degraded = {
+      postgres: { ...systemStats.postgres, cacheHitRatio: null },
+      redis: systemStats.redis,
+      queue: systemStats.queue,
+      apiTraffic: {
+        ...systemStats.apiTraffic,
+        errorRate: null,
+        latency: { p50Ms: 0, p95Ms: 0, p99Ms: 0 },
+        topEndpoints: [],
+      },
+      server: {
+        process: systemStats.server.process,
+        cgroup: {
+          memoryCurrentBytes: null,
+          memoryLimitBytes: null,
+          cpuUsageMs: null,
+          cpuThrottledMs: null,
+        },
+      },
+    };
+    expect(SYSTEM_STATS_RESPONSE_DTO.parse(degraded)).toMatchObject({
+      postgres: { cacheHitRatio: null },
+      apiTraffic: { errorRate: null, topEndpoints: [] },
+      server: { cgroup: { memoryCurrentBytes: null, memoryLimitBytes: null } },
+    });
+  });
+
+  it('rejects negative sizes, out-of-range ratios and a missing section', () => {
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({ ...systemStats, queue: { ...systemStats.queue, waiting: -1 } })
+        .success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({ ...systemStats, postgres: { ...systemStats.postgres, cacheHitRatio: 1.5 } })
+        .success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({ ...systemStats, postgres: { ...systemStats.postgres, cacheHitRatio: -0.1 } })
+        .success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        postgres: systemStats.postgres,
+        queue: systemStats.queue,
+        apiTraffic: systemStats.apiTraffic,
+        server: systemStats.server,
+      }).success,
+    ).toBe(false);
   });
 });
 
