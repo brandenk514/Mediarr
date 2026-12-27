@@ -2,18 +2,20 @@ import { schema, type MediarrDb } from '@mediarr/db';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import { describe, expect, it } from 'vitest';
 import type { Redis } from 'ioredis';
-import type { createQueue } from '@mediarr/queue';
-import { SYSTEM_STATS_RESPONSE_DTO } from '@mediarr/shared';
+import { JOB_NAMES, type createQueue } from '@mediarr/queue';
+import { SYSTEM_STATS_RESPONSE_DTO, type SystemJobStatsDto } from '@mediarr/shared';
 import { createApiTrafficMetrics } from '../lib/api-traffic.js';
 import { createSystemStatsService, type SystemStatsService } from './system.js';
 
 /**
- * The system collectors (#266) at their seams: the Postgres SQL against a
- * recording driver — the same harness every store uses, no live Postgres —
- * the Redis and BullMQ readings against fakes answering one call each, and
- * the cgroup reader against a canned file map. The cgroup reader is the one
- * degradation built in: absent files answer nulls, not an error, which is
- * the non-container dev answer.
+ * The system collectors (#266, #514) at their seams: the Postgres SQL
+ * against a recording driver — the same harness every store uses, no live
+ * Postgres — the Redis and BullMQ readings against fakes answering one
+ * call each, and the cgroup reader against a canned file map. The cgroup
+ * reader is the one degradation built in: absent files answer nulls, not
+ * an error, which is the non-container dev answer. The queue collector's
+ * #514 additions read the same way: the live state per job name from the
+ * queue's jobs, the recorded outcomes from the recorder's Redis hashes.
  */
 
 /** A realistic INFO reply: section headers, CRLF line endings, noise lines. */
@@ -86,12 +88,28 @@ function recordingDb(rowSets: Array<Record<string, unknown>[]> = []) {
   return { db: db as unknown as MediarrDb, queries };
 }
 
-function fakeRedis(infoReply: string): Redis {
-  return { info: async () => infoReply } as unknown as Redis;
+function fakeRedis(
+  infoReply: string,
+  hashes: Record<string, Record<string, string>> = {},
+): Redis {
+  const table = new Map(Object.entries(hashes));
+  return {
+    info: async () => infoReply,
+    // The outcome recorder's cumulative hashes (#514); a missing key is an
+    // absent record, answered as an empty hash like the real client.
+    hgetall: async (key: string) => table.get(key) ?? {},
+  } as unknown as Redis;
 }
 
-function fakeQueue(counts: Record<string, number>): ReturnType<typeof createQueue> {
-  return { getJobCounts: async () => counts } as unknown as ReturnType<typeof createQueue>;
+function fakeQueue(
+  counts: Record<string, number>,
+  jobsByState: Record<string, Array<{ name: string }>> = {},
+): ReturnType<typeof createQueue> {
+  return {
+    getJobCounts: async () => counts,
+    // getJobs answers one state per call, the way the collector reads it.
+    getJobs: async (states: string[]) => jobsByState[states[0] ?? ''] ?? [],
+  } as unknown as ReturnType<typeof createQueue>;
 }
 
 interface FakeCgroup {
@@ -115,7 +133,11 @@ function fakeCgroup(files: Record<string, string> = {}): FakeCgroup {
 interface ServiceOptions {
   rowSets?: Array<Record<string, unknown>[]>;
   redisInfo?: string;
+  /** The recorder's cumulative outcome hashes, keyed by Redis key (#514). */
+  outcomeHashes?: Record<string, Record<string, string>>;
   queueCounts?: Record<string, number>;
+  /** The queue's live jobs per state, keyed by the state name (#514). */
+  queueJobs?: Record<string, Array<{ name: string }>>;
   cgroupFiles?: Record<string, string>;
   cgroup?: FakeCgroup;
 }
@@ -124,11 +146,27 @@ function service(options: ServiceOptions = {}): SystemStatsService {
   const { db } = recordingDb(options.rowSets);
   return createSystemStatsService({
     db,
-    redis: fakeRedis(options.redisInfo ?? ''),
-    queue: fakeQueue(options.queueCounts ?? {}),
+    redis: fakeRedis(options.redisInfo ?? '', options.outcomeHashes ?? {}),
+    queue: fakeQueue(options.queueCounts ?? {}, options.queueJobs ?? {}),
     apiTraffic: createApiTrafficMetrics(),
     readCgroupFile: (options.cgroup ?? fakeCgroup(options.cgroupFiles)).read,
   });
+}
+
+/** The zero entry every JOB_NAMES member answers when it has not run (#514). */
+function zeroJobs(): SystemJobStatsDto[] {
+  return Object.values(JOB_NAMES).map((jobName) => ({
+    jobName,
+    waiting: 0,
+    active: 0,
+    delayed: 0,
+    completed: 0,
+    failed: 0,
+    lastRunAt: null,
+    lastOutcome: null,
+    lastDurationMs: null,
+    lastErrorCode: null,
+  }));
 }
 
 /** One full base-row-set + table-row-set pair for the Postgres collector. */
@@ -212,12 +250,75 @@ describe('redis collector (#266)', () => {
   });
 });
 
-describe('queue collector (#266)', () => {
-  it('answers the three live states only — outcomes are #514', async () => {
+describe('queue collector (#266, #514)', () => {
+  it('answers the whole-queue live states from getJobCounts', async () => {
     const { queue } = await service({
       queueCounts: { waiting: 2, active: 1, delayed: 5, completed: 9, failed: 1 },
     }).stats();
-    expect(queue).toEqual({ waiting: 2, active: 1, delayed: 5 });
+    // The queue's own completed/failed counts are ignored — they stay at
+    // zero under removeOnComplete/removeOnFail (#289); #514's per-job
+    // records are the outcomes.
+    expect(queue.waiting).toBe(2);
+    expect(queue.active).toBe(1);
+    expect(queue.delayed).toBe(5);
+  });
+
+  it('groups the live state per job name — jobs outside JOB_NAMES stay out', async () => {
+    const { queue } = await service({
+      queueJobs: {
+        waiting: [
+          { name: 'download.import' },
+          { name: 'download.import' },
+          { name: 'some.other' },
+        ],
+        active: [{ name: 'tv.import' }],
+        delayed: [{ name: 'download.import' }],
+      },
+    }).stats();
+    const byName = new Map(queue.jobs.map((entry) => [entry.jobName, entry]));
+    expect(byName.get('download.import')).toMatchObject({
+      waiting: 2,
+      active: 0,
+      delayed: 1,
+    });
+    expect(byName.get('tv.import')).toMatchObject({ waiting: 0, active: 1, delayed: 0 });
+    // The unknown name is not a JOB_NAMES member: it stays out of the
+    // breakdown even though the whole-queue counts include it.
+    expect(byName.has('some.other')).toBe(false);
+  });
+
+  it('lists every JOB_NAMES member in order — a job that has not run answers zeros', async () => {
+    const { queue } = await service().stats();
+    expect(queue.jobs).toEqual(zeroJobs());
+  });
+
+  it('merges the recorded outcomes into the per-job entries (#514)', async () => {
+    const { queue } = await service({
+      outcomeHashes: {
+        'job-outcomes:download.import': {
+          completed: '7',
+          failed: '2',
+          lastRunAt: '2026-12-27T23:30:00.000Z',
+          lastOutcome: 'failed',
+          lastDurationMs: '1500',
+          lastErrorCode: '23505',
+        },
+      },
+    }).stats();
+    expect(queue.jobs.find((entry) => entry.jobName === 'download.import')).toEqual({
+      jobName: 'download.import',
+      waiting: 0,
+      active: 0,
+      delayed: 0,
+      completed: 7,
+      failed: 2,
+      lastRunAt: '2026-12-27T23:30:00.000Z',
+      lastOutcome: 'failed',
+      lastDurationMs: 1500,
+      lastErrorCode: '23505',
+    });
+    // Every other job still answers its zeros — the reading is complete.
+    expect(queue.jobs).toHaveLength(Object.keys(JOB_NAMES).length);
   });
 });
 
@@ -343,7 +444,7 @@ describe('the assembled reading (#266)', () => {
         keyspaceMisses: 7,
         opsPerSecond: 12,
       },
-      queue: { waiting: 2, active: 1, delayed: 5 },
+      queue: { waiting: 2, active: 1, delayed: 5, jobs: zeroJobs() },
       // No traffic seen yet: the traffic middleware's own zero answer.
       apiTraffic: {
         requestsPerMinute: 0,
@@ -391,6 +492,8 @@ describe('the assembled reading (#266)', () => {
         info: async () => {
           throw new Error('redis down');
         },
+        // The outcome reads keep answering: the fault is the INFO one.
+        hgetall: async () => ({}),
       } as unknown as Redis,
       queue: fakeQueue({}),
       apiTraffic: createApiTrafficMetrics(),
