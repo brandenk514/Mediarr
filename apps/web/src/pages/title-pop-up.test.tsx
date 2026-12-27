@@ -94,7 +94,7 @@ describe('a title opened from a list', () => {
     await close(user);
     await noPopUp();
     expect(address()).toBe('/movies?q=dune');
-    expect(document.title).toBe('Movies · Mediarr');
+    await waitFor(() => expect(document.title).toBe('Movies · Mediarr'));
     expect(link).toHaveFocus();
   });
 
@@ -171,7 +171,7 @@ describe('a title opened directly', () => {
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(address()).toBe('/movies/nothing');
-    expect(document.title).toBe('Page not found · Mediarr');
+    await waitFor(() => expect(document.title).toBe('Page not found · Mediarr'));
   });
 });
 
@@ -193,7 +193,7 @@ describe('a title opened from another title', () => {
     await user.keyboard('{Escape}');
     await noPopUp();
     expect(address()).toBe('/movies');
-    expect(document.title).toBe('Movies · Mediarr');
+    await waitFor(() => expect(document.title).toBe('Movies · Mediarr'));
     expect(link).toHaveFocus();
   });
 });
