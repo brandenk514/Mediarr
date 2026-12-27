@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { PagedList } from '../lib/paged-list';
 import { useIsCovered } from '../lib/pop-up';
 import { Pager } from './Pager';
@@ -6,23 +7,24 @@ import { EmptyState, ErrorState, LoadingState } from './states';
 
 /**
  * A list's rows with its pager, or the message that stands in for them.
- * `name` tells the pager apart from another one on the same view.
  */
 export function PagedRows<T>({
   list,
-  name,
+  pagerLabel,
   error,
   loading,
   empty,
   children,
 }: {
   list: PagedList<T>;
-  name: string;
+  /** Tells the pager apart from another one on the same view: "Missing pages". */
+  pagerLabel: string;
   error: string;
   loading: string;
   empty: string;
   children: (rows: T[]) => ReactNode;
 }) {
+  const { t } = useTranslation();
   const { rows, total, q, page, pages, setPage, isStale } = list;
   const topRef = useRef<HTMLDivElement>(null);
   const isCovered = useIsCovered();
@@ -42,7 +44,7 @@ export function PagedRows<T>({
   }
   if (rows === undefined || isPastEnd) return <LoadingState>{loading}</LoadingState>;
   if (total === 0) {
-    return <EmptyState>{q === '' ? empty : `Nothing matches “${q}”.`}</EmptyState>;
+    return <EmptyState>{q === '' ? empty : t('list.nothingMatches', { query: q })}</EmptyState>;
   }
 
   function goTo(next: number) {
@@ -54,7 +56,7 @@ export function PagedRows<T>({
     <div ref={topRef} aria-busy={isStale} className="scroll-mt-20 space-y-4">
       <div className={isStale ? 'opacity-60' : undefined}>{children(rows)}</div>
       {pages > 1 && (
-        <Pager label={`${name} pages`} page={page} pages={pages} onChange={goTo} />
+        <Pager label={pagerLabel} page={page} pages={pages} onChange={goTo} />
       )}
     </div>
   );

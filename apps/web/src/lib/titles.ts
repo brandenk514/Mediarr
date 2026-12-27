@@ -31,6 +31,22 @@ export function titleAddress(kind: TitleKind, id: string): string {
   }
 }
 
+/**
+ * Where a title's pop-up starts, added to its address. Both are only a start:
+ * without a use for them, such as a title that has its match, they do nothing.
+ */
+export const IDENTIFY_PARAM = 'identify';
+export const SEASON_PARAM = 'season';
+
+/** Straight to the search for the title's TMDB match, for an admin. */
+export function identifyAddress(kind: 'series' | 'movie', id: string): string {
+  return `${titleAddress(kind, id)}?${IDENTIFY_PARAM}`;
+}
+
+export function seasonAddress(seriesId: string, seasonNumber: number): string {
+  return `${titleAddress('series', seriesId)}?${SEASON_PARAM}=${seasonNumber}`;
+}
+
 /** What a title is, such as "1927 movie". */
 export function kindText(t: TFunction, kind: TitleKind, year: number | null): string {
   switch (kind) {

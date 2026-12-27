@@ -35,6 +35,16 @@ export function meetsProfile(
   return profileQualities.some((allowed) => qualityKey(allowed) === key);
 }
 
+/** The best quality a profile allows: its cutoff, whatever order the list is in. */
+export function preferredQuality(profileQualities: TvQuality[]): TvQuality | null {
+  let best: { quality: TvQuality; rank: number } | null = null;
+  for (const quality of profileQualities) {
+    const rank = qualityRank(quality);
+    if (rank !== null && (best === null || rank < best.rank)) best = { quality, rank };
+  }
+  return best?.quality ?? null;
+}
+
 /**
  * True when a re-download could improve the episode: upgrades are
  * allowed and a better allowed quality exists — i.e. the current quality
@@ -49,16 +59,11 @@ export function isUpgrade(
   profileQualities: TvQuality[],
   upgradeAllowed: boolean,
 ): boolean {
-  if (!upgradeAllowed || quality === null || profileQualities.length === 0) {
+  const preferred = preferredQuality(profileQualities);
+  if (!upgradeAllowed || quality === null || preferred === null) {
     return false;
   }
   const current = qualityRank(quality);
-  let cutoff: number | null = null;
-  for (const allowed of profileQualities) {
-    const rank = qualityRank(allowed);
-    if (rank !== null && (cutoff === null || rank < cutoff)) {
-      cutoff = rank;
-    }
-  }
+  const cutoff = qualityRank(preferred);
   return current !== null && cutoff !== null && current > cutoff;
 }

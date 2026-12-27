@@ -14,6 +14,7 @@ import {
   TV_SERIES_LIST_RESPONSE_DTO,
   TV_SERIES_SEASON_DTO,
   TV_SERIES_SUMMARY_DTO,
+  TV_WANTED_RESPONSE_DTO,
 } from '@mediarr/shared';
 import {
   TvMetadataError,
@@ -23,9 +24,15 @@ import {
 import {
   createTvCalendarStore,
   toCalendarEpisodeDto,
+  toMissingEpisodeDto,
   type TvCalendarStore,
 } from './calendar/store.js';
 import { parseCalendarWindow } from './calendar/window.js';
+import {
+  createTvUpgradeStore,
+  toUpgradeCandidateDto,
+  type TvUpgradeStore,
+} from './quality/upgrade-store.js';
 import {
   createTvSeriesStore,
   toSeasonDto,
@@ -72,6 +79,7 @@ export {
   tvMissingEpisodes,
   tvTrackedEpisodes,
   type TvCalendarEpisodeRow,
+  type TvMissingEpisodeRow,
   type TvCalendarStore,
 } from './calendar/store.js';
 export {
@@ -130,6 +138,8 @@ export interface TvModuleOptions {
   metadataProvider?: TvMetadataProvider;
   /** Test seam: use this store instead of querying ctx.db (issue #102). */
   calendarStore?: TvCalendarStore;
+  /** Test seam: use this store instead of querying ctx.db (issue #593). */
+  upgradeStore?: TvUpgradeStore;
   /** Test seam: use this store instead of querying ctx.db (issue #123). */
   seriesStore?: TvSeriesStore;
 }
@@ -210,6 +220,7 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
     createRouter(ctx: ModuleContext): Router {
       const router = Router();
       const calendar = options.calendarStore ?? createTvCalendarStore(ctx.db);
+      const upgrades = options.upgradeStore ?? createTvUpgradeStore(ctx.db);
       const series = options.seriesStore ?? createTvSeriesStore(ctx.db);
 
       // Calendar + missing episodes (issue #102): read-only views over the
@@ -237,7 +248,21 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
         const rows = await calendar.listMissingEpisodes(now, query);
         const total = await totalOf(rows, query, () => calendar.countMissingEpisodes(now, query.q));
         res.json(
-          TV_MISSING_RESPONSE_DTO.parse({ episodes: rows.map(toCalendarEpisodeDto), total }),
+          TV_MISSING_RESPONSE_DTO.parse({ episodes: rows.map(toMissingEpisodeDto), total }),
+        );
+      });
+
+      // Episodes with a file below their profile's cutoff (issue #593), the
+      // counterpart of the other modules' /wanted.
+      router.get('/wanted', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const { rows, count } = await upgrades.listUpgradeCandidates(query);
+        res.json(
+          TV_WANTED_RESPONSE_DTO.parse({
+            upgradeCandidates: rows.map(toUpgradeCandidateDto),
+            upgradeCandidatesTotal: await totalOf(rows, query, count),
+          }),
         );
       });
 

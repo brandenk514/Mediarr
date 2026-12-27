@@ -403,6 +403,7 @@ describe('movies wanted view (issue #37)', () => {
       id: 'movie-2',
       quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
       qualityProfileId: null,
+      preferredQuality: { resolution: '1080p', source: 'web' },
     });
   });
 
@@ -520,6 +521,7 @@ describe('movies library grid + detail (issue #38)', () => {
           qualityProfileId: null,
           qualityProfileName: null,
           filePath: null,
+          released: true,
           quality: null,
         },
         {
@@ -534,6 +536,7 @@ describe('movies library grid + detail (issue #38)', () => {
           qualityProfileId: 'qp-1',
           qualityProfileName: 'Any',
           filePath: '/movies/the.matrix.reloadied.1999.1080p.BluRay.mkv',
+          released: true,
           quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
         },
       ],

@@ -19,13 +19,17 @@ export default tseslint.config(
   {
     files: [
       'apps/web/src/components/GrabHistory.tsx',
+      'apps/web/src/components/LibraryHeader.tsx',
       'apps/web/src/components/ManagementControls.tsx',
+      'apps/web/src/components/PagedRows.tsx',
+      'apps/web/src/components/Pager.tsx',
       'apps/web/src/components/SearchForm.tsx',
       'apps/web/src/components/TitleDetails.tsx',
       'apps/web/src/components/TitleLink.tsx',
       'apps/web/src/components/TitlePopUp.tsx',
       'apps/web/src/components/TitleSection.tsx',
       'apps/web/src/components/TmdbMatchPanel.tsx',
+      'apps/web/src/components/WantedList.tsx',
       'apps/web/src/pages/AlbumDetail.tsx',
       'apps/web/src/pages/AlbumManage.tsx',
       'apps/web/src/pages/AlbumTracks.tsx',
@@ -35,9 +39,11 @@ export default tseslint.config(
       'apps/web/src/pages/Home.tsx',
       'apps/web/src/pages/MovieDetail.tsx',
       'apps/web/src/pages/MovieManage.tsx',
+      'apps/web/src/pages/Movies.tsx',
       'apps/web/src/pages/ReleaseSearchPanel.tsx',
       'apps/web/src/pages/Search.tsx',
       'apps/web/src/pages/SignIn.tsx',
+      'apps/web/src/pages/Tv.tsx',
       'apps/web/src/pages/TvEpisodes.tsx',
       'apps/web/src/pages/TvSeriesDetail.tsx',
       'apps/web/src/pages/TvSeriesManage.tsx',
@@ -56,7 +62,7 @@ export default tseslint.config(
           // user belongs here; labels, titles, alt and aria-label do.
           // Punctuation, addresses within the app, and the name.
           words: { exclude: ['[0-9!-/:-@[-`{-~ ·]+', '/[a-z/]+', 'Mediarr'] },
-          'object-properties': { exclude: ['[A-Z_-]+', 'queryKey', 'tone'] },
+          'object-properties': { exclude: ['[A-Z_-]+', 'queryKey', 'pageParam', 'tone'] },
           callees: { exclude: ['t', 'form.get', 'kindText', 'titleAddress'] },
           'jsx-attributes': {
             exclude: ['className', 'imageClassName', 'fallbackClassName', 'type', 'key', 'id', 'to', 'name', 'queryKey', 'autoCorrect'],

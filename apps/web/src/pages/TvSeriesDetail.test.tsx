@@ -79,7 +79,7 @@ function detailFixture(overrides: Partial<TvSeriesSummaryDto> = {}): TvSeriesSum
     status: 'Returning Series',
     network: 'Netflix',
     firstAiredAt: '2021-10-22T00:00:00.000Z',
-    stats: { total: 30, aired: 30, withFile: 23 },
+    stats: { total: 30, aired: 30, withFile: 23, missing: 0 },
     bestQuality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
     overview: 'A conspiracy-theory action comedy.',
     path: '/tv/Inside Job',
@@ -342,7 +342,7 @@ describe('the Episodes tab (#590)', () => {
       detailFixture({
         seasons: [],
         newestSeason: null,
-        stats: { total: 0, aired: 0, withFile: 0 },
+        stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
       }),
     );
     renderDetail();

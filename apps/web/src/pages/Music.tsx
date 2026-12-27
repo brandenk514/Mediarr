@@ -85,7 +85,7 @@ function MusicLibrary() {
       <ListSearch label="Search artists" />
       <PagedRows
         list={library}
-        name="Artist"
+        pagerLabel="Artist pages"
         error="Could not load your music library."
         loading="Loading artists…"
         empty="No artists tracked yet."
@@ -166,7 +166,7 @@ function WantedList() {
         </div>
         <PagedRows
           list={upgrades}
-          name="Upgrade candidate"
+          pagerLabel="Upgrade candidate pages"
           error="Could not load your wanted list."
           loading="Loading…"
           empty="No upgrade candidates — every graded track meets its artist's profile cutoff."

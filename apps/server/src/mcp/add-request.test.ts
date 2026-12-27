@@ -89,7 +89,7 @@ function seriesDetail(id = SERIES_ID): TvSeriesDetailRow {
       firstAiredAt: null,
       path: null,
     },
-    stats: { total: 0, aired: 0, withFile: 0 },
+    stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
     bestQuality: null,
     episodes: [],
   };

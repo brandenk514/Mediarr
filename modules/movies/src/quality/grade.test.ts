@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MovieFileQuality, TvQuality } from '@mediarr/shared';
-import { isUpgrade, meetsProfile, qualityRank } from './grade.js';
+import { isUpgrade, meetsProfile, preferredQuality, qualityRank } from './grade.js';
 
 function quality(
   resolution: TvQuality['resolution'],
@@ -53,6 +53,14 @@ describe('meetsProfile', () => {
   it('is order-independent (membership, not position)', () => {
     const worstFirst: TvQuality[] = [...PROFILE_1080].reverse();
     expect(meetsProfile(quality('720p', 'web'), worstFirst)).toBe(true);
+  });
+});
+
+describe('preferredQuality', () => {
+  it('is the best allowed quality, whatever the order of the list', () => {
+    expect(preferredQuality(PROFILE_1080)).toEqual({ resolution: '1080p', source: 'web' });
+    expect(preferredQuality([...PROFILE_1080].reverse())).toEqual({ resolution: '1080p', source: 'web' });
+    expect(preferredQuality([])).toBeNull();
   });
 });
 

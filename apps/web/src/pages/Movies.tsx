@@ -1,73 +1,31 @@
-import type { MovieDto, MovieLibraryItemDto } from '@mediarr/shared';
-import { api } from '../lib/api';
-import { needsIdentifyLabel, posterInitial, qualityBadgeText } from '../lib/media-helpers';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import type { MovieLibraryItemDto, MovieUpgradeCandidateDto } from '@mediarr/shared';
+import { LibraryHeader } from '../components/LibraryHeader';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
-import { MonitoredDot } from '../components/StatusDot';
-import { TitleLink } from '../components/TitleLink';
+import { PosterTile } from '../components/PosterTile';
+import { TileGrid } from '../components/TileGrid';
+import { WantedList, WantedRow } from '../components/WantedList';
+import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useViewParam } from '../lib/list-params';
+import { qualityBadgeText } from '../lib/media-helpers';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
+import { identifyAddress, titleAddress } from '../lib/titles';
 
-/**
- * Movie page (issue #38): the tracked library renders as the same Seerr-style
- * grid the TV page uses (#124), and the wanted view (#37) — missing files
- * plus upgrade candidates — stays reachable behind the toggle. Cards open
- * the movie's pop-up (#589), which carries the management flows.
- */
-
-export default function Movies() {
-  usePageTitle('Movies');
-  const [view, setView] = useViewParam(['library', 'wanted']);
-
-  return (
-    <div className="space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Movies</h1>
-          <p className="text-sm text-zinc-400">
-            {view === 'library'
-              ? 'Your tracked movie library'
-              : 'Missing files and upgrade candidates'}
-          </p>
-        </div>
-        <div
-          className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1"
-          role="group"
-          aria-label="Movies view"
-        >
-          <button
-            onClick={() => setView('library')}
-            aria-pressed={view === 'library'}
-            className={`rounded-md px-3 py-1.5 text-sm transition ${
-              view === 'library'
-                ? 'bg-zinc-700/60 text-zinc-100'
-                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-            }`}
-          >
-            Library
-          </button>
-          <button
-            onClick={() => setView('wanted')}
-            aria-pressed={view === 'wanted'}
-            className={`rounded-md px-3 py-1.5 text-sm transition ${
-              view === 'wanted'
-                ? 'bg-zinc-700/60 text-zinc-100'
-                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-            }`}
-          >
-            Wanted
-          </button>
-        </div>
-      </header>
-
-      {view === 'library' ? <MovieLibrary /> : <WantedList />}
-    </div>
-  );
+function tileCaption(t: TFunction, movie: MovieLibraryItemDto, hasFile: boolean): string {
+  const parts = [movie.year?.toString() ?? null, qualityBadgeText(movie.quality)];
+  if (!hasFile) parts.push(movie.released ? t('movie.noFile') : t('movies.notReleased'));
+  if (movie.tmdbId === null) parts.push(t('title.needsIdentify'));
+  if (!movie.monitored) parts.push(t('title.notMonitored'));
+  return parts.filter((part) => part !== null).join(' · ');
 }
 
-/** The movie grid (#38): one card per tracked movie. */
-function MovieLibrary() {
+function Library() {
+  const { t } = useTranslation();
+  const isAdmin = useAuth().user?.role === 'admin';
   const library = usePagedList({
     queryKey: ['movies', 'library'],
     load: async (query) => {
@@ -76,90 +34,57 @@ function MovieLibrary() {
     },
     pageSize: GRID_PAGE_SIZE,
   });
-
   return (
-    <section className="space-y-4">
-      <ListSearch label="Search movies" />
+    <>
+      <ListSearch label={t('movies.search')} />
       <PagedRows
         list={library}
-        name="Movies"
-        error="Could not load your movies."
-        loading="Loading movies…"
-        empty="No movies tracked yet."
+        pagerLabel={t('movies.pages')}
+        error={t('movies.error')}
+        loading={t('movies.loading')}
+        empty={t('movies.empty')}
       >
-        {(rows) => (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {rows.map((item) => (
-              <MovieCard key={item.id} item={item} />
-            ))}
-          </div>
+        {(movies) => (
+          <TileGrid>
+            {movies.map((movie) => {
+              const hasFile = movie.filePath !== null;
+              const isUnmatched = movie.tmdbId === null;
+              return (
+                <PosterTile
+                  key={movie.id}
+                  shape="wide"
+                  title={movie.title}
+                  artwork={movie.backdropUrl}
+                  poster={movie.posterUrl}
+                  to={
+                    isUnmatched && isAdmin
+                      ? identifyAddress('movie', movie.id)
+                      : titleAddress('movie', movie.id)
+                  }
+                  caption={tileCaption(t, movie, hasFile)}
+                  captionTone={isUnmatched ? 'notice' : 'plain'}
+                  dimmed={!hasFile}
+                />
+              );
+            })}
+          </TileGrid>
         )}
       </PagedRows>
-    </section>
+    </>
   );
 }
 
-/**
- * One library card: poster (with an initial fallback tile), title, and the
- * meta line — the year, the stored quality badge (#37), the needs-identify
- * pill and the monitored dot. Unmonitored movies dim. Movies are flat, so
- * the card carries the whole movie: the badge only exists once a file is
- * graded, which doubles as the file-state signal.
- */
-function MovieCard({ item }: { item: MovieLibraryItemDto }) {
-  const badge = qualityBadgeText(item.quality);
-  const identify = needsIdentifyLabel(item.tmdbId);
-  return (
-    <TitleLink
-      to={`/movies/${item.id}`}
-      className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
-    >
-      <div
-        className={`aspect-[2/3] overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900 ${
-          item.monitored ? '' : 'opacity-60'
-        }`}
-      >
-        {item.posterUrl === null ? (
-          <div
-            className="flex h-full w-full items-center justify-center bg-zinc-800/60 text-4xl font-bold text-zinc-600"
-            aria-hidden="true"
-          >
-            {posterInitial(item.title)}
-          </div>
-        ) : (
-          <img
-            src={item.posterUrl}
-            alt={item.title}
-            loading="lazy"
-            className="h-full w-full object-cover transition group-hover:opacity-90"
-          />
-        )}
-      </div>
-      <div className="mt-2 space-y-1.5">
-        <p className="truncate text-sm font-medium text-zinc-200" title={item.title}>
-          {item.title}
-        </p>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
-          {item.year !== null && <span className="font-mono">{item.year}</span>}
-          {badge !== null && (
-            <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-zinc-400">
-              {badge}
-            </span>
-          )}
-          {identify !== null && (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-400">
-              {identify}
-            </span>
-          )}
-          <MonitoredDot monitored={item.monitored} />
-        </div>
-      </div>
-    </TitleLink>
-  );
+function upgradeText(t: TFunction, movie: MovieUpgradeCandidateDto): string {
+  const current = qualityBadgeText(movie.quality);
+  const preferred = qualityBadgeText(movie.preferredQuality);
+  return movie.year === null
+    ? t('movies.upgrade', { current, preferred })
+    : t('movies.upgradeFrom', { year: movie.year, current, preferred });
 }
 
-/** The wanted view (#37/#38): missing movies plus upgrade candidates. */
-function WantedList() {
+/** Movies without a file, and those whose file could be better, under one search. */
+function Wanted() {
+  const { t } = useTranslation();
   const missing = usePagedList({
     queryKey: ['movies', 'wanted', 'missing'],
     load: async (query) => {
@@ -177,85 +102,79 @@ function WantedList() {
     pageSize: ROWS_PAGE_SIZE,
     pageParam: 'upgradePage',
   });
-
   return (
     <>
-      <ListSearch label="Search wanted movies" />
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Missing</h2>
-          {missing.total !== undefined && (
-            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-              {missing.total}
-            </span>
-          )}
-        </div>
-        <PagedRows
+      <ListSearch label={t('wanted.search')} />
+      <div className="space-y-12">
+        <WantedList
+          title={
+            missing.total ? t('wanted.missingCount', { total: missing.total }) : t('wanted.missing')
+          }
           list={missing}
-          name="Missing"
-          error="Could not load missing movies."
-          loading="Loading…"
-          empty="Nothing missing — every monitored movie has a file."
+          pagerLabel={t('wanted.missingPages')}
+          error={t('movies.missingError')}
+          loading={t('wanted.loading')}
+          empty={t('wanted.nothingMissing')}
         >
-          {(rows) => (
-            <ul className="divide-y divide-zinc-800">
-              {rows.map((movie) => (
-                <WantedRow key={movie.id} movie={movie} />
-              ))}
-            </ul>
+          {(movie) => (
+            <WantedRow
+              key={movie.id}
+              title={movie.title}
+              detail={movie.year?.toString()}
+              to={titleAddress('movie', movie.id)}
+              artwork={movie.backdropUrl}
+              poster={movie.posterUrl}
+              artworkName={movie.title}
+            />
           )}
-        </PagedRows>
-      </section>
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Upgrade candidates</h2>
-          {upgrades.total !== undefined && (
-            <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs font-medium text-zinc-300">
-              {upgrades.total}
-            </span>
-          )}
-        </div>
-        <PagedRows
+        </WantedList>
+        <WantedList
+          title={
+            upgrades.total
+              ? t('wanted.upgradesCount', { total: upgrades.total })
+              : t('wanted.upgrades')
+          }
           list={upgrades}
-          name="Upgrade candidate"
-          error="Could not load upgrade candidates."
-          loading="Loading…"
-          empty="No upgrade candidates — every graded file meets its profile's cutoff."
+          pagerLabel={t('wanted.upgradesPages')}
+          error={t('movies.upgradesError')}
+          loading={t('wanted.loading')}
+          empty={t('wanted.nothingToUpgrade')}
         >
-          {(rows) => (
-            <ul className="divide-y divide-zinc-800">
-              {rows.map((movie) => (
-                <WantedRow key={movie.id} movie={movie} showQuality />
-              ))}
-            </ul>
+          {(movie) => (
+            <WantedRow
+              key={movie.id}
+              title={movie.title}
+              detail={upgradeText(t, movie)}
+              to={titleAddress('movie', movie.id)}
+              artwork={movie.backdropUrl}
+              poster={movie.posterUrl}
+              artworkName={movie.title}
+            />
           )}
-        </PagedRows>
-      </section>
+        </WantedList>
+      </div>
     </>
   );
 }
 
-/**
- * One wanted-list row (issue #38): title + year linking to the detail page,
- * plus the stored quality badge for upgrade candidates — the grade that
- * ranks below the profile cutoff (#37), never a guess.
- */
-function WantedRow({ movie, showQuality = false }: { movie: MovieDto; showQuality?: boolean }) {
-  const badge = showQuality ? qualityBadgeText(movie.quality) : null;
+/** The movies in the library, and what is still wanted for it (#593). */
+export default function Movies() {
+  const { t } = useTranslation();
+  usePageTitle(t('movies.title'));
+  const [view, setView] = useViewParam(['library', 'wanted']);
   return (
-    <li className="flex items-baseline gap-3 py-2.5 text-sm">
-      <TitleLink
-        to={`/movies/${movie.id}`}
-        className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
-      >
-        {movie.title}
-        {movie.year !== null ? ` (${movie.year})` : ''}
-      </TitleLink>
-      {badge !== null && (
-        <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-          {badge}
-        </span>
-      )}
-    </li>
+    <div className="space-y-6 pt-6">
+      <LibraryHeader
+        title={t('movies.title')}
+        label={t('movies.view')}
+        views={[
+          { id: 'library', label: t('library.library') },
+          { id: 'wanted', label: t('library.wanted') },
+        ]}
+        value={view}
+        onChange={setView}
+      />
+      {view === 'library' ? <Library /> : <Wanted />}
+    </div>
   );
 }

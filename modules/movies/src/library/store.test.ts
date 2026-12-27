@@ -172,6 +172,7 @@ describe('toMovieGridItemDto / toMovieDetailDto (issue #38)', () => {
       qualityProfileId: null,
       qualityProfileName: 'Any',
       filePath: '/movies/The Matrix (1999)/The Matrix (1999).mkv',
+      released: true,
       quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
     });
   });

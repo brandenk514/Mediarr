@@ -5,6 +5,8 @@ import {
   type ListQuery,
   type TvCalendarEpisodeDto,
   type TvEpisodeQuality,
+  type TvMissingEpisodeDto,
+  backdropUrlsFor,
 } from '@mediarr/shared';
 
 /**
@@ -30,6 +32,13 @@ export interface TvCalendarEpisodeRow {
   quality: unknown;
 }
 
+/** A missing episode's row, with the artwork of its series (#593). */
+export interface TvMissingEpisodeRow extends TvCalendarEpisodeRow {
+  seriesPosterUrl: string | null;
+  /** Bare TMDB backdrop path (#586). */
+  seriesBackdropPath: string | null;
+}
+
 export interface TvCalendarStore {
   /**
    * Episodes with an air date inside [start, end] (both bounds inclusive),
@@ -46,7 +55,7 @@ export interface TvCalendarStore {
    * rule are still monitored, and nothing in the UI can change it. A search
    * looks at the series and episode titles.
    */
-  listMissingEpisodes(now: Date, query?: ListQuery): Promise<TvCalendarEpisodeRow[]>;
+  listMissingEpisodes(now: Date, query?: ListQuery): Promise<TvMissingEpisodeRow[]>;
   /** How many episodes listMissingEpisodes finds across all pages. */
   countMissingEpisodes(now: Date, q?: string): Promise<number>;
 }
@@ -77,6 +86,20 @@ export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpiso
     hasFile: row.mediaItemId !== null || row.filePath !== null,
     quality: parseEpisodeQuality(row.quality),
   };
+}
+
+/** The series' stored artwork, for a list that mixes episodes of many series. */
+export function seriesArtworkUrls(
+  row: Pick<TvMissingEpisodeRow, 'seriesPosterUrl' | 'seriesBackdropPath'>,
+): Pick<TvMissingEpisodeDto, 'seriesPosterUrl' | 'seriesBackdropUrl'> {
+  return {
+    seriesPosterUrl: row.seriesPosterUrl,
+    seriesBackdropUrl: backdropUrlsFor({ backdropPath: row.seriesBackdropPath }).backdropUrl,
+  };
+}
+
+export function toMissingEpisodeDto(row: TvMissingEpisodeRow): TvMissingEpisodeDto {
+  return { ...toCalendarEpisodeDto(row), ...seriesArtworkUrls(row) };
 }
 
 /**
@@ -133,6 +156,8 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
         mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
         quality: schema.tvEpisodes.quality,
+        seriesPosterUrl: schema.tvSeries.posterUrl,
+        seriesBackdropPath: schema.tvSeries.backdropPath,
       })
       .from(schema.tvEpisodes)
       .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
