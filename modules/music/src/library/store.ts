@@ -116,6 +116,9 @@ export interface MusicLibraryStore {
   /** One album with its tracks (#42 detail); null when the album is absent. */
   getAlbumWithTracks(albumId: string): Promise<{
     album: MusicAlbumLibraryRow;
+    artistName: string;
+    /** The artist's assigned profile (#41); null → the seeded default. */
+    qualityProfileName: string | null;
     tracks: MusicAlbumTrackRow[];
   } | null>;
 }
@@ -340,13 +343,22 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
     },
 
     async getAlbumWithTracks(albumId) {
-      const [album] = await db
-        .select({ ...ALBUM_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
+      const [row] = await db
+        .select({
+          album: { ...ALBUM_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey },
+          artistName: schema.musicArtists.name,
+          qualityProfileName: schema.qualityProfiles.name,
+        })
         .from(schema.musicAlbums)
+        .innerJoin(schema.musicArtists, eq(schema.musicAlbums.artistId, schema.musicArtists.id))
+        .leftJoin(
+          schema.qualityProfiles,
+          eq(schema.musicArtists.qualityProfileId, schema.qualityProfiles.id),
+        )
         .leftJoin(schema.mediaItems, eq(schema.musicAlbums.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.musicAlbums.id, albumId))
         .limit(1);
-      if (album === undefined) {
+      if (row === undefined) {
         return null;
       }
       // Track order is the physical one: disc, then position; null track
@@ -356,7 +368,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
         .from(schema.musicTracks)
         .where(eq(schema.musicTracks.albumId, albumId))
         .orderBy(asc(schema.musicTracks.discNumber), asc(schema.musicTracks.trackNumber));
-      return { album, tracks };
+      return { ...row, tracks };
     },
   };
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mediaItemArtworkPath } from '@mediarr/shared';
 import {
+  bookCoverUrl,
   parseBookFileQualityOrNull,
   toBookAuthorDto,
   toBookDto,
@@ -134,6 +136,25 @@ describe('toBookAuthorDto / toBookDto (issue #46)', () => {
       monitored: true,
       createdAt: '2026-12-15T00:00:00.000Z',
     });
+  });
+});
+
+describe('bookCoverUrl (issue #591)', () => {
+  const edition = (id: string, mediaItemId: string | null, mediaItemThumbKey: string | null) => ({
+    id, mediaItemId, mediaItemThumbKey,
+  });
+
+  it('takes the first edition by id that has a picture, like the tiles', () => {
+    const editions = [
+      edition('c', 'item-c', 'thumb'),
+      edition('b', 'item-b', 'thumb'),
+      edition('a', 'item-a', null),
+    ];
+    expect(bookCoverUrl(editions)).toBe(mediaItemArtworkPath('item-b'));
+  });
+
+  it('has none when no edition has a picture', () => {
+    expect(bookCoverUrl([edition('a', 'item-a', null), edition('b', null, null)])).toBeNull();
   });
 });
 

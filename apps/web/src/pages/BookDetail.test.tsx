@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -15,7 +15,6 @@ vi.mock('../lib/api', async (importOriginal) => {
     api: {
       me: vi.fn(),
       bookDetail: vi.fn(),
-      bookAuthorDetail: vi.fn(),
       bookReleasesSearch: vi.fn(),
       bookGrabRelease: vi.fn(),
       bookGrabs: vi.fn(),
@@ -66,6 +65,9 @@ function detailFixture(
       monitored: true,
       createdAt: '2026-12-15T00:00:00.000Z',
     },
+    authorName: 'Rick Riordan',
+    qualityProfileName: null,
+    coverUrl: '/cover',
     editions: [editionDto()],
     ...overrides,
   };
@@ -99,129 +101,126 @@ function grabDto(overrides: Partial<BookGrabDto> = {}): BookGrabDto {
 function renderDetail(user: UserDto = ADMIN) {
   vi.mocked(api.me).mockResolvedValue({ user });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const onUnknown = vi.fn();
+  render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <MemoryRouter initialEntries={['/books/books/book-1']}>
           <Routes>
-            <Route path="/books/books/:id" element={<BookDetail />} />
-            <Route path="/books/authors/:id" element={<p>Author detail</p>} />
-            <Route path="/books" element={<p>Books grid</p>} />
+            <Route path="/books/books/:id" element={<BookDetail onUnknown={onUnknown} />} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return { onUnknown };
+}
+
+/** Renders the book and opens its second tab. */
+async function openManage(user: UserDto = ADMIN) {
+  renderDetail(user);
+  const name = user.role === 'admin' ? 'Manage' : 'Details';
+  await userEvent.click(await screen.findByRole('tab', { name }));
+}
+
+/** What the Details list says next to a label. */
+function detailOf(label: string): HTMLElement {
+  return within(screen.getByText(label, { selector: 'dt' }).parentElement!).getByRole('definition');
 }
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
   vi.mocked(api.bookDetail).mockReset();
-  vi.mocked(api.bookAuthorDetail).mockReset();
   vi.mocked(api.bookReleasesSearch).mockReset();
   vi.mocked(api.bookGrabRelease).mockReset();
   vi.mocked(api.bookGrabs).mockReset();
   vi.mocked(api.setBookMonitored).mockReset();
-  // Defaults: a loaded detail, the author row resolved, empty search results.
+  // Defaults: a loaded detail, empty search results.
   vi.mocked(api.bookDetail).mockResolvedValue(detailFixture());
-  vi.mocked(api.bookAuthorDetail).mockResolvedValue({
-    author: {
-      id: 'author-1',
-      authorKey: 'OL26320A',
-      name: 'Rick Riordan',
-      sortName: 'Riordan, Rick',
-      monitored: true,
-      path: null,
-      qualityProfileId: null,
-      createdAt: '2026-12-15T00:00:00.000Z',
-    },
-    books: [],
-  });
   vi.mocked(api.bookReleasesSearch).mockResolvedValue({ results: [], errors: [] });
   vi.mocked(api.bookGrabRelease).mockResolvedValue(grabDto());
   vi.mocked(api.bookGrabs).mockResolvedValue({ grabs: [] });
   vi.mocked(api.setBookMonitored).mockResolvedValue({ bookId: 'book-1', monitored: false });
 });
 
-describe('book detail page (issue #46)', () => {
-  it('renders the book header with author link, year and file state', async () => {
+describe('book pop-up (issue #591)', () => {
+  it('shows the book, a link to its author, and whether it is in the library', async () => {
     renderDetail();
 
-    expect(await screen.findByRole('heading', { name: 'The Lightning Thief' })).toBeInTheDocument();
-    const authorLink = screen.getByRole('link', { name: 'Rick Riordan' });
-    expect(authorLink).toHaveAttribute('href', '/books/authors/author-1');
-    expect(screen.getByText(/2005/)).toBeInTheDocument();
-    expect(screen.getByText('1 edition · All files present')).toBeInTheDocument();
-    expect(screen.getByText('OpenLibrary OL26321W')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '← Back to the author' })).toHaveAttribute(
+    const dialog = await screen.findByRole('dialog', { name: 'The Lightning Thief' });
+    expect(dialog.querySelector('img')).toHaveAttribute('src', '/cover');
+    expect(screen.getByRole('link', { name: 'Go to Rick Riordan' })).toHaveAttribute(
       'href',
       '/books/authors/author-1',
     );
+    expect(screen.getByText('2005 book')).toBeVisible();
+    expect(screen.getByText('1 edition')).toBeVisible();
+    expect(screen.getByText('In your library')).toBeVisible();
   });
 
-  it('counts missing files across editions', async () => {
+  it('says so when no edition has a file, and when it is not monitored', async () => {
+    const { book } = detailFixture();
+    vi.mocked(api.bookDetail).mockResolvedValue(
+      detailFixture({
+        book: { ...book, monitored: false },
+        editions: [editionDto({ filePath: null, quality: null })],
+      }),
+    );
+    renderDetail();
+    expect(await screen.findByText('No file yet · Not monitored')).toBeVisible();
+  });
+
+  it.each([ADMIN, VIEWER])('lists each edition with its format, ISBN and file', async (user) => {
+    const none = { isbn10: null, isbn13: null, format: null, filePath: null, quality: null };
     vi.mocked(api.bookDetail).mockResolvedValue(
       detailFixture({
         editions: [
           editionDto(),
-          editionDto({ id: 'edition-2', isbn13: null, isbn10: null, format: null, filePath: null, quality: null }),
+          editionDto({ id: 'e2', isbn13: null, format: 'fb2', filePath: '/books/thief.fb2', quality: null }),
+          editionDto({ ...none, id: 'e3' }),
         ],
       }),
     );
-    renderDetail();
+    renderDetail(user);
 
-    expect(await screen.findByText('2 editions · 1/2 files present')).toBeInTheDocument();
+    const rows = await screen.findAllByRole('listitem');
+    const editions = rows.filter((row) => screen.getByRole('tabpanel').contains(row));
+    expect(editions.map((row) => [...row.children].map((line) => line.textContent))).toEqual([
+      ['EPUB', 'ISBN 9780345418265', '/data/media/books/rick-riordan/the-lightning-thief.epub'],
+      // Quality profiles don't know this format.
+      ['FB2 · Ungraded', 'ISBN 034541826X', '/books/thief.fb2'],
+      ['Unknown format', 'No file'],
+    ]);
   });
 
-  it('renders the edition list with ISBNs, paths and format badges', async () => {
-    vi.mocked(api.bookDetail).mockResolvedValue(
-      detailFixture({
-        editions: [
-          editionDto(),
-          editionDto({
-            id: 'edition-2',
-            isbn13: null,
-            format: 'fb2',
-            filePath: '/data/media/books/rick-riordan/the-lightning-thief.fb2',
-            quality: null,
-          }),
-          editionDto({
-            id: 'edition-3',
-            isbn10: null,
-            isbn13: null,
-            format: null,
-            filePath: null,
-            quality: null,
-          }),
-        ],
-      }),
-    );
+  it('says so when it has no editions', async () => {
+    vi.mocked(api.bookDetail).mockResolvedValue(detailFixture({ editions: [] }));
     renderDetail();
-
-    expect(await screen.findByText('9780345418265')).toBeInTheDocument();
-    expect(screen.getByText('/data/media/books/rick-riordan/the-lightning-thief.epub')).toBeInTheDocument();
-    expect(screen.getByText('EPUB')).toBeInTheDocument();
-    // ISBN-10 shows when the ISBN-13 is absent; a file outside the graded
-    // vocabulary grades "Ungraded" — never a guess.
-    expect(screen.getByText('034541826X')).toBeInTheDocument();
-    expect(screen.getByText('Ungraded')).toBeInTheDocument();
-    // A file-less edition stays honest: em dashes and a "No file" pill.
-    expect(screen.getAllByText('—')).toHaveLength(2);
-    expect(screen.getByText('No file')).toBeInTheDocument();
+    expect(await screen.findByText(/^No editions yet\./)).toBeVisible();
   });
 
-  it('answers 404 with a specific sentence', async () => {
+  it.each([
+    ['Ebooks', 'Ebooks, set on the author'],
+    [null, 'Default profile, set on the author'],
+  ])('says that the quality profile %s is set on the author', async (qualityProfileName, text) => {
+    vi.mocked(api.bookDetail).mockResolvedValue(detailFixture({ qualityProfileName }));
+    await openManage(VIEWER);
+    expect(detailOf('Quality profile')).toHaveTextContent(text);
+    expect(detailOf('Files')).toHaveTextContent('1 of 1 edition');
+    expect(detailOf('OpenLibrary ID')).toHaveTextContent('OL26321W');
+  });
+
+  it('reports a book that does not exist', async () => {
     vi.mocked(api.bookDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
-    renderDetail();
-
-    expect(await screen.findByText('Book not found.')).toBeInTheDocument();
+    const { onUnknown } = renderDetail();
+    await waitFor(() => expect(onUnknown).toHaveBeenCalled());
   });
 });
 
 describe('book detail admin flows (issue #46)', () => {
   it('toggles book monitoring', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await openManage();
 
     const toggle = await screen.findByRole('button', { name: 'Monitored' });
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -234,16 +233,15 @@ describe('book detail admin flows (issue #46)', () => {
     vi.mocked(api.setBookMonitored).mockRejectedValue(
       new ApiError(404, { error: 'book_not_found' }),
     );
-    renderDetail();
+    await openManage();
 
     await user.click(await screen.findByRole('button', { name: 'Monitored' }));
     expect(await screen.findByText('Book not found.')).toBeInTheDocument();
   });
 
   it('hides the monitored toggle from non-admin users', async () => {
-    renderDetail(VIEWER);
+    await openManage(VIEWER);
 
-    expect(await screen.findByRole('heading', { name: 'The Lightning Thief' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
   });
 });
@@ -251,29 +249,13 @@ describe('book detail admin flows (issue #46)', () => {
 describe('book release search (issue #46)', () => {
   it('searches with the author-and-title prefill', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await openManage();
 
-    // The prefill only switches to "author title" once the author row
-    // resolves — wait for the render that proves it landed.
-    expect(await screen.findByRole('link', { name: 'Rick Riordan' })).toBeInTheDocument();
     const input = screen.getByRole('textbox', { name: 'Release search query' });
     expect(input).toHaveValue('Rick Riordan The Lightning Thief');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
     expect(api.bookReleasesSearch).toHaveBeenCalledWith('Rick Riordan The Lightning Thief');
-  });
-
-  it('falls back to the book title alone while the author row is unresolved', async () => {
-    // A promise that never settles keeps the author query pending — the
-    // prefill must stay the book title alone. (A rejected promise would
-    // fire an unhandled rejection before react-query attaches.)
-    vi.mocked(api.bookAuthorDetail).mockReturnValue(
-      new Promise<never>(() => undefined),
-    );
-    renderDetail();
-
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
-    expect(input).toHaveValue('The Lightning Thief');
   });
 });
 
@@ -299,11 +281,8 @@ describe('book grab capability (#176)', () => {
   it('grabs a searched release with the book scope and refreshes the history', async () => {
     const user = userEvent.setup();
     searchWithOneRelease();
-    renderDetail();
+    await openManage();
 
-    // Wait for the author row first: the panel remounts on the resolved
-    // author name, which would wipe an earlier search's results.
-    expect(await screen.findByRole('link', { name: 'Rick Riordan' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     await user.click(await screen.findByRole('button', { name: 'Grab' }));
 
@@ -324,7 +303,7 @@ describe('book grab capability (#176)', () => {
 
   it('renders the book grab history', async () => {
     vi.mocked(api.bookGrabs).mockResolvedValue({ grabs: [grabDto()] });
-    renderDetail();
+    await openManage();
 
     expect(await screen.findByRole('heading', { name: 'Grabs' })).toBeInTheDocument();
     expect(screen.getByText(GRAB_RELEASE_TITLE)).toBeInTheDocument();
@@ -335,7 +314,7 @@ describe('book grab capability (#176)', () => {
     vi.mocked(api.bookGrabs).mockResolvedValue({
       grabs: [grabDto({ status: 'failed', reason: 'no_root_folder' })],
     });
-    renderDetail();
+    await openManage();
 
     expect(await screen.findByText('Import failed: no_root_folder')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
@@ -347,11 +326,8 @@ describe('book grab capability (#176)', () => {
     vi.mocked(api.bookGrabRelease).mockRejectedValue(
       new ApiError(400, { error: 'not_grabbable' }),
     );
-    renderDetail();
+    await openManage();
 
-    // Wait for the author row before searching (the panel remount wipes
-    // an earlier search's results).
-    expect(await screen.findByRole('link', { name: 'Rick Riordan' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     await user.click(screen.getByRole('button', { name: 'Grab' }));
 
@@ -361,12 +337,10 @@ describe('book grab capability (#176)', () => {
   it('hides the grab button and history from non-admin users', async () => {
     const user = userEvent.setup();
     searchWithOneRelease();
-    renderDetail(VIEWER);
+    await openManage(VIEWER);
 
     // The search itself stays user-scoped; only the acquisition surface
-    // is admin-only. Wait for the author row before searching (the panel
-    // remount wipes an earlier search's results).
-    expect(await screen.findByRole('link', { name: 'Rick Riordan' })).toBeInTheDocument();
+    // is admin-only.
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     expect(await screen.findByText(GRAB_RELEASE_TITLE)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Grab' })).not.toBeInTheDocument();

@@ -82,8 +82,8 @@ import {
   type BookAuthorDto,
   type BookAuthorMetadata,
   type BookAuthorWorkRef,
+  type BookBookDetailDto,
   type BookDto,
-  type BookEditionDto,
   type MusicMetadataSearchHit,
 } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
@@ -135,7 +135,7 @@ export type MusicArtistDetail = {
 
 /** The author/book details the adds answer: the books store's DTO-shaped reads. */
 export type BookAuthorDetail = { author: BookAuthorDto; books: BookDto[] };
-export type BookBookDetail = { book: BookDto; editions: BookEditionDto[] };
+export type BookBookDetail = BookBookDetailDto;
 
 /**
  * The music and books add outcomes (#219): no provider_not_configured —

@@ -237,6 +237,8 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
         res.json(
           MUSIC_ALBUM_DETAIL_DTO.parse({
             album: toMusicAlbumDto(detail.album),
+            artistName: detail.artistName,
+            qualityProfileName: detail.qualityProfileName,
             tracks: detail.tracks.map(toMusicTrackDto),
           }),
         );

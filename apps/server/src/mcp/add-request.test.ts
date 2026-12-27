@@ -282,6 +282,9 @@ function bookBookDetail(id = BOOK_ID): BookBookDetail {
       monitored: true,
       createdAt: CREATED_AT_ISO,
     },
+    authorName: 'Ursula K. Le Guin',
+    qualityProfileName: null,
+    coverUrl: null,
     editions: [],
   };
 }

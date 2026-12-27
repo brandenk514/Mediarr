@@ -538,6 +538,8 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             return toolResult(
               MUSIC_ALBUM_DETAIL_DTO.parse({
                 album: toMusicAlbumDto(album.album),
+                artistName: album.artistName,
+                qualityProfileName: album.qualityProfileName,
                 tracks: album.tracks.map(toMusicTrackDto),
               }),
             );

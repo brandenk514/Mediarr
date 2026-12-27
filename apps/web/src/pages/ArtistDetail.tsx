@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MusicAlbumDto, MusicLibraryDetailDto } from '@mediarr/shared';
 import { api } from '../lib/api';
@@ -12,6 +12,7 @@ import { MonitoredButton, QualityProfileSelect } from '../components/ManagementC
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
 import { BackToList } from '../components/ListLink';
+import { TitleLink } from '../components/TitleLink';
 import { usePageTitle } from '../lib/page-title';
 
 /**
@@ -152,12 +153,12 @@ function ArtistDetailBody({
 function AlbumRow({ album }: { album: MusicAlbumDto }) {
   return (
     <li className={`flex items-baseline gap-3 py-2.5 text-sm ${album.monitored ? '' : 'opacity-60'}`}>
-      <Link
+      <TitleLink
         to={`/music/albums/${album.id}`}
         className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
       >
         {album.title}
-      </Link>
+      </TitleLink>
       {album.year !== null && <span className="shrink-0 font-mono text-xs text-zinc-500">{album.year}</span>}
       <MonitoredDot monitored={album.monitored} />
     </li>

@@ -1,4 +1,51 @@
 {
+  "album": {
+    "details": {
+      "files": "Files",
+      "filesOf_one": "{{withFile}} of {{count}} track",
+      "filesOf_other": "{{withFile}} of {{count}} tracks",
+      "musicBrainz": "MusicBrainz ID",
+      "profileFrom": "{{profile}}, set on the artist"
+    },
+    "error": "Could not load the album.",
+    "loading": "Loading album…",
+    "noFiles": "No tracks in your library yet",
+    "tracks": {
+      "count_one": "{{count}} track",
+      "count_other": "{{count}} tracks",
+      "disc": "Disc {{number}}",
+      "empty": "No tracks yet. They arrive with the next library import.",
+      "noFile": "No file",
+      "number": "Track {{number}}",
+      "title": "Tracks",
+      "ungraded": "Ungraded",
+      "unknown": "Unknown title"
+    },
+    "withoutFile_one": "{{count}} track without a file",
+    "withoutFile_other": "{{count}} tracks without a file"
+  },
+  "book": {
+    "details": {
+      "files": "Files",
+      "filesOf_one": "{{withFile}} of {{count}} edition",
+      "filesOf_other": "{{withFile}} of {{count}} editions",
+      "openLibrary": "OpenLibrary ID",
+      "profileFrom": "{{profile}}, set on the author"
+    },
+    "editions": {
+      "count_one": "{{count}} edition",
+      "count_other": "{{count}} editions",
+      "empty": "No editions yet. They arrive with the next library import.",
+      "isbn": "ISBN {{isbn}}",
+      "noFile": "No file",
+      "title": "Editions",
+      "ungraded": "{{format}} · Ungraded",
+      "unknownFormat": "Unknown format"
+    },
+    "error": "Could not load the book.",
+    "loading": "Loading book…",
+    "noFile": "No file yet"
+  },
   "home": {
     "empty": {
       "addMediaServer": "Add a media server",
@@ -34,9 +81,11 @@
   },
   "kinds": {
     "album": "Album",
+    "albumFrom": "{{year}} album",
     "artist": "Artist",
     "author": "Author",
     "book": "Book",
+    "bookFrom": "{{year}} book",
     "movie": "Movie",
     "movieFrom": "{{year}} movie",
     "series": "Series",
@@ -130,6 +179,7 @@
       "profile": "Quality profile",
       "title": "Details"
     },
+    "goTo": "Go to {{name}}",
     "inLibrary": "In your library",
     "manage": "Manage",
     "needsIdentify": "Needs identify",

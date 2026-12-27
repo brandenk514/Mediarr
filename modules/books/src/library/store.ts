@@ -4,6 +4,7 @@ import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   BOOK_FILE_QUALITY,
   BOOK_QUALITY,
+  mediaItemArtworkPath,
   type BookAuthorDto,
   type BookDto,
   type BookEditionDto,
@@ -114,6 +115,10 @@ export interface BooksLibraryStore {
   /** One book with its editions (#46 detail); null when the book is absent. */
   getBookWithEditions(bookId: string): Promise<{
     book: BookDto;
+    authorName: string;
+    /** The author's assigned profile (#45); null → the seeded default. */
+    qualityProfileName: string | null;
+    coverUrl: string | null;
     editions: BookEditionDto[];
   } | null>;
 }
@@ -148,6 +153,19 @@ export function toBookEditionDto(row: BookEditionLibraryRow): BookEditionDto {
     filePath: row.filePath,
     quality: parseBookFileQualityOrNull(row.quality),
   };
+}
+
+/**
+ * The cover of a book is the picture of one of its editions. Which one must
+ * match the tiles (the server's titles/store.ts): the first by id.
+ */
+export function bookCoverUrl(
+  editions: { id: string; mediaItemId: string | null; mediaItemThumbKey: string | null }[],
+): string | null {
+  const [first] = editions
+    .filter((edition) => edition.mediaItemThumbKey !== null)
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  return first?.mediaItemId ? mediaItemArtworkPath(first.mediaItemId) : null;
 }
 
 /** Wanted rows carry the hierarchy context (#46); the edition fields pass through. */
@@ -302,23 +320,38 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
     },
 
     async getBookWithEditions(bookId) {
-      const [book] = await db
-        .select(BOOK_COLUMNS)
+      const [row] = await db
+        .select({
+          book: BOOK_COLUMNS,
+          authorName: schema.bookAuthors.name,
+          qualityProfileName: schema.qualityProfiles.name,
+        })
         .from(schema.bookBooks)
+        .innerJoin(schema.bookAuthors, eq(schema.bookBooks.authorId, schema.bookAuthors.id))
+        .leftJoin(
+          schema.qualityProfiles,
+          eq(schema.bookAuthors.qualityProfileId, schema.qualityProfiles.id),
+        )
         .where(eq(schema.bookBooks.id, bookId))
         .limit(1);
-      if (book === undefined) {
+      if (row === undefined) {
         return null;
       }
       // No publication-date column to order editions by; ISBN order is
       // the deterministic one the schema affords, unknown ISBNs last
       // (Postgres asc default).
       const editions = await db
-        .select(EDITION_COLUMNS)
+        .select({ ...EDITION_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
         .from(schema.bookEditions)
+        .leftJoin(schema.mediaItems, eq(schema.bookEditions.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.bookEditions.bookId, bookId))
         .orderBy(asc(schema.bookEditions.isbn13), asc(schema.bookEditions.isbn10));
-      return { book: toBookDto(book), editions: editions.map(toBookEditionDto) };
+      return {
+        ...row,
+        book: toBookDto(row.book),
+        coverUrl: bookCoverUrl(editions),
+        editions: editions.map(toBookEditionDto),
+      };
     },
   };
 }

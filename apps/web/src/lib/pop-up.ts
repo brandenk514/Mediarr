@@ -11,6 +11,8 @@ import { matchPath, useLocation, useNavigate, type Location } from 'react-router
 const LIBRARY_BELOW: Record<string, string> = {
   '/movies/:id': '/movies',
   '/tv/series/:id': '/tv',
+  '/music/albums/:id': '/music',
+  '/books/books/:id': '/books',
 };
 
 interface PopUpState {
