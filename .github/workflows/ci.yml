@@ -858,19 +858,69 @@ jobs:
             echo "::error::The database password reached the command output"
             exit 1
           fi
-          # The database now carries the older schema — and nothing the cut
-          # migrations would have created: library_stats_daily (the table
-          # migration 0034 creates) is gone, and the backdrop columns
-          # migration 0035 added went with the emptying.
+          # The database now carries the older schema — and nothing else.
+          # The backup is a copy of mediarr_older_src, so the full-
+          # replacement restore must leave the live database holding
+          # exactly that database's objects: everything only the newer
+          # schema had went with the emptying, and everything the backup
+          # holds came back. The listings compare the restored database
+          # against the older one itself — every relation and column in
+          # every non-system schema — so the check follows the migration
+          # journal for whatever generation of migrations it carries;
+          # naming one generation's objects here ratchets the test to
+          # break on the next migration merged to main.
           schema=$(psql "$DATABASE_URL" -tAc 'select count(*) from drizzle.__drizzle_migrations')
           if [ "$schema" != "$older_count" ]; then
             echo "::error::Restored schema v$schema, the older database carried v$older_count"
             exit 1
           fi
-          stats=$(psql "$DATABASE_URL" -tAc \
-            "select (select count(*) from pg_tables where tablename = 'library_stats_daily'), (select count(*) from information_schema.columns where column_name = 'backdrop_path')")
-          if [ "$stats" != "0|0" ]; then
-            echo "::error::The newer database's own objects survived the older restore: $stats"
+          # Relations by name and kind, and columns by table — in every
+          # schema but the system ones. pg_toast is excluded alongside
+          # them on purpose: toast tables and their indexes carry
+          # per-database OIDs in their names, so they differ between two
+          # databases even when the schema is identical. The drizzle
+          # schema is excluded because the schema-count check above
+          # already pins it. Both queries must succeed: a function
+          # returns its last command's status, so a failed first query
+          # would otherwise hide behind a successful second one and the
+          # comparison would silently run on half the listings.
+          list_objects() {
+            local relations columns status=0
+            relations=$(psql "$1" -tAc \
+              "select n.nspname || '.' || c.relname || ' ' || c.relkind::text
+                 from pg_class c
+                 join pg_namespace n on n.oid = c.relnamespace
+                where c.relkind in ('r', 'p', 'v', 'm', 'S', 'i', 'I', 'f')
+                  and n.nspname not in
+                    ('pg_catalog', 'information_schema', 'drizzle', 'pg_toast')
+                order by 1") || status=1
+            columns=$(psql "$1" -tAc \
+              "select table_schema || '.' || table_name || '.' || column_name
+                 from information_schema.columns
+                where table_schema not in
+                    ('pg_catalog', 'information_schema', 'drizzle', 'pg_toast')
+                order by 1") || status=1
+            printf '%s\n%s\n' "$relations" "$columns"
+            return "$status"
+          }
+          older_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_older_src
+          list_objects "$older_url" | LC_ALL=C sort > /tmp/objects-older.txt || {
+            echo "::error::The older database's object listing failed"
+            exit 1
+          }
+          list_objects "$DATABASE_URL" | LC_ALL=C sort > /tmp/objects-restored.txt || {
+            echo "::error::The restored database's object listing failed"
+            exit 1
+          }
+          survivors=$(LC_ALL=C comm -13 /tmp/objects-older.txt /tmp/objects-restored.txt)
+          lost=$(LC_ALL=C comm -23 /tmp/objects-older.txt /tmp/objects-restored.txt)
+          if [ -n "$survivors" ]; then
+            echo "::error::The newer database's own objects survived the older restore: $(paste -sd, - <<< "$survivors")"
+          fi
+          if [ -n "$lost" ]; then
+            echo "::error::The older restore lost objects the backup holds: $(paste -sd, - <<< "$lost")"
+          fi
+          if [ -n "$survivors" ] || [ -n "$lost" ]; then
             exit 1
           fi
           # The server applies the cut migrations itself at startup — the
@@ -922,7 +972,7 @@ jobs:
         if: always()
         run: |
           docker rm -f mediarr-restore-source mediarr-restore-restored mediarr-restore-older-src mediarr-restore-newer 2>/dev/null || true
-          rm -rf "$BACKUP_DIR" /tmp/mediarr-cookies.txt /tmp/mediarr-cookies2.txt /tmp/drizzle-older /tmp/mediarr-stuck-job.mjs
+          rm -rf "$BACKUP_DIR" /tmp/mediarr-cookies.txt /tmp/mediarr-cookies2.txt /tmp/drizzle-older /tmp/mediarr-stuck-job.mjs /tmp/objects-older.txt /tmp/objects-restored.txt
 
   # Docs-site build guard (issue #51): the site publishes to GitHub Pages
   # from docs.yml on release tags. This job builds it on every PR and main
