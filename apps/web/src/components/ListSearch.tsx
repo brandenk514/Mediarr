@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { SearchField } from './fields';
 import { SEARCH_MAX_LENGTH, TYPING_PAUSE_MS, useSearchParam } from '../lib/list-params';
+import { useIsCovered } from '../lib/pop-up';
 
 /** Search box for the lists on a page; the text goes to the URL once typing pauses. */
 export function ListSearch({ label }: { label: string }) {
   const [q, setQ] = useSearchParam();
+  const isCovered = useIsCovered();
   const [text, setText] = useState(q);
   const lastSent = useRef(q);
 
@@ -23,10 +25,12 @@ export function ListSearch({ label }: { label: string }) {
   }
 
   useEffect(() => {
+    // A pop-up opened within the pause; the search goes on once it closes.
+    if (isCovered) return;
     const timer = setTimeout(() => send(text.trim()), TYPING_PAUSE_MS);
     return () => clearTimeout(timer);
-    // Only typing restarts the pause.
-  }, [text]);
+    // Only typing restarts the pause, and a pop-up that closes.
+  }, [text, isCovered]);
 
   return (
     <form

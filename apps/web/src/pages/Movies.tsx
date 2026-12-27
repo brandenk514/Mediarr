@@ -1,10 +1,10 @@
 import type { MovieDto, MovieLibraryItemDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { needsIdentifyLabel, posterInitial, qualityBadgeText } from '../lib/media-helpers';
-import { ListLink } from '../components/ListLink';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot } from '../components/StatusDot';
+import { TitleLink } from '../components/TitleLink';
 import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
@@ -12,8 +12,8 @@ import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list'
 /**
  * Movie page (issue #38): the tracked library renders as the same Seerr-style
  * grid the TV page uses (#124), and the wanted view (#37) — missing files
- * plus upgrade candidates — stays reachable behind the toggle. Cards link to
- * the /movies/:id detail route, which carries the management flows.
+ * plus upgrade candidates — stays reachable behind the toggle. Cards open
+ * the movie's pop-up (#589), which carries the management flows.
  */
 
 export default function Movies() {
@@ -110,7 +110,7 @@ function MovieCard({ item }: { item: MovieLibraryItemDto }) {
   const badge = qualityBadgeText(item.quality);
   const identify = needsIdentifyLabel(item.tmdbId);
   return (
-    <ListLink
+    <TitleLink
       to={`/movies/${item.id}`}
       className="group rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
     >
@@ -154,7 +154,7 @@ function MovieCard({ item }: { item: MovieLibraryItemDto }) {
           <MonitoredDot monitored={item.monitored} />
         </div>
       </div>
-    </ListLink>
+    </TitleLink>
   );
 }
 
@@ -244,13 +244,13 @@ function WantedRow({ movie, showQuality = false }: { movie: MovieDto; showQualit
   const badge = showQuality ? qualityBadgeText(movie.quality) : null;
   return (
     <li className="flex items-baseline gap-3 py-2.5 text-sm">
-      <ListLink
+      <TitleLink
         to={`/movies/${movie.id}`}
         className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
       >
         {movie.title}
         {movie.year !== null ? ` (${movie.year})` : ''}
-      </ListLink>
+      </TitleLink>
       {badge !== null && (
         <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
           {badge}

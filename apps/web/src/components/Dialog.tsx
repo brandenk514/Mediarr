@@ -27,7 +27,7 @@ interface DialogProps {
   /** Escape, the Close button, or a click outside when `closeOnOutsideClick` is set. */
   onClose: () => void;
   children: ReactNode;
-  /** `narrow` for forms and questions, `wide` for a title. */
+  /** `narrow` for forms and questions, `wide` for a title, which fills a phone's screen. */
   width?: 'narrow' | 'wide';
   /** Artwork across the top instead of the heading. `children` then shows the title. */
   banner?: ReactNode;
@@ -121,7 +121,7 @@ export function Dialog({
     <IconButton
       label="Close"
       onClick={onClose}
-      className={banner ? 'absolute top-4 right-4 z-10 bg-surface' : '-mr-3'}
+      className={banner ? 'absolute top-4 right-4 bg-surface' : '-mr-3'}
     >
       <CloseIcon />
     </IconButton>
@@ -145,7 +145,9 @@ export function Dialog({
       onClose={(event) => {
         // The browser may close it without asking. Our own close() in
         // StrictMode's second run is followed by opening again.
-        if (event.target === event.currentTarget && !event.currentTarget.open) onClose();
+        // The event comes late: a dialog that is gone was closed by our caller.
+        const { currentTarget: dialog } = event;
+        if (event.target === dialog && dialog.isConnected && !dialog.open) onClose();
       }}
       onMouseDown={(event) => {
         pressedOutside.current = event.target === event.currentTarget;
@@ -153,17 +155,22 @@ export function Dialog({
       onClick={(event) => {
         // Selecting text and letting go outside the panel is not a click outside.
         const outside = pressedOutside.current && event.target === event.currentTarget;
-        if (closeOnOutsideClick && outside) onClose();
+        // Neither is the second half of the double click that opened it.
+        if (closeOnOutsideClick && outside && event.detail < 2) onClose();
       }}
     >
       <div
-        className={`relative mx-auto my-6 w-[calc(100%-24px)] overflow-hidden rounded-[10px] bg-surface shadow-[0_30px_90px_rgba(0,0,0,.7)] sm:my-14 ${
-          width === 'wide' ? 'max-w-[960px]' : 'max-w-[600px]'
+        className={`relative mx-auto overflow-clip bg-surface shadow-[0_30px_90px_rgba(0,0,0,.7)] sm:my-14 sm:w-[calc(100%-24px)] sm:rounded-[10px] ${
+          width === 'wide'
+            ? // Fills the screen of a phone.
+              'max-w-[960px] max-sm:min-h-full'
+            : 'my-6 w-[calc(100%-24px)] max-w-[600px] rounded-[10px]'
         }`}
       >
         {banner ? (
           <>
-            {closeButton}
+            {/* Stays in view on the way down. */}
+            <div className="sticky top-0 z-10 h-0">{closeButton}</div>
             {banner}
             <div className="px-[clamp(18px,4vw,44px)] pb-11">{children}</div>
           </>

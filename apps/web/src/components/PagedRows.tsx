@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { PagedList } from '../lib/paged-list';
+import { useIsCovered } from '../lib/pop-up';
 import { Pager } from './Pager';
 import { EmptyState, ErrorState, LoadingState } from './states';
 
@@ -24,12 +25,13 @@ export function PagedRows<T>({
 }) {
   const { rows, total, q, page, pages, setPage, isStale } = list;
   const topRef = useRef<HTMLDivElement>(null);
+  const isCovered = useIsCovered();
 
   // The list can shrink under a page number: rows get imported or deleted.
   const isPastEnd = !isStale && total !== undefined && page > pages;
   useEffect(() => {
-    if (isPastEnd) setPage(pages, { replace: true });
-  }, [isPastEnd, pages, setPage]);
+    if (isPastEnd && !isCovered) setPage(pages, { replace: true });
+  }, [isPastEnd, isCovered, pages, setPage]);
 
   if (list.isError) {
     return (
