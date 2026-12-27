@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SearchField } from './fields';
-import { SEARCH_MAX_LENGTH, useSearchParam } from '../lib/list-params';
-
-const TYPING_PAUSE_MS = 300;
+import { SEARCH_MAX_LENGTH, TYPING_PAUSE_MS, useSearchParam } from '../lib/list-params';
 
 /** Search box for the lists on a page; the text goes to the URL once typing pauses. */
 export function ListSearch({ label }: { label: string }) {

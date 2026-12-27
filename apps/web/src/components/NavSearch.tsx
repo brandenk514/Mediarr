@@ -11,10 +11,13 @@ import { CloseIcon, SearchIcon } from './icons';
 export function NavSearch({
   value,
   onChange,
+  onSubmit,
   maxLength,
 }: {
   value: string;
   onChange: (value: string) => void;
+  /** Enter in the field, unless it is blank. */
+  onSubmit?: () => void;
   maxLength?: number;
 }) {
   const [active, setActive] = useState(false);
@@ -44,8 +47,12 @@ export function NavSearch({
         if (!event.currentTarget.contains(event.relatedTarget)) setActive(false);
       }}
       onKeyDown={(event) => {
-        // Escape while composing text cancels the composition.
-        if (event.key !== 'Escape' || !open || event.nativeEvent.isComposing) return;
+        // While composing text, both keys belong to the composition.
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Enter' && event.target === inputRef.current && value.trim() !== '') {
+          onSubmit?.();
+        }
+        if (event.key !== 'Escape' || !open) return;
         event.preventDefault();
         closeField();
       }}

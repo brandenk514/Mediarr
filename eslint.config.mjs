@@ -17,7 +17,11 @@ export default tseslint.config(
   // Text in the web app belongs in apps/web/src/locales/en.json (#572). Add
   // files here as they are converted, and new components from the start.
   {
-    files: ['apps/web/src/pages/Home.tsx', 'apps/web/src/pages/SignIn.tsx'],
+    files: [
+      'apps/web/src/pages/Home.tsx',
+      'apps/web/src/pages/Search.tsx',
+      'apps/web/src/pages/SignIn.tsx',
+    ],
     // With types, the rule knows that variant="accent" is not text.
     languageOptions: { parserOptions: { projectService: true } },
     plugins: { i18next },

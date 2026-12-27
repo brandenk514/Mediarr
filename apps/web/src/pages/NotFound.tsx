@@ -14,7 +14,7 @@ export default function NotFound() {
         </Link>
       }
     >
-      That page doesn’t exist or has moved.
+      That page doesn’t exist or has moved. If you were looking for a title, search for it at the top.
     </StatusPage>
   );
 }

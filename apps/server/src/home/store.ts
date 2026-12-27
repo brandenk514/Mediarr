@@ -1,12 +1,7 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import {
-  backdropUrlsFor,
-  mediaItemArtworkPath,
-  MOVIE_FILE_QUALITY,
-  type HomeFeaturedDto,
-  type HomeTitleDto,
-} from '@mediarr/shared';
+import { MOVIE_FILE_QUALITY, type HomeFeaturedDto, type HomeTitleDto } from '@mediarr/shared';
+import { createTitleStore, type VideoRow } from '../titles/store.js';
 
 /**
  * The titles added last, per module (#587).
@@ -24,8 +19,7 @@ import {
 
 const { mediaItems, mediaLibraries, mediaServers } = schema;
 const { tvSeries, tvSeasons, tvEpisodes, movies } = schema;
-const { musicArtists, musicAlbums, musicTracks } = schema;
-const { bookAuthors, bookBooks, bookEditions } = schema;
+const { musicAlbums, musicTracks, bookBooks, bookEditions } = schema;
 
 /** One title of a row, with what the service needs to pick the featured one. */
 export interface HomeEntry {
@@ -96,7 +90,19 @@ export function mergeNewest(lists: Added[][], count: number): Added[] {
   return [...titles.values()].sort((a, b) => time(b.addedAt) - time(a.addedAt)).slice(0, count);
 }
 
+/** Null for a title that can't be featured, for lack of a backdrop. */
+function featuredFrom<Kind extends 'series' | 'movie'>(
+  row: VideoRow<Kind>,
+  facts: Pick<HomeFeaturedDto, 'seasons' | 'resolution'>,
+): HomeFeaturedDto | null {
+  if (row.backdropUrlLarge === null) return null;
+  const { kind, id, title, year } = row.title;
+  return { kind, id, title, year, overview: row.overview, artworkUrl: row.backdropUrlLarge, ...facts };
+}
+
 export function createHomeStore(db: MediarrDb): HomeStore {
+  const titles = createTitleStore(db);
+
   /**
    * The newest titles of a module. `walk` lists one library's items from the
    * newest on; `unlinked` lists the titles without a media-server item.
@@ -119,42 +125,22 @@ export function createHomeStore(db: MediarrDb): HomeStore {
   }
 
   /** The chosen titles with their details, in the order they were chosen. */
-  function entries<Row extends { id: string; createdAt: Date }>(
+  function entries<Row extends { title: HomeTitleDto; createdAt: Date }>(
     added: Added[],
     rows: Row[],
-    toEntry: (row: Row) => Omit<HomeEntry, 'addedAt'>,
+    featured: (row: Row) => HomeFeaturedDto | null = () => null,
   ): HomeEntry[] {
-    const byId = new Map(rows.map((row) => [row.id, row]));
+    const byId = new Map(rows.map((row) => [row.title.id, row]));
     return added.flatMap(({ titleId, addedAt }) => {
       const row = byId.get(titleId);
       // Deleted between the two queries.
       if (!row) return [];
-      return [{ addedAt: addedAt ?? row.createdAt, ...toEntry(row) }];
+      return [{ addedAt: addedAt ?? row.createdAt, title: row.title, featured: featured(row) }];
     });
   }
 
   // Matches the index on (media_library_id, added_at), null dates included.
   const newestItemFirst = sql`${mediaItems.addedAt} desc nulls last`;
-
-  /**
-   * An episode's item with a backdrop, per series. Series have no item of
-   * their own; every episode carries the show's picture (#586).
-   */
-  async function seriesBackdropItems(seriesIds: string[]) {
-    if (seriesIds.length === 0) return new Map<string, never>();
-    const rows = await db
-      .selectDistinctOn([tvSeasons.seriesId], {
-        seriesId: tvSeasons.seriesId,
-        mediaItemId: mediaItems.id,
-        mediaItemBackdropKey: mediaItems.backdropKey,
-      })
-      .from(tvSeasons)
-      .innerJoin(tvEpisodes, eq(tvEpisodes.seasonId, tvSeasons.id))
-      .innerJoin(mediaItems, eq(mediaItems.id, tvEpisodes.mediaItemId))
-      .where(and(inArray(tvSeasons.seriesId, seriesIds), isNotNull(mediaItems.backdropKey)))
-      .orderBy(asc(tvSeasons.seriesId), asc(tvSeasons.seasonNumber), asc(tvEpisodes.episodeNumber));
-    return new Map(rows.map((row) => [row.seriesId, row]));
-  }
 
   /** Seasons with an episode to watch, per series; specials are no season. */
   async function seasonCounts(seriesIds: string[]) {
@@ -214,48 +200,10 @@ export function createHomeStore(db: MediarrDb): HomeStore {
       );
       if (added.length === 0) return [];
       const ids = added.map((item) => item.titleId);
-      const [rows, seasons] = await Promise.all([
-        db
-          .select({
-            id: tvSeries.id,
-            title: tvSeries.title,
-            overview: tvSeries.overview,
-            posterUrl: tvSeries.posterUrl,
-            backdropPath: tvSeries.backdropPath,
-            firstAiredAt: tvSeries.firstAiredAt,
-            createdAt: tvSeries.createdAt,
-          })
-          .from(tvSeries)
-          .where(inArray(tvSeries.id, ids)),
-        seasonCounts(ids),
-      ]);
-      const items = await seriesBackdropItems(
-        rows.filter((row) => row.backdropPath === null).map((row) => row.id),
+      const [rows, seasons] = await Promise.all([titles.series(ids), seasonCounts(ids)]);
+      return entries(added, rows, (row) =>
+        featuredFrom(row, { seasons: seasons.get(row.title.id) ?? 0, resolution: null }),
       );
-      return entries(added, rows, (row) => {
-        const backdrop = backdropUrlsFor({
-          backdropPath: row.backdropPath,
-          mediaItemId: items.get(row.id)?.mediaItemId,
-          mediaItemBackdropKey: items.get(row.id)?.mediaItemBackdropKey,
-        });
-        const year = row.firstAiredAt?.getUTCFullYear() ?? null;
-        const shared = { kind: 'series' as const, id: row.id, title: row.title, year };
-        return {
-          title: {
-            ...shared,
-            creator: null,
-            artworkUrl: backdrop.backdropUrl,
-            posterUrl: row.posterUrl,
-          },
-          featured: backdrop.backdropUrlLarge === null ? null : {
-            ...shared,
-            overview: row.overview,
-            seasons: seasons.get(row.id) ?? 0,
-            resolution: null,
-            artworkUrl: backdrop.backdropUrlLarge,
-          },
-        };
-      });
     },
 
     async recentMovies(count) {
@@ -279,41 +227,13 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .limit(limit),
       );
       if (added.length === 0) return [];
-      const rows = await db
-        .select({
-          id: movies.id,
-          title: movies.title,
-          overview: movies.overview,
-          posterUrl: movies.posterUrl,
-          backdropPath: movies.backdropPath,
-          year: movies.year,
-          quality: movies.quality,
-          mediaItemId: movies.mediaItemId,
-          mediaItemBackdropKey: mediaItems.backdropKey,
-          createdAt: movies.createdAt,
-        })
-        .from(movies)
-        .leftJoin(mediaItems, eq(mediaItems.id, movies.mediaItemId))
-        .where(inArray(movies.id, added.map((item) => item.titleId)));
-      return entries(added, rows, (row) => {
-        const backdrop = backdropUrlsFor(row);
-        const shared = { kind: 'movie' as const, id: row.id, title: row.title, year: row.year };
-        return {
-          title: {
-            ...shared,
-            creator: null,
-            artworkUrl: backdrop.backdropUrl,
-            posterUrl: row.posterUrl,
-          },
-          featured: backdrop.backdropUrlLarge === null ? null : {
-            ...shared,
-            overview: row.overview,
-            seasons: null,
-            resolution: MOVIE_FILE_QUALITY.safeParse(row.quality).data?.resolution ?? null,
-            artworkUrl: backdrop.backdropUrlLarge,
-          },
-        };
-      });
+      const rows = await titles.movies(added.map((item) => item.titleId));
+      return entries(added, rows, (row) =>
+        featuredFrom(row, {
+          seasons: null,
+          resolution: MOVIE_FILE_QUALITY.safeParse(row.quality).data?.resolution ?? null,
+        }),
+      );
     },
 
     async recentAlbums(count) {
@@ -351,36 +271,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .orderBy(desc(musicAlbums.createdAt))
             .limit(limit),
       );
-      if (added.length === 0) return [];
-      const rows = await db
-        .select({
-          id: musicAlbums.id,
-          title: musicAlbums.title,
-          year: musicAlbums.year,
-          artist: musicArtists.name,
-          mediaItemId: musicAlbums.mediaItemId,
-          thumbKey: mediaItems.thumbKey,
-          createdAt: musicAlbums.createdAt,
-        })
-        .from(musicAlbums)
-        .innerJoin(musicArtists, eq(musicArtists.id, musicAlbums.artistId))
-        .leftJoin(mediaItems, eq(mediaItems.id, musicAlbums.mediaItemId))
-        .where(inArray(musicAlbums.id, added.map((item) => item.titleId)));
-      return entries(added, rows, (row) => ({
-        title: {
-          kind: 'album',
-          id: row.id,
-          title: row.title,
-          year: row.year,
-          creator: row.artist,
-          artworkUrl:
-            row.mediaItemId !== null && row.thumbKey !== null
-              ? mediaItemArtworkPath(row.mediaItemId)
-              : null,
-          posterUrl: null,
-        },
-        featured: null,
-      }));
+      return entries(added, await titles.albums(added.map((item) => item.titleId)));
     },
 
     async recentBooks(count) {
@@ -415,47 +306,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .limit(limit);
         },
       );
-      if (added.length === 0) return [];
-      const ids = added.map((item) => item.titleId);
-      const [rows, covers] = await Promise.all([
-        db
-          .select({
-            id: bookBooks.id,
-            title: bookBooks.title,
-            year: bookBooks.year,
-            author: bookAuthors.name,
-            createdAt: bookBooks.createdAt,
-          })
-          .from(bookBooks)
-          .innerJoin(bookAuthors, eq(bookAuthors.id, bookBooks.authorId))
-          .where(inArray(bookBooks.id, ids)),
-        // Any edition with a picture will do; the order keeps the choice stable.
-        db
-          .selectDistinctOn([bookEditions.bookId], {
-            bookId: bookEditions.bookId,
-            mediaItemId: mediaItems.id,
-          })
-          .from(bookEditions)
-          .innerJoin(mediaItems, eq(mediaItems.id, bookEditions.mediaItemId))
-          .where(and(inArray(bookEditions.bookId, ids), isNotNull(mediaItems.thumbKey)))
-          .orderBy(asc(bookEditions.bookId), asc(bookEditions.id)),
-      ]);
-      const coverItems = new Map(covers.map((cover) => [cover.bookId, cover.mediaItemId]));
-      return entries(added, rows, (row) => {
-        const coverItem = coverItems.get(row.id);
-        return {
-          title: {
-            kind: 'book',
-            id: row.id,
-            title: row.title,
-            year: row.year,
-            creator: row.author,
-            artworkUrl: coverItem === undefined ? null : mediaItemArtworkPath(coverItem),
-            posterUrl: null,
-          },
-          featured: null,
-        };
-      });
+      return entries(added, await titles.books(added.map((item) => item.titleId)));
     },
 
     async hasMediaServer() {

@@ -1,11 +1,11 @@
 /**
- * Library text search behind the MCP search_library tool (issue #217).
+ * Text search over the whole library, behind the search in the web app (#588)
+ * and the MCP search_library tool (#217).
  *
  * Parameterized case-insensitive LIKE queries over the title-bearing
  * tables, one per entity type, each capped at the caller's limit and ranked
- * by how well the title matches. It lives in the MCP subsystem because that
- * is its only consumer: the web lists search one module at a time, through
- * the module stores (#395).
+ * by how well the title matches. The lists on the library pages search one
+ * module at a time, through the module stores (#395).
  */
 import { eq, ilike, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';

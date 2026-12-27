@@ -23,6 +23,7 @@ import AlbumDetail from './pages/AlbumDetail';
 import Books from './pages/Books';
 import AuthorDetail from './pages/AuthorDetail';
 import BookDetail from './pages/BookDetail';
+import Search from './pages/Search';
 import NotFound from './pages/NotFound';
 import SignIn from './pages/SignIn';
 
@@ -53,6 +54,7 @@ export default function App() {
                 }
               >
                 <Route index element={<Home />} />
+                <Route path="search" element={<Search />} />
                 <Route path="tv" element={<Tv />} />
                 <Route path="tv/series/:id" element={<TvSeriesDetail />} />
                 <Route path="movies" element={<Movies />} />
