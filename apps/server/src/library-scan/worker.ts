@@ -1,6 +1,8 @@
 import type { MediarrDb } from '@mediarr/db';
+import type { Redis } from 'ioredis';
 import {
   attachJobFailureLogging,
+  attachJobOutcomeRecording,
   createQueue,
   createWorker,
   describeJobFailure,
@@ -30,12 +32,14 @@ export interface LibraryScans {
 /** The queue and worker for scans (issue #637), apart from the shared ones. */
 export async function startLibraryScans({
   db,
+  redis,
   connection,
   gate,
   monitor,
   logger,
 }: {
   db: MediarrDb;
+  redis: Redis;
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   gate: FsGate;
   monitor: RootFolderMonitor;
@@ -71,6 +75,8 @@ export async function startLibraryScans({
     LIBRARY_SCAN_QUEUE_NAME,
   );
   attachJobFailureLogging(worker, logger);
+  // The system stats list this job with those of the shared worker (#514).
+  attachJobOutcomeRecording(worker, { redis, logger });
   return {
     trigger,
     async close() {

@@ -800,6 +800,7 @@ async function main(): Promise<void> {
   // Scans of the media folders (#637) have a queue and worker of their own.
   const libraryScans = await startLibraryScans({
     db,
+    redis,
     connection,
     gate: fsGate,
     monitor: rootFolderMonitor,
