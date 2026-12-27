@@ -242,6 +242,25 @@ describe('GET /stats/history (#263)', () => {
     }
   });
 
+  it('answers 400 — never a 500 — for a look-back past the Date range (#263 review)', async () => {
+    // days=1000000000 pushed the service's date arithmetic past the Date
+    // range: Invalid Time Value out of historySinceDay, a 500 for any
+    // signed-in user. The schema's cap answers the overflow 400 instead,
+    // and the cap itself stays a legitimate decade of look-back.
+    const service = fakeService();
+    const base = await mount(service);
+    for (const query of ['days=1000000000', 'days=3661', 'days=99999999']) {
+      const res = await fetch(`${base}/stats/history?${query}`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_request' });
+      expect(service.historyCalls).toHaveLength(0);
+    }
+    // The boundary itself is accepted and reaches the service.
+    const accepted = await fetch(`${base}/stats/history?days=3660`);
+    expect(accepted.status).toBe(200);
+    expect(service.historyCalls).toEqual([{ days: 3660 }]);
+  });
+
   it('answers the registry 404 for an unknown module', async () => {
     const base = await mount(fakeService({ historyError: new StatsError(404, 'not_found') }));
     const res = await fetch(`${base}/stats/history?module=games`);

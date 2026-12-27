@@ -7,14 +7,23 @@ export interface StatsRouteDeps {
 }
 
 /**
+ * The history look-back's ceiling (#263): ten years of days, leap years
+ * included. The service turns `days` into a date by subtracting it from
+ * today; past the Date range that arithmetic answers Invalid Time Value —
+ * a 500 for any signed-in user — so the cap keeps every accepted value
+ * inside it and the overflow answers the schema's 400 instead.
+ */
+const HISTORY_MAX_DAYS = 3660;
+
+/**
  * The history query's wire shape (#263): an optional module id and an
- * optional positive-integer look-back in days. Anything else answers the
- * surface's 400 — whether the module id exists is the service's registry
- * check, not this schema's.
+ * optional positive-integer look-back in days, capped at HISTORY_MAX_DAYS.
+ * Anything else answers the surface's 400 — whether the module id exists
+ * is the service's registry check, not this schema's.
  */
 const historyQuery = z.object({
   module: z.string().optional(),
-  days: z.coerce.number().int().positive().optional(),
+  days: z.coerce.number().int().positive().max(HISTORY_MAX_DAYS).optional(),
 });
 
 /**

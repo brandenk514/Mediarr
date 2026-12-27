@@ -239,6 +239,15 @@ export interface StatsStore {
    * hold".
    */
   firstRecordedDay(moduleIds: readonly string[]): Promise<string | null>;
+  /**
+   * One module's latest recorded day, 'YYYY-MM-DD', strictly before
+   * `beforeDay`; null until a snapshot has recorded one that early
+   * (#263). The snapshot job completes that day's grabbed figures: the
+   * previous day in normal operation, and after a longer stop the last
+   * day the job recorded — so that row's window closes either way
+   * instead of staying at its own run's figures.
+   */
+  latestRecordedDay(moduleId: StatsModuleId, beforeDay: string): Promise<string | null>;
 }
 
 /** `count(*)` and bigint sums arrive as strings from some drivers; normalize at the boundary. */
@@ -773,9 +782,11 @@ export function createStatsStore(db: MediarrDb): StatsStore {
       // and the fixed issue order is the recording-driver seam's contract.
       const playtimeMs = moduleId === 'music' ? await sumPlaytimeMs(db) : 0;
 
-      // The added-date subquery windowed to the day — the same rule the
-      // added-per-month chart counts with, so a day's titles-added sums
-      // into its month (#510's added-date rule).
+      // The added-date subquery windowed to the day — the same added-date
+      // rule the added-per-month chart counts with (#510), but as of the
+      // run: #263 completes only the grabbed figures, so a title added
+      // after the day's run lands in no daily row and the rows can sum
+      // to less than the month's chart.
       const addedSubquery = db
         .select({ added: sql<Date>`(${sql.raw(addedDateColumn(moduleId))})`.as('added') })
         .from(sql.raw(`${base.from} ${base.alias}`))
@@ -876,6 +887,21 @@ export function createStatsStore(db: MediarrDb): StatsStore {
         .select({ day: sql<string | null>`min(day)` })
         .from(schema.libraryStatsDaily)
         .where(inArray(schema.libraryStatsDaily.module, [...moduleIds]));
+      return row?.day ?? null;
+    },
+
+    async latestRecordedDay(moduleId, beforeDay) {
+      // The bound rides as a 'YYYY-MM-DD' string, which Postgres compares
+      // against the date column; max() answers the same key's format.
+      const [row] = await db
+        .select({ day: sql<string | null>`max(day)` })
+        .from(schema.libraryStatsDaily)
+        .where(
+          and(
+            eq(schema.libraryStatsDaily.module, moduleId),
+            lt(schema.libraryStatsDaily.day, beforeDay),
+          ),
+        );
       return row?.day ?? null;
     },
   };

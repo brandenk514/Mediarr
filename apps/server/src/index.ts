@@ -625,9 +625,9 @@ async function main(): Promise<void> {
     },
   );
   // Daily library-stats rollup (#263): one library_stats_daily row per
-  // module for the current UTC day, plus the previous day's grabbed
-  // figures completed. History only — the current stats stay live-computed
-  // behind /stats/overview and /stats/:module.
+  // module for the current UTC day, plus the most recent recorded day's
+  // grabbed figures completed. History only — the current stats stay
+  // live-computed behind /stats/overview and /stats/:module.
   await queue.upsertJobScheduler(
     JOB_NAMES.statsSnapshot,
     { every: STATS_SNAPSHOT_INTERVAL_MS },

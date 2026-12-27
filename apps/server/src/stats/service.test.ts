@@ -161,6 +161,11 @@ function fakeStore(
       store.firstDayCalls.push([...moduleIds]);
       return historyFixture.firstDay ?? null;
     },
+    // The service never asks for the latest day either — the snapshot job
+    // does (#263) — but the fake answers the whole store seam.
+    async latestRecordedDay() {
+      return null;
+    },
   };
   return store;
 }

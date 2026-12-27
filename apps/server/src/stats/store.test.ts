@@ -498,4 +498,21 @@ describe('stats store — history read (#263)', () => {
     const empty = recordingDb();
     expect(await createStatsStore(empty.db).firstRecordedDay(['tv'])).toBeNull();
   });
+
+  it('answers one module’s latest recorded day strictly before a bound (#263 review)', async () => {
+    const { db, queries } = recordingDb([[['2026-12-23']]]);
+    const day = await createStatsStore(db).latestRecordedDay('tv', '2026-12-26');
+    expect(day).toBe('2026-12-23');
+    expect(sqlOf(queries, 0)).toContain('max(day)');
+    expect(sqlOf(queries, 0)).toContain('from "library_stats_daily"');
+    // The module and the strict day bound pin the query — today's row,
+    // recorded by the same run, stays outside it.
+    expect(sqlOf(queries, 0)).toContain('"module" =');
+    expect(sqlOf(queries, 0)).toContain('"day" <');
+    expect(queries[0]?.params).toEqual(['tv', '2026-12-26']);
+    // Nothing recorded before the bound — a fresh install's first run
+    // completes nothing rather than inventing a window.
+    const empty = recordingDb();
+    expect(await createStatsStore(empty.db).latestRecordedDay('tv', '2026-12-26')).toBeNull();
+  });
 });
