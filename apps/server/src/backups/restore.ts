@@ -201,9 +201,10 @@ export const PRE_RESTORE_SQL = [
  * The terminator comes first because `pg_restore --list` only reads the
  * archive's table of contents: a partly copied backup passes that check and
  * dies mid-COPY, and psql is then still reading COPY data — where this
- * string is data, not SQL. With the cut inside a trailing text column
- * (movies.backdrop_path and its siblings — the columns migration 0035 added
- * last), the half-sentinel merges into the partial row as a valid value,
+ * string is data, not SQL. With the cut inside a COPY row's trailing text
+ * column — the review's cuts landed in movies.backdrop_path, the column
+ * migration 0035 added last, a position migration 0037 has since moved —
+ * the half-sentinel merges into the partial row as a valid value,
  * psql ends the copy at the end of its input, and the half-restored database
  * commits behind the dead pg_restore's "the database is unchanged" (#569
  * review: backups cut at 55%, 65% and 75% each replaced a database holding
