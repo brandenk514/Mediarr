@@ -39,6 +39,7 @@ function recordingDb(rowSets: unknown[][][] = []) {
 const NOW = new Date('2026-12-25T12:00:00Z');
 const WINDOW_START = new Date('2026-11-25T12:00:00Z');
 const MONTH_START = new Date('2026-07-01T00:00:00Z');
+const WEEK_AHEAD = new Date(NOW.getTime() + 7 * 24 * 60 * 60 * 1000);
 
 /** Runs moduleStats against eight canned row-sets and returns the queries. */
 async function run(moduleId: 'tv' | 'movies' | 'music' | 'books') {
@@ -237,5 +238,105 @@ describe('stats store — libraries', () => {
     expect(rows).toEqual([
       { name: 'Movies', moduleId: 'movies', lastSyncAt: lastSync, itemCount: 3 },
     ]);
+  });
+});
+
+describe('stats store — module details (#262)', () => {
+  it('TV counts its hierarchy, the airing window and the per-series completion', async () => {
+    const { db, queries } = recordingDb([
+      [[3]], // series count
+      [[9]], // seasons count
+      [[120]], // episodes count
+      [[7]], // airing-soon count
+      [['s1', 'Series A', 30, 4]], // per-series: population 30, missing 4
+    ]);
+    const detail = await createStatsStore(db).moduleDetail('tv', NOW);
+    expect(detail).toEqual({
+      moduleId: 'tv',
+      series: 3,
+      seasons: 9,
+      episodes: 120,
+      episodesAiringInNext7Days: 7,
+      perSeriesCompletion: [{ seriesId: 's1', seriesTitle: 'Series A', have: 26, missing: 4 }],
+    });
+    // The hierarchy figures are whole-table counts.
+    expect(sqlOf(queries, 0)).toContain('count(*)');
+    expect(sqlOf(queries, 0)).toContain('tv_series');
+    expect(sqlOf(queries, 1)).toContain('tv_seasons');
+    expect(sqlOf(queries, 2)).toContain('tv_episodes');
+    // The airing window: monitored, air date from now up to (not
+    // including) seven days ahead; the bounds ride as ISO strings like
+    // the state query's.
+    const airing = sqlOf(queries, 3);
+    expect(airing).toContain('"tv_episodes"."monitored" =');
+    expect(airing).toContain('"tv_episodes"."air_date" >=');
+    expect(airing).toContain('"tv_episodes"."air_date" <');
+    expect(queries[3]?.params).toContain(NOW.toISOString());
+    expect(queries[3]?.params).toContain(WEEK_AHEAD.toISOString());
+    // The completion list counts with the calendar store's exported
+    // builders — the same rules the state query uses (#510) — over left
+    // joins, so series with nothing tracked stay at 0/0.
+    const completion = sqlOf(queries, 4);
+    expect(completion).toContain('left join "tv_seasons"');
+    expect(completion).toContain('left join "tv_episodes"');
+    expect(completion).toContain('count(*) filter');
+    expect(completion).toContain('"tv_episodes"."air_date" <');
+    expect(completion).toContain('group by');
+    expect(completion).toContain('order by');
+  });
+
+  it('movies count their rows, collections and monitored collections', async () => {
+    const { db, queries } = recordingDb([[[4]], [[2]], [[1]]]);
+    const detail = await createStatsStore(db).moduleDetail('movies', NOW);
+    expect(detail).toEqual({
+      moduleId: 'movies',
+      movies: 4,
+      collections: 2,
+      monitoredCollections: 1,
+    });
+    expect(sqlOf(queries, 1)).toContain('movie_collections');
+    // The monitored figure filters on the collection's own flag.
+    expect(sqlOf(queries, 2)).toContain('monitored');
+  });
+
+  it('music counts its hierarchy and sums the track durations', async () => {
+    const { db, queries } = recordingDb([[[5]], [[7]], [[80]], [['360000']]]);
+    const detail = await createStatsStore(db).moduleDetail('music', NOW);
+    expect(detail).toEqual({
+      moduleId: 'music',
+      artists: 5,
+      albums: 7,
+      tracks: 80,
+      playtimeMs: 360000,
+    });
+    expect(sqlOf(queries, 3)).toContain('coalesce(sum(duration_ms), 0)');
+    expect(sqlOf(queries, 3)).toContain('music_tracks');
+  });
+
+  it('books count their hierarchy and the file-less books', async () => {
+    const { db, queries } = recordingDb([[[2]], [[6]], [[9]], [[2]]]);
+    const detail = await createStatsStore(db).moduleDetail('books', NOW);
+    expect(detail).toEqual({
+      moduleId: 'books',
+      authors: 2,
+      books: 6,
+      editions: 9,
+      booksWithoutFiles: 2,
+    });
+    const withoutFiles = sqlOf(queries, 3);
+    expect(withoutFiles).toContain('not exists');
+    expect(withoutFiles).toContain('ed2.file_path is not null or ed2.media_item_id is not null');
+  });
+
+  it('normalizes count and sum strings at the boundary', async () => {
+    // count(*) and bigint sums arrive as strings from some drivers.
+    const { db } = recordingDb([[['4']], [['2']], [['1']]]);
+    const detail = await createStatsStore(db).moduleDetail('movies', NOW);
+    expect(detail).toEqual({
+      moduleId: 'movies',
+      movies: 4,
+      collections: 2,
+      monitoredCollections: 1,
+    });
   });
 });

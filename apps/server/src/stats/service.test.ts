@@ -5,10 +5,17 @@ import type { ModuleVisibilityStore } from '../modules/visibility.js';
 import {
   STATS_OVERVIEW_CACHE_KEY,
   STATS_OVERVIEW_CACHE_TTL_SECONDS,
+  StatsError,
   createStatsService,
   statsOverviewCacheKey,
 } from './service.js';
-import type { StatsModuleId, StatsModuleRows, StatsLibraryRow, StatsStore } from './store.js';
+import type {
+  StatsModuleId,
+  StatsModuleRows,
+  StatsLibraryRow,
+  StatsModuleDetail,
+  StatsStore,
+} from './store.js';
 
 /**
  * The engine's assembly rules (#510) against fake seams: the percent
@@ -65,21 +72,62 @@ const MOVIES_LIBRARY: StatsLibraryRow = {
   itemCount: 3,
 };
 
+/** A zeroed detail for a module — the fixture's empty-library posture. */
+function emptyDetail(moduleId: StatsModuleId): StatsModuleDetail {
+  switch (moduleId) {
+    case 'tv':
+      return {
+        moduleId,
+        series: 0,
+        seasons: 0,
+        episodes: 0,
+        episodesAiringInNext7Days: 0,
+        perSeriesCompletion: [],
+      };
+    case 'movies':
+      return { moduleId, movies: 0, collections: 0, monitoredCollections: 0 };
+    case 'music':
+      return { moduleId, artists: 0, albums: 0, tracks: 0, playtimeMs: 0 };
+    case 'books':
+      return { moduleId, authors: 0, books: 0, editions: 0, booksWithoutFiles: 0 };
+  }
+}
+
+const TV_DETAIL: StatsModuleDetail = {
+  moduleId: 'tv',
+  series: 10,
+  seasons: 24,
+  episodes: 320,
+  episodesAiringInNext7Days: 3,
+  perSeriesCompletion: [
+    { seriesId: 's1', seriesTitle: 'Alpha', have: 12, missing: 1 },
+    { seriesId: 's2', seriesTitle: 'Beta', have: 0, missing: 0 },
+  ],
+};
+
 interface FakeStore extends StatsStore {
   calls: Array<{ moduleId: StatsModuleId; now: Date; windowStart: Date; monthStart: Date }>;
+  detailCalls: Array<{ moduleId: StatsModuleId; now: Date }>;
 }
 
 function fakeStore(
   byModule: Partial<Record<StatsModuleId, StatsModuleRows>>,
   unattributed: StatsModuleRows['imports'] = [],
   libraries: StatsLibraryRow[] = [MOVIES_LIBRARY],
+  detailByModule: Partial<Record<StatsModuleId, StatsModuleDetail>> = {},
 ): FakeStore {
   const store: FakeStore = {
     calls: [],
+    detailCalls: [],
     async moduleStats(moduleId, now, windowStart, monthStart) {
       store.calls.push({ moduleId, now, windowStart, monthStart });
       // eslint-disable-next-line security/detect-object-injection -- fixed test-fixture record keyed by a typed module id, never input
       return byModule[moduleId] ?? rows();
+    },
+    async moduleDetail(moduleId, now) {
+      store.detailCalls.push({ moduleId, now });
+      // eslint-disable-next-line security/detect-object-injection -- fixed test-fixture record keyed by a typed module id, never input
+      return detailByModule[moduleId] ?? emptyDetail(moduleId);
     },
     async unattributedImports() {
       return unattributed;
@@ -109,7 +157,7 @@ function fakeRedis() {
   return { redis: redis as unknown as Redis, data, sets };
 }
 
-function fakeRegistry(ids: StatsModuleId[]): ModuleRegistry {
+function fakeRegistry(ids: string[]): ModuleRegistry {
   return {
     list: () => ids.map((id) => ({ id, name: id, description: '', path: `/api/v1/modules/${id}` })),
   } as unknown as ModuleRegistry;
@@ -123,7 +171,7 @@ function serviceFor(
   store: FakeStore,
   redis: Redis,
   hidden: string[] = [],
-  ids: StatsModuleId[] = ['tv', 'movies', 'music', 'books'],
+  ids: string[] = ['tv', 'movies', 'music', 'books'],
 ) {
   return createStatsService({
     store,
@@ -364,5 +412,117 @@ describe('stats service — the Redis cache', () => {
     expect(sets[1]?.key).toBe(statsOverviewCacheKey(['music']));
     expect(sets[1]?.key).toBe(`${STATS_OVERVIEW_CACHE_KEY}:["music"]`);
     expect(response.modules.map((mod) => mod.moduleId)).toEqual(['tv', 'movies', 'books']);
+  });
+});
+
+describe('stats service — per-module stats (#262)', () => {
+  it("answers the shared set plus TV's own figures", async () => {
+    const store = fakeStore({ tv: TV_ROWS }, [], [MOVIES_LIBRARY], { tv: TV_DETAIL });
+    const { redis } = fakeRedis();
+    const response = await serviceFor(store, redis).moduleStats('tv');
+
+    expect(response).toMatchObject({
+      moduleId: 'tv',
+      unit: 'episodes',
+      // The shared set assembles exactly like the overview's.
+      have: 27,
+      missing: 5,
+      percent: 84,
+      monitored: 32,
+      titles: 10,
+      unmatched: 1,
+      titlesWithoutYear: 2,
+      // TV's own figures ride on top.
+      series: 10,
+      seasons: 24,
+      episodes: 320,
+      episodesAiringInNext7Days: 3,
+      perSeriesCompletion: TV_DETAIL.perSeriesCompletion,
+    });
+    expect(store.detailCalls).toEqual([{ moduleId: 'tv', now: NOW }]);
+    // The shared window matches the overview's bounds.
+    expect(store.calls[0]?.windowStart).toEqual(new Date(NOW.getTime() - 30 * 24 * 60 * 60 * 1000));
+    expect(store.calls[0]?.monthStart).toEqual(new Date(Date.UTC(2026, 6, 1)));
+    expect(store.calls[0]?.now).toEqual(NOW);
+  });
+
+  it('passes the movies, music and books details through', async () => {
+    const store = fakeStore({}, [], [MOVIES_LIBRARY], {
+      movies: { moduleId: 'movies', movies: 29, collections: 3, monitoredCollections: 2 },
+      music: { moduleId: 'music', artists: 5, albums: 7, tracks: 80, playtimeMs: 360000 },
+      books: { moduleId: 'books', authors: 2, books: 6, editions: 9, booksWithoutFiles: 2 },
+    });
+    const { redis } = fakeRedis();
+    const service = serviceFor(store, redis);
+    expect(await service.moduleStats('movies')).toMatchObject({
+      moduleId: 'movies',
+      unit: 'movies',
+      movies: 29,
+      collections: 3,
+      monitoredCollections: 2,
+    });
+    expect(await service.moduleStats('music')).toMatchObject({
+      moduleId: 'music',
+      unit: 'albums',
+      artists: 5,
+      albums: 7,
+      tracks: 80,
+      playtimeMs: 360000,
+    });
+    expect(await service.moduleStats('books')).toMatchObject({
+      moduleId: 'books',
+      unit: 'books',
+      authors: 2,
+      books: 6,
+      editions: 9,
+      booksWithoutFiles: 2,
+    });
+  });
+
+  it('answers 404 for a module id the registry does not know', async () => {
+    const store = fakeStore({});
+    const { redis } = fakeRedis();
+    const service = serviceFor(store, redis);
+    const error = await service.moduleStats('games').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StatsError);
+    expect(error).toMatchObject({ status: 404, code: 'not_found' });
+    // No store queries run for an id the engine does not answer for.
+    expect(store.calls).toHaveLength(0);
+    expect(store.detailCalls).toHaveLength(0);
+  });
+
+  it('answers 404 for a registered module without a stat set yet', async () => {
+    // The registry knows 'sample' — the access test's stand-in module —
+    // but the stats engine has no stat set for it; the transient gap
+    // answers the same 404 (#262: consistent with the registry's
+    // 404 semantics).
+    const store = fakeStore({});
+    const { redis } = fakeRedis();
+    const service = serviceFor(store, redis, [], ['tv', 'movies', 'music', 'books', 'sample']);
+    const error = await service.moduleStats('sample').catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 404, code: 'not_found' });
+    expect(store.calls).toHaveLength(0);
+  });
+
+  it('answers a hidden module — dropping it is the overview’s exception (#510)', async () => {
+    let hiddenReads = 0;
+    const store = fakeStore({ tv: TV_ROWS }, [], [MOVIES_LIBRARY], { tv: TV_DETAIL });
+    const { redis } = fakeRedis();
+    const service = createStatsService({
+      store,
+      redis,
+      registry: fakeRegistry(['tv', 'movies', 'music', 'books']),
+      visibility: {
+        async getHidden() {
+          hiddenReads += 1;
+          return ['tv'];
+        },
+      } as unknown as ModuleVisibilityStore,
+      now: () => NOW,
+    });
+    const response = await service.moduleStats('tv');
+    expect(response).toMatchObject({ moduleId: 'tv', series: 10 });
+    // The module endpoint never consults the hidden list.
+    expect(hiddenReads).toBe(0);
   });
 });
