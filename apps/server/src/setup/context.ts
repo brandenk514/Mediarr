@@ -12,6 +12,7 @@ import type { LibraryScanTrigger } from '../library-scan/jobs.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
+import type { FsGate } from '../media-files/fs-gate.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { BackupScheduleStore } from '../backups/settings.js';
@@ -54,6 +55,14 @@ export interface AppDeps {
   rootFolderMonitor: RootFolderMonitor;
   /** Starts scans of root folders (#637), on their own queue. */
   libraryScanTrigger: LibraryScanTrigger;
+  /**
+   * The process's shared filesystem gate (#604): the root-folder monitor
+   * and the storage collector (#513) check through the same instance, so a
+   * dead network drive cannot use up the threads the rest of the server
+   * needs. One gate per process — a second would hand out the same threads
+   * again.
+   */
+  fsGate: FsGate;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
   backupService: BackupService;
   /** The stored outcome of the last backup attempt (#568): /status returns it. */
