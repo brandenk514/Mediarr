@@ -10,6 +10,7 @@ import { createApp, type AppDeps } from './app.js';
 import { createSession, DEFAULT_AUTH_EPOCH, type SessionStore } from './auth/sessions.js';
 import type { ServerConfig } from './config.js';
 import { createImportLock } from './download-import/lock.js';
+import { createApiTrafficMetrics } from './lib/api-traffic.js';
 import { createLogger } from './lib/logger.js';
 import { createModuleRegistry } from './modules/registry.js';
 
@@ -89,6 +90,8 @@ beforeAll(async () => {
     moduleCtx: {} as ModuleContext,
     metadataProviders: {} as AppDeps['metadataProviders'],
     startedAt: 0,
+    queue: {} as AppDeps['queue'],
+    apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
     backupService: {} as AppDeps['backupService'],
     backupStatus: {} as AppDeps['backupStatus'],
@@ -134,6 +137,9 @@ describe('route access', () => {
     for (const route of [...PUBLIC, ...SIGNED_IN]) {
       expect(routes).toContain(route);
     }
+    // The admin-only system stats (#266) must be enumerated — a route
+    // missing from this list is silently skipped by the 403 sweep below.
+    expect(routes).toContain('GET /stats/system');
   });
 
   it('turns signed-out callers away from everything but the public routes', async () => {

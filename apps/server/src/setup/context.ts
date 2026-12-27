@@ -1,9 +1,10 @@
 import type { Express, RequestHandler } from 'express';
 import { API_PREFIX, type BackupSchedule } from '@mediarr/shared';
-import type { JobName } from '@mediarr/queue';
+import type { createQueue, JobName } from '@mediarr/queue';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { MediarrDb } from '@mediarr/db';
 import type { Redis } from 'ioredis';
+import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
 import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
@@ -37,6 +38,14 @@ export interface AppDeps {
     | 'booksMetadataProvider'
   >;
   startedAt: number;
+  /** The process's BullMQ queue (#266): the system stats read whole-queue job counts from it. */
+  queue: ReturnType<typeof createQueue>;
+  /**
+   * The in-process API traffic aggregates (#266): the middleware counts
+   * every request beside the access log, the system stats read them. One
+   * instance per process — a second would split the aggregates.
+   */
+  apiTraffic: ApiTrafficMetrics;
   /** The worker's import lock: the manual retry (#281) must not overlap the sweep. */
   importLock: ImportLock;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
