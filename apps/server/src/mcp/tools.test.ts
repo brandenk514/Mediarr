@@ -506,6 +506,8 @@ describe('MCP read tools (issue #217)', () => {
       const getArtistWithAlbums = vi.fn(async () => null);
       const getAlbumWithTracks = vi.fn(async () => ({
         album: albumRow(),
+        artistName: 'Radiohead',
+        qualityProfileName: 'Lossless',
         tracks: [trackRow()],
       }));
       const deps = stubDeps({
@@ -521,6 +523,8 @@ describe('MCP read tools (issue #217)', () => {
       );
       expect(payload(result)).toMatchObject({
         album: { id: ALBUM_ID },
+        artistName: 'Radiohead',
+        qualityProfileName: 'Lossless',
         tracks: [{ id: TRACK_ID, title: 'Airbag' }],
       });
     });
@@ -541,6 +545,9 @@ describe('MCP read tools (issue #217)', () => {
       );
       const getBookWithEditions = vi.fn(async () => ({
         book,
+        authorName: 'Ursula K. Le Guin',
+        qualityProfileName: null,
+        coverUrl: null,
         editions: [bookEdition],
       }));
       const deps = stubDeps({
@@ -1296,7 +1303,13 @@ describe('MCP music and books add tools (issue #219)', () => {
       status: 'tracked',
       created: true,
       authorMonitored: false,
-      detail: { book, editions: [bookEdition] },
+      detail: {
+        book,
+        authorName: 'Ursula K. Le Guin',
+        qualityProfileName: null,
+        coverUrl: null,
+        editions: [bookEdition],
+      },
     }));
 
     const result = await tool(addDeps({ addBook }), 'add_book').run(

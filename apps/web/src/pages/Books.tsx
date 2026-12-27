@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { bookQualityBadgeText, wantedEditionLabel } from './book-helpers';
 import { ListLink } from '../components/ListLink';
+import { TitleLink } from '../components/TitleLink';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
 import { MonitoredDot } from '../components/StatusDot';
@@ -194,12 +195,12 @@ function WantedRow({ edition }: { edition: BookWantedEditionDto }) {
   const badge = bookQualityBadgeText(edition.quality);
   return (
     <li className="flex items-baseline gap-3 py-2.5 text-sm">
-      <ListLink
+      <TitleLink
         to={`/books/books/${edition.bookId}`}
         className="flex-1 truncate text-zinc-200 transition hover:text-zinc-100"
       >
         {edition.authorName} — {edition.bookTitle}
-      </ListLink>
+      </TitleLink>
       <span className="shrink-0 text-xs text-zinc-500">{wantedEditionLabel(edition)}</span>
       {badge !== null && (
         <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">

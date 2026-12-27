@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -15,7 +15,6 @@ vi.mock('../lib/api', async (importOriginal) => {
     api: {
       me: vi.fn(),
       musicAlbumDetail: vi.fn(),
-      musicArtistDetail: vi.fn(),
       musicReleasesSearch: vi.fn(),
       musicGrabRelease: vi.fn(),
       musicGrabs: vi.fn(),
@@ -71,6 +70,8 @@ function detailFixture(
       quality: null,
       createdAt: '2026-12-15T00:00:00.000Z',
     },
+    artistName: 'The Beatels',
+    qualityProfileName: null,
     tracks: [trackDto()],
     ...overrides,
   };
@@ -104,131 +105,151 @@ function grabDto(overrides: Partial<MusicGrabDto> = {}): MusicGrabDto {
 function renderDetail(user: UserDto = ADMIN) {
   vi.mocked(api.me).mockResolvedValue({ user });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const onUnknown = vi.fn();
+  render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <MemoryRouter initialEntries={['/music/albums/album-1']}>
           <Routes>
-            <Route path="/music/albums/:id" element={<AlbumDetail />} />
-            <Route path="/music/artists/:id" element={<p>Artist detail</p>} />
-            <Route path="/music" element={<p>Music grid</p>} />
+            <Route path="/music/albums/:id" element={<AlbumDetail onUnknown={onUnknown} />} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return { onUnknown };
+}
+
+/** Renders the album and opens its second tab. */
+async function openManage(user: UserDto = ADMIN) {
+  renderDetail(user);
+  const name = user.role === 'admin' ? 'Manage' : 'Details';
+  await userEvent.click(await screen.findByRole('tab', { name }));
+}
+
+/** What the Details list says next to a label. */
+function detailOf(label: string): HTMLElement {
+  return within(screen.getByText(label, { selector: 'dt' }).parentElement!).getByRole('definition');
 }
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
   vi.mocked(api.musicAlbumDetail).mockReset();
-  vi.mocked(api.musicArtistDetail).mockReset();
   vi.mocked(api.musicReleasesSearch).mockReset();
   vi.mocked(api.musicGrabRelease).mockReset();
   vi.mocked(api.musicGrabs).mockReset();
   vi.mocked(api.setAlbumMonitored).mockReset();
-  // Defaults: a loaded detail, the artist row resolved, empty search results.
+  // Defaults: a loaded detail, empty search results.
   vi.mocked(api.musicAlbumDetail).mockResolvedValue(detailFixture());
-  vi.mocked(api.musicArtistDetail).mockResolvedValue({
-    artist: {
-      id: 'artist-1',
-      artistMbid: 'b10bbbfc-cf9e-42e4-be9e-49eafdd54694',
-      name: 'The Beatels',
-      sortName: 'Beatels, The',
-      monitored: true,
-      path: null,
-      qualityProfileId: null,
-      artworkUrl: null,
-      createdAt: '2026-12-15T00:00:00.000Z',
-    },
-    albums: [],
-  });
   vi.mocked(api.musicReleasesSearch).mockResolvedValue({ results: [], errors: [] });
   vi.mocked(api.musicGrabRelease).mockResolvedValue(grabDto());
   vi.mocked(api.musicGrabs).mockResolvedValue({ grabs: [] });
   vi.mocked(api.setAlbumMonitored).mockResolvedValue({ albumId: 'album-1', monitored: false });
 });
 
-describe('album detail page (issue #42)', () => {
-  it('renders the album header with artist link, year and file state', async () => {
+describe('album pop-up (issue #591)', () => {
+  it('shows the album, a link to its artist, and whether it is in the library', async () => {
     renderDetail();
 
-    expect(await screen.findByRole('heading', { name: 'Please Please Me' })).toBeInTheDocument();
-    const artistLink = screen.getByRole('link', { name: 'The Beatels' });
-    expect(artistLink).toHaveAttribute('href', '/music/artists/artist-1');
-    expect(screen.getByText(/1963/)).toBeInTheDocument();
-    expect(screen.getByText('1 track · All files present')).toBeInTheDocument();
-    expect(
-      screen.getByText('MBID 4d5b1d6f-9d3a-4d31-8d5e-31a5b8f0c2b1'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '← Back to the artist' })).toHaveAttribute(
+    expect(await screen.findByRole('dialog', { name: 'Please Please Me' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to The Beatels' })).toHaveAttribute(
       'href',
       '/music/artists/artist-1',
     );
+    expect(screen.getByText('1963 album')).toBeVisible();
+    expect(screen.getByText('1 track')).toBeVisible();
+    expect(screen.getByText('In your library')).toBeVisible();
   });
 
-  it('counts missing files across tracks', async () => {
+  it.each([
+    [1, 1, true, 'In your library · 1 track without a file'],
+    [0, 2, true, 'No tracks in your library yet'],
+    [2, 0, false, 'In your library · Not monitored'],
+  ])('says so with %i files and %i without, monitored: %s', async (files, without, monitored, text) => {
+    const { album } = detailFixture();
     vi.mocked(api.musicAlbumDetail).mockResolvedValue(
       detailFixture({
-        tracks: [trackDto(), trackDto({ id: 'track-2', trackNumber: 2, filePath: null, quality: null })],
+        album: { ...album, monitored },
+        tracks: Array.from({ length: files + without }, (_, index) =>
+          trackDto({ id: `track-${index}`, filePath: index < files ? '/music/a.flac' : null }),
+        ),
       }),
     );
     renderDetail();
-
-    expect(await screen.findByText('2 tracks · 1/2 files present')).toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeVisible();
   });
 
-  it('renders the track list with positions, durations and format badges', async () => {
+  it('lists each track with its number, name, length and quality', async () => {
     vi.mocked(api.musicAlbumDetail).mockResolvedValue(
       detailFixture({
         tracks: [
           trackDto(),
-          trackDto({
-            id: 'track-2',
-            discNumber: 2,
-            trackNumber: 7,
-            title: 'Ob-La-Di, Ob-La-Da',
-            durationMs: 65_000,
-            quality: { format: 'mp3', bitrateKbps: 320, gradedFrom: 'filename' },
-          }),
-          trackDto({
-            id: 'track-3',
-            trackNumber: null,
-            title: null,
-            durationMs: null,
-            filePath: null,
-            quality: null,
-          }),
+          trackDto({ id: 't2', trackNumber: 2, quality: { format: 'mp3', bitrateKbps: 320, gradedFrom: 'filename' } }),
+          trackDto({ id: 't3', trackNumber: 3, title: null, quality: null }),
+          trackDto({ id: 't4', trackNumber: null, title: null, durationMs: null, filePath: null, quality: null }),
         ],
       }),
     );
     renderDetail();
 
-    expect(await screen.findByText('Love Me Do')).toBeInTheDocument();
-    expect(screen.getByText('01')).toBeInTheDocument();
-    expect(screen.getByText('2:04')).toBeInTheDocument();
-    expect(screen.getByText('FLAC')).toBeInTheDocument();
-    expect(screen.getByText('2-07')).toBeInTheDocument();
-    expect(screen.getByText('MP3 · 320kbps')).toBeInTheDocument();
-    // Unnumbered, untitled, file-less tracks stay honest: em dashes and
-    // a "No file" pill — never a guess.
-    expect(screen.getByText('Unknown title')).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(2);
-    expect(screen.getByText('No file')).toBeInTheDocument();
+    const rows = await screen.findAllByRole('listitem');
+    const tracks = rows.filter((row) => screen.getByRole('tabpanel').contains(row));
+    expect(tracks.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+      ['1', 'Love Me Do', '2:04', 'FLAC'],
+      ['2', 'Love Me Do', '2:04', 'MP3 · 320kbps'],
+      ['3', 'Track 3', '2:04', 'Ungraded'],
+      ['', 'Unknown title', '', 'No file'],
+    ]);
+    expect(screen.queryByRole('heading', { name: 'Disc 1' })).not.toBeInTheDocument();
   });
 
-  it('answers 404 with a specific sentence', async () => {
-    vi.mocked(api.musicAlbumDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+  it('names the discs when there are several, or when the only one is not the first', async () => {
+    const second = trackDto({ id: 'track-2', discNumber: 2, title: 'Yesterday' });
+    vi.mocked(api.musicAlbumDetail).mockResolvedValue(detailFixture({ tracks: [trackDto(), second] }));
     renderDetail();
+    const disc = (name: string) => screen.findByRole('list', { name });
+    expect(within(await disc('Disc 1')).getByText('Love Me Do')).toBeVisible();
+    expect(within(await disc('Disc 2')).getByText('Yesterday')).toBeVisible();
 
-    expect(await screen.findByText('Album not found.')).toBeInTheDocument();
+    cleanup();
+    vi.mocked(api.musicAlbumDetail).mockResolvedValue(detailFixture({ tracks: [second] }));
+    renderDetail();
+    expect(within(await disc('Disc 2')).getByText('Yesterday')).toBeVisible();
+  });
+
+  it('says so when it has no tracks', async () => {
+    vi.mocked(api.musicAlbumDetail).mockResolvedValue(detailFixture({ tracks: [] }));
+    renderDetail();
+    expect(await screen.findByText(/^No tracks yet\./)).toBeVisible();
+  });
+
+  it('keeps file paths to itself, as before', async () => {
+    await openManage();
+    expect(document.body).not.toHaveTextContent('/data/media');
+  });
+
+  it.each([
+    ['Lossless', 'Lossless, set on the artist'],
+    [null, 'Default profile, set on the artist'],
+  ])('says that the quality profile %s is set on the artist', async (qualityProfileName, text) => {
+    vi.mocked(api.musicAlbumDetail).mockResolvedValue(detailFixture({ qualityProfileName }));
+    await openManage(VIEWER);
+    expect(detailOf('Quality profile')).toHaveTextContent(text);
+    expect(detailOf('Files')).toHaveTextContent('1 of 1 track');
+    expect(detailOf('MusicBrainz ID')).toHaveTextContent('4d5b1d6f-9d3a-4d31-8d5e-31a5b8f0c2b1');
+  });
+
+  it('reports an album that does not exist', async () => {
+    vi.mocked(api.musicAlbumDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+    const { onUnknown } = renderDetail();
+    await waitFor(() => expect(onUnknown).toHaveBeenCalled());
   });
 });
 
 describe('album detail admin flows (issue #42)', () => {
   it('toggles album monitoring', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await openManage();
 
     const toggle = await screen.findByRole('button', { name: 'Monitored' });
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -241,16 +262,15 @@ describe('album detail admin flows (issue #42)', () => {
     vi.mocked(api.setAlbumMonitored).mockRejectedValue(
       new ApiError(404, { error: 'album_not_found' }),
     );
-    renderDetail();
+    await openManage();
 
     await user.click(await screen.findByRole('button', { name: 'Monitored' }));
     expect(await screen.findByText('Album not found.')).toBeInTheDocument();
   });
 
   it('hides the monitored toggle from non-admin users', async () => {
-    renderDetail(VIEWER);
+    await openManage(VIEWER);
 
-    expect(await screen.findByRole('heading', { name: 'Please Please Me' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
   });
 });
@@ -258,29 +278,13 @@ describe('album detail admin flows (issue #42)', () => {
 describe('album release search (issue #42)', () => {
   it('searches with the artist-and-album prefill', async () => {
     const user = userEvent.setup();
-    renderDetail();
+    await openManage();
 
-    // The prefill only switches to "artist album" once the artist row
-    // resolves — wait for the render that proves it landed.
-    expect(await screen.findByRole('link', { name: 'The Beatels' })).toBeInTheDocument();
     const input = screen.getByRole('textbox', { name: 'Release search query' });
     expect(input).toHaveValue('The Beatels Please Please Me');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
     expect(api.musicReleasesSearch).toHaveBeenCalledWith('The Beatels Please Please Me');
-  });
-
-  it('falls back to the album title alone while the artist row is unresolved', async () => {
-    // A promise that never settles keeps the artist query pending — the
-    // prefill must stay the album title alone. (A rejected promise would
-    // fire an unhandled rejection before react-query attaches.)
-    vi.mocked(api.musicArtistDetail).mockReturnValue(
-      new Promise<never>(() => undefined),
-    );
-    renderDetail();
-
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
-    expect(input).toHaveValue('Please Please Me');
   });
 });
 
@@ -306,11 +310,8 @@ describe('album grab capability (#161)', () => {
   it('grabs a searched release with the album scope and refreshes the history', async () => {
     const user = userEvent.setup();
     searchWithOneRelease();
-    renderDetail();
+    await openManage();
 
-    // Wait for the artist row first: the panel remounts on the resolved
-    // artist name, which would wipe an earlier search's results.
-    expect(await screen.findByRole('link', { name: 'The Beatels' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     await user.click(await screen.findByRole('button', { name: 'Grab' }));
 
@@ -331,7 +332,7 @@ describe('album grab capability (#161)', () => {
 
   it('renders the album grab history', async () => {
     vi.mocked(api.musicGrabs).mockResolvedValue({ grabs: [grabDto()] });
-    renderDetail();
+    await openManage();
 
     expect(await screen.findByRole('heading', { name: 'Grabs' })).toBeInTheDocument();
     expect(screen.getByText(GRAB_RELEASE_TITLE)).toBeInTheDocument();
@@ -342,7 +343,7 @@ describe('album grab capability (#161)', () => {
     vi.mocked(api.musicGrabs).mockResolvedValue({
       grabs: [grabDto({ status: 'failed', reason: 'no_root_folder' })],
     });
-    renderDetail();
+    await openManage();
 
     expect(await screen.findByText('Import failed: no_root_folder')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
@@ -354,11 +355,8 @@ describe('album grab capability (#161)', () => {
     vi.mocked(api.musicGrabRelease).mockRejectedValue(
       new ApiError(400, { error: 'not_grabbable' }),
     );
-    renderDetail();
+    await openManage();
 
-    // Wait for the artist row before searching (the panel remount wipes
-    // an earlier search's results).
-    expect(await screen.findByRole('link', { name: 'The Beatels' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     await user.click(screen.getByRole('button', { name: 'Grab' }));
 
@@ -368,12 +366,10 @@ describe('album grab capability (#161)', () => {
   it('hides the grab button and history from non-admin users', async () => {
     const user = userEvent.setup();
     searchWithOneRelease();
-    renderDetail(VIEWER);
+    await openManage(VIEWER);
 
     // The search itself stays user-scoped; only the acquisition surface
-    // is admin-only. Wait for the artist row before searching (the panel
-    // remount wipes an earlier search's results).
-    expect(await screen.findByRole('link', { name: 'The Beatels' })).toBeInTheDocument();
+    // is admin-only.
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     expect(await screen.findByText(GRAB_RELEASE_TITLE)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Grab' })).not.toBeInTheDocument();
