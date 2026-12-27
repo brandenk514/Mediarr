@@ -55,7 +55,7 @@ export function TileRow({
   return (
     <section aria-labelledby={titleId}>
       <div className="flex min-h-11 items-center justify-between gap-4 px-gutter">
-        <h2 id={titleId} className="text-[22px] leading-tight font-bold tracking-[-0.015em]">
+        <h2 id={titleId} className="text-[clamp(1.125rem,5vw,1.375rem)] leading-tight font-bold tracking-[-0.015em]">
           {title}
         </h2>
         {(room.back || room.forward) && (

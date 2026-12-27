@@ -31,6 +31,7 @@ const SIGNED_IN = [
   'GET /stats/overview',
   'GET /stats/history',
   'GET /stats/:module',
+  'GET /home',
   'GET /modules/sample/things',
 ];
 

@@ -64,7 +64,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats` | mixed — health is public, `stats` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home` | mixed — health is public, `stats` and `home` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -89,7 +89,7 @@ across module pages:
 
 | Tab | Contents |
 |---|---|
-| **General** | account (change password), module visibility (#166) and About (version, API prefix) |
+| **General** | account (change password), module visibility (#166), system health and About (version, API prefix) |
 | **Infrastructure** | media servers, libraries, root folders, indexers, download clients, download import |
 | **Users** | user management |
 | **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
@@ -103,15 +103,15 @@ no tab. Non-admins see every tab; each admin-only section shows its
 Module visibility (#166) is a **global setting**: the hidden-module list
 lives under the `modules.hidden` settings key and is served by
 `/api/v1/modules/visibility` — readable by any signed-in user (the web
-renders its navigation, dashboard cards and module tabs from it),
-admin-only to write. Hiding is presentational: direct URLs, module APIs and
+renders its navigation and module tabs from it), admin-only to write. Hiding is presentational: direct URLs, module APIs and
 background jobs keep working for hidden modules, and the registry listing
-stays unfiltered so an admin can always un-hide. The documented
-server-side exceptions are the statistics surface (#261/#263, decision
-#510): hidden modules drop out of `/api/v1/stats/overview` and its totals
-and of `/api/v1/stats/history`'s default module scope, while
-`/api/v1/stats/:module` — and history asked for one module by name — still
-answer for a hidden module, like every other module surface. The daily
+stays unfiltered so an admin can always un-hide. The server
+leaves hidden modules out of its cross-module answers only: they have no row
+on Home (`/api/v1/home`, #587) and are never featured there; hidden modules
+drop out of `/api/v1/stats/overview` and its totals and of
+`/api/v1/stats/history`'s default module scope (#261/#263, decision #510),
+while `/api/v1/stats/:module` — and history asked for one module by name —
+still answer for a hidden module, like every other module surface. The daily
 `stats.snapshot` job likewise records hidden modules, so un-hiding one
 leaves no gap in its charts.
 
