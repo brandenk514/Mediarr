@@ -76,6 +76,7 @@ function emptyStats(): SystemStatsResponseDto {
       process: { rssBytes: 0, heapUsedBytes: 0, heapTotalBytes: 0 },
       cgroup: { memoryCurrentBytes: null, memoryLimitBytes: null, cpuUsageMs: null, cpuThrottledMs: null },
     },
+    storage: { filesystems: [], unavailable: [] },
   };
 }
 

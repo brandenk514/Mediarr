@@ -1,6 +1,8 @@
 import { createModuleVisibilityStore } from '../modules/visibility.js';
+import { createRootFolderStore } from '../root-folders/store.js';
 import { statsRoutes } from '../stats/routes.js';
 import { createStatsService } from '../stats/service.js';
+import { createStorageCollector } from '../stats/storage.js';
 import { createStatsStore } from '../stats/store.js';
 import { createSystemStatsService } from '../stats/system.js';
 import { systemStatsRoutes } from '../stats/system-routes.js';
@@ -16,12 +18,20 @@ import type { AppDeps, Routes } from './context.js';
  * instead of a module 404.
  */
 export function setupStats(routes: Routes, deps: AppDeps): void {
+  const rootFolders = createRootFolderStore(deps.db);
   routes.admin('/stats/system', systemStatsRoutes({
     service: createSystemStatsService({
       db: deps.db,
       redis: deps.redis,
       queue: deps.queue,
       apiTraffic: deps.apiTraffic,
+      // Every configured root folder is measured, hidden modules included
+      // (#166): the admin infrastructure view is not a user-facing surface,
+      // and a hidden module's folders still fill the disk (#513).
+      storage: createStorageCollector({
+        listRootFolders: async () =>
+          (await rootFolders.list()).map(({ moduleId, path }) => ({ moduleId, path })),
+      }),
     }),
   }));
 

@@ -407,6 +407,20 @@ describe('system stats DTOs (issue #266)', () => {
         cpuThrottledMs: 0,
       },
     },
+    storage: {
+      filesystems: [
+        {
+          totalBytes: 480_103_094_400,
+          usedBytes: 210_000_000_000,
+          availableBytes: 250_103_094_400,
+          rootFolders: [
+            { path: '/media/movies', moduleId: 'movies' },
+            { path: '/media/tv', moduleId: 'tv' },
+          ],
+        },
+      ],
+      unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'missing' }],
+    },
   };
 
   it('accepts a full system-stats response', () => {
@@ -435,6 +449,7 @@ describe('system stats DTOs (issue #266)', () => {
           cpuThrottledMs: null,
         },
       },
+      storage: systemStats.storage,
     };
     expect(SYSTEM_STATS_RESPONSE_DTO.parse(degraded)).toMatchObject({
       postgres: { cacheHitRatio: null },
@@ -462,6 +477,34 @@ describe('system stats DTOs (issue #266)', () => {
         queue: systemStats.queue,
         apiTraffic: systemStats.apiTraffic,
         server: systemStats.server,
+        storage: systemStats.storage,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects a storage section with an unknown reason, a negative figure or a missing list (#513)', () => {
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        storage: {
+          filesystems: [],
+          unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'gone' }],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        storage: {
+          filesystems: [{ totalBytes: -1, usedBytes: 0, availableBytes: 0, rootFolders: [] }],
+          unavailable: [],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        storage: { filesystems: [] },
       }).success,
     ).toBe(false);
   });

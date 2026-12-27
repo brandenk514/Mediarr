@@ -3207,9 +3207,67 @@ export const SYSTEM_SERVER_STATS_DTO = z.object({
 export type SystemServerStatsDto = z.infer<typeof SYSTEM_SERVER_STATS_DTO>;
 
 /**
+ * Why a root folder could not be measured (#513). The codes are static —
+ * the wire never carries an errno or a filesystem message — and each one
+ * degrades a single folder: the storage section answers with the folders it
+ * measured plus these, and never fails the reading over one of them.
+ * `unresponsive` is the collector's own timeout, not an errno.
+ */
+export const STORAGE_FOLDER_REASON = z.enum([
+  'missing',
+  'unmounted',
+  'unreadable',
+  'unresponsive',
+  'error',
+]);
+export type StorageFolderReason = z.infer<typeof STORAGE_FOLDER_REASON>;
+
+/** A configured root folder as the storage section lists it (#513). */
+export const SYSTEM_STORAGE_ROOT_FOLDER_DTO = z.object({
+  path: z.string(),
+  moduleId: ROOT_FOLDER_MODULE,
+});
+export type SystemStorageRootFolderDto = z.infer<typeof SYSTEM_STORAGE_ROOT_FOLDER_DTO>;
+
+/**
+ * One filesystem the root folders live on (#513): whole-filesystem figures,
+ * `df`'s own arithmetic, because folders sharing a device share one entry —
+ * one disk with four media folders is counted once. `availableBytes` is the
+ * space the server's user can still write (`bavail`, not `bfree`), which is
+ * what makes the totals agree with `df` inside the container.
+ */
+export const SYSTEM_STORAGE_FILESYSTEM_DTO = z.object({
+  totalBytes: STATS_COUNT,
+  usedBytes: STATS_COUNT,
+  availableBytes: STATS_COUNT,
+  rootFolders: z.array(SYSTEM_STORAGE_ROOT_FOLDER_DTO),
+});
+export type SystemStorageFilesystemDto = z.infer<typeof SYSTEM_STORAGE_FILESYSTEM_DTO>;
+
+/** A root folder the collector could not measure, with its static reason (#513). */
+export const SYSTEM_STORAGE_UNAVAILABLE_DTO = SYSTEM_STORAGE_ROOT_FOLDER_DTO.extend({
+  reason: STORAGE_FOLDER_REASON,
+});
+export type SystemStorageUnavailableDto = z.infer<typeof SYSTEM_STORAGE_UNAVAILABLE_DTO>;
+
+/**
+ * The storage section (#513): the disk space behind the configured root
+ * folders, measured with statfs over each path — the Docker tier's volume
+ * figures (#267) never see bind-mounted media, which is where most installs
+ * keep their largest filesystem. A folder that cannot be measured rides in
+ * `unavailable` with a reason code instead of failing the reading.
+ */
+export const SYSTEM_STORAGE_DTO = z.object({
+  filesystems: z.array(SYSTEM_STORAGE_FILESYSTEM_DTO),
+  unavailable: z.array(SYSTEM_STORAGE_UNAVAILABLE_DTO),
+});
+export type SystemStorageDto = z.infer<typeof SYSTEM_STORAGE_DTO>;
+
+/**
  * System stats response (#266): one section per in-app collector, read at
  * request time — nothing here is cached or sampled beyond the traffic
- * middleware's own ring. Version and uptime stay on `/health`.
+ * middleware's own ring. Version and uptime stay on `/health`. New sections
+ * arrive additively; storage (#513) is the second.
  */
 export const SYSTEM_STATS_RESPONSE_DTO = z.object({
   postgres: SYSTEM_POSTGRES_STATS_DTO,
@@ -3217,6 +3275,7 @@ export const SYSTEM_STATS_RESPONSE_DTO = z.object({
   queue: SYSTEM_QUEUE_STATS_DTO,
   apiTraffic: SYSTEM_API_TRAFFIC_DTO,
   server: SYSTEM_SERVER_STATS_DTO,
+  storage: SYSTEM_STORAGE_DTO,
 });
 export type SystemStatsResponseDto = z.infer<typeof SYSTEM_STATS_RESPONSE_DTO>;
 
