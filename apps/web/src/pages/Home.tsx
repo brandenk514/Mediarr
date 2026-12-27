@@ -13,6 +13,7 @@ import { InfoIcon } from '../components/icons';
 import { PosterTile, type TileShape } from '../components/PosterTile';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TileRow } from '../components/TileRow';
+import { TitleLink } from '../components/TitleLink';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { usePageTitle } from '../lib/page-title';
@@ -76,10 +77,13 @@ function Featured({ title }: { title: HomeFeaturedDto }) {
           <p className="line-clamp-2 text-lg leading-normal text-ink">{title.overview}</p>
         )}
         <p className="text-base font-semibold">{facts(t, title).join(' · ')}</p>
-        <Link to={titleAddress(title.kind, title.id)} className={buttonClass('neutral', 'large')}>
+        <TitleLink
+          to={titleAddress(title.kind, title.id)}
+          className={buttonClass('neutral', 'large')}
+        >
           <InfoIcon />
           {t('home.featured.moreInfo')}
-        </Link>
+        </TitleLink>
       </div>
     </section>
   );

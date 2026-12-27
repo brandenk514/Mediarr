@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { Link, type LinkProps } from 'react-router-dom';
+import type { LinkProps } from 'react-router-dom';
 import { ArtworkImage } from './ArtworkImage';
 import { ProgressTrack } from './ProgressBar';
+import { TitleLink } from './TitleLink';
 
 /**
  * `wide` for TV and movies, `square` for albums, audiobooks and podcasts,
@@ -27,11 +28,12 @@ type Caption =
   /** Missing or on the way. The caption has to say which. */
   | { caption: string; dimmed: boolean };
 
-const INITIAL_CLASS =
+/** The look of a title's first letter, where it has no artwork at all. */
+export const INITIAL_CLASS =
   'grid size-full place-items-center bg-control text-4xl font-bold text-ink-soft';
 
 /** An upright poster in a wide tile: whole, on a blurred copy of itself. */
-function PosterInWideTile({ poster, title }: { poster: string; title: string }) {
+export function PosterInWideTile({ poster, title }: { poster: string; title: string }) {
   return (
     <span className="relative block size-full overflow-hidden">
       <img
@@ -71,7 +73,7 @@ export function PosterTile({
   artwork: string | null;
   /** For a `wide` tile: stands in when there is no wide artwork, or it doesn't load. */
   poster?: string | null;
-  to: LinkProps['to'];
+  to: string;
   state?: LinkProps['state'];
   captionTone?: keyof typeof CAPTION_CLASS;
   progress?: { percent: number; of: 'watched' | 'listened' | 'read' | 'downloaded' };
@@ -80,7 +82,7 @@ export function PosterTile({
 }) {
   return (
     <div>
-      <Link
+      <TitleLink
         to={to}
         state={state}
         className={`group relative block rounded-[5px] ${shape === 'round' ? 'text-center' : ''}`}
@@ -118,7 +120,7 @@ export function PosterTile({
             </span>
           )}
         </span>
-      </Link>
+      </TitleLink>
       {action && <div className="mt-2 grid">{action}</div>}
     </div>
   );

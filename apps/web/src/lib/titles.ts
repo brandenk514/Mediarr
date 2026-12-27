@@ -13,7 +13,7 @@ export const KIND_SHAPE: Record<TitleKind, TileShape> = {
   book: 'book',
 };
 
-/** The title's own page, until its pop-up replaces it (#589 to #591). */
+/** The title's own address: a pop-up (`lib/pop-up.ts`), or a page until #590 and #591. */
 export function titleAddress(kind: TitleKind, id: string): string {
   switch (kind) {
     case 'series':

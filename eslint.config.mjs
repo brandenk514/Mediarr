@@ -18,7 +18,10 @@ export default tseslint.config(
   // files here as they are converted, and new components from the start.
   {
     files: [
+      'apps/web/src/components/TitleLink.tsx',
+      'apps/web/src/components/TitlePopUp.tsx',
       'apps/web/src/pages/Home.tsx',
+      'apps/web/src/pages/MovieDetail.tsx',
       'apps/web/src/pages/Search.tsx',
       'apps/web/src/pages/SignIn.tsx',
     ],
@@ -39,7 +42,7 @@ export default tseslint.config(
           'object-properties': { exclude: ['[A-Z_-]+', 'queryKey'] },
           callees: { exclude: ['t', 'form.get'] },
           'jsx-attributes': {
-            exclude: ['className', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],
+            exclude: ['className', 'imageClassName', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],
           },
         },
       ],
