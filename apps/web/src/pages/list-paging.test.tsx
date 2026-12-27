@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import type { MovieLibraryItemDto } from '@mediarr/shared';
+import type { MovieLibraryItemDto, MusicArtistDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { BackToList } from '../components/ListLink';
 import Books from './Books';
@@ -94,7 +94,9 @@ function renderAt(url: string, page: ReactNode) {
         <Routes>
           <Route path="/list" element={page} />
           <Route path="/movies" element={page} />
-          <Route path="/movies/:id" element={<BackToList to="/movies">Back to movies</BackToList>} />
+          <Route path="/movies/:id" element={<p>Movie</p>} />
+          <Route path="/music" element={page} />
+          <Route path="/music/artists/:id" element={<BackToList to="/music">Back to music</BackToList>} />
           <Route path="/start" element={<p>Start</p>} />
         </Routes>
         <Url />
@@ -262,15 +264,20 @@ describe('a list that fails to load', () => {
 });
 
 describe('leaving a list and coming back', () => {
-  it.each(['Browser back', '← Back to movies'])('%s keeps the search and page', async (back) => {
-    const user = renderAt('/movies?q=Movie&page=2', <Movies />);
-    await user.click(await screen.findByRole('link', { name: /Movie 61\b/ }));
-    expect(url()).toBe('/movies/movie-61');
+  it.each(['Browser back', '← Back to music'])('%s keeps the search and page', async (back) => {
+    const artist: MusicArtistDto = {
+      id: 'artist-61', artistMbid: null, name: 'Artist 61', sortName: null, artworkUrl: null,
+      monitored: true, path: null, qualityProfileId: null, createdAt: '2026-12-13T00:00:00.000Z',
+    };
+    vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [artist], total: 125 });
+    const user = renderAt('/music?q=Artist&page=2', <Music />);
+    await user.click(await screen.findByRole('link', { name: /Artist 61\b/ }));
+    expect(url()).toBe('/music/artists/artist-61');
 
     await user.click(screen.getByText(back));
-    expect(await screen.findByText('Movie 61')).toBeInTheDocument();
-    expect(url()).toBe('/movies?q=Movie&page=2');
-    expect(screen.getByRole('searchbox')).toHaveValue('Movie');
+    expect(await screen.findByText('Artist 61')).toBeInTheDocument();
+    expect(url()).toBe('/music?q=Artist&page=2');
+    expect(screen.getByRole('searchbox')).toHaveValue('Artist');
   });
 
   it('starts another view without the search', async () => {

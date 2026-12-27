@@ -42,6 +42,26 @@
     "series": "Series",
     "seriesFrom": "{{year}} series"
   },
+  "movie": {
+    "details": {
+      "collection": "Collection",
+      "defaultProfile": "Default profile",
+      "file": "File",
+      "folder": "Folder",
+      "match": "TMDB",
+      "matched": "Matched",
+      "onDisk": "On disk",
+      "profile": "Quality profile",
+      "title": "Details"
+    },
+    "error": "Could not load the movie.",
+    "inLibrary": "In your library",
+    "loading": "Loading movie…",
+    "manage": "Manage",
+    "needsIdentify": "Needs identify",
+    "noFile": "No file yet",
+    "notMonitored": "Not monitored"
+  },
   "search": {
     "error": "Could not search your library.",
     "found_one": "{{count}} title found for “{{query}}”.",
