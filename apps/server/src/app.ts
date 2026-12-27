@@ -19,6 +19,7 @@ import { setupModules } from './setup/modules.js';
 import { setupMovies } from './setup/movies.js';
 import { setupMusic } from './setup/music.js';
 import { setupRootFolders } from './setup/root-folders.js';
+import { setupStats } from './setup/stats.js';
 import { setupTv } from './setup/tv.js';
 
 export type { AppDeps } from './setup/context.js';
@@ -68,6 +69,7 @@ export function createApp(deps: AppDeps): Express {
   setupMusic(routes, deps);
   setupBooks(routes, deps);
   setupModules(routes, deps);
+  setupStats(routes, deps);
 
   setupErrors(app, deps.logger);
   return app;

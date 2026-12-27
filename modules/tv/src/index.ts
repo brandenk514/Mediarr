@@ -65,6 +65,8 @@ export {
 export {
   createTvCalendarStore,
   toCalendarEpisodeDto,
+  tvMissingEpisodes,
+  tvTrackedEpisodes,
   type TvCalendarEpisodeRow,
   type TvCalendarStore,
 } from './calendar/store.js';

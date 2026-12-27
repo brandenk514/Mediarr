@@ -1,6 +1,50 @@
-import { and, asc, eq, exists, inArray, isNull, notExists, or } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, isNull, notExists, or, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
+
+/**
+ * The tracked-album population (#510): albums of monitored artists, the
+ * album itself monitored (#297's scope) — the base the have/missing counts
+ * run over. Exported as a condition builder so the statistics overview
+ * (#261) counts with the sweep's rule instead of a copy that can drift.
+ */
+export function trackedAlbums(): SQL {
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(
+    eq(schema.musicArtists.monitored, true),
+    eq(schema.musicAlbums.monitored, true),
+  ) as SQL;
+}
+
+/**
+ * The missing-album rule the sweep uses (#510's music rule): tracked, not
+ * matched to a synced media-server item — #26's posture: media-item-linked
+ * rows are managed by the sync/attribution flow, never auto-searched — and
+ * carrying at least one track without a file, or no tracks at all (a synced
+ * container without track items is missing too; #161). Exported without the
+ * sweep's search cooldown so the statistics overview (#261) counts with it.
+ * The db builds the track-level EXISTS subqueries the rule needs.
+ */
+export function missingAlbums(db: MediarrDb): SQL {
+  const albums = schema.musicAlbums;
+  const tracks = schema.musicTracks;
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(
+    trackedAlbums(),
+    isNull(albums.mediaItemId),
+    or(
+      notExists(
+        db.select({ trackId: tracks.id }).from(tracks).where(eq(tracks.albumId, albums.id)),
+      ),
+      exists(
+        db
+          .select({ trackId: tracks.id })
+          .from(tracks)
+          .where(and(eq(tracks.albumId, albums.id), isNull(tracks.filePath))),
+      ),
+    ),
+  ) as SQL;
+}
 
 /**
  * Persistence surface for the wanted-album sweep (#161): which albums are
@@ -51,7 +95,6 @@ export interface MusicWantedStore {
 export function createMusicWantedStore(db: MediarrDb): MusicWantedStore {
   const albums = schema.musicAlbums;
   const artists = schema.musicArtists;
-  const tracks = schema.musicTracks;
 
   return {
     async listWanted(cooldownBefore, limit, excludeIds) {
@@ -67,24 +110,7 @@ export function createMusicWantedStore(db: MediarrDb): MusicWantedStore {
         .innerJoin(artists, eq(albums.artistId, artists.id))
         .where(
           and(
-            eq(artists.monitored, true),
-            eq(albums.monitored, true),
-            isNull(albums.mediaItemId),
-            // The missing check: a track without a file, or no tracks.
-            or(
-              notExists(
-                db
-                  .select({ trackId: tracks.id })
-                  .from(tracks)
-                  .where(eq(tracks.albumId, albums.id)),
-              ),
-              exists(
-                db
-                  .select({ trackId: tracks.id })
-                  .from(tracks)
-                  .where(and(eq(tracks.albumId, albums.id), isNull(tracks.filePath))),
-              ),
-            ),
+            missingAlbums(db),
             dueForSearch(albums, cooldownBefore, excludeIds),
           ),
         )

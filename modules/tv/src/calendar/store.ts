@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, isNull, lte, lt, ne } from 'drizzle-orm';
+import { and, asc, count, eq, gte, isNull, lte, lt, ne, type SQL } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   TV_EPISODE_QUALITY,
@@ -79,6 +79,42 @@ export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpiso
   };
 }
 
+/**
+ * The TV page's tracked-episode population (#510): aired, monitored and
+ * outside season 0 — the base rule the missing list counts over. Exported
+ * as a condition builder so other surfaces (the statistics overview, #261)
+ * count with the same rule instead of a copy that can drift (#510: "reuse
+ * or extract the existing conditions").
+ */
+export function tvTrackedEpisodes(now: Date): SQL {
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(
+    lt(schema.tvEpisodes.airDate, now),
+    eq(schema.tvEpisodes.monitored, true),
+    ne(schema.tvSeasons.seasonNumber, 0),
+  ) as SQL;
+}
+
+/**
+ * Sonarr's missing definition (#510's TV rule): the tracked population with
+ * no file linked — mediaItemId and filePath both null. Unaired or
+ * unmonitored episodes are never "missing"; episode air date drives this,
+ * not the series-level monitored flag. Specials (season 0) are left out
+ * like the wanted sweep leaves them out (#297): rows tracked before that
+ * rule are still monitored, and nothing in the UI can change it. The
+ * calendar's /missing list and the statistics count with this one rule;
+ * the wanted sweep adds its own scope on top (#297). A search looks at the
+ * series and episode titles on top of it.
+ */
+export function tvMissingEpisodes(now: Date): SQL {
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(
+    tvTrackedEpisodes(now),
+    isNull(schema.tvEpisodes.mediaItemId),
+    isNull(schema.tvEpisodes.filePath),
+  ) as SQL;
+}
+
 export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
   // Built per query so constructing the store never touches ctx.db — the
   // module builds it eagerly at router creation.
@@ -112,11 +148,7 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
 
   function isMissing(now: Date, q?: string) {
     return and(
-      lt(schema.tvEpisodes.airDate, now),
-      eq(schema.tvEpisodes.monitored, true),
-      ne(schema.tvSeasons.seasonNumber, 0),
-      isNull(schema.tvEpisodes.mediaItemId),
-      isNull(schema.tvEpisodes.filePath),
+      tvMissingEpisodes(now),
       containsText(q, schema.tvSeries.title, schema.tvEpisodes.title),
     );
   }
