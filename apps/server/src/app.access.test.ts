@@ -87,6 +87,8 @@ beforeAll(async () => {
     metadataProviders: {} as AppDeps['metadataProviders'],
     startedAt: 0,
     importLock: createImportLock(),
+    backupService: {} as AppDeps['backupService'],
+    backupStatus: {} as AppDeps['backupStatus'],
     enqueueJob: vi.fn(),
   });
   for (const [path, ...handlers] of use.mock.calls as unknown[][]) {

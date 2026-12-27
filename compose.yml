@@ -49,8 +49,11 @@ services:
     # downloads and root folders under it (e.g. /data/downloads, /data/media).
     # The directory must be writable by the server's "node" user (UID 1000).
     # Setup guide: docs/operations/deployment.md
-    # volumes:
-    #   - ${MEDIARR_DATA_DIR:?MEDIARR_DATA_DIR must point at the shared host directory}:/data
+    volumes:
+      # - ${MEDIARR_DATA_DIR:?MEDIARR_DATA_DIR must point at the shared host directory}:/data
+      # Backups land on their own volume (#568). Keep this line: without it
+      # they stay inside the container and disappear on the next upgrade.
+      - backups:/var/backups/mediarr
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,3 +74,4 @@ services:
 
 volumes:
   pgdata:
+  backups:

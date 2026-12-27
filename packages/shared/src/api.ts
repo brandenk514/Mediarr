@@ -2807,3 +2807,65 @@ export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
   libraries: z.array(STATS_LIBRARY_SYNC_DTO),
 });
 export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;
+
+/**
+ * One backup as the admin API lists and downloads it (#568). A finished
+ * run carries its manifest: version stamps and the time it completed. A
+ * dump whose manifest is missing — a backup copied back from another
+ * machine for a restore (#569) — is listed too, by its file alone: the
+ * size and the file's own time, with the versions unknown (null).
+ */
+export const BACKUP_DTO = z.object({
+  name: z.string(),
+  /** Full ISO-8601 timestamp of the completed backup; a manifest-less dump
+   * carries its file's modification time instead. */
+  createdAt: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  mediarrVersion: z.string().nullable(),
+  /** Count of applied database migrations at backup time. */
+  schemaVersion: z.number().int().nonnegative().nullable(),
+  postgresVersion: z.string().nullable(),
+});
+export type BackupDto = z.infer<typeof BACKUP_DTO>;
+
+/**
+ * What a backup contains — and the one thing it cannot (#568): the dump
+ * carries password hashes and CREDENTIAL_KEY-encrypted credentials, but
+ * never the key itself. The API states this so the settings section
+ * (#571) warns from the server's own words instead of copying them.
+ */
+export const BACKUP_INFO_DTO = z.object({
+  credentialKeyIncluded: z.literal(false),
+  note: z.string(),
+});
+export type BackupInfoDto = z.infer<typeof BACKUP_INFO_DTO>;
+
+/**
+ * The outcome of the last backup attempt (#568), stored in the settings
+ * table: the create request answers 202 before the dump runs, so the
+ * result has to outlive the job — a full disk, a failed dump or a version
+ * mismatch must stay visible. #570 and #571 read it from there.
+ */
+export const BACKUP_LAST_RESULT_DTO = z.object({
+  /** Full ISO-8601 timestamp of when the attempt ended. */
+  at: z.string(),
+  ok: z.boolean(),
+  /** The static failure code; null when the attempt succeeded. */
+  code: z.string().nullable(),
+});
+export type BackupLastResultDto = z.infer<typeof BACKUP_LAST_RESULT_DTO>;
+
+/**
+ * Backup health as the admin API reports it (#568, #571): whether a dump is
+ * running now, the last finished attempt, and static warnings about the
+ * backup directory itself — a directory baked into the image loses its
+ * backups at the next upgrade, and nothing else in Mediarr would say so.
+ */
+export const BACKUP_STATUS_DTO = z.object({
+  running: z.boolean(),
+  /** The last finished attempt; null when none ran or its record is unreadable. */
+  lastResult: BACKUP_LAST_RESULT_DTO.nullable(),
+  /** Static warning codes, e.g. backup_dir_not_mounted. */
+  warnings: z.array(z.string()),
+});
+export type BackupStatusDto = z.infer<typeof BACKUP_STATUS_DTO>;

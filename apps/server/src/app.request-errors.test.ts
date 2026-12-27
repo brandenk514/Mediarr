@@ -31,6 +31,7 @@ const CONFIG: ServerConfig = {
   loginRateLimitWindowSeconds: 900,
   loginLockoutBaseSeconds: 60,
   loginLockoutMaxSeconds: 3600,
+  backupDir: 'unused-in-tests',
 };
 
 // Nothing below reaches a route handler: the two error cases die inside
@@ -55,6 +56,8 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     metadataProviders: {} as unknown as AppDeps['metadataProviders'],
     startedAt: 0,
     importLock: createImportLock(),
+    backupService: {} as unknown as AppDeps['backupService'],
+    backupStatus: {} as unknown as AppDeps['backupStatus'],
     enqueueJob: vi.fn(),
   });
   const listening = app.listen(0, '127.0.0.1');

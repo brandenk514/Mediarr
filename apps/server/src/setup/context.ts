@@ -11,6 +11,8 @@ import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
 import type { SessionStore } from '../auth/sessions.js';
+import type { BackupService } from '../backups/service.js';
+import type { BackupStatusStore } from '../backups/status.js';
 
 export interface AppDeps {
   db: MediarrDb;
@@ -36,6 +38,10 @@ export interface AppDeps {
   startedAt: number;
   /** The worker's import lock: the manual retry (#281) must not overlap the sweep. */
   importLock: ImportLock;
+  /** The backup engine (#568): routes list/download/delete; the worker creates. */
+  backupService: BackupService;
+  /** The stored outcome of the last backup attempt (#568): /status returns it. */
+  backupStatus: BackupStatusStore;
   /**
    * Enqueues a background job and returns the (possibly deduplicated) job
    * id. Distinct from moduleCtx.enqueueJob because sync triggers pass BullMQ

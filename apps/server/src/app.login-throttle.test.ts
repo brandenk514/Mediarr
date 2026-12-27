@@ -32,6 +32,7 @@ const CONFIG: ServerConfig = {
   loginRateLimitWindowSeconds: WINDOW_SECONDS,
   loginLockoutBaseSeconds: 60,
   loginLockoutMaxSeconds: 3600,
+  backupDir: 'unused-in-tests',
 };
 
 interface Counter {
@@ -125,6 +126,8 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     metadataProviders: {} as unknown as AppDeps['metadataProviders'],
     startedAt: 0,
     importLock: createImportLock(),
+    backupService: {} as unknown as AppDeps['backupService'],
+    backupStatus: {} as unknown as AppDeps['backupStatus'],
     enqueueJob: vi.fn(),
   });
   const listening = app.listen(0, '127.0.0.1');

@@ -36,6 +36,10 @@ const EnvSchema = z.object({
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.string().trim().min(1).max(256).optional(),
   ),
+  // Directory pg_dump writes backups into (#568). The compose stack mounts a
+  // dedicated volume here; an install without it still starts — the backup
+  // routes answer a clear storage-unavailable code until one appears.
+  BACKUP_DIR: z.string().min(1).default('/var/backups/mediarr'),
 });
 
 export interface ServerConfig {
@@ -53,6 +57,7 @@ export interface ServerConfig {
   adminPassword?: string;
   credentialKey?: string;
   tmdbApiKey?: string;
+  backupDir: string;
 }
 
 export class ConfigValidationError extends Error {
@@ -98,6 +103,8 @@ function fixHintFor(variable: string): string {
       return 'CREDENTIAL_KEY: must be 64 hex characters (openssl rand -hex 32)';
     case 'TMDB_API_KEY':
       return 'TMDB_API_KEY: must be 1-256 characters';
+    case 'BACKUP_DIR':
+      return 'BACKUP_DIR: must be a non-empty path';
     default:
       return 'invalid value — see docs/configuration.md';
   }
@@ -126,5 +133,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     adminPassword: e.ADMIN_PASSWORD,
     credentialKey: e.CREDENTIAL_KEY,
     tmdbApiKey: e.TMDB_API_KEY,
+    backupDir: e.BACKUP_DIR,
   };
 }
