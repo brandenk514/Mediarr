@@ -6,7 +6,11 @@ import {
   type TmdbTransport,
 } from '@mediarr/tmdb';
 import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
-import { MovieMetadataError, type MovieMetadataProvider } from './types.js';
+import {
+  MovieMetadataError,
+  type MovieCountryReleaseDates,
+  type MovieMetadataProvider,
+} from './types.js';
 
 export type { TmdbFetch, TmdbFetchResponse } from '@mediarr/tmdb';
 
@@ -98,6 +102,57 @@ function toNullable(value: string | null | undefined): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+// The per-country release dates (#519), asked for at
+// /movie/{id}/release_dates. TMDB groups the dates by country; each entry
+// carries the documented release types: 1 Premiere, 2 Theatrical (limited),
+// 3 Theatrical, 4 Digital, 5 Physical, 6 TV.
+const releaseDatesResponseSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        iso_3166_1: nullableString,
+        release_dates: z
+          .array(
+            z.object({
+              release_date: nullableString,
+              type: z.number().nullish(),
+            }),
+          )
+          .nullish(),
+      }),
+    )
+    .nullish(),
+});
+
+/** The theatrical family: every kind of cinema screening counts as the cinema date. */
+const THEATRICAL_RELEASE_TYPES = new Set([1, 2, 3]);
+const DIGITAL_RELEASE_TYPE = 4;
+const PHYSICAL_RELEASE_TYPE = 5;
+
+const RELEASE_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * TMDB reports release dates as "YYYY-MM-DDT00:00:00.000Z" (older bodies
+ * carry the bare date). The released rule works on calendar days, so the
+ * date part is what gets stored — validated by round-trip like
+ * toReleaseYear, so a calendar-invalid date is unknown, never a wrong day.
+ */
+function toReleaseDateOnly(value: string | null): string | null {
+  if (value === null) return null;
+  const datePart = value.slice(0, 10);
+  if (!RELEASE_DATE_ONLY.test(datePart)) return null;
+  const parsed = new Date(`${datePart}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart) {
+    return null;
+  }
+  return datePart;
+}
+
+/** The earliest of two YYYY-MM-DD dates (they sort chronologically). */
+function earlierDate(current: string | null, candidate: string): string {
+  return current === null || candidate < current ? candidate : current;
+}
+
 function toImageUrl(path: string | null): string | null {
   return path === null ? null : `${TMDB_IMAGE_BASE_URL}${path}`;
 }
@@ -142,7 +197,16 @@ function toPathId(value: number, name: string): number {
   return value;
 }
 
-export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadataProvider {
+/**
+ * The full provider contract with release dates always present (#519):
+ * the optionality in MovieMetadataProvider exists for hand-rolled
+ * providers the refresh can work with — this client is never one of
+ * those.
+ */
+export type TmdbMovieClient = MovieMetadataProvider &
+  Required<Pick<MovieMetadataProvider, 'getReleaseDates'>>;
+
+export function createTmdbMovieClient(options: TmdbClientOptions): TmdbMovieClient {
   const transport = resolveTransport(options);
 
   async function request<T>(
@@ -205,6 +269,34 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
                 name: body.belongs_to_collection.name,
               },
       };
+    },
+
+    async getReleaseDates(tmdbId: number, country: string): Promise<MovieCountryReleaseDates> {
+      const body = await request(
+        ['movie', toPathId(tmdbId, 'movie id'), 'release_dates'],
+        releaseDatesResponseSchema,
+      );
+      let theatrical: string | null = null;
+      let digital: string | null = null;
+      let physical: string | null = null;
+      for (const entry of body.results ?? []) {
+        // The setting is validated as an upper-case ISO 3166-1 alpha-2
+        // code and TMDB reports iso_3166_1 in the same shape (#519).
+        if (entry.iso_3166_1 !== country) continue;
+        for (const release of entry.release_dates ?? []) {
+          const date = toReleaseDateOnly(release.release_date);
+          const type = release.type;
+          if (date === null || type === null || type === undefined) continue;
+          if (THEATRICAL_RELEASE_TYPES.has(type)) {
+            theatrical = earlierDate(theatrical, date);
+          } else if (type === DIGITAL_RELEASE_TYPE) {
+            digital = earlierDate(digital, date);
+          } else if (type === PHYSICAL_RELEASE_TYPE) {
+            physical = earlierDate(physical, date);
+          }
+        }
+      }
+      return { theatrical, digital, physical };
     },
   };
 }

@@ -32,6 +32,10 @@ export interface MovieMetadataValues {
   /** Bare TMDB backdrop image path (#586). */
   backdropPath?: string;
   year?: number;
+  /** Cinema/digital/physical release dates (#519); YYYY-MM-DD. */
+  theatricalReleaseDate?: string;
+  digitalReleaseDate?: string;
+  physicalReleaseDate?: string;
   collectionId?: string;
 }
 

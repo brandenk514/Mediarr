@@ -1,23 +1,57 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MovieMetadataProvider, MovieRefreshStore } from '@mediarr/module-movies';
+import { StoredDataError } from '@mediarr/db';
+import type { MovieMetadata } from '@mediarr/shared';
+import type {
+  MovieMetadataProvider,
+  MovieRefreshRow,
+  MovieRefreshStore,
+} from '@mediarr/module-movies';
+import type { MovieSettingsStore } from '../movie-settings/store.js';
 import {
   MOVIE_METADATA_REFRESH_INTERVAL_MS,
   runMovieMetadataRefreshJob,
 } from './movie-metadata-refresh.js';
 
-function fakeStore(): MovieRefreshStore {
+function fakeStore(rows: MovieRefreshRow[] = []): MovieRefreshStore {
   return {
-    listIdentifiedMovies: vi.fn().mockResolvedValue([]),
+    listIdentifiedMovies: vi.fn().mockResolvedValue(rows),
     findCollectionByTmdbId: vi.fn().mockResolvedValue(null),
     createCollection: vi.fn().mockResolvedValue({ id: 'col-1', tmdbId: 1, name: 'x' }),
     updateMovieMetadata: vi.fn().mockResolvedValue(undefined),
   };
 }
 
-function fakeProvider(): MovieMetadataProvider {
+function fakeProvider(overrides: Partial<MovieMetadataProvider> = {}): MovieMetadataProvider {
   return {
     searchMovies: vi.fn().mockResolvedValue([]),
     getMovie: vi.fn().mockResolvedValue(null),
+    ...overrides,
+  };
+}
+
+function fakeSettings(country = 'US'): MovieSettingsStore {
+  return {
+    getSettings: vi.fn(async () => ({ releaseDateCountry: country })),
+    setReleaseDateCountry: vi.fn(),
+  };
+}
+
+function movieRow(): MovieRefreshRow {
+  return { id: 'movie-1', tmdbId: 603, year: 2026, collectionId: null, hasFile: false };
+}
+
+function meta(): MovieMetadata {
+  return {
+    tmdbId: 603,
+    title: 'Dune: Part Two',
+    overview: null,
+    posterUrl: null,
+    backdropUrl: null,
+    backdropPath: null,
+    releaseDate: '2026-03-01',
+    runtimeMinutes: null,
+    genres: [],
+    collection: null,
   };
 }
 
@@ -30,21 +64,63 @@ describe('runMovieMetadataRefreshJob', () => {
     expect(MOVIE_METADATA_REFRESH_INTERVAL_MS).toBe(24 * 60 * 60 * 1000);
   });
 
-  it('reports provider_not_configured without touching the store', async () => {
+  it('reports provider_not_configured without touching the store or settings', async () => {
     const store = fakeStore();
-    const result = await runMovieMetadataRefreshJob(store, null);
+    const settings = fakeSettings();
+    const result = await runMovieMetadataRefreshJob(store, null, settings);
 
     expect(result).toEqual({ status: 'provider_not_configured' });
     expect(store.listIdentifiedMovies).not.toHaveBeenCalled();
+    expect(settings.getSettings).not.toHaveBeenCalled();
   });
 
   it('runs the refresh and returns its summary', async () => {
     const store = fakeStore();
-    const result = await runMovieMetadataRefreshJob(store, fakeProvider());
+    const result = await runMovieMetadataRefreshJob(store, fakeProvider(), fakeSettings());
 
     expect(result.status).toBe('refreshed');
     if (result.status !== 'refreshed') return;
     expect(result.summary).toMatchObject({ moviesScanned: 0, moviesRefreshed: 0 });
     expect(store.listIdentifiedMovies).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the stored release-date country into the refresh (#519)', async () => {
+    // The daily sweep is what fills existing movies' release dates: the
+    // configured country must reach the provider call, and the reported
+    // date must reach the store under the write-through rule.
+    const store = fakeStore([movieRow()]);
+    const getReleaseDates = vi.fn(async () => ({
+      theatrical: null,
+      digital: '2026-05-14',
+      physical: null,
+    }));
+    const result = await runMovieMetadataRefreshJob(
+      store,
+      fakeProvider({ getMovie: vi.fn(async () => meta()), getReleaseDates }),
+      fakeSettings('DE'),
+    );
+
+    expect(result.status).toBe('refreshed');
+    expect(getReleaseDates).toHaveBeenCalledWith(603, 'DE');
+    expect(store.updateMovieMetadata).toHaveBeenCalledWith('movie-1', {
+      digitalReleaseDate: '2026-05-14',
+    });
+  });
+
+  it('fails loudly when the stored country is corrupted (#519)', async () => {
+    // A corrupted setting is data corruption, not user error — the job
+    // must not silently fall back to a default and store the wrong dates.
+    const settings: MovieSettingsStore = {
+      getSettings: vi.fn(async () => {
+        throw new StoredDataError(
+          'invalid_setting.movies.release-date-country',
+          'Stored movie release-date country is invalid',
+        );
+      }),
+      setReleaseDateCountry: vi.fn(),
+    };
+    await expect(
+      runMovieMetadataRefreshJob(fakeStore(), fakeProvider(), settings),
+    ).rejects.toThrow('Stored movie release-date country is invalid');
   });
 });

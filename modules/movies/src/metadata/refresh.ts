@@ -22,6 +22,16 @@ import type { MovieMetadataValues, MovieRefreshStore } from './refresh-store.js'
  * the wanted sweep skips releases that carry another year.
  */
 
+export interface MovieMetadataRefreshOptions {
+  /**
+   * ISO 3166-1 country whose TMDB release dates the run stores (#519).
+   * Unset — or a provider without `getReleaseDates` — skips the fetch;
+   * the job reads the movies.release-date-country setting per run, so a
+   * settings change applies to the next refresh without a restart.
+   */
+  releaseDateCountry?: string;
+}
+
 export interface MovieMetadataRefreshSummary {
   moviesScanned: number;
   /** Provider answered for the movie (even when every value was null). */
@@ -55,6 +65,7 @@ export function toReleaseYear(value: string | null): number | null {
 export async function runMovieMetadataRefresh(
   store: MovieRefreshStore,
   provider: MovieMetadataProvider,
+  options: MovieMetadataRefreshOptions = {},
 ): Promise<MovieMetadataRefreshSummary> {
   const summary: MovieMetadataRefreshSummary = {
     moviesScanned: 0,
@@ -86,6 +97,16 @@ export async function runMovieMetadataRefresh(
       if (movie.year === null || !movie.hasFile) {
         const year = toReleaseYear(meta.releaseDate);
         if (year !== null && year !== movie.year) values.year = year;
+      }
+      // Release dates (#519): the configured country's cinema/digital/
+      // physical dates, write-through like every other value — a country
+      // TMDB reports without a date never erases a stored one, and a date
+      // that moves arrives as a new non-null value that overwrites.
+      if (options.releaseDateCountry !== undefined && provider.getReleaseDates !== undefined) {
+        const dates = await provider.getReleaseDates(movie.tmdbId, options.releaseDateCountry);
+        if (dates.theatrical !== null) values.theatricalReleaseDate = dates.theatrical;
+        if (dates.digital !== null) values.digitalReleaseDate = dates.digital;
+        if (dates.physical !== null) values.physicalReleaseDate = dates.physical;
       }
       if (meta.collection !== null) {
         let collection = await store.findCollectionByTmdbId(meta.collection.tmdbId);

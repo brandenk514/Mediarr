@@ -9,10 +9,27 @@ import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
  * reason code — upstream bodies, URLs and the API key never leak into
  * messages, mirroring the media-server client rule in apps/server.
  */
+/**
+ * One country's release dates as the provider reports them (#519): the
+ * cinema (premiere/theatrical) date and the digital and physical dates,
+ * each YYYY-MM-DD or null when the provider knows none for that country.
+ */
+export interface MovieCountryReleaseDates {
+  theatrical: string | null;
+  digital: string | null;
+  physical: string | null;
+}
+
 export interface MovieMetadataProvider {
   searchMovies(query: string): Promise<MovieMetadataSearchHit[]>;
   /** Null when TMDB has no movie with that id. */
   getMovie(tmdbId: number): Promise<MovieMetadata | null>;
+  /**
+   * The country's release dates (#519), keyed by the ISO 3166-1 alpha-2
+   * code. Optional: a provider that does not track release dates omits
+   * it, and the metadata refresh skips the fetch.
+   */
+  getReleaseDates?(tmdbId: number, country: string): Promise<MovieCountryReleaseDates>;
 }
 
 export type MovieMetadataErrorReason =

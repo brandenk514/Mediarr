@@ -13,6 +13,8 @@ import { movieManagementRoutes } from '../movie-management/routes.js';
 import { createMovieNamingStore } from '../movie-naming/store.js';
 import { createMovieNamingService } from '../movie-naming/service.js';
 import { movieNamingRoutes } from '../movie-naming/routes.js';
+import { createMovieSettingsStore } from '../movie-settings/store.js';
+import { movieSettingsRoutes } from '../movie-settings/routes.js';
 import { createQualityProfileModule } from '../quality-profiles/module.js';
 import { MOVIES_MODULE } from '../quality-profiles/modules.js';
 import type { AppDeps, Routes } from './context.js';
@@ -100,4 +102,8 @@ export function setupMovies(routes: Routes, deps: AppDeps): void {
       service: createMovieNamingService({ store: createMovieNamingStore(deps.db) }),
     }),
   );
+  // Movie-module settings (#519): the release-date country the metadata
+  // refresh stores — admin-only like the rest of the /movies config
+  // surface; #522 reuses the key when it adds the Settings-area controls.
+  routes.admin('/movies', movieSettingsRoutes({ store: createMovieSettingsStore(deps.db) }));
 }

@@ -31,9 +31,17 @@ import {
 import { selectUpgradeCandidates } from './quality/wanted.js';
 
 export { createTmdbMovieClient } from './metadata/tmdb.js';
-export type { TmdbClientOptions, TmdbFetch, TmdbFetchResponse } from './metadata/tmdb.js';
+export type {
+  TmdbClientOptions,
+  TmdbFetch,
+  TmdbFetchResponse,
+  TmdbMovieClient,
+} from './metadata/tmdb.js';
 export { MovieMetadataError } from './metadata/types.js';
-export type { MovieMetadataProvider } from './metadata/types.js';
+export type {
+  MovieCountryReleaseDates,
+  MovieMetadataProvider,
+} from './metadata/types.js';
 export {
   runMovieImport,
   type MovieImportSummary,
@@ -50,6 +58,7 @@ export { parseMovieQuality, parseMovieTitle, parseMovieYear } from './import/fil
 export {
   runMovieMetadataRefresh,
   toReleaseYear,
+  type MovieMetadataRefreshOptions,
   type MovieMetadataRefreshSummary,
 } from './metadata/refresh.js';
 export {
@@ -80,6 +89,14 @@ export {
   type MovieAddStore,
   type MovieTrackedInsert,
 } from './library/add-store.js';
+export {
+  THEATRICAL_AVAILABILITY_DAYS,
+  movieIsReleased,
+  movieReleased,
+  movieReleasedOn,
+  utcToday,
+  type MovieReleaseRuleInputs,
+} from './library/release.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runMovieRegrade, type MovieRegradeSummary } from './quality/regrade.js';
 export {

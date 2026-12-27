@@ -512,6 +512,23 @@ export const MOVIE_DTO = z.object({
   /** The same backdrop at featured size (#586); null with `backdropUrl`. */
   backdropUrlLarge: z.string().nullable(),
   year: z.number().nullable(),
+  /**
+   * Cinema/digital/physical release dates for the release-date country
+   * (#519), YYYY-MM-DD or null when TMDB reports none. They are the
+   * inputs to `released`, which the server computes — clients never
+   * re-derive the rule.
+   */
+  theatricalReleaseDate: z.string().nullable(),
+  digitalReleaseDate: z.string().nullable(),
+  physicalReleaseDate: z.string().nullable(),
+  /**
+   * Whether the movie counts as released (#519): at the earlier of the
+   * digital and physical dates, else 90 days after the cinema date, else
+   * once a year-only movie's year is over, else immediately when it has
+   * no date and no year. The missing list and the wanted sweep skip
+   * unreleased movies; manual search and grab do not.
+   */
+  released: z.boolean(),
   monitored: z.boolean(),
   /** Movie folder on disk; null until a root folder assigns one. */
   path: z.string().nullable(),
@@ -743,6 +760,29 @@ export const MOVIE_MONITORED_REQUEST = z.object({
   monitored: z.boolean(),
 });
 export type MovieMonitoredRequest = z.infer<typeof MOVIE_MONITORED_REQUEST>;
+
+/**
+ * ISO 3166-1 alpha-2 country code — the shape TMDB's release dates carry
+ * as iso_3166_1 (#519).
+ */
+export const RELEASE_DATE_COUNTRY_PATTERN = /^[A-Z]{2}$/;
+export const RELEASE_DATE_COUNTRY = z.string().regex(RELEASE_DATE_COUNTRY_PATTERN);
+
+/**
+ * Movie-module settings (#519): the country whose TMDB release dates the
+ * metadata refresh stores. Changed through the API for now — #522 reuses
+ * the key when it adds the Settings-area controls.
+ */
+export const MOVIE_SETTINGS_DTO = z.object({
+  releaseDateCountry: RELEASE_DATE_COUNTRY,
+});
+export type MovieSettingsDto = z.infer<typeof MOVIE_SETTINGS_DTO>;
+
+/** Partial movie-settings update (#519): omitted fields keep their stored value. */
+export const MOVIE_SETTINGS_REQUEST = z.object({
+  releaseDateCountry: RELEASE_DATE_COUNTRY.optional(),
+});
+export type MovieSettingsRequest = z.infer<typeof MOVIE_SETTINGS_REQUEST>;
 
 /**
  * Admin manual-identify request (issue #38): set this provider id for the

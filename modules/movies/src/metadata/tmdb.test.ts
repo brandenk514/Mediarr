@@ -356,3 +356,63 @@ describe('createTmdbMovieClient — caching + throttling', () => {
     expect(slept).toEqual([250]);
   });
 });
+
+describe('createTmdbMovieClient — per-country release dates (#519)', () => {
+  const RELEASE_DATES_BODY = {
+    id: 603,
+    results: [
+      // Another country: never consulted for the requested one.
+      {
+        iso_3166_1: 'GB',
+        release_dates: [{ release_date: '1999-05-01T00:00:00.000Z', type: 3 }],
+      },
+      {
+        iso_3166_1: 'US',
+        release_dates: [
+          // The cinema family (premiere/limited/theatrical): the earliest
+          // entry wins, in both date shapes TMDB has emitted.
+          { release_date: '1999-04-06T00:00:00.000Z', type: 1 },
+          { release_date: '1999-03-31', type: 2 },
+          { release_date: '1999-03-31T00:00:00.000Z', type: 3 },
+          // Digital: the earliest of several entries.
+          { release_date: '2010-01-05T00:00:00.000Z', note: 'Prime Video', type: 4 },
+          { release_date: '1999-08-03T00:00:00.000Z', type: 4 },
+          // Physical.
+          { release_date: '1999-09-21T00:00:00.000Z', type: 5 },
+          // Never mapped: TV, missing dates, calendar-invalid dates and a
+          // missing type — all unknown, never a wrong day.
+          { release_date: '1999-10-01T00:00:00.000Z', type: 6 },
+          { release_date: null, type: 3 },
+          { release_date: 'not-a-date', type: 3 },
+          { release_date: '1999-02-30T00:00:00.000Z', type: 3 },
+          { release_date: '1999-06-01T00:00:00.000Z' },
+        ],
+      },
+    ],
+  };
+
+  it('maps the earliest cinema/digital/physical dates of the requested country', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: RELEASE_DATES_BODY }]);
+    const dates = await client({ fetchImpl: impl }).getReleaseDates(603, 'US');
+
+    expect(urls[0]).toBe(
+      'https://api.themoviedb.org/3/movie/603/release_dates?api_key=test-key',
+    );
+    expect(dates).toEqual({
+      theatrical: '1999-03-31',
+      digital: '1999-08-03',
+      physical: '1999-09-21',
+    });
+  });
+
+  it('answers all-null for a country TMDB has no dates for', async () => {
+    const { impl } = fakeFetch([{ status: 200, body: { id: 603, results: [] } }]);
+    const dates = await client({ fetchImpl: impl }).getReleaseDates(603, 'DE');
+    expect(dates).toEqual({ theatrical: null, digital: null, physical: null });
+  });
+
+  it('maps provider failures to MovieMetadataError like every other call', async () => {
+    const { impl } = fakeFetch([{ status: 404 }]);
+    await expectReason(client({ fetchImpl: impl }).getReleaseDates(603, 'US'), 'not_found');
+  });
+});

@@ -80,19 +80,33 @@ export function createMovieManagementStore(db: MediarrDb): MovieAdminStore {
         // provider-managed data onto the new one (#358). Year is
         // backfill-only in the refresh and collection is non-destructive
         // write-through, so neither self-corrects — null both here (the
-        // next refresh repopulates them from the new id). Overview and
-        // poster are write-through and harmless, so they stay. A first-time
-        // adoption (previousTmdbId null) keeps the file-owned year (#144);
-        // an unchanged id never reaches this write (the service no-ops it).
+        // next refresh repopulates them from the new id), and the release
+        // dates with them (#519): they describe the OLD movie's release
+        // calendar and are write-through-never-destructive in the refresh,
+        // so a stale date would otherwise pin the new movie's released
+        // rule. Overview and poster are write-through and harmless, so
+        // they stay. A first-time adoption (previousTmdbId null) keeps the
+        // file-owned year (#144); an unchanged id never reaches this write
+        // (the service no-ops it).
         const reMatched = previousTmdbId !== null && previousTmdbId !== tmdbId;
         const guard =
           previousTmdbId === null
             ? isNull(schema.movies.tmdbId)
             : eq(schema.movies.tmdbId, previousTmdbId);
-        const values: { tmdbId: number; year?: null; collectionId?: null } = { tmdbId };
+        const values: {
+          tmdbId: number;
+          year?: null;
+          collectionId?: null;
+          theatricalReleaseDate?: null;
+          digitalReleaseDate?: null;
+          physicalReleaseDate?: null;
+        } = { tmdbId };
         if (reMatched) {
           values.year = null;
           values.collectionId = null;
+          values.theatricalReleaseDate = null;
+          values.digitalReleaseDate = null;
+          values.physicalReleaseDate = null;
         }
         const [updated] = await tx
           .update(schema.movies)

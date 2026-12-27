@@ -124,6 +124,7 @@ import {
 } from './book-wanted/search.js';
 import { createEpisodeNamingStore } from './episode-naming/store.js';
 import { createMovieNamingStore } from './movie-naming/store.js';
+import { createMovieSettingsStore } from './movie-settings/store.js';
 import { createMusicNamingStore } from './music-naming/store.js';
 import { createBookNamingStore } from './book-naming/store.js';
 import {
@@ -524,7 +525,13 @@ async function main(): Promise<void> {
       });
     },
     [JOB_NAMES.movieMetadataRefresh]: async () => {
-      const result = await runMovieMetadataRefreshJob(createMovieRefreshStore(db), movieTmdbProvider);
+      const result = await runMovieMetadataRefreshJob(
+        createMovieRefreshStore(db),
+        movieTmdbProvider,
+        // Read per run (#519): a release-date-country change applies to
+        // the next refresh without a restart.
+        createMovieSettingsStore(db),
+      );
       if (result.status === 'refreshed') {
         logger.info(result.summary, 'Movie metadata refresh completed');
       } else {
