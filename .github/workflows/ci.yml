@@ -790,13 +790,17 @@ jobs:
           # pg_restore --list reads only the archive table of contents, so a
           # partly copied backup passes it and dies mid-COPY — and psql ends a
           # copy at the end of its input and commits, so a sentinel arriving
-          # while psql reads COPY data is data, not SQL: with the cut in a
-          # trailing text column, the half-restored database commits behind the
-          # "the database is unchanged" report (#569 review). The sentinel ends
-          # the copy first. This cuts a real backup inside a long
-          # movies.backdrop_path value — migration 0035 added that column last,
-          # so it is the COPY row trailing column — and pins the rollback with
-          # the row counts before and after.
+          # while psql reads COPY data is data, not SQL: with the cut in the
+          # COPY row trailing column, the half-sentinel merges into the
+          # partial row as a valid value and the half-restored database commits
+          # behind the "the database is unchanged" report (#569 review). The
+          # sentinel ends the copy first. The cut must therefore land inside a
+          # long trailing column — and the product schema no longer guarantees
+          # one: migration 0037 moved the movies trailing column onto the
+          # nullable release dates, which a cut can never land in. The test
+          # seeds its own fixture table whose trailing column is long
+          # high-entropy text, cuts the real backup inside it, and pins the
+          # rollback with the row counts before and after.
           src_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_cut_src
           cut_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_cut
           psql "$DATABASE_URL" -c 'CREATE DATABASE mediarr_cut_src OWNER mediarr' -c 'CREATE DATABASE mediarr_cut OWNER mediarr' || {
@@ -804,7 +808,7 @@ jobs:
             exit 1
           }
           # The source: this release schema, restored through the command
-          # itself, then a movies table the cut can land in — many rows whose
+          # itself, then a fixture table the cut can land in — many rows whose
           # trailing column is long and high-entropy, so the archive data
           # region is that column.
           code=0
@@ -819,14 +823,21 @@ jobs:
             echo "::error::The setup restore into the cut source failed"
             exit 1
           fi
+          # The fixture table is the test's own: which column trails a COPY
+          # row belongs to whichever migration touched that table last — 0037
+          # moved it off movies.backdrop_path onto the nullable release dates,
+          # values a cut cannot spread across — so the test seeds the long
+          # trailing column itself instead of borrowing one from the schema.
+          cut_table=ci_cut_rows
           docker run --rm --network host -e PGPASSWORD=ci-restore-secret-pw postgres:18-alpine \
             psql -U mediarr -h localhost -d mediarr_cut_src -v ON_ERROR_STOP=1 \
-            -c "INSERT INTO movies (title, overview, backdrop_path)
-                SELECT 'cut-movie-' || g, md5(g::text),
+            -c "CREATE TABLE $cut_table (id integer NOT NULL, label text NOT NULL, payload text NOT NULL)" \
+            -c "INSERT INTO $cut_table (id, label, payload)
+                SELECT g, 'cut-row-' || g,
                        md5(g::text) || md5((g + 100000)::text) || md5((g + 200000)::text)
                          || md5((g + 300000)::text) || md5((g + 400000)::text) || md5((g + 500000)::text)
                 FROM generate_series(1, 8000) g" || {
-            echo "::error::The cut-source movies rows were not inserted"
+            echo "::error::The cut-source fixture rows were not inserted"
             exit 1
           }
           # The runner pg_dump is 16 and refuses the format postgres 18
@@ -873,23 +884,25 @@ jobs:
               exit 1
               ;;
           esac
-          # Find a cut that lands inside the movies COPY data, in the trailing
-          # column text: the table of contents and the migration journal must
-          # survive it (the command own checks), and the stream must end
-          # mid-row with the movies COPY header the last one — the shape that
-          # swallowed the old sentinel.
-          search_out=$(docker run --rm --network host -v "$BACKUP_DIR:/work" postgres:18-alpine sh -c '
+          # Find a cut that lands inside the fixture table's COPY data, in the
+          # trailing column text: the table of contents and the migration
+          # journal must survive it (the command own checks), and the stream
+          # must end mid-row with the fixture COPY header the last one — the
+          # shape that swallowed the old sentinel.
+          search_out=$(docker run --rm --network host -v "$BACKUP_DIR:/work" \
+            -e CUT_TABLE="$cut_table" postgres:18-alpine sh -c '
             set -u
             dump=/work/backup-20200105T000000Z.dump
+            table=$CUT_TABLE
             size=$(wc -c < "$dump")
             fields=$(pg_restore --file=- "$dump" 2>/dev/null \
-              | sed -n "s/^COPY public\.movies (\(.*\)) FROM stdin;$/\1/p" \
+              | sed -n "s/^COPY public\.${table} (\(.*\)) FROM stdin;$/\1/p" \
               | head -1 | awk -F"," "{print NF}")
             if [ -z "$fields" ]; then
-              echo "the archive carries no movies COPY header"
+              echo "the archive carries no ${table} COPY header"
               exit 1
             fi
-            echo "the archive carries $fields movies columns"
+            echo "the archive carries $fields ${table} columns"
             step=$((size / 20))
             s=$((size / 5))
             while [ "$s" -lt $((size - 1000)) ]; do
@@ -904,10 +917,10 @@ jobs:
               lastbyte=$(tail -c 1 /tmp/cut-probe.sql | od -An -tx1 | tr -d " \n")
               lastcopy=$(grep "^COPY " /tmp/cut-probe.sql | tail -1)
               case "$lastcopy" in
-                "COPY public.movies ("*)
+                "COPY public.${table} ("*)
                   if [ "$tabs" = "$((fields - 1))" ] && [ "$lastbyte" != "0a" ]; then
                     head -c "$s" "$dump" > /work/backup-20200106T000000Z.dump
-                    echo "the cut lands inside a movies backdrop_path value at byte $s of $size"
+                    echo "the cut lands inside a ${table} trailing-column value at byte $s of $size"
                     echo "CUT=$s"
                     exit 0
                   fi
@@ -915,7 +928,7 @@ jobs:
               esac
               s=$((s + step))
             done
-            echo "no cut landed inside the movies COPY data"
+            echo "no cut landed inside the ${table} COPY data"
             exit 1
           ' 2>&1) || {
             echo "$search_out"
