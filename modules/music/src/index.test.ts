@@ -7,9 +7,9 @@ import type { ModuleContext } from '@mediarr/module-api';
 import type { MusicMetadataProvider } from './metadata/types.js';
 import { MusicMetadataError } from './metadata/types.js';
 import type {
-  MusicAlbumLibraryRow,
+  MusicAlbumListRow,
   MusicAlbumTrackRow,
-  MusicArtistLibraryRow,
+  MusicArtistListRow,
   MusicLibraryStore,
   MusicQualityProfileRow,
   MusicTrackCandidateRow,
@@ -53,15 +53,19 @@ function fakeLibraryStore(
   return {
     listUpgradeCandidateTracks: vi.fn(async () => options.upgradeCandidates ?? []),
     listQualityProfiles: vi.fn(async () => options.profiles ?? []),
-    listArtists: vi.fn(async () => [] as MusicArtistLibraryRow[]),
+    listArtists: vi.fn(async () => []),
     countArtists: vi.fn(async () => 0),
+    listAlbums: vi.fn(async () => []),
+    countAlbums: vi.fn(async () => 0),
+    listMissingAlbums: vi.fn(async () => []),
+    countMissingAlbums: vi.fn(async () => 0),
     getArtistWithAlbums: vi.fn(async () => null),
     getAlbumWithTracks: vi.fn(async () => null),
     ...options,
   };
 }
 
-function artistRow(overrides: Partial<MusicArtistLibraryRow> = {}): MusicArtistLibraryRow {
+function artistRow(overrides: Partial<MusicArtistListRow> = {}): MusicArtistListRow {
   return {
     id: ARTIST_ID,
     artistMbid: ARTIST_MBID,
@@ -73,12 +77,14 @@ function artistRow(overrides: Partial<MusicArtistLibraryRow> = {}): MusicArtistL
     // Artwork decision inputs (issue #172): no link by default.
     mediaItemId: null,
     mediaItemThumbKey: null,
+    albumCount: 2,
+    missingCount: 1,
     createdAt: new Date('2026-12-15T00:00:00.000Z'),
     ...overrides,
   };
 }
 
-function albumRow(overrides: Partial<MusicAlbumLibraryRow> = {}): MusicAlbumLibraryRow {
+function albumRow(overrides: Partial<MusicAlbumListRow> = {}): MusicAlbumListRow {
   return {
     id: ALBUM_ID,
     artistId: ARTIST_ID,
@@ -92,6 +98,10 @@ function albumRow(overrides: Partial<MusicAlbumLibraryRow> = {}): MusicAlbumLibr
     mediaItemThumbKey: null,
     // Albums carry no grade of their own (v1) — the slot stays null.
     quality: null,
+    artistName: 'The Beatels',
+    trackCount: 14,
+    tracksWithFile: 12,
+    missing: true,
     createdAt: new Date('2026-12-15T00:00:00.000Z'),
     ...overrides,
   };
@@ -358,6 +368,8 @@ describe('GET /wanted (issue #41)', () => {
           artistQualityProfileId: null,
           artistName: 'The Beatels',
           albumTitle: 'Please Please Me',
+          albumMediaItemId: 'mi-7',
+          albumMediaItemThumbKey: 'tag-album',
         },
       ],
       profiles: [
@@ -392,6 +404,8 @@ describe('GET /wanted (issue #41)', () => {
           quality: { format: 'mp3', bitrateKbps: null, gradedFrom: 'filename' },
           artistName: 'The Beatels',
           albumTitle: 'Please Please Me',
+          albumArtworkUrl: '/api/v1/media-servers/items/mi-7/artwork',
+          preferredQuality: { format: 'flac' },
         },
       ],
       upgradeCandidatesTotal: 1,
@@ -432,6 +446,8 @@ describe('GET /library (issue #42)', () => {
           path: null,
           qualityProfileId: null,
           artworkUrl: null,
+          albumCount: 2,
+          missingCount: 1,
           createdAt: '2026-12-15T00:00:00.000Z',
         },
       ],
@@ -517,6 +533,9 @@ describe('GET /library/:artistId (issue #42)', () => {
           // Linked but imageless: no URL, the web tile falls back.
           artworkUrl: null,
           quality: null,
+          trackCount: 14,
+          tracksWithFile: 12,
+          missing: true,
           createdAt: '2026-12-15T00:00:00.000Z',
         },
       ],
@@ -546,6 +565,36 @@ describe('GET /library/:artistId (issue #42)', () => {
     expect(res.status).toBe(400);
     await expect(res.json()).resolves.toEqual({ error: 'invalid_artist_id' });
     expect(store.getArtistWithAlbums).not.toHaveBeenCalled();
+  });
+});
+
+describe('the album lists (issue #594)', () => {
+  it.each(['/albums', '/missing'])('GET %s answers with albums and their artist', async (path) => {
+    const albums = vi.fn(async () => [albumRow()]);
+    const others = vi.fn(async () => []);
+    const store = fakeLibraryStore({
+      listAlbums: path === '/albums' ? albums : others,
+      listMissingAlbums: path === '/missing' ? albums : others,
+    });
+    const url = await mount(
+      createMusicModule({ metadataProvider: fakeProvider(), libraryStore: store }).createRouter(stubCtx),
+    );
+
+    const res = await fetch(`${url}${path}`);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({
+      albums: [
+        {
+          id: ALBUM_ID,
+          title: 'Please Please Me',
+          artistName: 'The Beatels',
+          trackCount: 14,
+          tracksWithFile: 12,
+          missing: true,
+        },
+      ],
+      total: 1,
+    });
   });
 });
 

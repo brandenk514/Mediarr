@@ -6,6 +6,7 @@ import {
   toBookAuthorDto,
   toBookDto,
   toBookEditionDto,
+  toBookLibraryBookDto,
   toBookWantedEditionDto,
   type BookAuthorLibraryRow,
   type BookEditionCandidateRow,
@@ -33,6 +34,7 @@ function editionRow(overrides: Partial<BookEditionCandidateRow> = {}): BookEditi
     authorQualityProfileId: null,
     authorName: 'J.R.R. Tolkien',
     bookTitle: 'The Hobbit',
+    coverItemId: null,
     ...overrides,
   };
 }
@@ -107,10 +109,13 @@ describe('toBookEditionDto — quality slot (issue #45)', () => {
 
 describe('toBookWantedEditionDto (issue #46)', () => {
   it('spreads the edition fields and adds the hierarchy context', () => {
-    expect(toBookWantedEditionDto(editionRow())).toEqual({
+    const row = { ...editionRow({ coverItemId: 'mi-1' }), preferredQuality: { format: 'epub' as const } };
+    expect(toBookWantedEditionDto(row)).toEqual({
       ...toBookEditionDto(editionRow()),
       authorName: 'J.R.R. Tolkien',
       bookTitle: 'The Hobbit',
+      coverUrl: mediaItemArtworkPath('mi-1'),
+      preferredQuality: { format: 'epub' },
     });
   });
 });
@@ -135,6 +140,28 @@ describe('toBookAuthorDto / toBookDto (issue #46)', () => {
       year: 1937,
       monitored: true,
       createdAt: '2026-12-15T00:00:00.000Z',
+    });
+  });
+});
+
+describe('toBookLibraryBookDto (issue #594)', () => {
+  it('adds the cover and what is there', () => {
+    const stats = { coverItemId: 'mi-1', hasFile: true, formats: ['epub'], missing: false };
+    expect(toBookLibraryBookDto({ ...bookRow(), ...stats })).toEqual({
+      ...toBookDto(bookRow()),
+      coverUrl: mediaItemArtworkPath('mi-1'),
+      hasFile: true,
+      formats: ['epub'],
+      missing: false,
+    });
+  });
+
+  it('has no cover and no formats for a book without a file', () => {
+    const stats = { coverItemId: null, hasFile: false, formats: null, missing: true };
+    expect(toBookLibraryBookDto({ ...bookRow(), ...stats })).toMatchObject({
+      coverUrl: null,
+      formats: [],
+      missing: true,
     });
   });
 });

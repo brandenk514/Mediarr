@@ -19,7 +19,7 @@ import {
   type TvSeriesDetailRow,
 } from '@mediarr/module-tv';
 import type {
-  MusicAlbumLibraryRow,
+  MusicAlbumStatsRow,
   MusicAlbumTrackRow,
   MusicArtistLibraryRow,
 } from '@mediarr/module-music';
@@ -131,7 +131,7 @@ function artistRow(): MusicArtistLibraryRow {
   };
 }
 
-function albumRow(): MusicAlbumLibraryRow {
+function albumRow(): MusicAlbumStatsRow {
   return {
     id: ALBUM_ID,
     artistId: ARTIST_ID,
@@ -143,6 +143,9 @@ function albumRow(): MusicAlbumLibraryRow {
     mediaItemId: null,
     mediaItemThumbKey: null,
     quality: null,
+    trackCount: 1,
+    tracksWithFile: 0,
+    missing: true,
     createdAt: CREATED_AT,
   };
 }
@@ -203,6 +206,10 @@ const book = {
   workKey: 'OL1W',
   year: 1968,
   monitored: true,
+  coverUrl: null,
+  hasFile: false,
+  formats: [],
+  missing: true,
   createdAt: CREATED_AT_ISO,
 };
 const bookEdition = {

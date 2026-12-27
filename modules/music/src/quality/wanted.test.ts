@@ -21,6 +21,8 @@ function track(overrides: Partial<MusicTrackCandidateRow> = {}): MusicTrackCandi
     artistQualityProfileId: null,
     artistName: 'The Beatles',
     albumTitle: 'Please Please Me',
+    albumMediaItemId: null,
+    albumMediaItemThumbKey: null,
     ...overrides,
   };
 }
@@ -77,7 +79,7 @@ describe('selectMusicUpgradeCandidates', () => {
     const belowDefaultCutoff = track({ id: 'track-2', quality: quality('mp3') });
     expect(
       selectMusicUpgradeCandidates([atAssignedCutoff, belowDefaultCutoff], [profile(), assigned]),
-    ).toEqual([belowDefaultCutoff]);
+    ).toEqual([{ ...belowDefaultCutoff, preferredQuality: { format: 'flac' } }]);
   });
 
   it('falls back to the default for null and dangling assignments', () => {

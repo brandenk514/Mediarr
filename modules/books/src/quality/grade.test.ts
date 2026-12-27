@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BookFileQuality, BookQuality } from '@mediarr/shared';
-import { isUpgrade, meetsProfile, qualityRank } from './grade.js';
+import { isUpgrade, meetsProfile, preferredQuality, qualityRank } from './grade.js';
 
 function quality(format: BookFileQuality['format']): BookFileQuality {
   return { format, gradedFrom: 'filename' };
@@ -89,5 +89,17 @@ describe('isUpgrade', () => {
     // upgrade, below-cutoff is.
     expect(isUpgrade(quality('pdf'), worstFirst, true)).toBe(false);
     expect(isUpgrade(quality('mobi'), worstFirst, true)).toBe(true);
+  });
+});
+
+describe('preferredQuality (issue #594)', () => {
+  it('is the best allowed format, whatever order the list is in', () => {
+    const allowed = [{ format: 'mobi' as const }, { format: 'epub' as const }];
+    expect(preferredQuality(allowed)).toEqual({ format: 'epub' });
+    expect(preferredQuality([...allowed].reverse())).toEqual({ format: 'epub' });
+  });
+
+  it('is nothing for an empty profile', () => {
+    expect(preferredQuality([])).toBeNull();
   });
 });
