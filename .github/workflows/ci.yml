@@ -162,6 +162,7 @@ jobs:
       - name: Restore a backup of the previous release's schema (#569)
         env:
           N1_COUNT: ${{ steps.n1-count.outputs.count }}
+          DATABASE_URL: postgres://mediarr:mediarr@localhost:5432/mediarr
         run: |
           set -uo pipefail
           mkdir -p /tmp/mediarr-restore
@@ -279,7 +280,8 @@ jobs:
       - name: Dump server log on failure
         if: failure()
         run: |
-          cat server.log
+          # A job that fails before the boot step never wrote server.log.
+          cat server.log 2>/dev/null || true
           echo '--- the previous-release restore server log:'
           cat n1-server.log 2>/dev/null || true
       - name: Stop the server
@@ -534,10 +536,14 @@ jobs:
         run: |
           set -uo pipefail
           ctl_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_ctl
-          # The dump is a copy of the real one; the runner user cannot read
-          # the container-written original (uid 1000, mode 600), so the copy
-          # happens where root can read it.
-          docker run --rm -v "$BACKUP_DIR:/work" -e B="$BACKUP_NAME" alpine:3.20 \
+          # The dump is a copy of the real one. The original is owned by the
+          # container's node user (uid 1000, mode 600), and the copy must be
+          # too: the restore container runs as that same user (the image
+          # ends with USER node), so a root-owned copy would be unreadable
+          # to it and the refusal would be the wrong one. Running the copy
+          # as uid 1000 reads the original by ownership and writes the copy
+          # with the same owner.
+          docker run --rm --user 1000:1000 -v "$BACKUP_DIR:/work" -e B="$BACKUP_NAME" alpine:3.20 \
             sh -c 'cp "/work/$B" /work/backup-20200102T000000Z.dump'
           size=$(docker run --rm -v "$BACKUP_DIR:/work" alpine:3.20 \
             stat -c%s /work/backup-20200102T000000Z.dump)
