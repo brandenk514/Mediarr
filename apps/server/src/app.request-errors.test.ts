@@ -17,6 +17,7 @@ import { createImportLock } from './download-import/lock.js';
 import { createApp, type AppDeps } from './app.js';
 import type { ServerConfig } from './config.js';
 import type { SessionStore } from './auth/sessions.js';
+import { createApiTrafficMetrics } from './lib/api-traffic.js';
 import { createLogger, type Logger } from './lib/logger.js';
 import { createModuleRegistry } from './modules/registry.js';
 
@@ -55,6 +56,8 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     moduleCtx: {} as unknown as ModuleContext,
     metadataProviders: {} as unknown as AppDeps['metadataProviders'],
     startedAt: 0,
+    queue: {} as unknown as AppDeps['queue'],
+    apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],
