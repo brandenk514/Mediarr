@@ -30,7 +30,16 @@ export interface RootFolderMonitor {
 
 const UNKNOWN: RootFolderStatus = { state: 'unknown', checkedAt: null };
 
-function stateOfError(error: unknown): RootFolderState {
+/**
+ * Maps a rejected filesystem call to the state it answers (#604). Shared
+ * with the storage collector (#513), so one problem never gets two names
+ * across the server. The two reachable states — `writable` and
+ * `read_only` — come from `inspectRootFolder`'s access checks, never from
+ * an error, so they are outside this answer's type.
+ */
+export function stateOfError(
+  error: unknown,
+): Exclude<RootFolderState, 'writable' | 'read_only'> {
   switch (errnoCode(error)) {
     case 'ENOENT':
     case 'ENOTDIR':

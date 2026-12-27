@@ -12,6 +12,7 @@ import {
   MODULE_VISIBILITY_RESPONSE,
   MOVIE_NAMING_DEFAULT_FORMAT,
   MOVIE_NAMING_FORMAT_MAX_LENGTH,
+  ROOT_FOLDER_STATE,
   STATS_BOOKS_MODULE_DTO,
   STATS_DECADE_COUNT_DTO,
   STATS_HISTORY_DAY_DTO,
@@ -23,6 +24,7 @@ import {
   STATS_OVERVIEW_RESPONSE_DTO,
   STATS_QUALITY_UNGRADED,
   STATS_TV_MODULE_DTO,
+  STORAGE_FOLDER_REASON,
   SYSTEM_STATS_RESPONSE_DTO,
   authorPhotoUrl,
   backdropUrlsFor,
@@ -439,6 +441,20 @@ describe('system stats DTOs (issue #266)', () => {
         cpuThrottledMs: 0,
       },
     },
+    storage: {
+      filesystems: [
+        {
+          totalBytes: 480_103_094_400,
+          usedBytes: 210_000_000_000,
+          availableBytes: 250_103_094_400,
+          rootFolders: [
+            { path: '/media/movies', moduleId: 'movies' },
+            { path: '/media/tv', moduleId: 'tv' },
+          ],
+        },
+      ],
+      unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'not_found' }],
+    },
   };
 
   it('accepts a full system-stats response', () => {
@@ -467,6 +483,7 @@ describe('system stats DTOs (issue #266)', () => {
           cpuThrottledMs: null,
         },
       },
+      storage: systemStats.storage,
     };
     expect(SYSTEM_STATS_RESPONSE_DTO.parse(degraded)).toMatchObject({
       postgres: { cacheHitRatio: null },
@@ -517,8 +534,49 @@ describe('system stats DTOs (issue #266)', () => {
         queue: systemStats.queue,
         apiTraffic: systemStats.apiTraffic,
         server: systemStats.server,
+        storage: systemStats.storage,
       }).success,
     ).toBe(false);
+  });
+
+  it('rejects a storage section with an unknown reason, a negative figure or a missing list (#513)', () => {
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        storage: {
+          filesystems: [],
+          unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'gone' }],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        storage: {
+          filesystems: [{ totalBytes: -1, usedBytes: 0, availableBytes: 0, rootFolders: [] }],
+          unavailable: [],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        storage: { filesystems: [] },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('derives the storage reason codes from the root-folder states (#513)', () => {
+    // One vocabulary for one problem: the storage section's codes are the
+    // root-folder states (#604) minus the two that mean the folder is
+    // reachable, so the settings list and the system stats never answer
+    // differently for the same folder — and a state added there arrives
+    // here without a second maintenance step.
+    expect(STORAGE_FOLDER_REASON.options).toEqual(
+      ROOT_FOLDER_STATE.options.filter(
+        (state) => state !== 'writable' && state !== 'read_only',
+      ),
+    );
   });
 });
 

@@ -362,7 +362,10 @@ async function main(): Promise<void> {
   }
   // One gate and one monitor per process (#604): the threads they hand out and
   // the states they remember only mean something when everybody shares them.
-  const rootFolderMonitor = createRootFolderMonitor({ gate: createFsGate() });
+  // The gate is shared further than the monitor: the storage collector (#513)
+  // measures the root folders through the same instance.
+  const fsGate = createFsGate();
+  const rootFolderMonitor = createRootFolderMonitor({ gate: fsGate });
   const checkRootFolders = async () => {
     const summary = await runRootFolderCheck(createRootFolderStore(db), rootFolderMonitor, logger);
     logger.info(summary, 'Root folder check completed');
@@ -856,6 +859,7 @@ async function main(): Promise<void> {
     apiTraffic,
     importLock,
     rootFolderMonitor,
+    fsGate,
     backupService,
     backupStatus,
     backupSchedule: backupScheduleStore,

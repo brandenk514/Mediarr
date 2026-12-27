@@ -3,19 +3,27 @@ import { drizzle } from 'drizzle-orm/pg-proxy';
 import { describe, expect, it } from 'vitest';
 import type { Redis } from 'ioredis';
 import { JOB_NAMES, type createQueue } from '@mediarr/queue';
-import { SYSTEM_STATS_RESPONSE_DTO, type SystemJobStatsDto } from '@mediarr/shared';
+import {
+  SYSTEM_STATS_RESPONSE_DTO,
+  type SystemJobStatsDto,
+  type SystemStorageDto,
+} from '@mediarr/shared';
 import { createApiTrafficMetrics } from '../lib/api-traffic.js';
+import type { StorageCollector } from './storage.js';
 import { createSystemStatsService, type SystemStatsService } from './system.js';
 
 /**
  * The system collectors (#266, #514) at their seams: the Postgres SQL
  * against a recording driver — the same harness every store uses, no live
  * Postgres — the Redis and BullMQ readings against fakes answering one
- * call each, and the cgroup reader against a canned file map. The cgroup
- * reader is the one degradation built in: absent files answer nulls, not
- * an error, which is the non-container dev answer. The queue collector's
- * #514 additions read the same way: the live state per job name from the
- * queue's jobs, the recorded outcomes from the recorder's Redis hashes.
+ * call each, the cgroup reader against a canned file map, and the storage
+ * collector (#513) against a canned section. The cgroup nulls, the storage
+ * reason codes and the queue's recorded outcomes are the degradations built
+ * in — one absent or dead source must not fail the reading. The queue
+ * collector's #514 additions read the same way: the live state per job name
+ * from the queue's jobs, the recorded outcomes from the recorder's Redis
+ * hashes. The storage collector's own logic — grouping, reason codes, the
+ * bounded checks — is storage.test.ts's; what is proven here is the wiring.
  */
 
 /** A realistic INFO reply: section headers, CRLF line endings, noise lines. */
@@ -130,6 +138,27 @@ function fakeCgroup(files: Record<string, string> = {}): FakeCgroup {
   };
 }
 
+/**
+ * The section the fake storage collector answers (#513): a pass-through
+ * fixture, not a storage reading — the collector's own logic is
+ * storage.test.ts's.
+ */
+const STORAGE_SECTION: SystemStorageDto = {
+  filesystems: [
+    {
+      totalBytes: 1_000_000,
+      usedBytes: 400_000,
+      availableBytes: 600_000,
+      rootFolders: [{ path: '/media/tv', moduleId: 'tv' }],
+    },
+  ],
+  unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'not_found' }],
+};
+
+function fakeStorage(): StorageCollector {
+  return { stats: async () => STORAGE_SECTION };
+}
+
 interface ServiceOptions {
   rowSets?: Array<Record<string, unknown>[]>;
   redisInfo?: string;
@@ -140,6 +169,7 @@ interface ServiceOptions {
   queueJobs?: Record<string, Array<{ name: string }>>;
   cgroupFiles?: Record<string, string>;
   cgroup?: FakeCgroup;
+  storage?: StorageCollector;
 }
 
 function service(options: ServiceOptions = {}): SystemStatsService {
@@ -149,6 +179,7 @@ function service(options: ServiceOptions = {}): SystemStatsService {
     redis: fakeRedis(options.redisInfo ?? '', options.outcomeHashes ?? {}),
     queue: fakeQueue(options.queueCounts ?? {}, options.queueJobs ?? {}),
     apiTraffic: createApiTrafficMetrics(),
+    storage: options.storage ?? fakeStorage(),
     readCgroupFile: (options.cgroup ?? fakeCgroup(options.cgroupFiles)).read,
   });
 }
@@ -217,6 +248,7 @@ describe('postgres collector (#266)', () => {
       redis: fakeRedis(INFO_REPLY),
       queue: fakeQueue({}),
       apiTraffic: createApiTrafficMetrics(),
+      storage: fakeStorage(),
       readCgroupFile: async () => null,
     }).stats();
     const base = queries[0]?.sql ?? '';
@@ -466,6 +498,8 @@ describe('the assembled reading (#266)', () => {
           cpuThrottledMs: 250,
         },
       },
+      // The fake collector's canned section, passed through untouched.
+      storage: STORAGE_SECTION,
     });
     const { process } = response.server;
     expect(process.rssBytes).toBeGreaterThan(0);
@@ -497,6 +531,7 @@ describe('the assembled reading (#266)', () => {
       } as unknown as Redis,
       queue: fakeQueue({}),
       apiTraffic: createApiTrafficMetrics(),
+      storage: fakeStorage(),
       readCgroupFile: async () => null,
     });
     await expect(svc.stats()).rejects.toThrow('redis down');
