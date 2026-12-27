@@ -33,6 +33,8 @@ function seasonsText(t: TFunction, series: TvSeriesSummaryDto): string | null {
 function Details({ series }: { series: TvSeriesSummaryDto }) {
   const { t, i18n } = useTranslation();
   const { firstAiredAt, stats } = series;
+  const { withFile, total: count } = stats;
+  const quality = qualityBadgeText(series.bestQuality);
   return (
     <TitleDetails
       rows={[
@@ -44,7 +46,10 @@ function Details({ series }: { series: TvSeriesSummaryDto }) {
         },
         {
           label: t('series.details.files'),
-          value: t('series.details.filesOf', { withFile: stats.withFile, count: stats.total }),
+          value:
+            quality === null
+              ? t('series.details.filesOf', { withFile, count })
+              : t('series.details.filesOfIn', { withFile, count, quality }),
         },
         {
           label: t('title.details.profile'),
@@ -53,7 +58,7 @@ function Details({ series }: { series: TvSeriesSummaryDto }) {
         { label: t('title.details.folder'), value: series.path },
         {
           label: t('title.details.match'),
-          value: series.tmdbId === null ? t('title.needsIdentify') : t('title.details.matched'),
+          value: series.tmdbId === null ? t('title.needsIdentify') : t('title.details.matched', { id: String(series.tmdbId) }),
         },
       ]}
     />

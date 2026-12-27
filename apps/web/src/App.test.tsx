@@ -57,7 +57,9 @@ const MOVIE: MovieLibraryDetailDto = {
   quality: null,
   createdAt: '2026-12-13T00:00:00.000Z',
   qualityProfileName: null,
+  collectionId: null,
   collectionName: null,
+  collectionMonitored: null,
 };
 
 describe('page titles (#393)', () => {

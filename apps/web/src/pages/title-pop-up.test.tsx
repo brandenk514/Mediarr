@@ -81,7 +81,7 @@ beforeEach(() => {
     if (!found) throw new ApiError(404, { error: 'not_found' });
     return {
       ...found, sortTitle: null, overview: null, path: null, mediaItemId: null,
-      createdAt: '2026-01-01T00:00:00.000Z', collectionName: null,
+      createdAt: '2026-01-01T00:00:00.000Z', collectionId: null, collectionName: null, collectionMonitored: null,
     } as MovieLibraryDetailDto;
   });
 });

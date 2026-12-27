@@ -163,10 +163,21 @@ describe('author detail admin flows (issue #46)', () => {
     const user = userEvent.setup();
     renderDetail();
 
-    const toggle = await screen.findByRole('button', { name: 'Monitored' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.click(toggle);
     expect(api.setAuthorMonitored).toHaveBeenCalledWith('author-1', false);
+  });
+
+  it('keeps showing the new value until the author has loaded again', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    vi.mocked(api.bookAuthorDetail).mockReturnValue(new Promise(() => {}));
+    await user.click(toggle);
+    await vi.waitFor(() => expect(api.bookAuthorDetail).toHaveBeenCalledTimes(2));
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
   });
 
   it('assigns a quality profile and resets to the default', async () => {
@@ -192,15 +203,15 @@ describe('author detail admin flows (issue #46)', () => {
     );
     renderDetail();
 
-    await user.click(await screen.findByRole('button', { name: 'Monitored' }));
-    expect(await screen.findByText('Author not found.')).toBeInTheDocument();
+    await user.click(await screen.findByRole('switch', { name: 'Monitored' }));
+    expect(await screen.findByText('This is no longer in your library.')).toBeInTheDocument();
   });
 
   it('hides the management controls from non-admin users', async () => {
     renderDetail(VIEWER);
 
     expect(await screen.findByRole('heading', { name: 'Rick Riordan' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Monitored' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Quality profile' })).not.toBeInTheDocument();
   });
 });
@@ -224,7 +235,7 @@ describe('author release search (issue #46)', () => {
     });
     renderDetail();
 
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
+    const input = await screen.findByRole('searchbox', { name: 'Search releases' });
     expect(input).toHaveValue('Rick Riordan');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 

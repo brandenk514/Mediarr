@@ -214,12 +214,16 @@ describe('toMovieGridItemDto / toMovieDetailDto (issue #38)', () => {
     const dto = toMovieDetailDto({
       ...row(),
       qualityProfileName: 'Any',
+      collectionId: 'collection-1',
       collectionName: 'Matrix Collection',
+      collectionMonitored: false,
     });
     expect(dto).toEqual({
       ...toMovieDto(row()),
       qualityProfileName: 'Any',
+      collectionId: 'collection-1',
       collectionName: 'Matrix Collection',
+      collectionMonitored: false,
     });
   });
 });

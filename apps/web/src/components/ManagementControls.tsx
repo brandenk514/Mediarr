@@ -1,34 +1,41 @@
+import type { ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { activeButtonClass, secondaryButtonClass } from '../lib/button-classes';
+import { useTranslation } from 'react-i18next';
+import { CompactSelect } from './fields';
+import { Switch } from './Switch';
 
 interface ControlProps<Value> {
   save: (value: Value) => Promise<unknown>;
-  onSaved: () => void;
+  /** The control shows the new value until the promise it returns settles. */
+  onSaved: () => unknown;
   /** Called with null when a change starts, and with the error if it fails. */
   onError: (error: unknown) => void;
 }
 
+/** The row of an admin's controls at the top of the Manage tab. */
+export function ControlRow({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-end gap-x-7 gap-y-4">{children}</div>;
+}
+
 /** The admin's monitored toggle. */
-export function MonitoredButton({
+export function MonitoredSwitch({
   monitored,
   save,
   onSaved,
   onError,
 }: ControlProps<boolean> & { monitored: boolean }) {
-  const mutation = useMutation({ mutationFn: save, onSuccess: onSaved, onError });
+  const { t } = useTranslation();
+  const mutation = useMutation({ mutationFn: save, onSuccess: () => onSaved(), onError });
   return (
-    <button
-      type="button"
-      aria-pressed={monitored}
+    <Switch
+      label={t('manage.monitored')}
+      checked={mutation.isPending ? mutation.variables : monitored}
       disabled={mutation.isPending}
-      onClick={() => {
+      onChange={(checked) => {
         onError(null);
-        mutation.mutate(!monitored);
+        mutation.mutate(checked);
       }}
-      className={monitored ? activeButtonClass : secondaryButtonClass}
-    >
-      {monitored ? 'Monitored' : 'Unmonitored'}
-    </button>
+    />
   );
 }
 
@@ -46,25 +53,26 @@ export function QualityProfileSelect({
   queryKey: string;
   load: () => Promise<{ id: string; name: string }[]>;
 }) {
+  const { t } = useTranslation();
   const profiles = useQuery({ queryKey: [queryKey], queryFn: load });
-  const mutation = useMutation({ mutationFn: save, onSuccess: onSaved, onError });
+  const mutation = useMutation({ mutationFn: save, onSuccess: () => onSaved(), onError });
   return (
-    <select
-      aria-label="Quality profile"
-      value={profileId ?? ''}
+    <CompactSelect
+      label={t('title.details.profile')}
+      showLabel="above"
+      value={(mutation.isPending ? mutation.variables : profileId) ?? ''}
       disabled={mutation.isPending || profiles.isPending}
       onChange={(event) => {
         onError(null);
         mutation.mutate(event.target.value === '' ? null : event.target.value);
       }}
-      className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-300 outline-none focus:border-indigo-500"
     >
-      <option value="">Default profile</option>
+      <option value="">{t('title.details.defaultProfile')}</option>
       {profiles.data?.map((profile) => (
         <option key={profile.id} value={profile.id}>
           {profile.name}
         </option>
       ))}
-    </select>
+    </CompactSelect>
   );
 }
