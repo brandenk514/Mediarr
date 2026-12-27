@@ -179,7 +179,8 @@ async function redisStats(redis: Redis): Promise<SystemRedisStatsDto> {
 }
 
 /**
- * The queue section (#266, #514): whole-queue live counts from
+ * The queue section (#266, #514), over every queue the process has — the
+ * library scans run on one of their own (#637): whole-queue live counts from
  * `getJobCounts`, the live state grouped per job name from the queue's
  * current jobs, and the recorded outcomes the worker's events feed (#514 —
  * the queue's own completed/failed counts stay at zero under
@@ -190,20 +191,23 @@ async function redisStats(redis: Redis): Promise<SystemRedisStatsDto> {
  * breakdown; the whole-queue counts include it.
  */
 async function queueStats(
-  queue: ReturnType<typeof createQueue>,
+  queues: ReadonlyArray<ReturnType<typeof createQueue>>,
   outcomes: JobOutcomeReadClient,
 ): Promise<SystemQueueStatsDto> {
+  const jobsIn = async (state: 'waiting' | 'active' | 'delayed') =>
+    (await Promise.all(queues.map((queue) => queue.getJobs([state])))).flat();
   const [counts, waitingJobs, activeJobs, delayedJobs, recorded] = await Promise.all([
-    queue.getJobCounts(),
-    queue.getJobs(['waiting']),
-    queue.getJobs(['active']),
-    queue.getJobs(['delayed']),
+    Promise.all(queues.map((queue) => queue.getJobCounts())),
+    jobsIn('waiting'),
+    jobsIn('active'),
+    jobsIn('delayed'),
     readJobOutcomes(outcomes, Object.values(JOB_NAMES)),
   ]);
+  const total = (values: unknown[]) => values.reduce<number>((sum, value) => sum + toNumber(value), 0);
   return {
-    waiting: toNumber(counts['waiting']),
-    active: toNumber(counts['active']),
-    delayed: toNumber(counts['delayed']),
+    waiting: total(counts.map((count) => count['waiting'])),
+    active: total(counts.map((count) => count['active'])),
+    delayed: total(counts.map((count) => count['delayed'])),
     jobs: Object.values(JOB_NAMES).map((jobName) => {
       // eslint-disable-next-line security/detect-object-injection -- fixed JOB_NAMES record keyed by one of its own names, never input
       const outcome = recorded[jobName];
@@ -322,10 +326,10 @@ export interface SystemStatsServiceDeps {
   db: MediarrDb;
   redis: Redis;
   /**
-   * The process's BullMQ queue — the whole-queue counts (#266) and the
-   * per-job-name live grouping (#514).
+   * Every BullMQ queue of the process — the whole-queue counts (#266) and
+   * the per-job-name live grouping (#514) add them up.
    */
-  queue: ReturnType<typeof createQueue>;
+  queues: ReadonlyArray<ReturnType<typeof createQueue>>;
   apiTraffic: ApiTrafficMetrics;
   /**
    * The cgroup file reader seam. The default reads /sys/fs/cgroup and
@@ -351,7 +355,7 @@ export function createSystemStatsService(deps: SystemStatsServiceDeps): SystemSt
       const [postgres, redis, queue, cgroup] = await Promise.all([
         postgresStats(deps.db),
         redisStats(deps.redis),
-        queueStats(deps.queue, deps.redis),
+        queueStats(deps.queues, deps.redis),
         cgroupStats(readCgroupFile),
       ]);
       return {

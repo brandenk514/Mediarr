@@ -126,7 +126,7 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     moduleCtx: {} as ModuleContext,
     metadataProviders: {} as unknown as AppDeps['metadataProviders'],
     startedAt: 0,
-    queue: {} as unknown as AppDeps['queue'],
+    queues: [],
     apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],

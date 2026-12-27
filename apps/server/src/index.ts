@@ -863,7 +863,7 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queue,
+    queues: [queue, libraryScans.queue],
     apiTraffic,
     importLock,
     rootFolderMonitor,

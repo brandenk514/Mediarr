@@ -90,7 +90,7 @@ beforeAll(async () => {
     moduleCtx: {} as ModuleContext,
     metadataProviders: {} as AppDeps['metadataProviders'],
     startedAt: 0,
-    queue: {} as AppDeps['queue'],
+    queues: [],
     apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],

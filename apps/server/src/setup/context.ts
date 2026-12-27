@@ -40,8 +40,8 @@ export interface AppDeps {
     | 'booksMetadataProvider'
   >;
   startedAt: number;
-  /** The process's BullMQ queue (#266): the system stats read whole-queue job counts from it. */
-  queue: ReturnType<typeof createQueue>;
+  /** Every BullMQ queue of the process (#266): the system stats read the job counts from them. */
+  queues: ReadonlyArray<ReturnType<typeof createQueue>>;
   /**
    * The in-process API traffic aggregates (#266): the middleware counts
    * every request beside the access log, the system stats read them. One

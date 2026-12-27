@@ -20,7 +20,7 @@ export function setupStats(routes: Routes, deps: AppDeps): void {
     service: createSystemStatsService({
       db: deps.db,
       redis: deps.redis,
-      queue: deps.queue,
+      queues: deps.queues,
       apiTraffic: deps.apiTraffic,
     }),
   }));

@@ -24,6 +24,8 @@ import { createLibraryScanner, type ScanRequest } from './scanner.js';
 import { createLibraryScanStore } from './store.js';
 
 export interface LibraryScans {
+  /** For the system stats, which count the jobs of every queue. */
+  queue: ReturnType<typeof createQueue>;
   trigger: LibraryScanTrigger;
   /** Ends a running scan instead of waiting for it: it can take hours. */
   close(): Promise<void>;
@@ -78,6 +80,7 @@ export async function startLibraryScans({
   // The system stats list this job with those of the shared worker (#514).
   attachJobOutcomeRecording(worker, { redis, logger });
   return {
+    queue,
     trigger,
     async close() {
       shutdown.abort();

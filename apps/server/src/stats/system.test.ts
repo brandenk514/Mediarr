@@ -138,6 +138,8 @@ interface ServiceOptions {
   queueCounts?: Record<string, number>;
   /** The queue's live jobs per state, keyed by the state name (#514). */
   queueJobs?: Record<string, Array<{ name: string }>>;
+  /** The queues next to the shared one, such as the one for scans (#637). */
+  otherQueues?: Array<ReturnType<typeof createQueue>>;
   cgroupFiles?: Record<string, string>;
   cgroup?: FakeCgroup;
 }
@@ -147,7 +149,7 @@ function service(options: ServiceOptions = {}): SystemStatsService {
   return createSystemStatsService({
     db,
     redis: fakeRedis(options.redisInfo ?? '', options.outcomeHashes ?? {}),
-    queue: fakeQueue(options.queueCounts ?? {}, options.queueJobs ?? {}),
+    queues: [fakeQueue(options.queueCounts ?? {}, options.queueJobs ?? {}), ...(options.otherQueues ?? [])],
     apiTraffic: createApiTrafficMetrics(),
     readCgroupFile: (options.cgroup ?? fakeCgroup(options.cgroupFiles)).read,
   });
@@ -215,7 +217,7 @@ describe('postgres collector (#266)', () => {
     await createSystemStatsService({
       db,
       redis: fakeRedis(INFO_REPLY),
-      queue: fakeQueue({}),
+      queues: [fakeQueue({})],
       apiTraffic: createApiTrafficMetrics(),
       readCgroupFile: async () => null,
     }).stats();
@@ -261,6 +263,26 @@ describe('queue collector (#266, #514)', () => {
     expect(queue.waiting).toBe(2);
     expect(queue.active).toBe(1);
     expect(queue.delayed).toBe(5);
+  });
+
+  it('adds up every queue — library scans have one of their own (#637)', async () => {
+    const { queue } = await service({
+      queueCounts: { waiting: 2, active: 1, delayed: 5 },
+      queueJobs: { active: [{ name: 'tv.import' }] },
+      otherQueues: [
+        fakeQueue(
+          { waiting: 3, active: 1, delayed: 0 },
+          {
+            waiting: Array.from({ length: 3 }, () => ({ name: 'root-folder.scan' })),
+            active: [{ name: 'root-folder.scan' }],
+          },
+        ),
+      ],
+    }).stats();
+    expect(queue).toMatchObject({ waiting: 5, active: 2, delayed: 5 });
+    const byName = new Map(queue.jobs.map((entry) => [entry.jobName, entry]));
+    expect(byName.get('root-folder.scan')).toMatchObject({ waiting: 3, active: 1, delayed: 0 });
+    expect(byName.get('tv.import')).toMatchObject({ waiting: 0, active: 1 });
   });
 
   it('groups the live state per job name — jobs outside JOB_NAMES stay out', async () => {
@@ -495,7 +517,7 @@ describe('the assembled reading (#266)', () => {
         // The outcome reads keep answering: the fault is the INFO one.
         hgetall: async () => ({}),
       } as unknown as Redis,
-      queue: fakeQueue({}),
+      queues: [fakeQueue({})],
       apiTraffic: createApiTrafficMetrics(),
       readCgroupFile: async () => null,
     });

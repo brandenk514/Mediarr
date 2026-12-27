@@ -3229,7 +3229,7 @@ export type SystemJobStatsDto = z.infer<typeof SYSTEM_JOB_STATS_DTO>;
 
 /**
  * The queue section (#266): whole-queue job counts by state from BullMQ's
- * `getJobCounts`, plus the per-job-name breakdown (#514). The whole-queue
+ * `getJobCounts`, added up over the shared queue and the one for scans (#637), plus the per-job-name breakdown (#514). The whole-queue
  * totals keep answering the three live states — the completed and failed
  * outcomes are the per-job records #514 adds, because the jobs'
  * `removeOnComplete`/`removeOnFail` (#289) keep the queue's own outcome
