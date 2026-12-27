@@ -114,7 +114,7 @@ export function RootFoldersManager() {
                       key={folder.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-zinc-800/60 px-3 py-2"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-[1_1_14rem]">
                         <code className="block truncate text-xs text-zinc-200">{folder.path}</code>
                         <RootFolderState state={folder.state} />
                       </div>
