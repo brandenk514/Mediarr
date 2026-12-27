@@ -340,3 +340,162 @@ describe('stats store — module details (#262)', () => {
     });
   });
 });
+
+describe('stats store — daily snapshot (#263)', () => {
+  const DAY_START = new Date('2026-12-25T00:00:00Z');
+  const DAY_END = new Date('2026-12-26T00:00:00Z');
+
+  it('upserts the day row with the live state rules and the day-windowed figures', async () => {
+    const { db, queries } = recordingDb([
+      [[7, 2]], // state: tracked population 7, missing 2
+      [[9]], // monitored
+      [[11]], // titles in the library
+      [['1300', 4]], // grabbed window: bytes, unknown-size count
+      [[6]], // titles added within the day
+    ]);
+    await createStatsStore(db).recordDailySnapshot('tv', NOW, DAY_START, DAY_END);
+    expect(queries).toHaveLength(6);
+    // The state query is the live stats' one — the calendar store's
+    // exported builders — so a rollup row and the endpoint can never
+    // disagree (#510).
+    expect(sqlOf(queries, 0)).toContain('"tv_episodes"."air_date" <');
+    expect(sqlOf(queries, 0)).toContain('"tv_episodes"."monitored" =');
+    // The grabbed window: failed grabs out entirely, and the bounds ride
+    // as ISO strings — the postgres-js driver rejects Date objects in
+    // raw fragments.
+    const grabs = sqlOf(queries, 3);
+    expect(grabs).toContain('download_grabs');
+    expect(grabs).toContain("status <> 'failed'");
+    expect(grabs).toContain('created_at >=');
+    expect(grabs).toContain('created_at <');
+    expect(queries[3]?.params).toEqual(['tv', DAY_START.toISOString(), DAY_END.toISOString()]);
+    // The titles-added figure counts the same added-date rule as the
+    // monthly chart — earliest linked item, else the row's own created_at
+    // — windowed to the day.
+    const added = sqlOf(queries, 4);
+    expect(added).toContain('select min(mi.added_at)');
+    expect(added).toContain('sr.created_at');
+    expect(added).toContain('"added" >=');
+    expect(added).toContain('"added" <');
+    expect(queries[4]?.params).toEqual([DAY_START.toISOString(), DAY_END.toISOString()]);
+    // The upsert replaces the row on the unique (module, day) key — the
+    // rerun idempotence of the snapshot job.
+    const upsert = sqlOf(queries, 5);
+    expect(upsert).toContain('insert into "library_stats_daily"');
+    expect(upsert).toContain('on conflict');
+    // Have is the population minus the missing rows, and every figure
+    // lands as a parameter in column order.
+    expect(queries[5]?.params).toEqual([
+      'tv',
+      '2026-12-25',
+      11, // titles
+      7, // total_items — the tracked population
+      5, // have_file — 7 − 2
+      2, // missing
+      9, // monitored
+      0, // playtime — music only
+      1300, // grabbed_bytes
+      4, // grabbed_unknown_size
+      6, // titles_added
+    ]);
+  });
+
+  it('records music playtime — and only music does', async () => {
+    const { db, queries } = recordingDb([
+      [[1, 0]], // state
+      [[2]], // monitored
+      [[3]], // titles
+      [['360000']], // playtime sum
+      [['0', 0]], // grabbed window
+      [[0]], // titles added
+    ]);
+    await createStatsStore(db).recordDailySnapshot('music', NOW, DAY_START, DAY_END);
+    expect(queries).toHaveLength(7);
+    expect(sqlOf(queries, 3)).toContain('coalesce(sum(duration_ms), 0)');
+    expect(sqlOf(queries, 3)).toContain('music_tracks');
+    // The playtime figure reaches the insert in column order.
+    expect(queries[6]?.params).toContain(360000);
+  });
+
+  it('completes a closed day’s grabbed figures without touching the other columns', async () => {
+    const { db, queries } = recordingDb([[['2500', 3]]]);
+    await createStatsStore(db).completeDailyGrabs('music', DAY_START, DAY_END);
+    expect(queries).toHaveLength(2);
+    expect(sqlOf(queries, 0)).toContain("status <> 'failed'");
+    const update = sqlOf(queries, 1);
+    expect(update).toContain('update "library_stats_daily"');
+    expect(update).toContain('"grabbed_bytes" =');
+    expect(update).toContain('"grabbed_unknown_size" =');
+    // The where pins the module and the day. A day the job never ran
+    // matches no row — and none is invented: history drops missing days
+    // rather than sending zeros.
+    expect(queries[1]?.params).toEqual([2500, 3, 'music', '2026-12-25']);
+  });
+});
+
+describe('stats store — history read (#263)', () => {
+  it('reads the scope’s rows oldest-day-first, windowed when asked', async () => {
+    // The pg-proxy seam maps result rows positionally, in select order.
+    const { db, queries } = recordingDb([
+      [
+        ['tv', '2026-12-24', 10, 32, 27, 5, 32, 0, 1500, 2, 3],
+        ['movies', '2026-12-25', 29, 29, 20, 9, 29, 0, 900, 0, 4],
+      ],
+    ]);
+    const rows = await createStatsStore(db).historyRows(['tv', 'movies'], '2026-12-20');
+    expect(rows).toEqual([
+      {
+        moduleId: 'tv',
+        day: '2026-12-24',
+        titles: 10,
+        totalItems: 32,
+        haveFile: 27,
+        missing: 5,
+        monitored: 32,
+        playtimeMs: 0,
+        grabbedBytes: 1500,
+        grabbedUnknownSize: 2,
+        titlesAdded: 3,
+      },
+      {
+        moduleId: 'movies',
+        day: '2026-12-25',
+        titles: 29,
+        totalItems: 29,
+        haveFile: 20,
+        missing: 9,
+        monitored: 29,
+        playtimeMs: 0,
+        grabbedBytes: 900,
+        grabbedUnknownSize: 0,
+        titlesAdded: 4,
+      },
+    ]);
+    const query = sqlOf(queries, 0);
+    expect(query).toContain('from "library_stats_daily"');
+    expect(query).toContain('"day" >=');
+    // Oldest day first; the module id breaks ties across requests.
+    expect(query).toContain('order by');
+    expect(query).toContain('asc');
+    expect(queries[0]?.params).toEqual(['tv', 'movies', '2026-12-20']);
+  });
+
+  it('reads every recorded day without a window', async () => {
+    const { db, queries } = recordingDb([]);
+    const rows = await createStatsStore(db).historyRows(['tv'], null);
+    expect(rows).toEqual([]);
+    expect(sqlOf(queries, 0)).not.toContain('>=');
+    expect(queries[0]?.params).toEqual(['tv']);
+  });
+
+  it('reports the scope’s first recorded day, null until one exists', async () => {
+    const { db, queries } = recordingDb([[['2026-12-20']]]);
+    const day = await createStatsStore(db).firstRecordedDay(['tv', 'movies']);
+    expect(day).toBe('2026-12-20');
+    expect(sqlOf(queries, 0)).toContain('min(day)');
+    expect(queries[0]?.params).toEqual(['tv', 'movies']);
+    // Nothing recorded yet — the page says nothing yet either.
+    const empty = recordingDb();
+    expect(await createStatsStore(empty.db).firstRecordedDay(['tv'])).toBeNull();
+  });
+});

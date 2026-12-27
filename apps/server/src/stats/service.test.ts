@@ -14,6 +14,7 @@ import type {
   StatsModuleRows,
   StatsLibraryRow,
   StatsModuleDetail,
+  StatsHistoryRow,
   StatsStore,
 } from './store.js';
 
@@ -108,6 +109,10 @@ const TV_DETAIL: StatsModuleDetail = {
 interface FakeStore extends StatsStore {
   calls: Array<{ moduleId: StatsModuleId; now: Date; windowStart: Date; monthStart: Date }>;
   detailCalls: Array<{ moduleId: StatsModuleId; now: Date }>;
+  snapshotCalls: Array<{ moduleId: StatsModuleId; now: Date; dayStart: Date; dayEnd: Date }>;
+  completeCalls: Array<{ moduleId: StatsModuleId; dayStart: Date; dayEnd: Date }>;
+  historyCalls: Array<{ moduleIds: string[]; sinceDay: string | null }>;
+  firstDayCalls: string[][];
 }
 
 function fakeStore(
@@ -115,10 +120,15 @@ function fakeStore(
   unattributed: StatsModuleRows['imports'] = [],
   libraries: StatsLibraryRow[] = [MOVIES_LIBRARY],
   detailByModule: Partial<Record<StatsModuleId, StatsModuleDetail>> = {},
+  historyFixture: { rows?: StatsHistoryRow[]; firstDay?: string | null } = {},
 ): FakeStore {
   const store: FakeStore = {
     calls: [],
     detailCalls: [],
+    snapshotCalls: [],
+    completeCalls: [],
+    historyCalls: [],
+    firstDayCalls: [],
     async moduleStats(moduleId, now, windowStart, monthStart) {
       store.calls.push({ moduleId, now, windowStart, monthStart });
       // eslint-disable-next-line security/detect-object-injection -- fixed test-fixture record keyed by a typed module id, never input
@@ -134,6 +144,22 @@ function fakeStore(
     },
     async libraries() {
       return libraries;
+    },
+    // The service never writes the rollup — only the snapshot job does
+    // (#263) — but the fake implements the whole store seam.
+    async recordDailySnapshot(moduleId, now, dayStart, dayEnd) {
+      store.snapshotCalls.push({ moduleId, now, dayStart, dayEnd });
+    },
+    async completeDailyGrabs(moduleId, dayStart, dayEnd) {
+      store.completeCalls.push({ moduleId, dayStart, dayEnd });
+    },
+    async historyRows(moduleIds, sinceDay) {
+      store.historyCalls.push({ moduleIds: [...moduleIds], sinceDay });
+      return historyFixture.rows ?? [];
+    },
+    async firstRecordedDay(moduleIds) {
+      store.firstDayCalls.push([...moduleIds]);
+      return historyFixture.firstDay ?? null;
     },
   };
   return store;
@@ -524,5 +550,117 @@ describe('stats service — per-module stats (#262)', () => {
     expect(response).toMatchObject({ moduleId: 'tv', series: 10 });
     // The module endpoint never consults the hidden list.
     expect(hiddenReads).toBe(0);
+  });
+});
+
+describe('stats service — history (#263)', () => {
+  const HISTORY_ROW: StatsHistoryRow = {
+    moduleId: 'tv',
+    day: '2026-12-24',
+    titles: 10,
+    totalItems: 32,
+    haveFile: 27,
+    missing: 5,
+    monitored: 32,
+    playtimeMs: 0,
+    grabbedBytes: 1500,
+    grabbedUnknownSize: 2,
+    titlesAdded: 3,
+  };
+
+  it('scopes the default query to the visible modules and maps rows to the wire shape', async () => {
+    const store = fakeStore({}, [], [MOVIES_LIBRARY], {}, {
+      rows: [HISTORY_ROW],
+      firstDay: '2026-12-20',
+    });
+    const { redis } = fakeRedis();
+    const response = await serviceFor(store, redis, ['music']).history({});
+    // The hidden module drops out of the default scope — the page sums
+    // the visible modules' rows for "All" (#510's exception, extended).
+    expect(store.historyCalls).toEqual([{ moduleIds: ['tv', 'movies', 'books'], sinceDay: null }]);
+    expect(store.firstDayCalls).toEqual([['tv', 'movies', 'books']]);
+    expect(response).toEqual({
+      firstDay: '2026-12-20',
+      rows: [
+        {
+          moduleId: 'tv',
+          day: '2026-12-24',
+          titles: 10,
+          total: 32,
+          have: 27,
+          missing: 5,
+          monitored: 32,
+          playtimeMs: 0,
+          grabbedBytes: 1500,
+          grabbedUnknownSize: 2,
+          titlesAdded: 3,
+        },
+      ],
+    });
+  });
+
+  it('bounds the look-back with the days parameter — and never moves firstDay', async () => {
+    const store = fakeStore({}, [], [MOVIES_LIBRARY], {}, { firstDay: '2026-12-20' });
+    const { redis } = fakeRedis();
+    const service = serviceFor(store, redis);
+    await service.history({ days: 14 });
+    // NOW is 2026-12-25; a 14-day window including today reaches back to
+    // 2026-12-12.
+    expect(store.historyCalls[0]?.sinceDay).toBe('2026-12-12');
+    await service.history({ days: 1 });
+    expect(store.historyCalls[1]?.sinceDay).toBe('2026-12-25');
+    // The first recorded day is "since when Mediarr counts", not a window
+    // artifact — the look-back never reaches it.
+    expect(store.firstDayCalls).toEqual([
+      ['tv', 'movies', 'music', 'books'],
+      ['tv', 'movies', 'music', 'books'],
+    ]);
+  });
+
+  it('answers an explicit module even when hidden — and reads no hidden list', async () => {
+    let hiddenReads = 0;
+    const store = fakeStore({}, [], [MOVIES_LIBRARY], {}, { rows: [HISTORY_ROW] });
+    const { redis } = fakeRedis();
+    const service = createStatsService({
+      store,
+      redis,
+      registry: fakeRegistry(['tv', 'movies', 'music', 'books']),
+      visibility: {
+        async getHidden() {
+          hiddenReads += 1;
+          return ['tv'];
+        },
+      } as unknown as ModuleVisibilityStore,
+      now: () => NOW,
+    });
+    const response = await service.history({ module: 'tv' });
+    expect(store.historyCalls).toEqual([{ moduleIds: ['tv'], sinceDay: null }]);
+    expect(response.rows).toHaveLength(1);
+    // The explicit-module posture is the module endpoint's: no visibility
+    // read at all (#510).
+    expect(hiddenReads).toBe(0);
+  });
+
+  it('answers the registry 404 for an unknown or stat-less module id', async () => {
+    const store = fakeStore({}, [], [MOVIES_LIBRARY], {});
+    const { redis } = fakeRedis();
+    const service = serviceFor(store, redis, [], ['tv', 'movies', 'music', 'books', 'sample']);
+    for (const id of ['games', 'sample']) {
+      const error = await service.history({ module: id }).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(StatsError);
+      expect(error).toMatchObject({ status: 404, code: 'not_found' });
+    }
+    // No store queries run for an id the engine does not answer for.
+    expect(store.historyCalls).toHaveLength(0);
+    expect(store.firstDayCalls).toHaveLength(0);
+  });
+
+  it('answers empty when every module is hidden', async () => {
+    const store = fakeStore({}, [], [MOVIES_LIBRARY], {});
+    const { redis } = fakeRedis();
+    const response = await serviceFor(store, redis, ['tv', 'movies', 'music', 'books']).history({});
+    expect(response).toEqual({ firstDay: null, rows: [] });
+    expect(store.historyCalls).toHaveLength(0);
+    expect(store.firstDayCalls).toHaveLength(0);
   });
 });

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { tvMissingEpisodes, tvTrackedEpisodes } from '@mediarr/module-tv';
 import type { RootFolderModule } from '@mediarr/shared';
@@ -7,9 +7,10 @@ import { missingAlbums, trackedAlbums } from '../music-wanted/store.js';
 import { missingBooks, trackedBooks } from '../book-wanted/store.js';
 
 /**
- * The statistics read path (M18, issues #261/#262): the live SQL
- * aggregations the overview endpoint answers with, plus the per-module
- * detail queries behind /stats/:module. Every definition follows #510 — have and
+ * The statistics store (M18, issues #261/#262/#263): the live SQL
+ * aggregations the overview endpoint answers with, the per-module detail
+ * queries behind /stats/:module, and the daily rollup's writers and the
+ * history read behind /stats/history (#263). Every definition follows #510 — have and
  * missing use each module's page/wanted-sweep rule, sizes are grabbed
  * release bytes with failed grabs left out, months and days are UTC.
  * Current stats are computed live and cached briefly by the service; the
@@ -155,6 +156,26 @@ export interface StatsLibraryRow {
   itemCount: number;
 }
 
+/**
+ * One library_stats_daily row as stored (#263) — the history read's raw
+ * shape, in the table's own column naming. The service maps it onto the
+ * wire DTO.
+ */
+export interface StatsHistoryRow {
+  moduleId: string;
+  /** 'YYYY-MM-DD' — the UTC day the row rolls up. */
+  day: string;
+  titles: number;
+  totalItems: number;
+  haveFile: number;
+  missing: number;
+  monitored: number;
+  playtimeMs: number;
+  grabbedBytes: number;
+  grabbedUnknownSize: number;
+  titlesAdded: number;
+}
+
 export interface StatsStore {
   /**
    * One module's raw aggregation bundle. `now` bounds the TV missing/have
@@ -180,6 +201,44 @@ export interface StatsStore {
   unattributedImports(windowStart: Date): Promise<StatsImportRow[]>;
   /** Every library's sync freshness, hidden modules included (#510). */
   libraries(): Promise<StatsLibraryRow[]>;
+  /**
+   * Records one module's library_stats_daily row for the UTC day
+   * [dayStart, dayEnd) and upserts it — the unique (module, day) key is
+   * what makes the snapshot job's reruns idempotent (#263). `now` bounds
+   * the state counts' TV air-date rule — the state at the run, like the
+   * live stats read — while the grabbed and added figures cover the day
+   * window. Hidden modules record like visible ones, so un-hiding one
+   * leaves no gap in its charts.
+   */
+  recordDailySnapshot(
+    moduleId: StatsModuleId,
+    now: Date,
+    dayStart: Date,
+    dayEnd: Date,
+  ): Promise<void>;
+  /**
+   * Completes a day's grabbed figures: recomputes the module's grabbed
+   * bytes and unknown-size count over the closed window [dayStart,
+   * dayEnd) and writes just those two columns — the row's other columns
+   * stay as the snapshot recorded them (#263). A day the job never ran
+   * has no row, and none is invented: history drops missing days rather
+   * than sending zeros.
+   */
+  completeDailyGrabs(moduleId: StatsModuleId, dayStart: Date, dayEnd: Date): Promise<void>;
+  /**
+   * The stored rollup rows of the module scope, oldest day first (#263).
+   * `sinceDay` ('YYYY-MM-DD', inclusive) bounds the look-back; null reads
+   * every recorded day. The caller owns the scope — the service applies
+   * the visibility rules — and passes a non-empty list.
+   */
+  historyRows(moduleIds: readonly string[], sinceDay: string | null): Promise<StatsHistoryRow[]>;
+  /**
+   * The scope's first recorded day, 'YYYY-MM-DD'; null until a snapshot
+   * has recorded one (#263). A look-back window never moves it — it
+   * answers "since when does Mediarr count", not "what did the window
+   * hold".
+   */
+  firstRecordedDay(moduleIds: readonly string[]): Promise<string | null>;
 }
 
 /** `count(*)` and bigint sums arrive as strings from some drivers; normalize at the boundary. */
@@ -251,6 +310,36 @@ async function countBooksWithoutFiles(db: MediarrDb): Promise<number> {
         and (ed2.file_path is not null or ed2.media_item_id is not null)
     )`));
   return asNumber(row?.total);
+}
+
+/** The 'YYYY-MM-DD' key of the UTC day a snapshot window starts on (#263). */
+function dayKey(dayStart: Date): string {
+  return dayStart.toISOString().slice(0, 10);
+}
+
+/**
+ * One module's grabbed figures over a UTC day window (#263): failed grabs
+ * out entirely, null sizes out of the bytes but counted as unknown-size
+ * grabs — the same exclusion the live pipeline's size figures run (#510).
+ * The bounds ride as ISO strings: the postgres-js driver rejects Date
+ * objects in raw fragments.
+ */
+async function grabbedFigures(
+  db: MediarrDb,
+  moduleId: StatsModuleId,
+  dayStartIso: string,
+  dayEndIso: string,
+): Promise<{ bytes: number; unknownSize: number }> {
+  const [row] = await db
+    .select({
+      bytes: sql<string>`coalesce(sum(size), 0)::text`,
+      unknownSize: sql<number>`count(*) filter (where size is null)`,
+    })
+    .from(sql`download_grabs`)
+    .where(
+      sql`module_id = ${moduleId} and created_at >= ${dayStartIso} and created_at < ${dayEndIso} and status <> 'failed'`,
+    );
+  return { bytes: asNumber(row?.bytes), unknownSize: asNumber(row?.unknownSize) };
 }
 
 /** The added-per-month chart's source column, per module (#510's added-date rule). */
@@ -652,6 +741,142 @@ export function createStatsStore(db: MediarrDb): StatsStore {
         .from(schema.mediaLibraries)
         .orderBy(asc(schema.mediaLibraries.name));
       return rows;
+    },
+
+    async recordDailySnapshot(moduleId, now, dayStart, dayEnd) {
+      // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by a typed module id, never input
+      const base = TITLES_BASE[moduleId];
+      const dayStartIso = dayStart.toISOString();
+      const dayEndIso = dayEnd.toISOString();
+
+      // The state bundle first — the same queries and rules the live stats
+      // run with, so a rollup row and the endpoint can never disagree —
+      // then the day-windowed figures, then the upsert. The fixed order is
+      // the recording-driver seam's contract.
+      const [[stateRow], [monitoredRow], [titleRow]] = await Promise.all([
+        moduleStateQuery(moduleId, db, now),
+        db
+          .select({ monitored: sql<number>`count(*)` })
+          // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by a typed module id, never input
+          .from(sql.raw(MONITORED_FROM[moduleId].from))
+          // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by a typed module id, never input
+          .where(sql.raw(MONITORED_FROM[moduleId].where)),
+        db
+          .select({
+            titles: sql<number>`count(*) filter (where ${sql.raw(inLibraryPredicate(moduleId))})`,
+          })
+          .from(sql.raw(`${base.from} ${base.alias}`)),
+      ]);
+      // Only music carries playtime; the other modules record 0 (#260).
+      // Awaited here rather than inside the Promise.all above: an async
+      // helper in that array issues its query ahead of the lazy builders,
+      // and the fixed issue order is the recording-driver seam's contract.
+      const playtimeMs = moduleId === 'music' ? await sumPlaytimeMs(db) : 0;
+
+      // The added-date subquery windowed to the day — the same rule the
+      // added-per-month chart counts with, so a day's titles-added sums
+      // into its month (#510's added-date rule).
+      const addedSubquery = db
+        .select({ added: sql<Date>`(${sql.raw(addedDateColumn(moduleId))})`.as('added') })
+        .from(sql.raw(`${base.from} ${base.alias}`))
+        .where(sql.raw(inLibraryPredicate(moduleId)))
+        .as('t');
+      const [grabbed, addedRows] = await Promise.all([
+        grabbedFigures(db, moduleId, dayStartIso, dayEndIso),
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(addedSubquery)
+          .where(
+            sql`${addedSubquery.added} >= ${dayStartIso} and ${addedSubquery.added} < ${dayEndIso}`,
+          ),
+      ]);
+
+      const population = asNumber(stateRow?.population);
+      const missing = asNumber(stateRow?.missing);
+      await db
+        .insert(schema.libraryStatsDaily)
+        .values({
+          module: moduleId,
+          day: dayKey(dayStart),
+          titles: asNumber(titleRow?.titles),
+          // The tracked population; have is the population minus the
+          // missing rows — the same subtraction the live counts run
+          // (#510), so have + missing is exactly the population.
+          totalItems: population,
+          haveFile: population - missing,
+          missing,
+          monitored: asNumber(monitoredRow?.monitored),
+          playtimeMs,
+          grabbedBytes: grabbed.bytes,
+          grabbedUnknownSize: grabbed.unknownSize,
+          titlesAdded: asNumber(addedRows[0]?.count),
+        })
+        .onConflictDoUpdate({
+          target: [schema.libraryStatsDaily.module, schema.libraryStatsDaily.day],
+          set: {
+            titles: sql`excluded.titles`,
+            totalItems: sql`excluded.total_items`,
+            haveFile: sql`excluded.have_file`,
+            missing: sql`excluded.missing`,
+            monitored: sql`excluded.monitored`,
+            playtimeMs: sql`excluded.playtime_ms`,
+            grabbedBytes: sql`excluded.grabbed_bytes`,
+            grabbedUnknownSize: sql`excluded.grabbed_unknown_size`,
+            titlesAdded: sql`excluded.titles_added`,
+          },
+        });
+    },
+
+    async completeDailyGrabs(moduleId, dayStart, dayEnd) {
+      const grabbed = await grabbedFigures(
+        db,
+        moduleId,
+        dayStart.toISOString(),
+        dayEnd.toISOString(),
+      );
+      await db
+        .update(schema.libraryStatsDaily)
+        .set({ grabbedBytes: grabbed.bytes, grabbedUnknownSize: grabbed.unknownSize })
+        .where(
+          and(
+            eq(schema.libraryStatsDaily.module, moduleId),
+            eq(schema.libraryStatsDaily.day, dayKey(dayStart)),
+          ),
+        );
+    },
+
+    async historyRows(moduleIds, sinceDay) {
+      const conditions = [inArray(schema.libraryStatsDaily.module, [...moduleIds])];
+      if (sinceDay !== null) {
+        conditions.push(gte(schema.libraryStatsDaily.day, sinceDay));
+      }
+      return db
+        .select({
+          moduleId: schema.libraryStatsDaily.module,
+          day: schema.libraryStatsDaily.day,
+          titles: schema.libraryStatsDaily.titles,
+          totalItems: schema.libraryStatsDaily.totalItems,
+          haveFile: schema.libraryStatsDaily.haveFile,
+          missing: schema.libraryStatsDaily.missing,
+          monitored: schema.libraryStatsDaily.monitored,
+          playtimeMs: schema.libraryStatsDaily.playtimeMs,
+          grabbedBytes: schema.libraryStatsDaily.grabbedBytes,
+          grabbedUnknownSize: schema.libraryStatsDaily.grabbedUnknownSize,
+          titlesAdded: schema.libraryStatsDaily.titlesAdded,
+        })
+        .from(schema.libraryStatsDaily)
+        .where(and(...conditions))
+        // Oldest day first; the module id breaks ties so one day's rows
+        // arrive in a stable order across requests (#263).
+        .orderBy(asc(schema.libraryStatsDaily.day), asc(schema.libraryStatsDaily.module));
+    },
+
+    async firstRecordedDay(moduleIds) {
+      const [row] = await db
+        .select({ day: sql<string | null>`min(day)` })
+        .from(schema.libraryStatsDaily)
+        .where(inArray(schema.libraryStatsDaily.module, [...moduleIds]));
+      return row?.day ?? null;
     },
   };
 }
