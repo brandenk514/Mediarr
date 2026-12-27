@@ -148,6 +148,8 @@ describe('rootFolderErrorText', () => {
     expect(rootFolderErrorText(apiError(400, 'path_not_readable'))).toContain('cannot read');
     expect(rootFolderErrorText(apiError(503, 'path_io_error'))).toContain('reported an error');
     expect(rootFolderErrorText(apiError(503, 'path_not_checked'))).toContain('other root folders');
+    // Removing them is not enough: their hung calls keep the threads.
+    expect(rootFolderErrorText(apiError(503, 'path_not_checked'))).toContain('restart');
     expect(rootFolderErrorText(apiError(503, 'path_unresponsive'))).toContain('no answer');
   });
 

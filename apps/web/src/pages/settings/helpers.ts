@@ -190,7 +190,7 @@ export function rootFolderErrorText(error: unknown): string {
       case 'path_io_error':
         return 'The disk or network share behind that path reported an error — check that it is online, then save again.';
       case 'path_not_checked':
-        return 'Mediarr could not check that path because other root folders do not answer — bring their disks or network shares back online, or remove those folders, then save again.';
+        return 'Mediarr could not check that path because other root folders do not answer — bring their disks or network shares back online, or remove those folders and restart the Mediarr server, then save again.';
       case 'invalid_request':
         return 'Check the module and path.';
       case 'not_found':

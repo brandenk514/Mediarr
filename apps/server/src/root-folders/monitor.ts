@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import type { RootFolderState } from '@mediarr/shared';
 import { errnoCode } from '../download-import/fsops.js';
-import { FsGateError, type FsGate } from '../media-files/fs-gate.js';
+import { FsGateError, type FsGate, type FsGateOptions } from '../media-files/fs-gate.js';
 
 /**
  * What the server can do with each root folder (issue #604). A folder is
@@ -23,7 +23,7 @@ export interface RootFolderMonitor {
    * Checks the folder now. `unknown` when other folders that do not answer
    * left no thread to do it: an older state may no longer be true.
    */
-  check(path: string): Promise<RootFolderStatus>;
+  check(path: string, options?: FsGateOptions): Promise<RootFolderStatus>;
   /** Forgets every folder that is not in the list. */
   keepOnly(paths: ReadonlySet<string>): void;
 }
@@ -80,10 +80,10 @@ export function createRootFolderMonitor({
   return {
     status: (path) => known.get(path) ?? UNKNOWN,
 
-    async check(path) {
+    async check(path, options) {
       let state: RootFolderState;
       try {
-        state = await gate.run(path, () => inspect(path));
+        state = await gate.run(path, () => inspect(path), options);
       } catch (error) {
         if (!(error instanceof FsGateError)) throw error;
         if (error.code === 'busy') {

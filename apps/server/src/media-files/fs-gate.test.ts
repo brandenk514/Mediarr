@@ -86,6 +86,33 @@ describe('createFsGate', () => {
     await expect(gate.run('/c', async () => 'fine')).resolves.toBe('fine');
   });
 
+  it('keeps threads for the check before an import, up to a limit', async () => {
+    const gate = createFsGate({ timeoutMs: 1000, maxRunning: 2, keptForImports: 1 });
+    const forImport = { forImport: true };
+    const drives = [hanging(), hanging(), hanging()];
+    const calls = Promise.all(
+      ['/a', '/b'].map((folder, index) =>
+        expect(gate.run(folder, drives[index]!.task)).rejects.toMatchObject(unresponsive),
+      ),
+    );
+    // Both before and after the dead folders are known to be dead.
+    await expect(gate.run('/healthy', async () => 'fine', forImport)).resolves.toBe('fine');
+    await vi.advanceTimersByTimeAsync(1000);
+    await calls;
+    await expect(gate.run('/healthy', async () => 'fine')).rejects.toMatchObject(busy);
+    await expect(gate.run('/healthy', async () => 'fine', forImport)).resolves.toBe('fine');
+    // A folder known to be dead does not get a second thread this way.
+    await expect(gate.run('/a', drives[0]!.task, forImport)).rejects.toMatchObject(unresponsive);
+    expect(drives[0]!.task).toHaveBeenCalledTimes(1);
+
+    const third = expect(gate.run('/c', drives[2]!.task, forImport)).rejects.toMatchObject(
+      unresponsive,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await third;
+    await expect(gate.run('/healthy', async () => 'fine', forImport)).rejects.toMatchObject(busy);
+  });
+
   it('runs what waited once a thread is free', async () => {
     const gate = gateOfTwo();
     const slow = [hanging(), hanging()];

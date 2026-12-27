@@ -374,7 +374,14 @@ async function placeFile(
   }
 }
 
-/** null: the client couldn't name the torrent's files — no verdict, ask again next sweep. */
+/**
+ * Why an attempt ended without a verdict: nothing is recorded and the next
+ * sweep asks again. `client_error`: the client couldn't name the torrent's
+ * files. `root_folder_not_checked`: other root folders that do not answer
+ * left no thread to look at this one, so it may well be fine (#604).
+ */
+type NoVerdict = 'client_error' | 'root_folder_not_checked';
+
 async function importTorrent(
   clientId: string,
   torrent: TorrentDto,
@@ -382,7 +389,7 @@ async function importTorrent(
   grab: DownloadGrabRow | null,
   /** The client's remote path mappings (#336); empty = paths assumed 1:1. */
   remotePathMappings: readonly RemotePathMapping[],
-): Promise<TorrentOutcome | null> {
+): Promise<TorrentOutcome | NoVerdict> {
   const classification = classifyCategory(torrent.category);
   if (classification.kind === 'unclassified') {
     return {
@@ -416,7 +423,14 @@ async function importTorrent(
   // Before anything is placed (#604): creating the target directory would
   // otherwise bring back a root folder whose disk is not mounted, inside the
   // container, and a dead network drive would hold up every later import.
-  const { state } = await context.rootFolderMonitor.check(rootFolder.path);
+  const { state } = await context.rootFolderMonitor.check(rootFolder.path, { forImport: true });
+  if (state === 'unknown') {
+    context.logger.warn(
+      { clientId, torrentId: torrent.id, rootFolderId: rootFolder.id },
+      'Root folder could not be checked before an import: others do not answer',
+    );
+    return 'root_folder_not_checked';
+  }
   if (state !== 'writable') {
     return {
       status: 'failed',
@@ -434,7 +448,7 @@ async function importTorrent(
       { clientId, torrentId: torrent.id, code: rpcErrorCode(error) },
       'Torrent file listing failed',
     );
-    return null;
+    return 'client_error';
   }
   const files = selectMediaFiles(
     torrentFiles,
@@ -814,7 +828,7 @@ async function sweepClients(
             'Grab attribution lookup failed',
           );
         }
-        let outcome: TorrentOutcome | null;
+        let outcome: TorrentOutcome | NoVerdict;
         try {
           outcome = await importTorrent(
             client.id,
@@ -846,7 +860,7 @@ async function sweepClients(
           summary.failed += 1;
           continue;
         }
-        if (outcome === null) {
+        if (typeof outcome === 'string') {
           continue;
         }
         // A write failure (database down) propagates: infrastructure
@@ -950,6 +964,8 @@ export type DownloadImportRetryResult =
   | { kind: 'not_completed' }
   /** The sweep or another retry is placing files right now. */
   | { kind: 'busy' }
+  /** Too many other root folders do not answer to look at this one (#604). */
+  | { kind: 'root_folder_not_checked' }
   | { kind: 'client_error' };
 
 /**
@@ -1017,10 +1033,9 @@ async function retryLocked(
     );
   }
   const outcome = await importTorrent(row.clientId, torrent, context, grab, remotePathMappings);
-  if (outcome === null) {
-    // The client couldn't name the torrent's files — no verdict, nothing
-    // recorded; the caller answers "try again later".
-    return { kind: 'client_error' };
+  if (typeof outcome === 'string') {
+    // No verdict, nothing recorded; the caller answers "try again later".
+    return { kind: outcome };
   }
   // A write failure (database down) propagates: infrastructure failures
   // are loud — the same posture as the sweep.

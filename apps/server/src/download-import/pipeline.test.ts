@@ -1107,7 +1107,6 @@ describe('runDownloadImport — retries', () => {
     ['read_only', 'root_folder_read_only'],
     ['not_found', 'root_folder_unavailable'],
     ['unresponsive', 'root_folder_unavailable'],
-    ['unknown', 'root_folder_unavailable'],
   ] as const)(
     'touches nothing while the root folder is %s, and imports once it is writable (#604)',
     async (state, reason) => {
@@ -1128,6 +1127,24 @@ describe('runDownloadImport — retries', () => {
       expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
     },
   );
+
+  it('gives no verdict on a root folder that could not be checked, and imports later (#604)', async () => {
+    let current: RootFolderState = 'unknown';
+    const harness = tvHarness({
+      rootFolderState: () => current,
+      grabs: [grabRow({ id: 'g1', torrentId: 't1' })],
+    });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+    expect(await harness.run()).toMatchObject({ checked: 1, imported: 0, failed: 0 });
+    expect(harness.rows).toHaveLength(0);
+    expect(harness.grabs[0]).toMatchObject({ status: 'sent', reason: null });
+    expect(harness.fs.get('/library')).toBeUndefined();
+
+    current = 'writable';
+    expect(await harness.run()).toMatchObject({ checked: 1, imported: 1 });
+    expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
+  });
 
   it('retries an io_error after the delay, counted from the latest attempt', async () => {
     const harness = tvHarness();
@@ -2105,6 +2122,18 @@ describe('retryDownloadImport (#281)', () => {
 
     expect(result).toEqual({ kind: 'torrent_gone' });
     expect(harness.rows).toHaveLength(0);
+  });
+
+  it('answers root_folder_not_checked when the folder cannot be looked at — nothing is recorded (#604)', async () => {
+    const harness = tvHarness({ rootFolderState: () => 'unknown' });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+    const row = trackedRow();
+    harness.rows.push(row);
+
+    const result = await retryDownloadImport(harness.deps, row, harness.logger);
+
+    expect(result).toEqual({ kind: 'root_folder_not_checked' });
+    expect(harness.rows).toEqual([row]);
   });
 
   it('answers client_error when the client cannot be listed', async () => {

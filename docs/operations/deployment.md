@@ -87,10 +87,11 @@ things to know:
 server cannot read the folder: `path_not_found`, `not_a_directory`,
 `path_not_readable`, `path_unresponsive` when a disk or network share does
 not answer, or `path_io_error` when it reports an error. `path_not_checked`
-means that other root folders do not answer and kept Mediarr from looking. It
-never creates a missing folder: inside a container that folder would land in
-the writable layer and vanish on the next rebuild, so wire the mount first,
-then save the root folder.
+means that other root folders do not answer and kept Mediarr from looking:
+bring their disks back online, or remove those folders and restart the server.
+Mediarr never creates a missing folder: inside a container that folder would
+land in the writable layer and vanish on the next rebuild, so wire the mount
+first, then save the root folder.
 
 **They are checked again every five minutes and before each import.** The
 result is shown under **Settings → Infrastructure → Root folders**. While a
@@ -100,7 +101,9 @@ Mediarr tries again by itself.
 
 A network drive that is offline holds a file access thread of the server for
 each root folder on it. The image has 16 (`UV_THREADPOOL_SIZE`), and Mediarr
-lets checks of media folders use half of them.
+lets checks of media folders use half of them. The check before an import may
+use four more, so imports into a folder that works go on. When those are taken
+too, finished downloads wait until a drive is back.
 
 ### How imports use the folders
 

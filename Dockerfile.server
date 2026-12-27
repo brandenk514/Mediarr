@@ -39,8 +39,8 @@ FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee8
 WORKDIR /app
 ENV NODE_ENV=production
 # Threads for file access, up from Node's 4 (#604): a call to a network drive
-# that is offline holds one until the drive is back. Mediarr spends at most
-# half of them on media folders; see apps/server/src/media-files/fs-gate.ts.
+# that is offline holds one until the drive is back. Mediarr limits how many
+# it spends on media folders; see apps/server/src/media-files/fs-gate.ts.
 ENV UV_THREADPOOL_SIZE=16
 # release.yml bakes the pushed tag in here so the server's health endpoint
 # and startup log report the release the image was built from (issue #83).
