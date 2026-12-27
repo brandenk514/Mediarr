@@ -49,6 +49,11 @@ function movieDto(overrides: Partial<MovieDto> = {}): MovieDto {
     backdropUrl: null,
     backdropUrlLarge: null,
     year: 1999,
+    theatricalReleaseDate: null,
+    digitalReleaseDate: null,
+    physicalReleaseDate: null,
+    // Year-only movie (#519): released once 1999 is over — long ago.
+    released: true,
     monitored: true,
     path: null,
     qualityProfileId: null,

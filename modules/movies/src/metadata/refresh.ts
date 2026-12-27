@@ -1,3 +1,4 @@
+import type { MovieMetadata } from '@mediarr/shared';
 import { MovieMetadataError, type MovieMetadataProvider } from './types.js';
 import type { MovieMetadataValues, MovieRefreshStore } from './refresh-store.js';
 
@@ -16,11 +17,54 @@ import type { MovieMetadataValues, MovieRefreshStore } from './refresh-store.js'
  * the provider leaves an existing value alone. That includes collections —
  * a movie TMDB reports without one KEEPS its existing link, because null
  * means "the provider has nothing to say", not "membership removed".
+ * The release dates (#519) are the exception: there null IS an answer —
+ * a successful run that reports none writes null over the stored dates,
+ * so a postponed movie is not searched on its old date and a country
+ * change never mixes two countries' calendars. A failed run keeps them.
  * The year of a movie with a file is backfill-only: the server/filename
  * year (#144) always wins. Without a file the year came from the provider
  * (add_movie, #218), so it follows the provider when a release date moves —
  * the wanted sweep skips releases that carry another year.
  */
+
+/**
+ * The release-date columns a successful getMovie reports for the
+ * configured country (#519) — null-inclusive, because there a null IS an
+ * answer: a date TMDB withdrew is gone, and a country change must not mix
+ * two countries' calendars. Null when the provider reports no release
+ * dates at all (a provider that does not track them keeps whatever is
+ * stored); the add flow (#218) stores the same values with the movie.
+ */
+export type ReportedReleaseDates = Pick<
+  MovieMetadataValues,
+  'theatricalReleaseDate' | 'digitalReleaseDate' | 'physicalReleaseDate'
+>;
+
+export function reportedReleaseDates(meta: MovieMetadata): ReportedReleaseDates | null {
+  if (
+    meta.theatricalReleaseDate === undefined &&
+    meta.digitalReleaseDate === undefined &&
+    meta.physicalReleaseDate === undefined
+  ) {
+    return null;
+  }
+  return {
+    theatricalReleaseDate: meta.theatricalReleaseDate ?? null,
+    digitalReleaseDate: meta.digitalReleaseDate ?? null,
+    physicalReleaseDate: meta.physicalReleaseDate ?? null,
+  };
+}
+
+export interface MovieMetadataRefreshOptions {
+  /**
+   * ISO 3166-1 country whose release dates the run stores (#519), asked
+   * for through the getMovie options — unset asks for none, and a provider
+   * that does not track release dates ignores it. The job reads the
+   * movies.release-date-country setting per run, so a settings change
+   * applies to the next refresh without a restart.
+   */
+  releaseDateCountry?: string;
+}
 
 export interface MovieMetadataRefreshSummary {
   moviesScanned: number;
@@ -55,6 +99,7 @@ export function toReleaseYear(value: string | null): number | null {
 export async function runMovieMetadataRefresh(
   store: MovieRefreshStore,
   provider: MovieMetadataProvider,
+  options: MovieMetadataRefreshOptions = {},
 ): Promise<MovieMetadataRefreshSummary> {
   const summary: MovieMetadataRefreshSummary = {
     moviesScanned: 0,
@@ -69,7 +114,12 @@ export async function runMovieMetadataRefresh(
   for (const movie of movies) {
     summary.moviesScanned += 1;
     try {
-      const meta = await provider.getMovie(movie.tmdbId);
+      // The release dates ride this one request (#519 review): the TMDB
+      // client folds append_to_response=release_dates into the movie
+      // lookup, so the sweep costs one request per movie per day.
+      const meta = await provider.getMovie(movie.tmdbId, {
+        releaseDateCountry: options.releaseDateCountry,
+      });
       if (meta === null) {
         summary.moviesFailed += 1;
         continue;
@@ -87,6 +137,16 @@ export async function runMovieMetadataRefresh(
         const year = toReleaseYear(meta.releaseDate);
         if (year !== null && year !== movie.year) values.year = year;
       }
+      // Release dates (#519): the configured country's cinema/digital/
+      // physical dates from the same lookup. A successful run writes all
+      // three, null included — a date TMDB withdrew is gone, and a country
+      // change must not mix two countries' calendars. A provider that
+      // reports no dates at all leaves the stored ones alone, and a failed
+      // run keeps them too (the movie counts as failed above).
+      const releaseDates = reportedReleaseDates(meta);
+      if (releaseDates !== null) {
+        Object.assign(values, releaseDates);
+      }
       if (meta.collection !== null) {
         let collection = await store.findCollectionByTmdbId(meta.collection.tmdbId);
         if (collection === null) {
@@ -98,12 +158,14 @@ export async function runMovieMetadataRefresh(
         }
         if (movie.collectionId !== collection.id) {
           values.collectionId = collection.id;
-          summary.moviesCollectionLinked += 1;
         }
       }
-      if (Object.keys(values).length > 0) {
-        await store.updateMovieMetadata(movie.id, values);
+      if (
+        Object.keys(values).length > 0 &&
+        (await store.updateMovieMetadata(movie.id, movie.tmdbId, values))
+      ) {
         summary.moviesUpdated += 1;
+        if (values.collectionId !== undefined) summary.moviesCollectionLinked += 1;
       }
       summary.moviesRefreshed += 1;
     } catch (error) {

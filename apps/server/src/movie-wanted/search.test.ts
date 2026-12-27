@@ -171,7 +171,7 @@ function createHarness(options: HarnessOptions = {}) {
 
   const deps: MovieWantedSearchDeps = {
     wantedStore: {
-      async listWanted(_cooldownBefore, limit, excludeIds) {
+      async listWanted(_now, _cooldownBefore, limit, excludeIds) {
         listWantedLimits.push(limit);
         // Like the store: excluded first, then limited.
         return (options.wanted ?? []).filter((row) => !excludeIds.has(row.movieId)).slice(0, limit);

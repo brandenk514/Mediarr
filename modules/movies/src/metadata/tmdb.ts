@@ -6,7 +6,11 @@ import {
   type TmdbTransport,
 } from '@mediarr/tmdb';
 import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
-import { MovieMetadataError, type MovieMetadataProvider } from './types.js';
+import {
+  MovieMetadataError,
+  type MovieMetadataOptions,
+  type MovieMetadataProvider,
+} from './types.js';
 
 export type { TmdbFetch, TmdbFetchResponse } from '@mediarr/tmdb';
 
@@ -63,6 +67,30 @@ const searchResponseSchema = z.object({
   ),
 });
 
+// The per-country release dates (#519): the body of
+// /movie/{id}/release_dates, which the movie lookup also receives nested
+// under its own key through append_to_response=images,release_dates. TMDB
+// groups the dates by country; each entry carries the documented release
+// types: 1 Premiere, 2 Theatrical (limited), 3 Theatrical, 4 Digital,
+// 5 Physical, 6 TV.
+const releaseDatesResponseSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        iso_3166_1: nullableString,
+        release_dates: z
+          .array(
+            z.object({
+              release_date: nullableString,
+              type: z.number().nullish(),
+            }),
+          )
+          .nullish(),
+      }),
+    )
+    .nullish(),
+});
+
 const movieResponseSchema = z.object({
   id: z.number(),
   title: z.string(),
@@ -90,12 +118,93 @@ const movieResponseSchema = z.object({
         .nullish(),
     })
     .nullish(),
+  // The appended release dates (#519 review): asked for with
+  // append_to_response=images,release_dates — the same per-country body
+  // the standalone endpoint returns, nested under its own key, so the
+  // refresh costs one request per movie instead of two.
+  release_dates: releaseDatesResponseSchema.nullish(),
 });
 
 function toNullable(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
+}
+
+// The cinema date is the theatrical family — types 2 and 3 (#519 review):
+// a type 1 premiere is often a festival screening months before the movie
+// is in cinemas, so counting 90 days from it starts the search while the
+// movie is still in cinemas, or before. The premiere stands in only when
+// the country has neither theatrical type.
+const THEATRICAL_RELEASE_TYPES = new Set([2, 3]);
+const PREMIERE_RELEASE_TYPE = 1;
+const DIGITAL_RELEASE_TYPE = 4;
+const PHYSICAL_RELEASE_TYPE = 5;
+
+const RELEASE_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * TMDB reports release dates as "YYYY-MM-DDT00:00:00.000Z" (older bodies
+ * carry the bare date). The released rule works on calendar days, so the
+ * date part is what gets stored — validated by round-trip like
+ * toReleaseYear, so a calendar-invalid date is unknown, never a wrong day.
+ */
+function toReleaseDateOnly(value: string | null): string | null {
+  if (value === null) return null;
+  const datePart = value.slice(0, 10);
+  if (!RELEASE_DATE_ONLY.test(datePart)) return null;
+  const parsed = new Date(`${datePart}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart) {
+    return null;
+  }
+  return datePart;
+}
+
+/** The earliest of two YYYY-MM-DD dates (they sort chronologically). */
+function earlierDate(current: string | null, candidate: string): string {
+  return current === null || candidate < current ? candidate : current;
+}
+
+/**
+ * The country's release dates from an appended release_dates body (#519).
+ * The cinema date is the earliest theatrical entry (types 2 and 3); a
+ * premiere (type 1) — often a festival screening months before the movie
+ * is in cinemas — stands in only when the country has neither. Digital and
+ * physical are the earliest entries of their types. Entries with no
+ * parseable date or no type are unknown, never a wrong day.
+ */
+function countryReleaseDates(
+  appended: z.infer<typeof movieResponseSchema>['release_dates'],
+  country: string,
+): Pick<MovieMetadata, 'theatricalReleaseDate' | 'digitalReleaseDate' | 'physicalReleaseDate'> {
+  let theatrical: string | null = null;
+  let premiere: string | null = null;
+  let digital: string | null = null;
+  let physical: string | null = null;
+  for (const entry of appended?.results ?? []) {
+    // The setting is validated as an upper-case ISO 3166-1 alpha-2
+    // code and TMDB reports iso_3166_1 in the same shape (#519).
+    if (entry.iso_3166_1 !== country) continue;
+    for (const release of entry.release_dates ?? []) {
+      const date = toReleaseDateOnly(release.release_date);
+      const type = release.type;
+      if (date === null || type === null || type === undefined) continue;
+      if (THEATRICAL_RELEASE_TYPES.has(type)) {
+        theatrical = earlierDate(theatrical, date);
+      } else if (type === PREMIERE_RELEASE_TYPE) {
+        premiere = earlierDate(premiere, date);
+      } else if (type === DIGITAL_RELEASE_TYPE) {
+        digital = earlierDate(digital, date);
+      } else if (type === PHYSICAL_RELEASE_TYPE) {
+        physical = earlierDate(physical, date);
+      }
+    }
+  }
+  return {
+    theatricalReleaseDate: theatrical ?? premiere,
+    digitalReleaseDate: digital,
+    physicalReleaseDate: physical,
+  };
 }
 
 function toImageUrl(path: string | null): string | null {
@@ -174,13 +283,16 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
       }));
     },
 
-    async getMovie(tmdbId: number): Promise<MovieMetadata | null> {
+    async getMovie(tmdbId: number, options?: MovieMetadataOptions): Promise<MovieMetadata | null> {
       // The images ride the same request (#586 review):
       // append_to_response=images with include_image_language=null returns
       // the language-null backdrops — the ones without the title drawn on
-      // them.
+      // them. The release dates ride it too whenever a country is asked
+      // for (#519 review): one request per movie, never a second one per
+      // movie per day.
+      const country = options?.releaseDateCountry;
       const body = await request(['movie', toPathId(tmdbId, 'movie id')], movieResponseSchema, {
-        append_to_response: 'images',
+        append_to_response: country === undefined ? 'images' : 'images,release_dates',
         include_image_language: 'null',
       });
       // The textless backdrop wins; the plain default is the fallback.
@@ -195,6 +307,10 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
         // layer can build tile- and featured-size URLs from it.
         backdropPath,
         releaseDate: body.release_date,
+        // The country's dates (#519) ride the same body. Without a
+        // country the fields stay absent, so callers that do not ask for
+        // them never carry them.
+        ...(country === undefined ? {} : countryReleaseDates(body.release_dates, country)),
         runtimeMinutes: body.runtime ?? null,
         genres: (body.genres ?? []).map((genre) => genre.name),
         collection:

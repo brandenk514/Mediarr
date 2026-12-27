@@ -44,6 +44,11 @@ const MOVIE: MovieLibraryDetailDto = {
   backdropUrl: null,
   backdropUrlLarge: null,
   year: 2021,
+  theatricalReleaseDate: null,
+  digitalReleaseDate: null,
+  physicalReleaseDate: null,
+  // Year-only movie (#519): released once 2021 is over — long ago.
+  released: true,
   monitored: true,
   path: null,
   qualityProfileId: null,

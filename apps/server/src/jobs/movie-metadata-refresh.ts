@@ -4,6 +4,7 @@ import {
   type MovieMetadataRefreshSummary,
   type MovieRefreshStore,
 } from '@mediarr/module-movies';
+import type { MovieSettingsStore } from '../movie-settings/store.js';
 
 /** How often the background sweep refreshes movie metadata (#586). */
 export const MOVIE_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -21,14 +22,25 @@ export type MovieMetadataRefreshRunResult =
  * wide backdrops without anyone pressing the manual trigger after an
  * upgrade: a new scheduler runs its first job right away on boot, which
  * is exactly the one post-upgrade refresh #586 asks for, and the cadence
- * then keeps the backdrop column filled for everything added later.
+ * then keeps the backdrop column filled for everything added later —
+ * including the release dates (#519), so existing movies get theirs with
+ * no manual step either.
+ *
+ * The release-date country is read per run (#519): a settings change
+ * applies to the next refresh without a restart, and a corrupted stored
+ * value fails the job loudly like any other non-provider error.
  */
 export async function runMovieMetadataRefreshJob(
   store: MovieRefreshStore,
   provider: MovieMetadataProvider | null,
+  settings: MovieSettingsStore,
 ): Promise<MovieMetadataRefreshRunResult> {
   if (provider === null) {
     return { status: 'provider_not_configured' };
   }
-  return { status: 'refreshed', summary: await runMovieMetadataRefresh(store, provider) };
+  const { releaseDateCountry } = await settings.getSettings();
+  return {
+    status: 'refreshed',
+    summary: await runMovieMetadataRefresh(store, provider, { releaseDateCountry }),
+  };
 }

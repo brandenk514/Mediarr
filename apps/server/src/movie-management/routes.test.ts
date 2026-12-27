@@ -46,7 +46,11 @@ function createFakeStore(
 }
 
 async function mount(store: ReturnType<typeof createFakeStore>): Promise<string> {
-  const service = createMovieManagementService({ store });
+  const service = createMovieManagementService({
+    store,
+    metadataProvider: null,
+    settings: { getSettings: async () => ({ releaseDateCountry: 'US' }) },
+  });
   const app = express();
   app.use(express.json());
   // Mirrors the app.ts mount shape: the router owns the /:movieId/... paths

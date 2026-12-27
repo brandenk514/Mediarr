@@ -1,4 +1,4 @@
-import { eq, isNotNull } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
@@ -32,6 +32,15 @@ export interface MovieMetadataValues {
   /** Bare TMDB backdrop image path (#586). */
   backdropPath?: string;
   year?: number;
+  /**
+   * Cinema/digital/physical release dates (#519); YYYY-MM-DD, or null when
+   * the provider withdrew them — a successful run writes all three, null
+   * included, so a postponed movie is not searched on its old date and a
+   * country change never mixes two countries' calendars.
+   */
+  theatricalReleaseDate?: string | null;
+  digitalReleaseDate?: string | null;
+  physicalReleaseDate?: string | null;
   collectionId?: string;
 }
 
@@ -44,7 +53,16 @@ export interface MovieRefreshStore {
    * created it first: two movies of one franchise can be added together.
    */
   createCollection(row: { tmdbId: number; name: string }): Promise<MovieCollectionRefRow>;
-  updateMovieMetadata(movieId: string, values: MovieMetadataValues): Promise<void>;
+  /**
+   * Writes metadata fetched for `tmdbId`. False — without writing — when the
+   * movie no longer carries that id: a re-match during a refresh run must
+   * not get the old match's year and release dates (#519).
+   */
+  updateMovieMetadata(
+    movieId: string,
+    tmdbId: number,
+    values: MovieMetadataValues,
+  ): Promise<boolean>;
 }
 
 export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
@@ -108,11 +126,13 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
       return existing;
     },
 
-    async updateMovieMetadata(movieId, values) {
-      await db
+    async updateMovieMetadata(movieId, tmdbId, values) {
+      const [updated] = await db
         .update(schema.movies)
         .set(values)
-        .where(eq(schema.movies.id, movieId));
+        .where(and(eq(schema.movies.id, movieId), eq(schema.movies.tmdbId, tmdbId)))
+        .returning({ id: schema.movies.id });
+      return updated !== undefined;
     },
   };
 }

@@ -74,6 +74,11 @@ function detailFixture(
     backdropUrl: null,
     backdropUrlLarge: null,
     year: 1999,
+    theatricalReleaseDate: null,
+    digitalReleaseDate: null,
+    physicalReleaseDate: null,
+    // Year-only movie (#519): released once 1999 is over — long ago.
+    released: true,
     monitored: true,
     path: '/movies/The Matrix (1999)',
     qualityProfileId: null,
