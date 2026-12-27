@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { posterInitial } from '../lib/media-helpers';
 
 /**
@@ -18,6 +18,7 @@ export function ArtworkImage({
   name,
   fallbackClassName,
   imageClassName = 'h-full w-full object-cover',
+  fallback,
 }: {
   src: string | null;
   /** The row's display name — the fallback tile's initial and the alt text. */
@@ -26,9 +27,12 @@ export function ArtworkImage({
   fallbackClassName: string;
   /** Sizing classes for the image branch; the default fills its box. */
   imageClassName?: string;
+  /** Shown instead of the initial tile, such as artwork in another shape. */
+  fallback?: ReactNode;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (src === null || failedSrc === src) {
+    if (fallback !== undefined) return fallback;
     return (
       <div className={fallbackClassName} aria-hidden="true">
         {posterInitial(name)}

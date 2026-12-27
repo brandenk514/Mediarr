@@ -1,0 +1,2 @@
+CREATE INDEX "media_items_media_library_id_added_at_index" ON "media_items" USING btree ("media_library_id","added_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "tv_episodes_unlinked_file_index" ON "tv_episodes" USING btree ("season_id") WHERE "tv_episodes"."file_path" is not null and "tv_episodes"."media_item_id" is null;

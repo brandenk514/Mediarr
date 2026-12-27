@@ -8,10 +8,10 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * the convention the naming stores set (#111); a missing row means nothing
  * is hidden. Hiding gates nothing server-side — module routes, wanted
  * sweeps and sync jobs keep running for hidden modules; the web reads the
- * list to filter its navigation, dashboard cards and settings tabs. The
- * one server-side exception is the statistics overview (#261, decision
- * #510): hidden modules drop out of `/api/v1/stats/overview` and its
- * totals, while `/api/v1/stats/:module` still answers for them.
+ * list to filter its navigation and settings tabs. The server leaves hidden
+ * modules out of its cross-module answers only: Home (#587), and the
+ * statistics overview with its totals (#261, decision #510), while
+ * `/api/v1/stats/:module` still answers for them.
  */
 export const MODULE_HIDDEN_KEY = 'modules.hidden';
 
