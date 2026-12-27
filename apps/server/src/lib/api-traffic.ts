@@ -133,7 +133,14 @@ export function createApiTrafficMetrics(deps: ApiTrafficMetricsDeps = {}): ApiTr
         return;
       }
       const start = process.hrtime.bigint();
-      res.on('finish', () => {
+      // Counting on 'close', not 'finish': it fires exactly once per
+      // response — right after 'finish' on a normal completion, and on
+      // its own when the client gives up first — so a request the client
+      // abandons is counted too. Those are often the slowest requests;
+      // leaving them out would flatter the percentiles. Their sample is
+      // the time the client waited before leaving, which is the honest
+      // latency for them.
+      res.on('close', () => {
         // 5xx is the server's error; 4xx is client behavior and stays out
         // of the error rate (#266's "error rate" is server health).
         record(req, Number(process.hrtime.bigint() - start) / 1e6, res.statusCode >= 500);

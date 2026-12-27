@@ -12,10 +12,12 @@ import {
 /**
  * The API-traffic aggregates (#266) at two seams: the counting, error
  * classification, rate window and ring behaviour run against the middleware
- * directly with fake requests — the response 'finish' event is the only
+ * directly with fake requests — the response 'close' event is the counting
  * trigger, so emitting it by hand keeps the tests deterministic — and the
  * endpoint labels run over real HTTP, because `req.route` only exists
- * after the router has matched.
+ * after the router has matched. An abandoned request gets its own
+ * real-HTTP test too: only a real dropped connection shows what 'close'
+ * does when 'finish' never comes.
  */
 
 describe('latencyPercentilesMs (#266)', () => {
@@ -49,7 +51,7 @@ interface DrivenRequest {
   status?: number;
 }
 
-/** Drives requests through the middleware and finishes their responses. */
+/** Drives requests through the middleware and completes their responses. */
 function drive(metrics: ApiTrafficMetrics, requests: DrivenRequest[]): void {
   for (const request of requests) {
     const req = {
@@ -64,7 +66,11 @@ function drive(metrics: ApiTrafficMetrics, requests: DrivenRequest[]): void {
       routed = true;
     });
     expect(routed).toBe(true);
+    // A real completed response emits 'finish' and then 'close'; the
+    // middleware counts on the latter, which fires exactly once either
+    // way — completion included.
     res.emit('finish');
+    res.emit('close');
   }
 }
 
@@ -169,6 +175,28 @@ describe('api traffic metrics — counting (#266)', () => {
     // bounded memory, not a history (#515 owns history).
     expect(snapshot.requestsPerMinute).toBe(4_096);
   });
+
+  it('counts a request the client abandons — close without finish', () => {
+    const metrics = createApiTrafficMetrics();
+    const req = {
+      url: '/api/v1/slow',
+      method: 'GET',
+      originalUrl: '/api/v1/slow',
+      route: { path: '/api/v1/slow' },
+    } as unknown as Request;
+    const res = Object.assign(new EventEmitter(), { statusCode: 200 }) as Response;
+    metrics.middleware(req, res, () => {});
+    // The client gave up before the handler answered: 'finish' never
+    // fires, 'close' does — and the request still counts, its sample the
+    // time the client waited before leaving. A 'finish'-only trigger
+    // counted nothing here, quietly flattering the percentiles.
+    res.emit('close');
+    const snapshot = metrics.snapshot();
+    expect(snapshot.totalRequests).toBe(1);
+    expect(snapshot.topEndpoints).toEqual([
+      { endpoint: 'GET /api/v1/slow', requests: 1, errors: 0 },
+    ]);
+  });
 });
 
 const servers: Server[] = [];
@@ -234,5 +262,52 @@ describe('api traffic metrics — endpoint labels (#266)', () => {
     // Unmatched requests collapse into one bucket.
     expect(byEndpoint.get('GET *')?.requests).toBe(1);
     expect(byEndpoint.size).toBe(6);
+  });
+});
+
+describe('api traffic metrics — abandoned requests (#266)', () => {
+  it('counts a request the client gives up on, over real HTTP', async () => {
+    const metrics = createApiTrafficMetrics();
+    const app = express();
+    app.use(metrics.middleware);
+    app.get('/api/v1/slow', (_req, res) => {
+      // Answers only while the client is still there; the route's own
+      // close listener is handler hygiene, not what is under test.
+      const timer = setTimeout(() => res.json({ ok: true }), 500);
+      res.on('close', () => clearTimeout(timer));
+    });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    servers.push(server);
+    const { port } = server.address() as AddressInfo;
+
+    const controller = new AbortController();
+    const pending = fetch(`http://127.0.0.1:${port}/api/v1/slow`, {
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 50);
+    let rejected = false;
+    try {
+      await pending;
+    } catch {
+      rejected = true;
+    }
+    expect(rejected).toBe(true);
+
+    // The server observes the dropped connection asynchronously; a
+    // bounded poll beats a fixed sleep.
+    const deadline = Date.now() + 2_000;
+    while (metrics.snapshot().totalRequests === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const snapshot = metrics.snapshot();
+    // The abandoned request counts — the real dropped connection is what
+    // fires the middleware's 'close' listener without a 'finish'.
+    expect(snapshot.totalRequests).toBe(1);
+    expect(snapshot.topEndpoints).toEqual([
+      { endpoint: 'GET /api/v1/slow', requests: 1, errors: 0 },
+    ]);
+    // An abandoned request is client behavior, not a server error.
+    expect(snapshot.errorRate).toBe(0);
   });
 });

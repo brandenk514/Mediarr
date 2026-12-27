@@ -40,15 +40,32 @@ const CPU_STAT_V2 =
 
 const CPU_STAT_V1 = 'nr_periods 100\nnr_throttled 2\nthrottled_time 250000000\n';
 
+// The memory.stat fixtures keep their arithmetic honest: anon + file is
+// the whole 209715200 of memory.current / usage_in_bytes, and file is
+// inactive_file + active_file. The collector subtracts the inactive file
+// cache the way `docker stats` does (#515): v2's inactive_file, or v1's
+// hierarchical total_inactive_file. The v1 file carries a smaller local
+// inactive_file on purpose — only the total is subtracted.
+const MEMORY_STAT_V2 =
+  'anon 125829120\nfile 83886080\nkernel_stack 0\nslab 0\nsock 0\nshmem 0\nfile_dirty 0\nfile_writeback 0\ninactive_anon 0\nactive_anon 125829120\ninactive_file 52428800\nactive_file 31457280\nunevictable 0\n';
+
+const MEMORY_STAT_V1 =
+  'cache 83886080\nrss 125829120\nrss_huge 0\nmapped_file 0\ndirty 0\nwriteback 0\nswap 0\ninactive_anon 0\nactive_anon 125829120\ninactive_file 1048576\nactive_file 31457280\nunevictable 0\ntotal_cache 83886080\ntotal_rss 125829120\ntotal_inactive_file 52428800\ntotal_active_file 31457280\n';
+
+/** 209715200 (usage) − 52428800 (inactive file cache), the docker answer. */
+const MEMORY_AFTER_SUBTRACTION = 157_286_400;
+
 const V2_FILES = {
   '/sys/fs/cgroup/memory.current': '209715200',
   '/sys/fs/cgroup/memory.max': '536870912',
+  '/sys/fs/cgroup/memory.stat': MEMORY_STAT_V2,
   '/sys/fs/cgroup/cpu.stat': CPU_STAT_V2,
 };
 
 const V1_FILES = {
   '/sys/fs/cgroup/memory/memory.usage_in_bytes': '209715200',
   '/sys/fs/cgroup/memory/memory.limit_in_bytes': '536870912',
+  '/sys/fs/cgroup/memory/memory.stat': MEMORY_STAT_V1,
   '/sys/fs/cgroup/cpuacct/cpuacct.usage': '1500000000',
   '/sys/fs/cgroup/cpu/cpu.stat': CPU_STAT_V1,
 };
@@ -209,7 +226,8 @@ describe('cgroup collector (#266)', () => {
     const cgroup = fakeCgroup(V2_FILES);
     const { server } = await service({ cgroup }).stats();
     expect(server.cgroup).toEqual({
-      memoryCurrentBytes: 209_715_200,
+      // Usage minus the inactive file cache — the docker stats number.
+      memoryCurrentBytes: MEMORY_AFTER_SUBTRACTION,
       memoryLimitBytes: 536_870_912,
       cpuUsageMs: 1500,
       cpuThrottledMs: 250,
@@ -227,7 +245,7 @@ describe('cgroup collector (#266)', () => {
       },
     }).stats();
     expect(server.cgroup).toEqual({
-      memoryCurrentBytes: 209_715_200,
+      memoryCurrentBytes: MEMORY_AFTER_SUBTRACTION,
       memoryLimitBytes: null,
       cpuUsageMs: 1500,
       cpuThrottledMs: null,
@@ -238,7 +256,9 @@ describe('cgroup collector (#266)', () => {
     const cgroup = fakeCgroup(V1_FILES);
     const { server } = await service({ cgroup }).stats();
     expect(server.cgroup).toEqual({
-      memoryCurrentBytes: 209_715_200,
+      // usage_in_bytes minus the hierarchical total_inactive_file — the
+      // fixture's smaller local inactive_file is the decoy.
+      memoryCurrentBytes: MEMORY_AFTER_SUBTRACTION,
       memoryLimitBytes: 536_870_912,
       cpuUsageMs: 1500,
       cpuThrottledMs: 250,
@@ -270,6 +290,26 @@ describe('cgroup collector (#266)', () => {
   it('needs the whole v2 set — a partial hierarchy falls through to nulls', async () => {
     const { server } = await service({
       cgroupFiles: { '/sys/fs/cgroup/memory.current': '209715200' },
+    }).stats();
+    expect(server.cgroup).toEqual({
+      memoryCurrentBytes: null,
+      memoryLimitBytes: null,
+      cpuUsageMs: null,
+      cpuThrottledMs: null,
+    });
+  });
+
+  it('needs memory.stat too — without it the hierarchy is partial, not raw', async () => {
+    // The subtraction is what makes the number the docker stats one
+    // (#515): a readable memory.current without memory.stat answers
+    // nulls rather than the cache-inclusive figure the fix moved away
+    // from.
+    const { server } = await service({
+      cgroupFiles: {
+        '/sys/fs/cgroup/memory.current': '209715200',
+        '/sys/fs/cgroup/memory.max': '536870912',
+        '/sys/fs/cgroup/cpu.stat': CPU_STAT_V2,
+      },
     }).stats();
     expect(server.cgroup).toEqual({
       memoryCurrentBytes: null,
@@ -319,7 +359,7 @@ describe('the assembled reading (#266)', () => {
           heapTotalBytes: expect.any(Number),
         },
         cgroup: {
-          memoryCurrentBytes: 209_715_200,
+          memoryCurrentBytes: MEMORY_AFTER_SUBTRACTION,
           memoryLimitBytes: 536_870_912,
           cpuUsageMs: 1500,
           cpuThrottledMs: 250,

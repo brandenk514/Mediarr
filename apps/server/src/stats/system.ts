@@ -52,12 +52,14 @@ const UNLIMITED_MEMORY = Number.MAX_SAFE_INTEGER;
 const CGROUP_V2 = {
   memoryCurrent: '/sys/fs/cgroup/memory.current',
   memoryMax: '/sys/fs/cgroup/memory.max',
+  memoryStat: '/sys/fs/cgroup/memory.stat',
   cpuStat: '/sys/fs/cgroup/cpu.stat',
 } as const;
 
 const CGROUP_V1 = {
   memoryUsage: '/sys/fs/cgroup/memory/memory.usage_in_bytes',
   memoryLimit: '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+  memoryStat: '/sys/fs/cgroup/memory/memory.stat',
   cpuUsage: '/sys/fs/cgroup/cpuacct/cpuacct.usage',
   cpuStat: '/sys/fs/cgroup/cpu/cpu.stat',
 } as const;
@@ -105,8 +107,8 @@ function parseInfo(reply: string): Record<string, string> {
   return fields;
 }
 
-/** One "name value" line of a cpu.stat file; null when the key is absent. */
-function cpuStatValue(stat: string, key: string): number | null {
+/** One "name value" line of a cgroup stat file; null when the key is absent. */
+function statValue(stat: string, key: string): number | null {
   for (const line of stat.split('\n')) {
     const [name, value] = line.trim().split(/\s+/);
     if (name === key && value !== undefined) {
@@ -191,42 +193,59 @@ async function queueStats(
 /**
  * The server container's own cgroup stats (#266): v2 when its files are
  * all there, v1 when those are, nulls when neither — the non-container
- * answer. A memory limit is null while the container runs unlimited.
+ * answer. A memory limit is null while the container runs unlimited. The
+ * memory figure subtracts the inactive file cache — the reclaimable page
+ * cache `memory.stat` accounts for — the way `docker stats` does, so the
+ * two agree on what the container is really using (#515): a raw
+ * `memory.current` counts the cache too and can sit near the limit after
+ * a large import while most of it is freeable.
  */
 async function cgroupStats(
   read: (path: string) => Promise<string | null>,
 ): Promise<SystemServerCgroupDto> {
-  const [memoryCurrent, memoryMax, cpuStat] = await Promise.all([
+  const [memoryCurrent, memoryMax, cpuStat, memoryStat] = await Promise.all([
     read(CGROUP_V2.memoryCurrent),
     read(CGROUP_V2.memoryMax),
     read(CGROUP_V2.cpuStat),
+    read(CGROUP_V2.memoryStat),
   ]);
-  if (memoryCurrent !== null && memoryMax !== null && cpuStat !== null) {
-    const usageUsec = cpuStatValue(cpuStat, 'usage_usec');
-    const throttledUsec = cpuStatValue(cpuStat, 'throttled_usec');
+  if (
+    memoryCurrent !== null &&
+    memoryMax !== null &&
+    cpuStat !== null &&
+    memoryStat !== null
+  ) {
+    const usageUsec = statValue(cpuStat, 'usage_usec');
+    const throttledUsec = statValue(cpuStat, 'throttled_usec');
     return {
-      memoryCurrentBytes: toNumber(memoryCurrent.trim()),
+      memoryCurrentBytes:
+        toNumber(memoryCurrent.trim()) - (statValue(memoryStat, 'inactive_file') ?? 0),
       memoryLimitBytes: memoryMax.trim() === 'max' ? null : toNumber(memoryMax.trim()),
       cpuUsageMs: usageUsec === null ? null : usageUsec / 1000,
       cpuThrottledMs: throttledUsec === null ? null : throttledUsec / 1000,
     };
   }
-  const [memoryUsage, memoryLimit, cpuUsage, cpuStatV1] = await Promise.all([
+  const [memoryUsage, memoryLimit, cpuUsage, cpuStatV1, memoryStatV1] = await Promise.all([
     read(CGROUP_V1.memoryUsage),
     read(CGROUP_V1.memoryLimit),
     read(CGROUP_V1.cpuUsage),
     read(CGROUP_V1.cpuStat),
+    read(CGROUP_V1.memoryStat),
   ]);
   if (
     memoryUsage !== null &&
     memoryLimit !== null &&
     cpuUsage !== null &&
-    cpuStatV1 !== null
+    cpuStatV1 !== null &&
+    memoryStatV1 !== null
   ) {
     const limit = toNumber(memoryLimit.trim());
-    const throttledNs = cpuStatValue(cpuStatV1, 'throttled_time');
+    const throttledNs = statValue(cpuStatV1, 'throttled_time');
     return {
-      memoryCurrentBytes: toNumber(memoryUsage.trim()),
+      // The v1 spelling of the same subtraction, and the hierarchical
+      // one: total_inactive_file, not the cgroup's own inactive_file.
+      memoryCurrentBytes:
+        toNumber(memoryUsage.trim()) - (statValue(memoryStatV1, 'total_inactive_file') ?? 0),
       memoryLimitBytes: limit >= UNLIMITED_MEMORY ? null : limit,
       // cpuacct.usage and throttled_time answer nanoseconds.
       cpuUsageMs: toNumber(cpuUsage.trim()) / 1e6,

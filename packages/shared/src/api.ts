@@ -3147,6 +3147,11 @@ export type SystemServerProcessDto = z.infer<typeof SYSTEM_SERVER_PROCESS_DTO>;
  * a memory limit is null while the container runs unlimited.
  */
 export const SYSTEM_SERVER_CGROUP_DTO = z.object({
+  /**
+   * Cgroup memory usage minus the inactive file cache — the reclaimable
+   * page cache — the way `docker stats` computes it, so the two agree
+   * (#515). Null like every other figure when the cgroup is unreadable.
+   */
   memoryCurrentBytes: z.number().int().nonnegative().nullable(),
   /** Null while unlimited ("max" in cgroup v2, the kernel sentinel in v1). */
   memoryLimitBytes: z.number().int().nonnegative().nullable(),
