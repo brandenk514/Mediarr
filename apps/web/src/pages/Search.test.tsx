@@ -189,6 +189,20 @@ describe('Library search (issue #588)', () => {
     expect(await screen.findByText('1 title found for “dune”.')).toHaveAttribute('role', 'status');
   });
 
+  it('keeps the status in the page while a search loads', async () => {
+    let answer: (found: SearchResponseDto) => void = () => {};
+    vi.mocked(api.search).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    renderApp('/search?q=dune');
+    await screen.findByText('Searching…');
+    const status = screen.getAllByRole('status').find((element) => element.textContent === '');
+    // jsdom applies no styles, so the class stands in for "rendered, but not seen".
+    expect(status).toHaveClass('sr-only', { exact: true });
+
+    await act(async () => answer(found(title('movie', 'Dune'))));
+    expect(status).toHaveTextContent('1 title found for “dune”.');
+    expect(status).toBeInTheDocument();
+  });
+
   it('says so when nothing matches, and when more match than fit', async () => {
     vi.mocked(api.search).mockImplementation(async (q) =>
       q === 'zzz' ? found() : { ...found(title('movie', 'Dune')), truncated: true },

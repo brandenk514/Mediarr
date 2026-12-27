@@ -54,6 +54,7 @@ export default function Search() {
       ? t('search.foundMore', { count, query })
       : t('search.found', { count, query });
   }
+  const statusText = status();
 
   return (
     <div className="space-y-6 pt-6">
@@ -61,16 +62,17 @@ export default function Search() {
         {query === '' ? t('search.title') : t('search.resultsFor', { query })}
       </h1>
       {/* Always there, because screen readers only announce changes to a status
-          they know. When the tiles say it all, only they need the words. */}
+          they know. Hiding it while empty would take it away from them. When
+          the tiles say it all, only they need the words. */}
       <p
         role="status"
         className={
-          count > 0 && !truncated
+          statusText === '' || (count > 0 && !truncated)
             ? 'sr-only'
-            : 'max-w-[64ch] text-[17px] text-ink-soft wrap-anywhere empty:hidden'
+            : 'max-w-[64ch] text-[17px] text-ink-soft wrap-anywhere'
         }
       >
-        {status()}
+        {statusText}
       </p>
       {search.isLoading && <LoadingState>{t('search.loading')}</LoadingState>}
       {search.isError && !search.data && (
