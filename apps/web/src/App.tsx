@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
+import { CoveredContext, popUpAt } from './lib/pop-up';
 import Shell from './pages/Shell';
 import Home from './pages/Home';
 import ModulePage from './pages/ModulePage';
@@ -29,7 +32,12 @@ import SignIn from './pages/SignIn';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { refetchOnWindowFocus: false, retry: 1 },
+    queries: {
+      refetchOnWindowFocus: false,
+      // Once, unless the server says there is no such thing.
+      retry: (failures, error) =>
+        failures < 1 && !(error instanceof ApiError && error.status === 404),
+    },
   },
 });
 
@@ -37,6 +45,67 @@ const queryClient = new QueryClient({
 // real page; the games stub was removed with #213 until M15 lands the real
 // module. The stub mechanism stays for future roadmap modules.
 const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
+
+/** The page for the address, with a title's pop-up over it (`lib/pop-up.ts`). */
+function Pages() {
+  const location = useLocation();
+  // The history entry whose title turned out not to exist.
+  const [unknown, setUnknown] = useState<string>();
+  const popUp = location.key === unknown ? null : popUpAt(location);
+  const onUnknown = () => setUnknown(location.key);
+  return (
+    <>
+      <CoveredContext value={popUp !== null}>
+        {/* Always with a location: adding one later would reset the page. An
+            unknown title has no route here, so it shows "not found". */}
+        <Routes location={popUp?.page ?? location}>
+          <Route element={<Shell />}>
+            <Route index element={<Home />} />
+            <Route path="search" element={<Search />} />
+            <Route path="tv" element={<Tv />} />
+            <Route path="tv/series/:id" element={<TvSeriesDetail />} />
+            <Route path="movies" element={<Movies />} />
+            <Route path="music" element={<Music />} />
+            <Route path="music/artists/:id" element={<ArtistDetail />} />
+            <Route path="music/albums/:id" element={<AlbumDetail />} />
+            <Route path="books" element={<Books />} />
+            <Route path="books/authors/:id" element={<AuthorDetail />} />
+            <Route path="books/books/:id" element={<BookDetail />} />
+            {MODULE_ROUTES.map((mod) => (
+              <Route
+                key={mod.path}
+                path={mod.path}
+                element={<ModulePage name={mod.name} milestone={mod.milestone} />}
+              />
+            ))}
+            {/* Tabbed settings area (issue #206, #117 decision): the shell
+                lives in pages/Settings.tsx, the sections under
+                pages/settings/. Module tabs derive from the server module
+                registry, so #166 can hide modules without another
+                restructure. */}
+            <Route path="settings" element={<Settings />}>
+              <Route index element={<Navigate to="general" replace />} />
+              <Route path="general" element={<GeneralTab />} />
+              <Route path="infrastructure" element={<InfrastructureTab />} />
+              <Route path="users" element={<UsersTab />} />
+              <Route path="tv" element={<TvTab />} />
+              <Route path="movies" element={<MoviesTab />} />
+              <Route path="music" element={<MusicTab />} />
+              <Route path="books" element={<BooksTab />} />
+              <Route path="*" element={<Navigate to="/settings/general" replace />} />
+            </Route>
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </CoveredContext>
+      {popUp && (
+        <Routes>
+          <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
+        </Routes>
+      )}
+    </>
+  );
+}
 
 export default function App() {
   return (
@@ -47,49 +116,13 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<SignIn />} />
               <Route
+                path="*"
                 element={
                   <RequireAuth>
-                    <Shell />
+                    <Pages />
                   </RequireAuth>
                 }
-              >
-                <Route index element={<Home />} />
-                <Route path="search" element={<Search />} />
-                <Route path="tv" element={<Tv />} />
-                <Route path="tv/series/:id" element={<TvSeriesDetail />} />
-                <Route path="movies" element={<Movies />} />
-                <Route path="movies/:id" element={<MovieDetail />} />
-                <Route path="music" element={<Music />} />
-                <Route path="music/artists/:id" element={<ArtistDetail />} />
-                <Route path="music/albums/:id" element={<AlbumDetail />} />
-                <Route path="books" element={<Books />} />
-                <Route path="books/authors/:id" element={<AuthorDetail />} />
-                <Route path="books/books/:id" element={<BookDetail />} />
-                {MODULE_ROUTES.map((mod) => (
-                  <Route
-                    key={mod.path}
-                    path={mod.path}
-                    element={<ModulePage name={mod.name} milestone={mod.milestone} />}
-                  />
-                ))}
-                {/* Tabbed settings area (issue #206, #117 decision): the shell
-                    lives in pages/Settings.tsx, the sections under
-                    pages/settings/. Module tabs derive from the server module
-                    registry, so #166 can hide modules without another
-                    restructure. */}
-                <Route path="settings" element={<Settings />}>
-                  <Route index element={<Navigate to="general" replace />} />
-                  <Route path="general" element={<GeneralTab />} />
-                  <Route path="infrastructure" element={<InfrastructureTab />} />
-                  <Route path="users" element={<UsersTab />} />
-                  <Route path="tv" element={<TvTab />} />
-                  <Route path="movies" element={<MoviesTab />} />
-                  <Route path="music" element={<MusicTab />} />
-                  <Route path="books" element={<BooksTab />} />
-                  <Route path="*" element={<Navigate to="/settings/general" replace />} />
-                </Route>
-                <Route path="*" element={<NotFound />} />
-              </Route>
+              />
             </Routes>
           </BrowserRouter>
         </AuthProvider>

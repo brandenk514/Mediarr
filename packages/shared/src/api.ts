@@ -2980,6 +2980,16 @@ export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
 export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;
 
 /**
+ * What triggered a backup (#570): the schedule, or an admin's create
+ * request. Retention counts and removes 'scheduled' backups only — a
+ * manual backup, a dump copied back from another machine for a restore
+ * (#569), and every manifest written before #570 carry no 'scheduled'
+ * origin and are never removed by the schedule.
+ */
+export const BACKUP_ORIGIN = z.enum(['manual', 'scheduled']);
+export type BackupOrigin = z.infer<typeof BACKUP_ORIGIN>;
+
+/**
  * One backup as the admin API lists and downloads it (#568). A finished
  * run carries its manifest: version stamps and the time it completed. A
  * dump whose manifest is missing — a backup copied back from another
@@ -2996,6 +3006,9 @@ export const BACKUP_DTO = z.object({
   /** Count of applied database migrations at backup time. */
   schemaVersion: z.number().int().nonnegative().nullable(),
   postgresVersion: z.string().nullable(),
+  /** What triggered the backup (#570); absent on manifests written before
+   * #570 and on dumps listed by their file alone. */
+  origin: BACKUP_ORIGIN.optional(),
 });
 export type BackupDto = z.infer<typeof BACKUP_DTO>;
 
@@ -3023,6 +3036,9 @@ export const BACKUP_LAST_RESULT_DTO = z.object({
   ok: z.boolean(),
   /** The static failure code; null when the attempt succeeded. */
   code: z.string().nullable(),
+  /** What triggered the attempt (#570), so the settings section can say a
+   * SCHEDULED backup failed; absent on results recorded before #570. */
+  origin: BACKUP_ORIGIN.optional(),
 });
 export type BackupLastResultDto = z.infer<typeof BACKUP_LAST_RESULT_DTO>;
 
@@ -3040,6 +3056,54 @@ export const BACKUP_STATUS_DTO = z.object({
   warnings: z.array(z.string()),
 });
 export type BackupStatusDto = z.infer<typeof BACKUP_STATUS_DTO>;
+
+/** 'HH:MM' on a 24-hour clock — the time of day a scheduled backup runs. */
+export const BACKUP_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const BACKUP_FREQUENCY = z.enum(['daily', 'weekly']);
+export type BackupFrequency = z.infer<typeof BACKUP_FREQUENCY>;
+
+/**
+ * The scheduled-backup settings (#570), stored under 'backups.schedule' in
+ * the settings table. Off by default — a schedule is an explicit choice.
+ */
+export const BACKUP_SCHEDULE_DTO = z.object({
+  enabled: z.boolean(),
+  frequency: BACKUP_FREQUENCY,
+  /** The time of day in the SERVER's timezone — the container's timezone,
+   * UTC unless the deployment sets TZ. Documented in
+   * docs/operations/backups.md; the scheduler and the catch-up check both
+   * read the clock this way. */
+  time: z.string().regex(BACKUP_TIME_PATTERN),
+  /** 0 = Sunday … 6 = Saturday, cron numbering; only read when frequency
+   * is 'weekly'. */
+  dayOfWeek: z.number().int().min(0).max(6),
+  /** How many SCHEDULED backups to keep (#570): after a successful backup
+   * the oldest beyond this count are removed. Manual backups are never
+   * counted and never removed. */
+  keep: z.number().int().min(1),
+});
+export type BackupSchedule = z.infer<typeof BACKUP_SCHEDULE_DTO>;
+
+/** The effective schedule when no settings row exists yet (#570): off. */
+export const DEFAULT_BACKUP_SCHEDULE: BackupSchedule = {
+  enabled: false,
+  frequency: 'daily',
+  time: '03:00',
+  dayOfWeek: 0,
+  keep: 7,
+};
+
+/** Settings edit request; omitted fields keep their stored value (#570,
+ * the download-import settings' posture). */
+export const BACKUP_SCHEDULE_REQUEST = z.object({
+  enabled: z.boolean().optional(),
+  frequency: BACKUP_FREQUENCY.optional(),
+  time: z.string().regex(BACKUP_TIME_PATTERN).optional(),
+  dayOfWeek: z.number().int().min(0).max(6).optional(),
+  keep: z.number().int().min(1).optional(),
+});
+export type BackupScheduleRequest = z.infer<typeof BACKUP_SCHEDULE_REQUEST>;
 
 /** What a title on Home is; decides its shape and where it leads (#587). */
 export const HOME_TITLE_KIND = z.enum(['series', 'movie', 'album', 'book']);

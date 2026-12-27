@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { SEARCH_MAX_LENGTH, TYPING_PAUSE_MS } from './list-params';
+import { useIsCovered } from './pop-up';
 
 export const SEARCH_PATH = '/search';
 
@@ -19,6 +20,7 @@ export function useLibrarySearch() {
   const query = useLibraryQuery();
   const location = useLocation();
   const navigate = useNavigate();
+  const isCovered = useIsCovered();
   const [text, setText] = useState(query);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const lastSent = useRef(query);
@@ -30,8 +32,8 @@ export function useLibrarySearch() {
     current.current = location;
   });
 
-  // Links, Back and Forward change the page from outside, which also ends a
-  // pause. Our own navigation must not undo what was typed since.
+  // Links, Back and Forward change the page or open a title over it, which
+  // also ends a pause. Our own navigation must not undo what was typed since.
   useEffect(() => {
     if (expected.current === query) {
       expected.current = null;
@@ -41,7 +43,7 @@ export function useLibrarySearch() {
     clearTimeout(timer.current);
     lastSent.current = query;
     setText(query);
-  }, [location.pathname, query]);
+  }, [location.pathname, query, isCovered]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 

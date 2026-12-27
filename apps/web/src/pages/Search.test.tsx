@@ -72,7 +72,7 @@ describe('Library search (issue #588)', () => {
     await user.keyboard('dune');
     expect(await heading('Results for “dune”')).toBeVisible();
     expect(address()).toBe('/search?q=dune');
-    expect(document.title).toBe('Search for “dune” · Mediarr');
+    await waitFor(() => expect(document.title).toBe('Search for “dune” · Mediarr'));
     // One search for the word, not one per letter.
     expect(vi.mocked(api.search).mock.calls.map(([q]) => q)).toEqual(['dune']);
 

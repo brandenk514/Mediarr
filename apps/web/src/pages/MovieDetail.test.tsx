@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -94,18 +94,24 @@ function detailFixture(
 
 function renderDetail() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const onUnknown = vi.fn();
+  render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <MemoryRouter initialEntries={['/movies/movie-1']}>
           <Routes>
-            <Route path="/movies/:id" element={<MovieDetail />} />
-            <Route path="/movies" element={<p>Movie grid</p>} />
+            <Route path="/movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return { onUnknown };
+}
+
+/** What the Details list says next to a label. */
+function detailOf(label: string): HTMLElement {
+  return within(screen.getByText(label, { selector: 'dt' }).parentElement!).getByRole('definition');
 }
 
 /** The TMDB panel's open→search steps, repeated by several tests. */
@@ -144,44 +150,62 @@ beforeEach(() => {
   });
 });
 
-describe('movie detail page', () => {
+describe('movie pop-up', () => {
   it('renders the metadata header', async () => {
     renderDetail();
 
     expect(await screen.findByRole('heading', { name: 'The Matrix' })).toBeInTheDocument();
-    expect(screen.getByText('1999 · Collection: Matrix Collection')).toBeInTheDocument();
-    expect(screen.getByText(/Has file · Default profile/)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'The Matrix' })).toBeInTheDocument();
+    expect(screen.getByText('1999 movie')).toBeInTheDocument();
+    expect(screen.getByText('In your library')).toBeInTheDocument();
+    expect(detailOf('Collection')).toHaveTextContent('Matrix Collection');
+    expect(detailOf('Quality profile')).toHaveTextContent('Default profile');
     expect(screen.getByText('/movies/The Matrix (1999)')).toBeInTheDocument();
     expect(screen.getByText('A hacker discovers reality.')).toBeInTheDocument();
     // The badge rides along on the header.
     expect(screen.getByText('1080p · bluray')).toBeInTheDocument();
   });
 
-  it('renders a poster when present and falls back to the initial tile', async () => {
+  it.each([
+    ['its large backdrop', '/large.jpg', ['/large.jpg']],
+    ['its poster, over a blurred copy, without one', null, ['/poster.jpg', '/poster.jpg']],
+  ])('shows %s', async (_name, backdropUrlLarge, images) => {
     vi.mocked(api.movieLibraryDetail).mockResolvedValue(
-      detailFixture({ posterUrl: 'https://image.invalid/matrix.jpg' }),
+      detailFixture({ backdropUrlLarge, posterUrl: '/poster.jpg' }),
     );
     renderDetail();
 
-    expect(await screen.findByRole('img', { name: 'The Matrix' })).toHaveAttribute(
-      'src',
-      'https://image.invalid/matrix.jpg',
+    await screen.findByRole('heading', { name: 'The Matrix' });
+    const shown = [...document.querySelectorAll('dialog img')];
+    expect(shown.map((img) => img.getAttribute('src'))).toEqual(images);
+  });
+
+  it('says when there is no file and when it is not monitored', async () => {
+    vi.mocked(api.movieLibraryDetail).mockResolvedValue(
+      detailFixture({ filePath: null, quality: null, monitored: false }),
     );
+    renderDetail();
+
+    expect(await screen.findByText('No file yet · Not monitored')).toBeInTheDocument();
   });
 
   it('shows the needs-identify state for an unmatched movie', async () => {
     vi.mocked(api.movieLibraryDetail).mockResolvedValue(detailFixture({ tmdbId: null }));
     renderDetail();
 
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
+    expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Identify on TMDB' })).toBeInTheDocument();
   });
 
-  it('shows the not-found state on 404', async () => {
-    vi.mocked(api.movieLibraryDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
-    renderDetail();
+  it.each([
+    [404, 'not_found'],
+    [400, 'invalid_movie_id'],
+  ])('leaves an unknown movie (%s) to the page', async (status, error) => {
+    vi.mocked(api.movieLibraryDetail).mockRejectedValue(new ApiError(status, { error }));
+    const { onUnknown } = renderDetail();
 
-    expect(await screen.findByText('Movie not found.')).toBeInTheDocument();
+    await vi.waitFor(() => expect(onUnknown).toHaveBeenCalled());
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('reports a load failure', async () => {
@@ -220,7 +244,7 @@ describe('movie management controls (issue #38)', () => {
     await screen.findByRole('option', { name: 'HD' });
     await user.selectOptions(select, 'qp-1');
     expect(api.setMovieQualityProfile).toHaveBeenCalledWith('movie-1', 'qp-1');
-    expect(await screen.findByText(/Has file · HD/)).toBeInTheDocument();
+    await vi.waitFor(() => expect(detailOf('Quality profile')).toHaveTextContent('HD'));
 
     await user.selectOptions(select, '');
     expect(api.setMovieQualityProfile).toHaveBeenCalledWith('movie-1', null);
@@ -232,7 +256,7 @@ describe('movie management controls (issue #38)', () => {
     renderDetail();
 
     // The needs-identify state stays visible — only the mutations are admin-only.
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
+    expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Quality profile' })).not.toBeInTheDocument();
     expect(
@@ -248,7 +272,7 @@ describe('movie manual identify flow (issue #38)', () => {
     vi.mocked(api.movieMetadataSearch).mockResolvedValue([HIT]);
     renderDetail();
 
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
+    expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     await openIdentifyPanel(user);
     expect(screen.getByText(/arrive on the next metadata refresh/)).toBeInTheDocument();
 
@@ -450,9 +474,16 @@ describe('movie release search panel (issue #38)', () => {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <MemoryRouter initialEntries={['/movies/movie-1']}>
-            <Link to="/movies/movie-2">Next movie</Link>
             <Routes>
-              <Route path="/movies/:id" element={<MovieDetail />} />
+              <Route
+                path="/movies/:id"
+                element={
+                  <>
+                    <Link to="/movies/movie-2">Next movie</Link>
+                    <MovieDetail onUnknown={() => {}} />
+                  </>
+                }
+              />
             </Routes>
           </MemoryRouter>
         </AuthProvider>

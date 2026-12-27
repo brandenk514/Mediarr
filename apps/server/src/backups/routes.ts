@@ -1,21 +1,33 @@
 import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
 import { JOB_NAMES, type JobName } from '@mediarr/queue';
-import { BACKUP_STATUS_DTO, type BackupInfoDto } from '@mediarr/shared';
+import {
+  BACKUP_SCHEDULE_REQUEST,
+  BACKUP_STATUS_DTO,
+  type BackupInfoDto,
+  type BackupSchedule,
+} from '@mediarr/shared';
+import { mergeScheduleUpdate, type BackupScheduleStore } from './settings.js';
 import { BACKUP_NAME_PATTERN, BackupError, type BackupService } from './service.js';
 import type { BackupStatusStore } from './status.js';
 
 /**
  * The fixed job id keeps backups running one at a time (#568): a trigger
  * while the create job still exists returns that job instead of queueing a
- * second dump, and the id frees itself when the job is removed.
+ * second dump, and the id frees itself when the job is removed. The boot
+ * catch-up (#570) enqueues under the same id, so a missed slot that
+ * overlaps a pending manual backup collapses into that one.
  */
-const CREATE_JOB_ID = 'mediarr-backup-create';
+export const BACKUP_CREATE_JOB_ID = 'mediarr-backup-create';
 
 export interface BackupRoutesDeps {
   service: BackupService;
   /** The stored outcome of the last backup attempt (#568); /status returns it. */
   backupStatus: BackupStatusStore;
+  /** The schedule settings and the last scheduled run marker (#570). */
+  scheduleStore: BackupScheduleStore;
+  /** Re-applies the Redis job scheduler after a settings change (#570). */
+  syncSchedule(schedule: BackupSchedule): Promise<void>;
   enqueueJob(
     jobName: JobName,
     data: unknown,
@@ -48,7 +60,7 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
       // (#568), so a failure stays visible on /status after this 202.
       await deps.service.assertStorageWritable();
       const jobId = await deps.enqueueJob(JOB_NAMES.backupCreate, {}, {
-        jobId: CREATE_JOB_ID,
+        jobId: BACKUP_CREATE_JOB_ID,
         removeOnComplete: true,
         removeOnFail: true,
       });
@@ -89,6 +101,38 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
           warnings,
         }),
       );
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
+  // The schedule settings (#570): off by default, and the only way to turn
+  // it on until the settings section (#571) renders it. GET answers the
+  // effective schedule — the stored row, or the defaults.
+  router.get('/settings', async (_req, res, next) => {
+    try {
+      res.json(await deps.scheduleStore.getSchedule());
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
+  // Partial update (#570, the download-import settings' posture): omitted
+  // fields keep their stored value. The row is stored BEFORE the scheduler
+  // is re-applied — the settings are the source of truth, so a Redis
+  // failure behind a 500 leaves the new schedule to be reconciled at the
+  // next boot instead of lost.
+  router.put('/settings', async (req, res, next) => {
+    try {
+      const parsed = BACKUP_SCHEDULE_REQUEST.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      const schedule = mergeScheduleUpdate(await deps.scheduleStore.getSchedule(), parsed.data);
+      await deps.scheduleStore.setSchedule(schedule);
+      await deps.syncSchedule(schedule);
+      res.json(schedule);
     } catch (error) {
       respondError(res, next, error);
     }
