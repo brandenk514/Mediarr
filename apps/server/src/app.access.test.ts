@@ -29,6 +29,7 @@ const SIGNED_IN = [
   'GET /modules/visibility',
   'GET /media-servers/items/:mediaItemId/artwork',
   'GET /stats/overview',
+  'GET /stats/history',
   'GET /stats/:module',
   'GET /home',
   'GET /search',
