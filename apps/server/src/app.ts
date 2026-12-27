@@ -12,6 +12,7 @@ import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
 import { setupDownloads } from './setup/downloads.js';
 import { setupErrors } from './setup/errors.js';
+import { setupHome } from './setup/home.js';
 import { setupIndexers } from './setup/indexers.js';
 import { setupMcp } from './setup/mcp.js';
 import { setupMediaServers } from './setup/media-servers.js';
@@ -70,6 +71,7 @@ export function createApp(deps: AppDeps): Express {
   setupBooks(routes, deps);
   setupModules(routes, deps);
   setupStats(routes, deps);
+  setupHome(routes, deps);
 
   setupErrors(app, deps.logger);
   return app;

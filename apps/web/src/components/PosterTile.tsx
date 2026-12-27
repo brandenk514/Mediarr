@@ -27,11 +27,37 @@ type Caption =
   /** Missing or on the way. The caption has to say which. */
   | { caption: string; dimmed: boolean };
 
+const INITIAL_CLASS =
+  'grid size-full place-items-center bg-control text-4xl font-bold text-ink-soft';
+
+/** An upright poster in a wide tile: whole, on a blurred copy of itself. */
+function PosterInWideTile({ poster, title }: { poster: string; title: string }) {
+  return (
+    <span className="relative block size-full overflow-hidden">
+      <img
+        src={poster}
+        alt=""
+        loading="lazy"
+        className="absolute inset-0 size-full scale-125 object-cover opacity-60 blur-xl"
+      />
+      <span className="relative block size-full">
+        <ArtworkImage
+          src={poster}
+          name={title}
+          imageClassName="size-full object-contain"
+          fallbackClassName={INITIAL_CLASS}
+        />
+      </span>
+    </span>
+  );
+}
+
 /** One title as artwork, filling the width it is given. The whole tile is one link. */
 export function PosterTile({
   shape,
   title,
   artwork,
+  poster = null,
   to,
   state,
   caption,
@@ -43,6 +69,8 @@ export function PosterTile({
   shape: TileShape;
   title: string;
   artwork: string | null;
+  /** For a `wide` tile: stands in when there is no wide artwork, or it doesn't load. */
+  poster?: string | null;
   to: LinkProps['to'];
   state?: LinkProps['state'];
   captionTone?: keyof typeof CAPTION_CLASS;
@@ -64,7 +92,10 @@ export function PosterTile({
             <ArtworkImage
               src={artwork}
               name={title}
-              fallbackClassName="grid size-full place-items-center bg-control text-4xl font-bold text-ink-soft"
+              fallbackClassName={INITIAL_CLASS}
+              fallback={
+                poster === null ? undefined : <PosterInWideTile poster={poster} title={title} />
+              }
             />
           </span>
           {progress && (

@@ -141,6 +141,9 @@ export const mediaItems = pgTable(
   (table) => [
     unique().on(table.mediaLibraryId, table.externalId),
     index().on(table.mediaLibraryId, table.updatedAt),
+    // Home's "recently added" rows (#587) read a library from its newest
+    // item on and stop after a few, however large the library is.
+    index().on(table.mediaLibraryId, table.addedAt.desc().nullsLast()),
   ],
 );
 
@@ -271,6 +274,11 @@ export const tvEpisodes = pgTable(
     // Calendar queries (#26) scan by air date.
     index().on(table.airDate),
     index().on(table.mediaItemId),
+    // Files the media server has not picked up yet: a handful, among what
+    // can be a hundred thousand missing episodes. Home looks for them (#587).
+    index('tv_episodes_unlinked_file_index')
+      .on(table.seasonId)
+      .where(sql`${table.filePath} is not null and ${table.mediaItemId} is null`),
   ],
 );
 

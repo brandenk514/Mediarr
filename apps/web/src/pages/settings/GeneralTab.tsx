@@ -1,11 +1,12 @@
 // General tab (issue #206): account self-service + API tokens (M16,
-// #221) + module visibility (#166) + About.
+// #221) + module visibility (#166) + system health (#587) + About.
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { ApiTokensManager } from './ApiTokensManager';
 import { ChangePasswordForm } from './ChangePasswordForm';
 import { ModuleVisibilityManager } from './ModuleVisibilityManager';
+import { SystemHealth } from './SystemHealth';
 import { usePageTitle } from '../../lib/page-title';
 
 export default function GeneralTab() {
@@ -34,6 +35,8 @@ export default function GeneralTab() {
           <p className="text-sm text-zinc-400">Only admins can manage module visibility.</p>
         )}
       </section>
+
+      <SystemHealth />
 
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <h2 className="mb-2 text-lg font-semibold">About</h2>

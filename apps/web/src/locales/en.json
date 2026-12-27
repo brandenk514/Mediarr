@@ -1,4 +1,41 @@
 {
+  "home": {
+    "empty": {
+      "addMediaServer": "Add a media server",
+      "noMediaServer": "Mediarr fills your library from Plex or Jellyfin. Connect a media server in Settings to get started.",
+      "nothingSynced": "No titles have come in from your media server yet. They appear here once its libraries are synced.",
+      "nothingYet": "The library is still empty. New titles show up here as soon as they are added.",
+      "title": "Nothing here yet"
+    },
+    "error": "Could not load Home.",
+    "featured": {
+      "moreInfo": "More info",
+      "movie": "Movie",
+      "movieFrom": "{{year}} movie",
+      "seasons_one": "{{count}} season",
+      "seasons_other": "{{count}} seasons",
+      "series": "Series",
+      "seriesFrom": "{{year}} series"
+    },
+    "loading": "Loading…",
+    "recentAlbums": {
+      "error": "Could not load the recently added albums.",
+      "title": "Recently added albums"
+    },
+    "recentBooks": {
+      "error": "Could not load the recently added books.",
+      "title": "Recently added books"
+    },
+    "recentMovies": {
+      "error": "Could not load the recently added movies.",
+      "title": "Recently added movies"
+    },
+    "recentSeries": {
+      "error": "Could not load the recently added series.",
+      "title": "Recently added series"
+    },
+    "title": "Home"
+  },
   "signIn": {
     "errors": {
       "failed": "Sign-in failed. Is the server reachable?",

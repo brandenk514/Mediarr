@@ -30,6 +30,7 @@ const SIGNED_IN = [
   'GET /media-servers/items/:mediaItemId/artwork',
   'GET /stats/overview',
   'GET /stats/:module',
+  'GET /home',
   'GET /modules/sample/things',
 ];
 
