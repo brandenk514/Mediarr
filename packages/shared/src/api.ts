@@ -3158,16 +3158,54 @@ export const SYSTEM_REDIS_STATS_DTO = z.object({
 export type SystemRedisStatsDto = z.infer<typeof SYSTEM_REDIS_STATS_DTO>;
 
 /**
- * The queue section (#266): whole-queue job counts by state from BullMQ's
- * `getJobCounts`. Per-job-name breakdowns and completed/failed outcomes
- * are #514's: `getJobCounts` counts by state for the whole queue, and the
- * jobs' `removeOnComplete`/`removeOnFail` (#289) keep the completed and
+ * One job's slice of the queue section (#514): its live state and its
+ * recorded outcomes. The counters come from the worker's own events —
+ * BullMQ's `getJobCounts` counts by state for the whole queue, and the
+ * jobs' `removeOnComplete`/`removeOnFail` (#289) keep its completed and
  * failed counts at or near zero however many jobs run.
+ */
+export const SYSTEM_JOB_STATS_DTO = z.object({
+  jobName: z.string(),
+  /** This job's jobs in each live state right now, grouped by name (#514). */
+  waiting: STATS_COUNT,
+  active: STATS_COUNT,
+  delayed: STATS_COUNT,
+  /** Cumulative recorded completions (#514). */
+  completed: STATS_COUNT,
+  /** Cumulative recorded final failures — retried attempts are not (#514). */
+  failed: STATS_COUNT,
+  /** Full ISO-8601 timestamp of the last recorded outcome. */
+  lastRunAt: z.string().nullable(),
+  lastOutcome: z.enum(['completed', 'failed']).nullable(),
+  lastDurationMs: z.number().nonnegative().nullable(),
+  /**
+   * The static error code of the last failure (#288's extraction), never a
+   * raw message. Null when the last outcome was a completion or the
+   * failure carried no static code.
+   */
+  lastErrorCode: z.string().nullable(),
+});
+export type SystemJobStatsDto = z.infer<typeof SYSTEM_JOB_STATS_DTO>;
+
+/**
+ * The queue section (#266): whole-queue job counts by state from BullMQ's
+ * `getJobCounts`, plus the per-job-name breakdown (#514). The whole-queue
+ * totals keep answering the three live states — the completed and failed
+ * outcomes are the per-job records #514 adds, because the jobs'
+ * `removeOnComplete`/`removeOnFail` (#289) keep the queue's own outcome
+ * counts at or near zero however many jobs run.
  */
 export const SYSTEM_QUEUE_STATS_DTO = z.object({
   waiting: STATS_COUNT,
   active: STATS_COUNT,
   delayed: STATS_COUNT,
+  /**
+   * One entry per `JOB_NAMES` member, including jobs that have not run yet
+   * (#514). The live counts group the queue's current jobs by name; a job
+   * enqueued under a name outside `JOB_NAMES` stays out of the breakdown —
+   * the whole-queue counts above include it.
+   */
+  jobs: z.array(SYSTEM_JOB_STATS_DTO),
 });
 export type SystemQueueStatsDto = z.infer<typeof SYSTEM_QUEUE_STATS_DTO>;
 
