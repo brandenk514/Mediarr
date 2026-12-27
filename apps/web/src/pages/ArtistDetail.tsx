@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { MusicAlbumDto, MusicLibraryDetailDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
-import { musicManagementErrorText } from './music-helpers';
+import { manageErrorText } from '../lib/error-text';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import { DetailHeader, DetailStatus } from '../components/DetailPage';
-import { MonitoredButton, QualityProfileSelect } from '../components/ManagementControls';
+import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
 import { BackToList } from '../components/ListLink';
@@ -57,6 +58,7 @@ function ArtistDetailBody({
   detail: MusicLibraryDetailDto;
   isAdmin: boolean;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -67,7 +69,7 @@ function ArtistDetailBody({
   }
 
   const showError = (error: unknown) =>
-    setActionError(error === null ? null : musicManagementErrorText(error));
+    setActionError(error === null ? null : manageErrorText(t, error));
 
   return (
     <>
@@ -95,13 +97,7 @@ function ArtistDetailBody({
         )}
 
         {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <MonitoredButton
-              monitored={detail.artist.monitored}
-              save={(monitored) => api.setArtistMonitored(detail.artist.id, monitored)}
-              onSaved={invalidateMusic}
-              onError={showError}
-            />
+          <ControlRow>
             <QualityProfileSelect
               profileId={detail.artist.qualityProfileId}
               queryKey="music-quality-profiles"
@@ -110,7 +106,13 @@ function ArtistDetailBody({
               onSaved={invalidateMusic}
               onError={showError}
             />
-          </div>
+            <MonitoredSwitch
+              monitored={detail.artist.monitored}
+              save={(monitored) => api.setArtistMonitored(detail.artist.id, monitored)}
+              onSaved={invalidateMusic}
+              onError={showError}
+            />
+          </ControlRow>
         )}
 
         {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
@@ -136,12 +138,13 @@ function ArtistDetailBody({
         )}
       </section>
 
-      <ReleaseSearchPanel
-        initialQuery={detail.artist.name}
-        placeholder="Artist name…"
-        guidance={`Searches your configured indexers for music releases — e.g. “${detail.artist.name} flac”.`}
-        search={(q) => api.musicReleasesSearch(q)}
-      />
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <ReleaseSearchPanel
+          initialQuery={detail.artist.name}
+          hint={t('releases.hints.music', { query: detail.artist.name })}
+          search={(q) => api.musicReleasesSearch(q)}
+        />
+      </div>
     </>
   );
 }

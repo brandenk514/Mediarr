@@ -242,7 +242,7 @@ function gridRow(overrides: Partial<MovieGridRow> = {}): MovieGridRow {
 
 /** A detail row (#38): the base row plus profile + collection joins. */
 function detailRow(overrides: Partial<MovieDetailRow> = {}): MovieDetailRow {
-  return { ...movieRow(), qualityProfileName: null, collectionName: null, ...overrides };
+  return { ...movieRow(), qualityProfileName: null, collectionId: null, collectionName: null, collectionMonitored: null, ...overrides };
 }
 
 describe('movies library views (issue #36)', () => {
@@ -577,7 +577,9 @@ describe('movies library grid + detail (issue #38)', () => {
           id: MOVIE_UUID,
           qualityProfileId: 'qp-1',
           qualityProfileName: 'Any',
+          collectionId: 'collection-1',
           collectionName: 'Matrix Collection',
+          collectionMonitored: false,
           filePath: '/movies/the.matrix.1999.720p.WEB-DL.mkv',
           quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
         }),
@@ -609,7 +611,9 @@ describe('movies library grid + detail (issue #38)', () => {
       quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
       createdAt: '2026-12-13T00:00:00.000Z',
       qualityProfileName: 'Any',
+      collectionId: 'collection-1',
       collectionName: 'Matrix Collection',
+      collectionMonitored: false,
     });
     expect(library.getMovie).toHaveBeenCalledWith(MOVIE_UUID);
   });

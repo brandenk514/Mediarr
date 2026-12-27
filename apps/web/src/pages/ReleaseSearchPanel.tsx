@@ -1,187 +1,155 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { IndexerRelease, IndexerSearchResponse } from '@mediarr/shared';
-import {
-  formatReleaseSize,
-  releaseSearchErrorText,
-  releaseSearchFailureNote,
-  seedersLabel,
-} from '../lib/media-helpers';
-import { activeButtonClass, secondaryButtonClass } from '../lib/button-classes';
+import { Button, buttonClass } from '../components/Button';
+import { ListRow, RowList } from '../components/ListRow';
 import { ErrorMessage } from '../components/Message';
+import { SearchForm } from '../components/SearchForm';
+import { LoadingState } from '../components/states';
+import { TitleSection } from '../components/TitleSection';
+import { grabErrorText, releaseSearchErrorText } from '../lib/error-text';
+import { releaseFacts } from '../lib/grab-helpers';
 
-/**
- * The grab capability (issue #29): present for admins on modules whose grab
- * route is wired — every release row then offers a Grab button with
- * per-release feedback. Absent leaves the link-only row (movies until
- * #145).
- */
+/** Sends a release to the module's download client (#29). For admins only. */
 export interface ReleaseGrabCapability {
   grab: (release: IndexerRelease) => Promise<unknown>;
-  /** Renders the failure under the row it happened on. */
-  errorText: (error: unknown) => string;
-  /** Fires after a successful grab — the caller refreshes its grab history. */
+  /** Fires after a successful grab, so the caller can refresh its grab history. */
   onGrabbed?: () => void;
 }
 
-export interface ReleaseSearchPanelProps {
-  /** The prefilled query — the movie's or series' title. */
-  initialQuery: string;
-  /** Input placeholder, e.g. "Movie title…". */
-  placeholder: string;
-  /** The guidance line under the heading; names the module's query shape. */
-  guidance: string;
-  /** The module's release-search API call (TV or movies — issue #140/#38). */
-  search: (query: string) => Promise<IndexerSearchResponse>;
-  /** The grab capability, when the page wires one (#29). */
-  grab?: ReleaseGrabCapability;
+/** One release. Each has its own outcome, which stays while others are grabbed. */
+function ReleaseRow({ release, grab }: { release: IndexerRelease; grab?: ReleaseGrabCapability }) {
+  const { t } = useTranslation();
+  const mutation = useMutation({
+    mutationFn: async () => grab?.grab(release),
+    onSuccess: () => grab?.onGrabbed?.(),
+  });
+
+  const facts = releaseFacts(t, release);
+  if (release.category !== null) {
+    facts.push(t('releases.category', { category: release.category }));
+  }
+  const { title: name } = release;
+
+  return (
+    <ListRow
+      title={name}
+      detail={
+        <>
+          <p>{facts.join(' · ')}</p>
+          {mutation.isError && (
+            <ErrorMessage className="text-[15px]">{grabErrorText(t, mutation.error)}</ErrorMessage>
+          )}
+        </>
+      }
+      actions={
+        <>
+          {grab !== undefined && (
+            // aria-disabled, not disabled: grabbing must not drop the keyboard focus.
+            <Button
+              variant={mutation.isSuccess ? 'neutral' : 'accent'}
+              aria-disabled={mutation.isPending}
+              aria-label={
+                mutation.isPending
+                  ? t('releases.grabbingNamed', { name })
+                  : mutation.isSuccess
+                    ? t('releases.grabbedNamed', { name })
+                    : t('releases.grabNamed', { name })
+              }
+              onClick={mutation.isPending ? undefined : () => mutation.mutate()}
+            >
+              {mutation.isPending
+                ? t('releases.grabbing')
+                : mutation.isSuccess
+                  ? t('releases.grabbed')
+                  : t('releases.grab')}
+            </Button>
+          )}
+          <a
+            href={release.downloadUrl}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={t('releases.downloadNamed', { name })}
+            className={buttonClass()}
+          >
+            {t('releases.download')}
+          </a>
+        </>
+      }
+    />
+  );
 }
 
 /**
- * Release search across the configured indexers (issue #140, the search
- * half of #29): the fan-out service from M4 #78, user-scoped like the rest
- * of the module's reads. With a grab capability wired (issue #29 — the
- * admin half), every release row offers its download link AND a Grab button
- * that pushes the release to the module's download client. Extracted from
- * the TV detail page (#125) so the movie detail page (#38) renders the same
- * panel over its own search endpoint.
+ * Release search across the configured indexers (#140). Every user can search
+ * and download; with `grab`, each release can also go to the download client.
  */
 export function ReleaseSearchPanel({
   initialQuery,
-  placeholder,
-  guidance,
+  hint,
   search,
   grab,
-}: ReleaseSearchPanelProps) {
+}: {
+  /** The prefilled query — the movie's or series' title. */
+  initialQuery: string;
+  /** How to search for something narrower, with an example. */
+  hint: string;
+  search: (query: string) => Promise<IndexerSearchResponse>;
+  grab?: ReleaseGrabCapability;
+}) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState(initialQuery);
-
   // Wrapped, not referenced directly: react-query hands mutationFn extra
   // arguments, and only the query string belongs to the API call.
-  const searchMutation = useMutation({
-    mutationFn: (q: string) => search(q),
-  });
-
-  // One mutation backs every row's Grab button: react-query keeps the last
-  // call's variables, so per-row feedback compares against them — a stale
-  // result never renders on the wrong row, and a fresh search (new result
-  // objects) clears the feedback.
-  const grabMutation = useMutation({
-    mutationFn: (release: IndexerRelease) => {
-      // The button only renders with the capability present; the guard
-      // keeps the closure total.
-      if (grab === undefined) {
-        return Promise.resolve(null);
-      }
-      return grab.grab(release);
-    },
-    onSuccess: () => {
-      grab?.onGrabbed?.();
-    },
-  });
-
+  const searchMutation = useMutation({ mutationFn: (q: string) => search(q) });
   const result = searchMutation.data;
-  const failureNote = result === undefined ? null : releaseSearchFailureNote(result.errors);
 
   return (
-    <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-      <div>
-        <h2 className="text-lg font-semibold">Search releases</h2>
-        <p className="text-sm text-zinc-500">{guidance}</p>
-      </div>
-
-      <form
-        className="flex items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmed = query.trim();
-          if (trimmed !== '') {
-            searchMutation.mutate(trimmed);
-          }
-        }}
-      >
-        <input
-          aria-label="Release search query"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={placeholder}
-          className="w-full max-w-sm rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-        />
-        <button
-          type="submit"
-          disabled={query.trim() === '' || searchMutation.isPending}
-          // Distinct accessible name: the identify panel above has its own
-          // "Search" button and both can be on screen at once.
-          aria-label="Search releases"
-          className={secondaryButtonClass}
-        >
-          Search
-        </button>
-      </form>
-
-      {searchMutation.isError && (
-        <ErrorMessage>{releaseSearchErrorText(searchMutation.error)}</ErrorMessage>
-      )}
-
-      {result !== undefined && (
+    <TitleSection
+      title={t('releases.title')}
+      note={
         <>
-          {failureNote !== null && (
-            <p role="status" className="text-sm text-amber-400">
-              {failureNote}
-            </p>
-          )}
-          {result.results.length === 0 && (
-            <p className="text-sm text-zinc-500">No releases found.</p>
-          )}
-          {result.results.length > 0 && (
-            <ul className="divide-y divide-zinc-800">
-              {result.results.map((release, index) => (
-                <li key={`${release.guid ?? release.downloadUrl}-${index}`} className="flex items-center gap-3 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-zinc-200">{release.title}</p>
-                    <p className="text-xs text-zinc-500">
-                      {formatReleaseSize(release.size)} · {seedersLabel(release.seeders)}
-                      {release.category === null ? '' : ` · cat ${release.category}`}
-                    </p>
-                    {grab !== undefined &&
-                      grabMutation.isError &&
-                      grabMutation.variables === release && (
-                        <ErrorMessage className="text-xs">
-                          {grab.errorText(grabMutation.error)}
-                        </ErrorMessage>
-                      )}
-                  </div>
-                  {grab !== undefined && (
-                    <button
-                      type="button"
-                      disabled={grabMutation.isPending}
-                      onClick={() => grabMutation.mutate(release)}
-                      className={
-                        grabMutation.isSuccess && grabMutation.variables === release
-                          ? activeButtonClass
-                          : secondaryButtonClass
-                      }
-                    >
-                      {grabMutation.isPending && grabMutation.variables === release
-                        ? 'Grabbing…'
-                        : grabMutation.isSuccess && grabMutation.variables === release
-                          ? 'Grabbed'
-                          : 'Grab'}
-                    </button>
-                  )}
-                  <a
-                    href={release.downloadUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={secondaryButtonClass}
-                  >
-                    Download
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
+          {grab === undefined ? t('releases.note') : t('releases.noteWithGrab')} {hint}
         </>
+      }
+    >
+      <SearchForm
+        label={t('releases.search')}
+        query={query}
+        onChange={setQuery}
+        onSearch={(text) => searchMutation.mutate(text)}
+        isSearching={searchMutation.isPending}
+      />
+
+      {searchMutation.isPending && <LoadingState>{t('releases.searching')}</LoadingState>}
+      {searchMutation.isError && (
+        <ErrorMessage className="text-base">
+          {releaseSearchErrorText(t, searchMutation.error)}
+        </ErrorMessage>
       )}
-    </section>
+      {result !== undefined && result.errors.length > 0 && (
+        <p role="status" className="text-[15px] text-accent-ink">
+          {t('releases.unanswered', { count: result.errors.length })}
+        </p>
+      )}
+      {result !== undefined && result.results.length === 0 && (
+        <p role="status" className="text-ink-soft">
+          {t('releases.none')}
+        </p>
+      )}
+      {result !== undefined && result.results.length > 0 && (
+        // A new search starts with new rows, without the outcome of old grabs.
+        <RowList key={searchMutation.submittedAt}>
+          {result.results.map((release, index) => (
+            <ReleaseRow
+              key={`${release.guid ?? release.downloadUrl}-${index}`}
+              release={release}
+              grab={grab}
+            />
+          ))}
+        </RowList>
+      )}
+    </TitleSection>
   );
 }

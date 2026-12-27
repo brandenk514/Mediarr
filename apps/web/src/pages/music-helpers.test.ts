@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../lib/api';
 import {
   formatTrackDuration,
   musicFormatLabel,
-  musicManagementErrorText,
   musicQualityBadgeText,
   trackPositionLabel,
   wantedTrackLabel,
@@ -81,28 +79,5 @@ describe('wantedTrackLabel', () => {
   it('falls back to "Unknown title" for nullable titles', () => {
     expect(wantedTrackLabel({ discNumber: 1, trackNumber: 3, title: null })).toBe('03 · Unknown title');
     expect(wantedTrackLabel({ discNumber: 1, trackNumber: null, title: null })).toBe('Unknown title');
-  });
-});
-
-describe('musicManagementErrorText', () => {
-  it('maps the actionable codes to specific sentences', () => {
-    expect(musicManagementErrorText(new ApiError(404, { error: 'artist_not_found' }))).toBe(
-      'Artist not found.',
-    );
-    expect(musicManagementErrorText(new ApiError(404, { error: 'album_not_found' }))).toBe(
-      'Album not found.',
-    );
-    expect(musicManagementErrorText(new ApiError(400, { error: 'unknown_profile' }))).toBe(
-      'That quality profile no longer exists.',
-    );
-  });
-
-  it('falls back for generic 404s and other statuses', () => {
-    expect(musicManagementErrorText(new ApiError(404, { error: 'not_found' }))).toBe('Not found.');
-    expect(musicManagementErrorText(new ApiError(500, null))).toBe('Request failed (HTTP 500).');
-  });
-
-  it('handles non-API errors', () => {
-    expect(musicManagementErrorText(new Error('boom'))).toBe('Something went wrong.');
   });
 });

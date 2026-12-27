@@ -72,8 +72,10 @@ export interface MovieGridRow extends MovieLibraryRow {
 /** A detail row (#38): the base row plus profile and collection joins. */
 export interface MovieDetailRow extends MovieLibraryRow {
   qualityProfileName: string | null;
-  /** Null for stand-alone movies (no franchise membership). */
+  /** All three are null for stand-alone movies (no franchise membership). */
+  collectionId: string | null;
   collectionName: string | null;
+  collectionMonitored: boolean | null;
 }
 
 /**
@@ -202,7 +204,9 @@ export function toMovieDetailDto(row: MovieDetailRow): MovieLibraryDetailDto {
   return {
     ...toMovieDto(row),
     qualityProfileName: row.qualityProfileName,
+    collectionId: row.collectionId,
     collectionName: row.collectionName,
+    collectionMonitored: row.collectionMonitored,
   };
 }
 
@@ -341,7 +345,9 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
         .select({
           ...MOVIE_COLUMNS,
           qualityProfileName: schema.qualityProfiles.name,
+          collectionId: schema.movieCollections.id,
           collectionName: schema.movieCollections.name,
+          collectionMonitored: schema.movieCollections.monitored,
           mediaItemBackdropKey: schema.mediaItems.backdropKey,
         })
         .from(schema.movies)

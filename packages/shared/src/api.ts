@@ -779,11 +779,14 @@ export type MovieLibraryListResponse = z.infer<typeof MOVIE_LIBRARY_LIST_RESPONS
 /**
  * Movie detail (issue #38): the full tracked row (MOVIE_DTO) plus the
  * display joins the detail page renders — the profile name for the badge
- * and the collection (franchise) name when the movie belongs to one.
+ * and the collection (franchise) when the movie belongs to one.
  */
 export const MOVIE_LIBRARY_DETAIL_DTO = MOVIE_DTO.extend({
   qualityProfileName: z.string().nullable(),
+  /** All three are null for a movie outside any collection. */
+  collectionId: z.string().nullable(),
   collectionName: z.string().nullable(),
+  collectionMonitored: z.boolean().nullable(),
 });
 export type MovieLibraryDetailDto = z.infer<typeof MOVIE_LIBRARY_DETAIL_DTO>;
 

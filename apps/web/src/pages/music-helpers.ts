@@ -1,17 +1,11 @@
 import type { MusicFileQuality, MusicWantedTrackDto } from '@mediarr/shared';
-import { ApiError } from '../lib/api';
 
 /**
- * Pure display + error text for the Music pages (issue #42), kept out of
+ * Pure display text for the Music pages (issue #42), kept out of
  * the components so the text is unit-testable — the music counterpart of
  * movie-helpers.ts. Music grades on format (#41): badges show the format
  * and append an explicitly-parsed bitrate only when one exists.
  */
-
-function apiErrorCode(error: ApiError): string {
-  const body = error.body as { error?: unknown } | null;
-  return body !== null && typeof body.error === 'string' ? body.error : '';
-}
 
 /** Catalog label for a format — the profile allow-list chips reuse it. */
 export function musicFormatLabel(format: string): string {
@@ -70,30 +64,4 @@ export function wantedTrackLabel(
   }
   const position = trackPositionLabel(track.discNumber, track.trackNumber);
   return `${position} · ${title}`;
-}
-
-/**
- * Error text for the music management flows (issue #42): the monitored
- * toggles and the artist profile assignment are the states a user can act
- * on (the row went away, the profile was deleted), so they get specific
- * sentences. Music has no identify flow, so no provider codes appear here.
- */
-export function musicManagementErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const code = apiErrorCode(error);
-    if (code === 'artist_not_found') {
-      return 'Artist not found.';
-    }
-    if (code === 'album_not_found') {
-      return 'Album not found.';
-    }
-    if (code === 'unknown_profile') {
-      return 'That quality profile no longer exists.';
-    }
-    if (error.status === 404) {
-      return 'Not found.';
-    }
-    return `Request failed (HTTP ${error.status}).`;
-  }
-  return 'Something went wrong.';
 }

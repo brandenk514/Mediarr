@@ -1,27 +1,21 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { TvSeriesSummaryDto } from '@mediarr/shared';
 import { GrabHistory } from '../components/GrabHistory';
-import { MonitoredButton, QualityProfileSelect } from '../components/ManagementControls';
+import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
 import { ErrorMessage, SuccessMessage } from '../components/Message';
 import { TmdbMatchButton, TmdbMatchPanel } from '../components/TmdbMatchPanel';
 import { api } from '../lib/api';
-import { grabErrorText, releaseGrabFields, type GrabErrorLabels } from '../lib/grab-helpers';
+import { manageErrorText } from '../lib/error-text';
+import { releaseGrabFields } from '../lib/grab-helpers';
 import { useTmdbMatch } from '../lib/tmdb-match';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
-import {
-  seriesManagementErrorText,
-  seriesReplaceConfirmLabel,
-  seriesReplaceSummaryLabel,
-} from './tv-helpers';
-
-const grabErrorLabels: GrabErrorLabels = { module: 'TV', scope: 'series' };
 
 /**
  * What an admin can do with a series, and the release search that every user
- * has: the panels of the old series page, in the pop-up's tab until #592 gives
- * them their new design. Replacing a wrong match also removes the episodes it
- * brought in, so it asks first and says what it did (#132).
+ * has (#592). Replacing a wrong match also removes the episodes it brought in,
+ * so it asks first and says what it did (#132).
  */
 export function TvSeriesManage({
   series,
@@ -33,9 +27,10 @@ export function TvSeriesManage({
   /** The series' details, between its controls and the release search. */
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
-  const [replaceSummary, setReplaceSummary] = useState<string | null>(null);
+  const [matchNotice, setMatchNotice] = useState<string | null>(null);
 
   // The series' grab history (#29) — admin-only like the rest of the
   // acquisition surface; a successful grab invalidates it.
@@ -47,41 +42,38 @@ export function TvSeriesManage({
 
   function refreshSeries() {
     // The series with its seasons, and whichever page is showing below its pop-up.
-    for (const key of ['tv', 'home', 'search']) {
-      void queryClient.invalidateQueries({ queryKey: [key] });
-    }
+    void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['search'] });
+    return queryClient.invalidateQueries({ queryKey: ['tv'] });
   }
 
   const showError = (error: unknown) =>
-    setActionError(error === null ? null : seriesManagementErrorText(error));
+    setActionError(error === null ? null : manageErrorText(t, error));
 
   const match = useTmdbMatch({
+    title: series.title,
     tmdbId: series.tmdbId,
     search: api.tvMetadataSearch,
     identify: (tmdbId, mode) =>
       api.identifySeriesTmdbId(series.id, tmdbId, mode === 'replace' ? true : undefined),
     onStart: () => {
       setActionError(null);
-      setReplaceSummary(null);
+      setMatchNotice(null);
     },
-    onIdentified: (result) => {
-      // The summary label is null unless a replacement actually moved
-      // episode counts, so identify successes never show one.
-      setReplaceSummary(seriesReplaceSummaryLabel(result));
-      refreshSeries();
+    onIdentified: ({ purged, retained }) => {
+      const parts = [t('manage.match.saved')];
+      // Only a replacement moves episodes.
+      if (purged > 0) parts.push(t('series.match.removed', { count: purged }));
+      if (retained > 0) parts.push(t('series.match.kept', { count: retained }));
+      setMatchNotice(parts.join(' '));
+      void refreshSeries();
     },
   });
 
   return (
     <>
       {isAdmin && (
-        <div className="flex flex-wrap items-center gap-2">
-          <MonitoredButton
-            monitored={series.monitored}
-            save={(monitored) => api.setSeriesMonitored(series.id, monitored)}
-            onSaved={refreshSeries}
-            onError={showError}
-          />
+        <ControlRow>
           <QualityProfileSelect
             profileId={series.qualityProfileId}
             queryKey="quality-profiles"
@@ -90,33 +82,32 @@ export function TvSeriesManage({
             onSaved={refreshSeries}
             onError={showError}
           />
+          <MonitoredSwitch
+            monitored={series.monitored}
+            save={(monitored) => api.setSeriesMonitored(series.id, monitored)}
+            onSaved={refreshSeries}
+            onError={showError}
+          />
           <TmdbMatchButton match={match} />
-        </div>
+        </ControlRow>
       )}
-      {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
-      {replaceSummary !== null && <SuccessMessage>{replaceSummary}</SuccessMessage>}
+      {actionError !== null && <ErrorMessage className="text-base">{actionError}</ErrorMessage>}
+      {matchNotice !== null && <SuccessMessage className="text-base">{matchNotice}</SuccessMessage>}
 
       {isAdmin && (
         <TmdbMatchPanel
           match={match}
-          intro={{
-            identify:
-              'Search for the right series and attach it. Episode and metadata details arrive on the next metadata refresh.',
-            replace: `Search for the correct series and replace the current match (TMDB ${series.tmdbId ?? '—'}). Provider-created episodes without files are removed; episodes with files are kept. Fresh details arrive on the next metadata refresh.`,
-          }}
-          placeholder="Series title…"
-          errorText={seriesManagementErrorText}
-          hitDate={(hit) => hit.firstAiredAt?.slice(0, 4) ?? 'Unknown air date'}
-          confirmLabel={seriesReplaceConfirmLabel}
-          confirmNote="Episodes created by the provider without files are removed; episodes with files are kept."
+          question={t('series.match.question')}
+          note={t('series.match.note')}
+          confirmNote={t('series.match.confirmNote')}
+          hitDate={(hit) => hit.firstAiredAt}
         />
       )}
       {children}
 
       <ReleaseSearchPanel
         initialQuery={series.title}
-        placeholder="Series title SxxExx…"
-        guidance={`Searches your configured indexers. Edit the query for a specific episode — e.g. “${series.title} S01E02”.`}
+        hint={t('releases.hints.episode', { title: series.title })}
         search={(q) => api.tvReleasesSearch(q)}
         grab={
           isAdmin
@@ -126,7 +117,6 @@ export function TvSeriesManage({
                     ...releaseGrabFields(release),
                     seriesId: series.id,
                   }),
-                errorText: (error) => grabErrorText(error, grabErrorLabels),
                 onGrabbed: () => {
                   void queryClient.invalidateQueries({
                     queryKey: ['tv', 'grabs', series.id],
@@ -137,7 +127,7 @@ export function TvSeriesManage({
         }
       />
 
-      {isAdmin && <GrabHistory grabs={grabs.data?.grabs} wanted="episode" />}
+      {isAdmin && <GrabHistory query={grabs} />}
     </>
   );
 }

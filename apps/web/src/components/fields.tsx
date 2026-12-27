@@ -108,11 +108,15 @@ export function CompactSelect({
   ...props
 }: Omit<ComponentProps<'select'>, 'className' | 'aria-label'> & {
   label: string;
-  /** Shows the label in front of the select. */
-  showLabel?: boolean;
+  /** Shows the label in front of the select, or above it. */
+  showLabel?: boolean | 'above';
 }) {
   return (
-    <label className="relative inline-flex max-w-full items-center gap-2.5 text-[15px] text-ink-soft">
+    <label
+      className={`relative inline-flex max-w-full text-[15px] text-ink-soft ${
+        showLabel === 'above' ? 'flex-col items-start gap-1.5' : 'items-center gap-2.5'
+      }`}
+    >
       <span className={showLabel ? undefined : 'sr-only'}>{label}</span>
       <SelectBox
         {...props}

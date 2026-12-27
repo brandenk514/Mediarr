@@ -1,20 +1,11 @@
-import type {
-  TvCalendarEpisodeDto,
-  TvMetadataSearchHit,
-  TvSeriesStatsDto,
-} from '@mediarr/shared';
-import { ApiError } from '../lib/api';
+import type { TvCalendarEpisodeDto, TvSeriesStatsDto } from '@mediarr/shared';
 
 // Generic media helpers (#38) live in lib/media-helpers so the movie pages
 // share them; re-exported here so the TV imports stay stable.
 export {
-  formatReleaseSize,
   needsIdentifyLabel,
   posterInitial as seriesInitial,
   qualityBadgeText,
-  releaseSearchErrorText,
-  releaseSearchFailureNote,
-  seedersLabel,
 } from '../lib/media-helpers';
 
 /**
@@ -94,75 +85,6 @@ export function formatSeasonEpisode(seasonNumber: number, episodeNumber: string)
  */
 export function seriesFileCountLabel(stats: TvSeriesStatsDto): string {
   return `${stats.withFile}/${stats.total}`;
-}
-
-function apiErrorCode(error: ApiError): string {
-  const body = error.body as { error?: unknown } | null;
-  return body !== null && typeof body.error === 'string' ? body.error : '';
-}
-
-/**
- * Error text for the series management flows (issue #125): the identify
- * conflicts and the unconfigured provider are the states a user can act on,
- * so they get specific sentences; everything else falls back the way
- * episodeNamingErrorText does.
- */
-export function seriesManagementErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const code = apiErrorCode(error);
-    if (error.status === 409 && code === 'already_matched') {
-      return 'This series is already matched to a different TMDB id.';
-    }
-    if (error.status === 409 && code === 'tmdb_id_conflict') {
-      return 'Another series already holds that TMDB id.';
-    }
-    if (error.status === 503 && code === 'provider_not_configured') {
-      return 'TMDB metadata is not configured on this server.';
-    }
-    if (error.status === 404) {
-      return 'Series not found.';
-    }
-    return `Request failed (HTTP ${error.status}).`;
-  }
-  return 'Something went wrong.';
-}
-
-/**
- * Replacement summary (issue #132): what a replace operation did to the
- * wrong match's provider-created episodes. Null when it changed nothing —
- * identify successes and clean replacements stay silent.
- */
-export function seriesReplaceSummaryLabel(result: {
-  purged: number;
-  retained: number;
-}): string | null {
-  if (result.purged === 0 && result.retained === 0) {
-    return null;
-  }
-  const plural = (count: number) => (count === 1 ? 'episode' : 'episodes');
-  const parts: string[] = [];
-  if (result.purged > 0) {
-    parts.push(`Removed ${result.purged} wrong-match ${plural(result.purged)}`);
-  }
-  if (result.retained > 0) {
-    parts.push(`kept ${result.retained} with files`);
-  }
-  const text = parts.join('; ');
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
-}
-
-/**
- * Confirmation sentence for a replacement (issue #132): names the incoming
- * match and the id being replaced, so the explicit opt-in says exactly what
- * it will do before anything is deleted.
- */
-export function seriesReplaceConfirmLabel(
-  currentTmdbId: number,
-  hit: Pick<TvMetadataSearchHit, 'title' | 'firstAiredAt'>,
-): string {
-  const year = hit.firstAiredAt === null ? null : hit.firstAiredAt.slice(0, 4);
-  const target = year === null ? `"${hit.title}"` : `"${hit.title}" (${year})`;
-  return `Replace the match with ${target}? The series is currently matched to TMDB ${currentTmdbId}.`;
 }
 
 /**

@@ -56,6 +56,7 @@ import type {
   MovieGrabDto,
   MovieGrabListResponse,
   MovieGrabRequest,
+  MovieCollectionSummaryDto,
   MovieLibraryDetailDto,
   MovieMissingResponse,
   MovieLibraryListResponse,
@@ -434,6 +435,11 @@ export const api = {
   setMovieMonitored: (id: string, monitored: boolean) =>
     request<{ movieId: string; monitored: boolean }>(
       `/api/v1/movies/${encodeURIComponent(id)}/monitored`,
+      { method: 'PUT', body: JSON.stringify({ monitored }) },
+    ),
+  setMovieCollectionMonitored: (id: string, monitored: boolean) =>
+    request<MovieCollectionSummaryDto>(
+      `/api/v1/movies/collections/${encodeURIComponent(id)}/monitored`,
       { method: 'PUT', body: JSON.stringify({ monitored }) },
     ),
   identifyMovieTmdbId: (id: string, tmdbId: number) =>

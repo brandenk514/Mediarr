@@ -117,7 +117,9 @@ function movieDetail(id = MOVIE_ID): MovieDetailRow {
     quality: null,
     createdAt: CREATED_AT,
     qualityProfileName: null,
+    collectionId: null,
     collectionName: null,
+    collectionMonitored: null,
   };
 }
 
