@@ -59,6 +59,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     queue: {} as unknown as AppDeps['queue'],
     apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
+    rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],
     backupSchedule: {} as unknown as AppDeps['backupSchedule'],

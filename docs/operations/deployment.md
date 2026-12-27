@@ -31,43 +31,81 @@ web container — nginx :80          ← the ONLY published port
 | postgres | no | Postgres 18; the `pgdata` volume mounts `/var/lib/postgresql` so future major upgrades can use `pg_upgrade --link` |
 | redis | no | Redis 8 |
 
-The compose file mounts no media or download paths by default — if you use
-download → import, wire a shared mount into the server container first
-(next section), or map the client's paths in its settings (remote path
-mappings, below).
+The server also mounts your media and download folders, see the next section.
 
 ## Media & download paths
 
-Since download & import landed (M10), the server reads finished downloads
-and writes library files into your root folders — so the server container
-has to see both trees. The stock `compose.yml` mounts neither. Wire one up
-before adding a download client, or imports fail late and far from the
-cause (`io_error` at import time).
+Mediarr works with the files themselves, so the server container has to see
+your media folders, and the finished downloads it imports.
 
-**One shared directory, the same path in every container.** Mount a single
-host directory into the server *and* your download client container:
+**One shared directory, the same path in every container.** Set
+`MEDIARR_DATA_DIR` in `.env` to the host directory that holds both:
 
-```yaml
-# compose.yml — server service
-    volumes:
-      - ${MEDIARR_DATA_DIR:?set MEDIARR_DATA_DIR in .env}:/data
-      - backups:/var/backups/mediarr
+```bash
+# .env
+MEDIARR_DATA_DIR=/srv/mediarr-data
 ```
 
-Keep downloads and root folders inside it — e.g. a host directory
-`/srv/mediarr-data` holding `downloads/` and `media/`, mounted as `/data`
-in both containers. Root folders in Mediarr are then saved as the
-server-side paths the UI shows (`/data/media/tv`, …).
+`compose.yml` mounts it into the server as `/data`. Mount the same directory
+into your download client container, also as `/data`. Keep downloads and root
+folders inside it, for example `/srv/mediarr-data` holding `downloads/` and
+`media/`. Root folders in Mediarr are then saved as the paths the server
+sees (`/data/media/tv`, …).
 
-**Root folders are verified when you save them.** Mediarr checks that the
-path exists and is writable from the server container, and rejects the save
-otherwise (`path_not_found`, `not_a_directory`, `path_not_writable`, or
-`path_unresponsive` when a disk or network share does not answer) — a
-typo'd or unmounted path fails at save time instead of surfacing as a
-failed import later. It never auto-creates a missing folder: inside a
-container an auto-created directory would land in the writable layer and
-vanish on the next rebuild, so wire the mount first, then save the root
-folder.
+Without the variable the stack starts as well, with an empty volume at
+`/data`. If your `compose.yml` is older and still has the `MEDIARR_DATA_DIR`
+line commented out, uncomment it or take the line from the current file.
+
+### Media on several disks
+
+Add a mount for each disk in a `compose.override.yml` next to `compose.yml`.
+Docker Compose reads it on its own, and upgrades leave it alone:
+
+```yaml
+# compose.override.yml
+services:
+  server:
+    volumes:
+      - /mnt/disk2/movies:/media/disk2/movies
+      - /mnt/nas/music:/media/nas/music:ro
+```
+
+Then add `/media/disk2/movies` and `/media/nas/music` as root folders. Three
+things to know:
+
+- `:ro` mounts a folder read-only. Mediarr can still scan and play it, but
+  not import into it.
+- Imports into a disk other than the one with the downloads copy the file
+  instead of hardlinking it, see below.
+- A symlink inside a root folder is followed only while it stays inside that
+  folder. Do not link other disks into a root folder; mount them and add them
+  as root folders of their own.
+
+### What Mediarr checks
+
+**Root folders are checked when you save them.** The save is refused when the
+server cannot read the folder: `path_not_found`, `not_a_directory`,
+`path_not_readable`, `path_unresponsive` when a disk or network share does
+not answer, or `path_io_error` when it reports an error. `path_not_checked`
+means that other root folders do not answer and kept Mediarr from looking:
+bring their disks back online, or remove those folders and restart the server.
+Mediarr never creates a missing folder: inside a container that folder would
+land in the writable layer and vanish on the next rebuild, so wire the mount
+first, then save the root folder.
+
+**They are checked again every five minutes and before each import.** The
+result is shown under **Settings → Infrastructure → Root folders**. While a
+folder is read-only or cannot be reached, imports into it fail with
+`root_folder_read_only` or `root_folder_unavailable`, nothing is copied, and
+Mediarr tries again by itself.
+
+A network drive that is offline holds a file access thread of the server for
+each root folder on it. The image has 16 (`UV_THREADPOOL_SIZE`), and Mediarr
+lets checks of media folders use half of them. The check before an import may
+use four more, so imports into a folder that works go on. When those are taken
+too, finished downloads wait until a drive is back.
+
+### How imports use the folders
 
 **Your media server needs the media directory too.** Mediarr learns about
 imported files by syncing your Plex or Jellyfin library, so that library
@@ -117,8 +155,6 @@ most Linux hosts (`fs.protected_hardlinks=1`) refuse to hardlink a file the
 server neither owns nor can both read and write, and the import then
 silently copies instead.
 
-**To enable:** set `MEDIARR_DATA_DIR` in `.env`, then uncomment the
-`MEDIARR_DATA_DIR` line under `volumes` in the `server` service of `compose.yml`.
 The container path (`/data` above) is a convention, not a requirement —
 whatever you choose must be identical in the server and the download
 client.

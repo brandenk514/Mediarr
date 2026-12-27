@@ -120,6 +120,10 @@ export function downloadImportRoutes(deps: DownloadImportRouteDeps): Router {
         res.status(502).json({ error: 'download_client_unavailable' });
         return;
       }
+      if (result.kind === 'root_folder_not_checked') {
+        res.status(503).json({ error: 'root_folder_not_checked' });
+        return;
+      }
       if (result.kind === 'torrent_gone') {
         res.status(409).json({ error: 'torrent_gone' });
         return;

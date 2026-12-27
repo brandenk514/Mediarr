@@ -90,6 +90,7 @@ export function setupDownloads(routes: Routes, deps: AppDeps): void {
             importStore: downloadImportStore,
             settingsStore: downloadImportSettings,
             rootFolderStore: createRootFolderStore(deps.db),
+            rootFolderMonitor: deps.rootFolderMonitor,
             namingFormats: {
               tv: () => createEpisodeNamingStore(deps.db).getFormat(),
               movies: () => createMovieNamingStore(deps.db).getFormat(),

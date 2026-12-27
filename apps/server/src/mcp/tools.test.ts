@@ -1787,3 +1787,31 @@ describe('MCP grab tool (issue #504)', () => {
     expect(errorSpy).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('server paths (#604)', () => {
+  it('reach admins only', async () => {
+    const deps = stubDeps({
+      booksLibraryStore: {
+        getAuthorWithBooks: async () => null,
+        getBookWithEditions: async () => ({
+          book,
+          authorName: 'Ursula K. Le Guin',
+          qualityProfileName: null,
+          coverUrl: null,
+          editions: [{ ...bookEdition, filePath: '/data/media/books/Wizard.epub' }],
+        }),
+      },
+    });
+    const filePathFor = async (role: 'admin' | 'user') =>
+      payload(
+        await tool(deps, 'get_item').run(
+          { module: 'books', id: BOOK_ID },
+          { userId: 'u1', username: 'u1', role },
+        ),
+      );
+    expect(await filePathFor('admin')).toMatchObject({
+      editions: [{ filePath: '/data/media/books/Wizard.epub' }],
+    });
+    expect(await filePathFor('user')).toMatchObject({ editions: [{ filePath: 'Wizard.epub' }] });
+  });
+});

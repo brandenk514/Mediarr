@@ -93,6 +93,7 @@ beforeAll(async () => {
     queue: {} as AppDeps['queue'],
     apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
+    rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     backupService: {} as AppDeps['backupService'],
     backupStatus: {} as AppDeps['backupStatus'],
     backupSchedule: {} as AppDeps['backupSchedule'],

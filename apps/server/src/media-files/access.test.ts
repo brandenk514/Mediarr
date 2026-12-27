@@ -1,0 +1,157 @@
+/**
+ * Runs against real temp directories: symlinks and errno values only prove
+ * themselves on an actual filesystem.
+ */
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createMediaFileAccess, MediaFileError, mediaFileErrorBody } from './access.js';
+import { createFsGate, FsGateError, type FsGate } from './fs-gate.js';
+
+/* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
+
+const runningAsRoot = process.getuid?.() === 0;
+
+let base: string;
+let media: string;
+
+beforeEach(async () => {
+  base = await realpath(await mkdtemp(join(tmpdir(), 'mediarr-access-')));
+  media = join(base, 'media');
+  await mkdir(join(media, 'Show'), { recursive: true });
+  await writeFile(join(media, 'Show', 'S01E01.mkv'), 'video');
+  await mkdir(join(base, 'media-private'));
+  await writeFile(join(base, 'media-private', 'secret.txt'), 'secret');
+});
+afterEach(async () => {
+  await rm(base, { recursive: true, force: true });
+});
+
+function accessTo(folder: string, gate: FsGate = createFsGate()) {
+  return createMediaFileAccess({
+    rootFolderStore: {
+      list: async () => [
+        { id: 'rf-other', moduleId: 'movies', path: join(base, 'offline'), createdAt: new Date(0) },
+        { id: 'rf-1', moduleId: 'tv', path: folder, createdAt: new Date(0) },
+      ],
+    },
+    gate,
+  });
+}
+
+async function codeOf(promise: Promise<unknown>): Promise<string> {
+  const error = await promise.then(
+    () => null,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(MediaFileError);
+  // A message ends up in logs and answers: no path in it.
+  expect((error as MediaFileError).message).toBe((error as MediaFileError).code);
+  return (error as MediaFileError).code;
+}
+
+describe('createMediaFileAccess', () => {
+  it('returns the real path and the facts of a file in a root folder', async () => {
+    const file = join(media, 'Show', 'S01E01.mkv');
+    await expect(accessTo(media).resolve(file)).resolves.toMatchObject({
+      path: file,
+      rootFolderId: 'rf-1',
+      size: 5,
+      modifiedAt: expect.any(Date),
+    });
+  });
+
+  it.each([
+    'Amélie 🎬 (2001) [1080p] {x}.mkv',
+    'Ame\u0301lie.mkv',
+    'line\nbreak\t"quotes" \'n\' $(sh) `x`; rm.mkv',
+    'back\\slash..mkv',
+    ' space at both ends ',
+    '-rf.mkv',
+    '..hidden.mkv',
+    '%2e%2e%2fencoded.mkv',
+  ])('opens a file with unusual characters in its name: %j', async (name) => {
+    await writeFile(join(media, name), 'x');
+    await expect(accessTo(media).resolve(`${media}/${name}`)).resolves.toMatchObject({
+      path: `${media}/${name}`,
+    });
+  });
+
+  it('works when the root folder is itself a symlink', async () => {
+    const link = join(base, 'link');
+    await symlink(media, link);
+    await expect(accessTo(link).resolve(join(link, 'Show', 'S01E01.mkv'))).resolves.toMatchObject({
+      path: join(media, 'Show', 'S01E01.mkv'),
+    });
+    await symlink(join(base, 'media-private'), join(media, 'escape'));
+    expect(await codeOf(accessTo(link).resolve(join(link, 'escape', 'secret.txt')))).toBe(
+      'file_outside_root_folder',
+    );
+  });
+
+  it('follows a symlink that stays inside the root folder', async () => {
+    await symlink(join(media, 'Show'), join(media, 'Alias'));
+    await expect(
+      accessTo(media).resolve(join(media, 'Alias', 'S01E01.mkv')),
+    ).resolves.toMatchObject({ path: join(media, 'Show', 'S01E01.mkv') });
+  });
+
+  it('refuses symlinks that lead outside, both to a file and through a folder', async () => {
+    await symlink(join(base, 'media-private', 'secret.txt'), join(media, 'file.mkv'));
+    await symlink(join(base, 'media-private'), join(media, 'folder'));
+    const access = accessTo(media);
+    expect(await codeOf(access.resolve(join(media, 'file.mkv')))).toBe('file_outside_root_folder');
+    expect(await codeOf(access.resolve(join(media, 'folder', 'secret.txt')))).toBe(
+      'file_outside_root_folder',
+    );
+  });
+
+  it('refuses stored paths outside the root folders, however they are spelled', async () => {
+    const access = accessTo(media);
+    for (const stored of [
+      '/etc/passwd',
+      join(base, 'media-private', 'secret.txt'),
+      `${media}/../media-private/secret.txt`,
+      `${media}/Show/../../media-private/secret.txt`,
+      `${media}/Show/S01E01.mkv\0.txt`,
+      'Show/S01E01.mkv',
+      media,
+      '',
+    ]) {
+      expect(await codeOf(access.resolve(stored))).toBe('file_outside_root_folder');
+    }
+  });
+
+  it('says why a file inside a root folder cannot be opened', async () => {
+    const access = accessTo(media);
+    expect(await codeOf(access.resolve(join(media, 'gone.mkv')))).toBe('file_not_found');
+    expect(await codeOf(access.resolve(join(base, 'offline', 'a.mkv')))).toBe('file_not_found');
+    expect(await codeOf(access.resolve(join(media, 'Show')))).toBe('not_a_file');
+    await symlink(join(media, 'loop'), join(media, 'loop'));
+    expect(await codeOf(access.resolve(join(media, 'loop')))).toBe('file_not_found');
+  });
+
+  // Root may read everything, so this would prove nothing.
+  it.skipIf(runningAsRoot)('says when the server may not read the file', async () => {
+    const file = join(media, 'Show', 'S01E01.mkv');
+    await chmod(file, 0o000);
+    expect(await codeOf(accessTo(media).resolve(file))).toBe('file_not_readable');
+  });
+
+  it.each([
+    ['unresponsive', 'folder_unresponsive'],
+    ['busy', 'folder_busy'],
+  ] as const)('reports a folder the gate calls %s', async (code, expected) => {
+    const gate: FsGate = { run: () => Promise.reject(new FsGateError(code)) };
+    expect(await codeOf(accessTo(media, gate).resolve(join(media, 'a.mkv')))).toBe(expected);
+  });
+});
+
+describe('mediaFileErrorBody', () => {
+  it('gives the reason to admins only', () => {
+    const error = new MediaFileError('folder_unresponsive');
+    expect(mediaFileErrorBody(error, 'admin')).toEqual({ error: 'folder_unresponsive' });
+    expect(mediaFileErrorBody(error, 'user')).toEqual({ error: 'file_unreachable' });
+  });
+});
