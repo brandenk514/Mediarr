@@ -1,4 +1,4 @@
-import type { BackupLastResultDto, BackupOrigin, BackupSchedule } from '@mediarr/shared';
+import type { BackupLastResultDto, BackupOrigin } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import { BackupError, type BackupService } from './service.js';
 import type { BackupScheduleStore } from './settings.js';
@@ -25,16 +25,22 @@ import type { BackupStatusStore } from './status.js';
  *   would make #571 cry wolf over a schedule that did run. A manual
  *   trigger keeps its recorded outcome — the admin asked for one and
  *   deserves to see that it did not run (#570 acceptance).
- * - After a successful backup, retention removes the oldest SCHEDULED
- *   backups beyond the configured keep count. Manual backups, dumps listed
- *   by their file alone, and manifests from before #570 are never counted
- *   and never removed; a failed backup removes nothing at all.
+ * - After a successful SCHEDULED backup — and only then (#570 review: a
+ *   manual "back up now" must never trim the schedule's history, even with
+ *   the schedule turned off) — retention removes the oldest SCHEDULED
+ *   backups beyond the configured keep count, and skips the whole pass
+ *   when the stored schedule is unreadable rather than acting on its
+ *   default (#570 review: an admin keeping 30 must not lose 23 backups to
+ *   a corrupted row). Manual backups, dumps listed by their file alone,
+ *   and manifests from before #570 are never counted and never removed; a
+ *   failed backup removes nothing at all.
  */
 export interface BackupJobDeps {
   service: Pick<BackupService, 'create' | 'list' | 'remove'>;
   status: BackupStatusStore;
-  /** The schedule settings and the last scheduled run marker (#570). */
-  scheduleStore: Pick<BackupScheduleStore, 'getSchedule' | 'setLastScheduledRun'>;
+  /** The schedule settings — the strict read, so retention skips on a row
+   * it cannot read — and the last scheduled run marker (#570). */
+  scheduleStore: Pick<BackupScheduleStore, 'getStoredSchedule' | 'setLastScheduledRun'>;
   logger: Pick<Logger, 'warn' | 'info'>;
   now?: () => Date;
 }
@@ -74,12 +80,21 @@ export function createBackupJob(
   /**
    * Removes the oldest scheduled backups beyond `keep` (#570). list() is
    * newest first, so everything past the cutoff is the oldest. The schedule
-   * is read per run: lowering keep takes effect at the next good backup —
-   * and only then (#570 acceptance). One failed removal warns and moves
+   * is read per run: lowering keep takes effect at the next good scheduled
+   * backup — and only then (#570 acceptance). An unreadable or missing row
+   * skips the pass and says so, instead of trimming to the default keep
+   * count nobody chose (#570 review). One failed removal warns and moves
    * on: the backup that triggered the cleanup already succeeded.
    */
   const enforceRetention = async (): Promise<void> => {
-    const schedule: BackupSchedule = await deps.scheduleStore.getSchedule();
+    const schedule = await deps.scheduleStore.getStoredSchedule();
+    if (schedule === null) {
+      deps.logger.warn(
+        { code: 'backup_retention_unreadable' },
+        'Backup retention skipped: the stored schedule is unreadable',
+      );
+      return;
+    }
     const scheduled = (await deps.service.list()).filter(
       (backup) => backup.origin === 'scheduled',
     );
@@ -103,14 +118,18 @@ export function createBackupJob(
         // The slot is spent even if the dump itself was slow: the catch-up
         // must not re-run it at the next boot.
         await markScheduledRun();
-      }
-      try {
-        await enforceRetention();
-      } catch {
-        deps.logger.warn(
-          { code: 'backup_retention_skipped' },
-          'Could not enforce the backup retention',
-        );
+        // Retention is the schedule's own chore (#570 review): only a
+        // successful SCHEDULED backup trims the scheduled history — a
+        // manual "back up now" must not remove scheduled backups, even
+        // with the schedule turned off.
+        try {
+          await enforceRetention();
+        } catch {
+          deps.logger.warn(
+            { code: 'backup_retention_skipped' },
+            'Could not enforce the backup retention',
+          );
+        }
       }
     } catch (error) {
       if (error instanceof BackupError && error.code === 'backup_in_progress') {

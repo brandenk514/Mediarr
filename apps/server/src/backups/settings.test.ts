@@ -1,9 +1,10 @@
 import { type MediarrDb, schema } from '@mediarr/db';
 import { drizzle } from 'drizzle-orm/pg-proxy';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BACKUP_SCHEDULE, type BackupSchedule } from '@mediarr/shared';
 import {
   BACKUP_LAST_SCHEDULED_RUN_KEY,
+  BACKUP_SCHEDULE_CHANGED_AT_KEY,
   BACKUP_SCHEDULE_KEY,
   createBackupScheduleStore,
   mergeScheduleUpdate,
@@ -81,6 +82,49 @@ describe('backup schedule store (#570)', () => {
     expect(sql).toMatch(/on conflict \("key"\) do update set/);
     expect(queries[0]?.params[0]).toBe(BACKUP_SCHEDULE_KEY);
     expect(queries[0]?.params).toContain(JSON.stringify(STORED));
+  });
+
+  it('stamps the turn-on/change moment on every schedule write', async () => {
+    // #570 review: the boot catch-up measures a missed slot from the later
+    // of this stamp and the last scheduled run — without the stamp, a
+    // schedule that never ran finds no floor and its first backup is lost.
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-26T10:00:00.000Z'));
+      const { db, queries } = recordingDb([]);
+      await createBackupScheduleStore(db).setSchedule(STORED);
+      expect(queries[1]?.sql).toMatch(/insert into "settings"/);
+      expect(queries[1]?.params[0]).toBe(BACKUP_SCHEDULE_CHANGED_AT_KEY);
+      // The value column is jsonb: drizzle sends the string JSON-encoded.
+      expect(queries[1]?.params).toContain(JSON.stringify('2026-12-26T10:00:00.000Z'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads the stored row strictly, and corruption or absence as null', async () => {
+    const { db } = recordingDb([[STORED]]);
+    await expect(createBackupScheduleStore(db).getStoredSchedule()).resolves.toEqual(STORED);
+    // The default is NOT a stored row: retention skips on the null instead
+    // of trimming to a keep count nobody chose (#570 review).
+    for (const value of [{ enabled: 'yes' }, { keep: 0 }, null, 42, 'nope']) {
+      const { db: bad } = recordingDb([[value]]);
+      await expect(createBackupScheduleStore(bad).getStoredSchedule()).resolves.toBeNull();
+    }
+    const { db: empty } = recordingDb([]);
+    await expect(createBackupScheduleStore(empty).getStoredSchedule()).resolves.toBeNull();
+  });
+
+  it('reads the schedule change marker, and garbage as no marker', async () => {
+    const at = '2026-12-26T10:00:00.000Z';
+    const { db } = recordingDb([[at]]);
+    await expect(createBackupScheduleStore(db).getScheduleChangedAt()).resolves.toBe(at);
+    for (const value of ['not-a-date', 42, null, { at }]) {
+      const { db: bad } = recordingDb([[value]]);
+      await expect(createBackupScheduleStore(bad).getScheduleChangedAt()).resolves.toBeNull();
+    }
+    const { db: empty } = recordingDb([]);
+    await expect(createBackupScheduleStore(empty).getScheduleChangedAt()).resolves.toBeNull();
   });
 
   it('reads the last scheduled run, and garbage as no run', async () => {

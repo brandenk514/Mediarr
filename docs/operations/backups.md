@@ -112,6 +112,10 @@ the server service's `environment` in `compose.yml` (for example
   it collapses into a pending manual backup instead of queueing a second
   dump — and if a dump is already running when a scheduled slot lands, the
   scheduled run skips: the running dump *is* a fresh backup.
+- The missed-slot check compares against the **later** of the last scheduled
+  run and the moment the schedule was last turned on or changed: a schedule
+  that has never run still catches up once a slot has come due, and moving
+  the time to an hour already past today queues no spurious catch-up.
 
 ### Where the schedule lives
 

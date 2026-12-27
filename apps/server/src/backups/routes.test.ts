@@ -57,6 +57,8 @@ function fakeScheduleStore(): BackupScheduleStore {
   let stored: BackupSchedule | null = null;
   return {
     getSchedule: vi.fn(async () => stored ?? { ...DEFAULT_BACKUP_SCHEDULE }),
+    getStoredSchedule: vi.fn(async () => stored),
+    getScheduleChangedAt: vi.fn(async () => null),
     setSchedule: vi.fn(async (schedule: BackupSchedule) => {
       stored = schedule;
     }),

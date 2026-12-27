@@ -7,7 +7,10 @@ import type { BackupScheduleStore } from './settings.js';
 /**
  * The backup schedule (#570): turns the settings row into a BullMQ job
  * scheduler, keeps Redis in step with the settings, and runs one catch-up
- * backup when a slot came due while Mediarr was off.
+ * backup when a slot came due while Mediarr was off — measured from the
+ * later of the last scheduled run and the moment the schedule was last
+ * turned on or changed (#570 review), so a schedule that never ran still
+ * gets its first backup after the start.
  *
  * The settings row is the source of truth; Redis holds only the scheduler.
  * Every boot re-applies it and every settings write re-applies it: BullMQ
@@ -80,21 +83,45 @@ export function latestSlotAtOrBefore(schedule: BackupSchedule, now: Date): Date 
 }
 
 /**
- * True when a slot came due after the last scheduled run finished — the
- * "Mediarr was off at the scheduled time" case (#570). An unreadable marker
- * reads as "no catch-up": the schedule's own next slot still comes.
+ * True when a slot came due after `sinceIso` — the "Mediarr was off at the
+ * scheduled time" case (#570). Boot passes the catch-up floor: the later of
+ * the last scheduled run and the moment the schedule was last turned on or
+ * changed (#570 review). An unreadable marker reads as "no catch-up": the
+ * schedule's own next slot still comes.
  */
 export function missedScheduledSlot(
   schedule: BackupSchedule,
-  lastRunIso: string,
+  sinceIso: string,
   now: Date,
 ): boolean {
-  const lastRun = new Date(lastRunIso);
-  if (Number.isNaN(lastRun.getTime())) {
+  const since = new Date(sinceIso);
+  if (Number.isNaN(since.getTime())) {
     return false;
   }
   const slot = latestSlotAtOrBefore(schedule, now);
-  return slot !== null && slot.getTime() > lastRun.getTime();
+  return slot !== null && slot.getTime() > since.getTime();
+}
+
+/**
+ * The floor a missed slot must be past (#570 review): the later of the two
+ * stored markers — when the last scheduled run finished and when the
+ * schedule was last turned on or changed. A slot before either is not one
+ * this schedule missed: before the change the old schedule's run covered
+ * it, and before the turn-on the schedule did not exist. Null when neither
+ * marker is readable — with no evidence to compare against, the schedule's
+ * own next slot comes.
+ */
+function catchUpFloor(changedAt: string | null, lastRun: string | null): string | null {
+  const timeOf = (marker: string | null): number => {
+    const time = marker === null ? Number.NaN : new Date(marker).getTime();
+    return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+  };
+  const changedTime = timeOf(changedAt);
+  const lastTime = timeOf(lastRun);
+  if (changedTime === Number.NEGATIVE_INFINITY && lastTime === Number.NEGATIVE_INFINITY) {
+    return null;
+  }
+  return changedTime >= lastTime ? changedAt : lastRun;
 }
 
 /**
@@ -135,26 +162,37 @@ export interface BootBackupScheduleDeps {
 
 /**
  * The boot half (#570): reconcile the scheduler with the settings, then run
- * one catch-up backup when a slot came due while the server was off. The
- * enqueue reuses the manual trigger's fixed job id, so a catch-up that
- * overlaps a pending manual backup collapses into that one instead of
- * queueing a second dump; the service's running guard is the backstop when
- * the two overlap mid-run (the job skips, it does not fail — #570).
+ * one catch-up backup when a slot came due while the server was off —
+ * measured from the catch-up floor, the later of the last scheduled run and
+ * the schedule's turn-on/change time (#570 review), so an install that is
+ * off at the scheduled time gets its first backup after the start even
+ * though no scheduled run ever finished. The enqueue reuses the manual
+ * trigger's fixed job id, so a catch-up that overlaps a pending manual
+ * backup collapses into that one instead of queueing a second dump; the
+ * service's running guard is the backstop when the two overlap mid-run (the
+ * job skips, it does not fail — #570).
  */
 export async function bootBackupSchedule(deps: BootBackupScheduleDeps): Promise<void> {
   const now = deps.now ?? (() => new Date());
   const schedule = await deps.store.getSchedule();
-  await deps.sync(schedule);
+  try {
+    await deps.sync(schedule);
+  } catch {
+    // A queue that is down at boot must not stop the server — the docs
+    // promise it (#570 review): the next boot, or the next settings change,
+    // re-applies the schedule.
+    deps.logger.warn(
+      { code: 'backup_schedule_unsynced' },
+      'Could not re-apply the backup schedule',
+    );
+  }
   if (!schedule.enabled) {
     return;
   }
   const lastRun = await deps.store.getLastScheduledRun();
-  if (lastRun === null) {
-    // No scheduled run ever finished: the first backup comes at the next
-    // slot — a cron scheduler's first job is its next slot, not now.
-    return;
-  }
-  if (!missedScheduledSlot(schedule, lastRun, now())) {
+  const changedAt = await deps.store.getScheduleChangedAt();
+  const floor = catchUpFloor(changedAt, lastRun);
+  if (floor === null || !missedScheduledSlot(schedule, floor, now())) {
     return;
   }
   try {

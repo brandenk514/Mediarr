@@ -43,7 +43,9 @@ function fakes() {
     list: vi.fn(async (): Promise<BackupDto[]> => []),
     remove: vi.fn(async (_name: string): Promise<boolean> => true),
     set: vi.fn(async (_result: BackupLastResultDto) => undefined),
-    getSchedule: vi.fn(async (): Promise<BackupSchedule> => ({ ...DEFAULT_BACKUP_SCHEDULE })),
+    getStoredSchedule: vi.fn(
+      async (): Promise<BackupSchedule | null> => ({ ...DEFAULT_BACKUP_SCHEDULE }),
+    ),
     setLastScheduledRun: vi.fn(async (_at: string) => undefined),
     warn: vi.fn(),
     info: vi.fn(),
@@ -56,7 +58,10 @@ function job(f: Fakes = fakes()) {
   const deps: BackupJobDeps = {
     service: { create: f.create, list: f.list, remove: f.remove },
     status: { get: vi.fn(async () => null), set: f.set },
-    scheduleStore: { getSchedule: f.getSchedule, setLastScheduledRun: f.setLastScheduledRun },
+    scheduleStore: {
+      getStoredSchedule: f.getStoredSchedule,
+      setLastScheduledRun: f.setLastScheduledRun,
+    },
     logger: { warn: f.warn, info: f.info },
     now: () => NOW,
   };
@@ -170,7 +175,7 @@ describe('createBackupJob schedule behaviors (#570)', () => {
       fileOnlyBackup('backup-20261221T160000Z.dump'),
     ];
     const f = fakes();
-    f.getSchedule.mockResolvedValue({ ...DEFAULT_BACKUP_SCHEDULE, keep: 2 });
+    f.getStoredSchedule.mockResolvedValue({ ...DEFAULT_BACKUP_SCHEDULE, keep: 2 });
     f.list.mockImplementation(async () => [...backups]);
     f.remove.mockImplementation(async (name: string) => {
       const index = backups.findIndex((backup) => backup.name === name);
@@ -215,9 +220,10 @@ describe('createBackupJob schedule behaviors (#570)', () => {
       return true;
     });
     // The settings edit itself removes nothing (the routes test pins that);
-    // retention reads the CURRENT schedule on every successful run, so the
-    // first run honors keep 3 and the next one honors a lowered keep 2.
-    f.getSchedule
+    // retention reads the CURRENT schedule on every successful scheduled
+    // run, so the first run honors keep 3 and the next one honors a lowered
+    // keep 2.
+    f.getStoredSchedule
       .mockResolvedValueOnce({ ...DEFAULT_BACKUP_SCHEDULE, keep: 3 })
       .mockResolvedValue({ ...DEFAULT_BACKUP_SCHEDULE, keep: 2 });
     const { job: run } = job(f);
@@ -311,13 +317,15 @@ describe('createBackupJob schedule behaviors (#570)', () => {
     const { job: run } = job(f);
 
     // The dump finished and is recorded; a retention that cannot run only
-    // warns — the next good backup tries again (#570).
-    await expect(run()).resolves.toBeUndefined();
+    // warns — the next good scheduled backup tries again (#570). Retention
+    // is the schedule's own chore (#570 review), so the pass that fails is
+    // a SCHEDULED job's.
+    await expect(run(SCHEDULED_JOB)).resolves.toBeUndefined();
     expect(f.set).toHaveBeenCalledWith({
       at: NOW.toISOString(),
       ok: true,
       code: null,
-      origin: 'manual',
+      origin: 'scheduled',
     });
     expect(f.warn).toHaveBeenCalledWith(
       { code: 'backup_retention_skipped' },
@@ -325,9 +333,54 @@ describe('createBackupJob schedule behaviors (#570)', () => {
     );
   });
 
+  it('never touches retention from a manual backup, however far past keep', async () => {
+    const f = fakes();
+    f.getStoredSchedule.mockResolvedValue({ ...DEFAULT_BACKUP_SCHEDULE, keep: 1 });
+    f.list.mockResolvedValue([
+      scheduledBackup('backup-20261226T160000Z.dump'),
+      scheduledBackup('backup-20261225T160000Z.dump'),
+      scheduledBackup('backup-20261224T160000Z.dump'),
+    ]);
+    const { job: run } = job(f);
+
+    // #570 review: "back up now" is not the schedule's business — a manual
+    // backup must never remove scheduled backups, not even with the
+    // schedule turned off and the scheduled list far past keep. The pass is
+    // never started, so neither the list nor a removal is touched.
+    await expect(run()).resolves.toBeUndefined();
+    expect(f.set).toHaveBeenCalledWith({
+      at: NOW.toISOString(),
+      ok: true,
+      code: null,
+      origin: 'manual',
+    });
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled();
+  });
+
+  it('skips retention when the stored schedule is unreadable', async () => {
+    const f = fakes();
+    f.getStoredSchedule.mockResolvedValue(null);
+    f.list.mockResolvedValue([
+      scheduledBackup('backup-20261226T160000Z.dump'),
+      scheduledBackup('backup-20261225T160000Z.dump'),
+    ]);
+    const { job: run } = job(f);
+
+    // #570 review: a corrupted settings row reads as the default keep — an
+    // admin keeping 30 must not lose 23 backups to it. Retention skips the
+    // pass and says so; the next good backup with a readable row trims.
+    await expect(run(SCHEDULED_JOB)).resolves.toBeUndefined();
+    expect(f.remove).not.toHaveBeenCalled();
+    expect(f.warn).toHaveBeenCalledWith(
+      { code: 'backup_retention_unreadable' },
+      'Backup retention skipped: the stored schedule is unreadable',
+    );
+  });
+
   it('warns and moves on when one removal fails', async () => {
     const f = fakes();
-    f.getSchedule.mockResolvedValue({ ...DEFAULT_BACKUP_SCHEDULE, keep: 1 });
+    f.getStoredSchedule.mockResolvedValue({ ...DEFAULT_BACKUP_SCHEDULE, keep: 1 });
     f.list.mockResolvedValue([
       scheduledBackup('backup-20261226T160000Z.dump'),
       scheduledBackup('backup-20261225T160000Z.dump'),
