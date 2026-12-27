@@ -104,6 +104,7 @@ import { createFsOps } from './download-import/fsops.js';
 import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
+import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createRootFolderMonitor } from './root-folders/monitor.js';
 import { createRootFolderStore } from './root-folders/store.js';
@@ -798,6 +799,15 @@ async function main(): Promise<void> {
     enqueueJob: async (jobName, data, opts) => String((await queue.add(jobName, data, opts)).id),
     logger,
   });
+  // Scans of the media folders (#637) have a queue and worker of their own.
+  const libraryScans = await startLibraryScans({
+    db,
+    redis,
+    connection,
+    gate: fsGate,
+    monitor: rootFolderMonitor,
+    logger,
+  });
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();
@@ -855,10 +865,11 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queue,
+    queues: [queue, libraryScans.queue],
     apiTraffic,
     importLock,
     rootFolderMonitor,
+    libraryScanTrigger: libraryScans.trigger,
     fsGate,
     backupService,
     backupStatus,
@@ -877,7 +888,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down');
     server.close();
-    await worker.close();
+    await Promise.all([worker.close(), libraryScans.close()]);
     await queue.close();
     await redis.quit();
     await db.$client.end();

@@ -66,8 +66,18 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   threads. The state of each root folder comes from `RootFolderMonitor`.
   Server paths reach admins only: `redactPathsForUsers` strips `path` and
   `filePath` from the module routes and the MCP tools for everyone else.
+- **Library scanner (#637)**: `apps/server/src/library-scan/` lists the media
+  files of the root folders in `library_files`. It is the only code that walks
+  media folders; what it leaves out is in `skip-rules.ts`, and which files
+  belong to a module is in `media-files/media-types.ts`. It walks the disk and
+  reads the table in the same byte order, so `path` is collated `"C"`. Only a
+  row with `gone_at` is gone; `missing_since` alone may be a bad mount. To scan
+  one folder, call `LibraryScanTrigger.scanFolder`. Work that adds rows itself
+  sets `last_seen_at` to now, or a scan that is running takes them for missing.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
-  `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`.
+  `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
+  take hours, such as scans, gets a queue and worker of its own: the shared
+  worker runs two jobs at a time. Add new queues to `QUEUE_NAMES`.
 - **API**: everything under `/api/v1`. DTOs and request schemas live in
   `packages/shared` — change them there, both sides follow.
 - **Migrations**: Drizzle Kit generates SQL into `packages/db/drizzle/`

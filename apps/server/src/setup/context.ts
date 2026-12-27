@@ -8,6 +8,7 @@ import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
 import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
+import type { LibraryScanTrigger } from '../library-scan/jobs.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
@@ -40,8 +41,8 @@ export interface AppDeps {
     | 'booksMetadataProvider'
   >;
   startedAt: number;
-  /** The process's BullMQ queue (#266): the system stats read whole-queue job counts from it. */
-  queue: ReturnType<typeof createQueue>;
+  /** Every BullMQ queue of the process (#266): the system stats read the job counts from them. */
+  queues: ReadonlyArray<ReturnType<typeof createQueue>>;
   /**
    * The in-process API traffic aggregates (#266): the middleware counts
    * every request beside the access log, the system stats read them. One
@@ -52,6 +53,8 @@ export interface AppDeps {
   importLock: ImportLock;
   /** What the server can do with each root folder (#604); the worker keeps it current. */
   rootFolderMonitor: RootFolderMonitor;
+  /** Starts scans of root folders (#637), on their own queue. */
+  libraryScanTrigger: LibraryScanTrigger;
   /**
    * The process's shared filesystem gate (#604): the root-folder monitor
    * and the storage collector (#513) check through the same instance, so a

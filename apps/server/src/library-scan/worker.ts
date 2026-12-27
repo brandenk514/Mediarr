@@ -1,0 +1,91 @@
+import type { MediarrDb } from '@mediarr/db';
+import type { Redis } from 'ioredis';
+import {
+  attachJobFailureLogging,
+  attachJobOutcomeRecording,
+  createQueue,
+  createWorker,
+  describeJobFailure,
+  JOB_NAMES,
+  LIBRARY_SCAN_QUEUE_NAME,
+  type connectionOptionsFromUrl,
+} from '@mediarr/queue';
+import type { Logger } from '../lib/logger.js';
+import type { FsGate } from '../media-files/fs-gate.js';
+import type { RootFolderMonitor } from '../root-folders/monitor.js';
+import {
+  createLibraryScanTrigger,
+  resumeLibraryScans,
+  runLibraryScan,
+  type LibraryScanEnqueue,
+  type LibraryScanTrigger,
+} from './jobs.js';
+import { createLibraryScanner, type ScanRequest } from './scanner.js';
+import { createLibraryScanStore } from './store.js';
+
+export interface LibraryScans {
+  /** For the system stats, which count the jobs of every queue. */
+  queue: ReturnType<typeof createQueue>;
+  trigger: LibraryScanTrigger;
+  /** Ends a running scan instead of waiting for it: it can take hours. */
+  close(): Promise<void>;
+}
+
+/** The queue and worker for scans (issue #637), apart from the shared ones. */
+export async function startLibraryScans({
+  db,
+  redis,
+  connection,
+  gate,
+  monitor,
+  logger,
+}: {
+  db: MediarrDb;
+  redis: Redis;
+  connection: ReturnType<typeof connectionOptionsFromUrl>;
+  gate: FsGate;
+  monitor: RootFolderMonitor;
+  logger: Logger;
+}): Promise<LibraryScans> {
+  const store = createLibraryScanStore(db);
+  const scanner = createLibraryScanner({ store, gate, monitor });
+  const queue = createQueue(connection, LIBRARY_SCAN_QUEUE_NAME);
+  const enqueue: LibraryScanEnqueue = async (jobName, data, options) =>
+    String((await queue.add(jobName, data, options)).id);
+  const trigger = createLibraryScanTrigger(enqueue);
+  try {
+    const resumed = await resumeLibraryScans(store, queue, enqueue);
+    if (resumed > 0) logger.info({ resumed }, 'Interrupted library scans start again');
+  } catch (error) {
+    // Everything else works without it, and an admin can start a scan by hand.
+    logger.warn(describeJobFailure(undefined, error), 'Interrupted library scans did not start again');
+  }
+  const shutdown = new AbortController();
+  const worker = createWorker(
+    connection,
+    {
+      [JOB_NAMES.rootFolderScan]: (job) =>
+        runLibraryScan(job.data as ScanRequest, {
+          scanner,
+          trigger,
+          logger,
+          signal: shutdown.signal,
+        }),
+    },
+    // One at a time: the scanner relies on it, and most disks prefer it.
+    1,
+    LIBRARY_SCAN_QUEUE_NAME,
+  );
+  attachJobFailureLogging(worker, logger);
+  // The system stats list this job with those of the shared worker (#514).
+  attachJobOutcomeRecording(worker, { redis, logger });
+  return {
+    queue,
+    trigger,
+    async close() {
+      shutdown.abort();
+      await worker.close();
+      await queue.close();
+    },
+  };
+}

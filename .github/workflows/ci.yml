@@ -42,6 +42,10 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+        env:
+          # The library scanner's tests also run against Postgres, each run in
+          # a database of its own.
+          TEST_DATABASE_URL: postgres://mediarr:mediarr@localhost:5432/mediarr
       # Production-dependency audit gate. The former dev-only exception
       # (drizzle-kit's @esbuild-kit chain resolving vulnerable esbuild 0.18,
       # GHSA-67mh-4wv8-2f99) is fixed by the scoped npm override in

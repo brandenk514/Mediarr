@@ -267,6 +267,13 @@
       "when": 1798383941944,
       "tag": "0037_sturdy_bastion",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798395351905,
+      "tag": "0038_slim_nehzno",
+      "breakpoints": true
     }
   ]
 }

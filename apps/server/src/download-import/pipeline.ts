@@ -6,16 +6,15 @@ import type {
   RootFolderModule,
   TorrentDto,
 } from '@mediarr/shared';
-import { parseBookFormat } from '@mediarr/module-books';
 import {
   discFolderNumber,
   indexLooseTrackNumbers,
   musicFolderKey,
-  parseMusicQuality,
 } from '@mediarr/module-music';
 import type { DownloadClientFile } from '../download-clients/clients.js';
 import type { DownloadClientService } from '../download-clients/service.js';
 import type { DownloadGrabRow, DownloadGrabStore } from '../grabs/store.js';
+import { isMediaFile } from '../media-files/media-types.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { RootFolderRow, RootFolderStore } from '../root-folders/store.js';
 import type { Logger } from '../lib/logger.js';
@@ -26,7 +25,7 @@ import {
   type MusicGrabScope,
 } from './attribution.js';
 import { classifyCategory } from './categories.js';
-import { effectiveFormat, extensionOf, joinPath, planTarget } from './layout.js';
+import { effectiveFormat, joinPath, planTarget } from './layout.js';
 import { isRetryDue, selectExpiredSentGrabs, type SentGrab, type TrackedImport } from './failures.js';
 import { errnoCode, type FsOps } from './fsops.js';
 import type { ImportLock } from './lock.js';
@@ -57,29 +56,6 @@ import type { DownloadImportRow, DownloadImportStore } from './store.js';
  * guesses, and books attribute within the torrent's own folder, so the
  * download directory is never an artist or an author.
  */
-
-/**
- * Video extensions for the tv/movies media-file filter. The modules grade
- * quality from tokens, not extensions, so the pipeline owns this list;
- * subtitles stay out, and sample files without episode numbering fall out
- * naturally as unparsed (skipped, counted).
- */
-const VIDEO_EXTENSIONS = new Set([
-  'mkv',
-  'mp4',
-  'avi',
-  'm4v',
-  'mov',
-  'wmv',
-  'webm',
-  'mpg',
-  'mpeg',
-  'ts',
-  'm2ts',
-  'vob',
-  'flv',
-  '3gp',
-]);
 
 /**
  * Link failures that mean "no hardlink possible here" — a copy is the
@@ -197,22 +173,6 @@ function isCompleted(torrent: TorrentDto): boolean {
   // Seeding implies completion; so does a full progress bar or a reported
   // completion time — any of the three qualifies, never guessed from less.
   return torrent.progress >= 1 || torrent.completedAt !== null || torrent.status === 'seeding';
-}
-
-function isMediaFile(moduleId: RootFolderModule, filePath: string): boolean {
-  switch (moduleId) {
-    case 'music':
-      // The music module's extension→format map IS the audio vocabulary.
-      return parseMusicQuality(filePath) !== null;
-    case 'books':
-      // Same for the books module's ebook vocabulary.
-      return parseBookFormat(filePath) !== null;
-    case 'tv':
-    case 'movies': {
-      const extension = extensionOf(filePath);
-      return extension !== '' && VIDEO_EXTENSIONS.has(extension);
-    }
-  }
 }
 
 /**
