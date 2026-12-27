@@ -11,10 +11,15 @@ import type { BackupStatusStore } from './status.js';
  * returns it for the admin (#570 and #571 read it from there; the recorded
  * origin lets #571 tell a SCHEDULED failure from a manual one).
  *
- * A static BackupError code is the job's whole story; anything unexpected
- * keeps failing the job but is recorded under the generic code, so no error
- * message can leak into settings. A settings write that fails must not turn
- * a finished backup into a failed job — it only warns.
+ * Every failure fails the job — a static BackupError code or anything
+ * unexpected — so the queue counts it as failed and the outcome recording
+ * (#514) can never show a failed backup as completed. The settings record
+ * keeps only the static code (a generic one for anything unexpected), so no
+ * error message can leak into settings, and the queue's `lastErrorCode`
+ * carries the same reason, such as `disk_full`. A settings write that fails
+ * must not turn a finished backup into a failed job — it only warns. A run
+ * skipped while a dump is in progress is not a failure and keeps answering
+ * normally.
  *
  * #570 adds three behaviors on top:
  * - Jobs carry an origin ('scheduled' from the scheduler, manual for
@@ -143,6 +148,9 @@ export function createBackupJob(
           deps.logger.warn({ code: error.code }, 'Backup job failed');
           await record(false, error.code, origin);
         }
+        // A skipped run is not a failed job: the dump that is running IS a
+        // fresh backup (#570), so the queue must answer normally and record
+        // no outcome failure over it.
         return;
       }
       const code = error instanceof BackupError ? error.code : 'backup_failed';
@@ -153,9 +161,13 @@ export function createBackupJob(
         // not run it again as a catch-up. The next slot tries again.
         await markScheduledRun();
       }
-      if (!(error instanceof BackupError)) {
-        throw error;
-      }
+      // The failure must reach the queue as one (#514): the worker's failed
+      // event is what the outcome recording counts, so swallowing a
+      // BackupError here would show a failed backup as completed. The
+      // static code rides along as lastErrorCode, and the one-attempt
+      // default keeps the dump from being retried before the admin fixes
+      // the cause.
+      throw error;
     }
   };
 }
