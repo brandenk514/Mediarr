@@ -81,7 +81,7 @@ describe('wanted stores — excluded ids (#294)', () => {
       name: 'movies',
       column: '"movies"."id"',
       list: (db: MediarrDb, ids: Set<string>) =>
-        createMovieWantedStore(db).listWanted(SINCE, 40, ids),
+        createMovieWantedStore(db).listWanted(SINCE, SINCE, 40, ids),
     },
     {
       name: 'albums',

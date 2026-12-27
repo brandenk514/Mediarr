@@ -8,6 +8,9 @@ import { useSearchParams } from 'react-router-dom';
 /** The longest search the API takes. */
 export const SEARCH_MAX_LENGTH = 200;
 
+/** How long typing has to rest before a search starts. */
+export const TYPING_PAUSE_MS = 300;
+
 /** Which of a page's views is showing; the first is the default and stays out of the URL. */
 export function useViewParam<T extends string>(views: readonly [T, ...T[]]): [T, (view: T) => void] {
   const [params, setParams] = useSearchParams();

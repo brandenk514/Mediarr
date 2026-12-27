@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isCountryCode } from './countries.js';
 
 export const API_PREFIX = '/api/v1';
 export const SESSION_COOKIE = 'mediarr_session';
@@ -11,6 +12,27 @@ export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
  */
 export function mediaItemArtworkPath(mediaItemId: string): string {
   return `${API_PREFIX}/media-servers/items/${mediaItemId}/artwork`;
+}
+
+const AUTHOR_PHOTO_BASE = 'https://covers.openlibrary.org';
+/** Same OLID discipline as the books module client: bare author OLIDs only. */
+const AUTHOR_OLID_PATTERN = /^OL\d+A$/;
+
+/**
+ * Author photo URL derived from an OpenLibrary author key (issue #192):
+ * covers.openlibrary.org serves author photos deterministically from the
+ * OLID — the same no-provider-call posture as the module's cover-URL
+ * derivation. Live-verified 2026-12-20: the M variant is the largest that
+ * answers 200 (S is 46×58, L redirects), and an author without a photo
+ * answers 200 with a 1×1 placeholder GIF — ArtworkImage downgrades that
+ * to the initial tile on load. Null for unmatched (null key) or
+ * malformed keys: never a guessed URL.
+ */
+export function authorPhotoUrl(authorKey: string | null): string | null {
+  if (authorKey === null || !AUTHOR_OLID_PATTERN.test(authorKey)) {
+    return null;
+  }
+  return `${AUTHOR_PHOTO_BASE}/a/olid/${authorKey}-M.jpg`;
 }
 
 /** The most rows one page of a library, missing or wanted list may hold. */
@@ -512,6 +534,23 @@ export const MOVIE_DTO = z.object({
   /** The same backdrop at featured size (#586); null with `backdropUrl`. */
   backdropUrlLarge: z.string().nullable(),
   year: z.number().nullable(),
+  /**
+   * Cinema/digital/physical release dates for the release-date country
+   * (#519), YYYY-MM-DD or null when TMDB reports none. They are the
+   * inputs to `released`, which the server computes — clients never
+   * re-derive the rule.
+   */
+  theatricalReleaseDate: z.string().nullable(),
+  digitalReleaseDate: z.string().nullable(),
+  physicalReleaseDate: z.string().nullable(),
+  /**
+   * Whether the movie counts as released (#519): at the earlier of the
+   * digital and physical dates, else 90 days after the cinema date, else
+   * once a year-only movie's year is over, else immediately when it has
+   * no date and no year. The missing list and the wanted sweep skip
+   * unreleased movies; manual search and grab do not.
+   */
+  released: z.boolean(),
   monitored: z.boolean(),
   /** Movie folder on disk; null until a root folder assigns one. */
   path: z.string().nullable(),
@@ -563,6 +602,16 @@ export const MOVIE_METADATA = z.object({
   backdropPath: z.string().nullable(),
   /** YYYY-MM-DD, or null when TMDB has no release date. */
   releaseDate: z.string().nullable(),
+  /**
+   * The configured country's release dates (#519), asked for through the
+   * getMovie options — the refresh and the add flow store them. Absent
+   * when the provider does not track release dates; null when it tracks
+   * them but reports none for the country (a date TMDB withdrew is gone,
+   * never kept).
+   */
+  theatricalReleaseDate: z.string().nullable().optional(),
+  digitalReleaseDate: z.string().nullable().optional(),
+  physicalReleaseDate: z.string().nullable().optional(),
   /** Runtime in minutes; null when TMDB reports none. */
   runtimeMinutes: z.number().nullable(),
   /** Genre names in TMDB order. */
@@ -743,6 +792,25 @@ export const MOVIE_MONITORED_REQUEST = z.object({
   monitored: z.boolean(),
 });
 export type MovieMonitoredRequest = z.infer<typeof MOVIE_MONITORED_REQUEST>;
+
+/** A country code as TMDB's release dates carry it in iso_3166_1 (#519). */
+export const RELEASE_DATE_COUNTRY = z.string().refine(isCountryCode);
+
+/**
+ * Movie-module settings (#519): the country whose TMDB release dates the
+ * metadata refresh stores. Changed through the API for now — #522 reuses
+ * the key when it adds the Settings-area controls.
+ */
+export const MOVIE_SETTINGS_DTO = z.object({
+  releaseDateCountry: RELEASE_DATE_COUNTRY,
+});
+export type MovieSettingsDto = z.infer<typeof MOVIE_SETTINGS_DTO>;
+
+/** Partial movie-settings update (#519): omitted fields keep their stored value. */
+export const MOVIE_SETTINGS_REQUEST = z.object({
+  releaseDateCountry: RELEASE_DATE_COUNTRY.optional(),
+});
+export type MovieSettingsRequest = z.infer<typeof MOVIE_SETTINGS_REQUEST>;
 
 /**
  * Admin manual-identify request (issue #38): set this provider id for the
@@ -3037,3 +3105,19 @@ export const HOME_RESPONSE_DTO = z.object({
   needsMediaServer: z.boolean(),
 });
 export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
+
+/** One tile in the search results (#588); like Home's, plus artists and authors. */
+export const SEARCH_TITLE_DTO = HOME_TITLE_DTO.extend({ kind: LIBRARY_SEARCH_HIT.shape.type });
+export type SearchTitleDto = z.infer<typeof SEARCH_TITLE_DTO>;
+
+/**
+ * The titles in the library that match a search (#588), in one list: exact
+ * matches first, then the ones that start with the text, then the rest.
+ * Hidden modules (#166) are left out.
+ */
+export const SEARCH_RESPONSE_DTO = z.object({
+  results: z.array(SEARCH_TITLE_DTO),
+  /** True when there were more matches than an answer holds. */
+  truncated: z.boolean(),
+});
+export type SearchResponseDto = z.infer<typeof SEARCH_RESPONSE_DTO>;

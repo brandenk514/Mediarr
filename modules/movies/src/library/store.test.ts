@@ -20,6 +20,10 @@ function row(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     posterUrl: null,
     backdropPath: null,
     year: 1999,
+    // Release-date columns (#519); null keeps the rule on its year branch.
+    theatricalReleaseDate: null,
+    digitalReleaseDate: null,
+    physicalReleaseDate: null,
     monitored: true,
     path: null,
     qualityProfileId: null,
@@ -89,6 +93,11 @@ describe('toMovieDto — quality slot (issue #36)', () => {
       backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=780',
       backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
       year: 1999,
+      theatricalReleaseDate: null,
+      digitalReleaseDate: null,
+      physicalReleaseDate: null,
+      // Year-only movie (#519): released once 1999 is over — long ago.
+      released: true,
       monitored: true,
       path: null,
       qualityProfileId: null,

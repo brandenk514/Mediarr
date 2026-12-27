@@ -51,6 +51,7 @@ import {
   type TvSeriesStore,
 } from '@mediarr/module-tv';
 import {
+  reportedReleaseDates,
   toReleaseYear,
   type MovieAddStore,
   type MovieDetailRow,
@@ -86,6 +87,7 @@ import {
   type MusicMetadataSearchHit,
 } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
+import type { MovieSettingsStore } from '../movie-settings/store.js';
 
 /** An add-tool input: the provider id. */
 export interface AddRequestInput {
@@ -196,6 +198,12 @@ export interface AddRequestDeps {
   movieImportStore: Pick<MovieImportStore, 'findMoviesByTitle' | 'backfillMovieTmdbId'>;
   /** The refresh store whose collection lookup/creation the movie flow reuses. */
   movieRefreshStore: MovieRefreshStore;
+  /**
+   * The movie-module settings (#519): the release-date country the add
+   * flow asks getMovie for, so an added movie carries its dates from the
+   * start instead of counting as unreleased until the next daily refresh.
+   */
+  movieSettings: Pick<MovieSettingsStore, 'getSettings'>;
   tvSeriesStore: Pick<TvSeriesStore, 'getSeriesDetail'>;
   movieLibraryStore: Pick<MovieLibraryStore, 'getMovie'>;
   /** MusicBrainz and OpenLibrary are anonymous: these are never null (#219). */
@@ -609,13 +617,18 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         }
         // Same vanishing-row fall-through as add_series.
       }
-      const meta = await provider.getMovie(input.tmdbId);
+      // The configured country's release dates ride the same lookup (#519):
+      // an added movie counts as released from its dates, not from the next
+      // daily refresh — which is up to 24 hours away.
+      const { releaseDateCountry } = await deps.movieSettings.getSettings();
+      const meta = await provider.getMovie(input.tmdbId, { releaseDateCountry });
       if (meta === null) {
         return { status: 'not_found' };
       }
       // Provider-derived: the refresh keeps it in step with the release date
       // until a file backs the row.
       const year = toReleaseYear(meta.releaseDate);
+      const releaseDates = reportedReleaseDates(meta);
       const unmatched = await findUnmatchedMovie(meta.title, year);
       if (unmatched.kind === 'uncertain') {
         return { status: 'title_conflict' };
@@ -644,8 +657,11 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         if (meta.posterUrl !== null) values.posterUrl = meta.posterUrl;
         if (meta.backdropPath !== null) values.backdropPath = meta.backdropPath;
         if (collectionId !== null) values.collectionId = collectionId;
+        // The release dates ride along (#519): the adopted row counts as
+        // released from its dates, exactly like a freshly inserted one.
+        if (releaseDates !== null) Object.assign(values, releaseDates);
         if (Object.keys(values).length > 0) {
-          await deps.movieRefreshStore.updateMovieMetadata(unmatched.id, values);
+          await deps.movieRefreshStore.updateMovieMetadata(unmatched.id, input.tmdbId, values);
         }
         const detail = await deps.movieLibraryStore.getMovie(unmatched.id);
         if (detail === null) {
@@ -661,6 +677,9 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         posterUrl: meta.posterUrl,
         backdropPath: meta.backdropPath,
         collectionId,
+        theatricalReleaseDate: releaseDates?.theatricalReleaseDate ?? null,
+        digitalReleaseDate: releaseDates?.digitalReleaseDate ?? null,
+        physicalReleaseDate: releaseDates?.physicalReleaseDate ?? null,
       });
       if (inserted === null) {
         const winner = await deps.movieAddStore.findByTmdbId(input.tmdbId);
