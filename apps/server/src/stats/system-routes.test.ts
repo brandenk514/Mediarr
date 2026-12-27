@@ -64,7 +64,9 @@ function emptyStats(): SystemStatsResponseDto {
       keyspaceMisses: 0,
       opsPerSecond: 0,
     },
-    queue: { waiting: 0, active: 0, delayed: 0 },
+    // The route passes the service's answer through — the per-job
+    // breakdown (#514) is the service's to build.
+    queue: { waiting: 0, active: 0, delayed: 0, jobs: [] },
     apiTraffic: {
       requestsPerMinute: 0,
       totalRequests: 0,

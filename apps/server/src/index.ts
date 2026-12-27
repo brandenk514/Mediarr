@@ -2,6 +2,7 @@ import { createDb, runMigrations, schema } from '@mediarr/db';
 import { eq } from 'drizzle-orm';
 import {
   attachJobFailureLogging,
+  attachJobOutcomeRecording,
   connectionOptionsFromUrl,
   createQueue,
   createWorker,
@@ -608,6 +609,11 @@ async function main(): Promise<void> {
   // Failed jobs leave no trace without listeners (#288) — scheduled jobs are
   // removed from Redis on failure, so the log is the only record.
   attachJobFailureLogging(worker, logger);
+  // Per-job-name outcomes (#514): the queue's own completed/failed counts
+  // stay at zero under removeOnComplete/removeOnFail (#289), so the
+  // worker's events feed the Redis counters the system stats read. Best
+  // effort — a Redis fault here costs the stats a record, never a job.
+  attachJobOutcomeRecording(worker, { redis, logger });
   // BullMQ 6 job schedulers are idempotent by id: restarting Mediarr updates
   // the existing schedule instead of stacking duplicates. Only a new or
   // re-timed scheduler runs its first job right away; an unchanged one keeps
