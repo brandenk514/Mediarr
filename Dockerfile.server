@@ -38,6 +38,10 @@ RUN npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @m
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# Threads for file access, up from Node's 4 (#604): a call to a network drive
+# that is offline holds one until the drive is back. Mediarr spends at most
+# half of them on media folders; see apps/server/src/media-files/fs-gate.ts.
+ENV UV_THREADPOOL_SIZE=16
 # release.yml bakes the pushed tag in here so the server's health endpoint
 # and startup log report the release the image was built from (issue #83).
 # Local builds leave it unset — the server then falls back to its package

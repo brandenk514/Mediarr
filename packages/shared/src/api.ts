@@ -283,6 +283,25 @@ export const ROOT_FOLDER_MODULE = z.enum(['tv', 'movies', 'music', 'books']);
 export type RootFolderModule = z.infer<typeof ROOT_FOLDER_MODULE>;
 
 /**
+ * What the server can do with a root folder (issue #604). Everything but
+ * `writable` and `read_only` means its files cannot be reached. `read_only`
+ * is enough to scan and play; imports need `writable`.
+ */
+export const ROOT_FOLDER_STATE = z.enum([
+  'writable',
+  'read_only',
+  'not_found',
+  'not_a_directory',
+  'no_permission',
+  /** No answer in time, such as a network drive that is offline. */
+  'unresponsive',
+  'io_error',
+  /** Not checked yet, or kept from it by other folders that do not answer. */
+  'unknown',
+]);
+export type RootFolderState = z.infer<typeof ROOT_FOLDER_STATE>;
+
+/**
  * A root folder: the directory where a module's content lives. The path is
  * normalized server-side (absolute, no "..", no trailing slash) and must not
  * duplicate or overlap another root folder — both are rejected at write time.
@@ -292,6 +311,9 @@ export const ROOT_FOLDER_DTO = z.object({
   moduleId: ROOT_FOLDER_MODULE,
   path: z.string(),
   createdAt: z.string(),
+  state: ROOT_FOLDER_STATE,
+  /** When the state was found, in ISO-8601; null while it is `unknown`. */
+  checkedAt: z.string().nullable(),
 });
 export type RootFolderDto = z.infer<typeof ROOT_FOLDER_DTO>;
 
@@ -1814,6 +1836,10 @@ export const DOWNLOAD_IMPORT_REASON = z.enum([
   'no_save_path',
   'no_files',
   'no_root_folder',
+  // The root folder was checked before placing anything (#604): it can only
+  // be read, or it cannot be reached at all.
+  'root_folder_read_only',
+  'root_folder_unavailable',
   'unparseable',
   'target_conflict',
   'io_error',

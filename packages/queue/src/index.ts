@@ -11,6 +11,7 @@ export const JOB_NAMES = {
   mediaServerHealth: 'media-server.health',
   indexerHealth: 'indexer.health',
   downloadClientHealth: 'download-client.health',
+  rootFolderCheck: 'root-folder.check',
   downloadImport: 'download.import',
   tvWantedSearch: 'tv.wanted-search',
   tvImport: 'tv.import',

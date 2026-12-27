@@ -11,6 +11,7 @@ import {
   labelClass,
   MODULE_LABEL,
   rootFolderErrorText,
+  rootFolderStateText,
   secondaryButtonClass,
 } from './helpers';
 import { ErrorMessage } from '../../components/Message';
@@ -113,7 +114,10 @@ export function RootFoldersManager() {
                       key={folder.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-zinc-800/60 px-3 py-2"
                     >
-                      <code className="truncate text-xs text-zinc-200">{folder.path}</code>
+                      <div className="min-w-0 flex-1">
+                        <code className="block truncate text-xs text-zinc-200">{folder.path}</code>
+                        <RootFolderState state={folder.state} />
+                      </div>
                       <div className="flex gap-2">
                         <button
                           type="button"
@@ -179,6 +183,16 @@ export function RootFoldersManager() {
         </button>
       )}
     </div>
+  );
+}
+
+function RootFolderState({ state }: { state: RootFolderDto['state'] }) {
+  const text = rootFolderStateText(state);
+  if (text === null) return null;
+  return (
+    <p className={`mt-1 text-xs ${state === 'unknown' ? 'text-zinc-400' : 'text-amber-400'}`}>
+      {text}
+    </p>
   );
 }
 

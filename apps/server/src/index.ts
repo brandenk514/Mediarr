@@ -75,6 +75,7 @@ import {
   DOWNLOAD_CLIENT_HEALTH_INTERVAL_MS,
   runDownloadClientHealthCheck,
 } from './jobs/download-client-health.js';
+import { ROOT_FOLDER_CHECK_INTERVAL_MS, runRootFolderCheck } from './jobs/root-folder-check.js';
 import { LIBRARY_SYNC_INTERVAL_MS, runLibrarySync } from './jobs/library-sync.js';
 import {
   DOWNLOAD_IMPORT_INTERVAL_MS,
@@ -102,6 +103,8 @@ import { createFsOps } from './download-import/fsops.js';
 import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
+import { createFsGate } from './media-files/fs-gate.js';
+import { createRootFolderMonitor } from './root-folders/monitor.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createDownloadGrabStore } from './grabs/store.js';
 import { createGrabService } from './grabs/service.js';
@@ -356,12 +359,20 @@ async function main(): Promise<void> {
   if (sweptBackups > 0) {
     logger.warn({ removed: sweptBackups }, 'Removed interrupted backup leftovers');
   }
+  // One gate and one monitor per process (#604): the threads they hand out and
+  // the states they remember only mean something when everybody shares them.
+  const rootFolderMonitor = createRootFolderMonitor({ gate: createFsGate() });
+  const checkRootFolders = async () => {
+    const summary = await runRootFolderCheck(createRootFolderStore(db), rootFolderMonitor, logger);
+    logger.info(summary, 'Root folder check completed');
+  };
   const downloadImportDeps: DownloadImportDeps = {
     importLock,
     clientService: downloadClientService,
     importStore: createDownloadImportStore(db),
     settingsStore: createDownloadImportSettingsStore(db),
     rootFolderStore: createRootFolderStore(db),
+    rootFolderMonitor,
     namingFormats: {
       tv: () => episodeNamingStore.getFormat(),
       movies: () => movieNamingStore.getFormat(),
@@ -495,6 +506,7 @@ async function main(): Promise<void> {
       const sweep = await runDownloadClientHealthCheck(downloadClientService, logger);
       logger.info(sweep, 'Download client health sweep completed');
     },
+    [JOB_NAMES.rootFolderCheck]: checkRootFolders,
     [JOB_NAMES.downloadImport]: async () => {
       const summary = await downloadImportSweep();
       if (summary === null) {
@@ -636,6 +648,22 @@ async function main(): Promise<void> {
       opts: { removeOnComplete: true, removeOnFail: true },
     },
   );
+  // Root folder check (#604): a disk can go away, or turn read-only, long
+  // after the folder was saved.
+  await queue.upsertJobScheduler(
+    JOB_NAMES.rootFolderCheck,
+    { every: ROOT_FOLDER_CHECK_INTERVAL_MS },
+    {
+      name: JOB_NAMES.rootFolderCheck,
+      data: {},
+      opts: { removeOnComplete: true, removeOnFail: true },
+    },
+  );
+  // The states live in memory, so a restart checks right away. Not awaited:
+  // a drive that does not answer must not hold up the start.
+  checkRootFolders().catch(() => {
+    logger.warn({ code: 'internal_error' }, 'Root folder check at startup failed');
+  });
   // Download import sweep (#32): checks every configured client for
   // completed torrents and places their files into the module root folders;
   // manual trigger: POST /download-imports/sweep.
@@ -821,6 +849,7 @@ async function main(): Promise<void> {
     queue,
     apiTraffic,
     importLock,
+    rootFolderMonitor,
     backupService,
     backupStatus,
     backupSchedule: backupScheduleStore,

@@ -16,6 +16,7 @@ import {
 import type { DownloadClientFile } from '../download-clients/clients.js';
 import type { DownloadClientService } from '../download-clients/service.js';
 import type { DownloadGrabRow, DownloadGrabStore } from '../grabs/store.js';
+import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { RootFolderRow, RootFolderStore } from '../root-folders/store.js';
 import type { Logger } from '../lib/logger.js';
 import {
@@ -95,6 +96,8 @@ export interface DownloadImportDeps {
   importStore: DownloadImportStore;
   settingsStore: DownloadImportSettingsStore;
   rootFolderStore: Pick<RootFolderStore, 'list'>;
+  /** Checks the target folder before anything is placed in it (#604). */
+  rootFolderMonitor: Pick<RootFolderMonitor, 'check'>;
   /** Stored naming formats per module; null → the shared default. */
   namingFormats: {
     tv: () => Promise<string | null>;
@@ -157,6 +160,7 @@ interface TorrentImportContext {
   /** Resolved once per sweep — a settings change applies to the next sweep. */
   namingFormats: Record<RootFolderModule, string>;
   rootFolders: RootFolderRow[];
+  rootFolderMonitor: Pick<RootFolderMonitor, 'check'>;
   /** The grab-scope lookups (#280): the album/book names a grab recorded. */
   grabStore: Pick<DownloadGrabStore, 'findAlbumScope' | 'findBookScope'>;
   logger: DownloadImportLogger;
@@ -409,6 +413,19 @@ async function importTorrent(
       filesSkipped: 0,
     };
   }
+  // Before anything is placed (#604): creating the target directory would
+  // otherwise bring back a root folder whose disk is not mounted, inside the
+  // container, and a dead network drive would hold up every later import.
+  const { state } = await context.rootFolderMonitor.check(rootFolder.path);
+  if (state !== 'writable') {
+    return {
+      status: 'failed',
+      reason: state === 'read_only' ? 'root_folder_read_only' : 'root_folder_unavailable',
+      moduleId,
+      filesImported: 0,
+      filesSkipped: 0,
+    };
+  }
   let torrentFiles: DownloadClientFile[];
   try {
     torrentFiles = await context.clientService.listTorrentFiles(clientId, torrent.id);
@@ -596,6 +613,7 @@ async function buildContext(
     settings,
     namingFormats,
     rootFolders,
+    rootFolderMonitor: deps.rootFolderMonitor,
     grabStore: deps.grabStore,
     logger,
   };

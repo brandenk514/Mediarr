@@ -4,6 +4,7 @@ import type {
   DownloadImportSettings,
   RemotePathMapping,
   RootFolderModule,
+  RootFolderState,
   TorrentDto,
 } from '@mediarr/shared';
 import type { DownloadClientFile } from '../download-clients/clients.js';
@@ -288,6 +289,8 @@ interface HarnessOptions {
   settings?: Partial<DownloadImportSettings>;
   clients?: FakeClient[];
   rootFolders?: RootFolderRow[];
+  /** What the check before an import finds (#604); writable by default. */
+  rootFolderState?: () => RootFolderState;
   /** Stored naming formats; absent modules fall back to the shared defaults. */
   namingFormats?: Partial<Record<RootFolderModule, string>>;
   /** Pre-existing tracking rows (the untracked filter's input). */
@@ -505,6 +508,9 @@ function createHarness(options: HarnessOptions = {}) {
       async list() {
         return rootFolders;
       },
+    },
+    rootFolderMonitor: {
+      check: async () => ({ state: options.rootFolderState?.() ?? 'writable', checkedAt: new Date() }),
     },
     namingFormats: {
       tv: async () => storedFormats.tv ?? null,
@@ -1096,6 +1102,32 @@ describe('runDownloadImport — retries', () => {
     expect(harness.rows[0]).toMatchObject({ status: 'imported', reason: null });
     expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
   });
+
+  it.each([
+    ['read_only', 'root_folder_read_only'],
+    ['not_found', 'root_folder_unavailable'],
+    ['unresponsive', 'root_folder_unavailable'],
+    ['unknown', 'root_folder_unavailable'],
+  ] as const)(
+    'touches nothing while the root folder is %s, and imports once it is writable (#604)',
+    async (state, reason) => {
+      let current: RootFolderState = state;
+      const harness = tvHarness({
+        rootFolderState: () => current,
+        grabs: [grabRow({ id: 'g1', torrentId: 't1' })],
+      });
+      harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+      expect(await harness.run()).toMatchObject({ checked: 1, failed: 1 });
+      expect(harness.rows[0]).toMatchObject({ status: 'failed', reason, moduleId: 'tv' });
+      expect(harness.grabs[0]).toMatchObject({ status: 'failed', reason });
+      expect(harness.fs.get('/library')).toBeUndefined();
+
+      current = 'writable';
+      expect(await harness.run()).toMatchObject({ checked: 1, imported: 1 });
+      expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
+    },
+  );
 
   it('retries an io_error after the delay, counted from the latest attempt', async () => {
     const harness = tvHarness();

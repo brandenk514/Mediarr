@@ -11,6 +11,7 @@ import type { ImportLock } from '../download-import/lock.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
+import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { BackupScheduleStore } from '../backups/settings.js';
 import type { BackupService } from '../backups/service.js';
@@ -48,6 +49,8 @@ export interface AppDeps {
   apiTraffic: ApiTrafficMetrics;
   /** The worker's import lock: the manual retry (#281) must not overlap the sweep. */
   importLock: ImportLock;
+  /** What the server can do with each root folder (#604); the worker keeps it current. */
+  rootFolderMonitor: RootFolderMonitor;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
   backupService: BackupService;
   /** The stored outcome of the last backup attempt (#568): /status returns it. */

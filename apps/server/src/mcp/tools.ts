@@ -89,6 +89,7 @@ import { DownloadClientError } from '../download-clients/service.js';
 import { GrabError } from '../grabs/service.js';
 import type { Logger } from '../lib/logger.js';
 import { ManagementError } from '../management/service.js';
+import { redactPaths } from '../media-files/redact-paths.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
 import type { LibrarySearch } from '../library-search/library-search.js';
 import type {
@@ -218,6 +219,18 @@ function toolError(error: ToolErrorCode): CallToolResult {
 
 function toolResult(value: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+}
+
+/** Server paths are for admins only (issue #604), here as in the REST routes. */
+function withoutPaths(result: CallToolResult): CallToolResult {
+  return {
+    ...result,
+    content: result.content.map((block) =>
+      block.type === 'text'
+        ? { ...block, text: JSON.stringify(redactPaths(JSON.parse(block.text))) }
+        : block,
+    ),
+  };
 }
 
 /**
@@ -1142,7 +1155,8 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
       ctx?: McpToolContext | null,
     ): Promise<CallToolResult> => {
       try {
-        return await tool.run(args, ctx);
+        const result = await tool.run(args, ctx);
+        return ctx?.role === 'admin' ? result : withoutPaths(result);
       } catch (error) {
         deps.logger.error({ err: error }, `MCP tool ${tool.name} failed`);
         return toolError('internal_error');

@@ -40,6 +40,7 @@ Fill in every value the compose file requires:
 | `ADMIN_PASSWORD` | The first admin's password (minimum 8 characters). |
 | `CREDENTIAL_KEY` | Generate with `openssl rand -hex 32` — 64 hex characters. Encrypts stored media-server credentials. |
 | `TMDB_API_KEY` | Optional but recommended: enables TV and movie metadata lookups. A v3 API key or a v4 read token both work. |
+| `MEDIARR_DATA_DIR` | The directory on this machine that holds your media and downloads, such as `/srv/mediarr-data`. Mediarr sees it as `/data`. Media on several disks: see [deployment](/operations/deployment#media-on-several-disks). |
 | `MEDIARR_PORT` | Optional; defaults to `8080`. |
 
 The full variable reference — including the login-throttling and logging
