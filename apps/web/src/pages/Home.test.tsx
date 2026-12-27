@@ -1,147 +1,149 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import type { HomeResponseDto, HomeTitleDto, UserDto } from '@mediarr/shared';
 import Home from './Home';
-import { ApiError, api } from '../lib/api';
-import type { HealthResponse, ModuleDto } from '@mediarr/shared';
+import { api } from '../lib/api';
+import { AuthProvider } from '../lib/auth';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return {
-    ...actual,
-    api: { health: vi.fn(), modules: vi.fn(), moduleVisibility: vi.fn() },
-  };
+  return { ...actual, api: { home: vi.fn(), me: vi.fn() } };
 });
 
-const HEALTH: HealthResponse = {
-  status: 'ok',
-  version: '0.1.0',
-  uptimeSeconds: 42,
-  checks: { database: 'up', redis: 'down' },
-};
+function title(kind: HomeTitleDto['kind'], name: string, more: Partial<HomeTitleDto> = {}) {
+  return {
+    kind, id: `${kind}-1`, title: name, year: null, creator: null,
+    artworkUrl: null, posterUrl: null, ...more,
+  };
+}
 
-const MODULES: ModuleDto[] = [
-  {
-    id: 'tv',
-    name: 'TV',
-    description: 'TV library management',
-    path: '/api/v1/modules/tv',
+const HOME: HomeResponseDto = {
+  featured: {
+    kind: 'movie', id: 'movie-1', title: 'Metropolis', overview: 'A city and its workers.',
+    year: 1927, seasons: null, resolution: '2160p', artworkUrl: '/wide.jpg',
   },
-];
-
-const BOOKS_MODULE: ModuleDto = {
-  id: 'books',
-  name: 'Books',
-  description: 'Books library management',
-  path: '/api/v1/modules/books',
+  rows: [
+    { id: 'recent-series', failed: false, items: [title('series', 'Sherlock Holmes', { year: 1954 })] },
+    { id: 'recent-movies', failed: false, items: [title('movie', 'Metropolis', { year: 1927 })] },
+    { id: 'recent-albums', failed: false, items: [title('album', 'The Planets', { creator: 'Gustav Holst' })] },
+    { id: 'recent-books', failed: false, items: [title('book', 'Dracula', { creator: 'Bram Stoker' })] },
+  ],
+  needsMediaServer: false,
 };
 
-function renderHome(cachedHealth?: HealthResponse) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+const EMPTY: HomeResponseDto = { featured: null, rows: [], needsMediaServer: false };
+
+function renderHome(role: UserDto['role'] = 'user') {
+  vi.mocked(api.me).mockResolvedValue({
+    user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
   });
-  if (cachedHealth !== undefined) {
-    queryClient.setQueryData(['health'], cachedHealth);
-  }
   return render(
-    <QueryClientProvider client={queryClient}>
-      <Home />
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter>
+          <Home />
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
-  vi.mocked(api.health).mockReset();
-  vi.mocked(api.modules).mockReset();
-  vi.mocked(api.moduleVisibility).mockReset();
-  vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: [] });
+  vi.mocked(api.home).mockReset();
 });
 
-describe('Home dashboard', () => {
-  it('maps health checks to status pills', async () => {
-    vi.mocked(api.health).mockResolvedValue(HEALTH);
-    vi.mocked(api.modules).mockResolvedValue([]);
+describe('Home (issue #587)', () => {
+  it('features a title with its facts and a way to more', async () => {
+    vi.mocked(api.home).mockResolvedValue(HOME);
     renderHome();
-
-    expect(await screen.findByText('API: up')).toBeInTheDocument();
-    expect(screen.getByText('Database: up')).toBeInTheDocument();
-    expect(screen.getByText('Redis: down')).toBeInTheDocument();
-    expect(screen.getByText('v0.1.0 · uptime <1m')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Metropolis' })).toBeVisible();
+    expect(screen.getByText('A city and its workers.')).toBeVisible();
+    expect(screen.getByText('1927 movie · 2160p')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'More info' })).toHaveAttribute('href', '/movies/movie-1');
   });
 
-  it('shows a reachability error when the health check fails', async () => {
-    vi.mocked(api.health).mockRejectedValue(new Error('network down'));
-    vi.mocked(api.modules).mockResolvedValue([]);
+  it('counts the seasons of a featured series', async () => {
+    vi.mocked(api.home).mockResolvedValue({
+      ...HOME,
+      featured: {
+        kind: 'series', id: 's', title: 'Sherlock Holmes', overview: null,
+        year: null, seasons: 1, resolution: null, artworkUrl: '/wide.jpg',
+      },
+    });
     renderHome();
-
-    expect(await screen.findByText('Could not reach the API.')).toBeInTheDocument();
+    expect(await screen.findByText('Series · 1 season')).toBeVisible();
   });
 
-  it('names the down service when health returns a degraded 503 payload', async () => {
-    vi.mocked(api.health).mockRejectedValue(
-      new ApiError(503, {
-        status: 'degraded',
-        version: '0.1.0',
-        uptimeSeconds: 42,
-        checks: { database: 'down', redis: 'up' },
-      }),
+  it('shows the rows in the order they come in, each tile leading to its title', async () => {
+    vi.mocked(api.home).mockResolvedValue(HOME);
+    renderHome();
+    await screen.findByRole('region', { name: 'Recently added series' });
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Recently added series',
+      'Recently added movies',
+      'Recently added albums',
+      'Recently added books',
+    ]);
+    const tile = (row: string) =>
+      within(screen.getByRole('region', { name: row })).getByRole('link');
+    expect(tile('Recently added series')).toHaveAttribute('href', '/tv/series/series-1');
+    expect(tile('Recently added movies')).toHaveAttribute('href', '/movies/movie-1');
+    expect(tile('Recently added albums')).toHaveAttribute('href', '/music/albums/album-1');
+    expect(tile('Recently added books')).toHaveAttribute('href', '/books/books/book-1');
+    expect(tile('Recently added series')).toHaveAccessibleName('Sherlock Holmes 1954');
+    expect(tile('Recently added albums')).toHaveAccessibleName('The Planets Gustav Holst');
+  });
+
+  it('keeps a page heading when there is nothing to feature', async () => {
+    vi.mocked(api.home).mockResolvedValue({ ...HOME, featured: null });
+    renderHome();
+    await screen.findByRole('region', { name: 'Recently added series' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'More info' })).toBeNull();
+  });
+
+  it('shows the other rows when one failed, and can try again', async () => {
+    vi.mocked(api.home).mockResolvedValueOnce({
+      ...HOME,
+      rows: [{ id: 'recent-series', failed: true, items: [] }, ...HOME.rows.slice(1)],
+    });
+    renderHome();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load the recently added series.',
     );
-    vi.mocked(api.modules).mockResolvedValue([]);
-    renderHome();
+    expect(screen.getByRole('region', { name: 'Recently added movies' })).toBeVisible();
 
-    expect(await screen.findByText('API: up')).toBeInTheDocument();
-    expect(screen.getByText('Database: down')).toBeInTheDocument();
-    expect(screen.getByText('Redis: up')).toBeInTheDocument();
-    expect(screen.getByText('Database is down.')).toBeInTheDocument();
+    vi.mocked(api.home).mockResolvedValue(HOME);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('region', { name: 'Recently added series' })).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('names the down service when an earlier healthy response is still cached', async () => {
-    vi.mocked(api.health).mockRejectedValue(
-      new ApiError(503, {
-        status: 'degraded',
-        version: '0.1.0',
-        uptimeSeconds: 42,
-        checks: { database: 'down', redis: 'up' },
-      }),
+  it('can try again when the whole page failed', async () => {
+    vi.mocked(api.home).mockRejectedValueOnce(new Error('network down'));
+    renderHome();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load Home.');
+    vi.mocked(api.home).mockResolvedValue(HOME);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Metropolis' })).toBeVisible();
+  });
+
+  it('sends an admin without a media server to Settings', async () => {
+    vi.mocked(api.home).mockResolvedValue({ ...EMPTY, needsMediaServer: true });
+    renderHome('admin');
+    expect(await screen.findByRole('link', { name: 'Add a media server' })).toHaveAttribute(
+      'href',
+      '/settings/infrastructure',
     );
-    vi.mocked(api.modules).mockResolvedValue([]);
-    renderHome({ ...HEALTH, checks: { database: 'up', redis: 'up' } });
-
-    expect(await screen.findByText('Database is down.')).toBeInTheDocument();
-    expect(screen.getByText('API: up')).toBeInTheDocument();
-    expect(screen.getByText('Database: down')).toBeInTheDocument();
-    expect(screen.queryByText('Could not reach the API.')).not.toBeInTheDocument();
   });
 
-  it('drops a cached healthy response once the API is unreachable', async () => {
-    vi.mocked(api.health).mockRejectedValue(new Error('network down'));
-    vi.mocked(api.modules).mockResolvedValue([]);
-    renderHome({ ...HEALTH, checks: { database: 'up', redis: 'up' } });
-
-    expect(await screen.findByText('Could not reach the API.')).toBeInTheDocument();
-    expect(screen.getByText('API: down')).toBeInTheDocument();
-    expect(screen.getByText('Database: unknown')).toBeInTheDocument();
-    expect(screen.getByText('Redis: unknown')).toBeInTheDocument();
-  });
-
-  it('renders module cards from the modules API', async () => {
-    vi.mocked(api.health).mockResolvedValue(HEALTH);
-    vi.mocked(api.modules).mockResolvedValue(MODULES);
+  it('tells everyone else that the library is still empty', async () => {
+    vi.mocked(api.home).mockResolvedValue(EMPTY);
     renderHome();
-
-    expect(await screen.findByText('TV')).toBeInTheDocument();
-    expect(screen.getByText('M3')).toBeInTheDocument();
-    expect(screen.getByText('TV library management')).toBeInTheDocument();
-  });
-
-  it('hides cards for modules on the visibility list (#166)', async () => {
-    vi.mocked(api.health).mockResolvedValue(HEALTH);
-    vi.mocked(api.modules).mockResolvedValue([...MODULES, BOOKS_MODULE]);
-    vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['books'] });
-    renderHome();
-
-    expect(await screen.findByText('TV')).toBeInTheDocument();
-    expect(screen.queryByText('Books')).not.toBeInTheDocument();
-    expect(screen.queryByText('Books library management')).not.toBeInTheDocument();
+    expect(await screen.findByText(/^The library is still empty\./)).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

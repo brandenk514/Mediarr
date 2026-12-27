@@ -71,6 +71,15 @@ export function DownIcon() {
   );
 }
 
+export function InfoIcon() {
+  return (
+    <LineIcon>
+      <circle cx="10" cy="10" r="8" />
+      <path d="M10 9V14M10 6V6.1" />
+    </LineIcon>
+  );
+}
+
 export function WarningIcon() {
   return (
     <LineIcon size={22}>

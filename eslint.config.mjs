@@ -17,7 +17,7 @@ export default tseslint.config(
   // Text in the web app belongs in apps/web/src/locales/en.json (#572). Add
   // files here as they are converted, and new components from the start.
   {
-    files: ['apps/web/src/pages/SignIn.tsx'],
+    files: ['apps/web/src/pages/Home.tsx', 'apps/web/src/pages/SignIn.tsx'],
     // With types, the rule knows that variant="accent" is not text.
     languageOptions: { parserOptions: { projectService: true } },
     plugins: { i18next },
@@ -30,7 +30,9 @@ export default tseslint.config(
           message: 'Move this text to apps/web/src/locales/en.json and use t()',
           // Each list replaces the rule's own. Only what never reaches the
           // user belongs here; labels, titles, alt and aria-label do.
-          words: { exclude: ['[0-9!-/:-@[-`{-~]+', 'Mediarr'] },
+          // Punctuation, addresses within the app, and the name.
+          words: { exclude: ['[0-9!-/:-@[-`{-~ ·]+', '/[a-z/]+', 'Mediarr'] },
+          'object-properties': { exclude: ['[A-Z_-]+', 'queryKey'] },
           callees: { exclude: ['t', 'form.get'] },
           'jsx-attributes': {
             exclude: ['className', 'type', 'key', 'id', 'to', 'name', 'autoCorrect'],

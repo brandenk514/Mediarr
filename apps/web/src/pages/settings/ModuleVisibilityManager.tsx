@@ -1,5 +1,5 @@
 // Module visibility (issue #166) — the General tab's Modules section: one
-// switch per module that hides it from the navigation, the dashboard cards
+// switch per module that hides it from the navigation, Home
 // and its settings tab. Hiding is presentational (direct URLs, module APIs
 // and background jobs keep working) and the setting is global — stored
 // server-side and applied to every user, per the issue's decision.
@@ -30,8 +30,10 @@ export function ModuleVisibilityManager() {
     // is already waiting.
     onSuccess: (saved) => {
       queryClient.setQueryData(['module-visibility'], saved);
-      // The nav, the dashboard cards and the settings tabs all read
-      // this key — one invalidation refreshes every surface.
+      // The nav and the settings tabs all read this key — one invalidation
+      // refreshes every surface. Home comes filtered from the server; drop
+      // it, so a module that was just hidden doesn't flash by.
+      queryClient.removeQueries({ queryKey: ['home'] });
       void queryClient.invalidateQueries({ queryKey: ['module-visibility'] });
     },
   });
@@ -81,7 +83,7 @@ export function ModuleVisibilityManager() {
     <div className="space-y-4">
       <p className="text-sm text-zinc-400">
         Hide the media types you do not use. Hidden modules disappear from the
-        navigation, the dashboard and their settings tab — direct links, module
+        navigation, Home and their settings tab — direct links, module
         APIs and background jobs keep working. The setting is global: it applies
         to every user.
       </p>

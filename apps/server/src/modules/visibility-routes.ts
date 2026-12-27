@@ -10,8 +10,8 @@ export interface ModuleVisibilityRouteDeps {
 /**
  * Module visibility API (#166): the global hidden-module list. Mounted at
  * /api/v1/modules/visibility behind requireAuth in app.ts — every signed-in
- * user reads it (the web renders its navigation, dashboard cards and
- * settings tabs from it), while the PUT re-applies requireAdmin
+ * user reads it (the web renders its navigation and settings
+ * tabs from it), while the PUT re-applies requireAdmin
  * route-locally: which modules an instance surfaces is infrastructure
  * configuration, not user content. The exact path is registered ahead of
  * the trailing /modules/:id mount loop so it wins over a module-id match.
