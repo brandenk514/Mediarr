@@ -27,8 +27,11 @@ export function setupStats(routes: Routes, deps: AppDeps): void {
       apiTraffic: deps.apiTraffic,
       // Every configured root folder is measured, hidden modules included
       // (#166): the admin infrastructure view is not a user-facing surface,
-      // and a hidden module's folders still fill the disk (#513).
+      // and a hidden module's folders still fill the disk (#513). The
+      // probes run through the process's shared filesystem gate (#604), the
+      // same one the root-folder monitor checks with.
       storage: createStorageCollector({
+        gate: deps.fsGate,
         listRootFolders: async () =>
           (await rootFolders.list()).map(({ moduleId, path }) => ({ moduleId, path })),
       }),

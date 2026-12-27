@@ -3,19 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SYSTEM_STORAGE_DTO, type StorageFolderReason } from '@mediarr/shared';
+import { createFsGate, type FsGate } from '../media-files/fs-gate.js';
 import {
   createStorageCollector,
+  usageToStats,
   type StorageFolderStats,
   type StorageRootFolder,
 } from './storage.js';
 
 /**
  * The storage collector (#513) at its seams: the root-folder listing and the
- * statfs probe are injected, so grouping, the reason-code table and the
- * bounded checks run without a live filesystem — the same fake-seam pattern
- * the save-time probe's tests use. The default probe gets a short real-
- * directory pass of its own: the `df` arithmetic and the errno mapping only
- * prove themselves against an actual directory.
+ * statfs probe are injected, so grouping and the reason codes run without a
+ * live filesystem — the same fake-seam pattern the save-time probe's tests
+ * use. The bounding is the shared filesystem gate's (#604): the tests drive
+ * a real gate with a short budget, which is how the wiring drives it, and
+ * prove a page of stuck folders can never take more than the gate's share
+ * of the threads. The default probe gets a short real-directory pass of its
+ * own: the `df` arithmetic and the state mapping only prove themselves
+ * against an actual directory.
  */
 
 const TV: StorageRootFolder = { moduleId: 'tv', path: '/media/tv' };
@@ -42,12 +47,15 @@ function answeringProbe(stats: StorageFolderStats) {
 function collector(options: {
   folders?: StorageRootFolder[];
   probe?: (path: string) => Promise<StorageFolderStats>;
+  gate?: FsGate;
   timeoutMs?: number;
 } = {}) {
   return createStorageCollector({
     listRootFolders: async () => options.folders ?? [],
     probeFolder: options.probe,
-    probeTimeoutMs: options.timeoutMs,
+    // A real gate with a short budget: the collector's bounding IS the
+    // gate's (#604), and the tests drive it the way the wiring does.
+    gate: options.gate ?? createFsGate({ timeoutMs: options.timeoutMs ?? 1_000 }),
   });
 }
 
@@ -103,34 +111,44 @@ describe('grouping root folders by filesystem (#513)', () => {
 
 describe('reason codes for folders that cannot be measured (#513)', () => {
   it.each<[string | null, StorageFolderReason]>([
-    ['ENOENT', 'missing'],
-    ['ENOTDIR', 'missing'],
-    ['ELOOP', 'missing'],
-    ['ESTALE', 'unmounted'],
-    ['ENODEV', 'unmounted'],
-    ['EACCES', 'unreadable'],
-    ['EPERM', 'unreadable'],
-    ['EIO', 'error'],
-    [null, 'error'],
-  ])('maps %s to "%s" and leaves the other folders reporting', async (errno, reason) => {
-    const probe = async (path: string): Promise<StorageFolderStats> => {
-      if (path === '/media/tv') {
-        throw errno === null
-          ? new Error('no code on this one')
-          : Object.assign(new Error('statfs failed'), { code: errno });
-      }
-      return folderStats(64771);
-    };
-    const result = await collector({ folders: [TV, MOVIES], probe }).stats();
-    expect(result.filesystems).toHaveLength(1);
-    expect(result.filesystems[0]?.rootFolders).toEqual([{ path: '/media/movies', moduleId: 'movies' }]);
-    expect(result.unavailable).toEqual([{ path: '/media/tv', moduleId: 'tv', reason }]);
-  });
+    ['ENOENT', 'not_found'],
+    ['ENOTDIR', 'not_found'],
+    ['ELOOP', 'not_found'],
+    ['ESTALE', 'io_error'],
+    ['ENODEV', 'io_error'],
+    ['EACCES', 'no_permission'],
+    ['EPERM', 'no_permission'],
+    ['EIO', 'io_error'],
+    [null, 'io_error'],
+  ])(
+    'maps %s to the root-folder state "%s" — the monitor\'s own answer — and leaves the other folders reporting',
+    async (errno, reason) => {
+      // The codes are the root-folder states (#604) minus the reachable
+      // ones, and the mapping is the monitor's shared `stateOfError`: one
+      // vocabulary for one problem, so the settings list and this section
+      // never answer differently for the same folder.
+      const probe = async (path: string): Promise<StorageFolderStats> => {
+        if (path === '/media/tv') {
+          throw errno === null
+            ? new Error('no code on this one')
+            : Object.assign(new Error('statfs failed'), { code: errno });
+        }
+        return folderStats(64771);
+      };
+      const result = await collector({ folders: [TV, MOVIES], probe }).stats();
+      expect(result.filesystems).toHaveLength(1);
+      expect(result.filesystems[0]?.rootFolders).toEqual([
+        { path: '/media/movies', moduleId: 'movies' },
+      ]);
+      expect(result.unavailable).toEqual([{ path: '/media/tv', moduleId: 'tv', reason }]);
+    },
+  );
 
   it('fails the whole reading when the root-folder listing itself faults', async () => {
     // Consistency with #266: one failing source fails the reading — only the
     // per-folder faults degrade, the database's answer does not.
     const svc = createStorageCollector({
+      gate: createFsGate(),
       listRootFolders: async () => {
         throw new Error('db down');
       },
@@ -145,7 +163,7 @@ describe('reason codes for folders that cannot be measured (#513)', () => {
   });
 });
 
-describe('bounded checks (#513)', () => {
+describe('bounded checks through the shared gate (#513, #604)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -167,25 +185,26 @@ describe('bounded checks (#513)', () => {
 
   it('answers unresponsive when a check never returns, and never re-checks the path', async () => {
     const { probe, finish } = hangingProbe();
-    const svc = collector({ folders: [TV], probe, timeoutMs: 1000 });
+    const svc = collector({ folders: [TV], probe, timeoutMs: 1_000 });
 
     const first = svc.stats();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1_000);
     await expect(first).resolves.toEqual({
       filesystems: [],
       unavailable: [{ path: '/media/tv', moduleId: 'tv', reason: 'unresponsive' }],
     });
     expect(probe).toHaveBeenCalledTimes(1);
 
-    // The check is still pinned: the next reading answers from the expired
-    // budget without waiting — and without starting a second check.
+    // The check is still pinned: the gate holds the folder overdue and
+    // answers the next reading at once — and without starting a second
+    // check.
     await expect(svc.stats()).resolves.toMatchObject({
       unavailable: [{ path: '/media/tv', reason: 'unresponsive' }],
     });
     expect(probe).toHaveBeenCalledTimes(1);
 
-    // When the mount finally answers, the stuck check settles and the next
-    // reading starts a fresh one — bounded like any other.
+    // When the mount finally answers, the gate releases the folder and the
+    // next reading starts a fresh one — bounded like any other.
     finish.get('/media/tv')?.(folderStats(64771));
     await vi.advanceTimersByTimeAsync(0);
     const third = svc.stats();
@@ -199,51 +218,116 @@ describe('bounded checks (#513)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('shares one check between readers that overlap, and one deadline between them', async () => {
+  it('lets the gate cap the fan-out — stuck folders answer unknown, not unbounded probes', async () => {
     const { probe, finish } = hangingProbe();
-    const svc = collector({ folders: [TV, MOVIES], probe, timeoutMs: 1000 });
-    const first = svc.stats();
-    const second = svc.stats();
-    await vi.advanceTimersByTimeAsync(0);
-    // One check per path, not one per reader.
-    expect(probe).toHaveBeenCalledTimes(2);
-    finish.get('/media/tv')?.(folderStats(64771));
-    finish.get('/media/movies')?.(folderStats(64771));
-    const [a, b] = await Promise.all([first, second]);
-    expect(a).toEqual(b);
-    expect(a.filesystems[0]?.rootFolders).toHaveLength(2);
+    // A gate that hands out one thread at a time: the first stuck folder
+    // pins it, and the rest are refused at once — nothing known about them,
+    // which is `unknown`, the monitor's code for a check kept from it by
+    // other folders that do not answer (#604). This is the review's case:
+    // eight root folders on an offline network drive used to take every
+    // thread the server had; now the fan-out is the gate's share.
+    const gate = createFsGate({ timeoutMs: 1_000, maxRunning: 1, keptForImports: 0 });
+    const svc = createStorageCollector({
+      listRootFolders: async () => [TV, MOVIES, MUSIC],
+      probeFolder: probe,
+      gate,
+    });
 
-    // A reader that joins while the budget is still live waits out the
-    // shared remainder — a check that answers within it delivers to both.
-    const late = collector({ folders: [TV], probe, timeoutMs: 1000 });
-    const joined = late.stats();
-    await vi.advanceTimersByTimeAsync(400);
-    const joiner = late.stats();
-    await vi.advanceTimersByTimeAsync(200);
-    finish.get('/media/tv')?.(folderStats(64772));
-    await expect(joined).resolves.toMatchObject({ unavailable: [] });
-    await expect(joiner).resolves.toMatchObject({ unavailable: [] });
+    const reading = svc.stats();
+    await vi.advanceTimersByTimeAsync(0);
+    // One probe was started — the gate's share — the other two never
+    // touched the filesystem.
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reading).resolves.toEqual({
+      filesystems: [],
+      unavailable: [
+        // Sorted by path: the refused folders answer `unknown`, the one
+        // whose check is pinned answers `unresponsive`.
+        { path: '/media/movies', moduleId: 'movies', reason: 'unknown' },
+        { path: '/media/music', moduleId: 'music', reason: 'unknown' },
+        { path: '/media/tv', moduleId: 'tv', reason: 'unresponsive' },
+      ],
+    });
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    // The mount answers: the gate releases the folder for the next reading,
+    // and nothing is left pending.
+    finish.get('/media/tv')?.(folderStats(64771));
+    await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('answers a joiner unresponsive once the shared deadline has passed', async () => {
+  it('queues a reader that overlaps a live check — one thread per folder at a time', async () => {
     const { probe, finish } = hangingProbe();
-    const svc = collector({ folders: [TV], probe, timeoutMs: 1000 });
+    const svc = collector({ folders: [TV], probe, timeoutMs: 1_000 });
     const first = svc.stats();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
+    const second = svc.stats();
+    await vi.advanceTimersByTimeAsync(0);
+    // The gate gives the folder one thread at a time: the overlapping
+    // reader waits for the live check instead of probing the path a second
+    // time at once (#604).
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    finish.get('/media/tv')?.(folderStats(64771));
+    await vi.advanceTimersByTimeAsync(0);
+    // The first check answered; the queued one now runs, and answers the
+    // same reading to both.
+    expect(probe).toHaveBeenCalledTimes(2);
+    finish.get('/media/tv')?.(folderStats(64771));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual(b);
+    expect(a.filesystems[0]?.rootFolders).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('answers a late reader at once while the overdue check is still pinned', async () => {
+    const { probe, finish } = hangingProbe();
+    const svc = collector({ folders: [TV], probe, timeoutMs: 1_000 });
+    const first = svc.stats();
+    await vi.advanceTimersByTimeAsync(1_000);
     await expect(first).resolves.toMatchObject({
       unavailable: [{ reason: 'unresponsive' }],
     });
-    // The budget ended at 1000 ms; a check that joins now — a reader that
-    // arrives while the mount is still pinned — must not wait a fresh
-    // timeout for it.
+    // The budget ended and the check is still pinned: a reader that joins
+    // now must not wait a fresh timeout for it.
     const late = svc.stats();
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5_000);
     await expect(late).resolves.toMatchObject({
       unavailable: [{ reason: 'unresponsive' }],
     });
     expect(probe).toHaveBeenCalledTimes(1);
     finish.get('/media/tv')?.(folderStats(64771));
+  });
+});
+
+describe('the statfs arithmetic (#513)', () => {
+  it('falls back to bsize where the runtime does not report frsize', () => {
+    // Node only reports frsize since 26.1, and package.json allows Node
+    // 24: there the field is undefined, and without the fallback every
+    // figure is NaN — which arrives as null and does not fit the DTO.
+    const stats = usageToStats(64_771, { blocks: 100, bfree: 40, bavail: 30, bsize: 4096 });
+    expect(stats).toEqual({
+      dev: 64_771,
+      totalBytes: 409_600,
+      usedBytes: 245_760,
+      availableBytes: 122_880,
+    });
+  });
+
+  it('prefers frsize where it is reported', () => {
+    const stats = usageToStats(64_771, {
+      blocks: 100,
+      bfree: 40,
+      bavail: 30,
+      bsize: 4096,
+      frsize: 8192,
+    });
+    expect(stats.totalBytes).toBe(819_200);
+    expect(stats.usedBytes).toBe(491_520);
+    expect(stats.availableBytes).toBe(245_760);
   });
 });
 
@@ -281,20 +365,24 @@ describe('the default probe against a real directory (#513)', () => {
     expect(SYSTEM_STORAGE_DTO.parse(result)).toEqual(result);
   });
 
-  it('answers a missing path with the missing reason', async () => {
+  it('answers a missing path with not_found', async () => {
     const dir = await tempDir();
     const missing = join(dir, 'missing');
     const result = await collector({ folders: [{ moduleId: 'tv', path: missing }] }).stats();
     expect(result.filesystems).toEqual([]);
-    expect(result.unavailable).toEqual([{ path: missing, moduleId: 'tv', reason: 'missing' }]);
+    expect(result.unavailable).toEqual([
+      { path: missing, moduleId: 'tv', reason: 'not_found' },
+    ]);
   });
 
-  it('answers a regular file with the missing reason', async () => {
+  it('answers a regular file with not_a_directory — the monitor\'s answer for the same path', async () => {
     const dir = await tempDir();
     const file = join(dir, 'file.txt');
     await writeFile(file, 'x'); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
     const result = await collector({ folders: [{ moduleId: 'tv', path: file }] }).stats();
     expect(result.filesystems).toEqual([]);
-    expect(result.unavailable).toEqual([{ path: file, moduleId: 'tv', reason: 'missing' }]);
+    expect(result.unavailable).toEqual([
+      { path: file, moduleId: 'tv', reason: 'not_a_directory' },
+    ]);
   });
 });

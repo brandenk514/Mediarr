@@ -12,6 +12,7 @@ import {
   MODULE_VISIBILITY_RESPONSE,
   MOVIE_NAMING_DEFAULT_FORMAT,
   MOVIE_NAMING_FORMAT_MAX_LENGTH,
+  ROOT_FOLDER_STATE,
   STATS_BOOKS_MODULE_DTO,
   STATS_DECADE_COUNT_DTO,
   STATS_HISTORY_DAY_DTO,
@@ -23,6 +24,7 @@ import {
   STATS_OVERVIEW_RESPONSE_DTO,
   STATS_QUALITY_UNGRADED,
   STATS_TV_MODULE_DTO,
+  STORAGE_FOLDER_REASON,
   SYSTEM_STATS_RESPONSE_DTO,
   authorPhotoUrl,
   backdropUrlsFor,
@@ -451,7 +453,7 @@ describe('system stats DTOs (issue #266)', () => {
           ],
         },
       ],
-      unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'missing' }],
+      unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'not_found' }],
     },
   };
 
@@ -562,6 +564,19 @@ describe('system stats DTOs (issue #266)', () => {
         storage: { filesystems: [] },
       }).success,
     ).toBe(false);
+  });
+
+  it('derives the storage reason codes from the root-folder states (#513)', () => {
+    // One vocabulary for one problem: the storage section's codes are the
+    // root-folder states (#604) minus the two that mean the folder is
+    // reachable, so the settings list and the system stats never answer
+    // differently for the same folder — and a state added there arrives
+    // here without a second maintenance step.
+    expect(STORAGE_FOLDER_REASON.options).toEqual(
+      ROOT_FOLDER_STATE.options.filter(
+        (state) => state !== 'writable' && state !== 'read_only',
+      ),
+    );
   });
 });
 

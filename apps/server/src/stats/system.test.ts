@@ -152,7 +152,7 @@ const STORAGE_SECTION: SystemStorageDto = {
       rootFolders: [{ path: '/media/tv', moduleId: 'tv' }],
     },
   ],
-  unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'missing' }],
+  unavailable: [{ path: '/media/books', moduleId: 'books', reason: 'not_found' }],
 };
 
 function fakeStorage(): StorageCollector {

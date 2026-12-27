@@ -6,7 +6,8 @@ import type {
   SystemStorageRootFolderDto,
   SystemStorageUnavailableDto,
 } from '@mediarr/shared';
-import { errnoCode } from '../download-import/fsops.js';
+import { FsGateError, type FsGate } from '../media-files/fs-gate.js';
+import { stateOfError } from '../root-folders/monitor.js';
 
 /**
  * The storage collector (M19, issue #513): the disk space behind the
@@ -16,18 +17,19 @@ import { errnoCode } from '../download-import/fsops.js';
  * fills up and stops imports is measured here instead. statfs only: M18's
  * decision against walking root folders and summing file sizes still stands.
  *
- * Checks are bounded and deduplicated per path. A filesystem call on a dead
- * network mount cannot be cancelled and pins a libuv thread until the mount
- * answers, so a path whose check is pending is never re-checked, and a check
- * that outlives its budget answers 'unresponsive' to every reader without
- * starting anything new. Per-folder faults degrade to static reason codes —
- * one bad folder never fails the assembled reading — while a fault in the
- * root-folder listing itself fails the whole reading like every other source
- * (#266).
+ * Every check runs through the process's shared filesystem gate (#604), the
+ * same instance the root-folder monitor checks with: a filesystem call on a
+ * dead network mount cannot be cancelled and pins a libuv thread until the
+ * mount answers, so the gate hands each folder one thread at a time, caps
+ * what all folders together may hold, and answers immediately — this
+ * folder's check overdue, or every thread held by other folders' stuck
+ * checks — while a stuck check is still pending. A page of offline folders
+ * therefore can never take the server's threads, and a stalled folder is
+ * never re-checked. Per-folder faults degrade to the root-folder states
+ * (#604), the monitor's own vocabulary — one bad folder never fails the
+ * assembled reading — while a fault in the root-folder listing itself fails
+ * the whole reading like every other source (#266).
  */
-
-/** Long enough for a sleeping disk to spin up — the save-time probe's bound (#337). */
-const PROBE_TIMEOUT_MS = 15_000;
 
 /** One folder's reading: the device it lives on, and the filesystem's `df` figures. */
 export interface StorageFolderStats {
@@ -53,12 +55,6 @@ type FolderOutcome =
   | { ok: true; stats: StorageFolderStats }
   | { ok: false; reason: StorageFolderReason };
 
-/** An in-flight check: the outcome every waiter shares, and when its budget ends. */
-interface InFlightCheck {
-  outcome: Promise<FolderOutcome>;
-  deadline: number;
-}
-
 export interface StorageCollectorDeps {
   /**
    * The configured root folders. The wiring reads them from the database; a
@@ -67,13 +63,21 @@ export interface StorageCollectorDeps {
    */
   listRootFolders: () => Promise<StorageRootFolder[]>;
   /**
+   * The process's shared filesystem gate (#604): the same instance the
+   * root-folder monitor checks through, so the two never hand out the same
+   * threads twice. Every probe runs inside it — one folder gets one thread
+   * at a time, a time limit includes the wait, and a folder whose check is
+   * overdue is answered immediately until that check returns.
+   */
+  gate: FsGate;
+  /**
    * The filesystem seam: one folder's stat + statfs reading, rejecting with
-   * the errno-bearing error. The default measures a real path; the tests
-   * inject the answer — or a hang.
+   * the errno-bearing error — or the probe's own non-directory answer. The
+   * default measures a real path; the tests inject the answer — or a hang.
+   * The task makes its calls one after another: the gate gives it one
+   * thread.
    */
   probeFolder?: (path: string) => Promise<StorageFolderStats>;
-  /** One check's budget in ms; a check that outlives it answers 'unresponsive'. */
-  probeTimeoutMs?: number;
 }
 
 export interface StorageCollector {
@@ -82,63 +86,85 @@ export interface StorageCollector {
 }
 
 /**
- * The default seam. stat() answers the device — statfs does not report one —
- * and statfs answers the space, with `df`'s own arithmetic over it: total is
- * the whole filesystem, used the allocated share, and available the `bavail`
- * blocks, the space the server's user can still write. That is what makes the
- * figures agree with `df` inside the container (#513's acceptance). stat()
- * follows symlinks, like the save-time probe: a symlinked media mount is a
- * valid root folder.
+ * The probe's answer for a path that is not a directory: stat() succeeds, so
+ * no errno describes it, and the state is decided here the way the
+ * root-folder monitor's inspect decides it (#604) — the storage section and
+ * the root-folder list answer `not_a_directory` for the same path.
  */
-async function probeFolderStats(path: string): Promise<StorageFolderStats> {
-  const [stats, usage] = await Promise.all([
-    stat(path), // eslint-disable-line security/detect-non-literal-fs-filename -- the normalized root-folder path is user configuration; measuring it is the point (issue #513)
-    statfs(path),
-  ]);
-  if (!stats.isDirectory()) {
-    // A regular file where the folder was: as far as storage goes the folder
-    // is missing. ENOTDIR is what the kernel answers for a path blocked by a
-    // non-directory, so the mapping below stays one table.
-    throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' });
+class NotADirectoryError extends Error {
+  constructor() {
+    super('not a directory');
+    this.name = 'NotADirectoryError';
   }
+}
+
+/** The statfs reading's shape the `df` arithmetic reads. */
+interface FilesystemUsage {
+  blocks: number;
+  bfree: number;
+  bavail: number;
+  bsize: number;
+  /** The fundamental block size; runtimes without it fall back to `bsize`. */
+  frsize?: number;
+}
+
+/**
+ * `df`'s own arithmetic over a statfs reading: total is the whole
+ * filesystem, used the allocated share, and available the `bavail` blocks —
+ * the space the server's user can still write. That is what makes the
+ * figures agree with `df` inside the container (#513's acceptance).
+ *
+ * The block size is `frsize` where the runtime reports it. Node only reports
+ * `frsize` since 26.1, and `package.json` allows Node 24, where the field is
+ * `undefined` — every figure would then be `NaN`, which arrives as `null`
+ * and does not fit the DTO. `bsize` is the same number on the common Linux
+ * filesystems, so it stands in where `frsize` is absent.
+ */
+export function usageToStats(dev: number, usage: FilesystemUsage): StorageFolderStats {
+  const blockSize = usage.frsize ?? usage.bsize;
   return {
-    dev: stats.dev,
-    totalBytes: usage.blocks * usage.frsize,
-    usedBytes: (usage.blocks - usage.bfree) * usage.frsize,
-    availableBytes: usage.bavail * usage.frsize,
+    dev,
+    totalBytes: usage.blocks * blockSize,
+    usedBytes: (usage.blocks - usage.bfree) * blockSize,
+    availableBytes: usage.bavail * blockSize,
   };
 }
 
 /**
- * The errno → reason-code table (#513). The codes are static: a reason is
- * never derived from an error message or the path itself.
- *
- * - `missing` — nothing usable at the path (ENOENT), a path blocked by a
- *   non-directory (ENOTDIR — including the regular-file case above), or a
- *   symlink loop (ELOOP).
- * - `unmounted` — the mount is gone or stale (ESTALE, ENODEV): the answers a
- *   dead NFS export and an unplugged device give.
- * - `unreadable` — the server cannot traverse the path (EACCES, EPERM).
- * - `unresponsive` — the collector's own timeout, generated below; never an
- *   errno.
- * - `error` — every other errno (a failing disk's EIO, exhausted resources):
- *   the catch-all that keeps one bad folder from failing the reading.
+ * The default seam. stat() answers the device — statfs does not report one —
+ * and statfs answers the space, one after the other: a gate task is given
+ * one thread, so the two calls must not run at once (#604). stat() follows
+ * symlinks, like the save-time probe and the root-folder monitor: a
+ * symlinked media mount is a valid root folder.
  */
-function reasonForError(error: unknown): StorageFolderReason {
-  switch (errnoCode(error)) {
-    case 'ENOENT':
-    case 'ENOTDIR':
-    case 'ELOOP':
-      return 'missing';
-    case 'ESTALE':
-    case 'ENODEV':
-      return 'unmounted';
-    case 'EACCES':
-    case 'EPERM':
-      return 'unreadable';
-    default:
-      return 'error';
+async function probeFolderStats(path: string): Promise<StorageFolderStats> {
+  const stats = await stat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- the normalized root-folder path is user configuration; measuring it is the point (issue #513)
+  if (!stats.isDirectory()) {
+    throw new NotADirectoryError();
   }
+  const usage = await statfs(path);
+  return usageToStats(stats.dev, usage);
+}
+
+/**
+ * A folder's fault becomes its reason code (#513). The gate's own answers
+ * come first: `busy` means other folders that do not answer hold every
+ * thread, so nothing is known about this one — `unknown`, the monitor's
+ * answer for the same situation (#604) — and a check that outlived its
+ * budget is `unresponsive`. The probe's non-directory answer is the
+ * monitor's `not_a_directory`. Every other fault goes through the
+ * monitor's shared `stateOfError`, so the storage section and the
+ * root-folder list never name one problem twice; the codes are static —
+ * never derived from an error message or the path itself.
+ */
+function reasonOfError(error: unknown): StorageFolderReason {
+  if (error instanceof FsGateError) {
+    return error.code === 'busy' ? 'unknown' : 'unresponsive';
+  }
+  if (error instanceof NotADirectoryError) {
+    return 'not_a_directory';
+  }
+  return stateOfError(error);
 }
 
 /** Code-point order: the same answer in every process, unlike locale collation. */
@@ -148,53 +174,20 @@ function byPath(a: { path: string }, b: { path: string }): number {
 
 export function createStorageCollector(deps: StorageCollectorDeps): StorageCollector {
   const probeFolder = deps.probeFolder ?? probeFolderStats;
-  const timeoutMs = deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
-  // Per-path in-flight state, kept across readings on purpose: the pinned
-  // thread of a stalled mount is exactly why pending paths are not re-
-  // checked. There is no cap on stuck checks the save-time probe has (#337):
-  // the path set here is fixed and admin-configured, so the damage is bounded
-  // by the root folders themselves, and refusing healthy folders because
-  // siblings are stuck would only answer false reasons.
-  const inFlight = new Map<string, InFlightCheck>();
 
   async function outcomeFor(path: string): Promise<FolderOutcome> {
-    let check = inFlight.get(path);
-    if (check === undefined) {
-      // The stored outcome never rejects: a fault becomes its reason code,
-      // so a check every waiter has given up on cannot surface an unhandled
-      // rejection when it finally answers.
-      const outcome = probeFolder(path).then(
-        (stats): FolderOutcome => ({ ok: true, stats }),
-        (error): FolderOutcome => ({ ok: false, reason: reasonForError(error) }),
-      );
-      const entry: InFlightCheck = { outcome, deadline: Date.now() + timeoutMs };
-      inFlight.set(path, entry);
-      // The entry leaves when the check settles, whoever is still waiting.
-      // A check that never settles keeps its entry on purpose — that is the
-      // dedup — and the identity guard keeps a later entry's safe.
-      void outcome.finally(() => {
-        if (inFlight.get(path) === entry) {
-          inFlight.delete(path);
-        }
-      });
-      check = entry;
-    }
-    const remaining = check.deadline - Date.now();
-    if (remaining <= 0) {
-      // The check outlived its budget and is still pinned: answer now rather
-      // than make this reader wait out a fresh timeout for it.
-      return { ok: false, reason: 'unresponsive' };
-    }
-    let timer: NodeJS.Timeout | undefined;
     try {
-      return await Promise.race([
-        check.outcome,
-        new Promise<FolderOutcome>((resolve) => {
-          timer = setTimeout(() => resolve({ ok: false, reason: 'unresponsive' }), remaining);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
+      // The gate gives this folder its turn: one thread at a time, a time
+      // limit that includes the wait, and an immediate answer while an
+      // overdue check of this path is still pinned (#604). The rejection
+      // becomes the reason code below, so the outcome never rejects: a
+      // check every reader has given up on cannot surface an unhandled
+      // rejection when it finally answers, and a stuck folder is never
+      // re-checked while it stays stuck.
+      const stats = await deps.gate.run(path, () => probeFolder(path));
+      return { ok: true, stats };
+    } catch (error) {
+      return { ok: false, reason: reasonOfError(error) };
     }
   }
 

@@ -3245,19 +3245,17 @@ export const SYSTEM_SERVER_STATS_DTO = z.object({
 export type SystemServerStatsDto = z.infer<typeof SYSTEM_SERVER_STATS_DTO>;
 
 /**
- * Why a root folder could not be measured (#513). The codes are static —
- * the wire never carries an errno or a filesystem message — and each one
+ * Why a root folder could not be measured (#513). The codes are the root
+ * folder states (#604) minus the two that mean the folder is reachable —
+ * one vocabulary for one problem, so the storage section and the root
+ * folder list never answer differently for the same folder — and they are
+ * static: the wire never carries an errno or a filesystem message. Each one
  * degrades a single folder: the storage section answers with the folders it
  * measured plus these, and never fails the reading over one of them.
- * `unresponsive` is the collector's own timeout, not an errno.
+ * `unresponsive` is the filesystem gate's timeout, not an errno; `unknown`
+ * means no thread was left to check the folder at all.
  */
-export const STORAGE_FOLDER_REASON = z.enum([
-  'missing',
-  'unmounted',
-  'unreadable',
-  'unresponsive',
-  'error',
-]);
+export const STORAGE_FOLDER_REASON = ROOT_FOLDER_STATE.exclude(['writable', 'read_only']);
 export type StorageFolderReason = z.infer<typeof STORAGE_FOLDER_REASON>;
 
 /** A configured root folder as the storage section lists it (#513). */
