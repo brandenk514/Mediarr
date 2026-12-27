@@ -60,6 +60,7 @@ export interface SyncServerResult {
 export interface StoredCursor {
   updatedAt: Date | null;
   changeKey: string | null;
+  backdropKey: string | null;
 }
 
 /**
@@ -67,11 +68,16 @@ export interface StoredCursor {
  * do; otherwise a server mtime, when the server reports one, wins with
  * strictly-newer. Without an mtime the listing fingerprint decides (issue
  * #97) — a differing or newly-available key rewrites once and then settles.
+ * A backdrop the stored row lacks rewrites it too (#586): Plex keeps an old
+ * mtime, so rows synced before the column existed would never get one.
  * With neither signal, the legacy rule applies: a discovered null mtime
  * against a stored one rewrites once, then null/null never changes.
  */
 export function isItemChanged(item: DiscoveredItem, stored: StoredCursor | undefined): boolean {
   if (stored === undefined) {
+    return true;
+  }
+  if (item.backdropKey !== null && stored.backdropKey === null) {
     return true;
   }
   if (item.updatedAt !== null) {

@@ -71,6 +71,8 @@ function detailFixture(
     sortTitle: 'Matrix',
     overview: 'A hacker discovers reality.',
     posterUrl: null,
+    backdropUrl: null,
+    backdropUrlLarge: null,
     year: 1999,
     monitored: true,
     path: '/movies/The Matrix (1999)',

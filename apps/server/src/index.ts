@@ -126,7 +126,10 @@ import { createEpisodeNamingStore } from './episode-naming/store.js';
 import { createMovieNamingStore } from './movie-naming/store.js';
 import { createMusicNamingStore } from './music-naming/store.js';
 import { createBookNamingStore } from './book-naming/store.js';
-import { runMovieMetadataRefreshJob } from './jobs/movie-metadata-refresh.js';
+import {
+  MOVIE_METADATA_REFRESH_INTERVAL_MS,
+  runMovieMetadataRefreshJob,
+} from './jobs/movie-metadata-refresh.js';
 import {
   TV_METADATA_REFRESH_INTERVAL_MS,
   runTvMetadataRefreshJob,
@@ -677,6 +680,23 @@ async function main(): Promise<void> {
       { every: TV_METADATA_REFRESH_INTERVAL_MS },
       {
         name: JOB_NAMES.tvMetadataRefresh,
+        data: {},
+        opts: { removeOnComplete: true, removeOnFail: true },
+      },
+    );
+  }
+  // Daily movie metadata refresh (#586 review): the movie counterpart of
+  // the TV sweep — as a new scheduler it runs its first job right away on
+  // boot, which is the one post-upgrade refresh that fills existing
+  // movies' wide backdrops, and the cadence keeps the column filled after
+  // that. Only worth scheduling when a provider is configured. Manual
+  // trigger: POST /movies/metadata/refresh.
+  if (movieTmdbProvider !== null) {
+    await queue.upsertJobScheduler(
+      JOB_NAMES.movieMetadataRefresh,
+      { every: MOVIE_METADATA_REFRESH_INTERVAL_MS },
+      {
+        name: JOB_NAMES.movieMetadataRefresh,
         data: {},
         opts: { removeOnComplete: true, removeOnFail: true },
       },

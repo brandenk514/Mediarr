@@ -417,6 +417,81 @@ export const MUSIC_FILE_QUALITY = MUSIC_QUALITY.extend({
 export type MusicFileQuality = z.infer<typeof MUSIC_FILE_QUALITY>;
 
 /**
+ * The wide-artwork sizes (issue #586): the tile size a library grid page
+ * loads, and the larger featured size the home hero and title pop-ups show.
+ * Modules store the bare TMDB backdrop path and build both URLs from it at
+ * serialization time, so a page of 50 tiles never downloads featured-size
+ * pictures. The widths double as the artwork proxy's allow-list (#172).
+ *
+ * The tile width is 780, not a round 300: the wide tiles render 220–360 px
+ * (TileRow.tsx) and most screens are at least 2× that in real pixels, so
+ * 300 looks blurry — 780 is TMDB's next backdrop size up.
+ */
+export const BACKDROP_TILE_WIDTH = 780;
+export const BACKDROP_FEATURED_WIDTH = 1280;
+
+/** A TMDB image URL at one of the documented widths (w780, w1280, ...). */
+export function tmdbImageUrlAt(width: number, path: string): string {
+  return `https://image.tmdb.org/t/p/w${width}${path}`;
+}
+
+/**
+ * The artwork-proxy address for a synced media-server item's image. The
+ * proxy is same-origin, so the session cookie rides along and neither the
+ * media server's address nor its credential reaches the browser (#172).
+ */
+export function mediaServerArtworkUrl(
+  mediaItemId: string,
+  type: 'primary' | 'backdrop',
+  width: number,
+): string {
+  return `/api/v1/media-servers/items/${mediaItemId}/artwork?type=${type}&width=${width}`;
+}
+
+/**
+ * The two backdrop URLs a library or detail DTO carries (issue #586): the
+ * stored TMDB path wins; with none but a synced media-server item that has
+ * a backdrop recorded (`mediaItemBackdropKey` — the synced
+ * media_items.backdrop_key), the item's own backdrop rides the artwork
+ * proxy; with neither, both are null and the web falls back to the poster
+ * on a blurred background.
+ *
+ * The linked item's key gates the proxy URLs: an item without one gets no
+ * URL at all, so the web falls back to the poster directly instead of
+ * learning from a failed picture.
+ */
+export function backdropUrlsFor(source: {
+  backdropPath: string | null;
+  mediaItemId?: string | null;
+  /** The linked item's synced backdrop key; null/empty means no picture. */
+  mediaItemBackdropKey?: string | null;
+}): { backdropUrl: string | null; backdropUrlLarge: string | null } {
+  if (source.backdropPath !== null) {
+    return {
+      backdropUrl: tmdbImageUrlAt(BACKDROP_TILE_WIDTH, source.backdropPath),
+      backdropUrlLarge: tmdbImageUrlAt(BACKDROP_FEATURED_WIDTH, source.backdropPath),
+    };
+  }
+  // Destructured into consts on purpose: tsc narrows a direct check on a
+  // const reference, but not one aliased through a boolean over mutable
+  // object properties — the alias version fails the build with TS2345.
+  const { mediaItemId, mediaItemBackdropKey } = source;
+  if (
+    mediaItemId !== undefined &&
+    mediaItemId !== null &&
+    mediaItemBackdropKey !== undefined &&
+    mediaItemBackdropKey !== null &&
+    mediaItemBackdropKey !== ''
+  ) {
+    return {
+      backdropUrl: mediaServerArtworkUrl(mediaItemId, 'backdrop', BACKDROP_TILE_WIDTH),
+      backdropUrlLarge: mediaServerArtworkUrl(mediaItemId, 'backdrop', BACKDROP_FEATURED_WIDTH),
+    };
+  }
+  return { backdropUrl: null, backdropUrlLarge: null };
+}
+
+/**
  * A tracked movie (M5, issue #35). Movies are flat: the row carries the
  * provider key (null until matched, issue #34), the monitoring flag, and
  * the file state the TV module spreads across episode rows.
@@ -428,6 +503,14 @@ export const MOVIE_DTO = z.object({
   sortTitle: z.string().nullable(),
   overview: z.string().nullable(),
   posterUrl: z.string().nullable(),
+  /**
+   * Wide backdrop for the tile and featured surfaces (#586): the TMDB
+   * backdrop at tile size, or the media-server's own backdrop through the
+   * artwork proxy; null when the title has no backdrop at all.
+   */
+  backdropUrl: z.string().nullable(),
+  /** The same backdrop at featured size (#586); null with `backdropUrl`. */
+  backdropUrlLarge: z.string().nullable(),
   year: z.number().nullable(),
   monitored: z.boolean(),
   /** Movie folder on disk; null until a root folder assigns one. */
@@ -473,6 +556,11 @@ export const MOVIE_METADATA = z.object({
   overview: z.string().nullable(),
   posterUrl: z.string().nullable(),
   backdropUrl: z.string().nullable(),
+  /**
+   * The bare TMDB backdrop image path (#586) — what the refresh stores;
+   * null when TMDB reports no backdrop.
+   */
+  backdropPath: z.string().nullable(),
   /** YYYY-MM-DD, or null when TMDB has no release date. */
   releaseDate: z.string().nullable(),
   /** Runtime in minutes; null when TMDB reports none. */
@@ -576,6 +664,13 @@ export const TV_METADATA_SERIES = z.object({
   title: z.string(),
   overview: z.string().nullable(),
   posterUrl: z.string().nullable(),
+  /** TMDB backdrop at the provider's preview size (#586); null when none. */
+  backdropUrl: z.string().nullable(),
+  /**
+   * The bare TMDB backdrop image path (#586) — what the refresh stores;
+   * null when TMDB reports no backdrop.
+   */
+  backdropPath: z.string().nullable(),
   firstAiredAt: z.string().nullable(),
   /** TMDB status string, e.g. 'Returning Series' or 'Ended'. */
   status: z.string().nullable(),
@@ -610,6 +705,10 @@ export const MOVIE_LIBRARY_ITEM_DTO = z.object({
   tmdbId: z.number().nullable(),
   year: z.number().nullable(),
   posterUrl: z.string().nullable(),
+  /** Wide backdrop at tile size (#586); null when the title has none. */
+  backdropUrl: z.string().nullable(),
+  /** The same backdrop at featured size (#586); null with `backdropUrl`. */
+  backdropUrlLarge: z.string().nullable(),
   monitored: z.boolean(),
   /** Quality profile (issue #37); null → the default profile. */
   qualityProfileId: z.string().nullable(),
@@ -725,6 +824,10 @@ export const TV_SERIES_LIST_ITEM_DTO = z.object({
   /** Profile name for display; null when the series falls back to the default. */
   qualityProfileName: z.string().nullable(),
   posterUrl: z.string().nullable(),
+  /** Wide backdrop at tile size (#586); null when the series has none. */
+  backdropUrl: z.string().nullable(),
+  /** The same backdrop at featured size (#586); null with `backdropUrl`. */
+  backdropUrlLarge: z.string().nullable(),
   /** Provider-defined, e.g. 'Returning Series'; null when unknown. */
   status: z.string().nullable(),
   network: z.string().nullable(),

@@ -49,6 +49,8 @@ export interface TvEpisodeMetadataWrite {
  */
 export interface TvSeriesMetadataValues {
   posterUrl?: string;
+  /** Bare TMDB backdrop image path (#586). */
+  backdropPath?: string;
   overview?: string;
   status?: string;
   network?: string;
@@ -294,6 +296,7 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
     async updateSeriesMetadata(id, values) {
       const set: TvSeriesMetadataValues = {};
       if (values.posterUrl !== undefined) set.posterUrl = values.posterUrl;
+      if (values.backdropPath !== undefined) set.backdropPath = values.backdropPath;
       if (values.overview !== undefined) set.overview = values.overview;
       if (values.status !== undefined) set.status = values.status;
       if (values.network !== undefined) set.network = values.network;

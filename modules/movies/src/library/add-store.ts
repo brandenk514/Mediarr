@@ -22,6 +22,8 @@ export interface MovieTrackedInsert {
   year: number | null;
   overview: string | null;
   posterUrl: string | null;
+  /** Bare TMDB backdrop image path (#586); null when TMDB reports none. */
+  backdropPath: string | null;
   collectionId: string | null;
 }
 
@@ -61,6 +63,7 @@ export function createMovieAddStore(db: MediarrDb): MovieAddStore {
           year: row.year,
           overview: row.overview,
           posterUrl: row.posterUrl,
+          backdropPath: row.backdropPath,
           collectionId: row.collectionId,
           monitored: true,
         })

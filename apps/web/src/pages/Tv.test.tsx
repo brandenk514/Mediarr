@@ -47,6 +47,8 @@ function seriesItem(overrides: Partial<TvSeriesListItemDto> = {}): TvSeriesListI
     qualityProfileId: null,
     qualityProfileName: null,
     posterUrl: null,
+    backdropUrl: null,
+    backdropUrlLarge: null,
     status: 'Returning Series',
     network: 'Netflix',
     firstAiredAt: '2021-10-22T00:00:00.000Z',

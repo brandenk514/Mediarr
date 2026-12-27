@@ -72,11 +72,29 @@ const seriesResponseSchema = z.object({
   name: z.string(),
   overview: nullableString,
   poster_path: nullableString,
+  backdrop_path: nullableString,
   first_air_date: nullableString,
   status: nullableString,
   networks: z.array(z.object({ name: z.string() })).nullish(),
   seasons: z
     .array(z.object({ season_number: z.number(), episode_count: z.number() }))
+    .nullish(),
+  // The appended images (#586 review): asked for with
+  // append_to_response=images&include_image_language=null, so the
+  // language-null entries are the textless backdrops.
+  images: z
+    .object({
+      backdrops: z
+        .array(
+          z.object({
+            file_path: nullableString,
+            iso_639_1: nullableString,
+            vote_count: z.number().nullish(),
+            vote_average: z.number().nullish(),
+          }),
+        )
+        .nullish(),
+    })
     .nullish(),
 });
 
@@ -100,6 +118,34 @@ function toNullable(value: string | null | undefined): string | null {
 
 function toImageUrl(path: string | null): string | null {
   return path === null ? null : `${TMDB_IMAGE_BASE_URL}${path}`;
+}
+
+/**
+ * The textless backdrop wins (#586 review): `backdrop_path` is TMDB's
+ * default and can carry the title drawn into the picture. The
+ * language-null images — what include_image_language=null returns — carry
+ * no text, so the best-voted one stands in: vote_count first, then
+ * vote_average, then the path, so the pick is deterministic.
+ */
+function pickTextlessBackdrop(
+  images: z.infer<typeof seriesResponseSchema>['images'],
+): string | null {
+  let best: { filePath: string; voteCount: number; voteAverage: number } | null = null;
+  for (const backdrop of images?.backdrops ?? []) {
+    if (backdrop.iso_639_1 !== null || backdrop.file_path === null) continue;
+    const voteCount = backdrop.vote_count ?? 0;
+    const voteAverage = backdrop.vote_average ?? 0;
+    const better =
+      best === null ||
+      voteCount > best.voteCount ||
+      (voteCount === best.voteCount &&
+        (voteAverage > best.voteAverage ||
+          (voteAverage === best.voteAverage && backdrop.file_path < best.filePath)));
+    if (better) {
+      best = { filePath: backdrop.file_path, voteCount, voteAverage };
+    }
+  }
+  return best?.filePath ?? null;
 }
 
 /**
@@ -147,12 +193,25 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
     },
 
     async getSeries(tmdbId: number): Promise<TvMetadataSeries | null> {
-      const body = await request(['tv', toPathId(tmdbId, 'series id')], seriesResponseSchema);
+      // The images ride the same request (#586 review):
+      // append_to_response=images with include_image_language=null returns
+      // the language-null backdrops — the ones without the title drawn on
+      // them.
+      const body = await request(['tv', toPathId(tmdbId, 'series id')], seriesResponseSchema, {
+        append_to_response: 'images',
+        include_image_language: 'null',
+      });
+      // The textless backdrop wins; the plain default is the fallback.
+      const backdropPath = pickTextlessBackdrop(body.images) ?? body.backdrop_path;
       return {
         tmdbId: body.id,
         title: body.name,
         overview: body.overview,
         posterUrl: toImageUrl(body.poster_path),
+        backdropUrl: toImageUrl(backdropPath),
+        // The bare path (#586): what the refresh stores, so the serving
+        // layer can build tile- and featured-size URLs from it.
+        backdropPath,
         firstAiredAt: body.first_air_date,
         status: body.status,
         network: body.networks?.[0]?.name ?? null,

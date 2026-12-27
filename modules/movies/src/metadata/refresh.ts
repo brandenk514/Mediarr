@@ -79,6 +79,9 @@ export async function runMovieMetadataRefresh(
       const values: MovieMetadataValues = {};
       if (meta.overview !== null) values.overview = meta.overview;
       if (meta.posterUrl !== null) values.posterUrl = meta.posterUrl;
+      // Wide artwork (#586): write-through like every other value here —
+      // a null from the provider never erases a stored backdrop.
+      if (meta.backdropPath !== null) values.backdropPath = meta.backdropPath;
       // Backfill-only once a file backs the row: its year (#144) wins.
       if (movie.year === null || !movie.hasFile) {
         const year = toReleaseYear(meta.releaseDate);

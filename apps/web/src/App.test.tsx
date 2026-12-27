@@ -41,6 +41,8 @@ const MOVIE: MovieLibraryDetailDto = {
   sortTitle: null,
   overview: null,
   posterUrl: null,
+  backdropUrl: null,
+  backdropUrlLarge: null,
   year: 2021,
   monitored: true,
   path: null,

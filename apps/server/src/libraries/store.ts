@@ -63,7 +63,9 @@ export interface LibraryStore {
    */
   getItemCursors(
     libraryId: string,
-  ): Promise<Map<string, { updatedAt: Date | null; changeKey: string | null }>>;
+  ): Promise<
+    Map<string, { updatedAt: Date | null; changeKey: string | null; backdropKey: string | null }>
+  >;
   /** Insert-or-update by (library, externalId); chunks to protect parameters. */
   upsertItems(libraryId: string, items: DiscoveredItem[]): Promise<void>;
   /**
@@ -152,11 +154,15 @@ export function createLibraryStore(db: MediarrDb): LibraryStore {
           externalId: schema.mediaItems.externalId,
           updatedAt: schema.mediaItems.updatedAt,
           changeKey: schema.mediaItems.changeKey,
+          backdropKey: schema.mediaItems.backdropKey,
         })
         .from(schema.mediaItems)
         .where(eq(schema.mediaItems.mediaLibraryId, libraryId));
       return new Map(
-        rows.map((row) => [row.externalId, { updatedAt: row.updatedAt, changeKey: row.changeKey }]),
+        rows.map((row) => [
+          row.externalId,
+          { updatedAt: row.updatedAt, changeKey: row.changeKey, backdropKey: row.backdropKey },
+        ]),
       );
     },
 
@@ -174,6 +180,7 @@ export function createLibraryStore(db: MediarrDb): LibraryStore {
               year: item.year,
               guid: item.guid,
               thumbKey: item.thumbKey,
+              backdropKey: item.backdropKey,
               addedAt: item.addedAt,
               updatedAt: item.updatedAt,
               changeKey: item.changeKey,
@@ -189,6 +196,7 @@ export function createLibraryStore(db: MediarrDb): LibraryStore {
               year: sql`excluded.year`,
               guid: sql`excluded.guid`,
               thumbKey: sql`excluded.thumb_key`,
+              backdropKey: sql`excluded.backdrop_key`,
               addedAt: sql`excluded.added_at`,
               updatedAt: sql`excluded.updated_at`,
               changeKey: sql`excluded.change_key`,

@@ -29,6 +29,8 @@ export interface MovieCollectionRefRow {
 export interface MovieMetadataValues {
   overview?: string;
   posterUrl?: string;
+  /** Bare TMDB backdrop image path (#586). */
+  backdropPath?: string;
   year?: number;
   collectionId?: string;
 }

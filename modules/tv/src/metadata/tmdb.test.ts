@@ -57,6 +57,7 @@ const SERIES_BODY = {
   name: 'Game of Thrones',
   overview: 'Noble families fight.',
   poster_path: '/poster.jpg',
+  backdrop_path: '/backdrop.jpg',
   first_air_date: '2011-04-17',
   status: 'Ended',
   networks: [{ name: 'HBO' }],
@@ -122,14 +123,21 @@ describe('createTmdbClient — parsing', () => {
   });
 
   it('maps series details with first network and seasons', async () => {
-    const { impl } = fakeFetch([{ status: 200, body: SERIES_BODY }]);
+    const { impl, urls } = fakeFetch([{ status: 200, body: SERIES_BODY }]);
     const series = await client({ fetchImpl: impl }).getSeries(1399);
 
+    // The images request rides along (#586 review): append_to_response and
+    // the language filter come first, the credential is appended last.
+    expect(urls[0]).toBe(
+      'https://api.themoviedb.org/3/tv/1399?append_to_response=images&include_image_language=null&api_key=test-key',
+    );
     expect(series).toEqual({
       tmdbId: 1399,
       title: 'Game of Thrones',
       overview: 'Noble families fight.',
       posterUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
+      backdropUrl: 'https://image.tmdb.org/t/p/w500/backdrop.jpg',
+      backdropPath: '/backdrop.jpg',
       firstAiredAt: '2011-04-17',
       status: 'Ended',
       network: 'HBO',
@@ -147,6 +155,80 @@ describe('createTmdbClient — parsing', () => {
     const series = await client({ fetchImpl: impl }).getSeries(5);
     expect(series?.network).toBeNull();
     expect(series?.seasons).toEqual([]);
+  });
+
+  it('prefers the best-voted textless backdrop over the titled default (#586 review)', async () => {
+    // include_image_language=null returns the language-null entries — the
+    // textless backdrops. The best-voted one wins over backdrop_path,
+    // which can carry the title drawn into the picture.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...SERIES_BODY,
+          images: {
+            backdrops: [
+              // Titled art — high votes but not textless; ignored.
+              { file_path: '/titled.jpg', iso_639_1: 'en', vote_count: 30, vote_average: 5.9 },
+              // Textless but less voted; loses to the better one.
+              { file_path: '/textless-low.jpg', iso_639_1: null, vote_count: 1, vote_average: 5.0 },
+              // The winner.
+              { file_path: '/textless-best.jpg', iso_639_1: null, vote_count: 12, vote_average: 5.5 },
+              // No file path; skipped even with the most votes.
+              { file_path: null, iso_639_1: null, vote_count: 99, vote_average: 6.0 },
+            ],
+          },
+        },
+      },
+    ]);
+    const series = await client({ fetchImpl: impl }).getSeries(1399);
+    expect(series?.backdropPath).toBe('/textless-best.jpg');
+    expect(series?.backdropUrl).toBe('https://image.tmdb.org/t/p/w500/textless-best.jpg');
+  });
+
+  it('falls back to backdrop_path when no textless backdrop exists (#586 review)', async () => {
+    // Every entry carries a language (titled art) or no file path — the
+    // plain default stands in.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...SERIES_BODY,
+          images: {
+            backdrops: [
+              { file_path: '/titled.jpg', iso_639_1: 'en', vote_count: 30, vote_average: 5.9 },
+              { file_path: null, iso_639_1: null, vote_count: 99, vote_average: 6.0 },
+            ],
+          },
+        },
+      },
+    ]);
+    const series = await client({ fetchImpl: impl }).getSeries(1399);
+    expect(series?.backdropPath).toBe('/backdrop.jpg');
+    expect(series?.backdropUrl).toBe('https://image.tmdb.org/t/p/w500/backdrop.jpg');
+  });
+
+  it('breaks textless-backdrop ties deterministically (#586 review)', async () => {
+    // Equal vote counts fall to vote_average, then to the path itself, so
+    // repeated refreshes never flip-flop between two pictures.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          ...SERIES_BODY,
+          images: {
+            backdrops: [
+              { file_path: '/b.jpg', iso_639_1: null, vote_count: 4, vote_average: 5.0 },
+              { file_path: '/a.jpg', iso_639_1: null, vote_count: 4, vote_average: 5.0 },
+              { file_path: '/c.jpg', iso_639_1: null, vote_count: 4, vote_average: 5.2 },
+            ],
+          },
+        },
+      },
+    ]);
+    const series = await client({ fetchImpl: impl }).getSeries(1399);
+    // /c wins on vote_average; /a would win the path tie-break over /b.
+    expect(series?.backdropPath).toBe('/c.jpg');
   });
 
   it('stamps the requested season number onto episodes', async () => {
