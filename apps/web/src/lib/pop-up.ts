@@ -10,6 +10,7 @@ import { matchPath, useLocation, useNavigate, type Location } from 'react-router
 /** The addresses that open as a pop-up, and the library below one opened directly. */
 const LIBRARY_BELOW: Record<string, string> = {
   '/movies/:id': '/movies',
+  '/tv/series/:id': '/tv',
 };
 
 interface PopUpState {

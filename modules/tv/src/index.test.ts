@@ -7,7 +7,7 @@ import type { ModuleContext } from '@mediarr/module-api';
 import type { TvMetadataProvider } from './metadata/types.js';
 import { TvMetadataError } from './metadata/types.js';
 import type { TvCalendarEpisodeRow, TvCalendarStore } from './calendar/store.js';
-import type { TvSeriesStore } from './series/store.js';
+import type { TvSeriesStore, TvSeriesSummaryRow } from './series/store.js';
 import { createTvModule } from './index.js';
 
 // The metadata routes don't touch the module context; a stub satisfies the
@@ -319,6 +319,8 @@ function fakeSeriesStore(overrides: Partial<TvSeriesStore> = {}): TvSeriesStore 
     listSeries: vi.fn().mockResolvedValue([]),
     countSeries: vi.fn().mockResolvedValue(0),
     getSeriesDetail: vi.fn().mockResolvedValue(null),
+    getSeriesSummary: vi.fn().mockResolvedValue(null),
+    listSeasonEpisodes: vi.fn().mockResolvedValue([]),
     ...overrides,
   };
 }
@@ -573,6 +575,92 @@ describe('TV series routes (issue #123)', () => {
       await expect(res.json(), id).resolves.toEqual({ error: 'invalid_series_id' });
     }
     expect(store.getSeriesDetail).not.toHaveBeenCalled();
+  });
+});
+
+describe('a series in parts (issue #590)', () => {
+  const SUMMARY: TvSeriesSummaryRow = {
+    series: {
+      id: SERIES_UUID,
+      title: 'Inside Job',
+      tmdbId: 97727,
+      monitored: true,
+      qualityProfileId: null,
+      qualityProfileName: null,
+      overview: 'A conspiracy-theory action comedy.',
+      posterUrl: null,
+      backdropPath: null,
+      mediaItemId: null,
+      mediaItemBackdropKey: null,
+      status: null,
+      network: null,
+      firstAiredAt: null,
+      path: '/tv/Inside Job',
+      stats: { total: 2, aired: 2, withFile: 1 },
+      bestQuality: null,
+    },
+    seasons: [{ seasonNumber: 1, episodes: 2, missing: 1 }],
+    newestSeason: 1,
+  };
+
+  it('answers the seasons without their episodes', async () => {
+    const store = fakeSeriesStore({ getSeriesSummary: vi.fn().mockResolvedValue(SUMMARY) });
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/series/${SERIES_UUID}/summary`);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({
+      title: 'Inside Job',
+      overview: 'A conspiracy-theory action comedy.',
+      path: '/tv/Inside Job',
+      seasons: [{ seasonNumber: 1, episodes: 2, missing: 1 }],
+      newestSeason: 1,
+    });
+  });
+
+  it('answers one season, also one numbered by its year', async () => {
+    const listSeasonEpisodes = vi.fn().mockResolvedValue([
+      {
+        episodeId: 'ep-1',
+        seasonNumber: 2024,
+        episodeNumber: '1',
+        title: null,
+        airDate: null,
+        stillUrl: null,
+        mediaItemId: null,
+        filePath: null,
+        quality: null,
+        missing: false,
+      },
+    ]);
+    const store = fakeSeriesStore({ listSeasonEpisodes });
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    const res = await fetch(`${url}/series/${SERIES_UUID}/seasons/2024`);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({
+      seasonNumber: 2024,
+      episodes: [{ episodeId: 'ep-1', state: 'notAired' }],
+    });
+    expect(listSeasonEpisodes).toHaveBeenCalledWith(SERIES_UUID, 2024, expect.any(Date));
+  });
+
+  it('answers 404 for an unknown series or season, and 400 for impossible ones', async () => {
+    const store = fakeSeriesStore();
+    const url = await mount(createTvModule({ seriesStore: store }).createRouter(stubCtx));
+
+    for (const [path, status, error] of [
+      [`${SERIES_UUID}/summary`, 404, 'not_found'],
+      [`${SERIES_UUID}/seasons/9`, 404, 'not_found'],
+      ['nothing/summary', 400, 'invalid_series_id'],
+      ['nothing/seasons/1', 400, 'invalid_series_id'],
+      [`${SERIES_UUID}/seasons/-1`, 400, 'invalid_season'],
+      [`${SERIES_UUID}/seasons/one`, 400, 'invalid_season'],
+    ] as const) {
+      const res = await fetch(`${url}/series/${path}`);
+      expect(res.status, path).toBe(status);
+      await expect(res.json(), path).resolves.toEqual({ error });
+    }
   });
 });
 

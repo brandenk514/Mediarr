@@ -4,7 +4,10 @@ import {
   compareEpisodeNumbers,
   groupSeasons,
   pickBestQuality,
+  pickNewestSeason,
+  summarizeSeasons,
   toDetailEpisodeDto,
+  toSeasonDto,
   toSeriesDetailDto,
   toSeriesListItemDto,
   type TvSeriesDetailEpisodeRow,
@@ -360,5 +363,62 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
     // The list-item surface rides along untouched.
     expect(dto.title).toBe('Inside Job');
     expect(dto.stats).toEqual({ total: 1, aired: 1, withFile: 0 });
+  });
+});
+
+describe('a series in parts (issue #590)', () => {
+  const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
+
+  it('counts the episodes and the missing ones per season, specials first', () => {
+    expect(
+      summarizeSeasons([
+        { seasonNumber: 2, missing: true },
+        { seasonNumber: 0, missing: false },
+        { seasonNumber: 1, missing: false },
+        { seasonNumber: 2, missing: false },
+      ]),
+    ).toEqual([
+      { seasonNumber: 0, episodes: 1, missing: 0 },
+      { seasonNumber: 1, episodes: 1, missing: 0 },
+      { seasonNumber: 2, episodes: 2, missing: 1 },
+    ]);
+  });
+
+  it.each([
+    ['the newest episode that has aired', [[1, '2020-01-01'], [2, '2021-01-01'], [3, '2027-06-01']], 2],
+    ['the later of two seasons released on one day', [[2, '2021-01-01'], [1, '2021-01-01']], 2],
+    ['a regular season, though a special is newer', [[1, '2020-01-01'], [0, '2022-01-01']], 1],
+    ['the specials when there is nothing else', [[0, '2022-01-01']], 0],
+    ['the first season before anything has aired', [[2, null], [1, '2027-01-01']], 1],
+    ['no season without episodes', [], null],
+  ] as [string, [number, string | null][], number | null][])('opens on %s', (_name, rows, season) => {
+    const episodes = rows.map(([seasonNumber, date]) => ({
+      seasonNumber,
+      airDate: date === null ? null : day(date),
+    }));
+    expect(pickNewestSeason(episodes, NOW)).toBe(season);
+  });
+
+  it('gives each episode of a season one state, in display order', () => {
+    const past = day('2026-01-01');
+    const season = toSeasonDto(
+      1,
+      [
+        { ...detailEpisodeRow({ episodeNumber: '10', airDate: null }), missing: false },
+        { ...detailEpisodeRow({ episodeNumber: '2', airDate: past }), missing: true },
+        { ...detailEpisodeRow({ episodeNumber: '3', airDate: past }), missing: false },
+        { ...detailEpisodeRow({ episodeNumber: '4', airDate: day('2027-01-01') }), missing: false },
+        // A file counts, whatever the date says.
+        { ...detailEpisodeRow({ episodeNumber: '1', airDate: null, mediaItemId: 'mi' }), missing: false },
+      ],
+      NOW,
+    );
+    expect(season.episodes.map((episode) => [episode.episodeNumber, episode.state])).toEqual([
+      ['1', 'inLibrary'],
+      ['2', 'missing'],
+      ['3', 'untracked'],
+      ['4', 'notAired'],
+      ['10', 'notAired'],
+    ]);
   });
 });

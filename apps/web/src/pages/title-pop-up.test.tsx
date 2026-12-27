@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { MovieLibraryDetailDto, MovieLibraryItemDto } from '@mediarr/shared';
+import type { MovieLibraryDetailDto, MovieLibraryItemDto, TvSeriesListItemDto } from '@mediarr/shared';
 import App from '../App';
 import { TitleLink } from '../components/TitleLink';
 import { api, ApiError } from '../lib/api';
@@ -17,6 +17,9 @@ vi.mock('../lib/api', async (importOriginal) => {
       moduleVisibility: vi.fn(),
       home: vi.fn(),
       search: vi.fn(),
+      tvSeries: vi.fn(),
+      tvSeriesSummary: vi.fn(),
+      tvSeriesSeason: vi.fn(),
       movieLibrary: vi.fn(),
       movieLibraryDetail: vi.fn(),
       movieGrabs: vi.fn(),
@@ -206,6 +209,48 @@ describe('a title opened directly', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(address()).toBe('/movies/nothing');
     await waitFor(() => expect(document.title).toBe('Page not found · Mediarr'));
+  });
+});
+
+describe('a series', () => {
+  const HOLMES: TvSeriesListItemDto = {
+    id: 'holmes', title: 'Sherlock Holmes', tmdbId: 1, monitored: true, qualityProfileId: null,
+    qualityProfileName: null, posterUrl: null, backdropUrl: null, backdropUrlLarge: null,
+    status: null, network: null, firstAiredAt: null,
+    stats: { total: 0, aired: 0, withFile: 0 }, bestQuality: null,
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.tvSeries).mockResolvedValue({ series: [HOLMES], total: 1 });
+    vi.mocked(api.tvSeriesSummary).mockImplementation(async (id) => {
+      if (id !== HOLMES.id) throw new ApiError(404, { error: 'not_found' });
+      return { ...HOLMES, overview: null, path: null, seasons: [], newestSeason: null };
+    });
+  });
+
+  it('opens over the list it was picked from', async () => {
+    const user = openAt('/tv?q=holmes');
+    const link = await screen.findByRole('link', { name: /Sherlock Holmes/ });
+    await user.click(link);
+    await popUp('Sherlock Holmes');
+    expect(address()).toBe('/tv/series/holmes');
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe('/tv?q=holmes');
+    expect(link).toHaveFocus();
+  });
+
+  it('opens from its address, over the TV library', async () => {
+    const user = openAt('/tv/series/holmes');
+    await popUp('Sherlock Holmes');
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe('/tv');
+  });
+
+  it('shows the "not found" page when there is no such series', async () => {
+    openAt('/tv/series/nothing');
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
   });
 });
 

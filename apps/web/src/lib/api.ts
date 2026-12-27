@@ -77,8 +77,9 @@ import type {
   TvMetadataSearchHit,
   TvMissingResponse,
   TvQualityProfileDto,
-  TvSeriesDetailDto,
   TvSeriesListResponse,
+  TvSeriesSeasonDto,
+  TvSeriesSummaryDto,
   UserDto,
 } from '@mediarr/shared';
 
@@ -340,13 +341,17 @@ export const api = {
   // Series library grid (issue #124).
   tvSeries: (query: ListQuery) =>
     request<TvSeriesListResponse>(`/api/v1/modules/tv/series${listParams(query)}`),
-  // Series detail + management (issue #125). The detail read and the TMDB
+  // Series pop-up + management (issues #125, #590). The reads and the TMDB
   // search are user-scoped (module router); the three mutations are
   // admin-only under /api/v1/tv. Identify conflicts answer 409 with
   // already_matched / tmdb_id_conflict; a null profileId resets the series
   // to the seeded default profile.
-  tvSeriesDetail: (id: string) =>
-    request<TvSeriesDetailDto>(`/api/v1/modules/tv/series/${encodeURIComponent(id)}`),
+  tvSeriesSummary: (id: string) =>
+    request<TvSeriesSummaryDto>(`/api/v1/modules/tv/series/${encodeURIComponent(id)}/summary`),
+  tvSeriesSeason: (id: string, season: number) =>
+    request<TvSeriesSeasonDto>(
+      `/api/v1/modules/tv/series/${encodeURIComponent(id)}/seasons/${season}`,
+    ),
   tvMetadataSearch: (q: string) =>
     request<TvMetadataSearchHit[]>(
       `/api/v1/modules/tv/metadata/search?q=${encodeURIComponent(q)}`,

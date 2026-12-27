@@ -63,7 +63,6 @@ function Pages() {
             <Route index element={<Home />} />
             <Route path="search" element={<Search />} />
             <Route path="tv" element={<Tv />} />
-            <Route path="tv/series/:id" element={<TvSeriesDetail />} />
             <Route path="movies" element={<Movies />} />
             <Route path="music" element={<Music />} />
             <Route path="music/artists/:id" element={<ArtistDetail />} />
@@ -101,6 +100,7 @@ function Pages() {
       {popUp && (
         <Routes>
           <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
+          <Route path="tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
         </Routes>
       )}
     </>
