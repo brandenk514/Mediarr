@@ -3,7 +3,7 @@ import { IconButton } from './Button';
 import { BackIcon, ForwardIcon } from './icons';
 import type { TileShape } from './PosterTile';
 
-const TILE_WIDTH: Record<TileShape, string> = {
+export const TILE_WIDTH: Record<TileShape, string> = {
   wide: 'w-[clamp(220px,20.6vw,360px)]',
   square: 'w-[clamp(150px,13.6vw,240px)]',
   book: 'w-[clamp(140px,12.4vw,220px)]',
@@ -21,8 +21,8 @@ export function TileRow({
   children,
 }: {
   title: string;
-  /** Sets the width of the tiles; a row holds one shape. */
-  shape: TileShape;
+  /** Sets the width of the tiles. Without it each child brings its own, from `TILE_WIDTH`. */
+  shape?: TileShape;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -85,7 +85,7 @@ export function TileRow({
         className="relative flex snap-x snap-proximity scroll-px-gutter items-start gap-2.5 overflow-x-auto px-gutter py-3 [scrollbar-width:none] motion-safe:scroll-smooth [&::-webkit-scrollbar]:hidden"
       >
         {Children.map(children, (tile) => (
-          <li className={`shrink-0 snap-start ${TILE_WIDTH[shape]}`}>{tile}</li>
+          <li className={`shrink-0 snap-start ${shape ? TILE_WIDTH[shape] : ''}`}>{tile}</li>
         ))}
       </ul>
     </section>

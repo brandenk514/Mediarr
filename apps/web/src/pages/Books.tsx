@@ -1,7 +1,7 @@
-import type { BookAuthorDto, BookWantedEditionDto } from '@mediarr/shared';
+import { authorPhotoUrl, type BookAuthorDto, type BookWantedEditionDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { ArtworkImage } from '../components/ArtworkImage';
-import { authorPhotoUrl, bookQualityBadgeText, wantedEditionLabel } from './book-helpers';
+import { bookQualityBadgeText, wantedEditionLabel } from './book-helpers';
 import { ListLink } from '../components/ListLink';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';

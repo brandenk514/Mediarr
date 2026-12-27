@@ -7,7 +7,6 @@ import type {
   HomeResponseDto,
   HomeRowId,
   HomeTitleDto,
-  HomeTitleKind,
 } from '@mediarr/shared';
 import { buttonClass } from '../components/Button';
 import { InfoIcon } from '../components/icons';
@@ -17,6 +16,7 @@ import { TileRow } from '../components/TileRow';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { usePageTitle } from '../lib/page-title';
+import { kindText, titleAddress } from '../lib/titles';
 
 const ROW_SHAPE: Record<HomeRowId, TileShape> = {
   'recent-series': 'wide',
@@ -38,27 +38,8 @@ function rowText(t: TFunction, id: HomeRowId): { title: string; error: string } 
   }
 }
 
-/** The title's own page, until its pop-up replaces it (#589 to #591). */
-function titleAddress(kind: HomeTitleKind, id: string): string {
-  switch (kind) {
-    case 'series':
-      return `/tv/series/${id}`;
-    case 'movie':
-      return `/movies/${id}`;
-    case 'album':
-      return `/music/albums/${id}`;
-    case 'book':
-      return `/books/books/${id}`;
-  }
-}
-
 function facts(t: TFunction, { kind, year, seasons, resolution }: HomeFeaturedDto): string[] {
-  const parts: string[] = [];
-  if (kind === 'series') {
-    parts.push(year === null ? t('home.featured.series') : t('home.featured.seriesFrom', { year }));
-  } else {
-    parts.push(year === null ? t('home.featured.movie') : t('home.featured.movieFrom', { year }));
-  }
+  const parts = [kindText(t, kind, year)];
   if (seasons) parts.push(t('home.featured.seasons', { count: seasons }));
   if (resolution !== null) parts.push(resolution);
   return parts;

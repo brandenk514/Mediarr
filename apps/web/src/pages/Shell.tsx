@@ -1,10 +1,13 @@
 import { useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet } from 'react-router-dom';
+import { NavSearch } from '../components/NavSearch';
 import { TopNav, type NavItem } from '../components/TopNav';
 import { buttonClass } from '../components/Button';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
+import { useLibrarySearch } from '../lib/library-search';
+import { SEARCH_MAX_LENGTH } from '../lib/list-params';
 
 // No games entry until M15 lands the real module — the stub was removed
 // with #213, not hidden behind the visibility setting (#166).
@@ -31,6 +34,7 @@ export default function Shell() {
     (item) => item.moduleId === undefined || !hidden.includes(item.moduleId),
   );
   const mainRef = useRef<HTMLElement>(null);
+  const search = useLibrarySearch();
 
   return (
     <div className="group/shell relative min-h-screen">
@@ -45,7 +49,23 @@ export default function Shell() {
       >
         Skip to content
       </a>
-      <TopNav items={items} user={user} onSignOut={() => void logout()} />
+      <TopNav
+        items={items}
+        user={user}
+        onSignOut={() => void logout()}
+        search={
+          <NavSearch
+            value={search.text}
+            onChange={search.change}
+            onSubmit={() => {
+              search.submit();
+              // On to the results, which also puts a phone's keyboard away.
+              mainRef.current?.focus();
+            }}
+            maxLength={SEARCH_MAX_LENGTH}
+          />
+        }
+      />
       <main
         ref={mainRef}
         id="content"
