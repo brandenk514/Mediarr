@@ -74,10 +74,18 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   row with `gone_at` is gone; `missing_since` alone may be a bad mount. To scan
   one folder, call `LibraryScanTrigger.scanFolder`. Work that adds rows itself
   sets `last_seen_at` to now, or a scan that is running takes them for missing.
+- **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
+  file once into `library_file_details`. For a player, call
+  `FileReader.details(fileId)`, which reads the file at once if need be. To read
+  more from a file, extend `ffprobe.ts` and raise `READER_VERSION`; do not probe
+  files elsewhere. ffmpeg's programs are run through `media-files/run-tool.ts`
+  with the open file from `MediaFileAccess.open()`: a path, or the `file`
+  protocol, would let a playlist open other files.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared
-  worker runs two jobs at a time. Add new queues to `QUEUE_NAMES`.
+  worker runs two jobs at a time. Other long jobs
+  on media files join `MEDIA_FILE_QUEUE_NAME`. Add new queues to `QUEUE_NAMES`.
 - **API**: everything under `/api/v1`. DTOs and request schemas live in
   `packages/shared` — change them there, both sides follow.
 - **Migrations**: Drizzle Kit generates SQL into `packages/db/drizzle/`

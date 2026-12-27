@@ -69,8 +69,8 @@ RUN chmod -R a+rX /app
 # backup job pre-checks the version and reports server_version_mismatch instead
 # of failing mid-dump. The backup directory is the node user's alone and a named
 # volume seeded from it inherits that ownership.
-COPY --chmod=644 docker/apt.postgresql.org.asc /usr/local/share/keyrings/
-RUN echo 'deb [signed-by=/usr/local/share/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main' \
+COPY --chmod=644 docker/apt.postgresql.org.asc /etc/apt/keyrings/
+RUN echo 'deb [signed-by=/etc/apt/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main' \
     > /etc/apt/sources.list.d/pgdg.list \
   && apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg postgresql-client-18 \

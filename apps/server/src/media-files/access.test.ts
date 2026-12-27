@@ -2,7 +2,7 @@
  * Runs against real temp directories: symlinks and errno values only prove
  * themselves on an actual filesystem.
  */
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -153,5 +153,42 @@ describe('mediaFileErrorBody', () => {
     const error = new MediaFileError('folder_unresponsive');
     expect(mediaFileErrorBody(error, 'admin')).toEqual({ error: 'folder_unresponsive' });
     expect(mediaFileErrorBody(error, 'user')).toEqual({ error: 'file_unreachable' });
+  });
+});
+
+describe('open', () => {
+  it('opens the file for reading, with the facts of what it opened', async () => {
+    const file = join(media, 'Show', 'S01E01.mkv');
+    const { handle, ...facts } = await accessTo(media).open(file);
+    try {
+      expect(await handle.readFile('utf8')).toBe('video');
+      expect(facts).toMatchObject({ path: file, size: 5, inode: String((await stat(file)).ino) });
+      await expect(handle.write('x')).rejects.toThrow();
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('refuses what resolve refuses', async () => {
+    const link = join(media, 'Show', 'link.mkv');
+    await symlink(join(base, 'media-private', 'secret.txt'), link);
+    expect(await codeOf(accessTo(media).open(link))).toBe('file_outside_root_folder');
+    expect(await codeOf(accessTo(media).open(join(media, 'Show')))).toBe('not_a_file');
+    expect(await codeOf(accessTo(media).open(join(media, 'none.mkv')))).toBe('file_not_found');
+  });
+
+  it('closes a file that was opened after the gate gave up on it', async () => {
+    let finished: Promise<unknown> = Promise.resolve();
+    const gate: FsGate = {
+      run: async (_folder, task) => {
+        // As with a drive that answers too late.
+        finished = new Promise((resolve) => setTimeout(resolve, 20)).then(task);
+        finished.catch(() => undefined);
+        throw new FsGateError('unresponsive');
+      },
+    };
+    const opening = accessTo(media, gate).open(join(media, 'Show', 'S01E01.mkv'));
+    expect(await codeOf(opening)).toBe('folder_unresponsive');
+    await expect(finished).rejects.toBeInstanceOf(MediaFileError);
   });
 });
