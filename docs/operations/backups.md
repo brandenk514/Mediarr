@@ -8,15 +8,19 @@ rebuildable runtime state. Backing the instance up therefore means one
 
 | Store | Contents | Back it up? |
 |---|---|---|
-| Postgres | Users and roles, media libraries and imported items, metadata, module settings (quality profiles, naming), media-server registrations with **encrypted** credentials, health history. | **Yes — this is the backup.** |
-| `.env` | `CREDENTIAL_KEY` (the AES-256-GCM key decrypting stored media-server credentials), `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, pins. | **Yes — keep it with your backups, offline.** |
+| Postgres | Users and roles, media libraries and imported items, metadata, module settings (quality profiles, naming), media-server, indexer, and download-client registrations with **encrypted** credentials (tokens, API keys, passwords), health history. | **Yes — this is the backup.** |
+| `.env` | `CREDENTIAL_KEY` (the AES-256-GCM key decrypting every stored credential — media-server tokens, indexer API keys, download-client passwords), `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, pins. | **Yes — keep it with your backups, offline.** |
 | Redis | Login sessions (7-day TTL), BullMQ job queues, caches. | No — losing it means users sign in again and in-flight jobs need re-triggering. Nothing durable is only in Redis. |
 | Your media files | The actual library files, served by Plex/Jellyfin. | Not by Mediarr — back them up with whatever protects your media servers. |
 
 ::: warning `CREDENTIAL_KEY` is not in the database.
-The encrypted credentials in Postgres are useless without the key from
-`.env`. Lose the key and you must re-enter every media-server credential;
-lose the database and the re-entry is the least of it. Treat `.env` as a
+The encrypted credentials in Postgres — media-server tokens, indexer API
+keys, download-client passwords — are useless without the key from `.env`.
+Lose the key and you must re-enter every one of them; lose the database
+and the re-entry is the least of it. The restore command (#569) reports
+how many restored credentials still decrypt with the key you give it —
+counts only, never the secrets — so a key that does not match the backup's
+origin machine shows up as a count below the total. Treat `.env` as a
 secret and store it somewhere durable.
 :::
 
@@ -66,35 +70,114 @@ complete and is never deleted.
 
 ## Restore
 
-To restore into a fresh or existing volume:
+The server image ships the restore command (#569): it restores one of the
+custom-format backups from `BACKUP_DIR` into the database named by
+`DATABASE_URL`. Run it while the server is stopped — a restore replaces the
+database under a running server, so there is deliberately no restore in the
+UI.
+
+### Restore a built-in backup
 
 ```bash
-# 1. Stop the app (keep postgres/redis running for the restore itself)
+# 1. Stop the app (postgres and redis keep running — the command needs them)
 docker compose stop server web
 
-# 2. Recreate an empty database and restore the dump
-docker compose exec -T postgres psql -U mediarr -c 'DROP DATABASE IF EXISTS mediarr WITH (FORCE)'
-docker compose exec -T postgres psql -U mediarr -c 'CREATE DATABASE mediarr OWNER mediarr'
-docker compose exec -T postgres psql -U mediarr mediarr < mediarr-backup-YYYYMMDD.sql
+# 2. Restore; the name is one GET /api/v1/backups lists
+docker compose run --rm server node apps/server/dist/restore.js backup-20261227T021617Z.dump
 
-# 3. Bring the stack back up (pending migrations apply on boot — a restore
-#    from an older dump lands on the older schema and migrates forward)
+# 3. Bring the stack back up — an older backup lands on the older schema,
+#    and the pending migrations apply on boot
 docker compose up -d
 ```
+
+The command checks everything before `pg_restore` touches anything, and
+says so when it refuses:
+
+- It refuses a name that is not a server-generated `backup-<stamp>.dump`,
+  a backup that is not in `BACKUP_DIR`, and an archive that does not parse —
+  a damaged file never reaches the database.
+- It refuses a backup whose manifest records a schema **newer** than the
+  running Mediarr: that backup came from a newer version this install could
+  not run, let alone migrate. An **older** backup is fine — it lands on the
+  older schema on purpose and the server migrates it forward at the next
+  start.
+- It refuses while any other connection holds the target database, so a
+  server you forgot to stop cannot be restored under
+  (`restore_database_connected`).
+- It asks before replacing a database that is **not empty** (`--yes` skips
+  the asking); an empty database restores without asking.
+- The restore itself runs in a **single transaction** with `--clean
+  --if-exists`: a failure halfway rolls the whole thing back and the old
+  data stays in place. On failure the command prints pg_restore's own
+  error, which cannot contain the database password — the connection rides
+  in the libpq environment, never an argument or a log line.
+- Afterwards it **clears Redis**: login sessions are removed and the job
+  queue is emptied, so everyone signs in again and no queued job survives
+  pointing at a row the restore replaced.
+- It **reports the stored credentials**: how many still decrypt with the
+  current `CREDENTIAL_KEY`, as counts only. A count below the total means
+  the key does not match the backup's origin machine — re-enter the rest
+  in Settings.
 
 If you are also rolling the *image* back, set `MEDIARR_VERSION` to the
 previous release first — see [upgrades & rollbacks](/operations/upgrades#rolling-back).
 
+### Restore a manual plain-SQL dump
+
+The manual `pg_dump` flow above writes plain SQL; that dump comes back
+through `psql`, not the command:
+
+```bash
+docker compose stop server web
+docker compose exec -T postgres psql -U mediarr -c 'DROP DATABASE IF EXISTS mediarr WITH (FORCE)'
+docker compose exec -T postgres psql -U mediarr -c 'CREATE DATABASE mediarr OWNER mediarr'
+docker compose exec -T postgres psql -U mediarr mediarr < mediarr-backup-YYYYMMDD.sql
+docker compose up -d
+```
+
+## Move an install to another machine
+
+The database dump plus the `.env` is the whole install:
+
+1. Copy a backup off the old machine — the dump-download route
+   (`GET /api/v1/backups/:name/download`) or the dump file out of the
+   `backups` volume. Copy the `.json` manifest beside it too: a dump
+   without its manifest is still listed and restorable, but its version
+   stamps stay unknown and the newer-schema guard cannot run.
+2. On the new machine, write the `.env` first — reuse the old machine's
+   `CREDENTIAL_KEY`, or the stored credentials no longer decrypt and the
+   restore command reports exactly how many survived.
+3. Bring the stack up (`docker compose up -d`), then copy the dump into the
+   backups volume: `docker compose cp backup-20261227T021617Z.dump
+   server:/var/backups/mediarr/` (the `.json` beside it as well).
+4. Stop the app and run the restore command as above, then
+   `docker compose up -d`. The fresh database holds the bootstrap admin by
+   now, so the command asks once before replacing it — or pass `--yes`.
+5. Sign in with the **old** machine's passwords: the restored users table
+   is not empty, so the new machine's `ADMIN_USERNAME`/`ADMIN_PASSWORD`
+   bootstrap is skipped.
+
 ## Test your restores
 
-A backup you have never restored is a hypothesis. Periodically (a quarterly
-restore drill is a reasonable cadence) restore into a throwaway stack —
-`docker compose -p mediarr-drill ...` on different ports — and confirm you
-can sign in and see your libraries.
+A backup you have never restored is a hypothesis. CI restores on every pull
+request (#569): a backup made through the API comes back into an empty
+stack with sign-in and browsing verified, a damaged file and a
+newer-version backup are refused with the database unchanged, a restore
+that fails halfway provably rolls back, the command refuses while the
+server is still connected, and the upgrade guard restores the previous
+release's schema and migrates it forward. That covers the code path — not
+your data.
+
+Periodically (a quarterly restore drill is a reasonable cadence) restore
+one of your real backups into a throwaway stack — `docker compose -p
+mediarr-drill ...` on different ports — and confirm you can sign in and
+see your libraries.
 
 ::: tip
-`pg_dump` ships with the Postgres 18 image the stack runs, so no extra
-tooling is needed. For point-in-time recovery or larger installs,
-`pg_dump --format=custom` (`-Fc`) plus `pg_restore` gives you parallel
-restore and selective object recovery.
+The server image ships the Postgres 18 client tools (`pg_dump`,
+`pg_restore`), so the backup job and the restore command need no extra
+tooling on the host. The restore runs single-threaded and in one
+transaction on purpose: a failure rolls the whole thing back. For selective
+object recovery from a custom-format dump, use `pg_restore -t` yourself —
+but then you own the consistency.
 :::

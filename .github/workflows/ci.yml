@@ -153,6 +153,84 @@ jobs:
         run: |
           npm ci
           npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @mediarr/queue -w @mediarr/tmdb -w @mediarr/module-tv -w @mediarr/module-movies -w @mediarr/module-music -w @mediarr/module-books -w @mediarr/server
+      # Restore guard, second half (issue #569): this job already builds the
+      # previous release's schema; here that schema gets dumped and comes back
+      # through the restore command into a fresh database — the manifest-less
+      # dump a backup copied from another machine looks like — and the server
+      # then migrates the restored database forward on startup, the documented
+      # "an older schema is fine" path.
+      - name: Restore a backup of the previous release's schema (#569)
+        env:
+          N1_COUNT: ${{ steps.n1-count.outputs.count }}
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/mediarr-restore
+          # The runner's own pg_dump may be older than the postgres 18 the
+          # service runs; dump through the same image, so client and server
+          # majors always match.
+          docker run --rm --network host -e PGPASSWORD=mediarr postgres:18-alpine \
+            pg_dump --format=custom --no-password -U mediarr -h localhost -d mediarr \
+            > /tmp/mediarr-restore/backup-20200101T000000Z.dump
+          if [ ! -s /tmp/mediarr-restore/backup-20200101T000000Z.dump ]; then
+            echo "::error::The N-1 dump came out empty"
+            exit 1
+          fi
+          psql "$DATABASE_URL" -c 'CREATE DATABASE mediarr_n1_restore OWNER mediarr'
+          code=0
+          # The restore command itself runs in a container carrying the same
+          # postgres 18 client the server image ships: the runner's own
+          # pg_restore is 16, and pg_restore 16 refuses the archive format
+          # pg_dump 18 writes ("unsupported version (1.16) in file header").
+          out=$(docker run --rm --network host \
+            -v "$PWD:/src" -w /src \
+            -v /tmp/mediarr-restore:/tmp/mediarr-restore \
+            -e DATABASE_URL=postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore \
+            -e REDIS_URL=redis://localhost:6379 -e BACKUP_DIR=/tmp/mediarr-restore \
+            node:26-alpine sh -c \
+            'apk add --no-cache postgresql18-client && node apps/server/dist/restore.js backup-20200101T000000Z.dump' 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -ne 0 ]; then
+            echo "::error::The previous release's backup did not restore"
+            exit 1
+          fi
+          # pg_dump wrote the file directly: no manifest, so the command had
+          # to restore on the file alone and warn about the unknown version.
+          if ! grep -q 'schema version is unknown' <<< "$out"; then
+            echo "::error::The manifest-less dump did not warn about its unknown version"
+            exit 1
+          fi
+          schema=$(psql postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore -tAc 'select count(*) from drizzle.__drizzle_migrations')
+          if [ "$schema" != "$N1_COUNT" ]; then
+            echo "::error::Restored schema v$schema, the previous release carried v$N1_COUNT"
+            exit 1
+          fi
+          # The server applies the N-1 -> N migrations itself at startup, then
+          # must come up healthy and accept the bootstrapped admin.
+          DATABASE_URL=postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore \
+            REDIS_URL=redis://localhost:6379 PORT=3102 \
+            ADMIN_USERNAME=n1-restore-ci ADMIN_PASSWORD=n1-restore-ci-check \
+            node apps/server/dist/index.js > n1-server.log 2>&1 &
+          echo $! > n1-server.pid
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://localhost:3102/api/v1/health && break
+            sleep 1
+          done
+          if ! curl -fsS -o /dev/null http://localhost:3102/api/v1/health; then
+            echo "::error::The server did not come up against the restored previous-release database"
+            cat n1-server.log
+            exit 1
+          fi
+          after=$(psql postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore -tAc 'select count(*) from drizzle.__drizzle_migrations')
+          files=$(find packages/db/drizzle -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')
+          if [ "$after" != "$files" ]; then
+            echo "::error::Migrated to v$after but the source tree carries $files"
+            exit 1
+          fi
+          login=$(curl -fsS -X POST -H 'content-type: application/json' \
+            -d '{"username":"n1-restore-ci","password":"n1-restore-ci-check"}' \
+            http://localhost:3102/api/v1/auth/login)
+          echo "login round-trip ok for user: $(echo "$login" | jq -r '.user.username')"
+          kill "$(cat n1-server.pid)" 2>/dev/null || true
       - name: Boot the upgraded server (applies N-1 -> N migrations itself)
         env:
           DATABASE_URL: postgres://mediarr:mediarr@localhost:5432/mediarr
@@ -200,10 +278,339 @@ jobs:
           fi
       - name: Dump server log on failure
         if: failure()
-        run: cat server.log
+        run: |
+          cat server.log
+          echo '--- the previous-release restore server log:'
+          cat n1-server.log 2>/dev/null || true
       - name: Stop the server
         if: always()
-        run: kill "$(cat server.pid)" 2>/dev/null || true
+        run: |
+          kill "$(cat server.pid)" 2>/dev/null || true
+          kill "$(cat n1-server.pid)" 2>/dev/null || true
+
+  # Restore guard (issue #569): the backup #568 writes must come back
+  # through the documented command — into an empty stack, with sign-in and
+  # browsing still working — and every refusal must leave the database
+  # exactly as it was. Everything database-side runs inside the server
+  # image: the runner's own PostgreSQL clients are 16, and both pg_dump 16
+  # and pg_restore 16 refuse the format the postgres 18 service and its
+  # dump produce, so the image's postgresql18-client tools do the real
+  # work — exactly the toolchain production runs.
+  restore:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: mediarr
+          # Distinctive on purpose: every restore command's output is
+          # grepped for it, proving the database password never reaches a
+          # log line. It only ever travels in the libpq environment.
+          POSTGRES_PASSWORD: ci-restore-secret-pw
+          POSTGRES_DB: mediarr
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mediarr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr
+      REDIS_URL: redis://localhost:6379
+      BACKUP_DIR: /tmp/mediarr-backups
+      # Throwaway CI key: the valid 64-hex shape, never a real secret.
+      CREDENTIAL_KEY: '1111111111111111111111111111111111111111111111111111111111111111'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the server image
+        run: docker build -f Dockerfile.server -t mediarr-server-restore:ci .
+      - name: Take a backup through the API (#568's flow, inside the image)
+        run: |
+          set -uo pipefail
+          mkdir -p "$BACKUP_DIR"
+          # The container's node user must be able to write the mounted
+          # directory; the runner user owns it and the two uids differ.
+          chmod 777 "$BACKUP_DIR"
+          docker run -d --name mediarr-restore-source --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY -e PORT=3001 \
+            -e ADMIN_USERNAME=restore-ci -e ADMIN_PASSWORD=restore-ci-check \
+            mediarr-server-restore:ci
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://localhost:3001/api/v1/health && break
+            sleep 1
+          done
+          if ! curl -fsS -o /dev/null http://localhost:3001/api/v1/health; then
+            echo "::error::The source server did not come up"
+            docker logs mediarr-restore-source
+            exit 1
+          fi
+          curl -fsS -c /tmp/mediarr-cookies.txt -X POST -H 'content-type: application/json' \
+            -d '{"username":"restore-ci","password":"restore-ci-check"}' \
+            http://localhost:3001/api/v1/auth/login > /dev/null
+          curl -fsS -b /tmp/mediarr-cookies.txt -X POST http://localhost:3001/api/v1/backups > /dev/null
+          count=0
+          for _ in $(seq 1 60); do
+            listing=$(curl -fsS -b /tmp/mediarr-cookies.txt http://localhost:3001/api/v1/backups)
+            count=$(jq -r 'length' <<< "$listing" 2>/dev/null || echo 0)
+            [ "$count" -ge 1 ] && break
+            sleep 1
+          done
+          if [ "$count" -lt 1 ]; then
+            echo "::error::The backup never appeared in GET /api/v1/backups"
+            exit 1
+          fi
+          name=$(jq -r '.[0].name' <<< "$listing")
+          echo "BACKUP_NAME=$name" >> "$GITHUB_ENV"
+          echo "backup: $name, manifest schema v$(jq -r '.[0].schemaVersion' <<< "$listing")"
+      - name: Redis holds the pre-restore world (a session and queue keys)
+        run: |
+          sessions=$(docker run --rm --network host redis:8-alpine \
+            redis-cli -u redis://localhost:6379 --scan --pattern 'session:*' | wc -l | tr -d ' ')
+          jobs=$(docker run --rm --network host redis:8-alpine \
+            redis-cli -u redis://localhost:6379 --scan --pattern 'bull:*' | wc -l | tr -d ' ')
+          echo "redis before the restore: $sessions session(s), $jobs queue key(s)"
+          if [ "$sessions" -lt 1 ] || [ "$jobs" -lt 1 ]; then
+            echo "::error::The restore flush would have nothing provable to flush"
+            exit 1
+          fi
+      - name: The command refuses while the server is still connected (#569)
+        run: |
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js "$BACKUP_NAME" 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::The restore ran while the server held the database"
+            exit 1
+          fi
+          grep -q 'restore_database_connected' <<< "$out" || {
+            echo "::error::The refusal was not the connected-database guard"
+            exit 1
+          }
+          if grep -q 'ci-restore-secret-pw' <<< "$out"; then
+            echo "::error::The database password reached the command output"
+            exit 1
+          fi
+          users=$(psql "$DATABASE_URL" -tAc 'select count(*) from users')
+          if [ "$users" != 1 ]; then
+            echo "::error::The live database changed during the refusal: $users user(s)"
+            exit 1
+          fi
+      - name: Stop the source server
+        run: docker rm -f mediarr-restore-source
+      - name: A backup restores into an empty database (#569)
+        run: |
+          set -uo pipefail
+          psql "$DATABASE_URL" -c 'CREATE DATABASE mediarr_restore OWNER mediarr'
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_restore \
+            -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js "$BACKUP_NAME" 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -ne 0 ]; then
+            echo "::error::The restore into the empty database failed"
+            exit 1
+          fi
+          grep -q 'the database is restored' <<< "$out" || {
+            echo "::error::The success report is missing"
+            exit 1
+          }
+          if grep -q 'ci-restore-secret-pw' <<< "$out"; then
+            echo "::error::The database password reached the command output"
+            exit 1
+          fi
+          restore_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_restore
+          schema=$(psql "$restore_url" -tAc 'select count(*) from drizzle.__drizzle_migrations')
+          files=$(find packages/db/drizzle -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')
+          if [ "$schema" != "$files" ]; then
+            echo "::error::Restored schema v$schema but the source tree carries v$files"
+            exit 1
+          fi
+          users=$(psql "$restore_url" -tAc 'select count(*) from users')
+          if [ "$users" != 1 ]; then
+            echo "::error::The restored database carries $users user(s), expected the backed-up one"
+            exit 1
+          fi
+          sessions=$(docker run --rm --network host redis:8-alpine \
+            redis-cli -u redis://localhost:6379 --scan --pattern 'session:*' | wc -l | tr -d ' ')
+          jobs=$(docker run --rm --network host redis:8-alpine \
+            redis-cli -u redis://localhost:6379 --scan --pattern 'bull:*' | wc -l | tr -d ' ')
+          if [ "$sessions" != 0 ] || [ "$jobs" != 0 ]; then
+            echo "::error::Redis was not flushed: $sessions session(s), $jobs queue key(s) left"
+            exit 1
+          fi
+      - name: Signing in and browsing work on the restored stack (#569)
+        run: |
+          set -uo pipefail
+          docker run -d --name mediarr-restore-restored --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_restore \
+            -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr -e CREDENTIAL_KEY \
+            -e PORT=3002 -e ADMIN_USERNAME=restore-ci -e ADMIN_PASSWORD=restore-ci-check \
+            mediarr-server-restore:ci
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://localhost:3002/api/v1/health && break
+            sleep 1
+          done
+          if ! curl -fsS -o /dev/null http://localhost:3002/api/v1/health; then
+            echo "::error::The restored server did not come up"
+            docker logs mediarr-restore-restored
+            exit 1
+          fi
+          old=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/mediarr-cookies.txt \
+            http://localhost:3002/api/v1/auth/me)
+          if [ "$old" != 401 ]; then
+            echo "::error::The pre-restore session still works (HTTP $old) — the Redis flush did not happen"
+            exit 1
+          fi
+          login=$(curl -fsS -c /tmp/mediarr-cookies2.txt -X POST -H 'content-type: application/json' \
+            -d '{"username":"restore-ci","password":"restore-ci-check"}' \
+            http://localhost:3002/api/v1/auth/login)
+          jq -e '.user.username == "restore-ci"' > /dev/null <<< "$login" || {
+            echo "::error::Login on the restored server failed"
+            exit 1
+          }
+          modules=$(curl -fsS -b /tmp/mediarr-cookies2.txt http://localhost:3002/api/v1/modules)
+          jq -e 'length >= 1' > /dev/null <<< "$modules" || {
+            echo "::error::The module registry did not answer"
+            exit 1
+          }
+          backups=$(curl -fsS -b /tmp/mediarr-cookies2.txt http://localhost:3002/api/v1/backups)
+          jq -e --arg n "$BACKUP_NAME" 'map(.name) | index($n) != null' > /dev/null <<< "$backups" || {
+            echo "::error::The restored server does not list the backup it was restored from"
+            exit 1
+          }
+          echo "sign-in and browsing verified on the restored stack"
+      - name: A damaged file is refused and the database is unchanged (#569)
+        run: |
+          set -uo pipefail
+          printf 'not a pg_dump archive at all - just garbage bytes standing in for a truncated or foreign file' \
+            > "$BACKUP_DIR/backup-20200101T000000Z.dump"
+          psql "$DATABASE_URL" -c 'CREATE DATABASE mediarr_ctl OWNER mediarr'
+          ctl_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_ctl
+          psql "$ctl_url" -c 'CREATE TABLE sentinel (n int)' -c 'INSERT INTO sentinel VALUES (1)'
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL="$ctl_url" -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js backup-20200101T000000Z.dump --yes 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::The damaged archive restored"
+            exit 1
+          fi
+          grep -q 'restore_file_invalid' <<< "$out" || {
+            echo "::error::The damaged archive was not refused as invalid"
+            exit 1
+          }
+          state=$(psql "$ctl_url" -tAc \
+            "select (select count(*) from sentinel), (select count(*) from pg_tables where tablename = 'users')")
+          if [ "$state" != "1|0" ]; then
+            echo "::error::The refused restore changed the database: $state"
+            exit 1
+          fi
+      - name: A backup from a newer version is refused (#569)
+        run: |
+          set -uo pipefail
+          ctl_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_ctl
+          # The dump is a copy of the real one; the runner user cannot read
+          # the container-written original (uid 1000, mode 600), so the copy
+          # happens where root can read it.
+          docker run --rm -v "$BACKUP_DIR:/work" -e B="$BACKUP_NAME" alpine:3.20 \
+            sh -c 'cp "/work/$B" /work/backup-20200102T000000Z.dump'
+          size=$(docker run --rm -v "$BACKUP_DIR:/work" alpine:3.20 \
+            stat -c%s /work/backup-20200102T000000Z.dump)
+          jq -n --argjson s "$size" \
+            '{name: "backup-20200102T000000Z.dump", createdAt: "2020-01-01T00:00:00.000Z", sizeBytes: $s, mediarrVersion: "99.0.0", schemaVersion: 999, postgresVersion: "18.7"}' \
+            > "$BACKUP_DIR/backup-20200102T000000Z.json"
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL="$ctl_url" -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js backup-20200102T000000Z.dump --yes 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::The newer-version backup restored"
+            exit 1
+          fi
+          grep -q 'restore_schema_too_new' <<< "$out" || {
+            echo "::error::The newer-version backup was not refused"
+            exit 1
+          }
+          state=$(psql "$ctl_url" -tAc \
+            "select (select count(*) from sentinel), (select count(*) from pg_tables where tablename = 'users')")
+          if [ "$state" != "1|0" ]; then
+            echo "::error::The refused restore changed the database: $state"
+            exit 1
+          fi
+      - name: A restore that fails halfway leaves the old data in place (#569)
+        run: |
+          set -uo pipefail
+          ctl_url=postgres://mediarr:ci-restore-secret-pw@localhost:5432/mediarr_ctl
+          # The archive is intact, so the restore starts — and pg_restore's
+          # --clean then trips over a VIEW where the archive expects the
+          # users TABLE, failing inside the single transaction. The rollback
+          # must leave the sentinel and the view exactly as they were.
+          psql "$ctl_url" -c 'CREATE VIEW users AS SELECT 1 AS id'
+          code=0
+          out=$(docker run --rm --network host \
+            -v "$BACKUP_DIR:/var/backups/mediarr" \
+            -e DATABASE_URL="$ctl_url" -e REDIS_URL -e BACKUP_DIR=/var/backups/mediarr \
+            -e CREDENTIAL_KEY \
+            mediarr-server-restore:ci \
+            node apps/server/dist/restore.js "$BACKUP_NAME" --yes 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" -eq 0 ]; then
+            echo "::error::The conflicting restore somehow succeeded"
+            exit 1
+          fi
+          grep -q 'restore_failed' <<< "$out" || {
+            echo "::error::The halfway failure was not reported"
+            exit 1
+          }
+          grep -q 'rolled back' <<< "$out" || {
+            echo "::error::The halfway failure did not say the database is unchanged"
+            exit 1
+          }
+          state=$(psql "$ctl_url" -tAc \
+            "select (select count(*) from sentinel), (select count(*) from pg_views where viewname = 'users'), (select count(*) from pg_tables where tablename = 'users')")
+          if [ "$state" != "1|1|0" ]; then
+            echo "::error::The rolled-back restore changed the database: $state"
+            exit 1
+          fi
+      - name: Dump server logs on failure
+        if: failure()
+        run: |
+          docker logs mediarr-restore-source 2>&1 | tail -n 40 || true
+          docker logs mediarr-restore-restored 2>&1 | tail -n 40 || true
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -f mediarr-restore-source mediarr-restore-restored 2>/dev/null || true
+          rm -rf "$BACKUP_DIR" /tmp/mediarr-cookies.txt /tmp/mediarr-cookies2.txt
 
   # Docs-site build guard (issue #51): the site publishes to GitHub Pages
   # from docs.yml on release tags. This job builds it on every PR and main

@@ -74,7 +74,12 @@ export type ToolSpawn = (
 /** The default tool runner: a real child process with collected stdio. */
 export const spawnTool: ToolSpawn = (command, args, env) =>
   new Promise((resolve) => {
-    const child = nodeSpawn(command, args, { env });
+    // The child's stdin is /dev/null, never an inherited pipe: a tool that
+    // probes stdin — libpq does when it settles its credentials — would
+    // otherwise block forever on a pipe the parent neither writes to nor
+    // closes, and the parent waits for the tool to exit (#569: the first
+    // real restore hung exactly there).
+    const child = nodeSpawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout?.setEncoding('utf8');
@@ -178,8 +183,12 @@ const SSL_QUERY_PARAMETERS: ReadonlyArray<readonly [parameter: string, variable:
   ['sslkey', 'PGSSLKEY'],
 ];
 
-/** The libpq environment a pg_dump run needs — the password never goes in argv. */
-function libpqEnv(databaseUrl: string): NodeJS.ProcessEnv {
+/**
+ * The libpq environment a pg_dump or pg_restore run needs — the password
+ * never goes in argv. The restore command (#569) shares it so both tools
+ * connect the same way: through the environment, TLS parameters included.
+ */
+export function libpqEnv(databaseUrl: string): NodeJS.ProcessEnv {
   const url = new URL(databaseUrl);
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
