@@ -40,6 +40,9 @@ See the [README](README.md) for the full configuration table.
   (`packages/module-api/src/index.ts`). Read `QWEN.md` for the architecture map.
 - Tests live next to the code (`*.test.ts`) and run via root `npm test`
   (vitest). Test decision logic and security-sensitive paths, not plumbing.
+- The library scanner's tests also run against Postgres when
+  `TEST_DATABASE_URL` is set, as in CI. They create a database of their own on
+  that server and drop it afterwards.
 - Changes to a library import engine are verified against a real database
   with `npm run verify:import` (throwaway `postgres:18-alpine` container;
   needs `npm run build` first). Full deployment-path E2Es live in

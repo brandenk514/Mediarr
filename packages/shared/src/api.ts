@@ -324,6 +324,91 @@ export const ROOT_FOLDER_REQUEST = z.object({
 });
 export type RootFolderRequest = z.infer<typeof ROOT_FOLDER_REQUEST>;
 
+/**
+ * What is known about a file in a root folder (issue #637). `new` waits to be
+ * identified, `ignored` is an admin's choice.
+ */
+export const LIBRARY_FILE_STATE = z.enum(['new', 'identified', 'unidentified', 'ignored']);
+export type LibraryFileState = z.infer<typeof LIBRARY_FILE_STATE>;
+
+/** Why a file is `unidentified`. */
+export const LIBRARY_FILE_REASON = z.enum([
+  /** Its name, or that of a folder it is in, is not valid UTF-8, so it cannot be opened. */
+  'name_not_utf8',
+]);
+export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
+
+/** Why a scan of a root folder stopped (issue #637). It then marked no file as missing. */
+export const LIBRARY_SCAN_REASON = z.enum([
+  'folder_not_found',
+  'folder_not_a_directory',
+  'folder_no_permission',
+  'folder_unresponsive',
+  'folder_io_error',
+  /** Other folders that do not answer kept this one from being looked at. */
+  'folder_not_checked',
+  /** Another disk was mounted there during the scan, or the root folder was edited. */
+  'folder_changed',
+  /** No media files at all, where there were some. */
+  'folder_empty',
+  /** More files are gone than an admin has confirmed. */
+  'many_missing',
+  'internal_error',
+]);
+export type LibraryScanReason = z.infer<typeof LIBRARY_SCAN_REASON>;
+
+export const LIBRARY_SCAN_STATUS = z.enum(['running', 'completed', 'stopped']);
+export type LibraryScanStatus = z.infer<typeof LIBRARY_SCAN_STATUS>;
+
+export const LIBRARY_SCAN_COUNTS = z.object({
+  /** Media files the scan found. */
+  files: z.number().int(),
+  added: z.number().int(),
+  changed: z.number().int(),
+  /** Found again under another name or in another folder. */
+  moved: z.number().int(),
+  /** Were missing and are back. */
+  restored: z.number().int(),
+  /**
+   * Newly marked as missing. After `folder_empty` and `many_missing`: how many
+   * would be, once an admin confirms it.
+   */
+  missing: z.number().int(),
+  /** Files and folders that could not be read. What is known about them stays as it is. */
+  unreadable: z.number().int(),
+});
+export type LibraryScanCounts = z.infer<typeof LIBRARY_SCAN_COUNTS>;
+
+/** The latest scan of a whole root folder. */
+export const LIBRARY_SCAN_DTO = z.object({
+  rootFolderId: z.string(),
+  moduleId: ROOT_FOLDER_MODULE,
+  /** Null when the folder was never scanned. */
+  status: LIBRARY_SCAN_STATUS.nullable(),
+  reason: LIBRARY_SCAN_REASON.nullable(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  /** When a scan last completed. */
+  completedAt: z.string().nullable(),
+  counts: LIBRARY_SCAN_COUNTS,
+});
+export type LibraryScanDto = z.infer<typeof LIBRARY_SCAN_DTO>;
+
+export const LIBRARY_SCAN_LIST_RESPONSE = z.object({ scans: z.array(LIBRARY_SCAN_DTO) });
+export type LibraryScanListResponse = z.infer<typeof LIBRARY_SCAN_LIST_RESPONSE>;
+
+/** Starts a scan of one root folder, or of every root folder of a module. */
+export const LIBRARY_SCAN_REQUEST = z.union([
+  z.strictObject({ rootFolderId: z.string().uuid() }),
+  z.strictObject({ moduleId: ROOT_FOLDER_MODULE }),
+]);
+export type LibraryScanRequest = z.infer<typeof LIBRARY_SCAN_REQUEST>;
+
+export const LIBRARY_SCAN_STARTED_RESPONSE = z.object({
+  jobs: z.array(z.object({ rootFolderId: z.string(), jobId: z.string() })),
+});
+export type LibraryScanStartedResponse = z.infer<typeof LIBRARY_SCAN_STARTED_RESPONSE>;
+
 /** A tracked series (issue #24). `tmdbId` stays null until the series is matched with the metadata provider (issue #23). */
 export const TV_SERIES_DTO = z.object({
   id: z.string(),
@@ -3189,7 +3274,7 @@ export type SystemJobStatsDto = z.infer<typeof SYSTEM_JOB_STATS_DTO>;
 
 /**
  * The queue section (#266): whole-queue job counts by state from BullMQ's
- * `getJobCounts`, plus the per-job-name breakdown (#514). The whole-queue
+ * `getJobCounts`, added up over the shared queue and the one for scans (#637), plus the per-job-name breakdown (#514). The whole-queue
  * totals keep answering the three live states — the completed and failed
  * outcomes are the per-job records #514 adds, because the jobs'
  * `removeOnComplete`/`removeOnFail` (#289) keep the queue's own outcome

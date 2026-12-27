@@ -14,6 +14,7 @@ import { setupDownloads } from './setup/downloads.js';
 import { setupErrors } from './setup/errors.js';
 import { setupHome } from './setup/home.js';
 import { setupIndexers } from './setup/indexers.js';
+import { setupLibraryScans } from './setup/library-scans.js';
 import { setupMcp } from './setup/mcp.js';
 import { setupMediaServers } from './setup/media-servers.js';
 import { setupModules } from './setup/modules.js';
@@ -70,6 +71,7 @@ export function createApp(deps: AppDeps): Express {
   setupIndexers(routes, deps);
   setupDownloads(routes, deps);
   setupRootFolders(routes, deps);
+  setupLibraryScans(routes, deps);
   setupTv(routes, deps);
   setupMovies(routes, deps);
   setupMusic(routes, deps);

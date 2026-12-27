@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
 import { MIGRATIONS_FOLDER } from '@mediarr/db';
-import { connectionOptionsFromUrl, createQueue } from '@mediarr/queue';
+import { connectionOptionsFromUrl, createQueue, QUEUE_NAMES } from '@mediarr/queue';
 import { Redis } from 'ioredis';
 import { ConfigValidationError, loadConfig } from './config.js';
 import { SERVER_VERSION } from './version.js';
@@ -119,7 +119,9 @@ function createCliRedis(redisUrl: string): { ops: RestoreRedis; close: () => Pro
   // Command promises carry every failure; a bare 'error' event must not
   // crash the process before the catch reports it.
   redis.on('error', () => undefined);
-  const queue = createQueue(connectionOptionsFromUrl(redisUrl));
+  const queues = QUEUE_NAMES.map((name) =>
+    createQueue(connectionOptionsFromUrl(redisUrl), name),
+  );
   return {
     ops: {
       async listKeys(pattern: string): Promise<string[]> {
@@ -136,7 +138,7 @@ function createCliRedis(redisUrl: string): { ops: RestoreRedis; close: () => Pro
       },
       async clearQueue(): Promise<void> {
         await Promise.race([
-          queue.obliterate({ force: true }),
+          Promise.all(queues.map((queue) => queue.obliterate({ force: true }))),
           new Promise<never>((_resolve, reject) => {
             setTimeout(() => reject(new Error('the queue did not clear within 15s')), 15_000).unref();
           }),
@@ -144,7 +146,7 @@ function createCliRedis(redisUrl: string): { ops: RestoreRedis; close: () => Pro
       },
     },
     close: async () => {
-      await queue.close().catch(() => undefined);
+      await Promise.all(queues.map((queue) => queue.close().catch(() => undefined)));
       await redis.quit().catch(() => undefined);
       redis.disconnect();
     },

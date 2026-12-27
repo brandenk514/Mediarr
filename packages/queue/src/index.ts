@@ -5,6 +5,15 @@ export * from './job-failure.js';
 export * from './job-outcomes.js';
 
 export const MEDIARR_QUEUE_NAME = 'mediarr';
+/**
+ * Scans have a queue and worker of their own (issue #637): one can take hours,
+ * and two of them would hold up every job of the shared worker. Other work on
+ * whole libraries of files should get its own queue in the same way.
+ */
+export const LIBRARY_SCAN_QUEUE_NAME = 'mediarr-library-scan';
+/** Every queue there is; a restore empties them all. */
+export const QUEUE_NAMES = [MEDIARR_QUEUE_NAME, LIBRARY_SCAN_QUEUE_NAME] as const;
+export type QueueName = (typeof QUEUE_NAMES)[number];
 
 export const JOB_NAMES = {
   moduleSync: 'module.sync',
@@ -30,22 +39,27 @@ export const JOB_NAMES = {
   booksWantedSearch: 'books.wanted-search',
   backupCreate: 'backup.create',
   statsSnapshot: 'stats.snapshot',
+  rootFolderScan: 'root-folder.scan',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
 export type JobHandler = (job: Job) => Promise<void>;
 
-export function createQueue(connection: ConnectionOptions) {
-  return new Queue(MEDIARR_QUEUE_NAME, { connection });
+export function createQueue(
+  connection: ConnectionOptions,
+  name: QueueName = MEDIARR_QUEUE_NAME,
+) {
+  return new Queue(name, { connection });
 }
 
 export function createWorker(
   connection: ConnectionOptions,
   handlers: Partial<Record<JobName, JobHandler>>,
   concurrency = 2,
+  name: QueueName = MEDIARR_QUEUE_NAME,
 ) {
   return new Worker(
-    MEDIARR_QUEUE_NAME,
+    name,
     async (job) => {
       const handler = handlers[job.name as JobName];
       if (!handler) {
