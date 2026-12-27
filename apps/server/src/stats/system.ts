@@ -28,11 +28,11 @@ import type { StorageCollector } from './storage.js';
  * process's own memory and the server container's own cgroup files. The
  * API-traffic aggregates are not collected here: they live in the
  * request-logging middleware's memory (#266) and ride in through
- * `apiTraffic`, and so does the storage collector (#513), which brings its
- * own bounded-probe state and its own degradation — reason codes for the
- * folders it cannot measure. The Docker tier is slice B's (#267), env-gated,
- * and adds its section to the response additively — nothing here anticipates
- * it.
+ * `apiTraffic`, and so does the storage collector (#513), which measures
+ * through the process's shared filesystem gate (#604) and degrades per
+ * folder — reason codes for the folders it cannot measure. The Docker tier
+ * is slice B's (#267), env-gated, and adds its section to the response
+ * additively — nothing here anticipates it.
  *
  * The Postgres queries follow the stats store's seam: raw SQL fragments
  * over literal identifiers, checked with a recording driver without a
@@ -333,8 +333,8 @@ export interface SystemStatsServiceDeps {
   queue: ReturnType<typeof createQueue>;
   apiTraffic: ApiTrafficMetrics;
   /**
-   * The storage collector (#513): root-folder disk space. Injected because
-   * it keeps its own bounded-probe state across readings; per-folder faults
+   * The storage collector (#513): root-folder disk space. Its probes run
+   * through the process's shared filesystem gate (#604); per-folder faults
    * answer reason codes, while a fault in its root-folder listing fails the
    * reading like any other source.
    */
