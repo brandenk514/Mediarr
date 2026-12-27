@@ -7,7 +7,7 @@ import AuthorDetail from './AuthorDetail';
 import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import type {
-  BookDto,
+  BookLibraryBookDto,
   BookLibraryDetailDto,
   BookQualityProfileDto,
   UserDto,
@@ -51,7 +51,7 @@ const PROFILE: BookQualityProfileDto = {
   createdAt: '2026-12-15T00:00:00.000Z',
 };
 
-function bookDto(overrides: Partial<BookDto> = {}): BookDto {
+function bookDto(overrides: Partial<BookLibraryBookDto> = {}): BookLibraryBookDto {
   return {
     id: 'book-1',
     authorId: 'author-1',
@@ -59,6 +59,10 @@ function bookDto(overrides: Partial<BookDto> = {}): BookDto {
     workKey: 'OL26321W',
     year: 2005,
     monitored: true,
+    coverUrl: null,
+    hasFile: true,
+    formats: ['epub'],
+    missing: false,
     createdAt: '2026-12-15T00:00:00.000Z',
     ...overrides,
   };
@@ -118,25 +122,34 @@ beforeEach(() => {
   });
 });
 
-describe('author detail page (issue #46)', () => {
+describe('author detail page (#594)', () => {
   it('renders the author header with OpenLibrary key, path and book count', async () => {
     renderDetail();
 
     expect(await screen.findByRole('heading', { name: 'Rick Riordan' })).toBeInTheDocument();
     expect(screen.getByText('1 book')).toBeInTheDocument();
-    expect(screen.getByText('OpenLibrary OL26320A')).toBeInTheDocument();
+    expect(screen.getByText('OL26320A')).toBeInTheDocument();
     expect(screen.getByText('/data/media/books/rick-riordan')).toBeInTheDocument();
   });
 
   it('links books to the book detail route and back to the grid', async () => {
     renderDetail();
 
-    const bookLink = await screen.findByRole('link', { name: 'The Lightning Thief' });
+    const bookLink = await screen.findByRole('link', { name: /The Lightning Thief/ });
     expect(bookLink).toHaveAttribute('href', '/books/books/book-1');
-    expect(screen.getByRole('link', { name: '← Back to books' })).toHaveAttribute(
+    expect(bookLink).toHaveTextContent('2005 · EPUB');
+    expect(screen.getByRole('link', { name: 'Back to Books' })).toHaveAttribute(
       'href',
       '/books',
     );
+  });
+
+  it('counts the missing books', async () => {
+    vi.mocked(api.bookAuthorDetail).mockResolvedValue(
+      detailFixture({ books: [bookDto(), bookDto({ id: 'book-2', hasFile: false, missing: true })] }),
+    );
+    renderDetail();
+    expect(await screen.findByText('2 books · 1 missing')).toBeInTheDocument();
   });
 
   it('shows the empty-books state', async () => {
@@ -144,21 +157,26 @@ describe('author detail page (issue #46)', () => {
     renderDetail();
 
     expect(
-      await screen.findByText(
-        'No books tracked yet — import the book library to fill this author in.',
-      ),
+      await screen.findByText('No books yet. They arrive with the next library import.'),
     ).toBeInTheDocument();
   });
 
-  it('answers 404 with a specific sentence', async () => {
-    vi.mocked(api.bookAuthorDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+  it.each([404, 400])('shows the "not found" page for a %i answer', async (status) => {
+    vi.mocked(api.bookAuthorDetail).mockRejectedValue(new ApiError(status, { error: 'not_found' }));
     renderDetail();
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText('Author not found.')).toBeInTheDocument();
+  it('can try again after any other failure', async () => {
+    vi.mocked(api.bookAuthorDetail).mockRejectedValueOnce(new Error('offline'));
+    renderDetail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the author.');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Rick Riordan' })).toBeInTheDocument();
   });
 });
 
-describe('author detail admin flows (issue #46)', () => {
+describe('author detail admin flows (#594)', () => {
   it('toggles author monitoring', async () => {
     const user = userEvent.setup();
     renderDetail();
@@ -186,6 +204,9 @@ describe('author detail admin flows (issue #46)', () => {
     renderDetail();
 
     const select = await screen.findByRole('combobox', { name: 'Quality profile' });
+    expect(select).toHaveAccessibleDescription(
+      'The quality profile covers all of this author’s books.',
+    );
     // The select stays disabled until the profile list lands — wait for an
     // option before interacting.
     await screen.findByRole('option', { name: 'Ebooks' });
@@ -216,7 +237,7 @@ describe('author detail admin flows (issue #46)', () => {
   });
 });
 
-describe('author release search (issue #46)', () => {
+describe('author release search (#594)', () => {
   it('searches with the author name prefilled', async () => {
     const user = userEvent.setup();
     vi.mocked(api.bookReleasesSearch).mockResolvedValue({
@@ -243,5 +264,20 @@ describe('author release search (issue #46)', () => {
     expect(
       await screen.findByText('Rick Riordan - The Lightning Thief (2005) [EPUB]'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Download / })).toHaveAttribute(
+      'href',
+      'https://example.invalid/nzb',
+    );
+    expect(screen.queryByRole('button', { name: /^Grab/ })).not.toBeInTheDocument();
+  });
+
+  it('says where an admin can grab a release, and only to an admin', async () => {
+    const { unmount } = renderDetail();
+    expect(await screen.findByText(/To grab a release, open a book/)).toBeInTheDocument();
+    unmount();
+
+    renderDetail(VIEWER);
+    expect(await screen.findByText(/Download saves a release/)).toBeInTheDocument();
+    expect(screen.queryByText(/To grab a release/)).not.toBeInTheDocument();
   });
 });

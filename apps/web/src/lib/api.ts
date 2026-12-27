@@ -6,6 +6,7 @@ import type {
   BookGrabRequest,
   BookLibraryDetailDto,
   BookLibraryListResponse,
+  BookListResponse,
   BookNamingDto,
   BookNamingPreviewDto,
   BookQualityProfileDto,
@@ -43,6 +44,7 @@ import type {
   ModuleVisibilityRequest,
   ModuleVisibilityResponse,
   MusicAlbumDetailDto,
+  MusicAlbumListResponse,
   MusicGrabDto,
   MusicGrabListResponse,
   MusicGrabRequest,
@@ -495,6 +497,10 @@ export const api = {
     ),
   musicAlbumDetail: (albumId: string) =>
     request<MusicAlbumDetailDto>(`/api/v1/modules/music/albums/${encodeURIComponent(albumId)}`),
+  musicAlbums: (query: ListQuery) =>
+    request<MusicAlbumListResponse>(`/api/v1/modules/music/albums${listParams(query)}`),
+  musicMissing: (query: ListQuery) =>
+    request<MusicAlbumListResponse>(`/api/v1/modules/music/missing${listParams(query)}`),
   musicWanted: (query: ListQuery) =>
     request<MusicWantedResponse>(`/api/v1/modules/music/wanted${listParams(query)}`),
   musicReleasesSearch: (q: string, limit?: number) =>
@@ -573,6 +579,10 @@ export const api = {
     ),
   bookDetail: (bookId: string) =>
     request<BookBookDetailDto>(`/api/v1/modules/books/books/${encodeURIComponent(bookId)}`),
+  books: (query: ListQuery) =>
+    request<BookListResponse>(`/api/v1/modules/books/books${listParams(query)}`),
+  booksMissing: (query: ListQuery) =>
+    request<BookListResponse>(`/api/v1/modules/books/missing${listParams(query)}`),
   bookWanted: (query: ListQuery) =>
     request<BookWantedResponse>(`/api/v1/modules/books/wanted${listParams(query)}`),
   bookReleasesSearch: (q: string, limit?: number) =>

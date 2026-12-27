@@ -1,4 +1,4 @@
-import type { MusicFileQuality, MusicWantedTrackDto } from '@mediarr/shared';
+import type { MusicFileQuality } from '@mediarr/shared';
 
 /**
  * Pure display text for the Music pages (issue #42), kept out of
@@ -35,33 +35,4 @@ export function formatTrackDuration(durationMs: number | null): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
-
-/**
- * Physical position label for a track row (issue #42): "05", or "2-07"
- * inside a multi-disc release. Tracks without an established position
- * render an em dash — never a guess (#41's lenient track numbers).
- */
-export function trackPositionLabel(discNumber: number, trackNumber: number | null): string {
-  if (trackNumber === null) {
-    return '—';
-  }
-  const position = String(trackNumber).padStart(2, '0');
-  return discNumber > 1 ? `${discNumber}-${position}` : position;
-}
-
-/**
- * Wanted-row track label (issue #42): position + title, or the title
- * alone for unnumbered tracks. Track titles are nullable — the row still
- * names its album (the link), so "Unknown title" stays informative.
- */
-export function wantedTrackLabel(
-  track: Pick<MusicWantedTrackDto, 'discNumber' | 'trackNumber' | 'title'>,
-): string {
-  const title = track.title ?? 'Unknown title';
-  if (track.trackNumber === null) {
-    return title;
-  }
-  const position = trackPositionLabel(track.discNumber, track.trackNumber);
-  return `${position} · ${title}`;
 }

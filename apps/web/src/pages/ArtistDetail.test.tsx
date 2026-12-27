@@ -7,7 +7,7 @@ import ArtistDetail from './ArtistDetail';
 import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import type {
-  MusicAlbumDto,
+  MusicLibraryAlbumDto,
   MusicLibraryDetailDto,
   MusicQualityProfileDto,
   UserDto,
@@ -51,7 +51,7 @@ const PROFILE: MusicQualityProfileDto = {
   createdAt: '2026-12-15T00:00:00.000Z',
 };
 
-function albumDto(overrides: Partial<MusicAlbumDto> = {}): MusicAlbumDto {
+function albumDto(overrides: Partial<MusicLibraryAlbumDto> = {}): MusicLibraryAlbumDto {
   return {
     id: 'album-1',
     artistId: 'artist-1',
@@ -63,6 +63,9 @@ function albumDto(overrides: Partial<MusicAlbumDto> = {}): MusicAlbumDto {
     mediaItemId: 'mi-1',
     artworkUrl: null,
     quality: null,
+    trackCount: 14,
+    tracksWithFile: 14,
+    missing: false,
     createdAt: '2026-12-15T00:00:00.000Z',
     ...overrides,
   };
@@ -123,27 +126,51 @@ beforeEach(() => {
   });
 });
 
-describe('artist detail page (issue #42)', () => {
+describe('artist detail page (#594)', () => {
   it('renders the artist header with MBID, path and album count', async () => {
     renderDetail();
 
     expect(await screen.findByRole('heading', { name: 'The Beatels' })).toBeInTheDocument();
     expect(screen.getByText('1 album')).toBeInTheDocument();
-    expect(
-      screen.getByText('MBID b10bbbfc-cf9e-42e4-be9e-49eafdd54694'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('b10bbbfc-cf9e-42e4-be9e-49eafdd54694')).toBeInTheDocument();
     expect(screen.getByText('/data/media/music/The Beatels')).toBeInTheDocument();
   });
 
   it('links albums to the album detail route and back to the grid', async () => {
     renderDetail();
 
-    const albumLink = await screen.findByRole('link', { name: 'Please Please Me' });
+    const albumLink = await screen.findByRole('link', { name: /Please Please Me/ });
     expect(albumLink).toHaveAttribute('href', '/music/albums/album-1');
-    expect(screen.getByRole('link', { name: '← Back to music' })).toHaveAttribute(
+    expect(albumLink).toHaveTextContent('1963 · 14 tracks');
+    expect(screen.getByRole('link', { name: 'Back to Music' })).toHaveAttribute(
       'href',
       '/music',
     );
+  });
+
+  it('counts the missing albums', async () => {
+    vi.mocked(api.musicArtistDetail).mockResolvedValue(
+      detailFixture({ albums: [albumDto(), albumDto({ id: 'album-2', tracksWithFile: 0, missing: true })] }),
+    );
+    renderDetail();
+    expect(await screen.findByText('2 albums · 1 missing')).toBeInTheDocument();
+  });
+
+  it('shows the picture only when there is one', async () => {
+    const { container, unmount } = renderDetail();
+    const heading = await screen.findByRole('heading', { name: 'The Beatels' });
+    expect(heading.parentElement).toHaveTextContent(/^The Beatels$/);
+    expect(container.querySelector('img')).toBeNull();
+    unmount();
+
+    const { artist, albums } = detailFixture();
+    vi.mocked(api.musicArtistDetail).mockResolvedValue({
+      artist: { ...artist, artworkUrl: '/beatels.jpg' },
+      albums,
+    });
+    const { container: withPicture } = renderDetail();
+    await screen.findByRole('heading', { name: 'The Beatels' });
+    expect(withPicture.querySelector('header img')).toHaveAttribute('src', '/beatels.jpg');
   });
 
   it('shows the empty-albums state', async () => {
@@ -151,21 +178,26 @@ describe('artist detail page (issue #42)', () => {
     renderDetail();
 
     expect(
-      await screen.findByText(
-        'No albums tracked yet — import the music library to fill this artist in.',
-      ),
+      await screen.findByText('No albums yet. They arrive with the next library import.'),
     ).toBeInTheDocument();
   });
 
-  it('answers 404 with a specific sentence', async () => {
-    vi.mocked(api.musicArtistDetail).mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+  it.each([404, 400])('shows the "not found" page for a %i answer', async (status) => {
+    vi.mocked(api.musicArtistDetail).mockRejectedValue(new ApiError(status, { error: 'not_found' }));
     renderDetail();
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText('Artist not found.')).toBeInTheDocument();
+  it('can try again after any other failure', async () => {
+    vi.mocked(api.musicArtistDetail).mockRejectedValueOnce(new Error('offline'));
+    renderDetail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the artist.');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'The Beatels' })).toBeInTheDocument();
   });
 });
 
-describe('artist detail admin flows (issue #42)', () => {
+describe('artist detail admin flows (#594)', () => {
   it('toggles artist monitoring', async () => {
     const user = userEvent.setup();
     renderDetail();
@@ -193,6 +225,9 @@ describe('artist detail admin flows (issue #42)', () => {
     renderDetail();
 
     const select = await screen.findByRole('combobox', { name: 'Quality profile' });
+    expect(select).toHaveAccessibleDescription(
+      'The quality profile covers all of this artist’s albums.',
+    );
     // The select stays disabled until the profile list lands — wait for an
     // option before interacting.
     await screen.findByRole('option', { name: 'Lossless' });
@@ -214,6 +249,16 @@ describe('artist detail admin flows (issue #42)', () => {
     expect(await screen.findByText('This is no longer in your library.')).toBeInTheDocument();
   });
 
+  it('says to everyone else that the artist is not monitored', async () => {
+    const { artist, albums } = detailFixture();
+    vi.mocked(api.musicArtistDetail).mockResolvedValue({
+      artist: { ...artist, monitored: false },
+      albums,
+    });
+    renderDetail(VIEWER);
+    expect(await screen.findByText('1 album · Not monitored')).toBeInTheDocument();
+  });
+
   it('hides the management controls from non-admin users', async () => {
     renderDetail(VIEWER);
 
@@ -223,7 +268,7 @@ describe('artist detail admin flows (issue #42)', () => {
   });
 });
 
-describe('artist release search (issue #42)', () => {
+describe('artist release search (#594)', () => {
   it('searches with the artist name prefilled', async () => {
     const user = userEvent.setup();
     vi.mocked(api.musicReleasesSearch).mockResolvedValue({
@@ -250,5 +295,20 @@ describe('artist release search (issue #42)', () => {
     expect(
       await screen.findByText('The Beatels - Please Please Me (1963) [FLAC]'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Download / })).toHaveAttribute(
+      'href',
+      'https://example.invalid/nzb',
+    );
+    expect(screen.queryByRole('button', { name: /^Grab/ })).not.toBeInTheDocument();
+  });
+
+  it('says where an admin can grab a release, and only to an admin', async () => {
+    const { unmount } = renderDetail();
+    expect(await screen.findByText(/To grab a release, open an album/)).toBeInTheDocument();
+    unmount();
+
+    renderDetail(VIEWER);
+    expect(await screen.findByText(/Download saves a release/)).toBeInTheDocument();
+    expect(screen.queryByText(/To grab a release/)).not.toBeInTheDocument();
   });
 });

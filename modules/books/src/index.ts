@@ -11,6 +11,7 @@ import {
   BOOK_BOOK_DETAIL_DTO,
   BOOK_LIBRARY_DETAIL_DTO,
   BOOK_LIBRARY_LIST_RESPONSE_DTO,
+  BOOK_LIST_RESPONSE_DTO,
   BOOK_WANTED_RESPONSE_DTO,
   ERROR_RESPONSE,
 } from '@mediarr/shared';
@@ -71,6 +72,7 @@ export {
   type BookRegradeStore,
 } from './quality/regrade-store.js';
 export { selectBookUpgradeCandidates } from './quality/wanted.js';
+export { missingBooks, trackedBooks } from './library/missing.js';
 export {
   createBooksLibraryStore,
   parseBookFileQualityOrNull,
@@ -195,6 +197,16 @@ export function createBooksModule(options: BooksModuleOptions = {}): MediarrModu
         );
       });
 
+      // Monitored books without a file (issue #594), by the rule of the
+      // wanted-book sweep, so the list shows what auto-search looks for.
+      router.get('/missing', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const books = await library.getMissingBooks(query);
+        const total = await totalOf(books, query, () => library.getMissingBookCount(query.q));
+        res.json(BOOK_LIST_RESPONSE_DTO.parse({ books, total }));
+      });
+
       // Library views (issue #46): the author grid and the author/book
       // detail reads the Books page consumes — user-scoped like the other
       // library reads; the mutations (monitored toggles) are admin-only
@@ -221,6 +233,14 @@ export function createBooksModule(options: BooksModuleOptions = {}): MediarrModu
           return;
         }
         res.json(BOOK_LIBRARY_DETAIL_DTO.parse(detail));
+      });
+
+      router.get('/books', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const books = await library.getBooks(query);
+        const total = await totalOf(books, query, () => library.getBookCount(query.q));
+        res.json(BOOK_LIST_RESPONSE_DTO.parse({ books, total }));
       });
 
       router.get('/books/:bookId', async (req: Request, res: Response) => {

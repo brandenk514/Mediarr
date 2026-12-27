@@ -10,6 +10,7 @@ import {
 import {
   ERROR_RESPONSE,
   MUSIC_ALBUM_DETAIL_DTO,
+  MUSIC_ALBUM_LIST_RESPONSE_DTO,
   MUSIC_LIBRARY_DETAIL_DTO,
   MUSIC_LIBRARY_LIST_RESPONSE_DTO,
   MUSIC_WANTED_RESPONSE_DTO,
@@ -23,7 +24,10 @@ import {
 import {
   createMusicLibraryStore,
   toMusicAlbumDto,
+  toMusicAlbumListItemDto,
   toMusicArtistDto,
+  toMusicLibraryAlbumDto,
+  toMusicLibraryArtistDto,
   toMusicTrackDto,
   toMusicWantedTrackDto,
   type MusicLibraryStore,
@@ -76,14 +80,17 @@ export {
   type MusicRegradeStore,
 } from './quality/regrade-store.js';
 export { selectMusicUpgradeCandidates } from './quality/wanted.js';
+export { missingAlbums, trackedAlbums } from './library/missing.js';
 export {
   createMusicLibraryStore,
   parseMusicFileQualityOrNull,
   toMusicAlbumDto,
   toMusicArtistDto,
+  toMusicLibraryAlbumDto,
   toMusicTrackDto,
   toMusicWantedTrackDto,
   type MusicAlbumLibraryRow,
+  type MusicAlbumStatsRow,
   type MusicAlbumTrackRow,
   type MusicArtistLibraryRow,
   type MusicLibraryStore,
@@ -190,6 +197,21 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
         );
       });
 
+      // Monitored albums that lack files (issue #594), by the rule of the
+      // wanted-album sweep, so the list shows what auto-search looks for.
+      router.get('/missing', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const albums = await library.listMissingAlbums(query);
+        const total = await totalOf(albums, query, () => library.countMissingAlbums(query.q));
+        res.json(
+          MUSIC_ALBUM_LIST_RESPONSE_DTO.parse({
+            albums: albums.map(toMusicAlbumListItemDto),
+            total,
+          }),
+        );
+      });
+
       // Library views (issue #42): the artist grid and the artist/album
       // detail reads the Music page consumes — user-scoped like the other
       // library reads; the mutations (monitored toggles) are admin-only
@@ -200,7 +222,10 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
         const artists = await library.listArtists(query);
         const total = await totalOf(artists, query, () => library.countArtists(query.q));
         res.json(
-          MUSIC_LIBRARY_LIST_RESPONSE_DTO.parse({ artists: artists.map(toMusicArtistDto), total }),
+          MUSIC_LIBRARY_LIST_RESPONSE_DTO.parse({
+            artists: artists.map(toMusicLibraryArtistDto),
+            total,
+          }),
         );
       });
 
@@ -218,7 +243,20 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
         res.json(
           MUSIC_LIBRARY_DETAIL_DTO.parse({
             artist: toMusicArtistDto(detail.artist),
-            albums: detail.albums.map(toMusicAlbumDto),
+            albums: detail.albums.map(toMusicLibraryAlbumDto),
+          }),
+        );
+      });
+
+      router.get('/albums', async (req: Request, res: Response) => {
+        const query = readListQuery(req, res);
+        if (query === null) return;
+        const albums = await library.listAlbums(query);
+        const total = await totalOf(albums, query, () => library.countAlbums(query.q));
+        res.json(
+          MUSIC_ALBUM_LIST_RESPONSE_DTO.parse({
+            albums: albums.map(toMusicAlbumListItemDto),
+            total,
           }),
         );
       });

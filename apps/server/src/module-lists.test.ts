@@ -1,5 +1,5 @@
 /**
- * Search and paging on the ten library, missing and wanted lists (issue
+ * Search and paging on the library, missing and wanted lists (issue
  * #395). The modules run on their real stores over a database that records
  * each query and answers every count with 7.
  */
@@ -70,7 +70,11 @@ const PAGED = [
   ['/movies/library', ['"movies"."title"'], '"movies"."id"'],
   ['/movies/missing', ['"movies"."title"'], '"movies"."id"'],
   ['/music/library', ['"music_artists"."name"'], '"music_artists"."id"'],
+  ['/music/albums', ['"music_artists"."name"', '"music_albums"."title"'], '"music_albums"."id"'],
+  ['/music/missing', ['"music_artists"."name"', '"music_albums"."title"'], '"music_albums"."id"'],
   ['/books/library', ['"book_authors"."name"'], '"book_authors"."id"'],
+  ['/books/books', ['"book_authors"."name"', '"book_books"."title"'], '"book_books"."id"'],
+  ['/books/missing', ['"book_authors"."name"', '"book_books"."title"'], '"book_books"."id"'],
 ] as const;
 
 // Graded in memory, so searched in SQL but paged afterwards.

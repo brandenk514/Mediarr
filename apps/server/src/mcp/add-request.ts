@@ -71,7 +71,7 @@ import {
   MusicMetadataError,
   planAlbumSeeds,
   type MusicAddStore,
-  type MusicAlbumLibraryRow,
+  type MusicAlbumStatsRow,
   type MusicArtistLibraryRow,
   type MusicImportStore,
   type MusicLibraryStore,
@@ -83,7 +83,7 @@ import {
   type BookAuthorMetadata,
   type BookAuthorWorkRef,
   type BookBookDetailDto,
-  type BookDto,
+  type BookLibraryBookDto,
   type MusicMetadataSearchHit,
 } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
@@ -130,11 +130,11 @@ export interface AddBookInput {
 /** The artist detail the add answers: the library store's own read shape. */
 export type MusicArtistDetail = {
   artist: MusicArtistLibraryRow;
-  albums: MusicAlbumLibraryRow[];
+  albums: MusicAlbumStatsRow[];
 };
 
 /** The author/book details the adds answer: the books store's DTO-shaped reads. */
-export type BookAuthorDetail = { author: BookAuthorDto; books: BookDto[] };
+export type BookAuthorDetail = { author: BookAuthorDto; books: BookLibraryBookDto[] };
 export type BookBookDetail = BookBookDetailDto;
 
 /**
