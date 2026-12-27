@@ -1,25 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { TvCalendarEpisodeDto, TvEpisodeQuality } from '@mediarr/shared';
-import { ApiError } from '../lib/api';
 import {
   CALENDAR_WINDOW_DAYS,
   calendarWindow,
-  formatReleaseSize,
   formatSeasonEpisode,
   groupEpisodesByDate,
   needsIdentifyLabel,
   qualityBadgeText,
-  releaseSearchErrorText,
-  releaseSearchFailureNote,
-  seedersLabel,
   seriesFileCountLabel,
   seriesInitial,
-  seriesManagementErrorText,
-  seriesReplaceConfirmLabel,
-  seriesReplaceSummaryLabel,
   shiftDateOnly,
   toDateOnly,
 } from './tv-helpers';
+import { formatReleaseSize } from '../lib/media-helpers';
 
 function episode(overrides: Partial<TvCalendarEpisodeDto> = {}): TvCalendarEpisodeDto {
   return {
@@ -144,66 +137,8 @@ describe('series grid helpers (issue #124)', () => {
   });
 });
 
-describe('seriesManagementErrorText (issue #125)', () => {
-  it('maps the identify conflicts to actionable sentences', () => {
-    expect(seriesManagementErrorText(new ApiError(409, { error: 'already_matched' }))).toBe(
-      'This series is already matched to a different TMDB id.',
-    );
-    expect(seriesManagementErrorText(new ApiError(409, { error: 'tmdb_id_conflict' }))).toBe(
-      'Another series already holds that TMDB id.',
-    );
-  });
-
-  it('maps the unconfigured provider and the missing series', () => {
-    expect(
-      seriesManagementErrorText(new ApiError(503, { error: 'provider_not_configured' })),
-    ).toBe('TMDB metadata is not configured on this server.');
-    expect(seriesManagementErrorText(new ApiError(404, { error: 'series_not_found' }))).toBe(
-      'Series not found.',
-    );
-  });
-
-  it('falls back the way the settings helpers do', () => {
-    expect(seriesManagementErrorText(new ApiError(500, 'weird'))).toBe(
-      'Request failed (HTTP 500).',
-    );
-    expect(seriesManagementErrorText('nope')).toBe('Something went wrong.');
-  });
-});
-
-describe('replacement helpers (issue #132)', () => {
-  it('summarizes what a replacement did to the wrong-match episodes', () => {
-    expect(seriesReplaceSummaryLabel({ purged: 4, retained: 1 })).toBe(
-      'Removed 4 wrong-match episodes; kept 1 with files.',
-    );
-    expect(seriesReplaceSummaryLabel({ purged: 1, retained: 0 })).toBe(
-      'Removed 1 wrong-match episode.',
-    );
-    expect(seriesReplaceSummaryLabel({ purged: 0, retained: 2 })).toBe('Kept 2 with files.');
-  });
-
-  it('stays silent when a replacement changed nothing', () => {
-    expect(seriesReplaceSummaryLabel({ purged: 0, retained: 0 })).toBeNull();
-  });
-
-  it('names the incoming match and the replaced id in the confirmation', () => {
-    expect(
-      seriesReplaceConfirmLabel(97727, {
-        title: 'Abbott Elementary',
-        firstAiredAt: '2021-12-07',
-      }),
-    ).toBe(
-      'Replace the match with "Abbott Elementary" (2021)? The series is currently matched to TMDB 97727.',
-    );
-    expect(
-      seriesReplaceConfirmLabel(1396, { title: 'Unknown', firstAiredAt: null }),
-    ).toBe('Replace the match with "Unknown"? The series is currently matched to TMDB 1396.');
-  });
-});
-
-describe('release search helpers (issue #140)', () => {
-  it('formatReleaseSize renders binary units and an em dash for null', () => {
-    expect(formatReleaseSize(null)).toBe('—');
+describe('formatReleaseSize', () => {
+  it('uses binary units', () => {
     expect(formatReleaseSize(0)).toBe('0 B');
     expect(formatReleaseSize(999)).toBe('999 B');
     expect(formatReleaseSize(1024)).toBe('1.0 KB');
@@ -211,37 +146,5 @@ describe('release search helpers (issue #140)', () => {
     expect(formatReleaseSize(5 * 1024 ** 3)).toBe('5.0 GB');
     // Sizes above the last unit stay in TB rather than overflowing.
     expect(formatReleaseSize(2048 * 1024 ** 3)).toBe('2.0 TB');
-  });
-
-  it('seedersLabel pluralizes and hides usenet rows', () => {
-    expect(seedersLabel(null)).toBe('—');
-    expect(seedersLabel(1)).toBe('1 seeder');
-    expect(seedersLabel(23)).toBe('23 seeders');
-  });
-
-  it('releaseSearchErrorText gives actionable sentences for the known codes', () => {
-    expect(releaseSearchErrorText(new ApiError(400, { error: 'invalid_query' }))).toContain(
-      'Enter a search query',
-    );
-    expect(releaseSearchErrorText(new ApiError(503, { error: 'indexer_search_unavailable' }))).toContain(
-      'not configured',
-    );
-    expect(releaseSearchErrorText(new ApiError(500, { error: 'internal_error' }))).toBe(
-      'Request failed (HTTP 500).',
-    );
-    expect(releaseSearchErrorText(new Error('boom'))).toBe('Something went wrong.');
-  });
-
-  it('releaseSearchFailureNote counts fan-out failures without leaking codes', () => {
-    expect(releaseSearchFailureNote([])).toBeNull();
-    expect(releaseSearchFailureNote([{ indexerId: 'ix-1', code: 'invalid_api_key' }])).toBe(
-      '1 indexer failed — results may be incomplete.',
-    );
-    expect(
-      releaseSearchFailureNote([
-        { indexerId: 'ix-1', code: 'unreachable' },
-        { indexerId: 'ix-2', code: 'rate_limited' },
-      ]),
-    ).toBe('2 indexers failed — results may be incomplete.');
   });
 });

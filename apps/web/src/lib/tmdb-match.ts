@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 
 /** What the panel needs from a TMDB search hit; each module's has more. */
@@ -16,39 +16,48 @@ export interface TmdbHit {
  * an existing match and asks for confirmation first.
  */
 export function useTmdbMatch<Hit extends TmdbHit, Result>({
+  title,
   tmdbId,
   search,
   identify,
   onStart,
   onIdentified,
 }: {
+  /** What the search starts with. */
+  title: string;
   tmdbId: number | null;
   search: (query: string) => Promise<Hit[]>;
   identify: (tmdbId: number, mode: 'identify' | 'replace') => Promise<Result>;
   /** Fires on every new step, so the page can clear its old messages. */
   onStart: () => void;
-  onIdentified: (result: Result) => void;
+  onIdentified: (result: Result, mode: 'identify' | 'replace') => void;
 }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<'identify' | 'replace' | null>(null);
   const [pending, setPending] = useState<Hit | null>(null);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(title);
 
   const searchMutation = useMutation({ mutationFn: (q: string) => search(q) });
 
   const identifyMutation = useMutation({
     mutationFn: (target: { tmdbId: number; mode: 'identify' | 'replace' }) =>
       identify(target.tmdbId, target.mode),
-    onSuccess: (result) => {
+    onSuccess: (result, target) => {
+      // The panel closes by itself; a focus that was in it goes to its button.
+      if (panelRef.current?.contains(document.activeElement)) buttonRef.current?.focus();
       setMode(null);
       setPending(null);
       searchMutation.reset();
-      onIdentified(result);
+      onIdentified(result, target.mode);
     },
     // No onError here on purpose: the panel shows this mutation's error, and
-    // mirroring it into the page header would double every message.
+    // mirroring it below the controls would double every message.
   });
 
   return {
+    buttonRef,
+    panelRef,
     tmdbId,
     mode,
     /** The replacement waiting for confirmation. */
@@ -63,19 +72,18 @@ export function useTmdbMatch<Hit extends TmdbHit, Result>({
       const next = tmdbId === null ? 'identify' : 'replace';
       setMode((current) => (current === next ? null : next));
     },
-    submitSearch() {
-      const trimmed = query.trim();
-      if (trimmed !== '') {
-        // New results invalidate a pending confirmation.
-        setPending(null);
-        searchMutation.mutate(trimmed);
-      }
+    submitSearch(text: string) {
+      // New results invalidate a pending confirmation, and an old failure.
+      setPending(null);
+      identifyMutation.reset();
+      searchMutation.mutate(text);
     },
     /** Identifies straight away; a replacement waits for `confirm`. */
     choose(hit: Hit) {
       onStart();
       if (mode === 'replace') {
-        setPending(pending?.tmdbId === hit.tmdbId ? null : hit);
+        identifyMutation.reset();
+        setPending(hit);
       } else {
         identifyMutation.mutate({ tmdbId: hit.tmdbId, mode: 'identify' });
       }

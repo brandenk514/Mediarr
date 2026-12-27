@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MonitoredButton, QualityProfileSelect } from './ManagementControls';
+import { MonitoredSwitch, QualityProfileSelect } from './ManagementControls';
 
 afterEach(cleanup);
 
@@ -30,11 +30,13 @@ function pendingSave() {
 it('disables the monitored toggle while its save is in flight', async () => {
   const { save, settle } = pendingSave();
   const onSaved = vi.fn();
-  show(<MonitoredButton monitored save={save} onSaved={onSaved} onError={() => {}} />);
-  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Monitored' });
+  show(<MonitoredSwitch monitored save={save} onSaved={onSaved} onError={() => {}} />);
+  const button = screen.getByRole<HTMLButtonElement>('switch', { name: 'Monitored' });
 
   fireEvent.click(button);
   await waitFor(() => expect(button.disabled).toBe(true));
+  // Shows where it is going, not where it was.
+  expect(button.getAttribute('aria-checked')).toBe('false');
   expect(onSaved).not.toHaveBeenCalled();
 
   settle.resolve();

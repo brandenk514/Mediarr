@@ -26,6 +26,9 @@ vi.mock('../lib/api', async (importOriginal) => {
       identifyMovieTmdbId: vi.fn(),
       setMovieQualityProfile: vi.fn(),
       movieQualityProfiles: vi.fn(),
+      movieGrabs: vi.fn(),
+      movieGrabRelease: vi.fn(),
+      setMovieCollectionMonitored: vi.fn(),
     },
   };
 });
@@ -87,7 +90,9 @@ function detailFixture(
     quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
     createdAt: '2026-12-13T00:00:00.000Z',
     qualityProfileName: null,
+    collectionId: 'collection-1',
     collectionName: 'Matrix Collection',
+    collectionMonitored: false,
     ...overrides,
   };
 }
@@ -116,16 +121,23 @@ function detailOf(label: string): HTMLElement {
 
 /** The TMDB panel's open→search steps, repeated by several tests. */
 async function openIdentifyPanel(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: 'Identify on TMDB' }));
+  await user.click(await screen.findByRole('button', { name: 'Identify' }));
 }
 
 async function searchFor(
   user: ReturnType<typeof userEvent.setup>,
   term: string,
 ): Promise<void> {
-  await user.type(screen.getByRole('textbox', { name: 'TMDB search query' }), term);
-  await user.click(screen.getByRole('button', { name: 'Search' }));
+  const field = screen.getByRole('searchbox', { name: 'Search TMDB' });
+  await user.clear(field);
+  await user.type(field, term);
+  await user.click(screen.getByRole('button', { name: 'Search TMDB' }));
 }
+
+/** The question before a replacement, and its button. */
+const confirmation = () => screen.getByRole('group', { name: /^Replace the match with/ });
+const confirmButton = () =>
+  within(confirmation()).getByRole('button', { name: 'Replace match' });
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
@@ -136,6 +148,10 @@ beforeEach(() => {
   vi.mocked(api.identifyMovieTmdbId).mockReset();
   vi.mocked(api.setMovieQualityProfile).mockReset();
   vi.mocked(api.movieQualityProfiles).mockReset();
+  vi.mocked(api.movieGrabs).mockReset();
+  vi.mocked(api.movieGrabRelease).mockReset();
+  vi.mocked(api.setMovieCollectionMonitored).mockReset();
+  vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
   // Defaults: signed-in admin, a loaded detail, empty profile list and hits.
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.movieLibraryDetail).mockResolvedValue(detailFixture());
@@ -194,7 +210,7 @@ describe('movie pop-up', () => {
     renderDetail();
 
     expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Identify on TMDB' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Identify' })).toBeInTheDocument();
   });
 
   it.each([
@@ -221,8 +237,8 @@ describe('movie management controls (issue #38)', () => {
     const user = userEvent.setup();
     renderDetail();
 
-    const toggle = await screen.findByRole('button', { name: 'Monitored' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.click(toggle);
     expect(api.setMovieMonitored).toHaveBeenCalledWith('movie-1', false);
   });
@@ -257,11 +273,47 @@ describe('movie management controls (issue #38)', () => {
 
     // The needs-identify state stays visible — only the mutations are admin-only.
     expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Monitored' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Quality profile' })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: 'Identify on TMDB' }),
+      screen.queryByRole('button', { name: 'Identify' }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('the collection of a movie (#592)', () => {
+  it('can be monitored, and says that it is', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.movieLibraryDetail)
+      .mockResolvedValueOnce(detailFixture())
+      .mockResolvedValue(detailFixture({ collectionMonitored: true }));
+    vi.mocked(api.setMovieCollectionMonitored).mockResolvedValue({
+      id: 'collection-1', tmdbId: 2344, name: 'Matrix Collection', monitored: true,
+    });
+    renderDetail();
+
+    await user.click(await screen.findByRole('button', { name: 'Monitor collection' }));
+    expect(api.setMovieCollectionMonitored).toHaveBeenCalledWith('collection-1', true);
+    expect(
+      await screen.findByRole('button', { name: 'Stop monitoring collection' }),
+    ).toBeInTheDocument();
+    expect(detailOf('Collection')).toHaveTextContent('Matrix Collection, monitored');
+  });
+
+  it('says when that failed', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.setMovieCollectionMonitored).mockRejectedValue(new ApiError(500, null));
+    renderDetail();
+    await user.click(await screen.findByRole('button', { name: 'Monitor collection' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Request failed (HTTP 500).');
+  });
+
+  it('has no button for other users', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
+    renderDetail();
+    expect(await screen.findByRole('tab', { name: 'Details' })).toBeInTheDocument();
+    expect(detailOf('Collection')).toHaveTextContent('Matrix Collection');
+    expect(screen.queryByRole('button', { name: /collection/ })).not.toBeInTheDocument();
   });
 });
 
@@ -274,18 +326,22 @@ describe('movie manual identify flow (issue #38)', () => {
 
     expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     await openIdentifyPanel(user);
-    expect(screen.getByText(/arrive on the next metadata refresh/)).toBeInTheDocument();
+    expect(screen.getByText(/^Mediarr uses the TMDB match/)).toBeInTheDocument();
 
     await searchFor(user, 'Matrix');
     expect(api.movieMetadataSearch).toHaveBeenCalledWith('Matrix');
     expect(screen.getByText('The Matrix Reloaded')).toBeInTheDocument();
     expect(screen.getByText('2003')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Identify' }));
+    await user.click(screen.getByRole('button', { name: /^Identify as/ }));
     await vi.waitFor(() => {
       // Movies are flat: the wire shape is just the id — no replace flag.
       expect(api.identifyMovieTmdbId).toHaveBeenCalledWith('movie-1', 1234);
     });
+    // The panel is gone, says so, and leaves the focus on its button.
+    expect(await screen.findByText(/^Match saved\./)).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: 'Search TMDB' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Identify' })).toHaveFocus();
   });
 
   it('surfaces identify conflicts with actionable text', async () => {
@@ -299,9 +355,9 @@ describe('movie manual identify flow (issue #38)', () => {
 
     await openIdentifyPanel(user);
     await searchFor(user, 'Matrix');
-    await user.click(screen.getByRole('button', { name: 'Identify' }));
+    await user.click(screen.getByRole('button', { name: /^Identify as/ }));
 
-    expect(await screen.findByText('Another movie already holds that TMDB id.')).toBeInTheDocument();
+    expect(await screen.findByText('Another title in your library already has that match.')).toBeInTheDocument();
   });
 
   it('explains when the metadata provider is not configured', async () => {
@@ -316,7 +372,7 @@ describe('movie manual identify flow (issue #38)', () => {
     await searchFor(user, 'Matrix');
 
     expect(
-      await screen.findByText('TMDB metadata is not configured on this server.'),
+      await screen.findByText(/^TMDB is not set up on this server/),
     ).toBeInTheDocument();
   });
 
@@ -328,7 +384,7 @@ describe('movie manual identify flow (issue #38)', () => {
     await openIdentifyPanel(user);
     await searchFor(user, 'zzz');
 
-    expect(await screen.findByText('No matches — try a different spelling.')).toBeInTheDocument();
+    expect(await screen.findByText('No matches. Try a different spelling.')).toBeInTheDocument();
   });
 });
 
@@ -339,8 +395,8 @@ describe('movie replace-match flow (issue #38)', () => {
 
     const trigger = await screen.findByRole('button', { name: 'Replace match' });
     await user.click(trigger);
-    expect(screen.getByRole('heading', { name: 'Replace match' })).toBeInTheDocument();
-    expect(screen.getByText(/replace the current match \(TMDB 603\)/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Choose the right match' })).toBeInTheDocument();
+    expect(detailOf('TMDB')).toHaveTextContent('Matched, ID 603');
   });
 
   it('hides the replace control from non-admin users', async () => {
@@ -358,18 +414,14 @@ describe('movie replace-match flow (issue #38)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Matrix');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
 
-    // The confirmation names the incoming match and the id being replaced,
-    // and nothing fires before it. Movies have no purge counts to report.
-    expect(
-      screen.getByText(
-        'Replace the match with "The Matrix Reloaded" (2003)? The movie is currently matched to TMDB 603.',
-      ),
-    ).toBeInTheDocument();
+    // The confirmation names the new match and what goes, and nothing happens before it.
+    expect(confirmation()).toHaveTextContent('Replace the match with The Matrix Reloaded, 2003?');
+    expect(confirmation()).toHaveFocus();
     expect(api.identifyMovieTmdbId).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+    await user.click(confirmButton());
     await vi.waitFor(() => {
       expect(api.identifyMovieTmdbId).toHaveBeenCalledWith('movie-1', 1234);
     });
@@ -382,12 +434,11 @@ describe('movie replace-match flow (issue #38)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Matrix');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    expect(
-      screen.queryByText(/currently matched to TMDB 603/),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Use this/ })).toHaveFocus();
     expect(api.identifyMovieTmdbId).not.toHaveBeenCalled();
   });
 
@@ -401,14 +452,45 @@ describe('movie replace-match flow (issue #38)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Matrix');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
+    await user.click(confirmButton());
 
     expect(
-      await screen.findByText('Another movie already holds that TMDB id.'),
+      await screen.findByText('Another title in your library already has that match.'),
     ).toBeInTheDocument();
     // The panel stays open so the user can pick another hit or cancel.
-    expect(screen.getByRole('button', { name: 'Confirm replacement' })).toBeInTheDocument();
+    expect(confirmButton()).toBeInTheDocument();
+  });
+
+  it('cannot be left while it saves, so that a failure is seen', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.movieMetadataSearch).mockResolvedValue([HIT]);
+    let fail: (error: Error) => void = () => {};
+    vi.mocked(api.identifyMovieTmdbId).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    renderDetail();
+
+    const trigger = await screen.findByRole('button', { name: 'Replace match' });
+    await user.click(trigger);
+    await searchFor(user, 'Matrix');
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
+    await user.click(confirmButton());
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: 'Search TMDB' }));
+    expect(confirmation()).toBeInTheDocument();
+    expect(api.movieMetadataSearch).toHaveBeenCalledTimes(1);
+
+    fail(new ApiError(409, { error: 'tmdb_id_conflict' }));
+    expect(await within(confirmation()).findByRole('alert')).toHaveTextContent(
+      'Another title in your library already has that match.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
   });
 
   it('maps the concurrent-re-match code to its retry sentence', async () => {
@@ -422,10 +504,10 @@ describe('movie replace-match flow (issue #38)', () => {
 
     await openIdentifyPanel(user);
     await searchFor(user, 'Matrix');
-    await user.click(screen.getByRole('button', { name: 'Identify' }));
+    await user.click(screen.getByRole('button', { name: /^Identify as/ }));
 
     expect(
-      await screen.findByText('The movie’s match changed — refresh the page and try again.'),
+      await screen.findByText('The match changed in the meantime. Reload the page and try again.'),
     ).toBeInTheDocument();
   });
 });
@@ -450,7 +532,7 @@ describe('movie release search panel (issue #38)', () => {
     renderDetail();
 
     // The query starts as the movie title; searching uses it as-is.
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
+    const input = await screen.findByRole('searchbox', { name: 'Search releases' });
     expect(input).toHaveValue('The Matrix');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
@@ -458,7 +540,7 @@ describe('movie release search panel (issue #38)', () => {
     expect(
       await screen.findByText('The.Matrix.1999.1080p.BluRay.x264'),
     ).toBeInTheDocument();
-    expect(screen.getByText('8.0 GB · 1 seeder · cat 2040')).toBeInTheDocument();
+    expect(screen.getByText('8.0 GB · 1 seeder · category 2040')).toBeInTheDocument();
   });
 
   it('starts a fresh search when navigating to another movie (#303)', async () => {
@@ -490,12 +572,12 @@ describe('movie release search panel (issue #38)', () => {
       </QueryClientProvider>,
     );
 
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
+    const input = await screen.findByRole('searchbox', { name: 'Search releases' });
     expect(input).toHaveValue('The Matrix');
     await user.click(screen.getByRole('link', { name: 'Next movie' }));
 
     expect(await screen.findByRole('heading', { name: 'Heat' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Release search query' })).toHaveValue('Heat');
+    expect(screen.getByRole('searchbox', { name: 'Search releases' })).toHaveValue('Heat');
   });
 
   it('surfaces the unconfigured-indexer state', async () => {
@@ -507,7 +589,59 @@ describe('movie release search panel (issue #38)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Search releases' }));
     expect(
-      await screen.findByText(/Indexer search is not configured/),
+      await screen.findByText(/^There are no indexers to search/),
     ).toBeInTheDocument();
+  });
+});
+
+describe('grabbing a release for a movie', () => {
+  const release = (name: string) => ({
+    title: name, size: 1024, seeders: 2, leechers: null, guid: name, category: null,
+    downloadUrl: `magnet:?dn=${name}`,
+  });
+
+  it('keeps the outcome of each release until the next search', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.movieReleasesSearch).mockResolvedValue({
+      results: [release('one'), release('two')],
+      errors: [],
+    });
+    vi.mocked(api.movieGrabRelease).mockImplementation(async ({ title }) => {
+      if (title === 'one') throw new ApiError(400, { error: 'not_grabbable' });
+      return {} as Awaited<ReturnType<typeof api.movieGrabRelease>>;
+    });
+    renderDetail();
+
+    await user.click(await screen.findByRole('button', { name: 'Search releases' }));
+    await user.click(await screen.findByRole('button', { name: 'Grab one' }));
+    expect(await screen.findByText(/^This one can’t go to a download client\./)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Grab two' }));
+    expect(await screen.findByRole('button', { name: 'Grabbed two' })).toBeInTheDocument();
+    expect(screen.getByText(/^This one can’t go to a download client\./)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Search releases' }));
+    expect(await screen.findByRole('button', { name: 'Grab two' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('can load the grab history again', async () => {
+    const user = userEvent.setup();
+    let finish: (response: { grabs: [] }) => void = () => {};
+    vi.mocked(api.movieGrabs)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+    renderDetail();
+    expect(await screen.findByText('Could not load the grab history.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    // It stays in place meanwhile, with the focus on its button.
+    expect(await screen.findByRole('button', { name: 'Trying again…' })).toHaveFocus();
+    finish({ grabs: [] });
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Grab history' })).not.toBeInTheDocument(),
+    );
   });
 });

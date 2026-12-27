@@ -1,20 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { MusicAlbumDetailDto } from '@mediarr/shared';
 import { GrabHistory } from '../components/GrabHistory';
-import { MonitoredButton } from '../components/ManagementControls';
+import { ControlRow, MonitoredSwitch } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { api } from '../lib/api';
-import { grabErrorText, releaseGrabFields, type GrabErrorLabels } from '../lib/grab-helpers';
-import { musicManagementErrorText } from './music-helpers';
+import { manageErrorText } from '../lib/error-text';
+import { releaseGrabFields } from '../lib/grab-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
-
-const grabErrorLabels: GrabErrorLabels = { module: 'Music', scope: 'album' };
 
 /**
  * What an admin can do with an album, and the release search that every user
- * has: the panels of the old album page, in the pop-up's tab until #592 gives
- * them their new design. The quality profile belongs to the artist.
+ * has (#592). The quality profile belongs to the artist.
  */
 export function AlbumManage({
   detail,
@@ -27,6 +25,7 @@ export function AlbumManage({
   children: ReactNode;
 }) {
   const { album, artistName } = detail;
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
   // "artist title" is the shape music indexers answer best.
@@ -34,57 +33,53 @@ export function AlbumManage({
 
   // The album's grab history (#161) — admin-only like the rest of the
   // acquisition surface; a successful grab invalidates it.
-  const grabsKey = ['music', 'grabs', album.id];
+  const grabsKey = { queryKey: ['music', 'grabs', album.id] };
   const grabs = useQuery({
-    queryKey: grabsKey,
+    ...grabsKey,
     queryFn: () => api.musicGrabs(album.id),
     enabled: isAdmin,
   });
 
   function refresh() {
     // The album, and whichever page is showing below its pop-up.
-    for (const key of ['music', 'home', 'search']) {
-      void queryClient.invalidateQueries({ queryKey: [key] });
-    }
+    void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['search'] });
+    return queryClient.invalidateQueries({ queryKey: ['music'] });
   }
 
   return (
     <>
       {isAdmin && (
-        <div className="flex flex-wrap items-center gap-2">
-          <MonitoredButton
+        <ControlRow>
+          <MonitoredSwitch
             monitored={album.monitored}
             save={(monitored) => api.setAlbumMonitored(album.id, monitored)}
             onSaved={refresh}
-            onError={(error) =>
-              setActionError(error === null ? null : musicManagementErrorText(error))
-            }
+            onError={(error) => setActionError(error === null ? null : manageErrorText(t, error))}
           />
-        </div>
+        </ControlRow>
       )}
-      {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
+      {actionError !== null && <ErrorMessage className="text-base">{actionError}</ErrorMessage>}
       {children}
 
       <ReleaseSearchPanel
         initialQuery={releaseQuery}
-        placeholder="Artist and album…"
-        guidance={`Searches your configured indexers for music releases — e.g. “${releaseQuery} flac”.`}
+        hint={t('releases.hints.music', { query: releaseQuery })}
         search={(q) => api.musicReleasesSearch(q)}
         grab={
           isAdmin
             ? {
                 grab: (release) =>
                   api.musicGrabRelease({ ...releaseGrabFields(release), albumId: album.id }),
-                errorText: (error) => grabErrorText(error, grabErrorLabels),
                 onGrabbed: () => {
-                  void queryClient.invalidateQueries({ queryKey: grabsKey });
+                  void queryClient.invalidateQueries(grabsKey);
                 },
               }
             : undefined
         }
       />
 
-      {isAdmin && <GrabHistory grabs={grabs.data?.grabs} wanted="album" />}
+      {isAdmin && <GrabHistory query={grabs} />}
     </>
   );
 }

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../lib/api';
 import {
   bookFormatLabel,
-  bookManagementErrorText,
   bookQualityBadgeText,
   wantedEditionLabel,
 } from './book-helpers';
@@ -42,28 +40,5 @@ describe('wantedEditionLabel', () => {
     expect(wantedEditionLabel({ isbn13: null, isbn10: null, format: null })).toBe(
       'Unknown edition',
     );
-  });
-});
-
-describe('bookManagementErrorText', () => {
-  it('maps the actionable codes to specific sentences', () => {
-    expect(bookManagementErrorText(new ApiError(404, { error: 'author_not_found' }))).toBe(
-      'Author not found.',
-    );
-    expect(bookManagementErrorText(new ApiError(404, { error: 'book_not_found' }))).toBe(
-      'Book not found.',
-    );
-    expect(bookManagementErrorText(new ApiError(400, { error: 'unknown_profile' }))).toBe(
-      'That quality profile no longer exists.',
-    );
-  });
-
-  it('falls back for generic 404s and other statuses', () => {
-    expect(bookManagementErrorText(new ApiError(404, { error: 'not_found' }))).toBe('Not found.');
-    expect(bookManagementErrorText(new ApiError(500, null))).toBe('Request failed (HTTP 500).');
-  });
-
-  it('handles non-API errors', () => {
-    expect(bookManagementErrorText(new Error('boom'))).toBe('Something went wrong.');
   });
 });

@@ -1,20 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { BookBookDetailDto } from '@mediarr/shared';
 import { GrabHistory } from '../components/GrabHistory';
-import { MonitoredButton } from '../components/ManagementControls';
+import { ControlRow, MonitoredSwitch } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { api } from '../lib/api';
-import { grabErrorText, releaseGrabFields, type GrabErrorLabels } from '../lib/grab-helpers';
-import { bookManagementErrorText } from './book-helpers';
+import { manageErrorText } from '../lib/error-text';
+import { releaseGrabFields } from '../lib/grab-helpers';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
-
-const grabErrorLabels: GrabErrorLabels = { module: 'Books', scope: 'book' };
 
 /**
  * What an admin can do with a book, and the release search that every user
- * has: the panels of the old book page, in the pop-up's tab until #592 gives
- * them their new design. The quality profile belongs to the author.
+ * has (#592). The quality profile belongs to the author.
  */
 export function BookManage({
   detail,
@@ -27,6 +25,7 @@ export function BookManage({
   children: ReactNode;
 }) {
   const { book, authorName } = detail;
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
   // "author title" is the shape book indexers answer best.
@@ -34,57 +33,53 @@ export function BookManage({
 
   // The book's grab history (#176) — admin-only like the rest of the
   // acquisition surface; a successful grab invalidates it.
-  const grabsKey = ['books', 'grabs', book.id];
+  const grabsKey = { queryKey: ['books', 'grabs', book.id] };
   const grabs = useQuery({
-    queryKey: grabsKey,
+    ...grabsKey,
     queryFn: () => api.bookGrabs(book.id),
     enabled: isAdmin,
   });
 
   function refresh() {
     // The book, and whichever page is showing below its pop-up.
-    for (const key of ['books', 'home', 'search']) {
-      void queryClient.invalidateQueries({ queryKey: [key] });
-    }
+    void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['search'] });
+    return queryClient.invalidateQueries({ queryKey: ['books'] });
   }
 
   return (
     <>
       {isAdmin && (
-        <div className="flex flex-wrap items-center gap-2">
-          <MonitoredButton
+        <ControlRow>
+          <MonitoredSwitch
             monitored={book.monitored}
             save={(monitored) => api.setBookMonitored(book.id, monitored)}
             onSaved={refresh}
-            onError={(error) =>
-              setActionError(error === null ? null : bookManagementErrorText(error))
-            }
+            onError={(error) => setActionError(error === null ? null : manageErrorText(t, error))}
           />
-        </div>
+        </ControlRow>
       )}
-      {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
+      {actionError !== null && <ErrorMessage className="text-base">{actionError}</ErrorMessage>}
       {children}
 
       <ReleaseSearchPanel
         initialQuery={releaseQuery}
-        placeholder="Author and title…"
-        guidance={`Searches your configured indexers for book releases — e.g. “${releaseQuery} epub”.`}
+        hint={t('releases.hints.book', { query: releaseQuery })}
         search={(q) => api.bookReleasesSearch(q)}
         grab={
           isAdmin
             ? {
                 grab: (release) =>
                   api.bookGrabRelease({ ...releaseGrabFields(release), bookId: book.id }),
-                errorText: (error) => grabErrorText(error, grabErrorLabels),
                 onGrabbed: () => {
-                  void queryClient.invalidateQueries({ queryKey: grabsKey });
+                  void queryClient.invalidateQueries(grabsKey);
                 },
               }
             : undefined
         }
       />
 
-      {isAdmin && <GrabHistory grabs={grabs.data?.grabs} wanted="book" />}
+      {isAdmin && <GrabHistory query={grabs} />}
     </>
   );
 }

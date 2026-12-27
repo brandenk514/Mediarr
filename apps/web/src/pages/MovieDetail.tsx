@@ -1,13 +1,16 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { MovieLibraryDetailDto } from '@mediarr/shared';
+import { Button } from '../components/Button';
+import { ErrorMessage } from '../components/Message';
 import { Tabs } from '../components/Tabs';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { manageErrorText } from '../lib/error-text';
 import { qualityBadgeText } from '../lib/media-helpers';
 import { kindText } from '../lib/titles';
 import { MovieManage } from './MovieManage';
@@ -19,15 +22,57 @@ function statusText(t: TFunction, movie: MovieLibraryDetailDto): string {
   return parts.join(' · ');
 }
 
+function fileText(t: TFunction, movie: MovieLibraryDetailDto): string {
+  if (movie.filePath === null) return t('movie.noFile');
+  const quality = qualityBadgeText(movie.quality);
+  return quality === null
+    ? t('movie.details.onDisk')
+    : t('movie.details.onDiskIn', { quality });
+}
+
+/** Starts or stops monitoring the movie's collection. */
+function CollectionButton({ id, monitored }: { id: string; monitored: boolean }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: () => api.setMovieCollectionMonitored(id, !monitored),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['movies'] }),
+  });
+  return (
+    <>
+      <Button
+        aria-disabled={mutation.isPending}
+        onClick={mutation.isPending ? undefined : () => mutation.mutate()}
+      >
+        {monitored ? t('movie.collection.stop') : t('movie.collection.monitor')}
+      </Button>
+      {mutation.isError && (
+        <ErrorMessage className="w-full text-[15px]">
+          {manageErrorText(t, mutation.error)}
+        </ErrorMessage>
+      )}
+    </>
+  );
+}
+
 /** What Mediarr knows about the movie beyond its description. */
-function Details({ movie }: { movie: MovieLibraryDetailDto }) {
+function Details({ movie, isAdmin }: { movie: MovieLibraryDetailDto; isAdmin: boolean }) {
   const { t } = useTranslation();
   const rows = [
-    { label: t('movie.details.file'), value: movie.filePath === null ? t('movie.noFile') : t('movie.details.onDisk') },
+    { label: t('movie.details.file'), value: fileText(t, movie) },
     { label: t('title.details.profile'), value: movie.qualityProfileName ?? t('title.details.defaultProfile') },
     { label: t('title.details.folder'), value: movie.path },
-    { label: t('title.details.match'), value: movie.tmdbId === null ? t('title.needsIdentify') : t('title.details.matched') },
-    { label: t('movie.details.collection'), value: movie.collectionName },
+    { label: t('title.details.match'), value: movie.tmdbId === null ? t('title.needsIdentify') : t('title.details.matched', { id: String(movie.tmdbId) }) },
+    {
+      label: t('movie.details.collection'),
+      value:
+        movie.collectionName !== null && movie.collectionMonitored
+          ? t('movie.details.collectionMonitored', { name: movie.collectionName })
+          : movie.collectionName,
+      action: isAdmin && movie.collectionId !== null && (
+        <CollectionButton id={movie.collectionId} monitored={movie.collectionMonitored ?? false} />
+      ),
+    },
   ];
   return <TitleDetails rows={rows} />;
 }
@@ -48,7 +93,7 @@ function MovieTabs({ movie }: { movie: MovieLibraryDetailDto }) {
           content: (
             <div className="space-y-8">
               <MovieManage detail={movie} isAdmin={isAdmin}>
-                <Details movie={movie} />
+                <Details movie={movie} isAdmin={isAdmin} />
               </MovieManage>
             </div>
           ),
