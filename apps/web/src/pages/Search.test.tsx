@@ -123,6 +123,8 @@ describe('Library search (issue #588)', () => {
     await heading('Results for “du”');
     await user.keyboard('ne');
     await heading('Results for “dune”');
+    // A request starts just after its heading shows; an earlier answer would be lost.
+    await waitFor(() => expect([...answers.keys()]).toEqual(['du', 'dune']));
 
     await act(async () => answers.get('dune')?.(found(title('movie', 'Dune'))));
     await act(async () => answers.get('du')?.(found(title('movie', 'Dumbo'))));
@@ -194,12 +196,13 @@ describe('Library search (issue #588)', () => {
     vi.mocked(api.search).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     renderApp('/search?q=dune');
     await screen.findByText('Searching…');
+    await waitFor(() => expect(api.search).toHaveBeenCalled());
     const status = screen.getAllByRole('status').find((element) => element.textContent === '');
     // jsdom applies no styles, so the class stands in for "rendered, but not seen".
     expect(status).toHaveClass('sr-only', { exact: true });
 
     await act(async () => answer(found(title('movie', 'Dune'))));
-    expect(status).toHaveTextContent('1 title found for “dune”.');
+    await waitFor(() => expect(status).toHaveTextContent('1 title found for “dune”.'));
     expect(status).toBeInTheDocument();
   });
 
