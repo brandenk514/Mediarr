@@ -14,6 +14,27 @@ export function mediaItemArtworkPath(mediaItemId: string): string {
   return `${API_PREFIX}/media-servers/items/${mediaItemId}/artwork`;
 }
 
+const AUTHOR_PHOTO_BASE = 'https://covers.openlibrary.org';
+/** Same OLID discipline as the books module client: bare author OLIDs only. */
+const AUTHOR_OLID_PATTERN = /^OL\d+A$/;
+
+/**
+ * Author photo URL derived from an OpenLibrary author key (issue #192):
+ * covers.openlibrary.org serves author photos deterministically from the
+ * OLID — the same no-provider-call posture as the module's cover-URL
+ * derivation. Live-verified 2026-12-20: the M variant is the largest that
+ * answers 200 (S is 46×58, L redirects), and an author without a photo
+ * answers 200 with a 1×1 placeholder GIF — ArtworkImage downgrades that
+ * to the initial tile on load. Null for unmatched (null key) or
+ * malformed keys: never a guessed URL.
+ */
+export function authorPhotoUrl(authorKey: string | null): string | null {
+  if (authorKey === null || !AUTHOR_OLID_PATTERN.test(authorKey)) {
+    return null;
+  }
+  return `${AUTHOR_PHOTO_BASE}/a/olid/${authorKey}-M.jpg`;
+}
+
 /** The most rows one page of a library, missing or wanted list may hold. */
 export const LIST_PAGE_LIMIT_MAX = 200;
 
@@ -3084,3 +3105,19 @@ export const HOME_RESPONSE_DTO = z.object({
   needsMediaServer: z.boolean(),
 });
 export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
+
+/** One tile in the search results (#588); like Home's, plus artists and authors. */
+export const SEARCH_TITLE_DTO = HOME_TITLE_DTO.extend({ kind: LIBRARY_SEARCH_HIT.shape.type });
+export type SearchTitleDto = z.infer<typeof SEARCH_TITLE_DTO>;
+
+/**
+ * The titles in the library that match a search (#588), in one list: exact
+ * matches first, then the ones that start with the text, then the rest.
+ * Hidden modules (#166) are left out.
+ */
+export const SEARCH_RESPONSE_DTO = z.object({
+  results: z.array(SEARCH_TITLE_DTO),
+  /** True when there were more matches than an answer holds. */
+  truncated: z.boolean(),
+});
+export type SearchResponseDto = z.infer<typeof SEARCH_RESPONSE_DTO>;

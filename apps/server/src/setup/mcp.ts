@@ -37,7 +37,7 @@ import { createTvSeriesAdminStore } from '../tv-series/store.js';
 import { mcpAuthContext } from '../mcp/auth.js';
 import { mcpRoutes } from '../mcp/routes.js';
 import { createMcpServer } from '../mcp/server.js';
-import { createDbLibrarySearch } from '../mcp/library-search.js';
+import { createDbLibrarySearch } from '../library-search/library-search.js';
 import { createAddRequestService } from '../mcp/add-request.js';
 import { createMcpGrabService } from '../mcp/grab.js';
 import { createMcpManageService } from '../mcp/manage.js';

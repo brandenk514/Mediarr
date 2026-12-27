@@ -9,9 +9,9 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * is hidden. Hiding gates nothing server-side — module routes, wanted
  * sweeps and sync jobs keep running for hidden modules; the web reads the
  * list to filter its navigation and settings tabs. The server leaves hidden
- * modules out of its cross-module answers only: Home (#587), and the
- * statistics surface (#261, #263, decision #510) — hidden modules drop out
- * of `/api/v1/stats/overview` and its totals and of
+ * modules out of its cross-module answers only: Home (#587), search (#588)
+ * and the statistics surface (#261, #263, decision #510) — hidden modules
+ * drop out of `/api/v1/stats/overview` and its totals and of
  * `/api/v1/stats/history`'s default module scope, while
  * `/api/v1/stats/:module` — and history asked for one module by name —
  * still answer for them. The daily stats.snapshot job records hidden

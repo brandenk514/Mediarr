@@ -90,7 +90,7 @@ import { GrabError } from '../grabs/service.js';
 import type { Logger } from '../lib/logger.js';
 import { ManagementError } from '../management/service.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
-import type { LibrarySearch } from './library-search.js';
+import type { LibrarySearch } from '../library-search/library-search.js';
 import type {
   AddArtistOutcome,
   AddAuthorOutcome,
