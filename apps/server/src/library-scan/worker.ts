@@ -1,0 +1,76 @@
+import type { MediarrDb } from '@mediarr/db';
+import {
+  attachJobFailureLogging,
+  createQueue,
+  createWorker,
+  JOB_NAMES,
+  LIBRARY_SCAN_QUEUE_NAME,
+  type connectionOptionsFromUrl,
+} from '@mediarr/queue';
+import type { Logger } from '../lib/logger.js';
+import type { FsGate } from '../media-files/fs-gate.js';
+import type { RootFolderMonitor } from '../root-folders/monitor.js';
+import {
+  createLibraryScanTrigger,
+  resumeLibraryScans,
+  runLibraryScan,
+  type LibraryScanEnqueue,
+  type LibraryScanTrigger,
+} from './jobs.js';
+import { createLibraryScanner, type ScanRequest } from './scanner.js';
+import { createLibraryScanStore } from './store.js';
+
+export interface LibraryScans {
+  trigger: LibraryScanTrigger;
+  /** Ends a running scan instead of waiting for it: it can take hours. */
+  close(): Promise<void>;
+}
+
+/** The queue and worker for scans (issue #637), apart from the shared ones. */
+export async function startLibraryScans({
+  db,
+  connection,
+  gate,
+  monitor,
+  logger,
+}: {
+  db: MediarrDb;
+  connection: ReturnType<typeof connectionOptionsFromUrl>;
+  gate: FsGate;
+  monitor: RootFolderMonitor;
+  logger: Logger;
+}): Promise<LibraryScans> {
+  const store = createLibraryScanStore(db);
+  const scanner = createLibraryScanner({ store, gate, monitor });
+  const queue = createQueue(connection, LIBRARY_SCAN_QUEUE_NAME);
+  const enqueue: LibraryScanEnqueue = async (jobName, data, options) =>
+    String((await queue.add(jobName, data, options)).id);
+  const trigger = createLibraryScanTrigger(enqueue);
+  const resumed = await resumeLibraryScans(store, queue, enqueue);
+  if (resumed > 0) logger.info({ resumed }, 'Interrupted library scans start again');
+  const shutdown = new AbortController();
+  const worker = createWorker(
+    connection,
+    {
+      [JOB_NAMES.rootFolderScan]: (job) =>
+        runLibraryScan(job.data as ScanRequest, {
+          scanner,
+          trigger,
+          logger,
+          signal: shutdown.signal,
+        }),
+    },
+    // One at a time: the scanner relies on it, and most disks prefer it.
+    1,
+    LIBRARY_SCAN_QUEUE_NAME,
+  );
+  attachJobFailureLogging(worker, logger);
+  return {
+    trigger,
+    async close() {
+      shutdown.abort();
+      await worker.close();
+      await queue.close();
+    },
+  };
+}

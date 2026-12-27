@@ -130,6 +130,7 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
+    libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],
     backupSchedule: {} as unknown as AppDeps['backupSchedule'],

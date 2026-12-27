@@ -94,6 +94,7 @@ beforeAll(async () => {
     apiTraffic: createApiTrafficMetrics(),
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
+    libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     backupService: {} as AppDeps['backupService'],
     backupStatus: {} as AppDeps['backupStatus'],
     backupSchedule: {} as AppDeps['backupSchedule'],

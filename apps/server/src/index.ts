@@ -103,6 +103,7 @@ import { createFsOps } from './download-import/fsops.js';
 import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
+import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createRootFolderMonitor } from './root-folders/monitor.js';
 import { createRootFolderStore } from './root-folders/store.js';
@@ -361,7 +362,8 @@ async function main(): Promise<void> {
   }
   // One gate and one monitor per process (#604): the threads they hand out and
   // the states they remember only mean something when everybody shares them.
-  const rootFolderMonitor = createRootFolderMonitor({ gate: createFsGate() });
+  const fsGate = createFsGate();
+  const rootFolderMonitor = createRootFolderMonitor({ gate: fsGate });
   const checkRootFolders = async () => {
     const summary = await runRootFolderCheck(createRootFolderStore(db), rootFolderMonitor, logger);
     logger.info(summary, 'Root folder check completed');
@@ -789,6 +791,14 @@ async function main(): Promise<void> {
     enqueueJob: async (jobName, data, opts) => String((await queue.add(jobName, data, opts)).id),
     logger,
   });
+  // Scans of the media folders (#637) have a queue and worker of their own.
+  const libraryScans = await startLibraryScans({
+    db,
+    connection,
+    gate: fsGate,
+    monitor: rootFolderMonitor,
+    logger,
+  });
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();
@@ -850,6 +860,7 @@ async function main(): Promise<void> {
     apiTraffic,
     importLock,
     rootFolderMonitor,
+    libraryScanTrigger: libraryScans.trigger,
     backupService,
     backupStatus,
     backupSchedule: backupScheduleStore,
@@ -867,7 +878,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down');
     server.close();
-    await worker.close();
+    await Promise.all([worker.close(), libraryScans.close()]);
     await queue.close();
     await redis.quit();
     await db.$client.end();

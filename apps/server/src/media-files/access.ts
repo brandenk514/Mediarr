@@ -106,7 +106,14 @@ export function createMediaFileAccess({
             throw new MediaFileError('not_a_file');
           }
           await access(path, constants.R_OK);
-          return { path, rootFolderId: folder.id, size: stats.size, modifiedAt: stats.mtime };
+          return {
+            path,
+            rootFolderId: folder.id,
+            size: stats.size,
+            // Cut to milliseconds as the scanner does (#637), so the two compare
+            // equal; stats.mtime is rounded.
+            modifiedAt: new Date(Math.trunc(stats.mtimeMs)),
+          };
         });
       } catch (error) {
         throw toMediaFileError(error);

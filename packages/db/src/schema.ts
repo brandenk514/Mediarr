@@ -4,6 +4,7 @@ import {
   pgTable,
   bigint,
   boolean,
+  customType,
   date,
   index,
   integer,
@@ -24,6 +25,19 @@ export const mediaLibrarySyncStateEnum = pgEnum('media_library_sync_state', [
 ]);
 // Mirrors ROOT_FOLDER_MODULE from @mediarr/shared (issue #22); keep in sync.
 export const rootFolderModuleEnum = pgEnum('root_folder_module', ['tv', 'movies', 'music', 'books']);
+// Mirror LIBRARY_FILE_STATE and LIBRARY_SCAN_STATUS from @mediarr/shared
+// (issue #637); keep in sync.
+export const libraryFileStateEnum = pgEnum('library_file_state', [
+  'new',
+  'identified',
+  'unidentified',
+  'ignored',
+]);
+export const libraryScanStatusEnum = pgEnum('library_scan_status', [
+  'running',
+  'completed',
+  'stopped',
+]);
 // Mirrors INDEXER_PROTOCOL from @mediarr/shared (issue #76; 'rss' added by
 // M17 slice C, #243, 'scraper' by M17 slice D, #244); keep in sync.
 export const indexerProtocolEnum = pgEnum('indexer_protocol', [
@@ -156,6 +170,80 @@ export const rootFolders = pgTable('root_folders', {
   moduleId: rootFolderModuleEnum('module_id').notNull(),
   path: text('path').notNull().unique(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Text that sorts by its bytes, whatever the database's locale is: a scan
+ * walks the disk and the table side by side in this order.
+ */
+const bytewiseText = customType<{ data: string }>({
+  dataType: () => 'text COLLATE "C"',
+});
+
+// The media files found in the root folders (M25, issue #637), one row per
+// path. The scanner owns the file facts and the missing marks; `state` and
+// `reason` belong to what identifies files (#640 to #643). A moved or renamed
+// file keeps its row, so links to it survive.
+export const libraryFiles = pgTable(
+  'library_files',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    rootFolderId: uuid('root_folder_id')
+      .notNull()
+      .references(() => rootFolders.id, { onDelete: 'cascade' }),
+    module: rootFolderModuleEnum('module').notNull(),
+    // Relative to the root folder. A name that is not valid UTF-8 is stored
+    // with its bytes escaped, and cannot be opened by this path.
+    path: bytewiseText('path').notNull(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    modifiedAt: timestamp('modified_at', { withTimezone: true }).notNull(),
+    // Text, because both are unsigned 64-bit numbers.
+    inode: text('inode').notNull(),
+    device: text('device').notNull(),
+    state: libraryFileStateEnum('state').notNull().default('new'),
+    // A LIBRARY_FILE_REASON code while the state is `unidentified`.
+    reason: text('reason'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    // A scan does not write rows that did not change. While the file is there,
+    // the last scan of its root folder that completed saw it as well.
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    // Set by the first scan that did not find the file, cleared when it is back.
+    missingSince: timestamp('missing_since', { withTimezone: true }),
+    // Set by the second one. Only now may a search look for a replacement: a
+    // bad mount must not download a whole library again.
+    goneAt: timestamp('gone_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique().on(table.rootFolderId, table.path),
+    // A moved file is found by its inode, then by its size and name.
+    index().on(table.inode),
+    index().on(table.rootFolderId, table.size),
+    index().on(table.module, table.state),
+  ],
+);
+
+// The latest scan of each whole root folder (issue #637). A row that says
+// `running` when the server starts belongs to a scan that was cut off, and is
+// started again.
+export const libraryScans = pgTable('library_scans', {
+  rootFolderId: uuid('root_folder_id')
+    .primaryKey()
+    .references(() => rootFolders.id, { onDelete: 'cascade' }),
+  status: libraryScanStatusEnum('status').notNull(),
+  // A LIBRARY_SCAN_REASON code while the status is `stopped`.
+  reason: text('reason'),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  // When a scan last completed; a later one that stopped leaves it alone.
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  files: integer('files').notNull().default(0),
+  added: integer('added').notNull().default(0),
+  changed: integer('changed').notNull().default(0),
+  moved: integer('moved').notNull().default(0),
+  restored: integer('restored').notNull().default(0),
+  // Marked as missing; when the scan stopped because of them, not marked.
+  missing: integer('missing').notNull().default(0),
+  unreadable: integer('unreadable').notNull().default(0),
 });
 
 // Quality profiles (issue #205; consolidates #109/#37/#41/#45): one shared

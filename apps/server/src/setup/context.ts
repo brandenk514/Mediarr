@@ -8,6 +8,7 @@ import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
 import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
+import type { LibraryScanTrigger } from '../library-scan/jobs.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
@@ -51,6 +52,8 @@ export interface AppDeps {
   importLock: ImportLock;
   /** What the server can do with each root folder (#604); the worker keeps it current. */
   rootFolderMonitor: RootFolderMonitor;
+  /** Starts scans of root folders (#637), on their own queue. */
+  libraryScanTrigger: LibraryScanTrigger;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
   backupService: BackupService;
   /** The stored outcome of the last backup attempt (#568): /status returns it. */
