@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { BookDto, BookLibraryDetailDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ArtworkImage } from '../components/ArtworkImage';
-import { bookManagementErrorText } from './book-helpers';
+import { manageErrorText } from '../lib/error-text';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import { DetailHeader, DetailStatus } from '../components/DetailPage';
-import { MonitoredButton, QualityProfileSelect } from '../components/ManagementControls';
+import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
 import { ErrorMessage } from '../components/Message';
 import { MonitoredDot } from '../components/StatusDot';
 import { BackToList } from '../components/ListLink';
@@ -57,17 +58,18 @@ function AuthorDetailBody({
   detail: BookLibraryDetailDto;
   isAdmin: boolean;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
 
   function invalidateBooks() {
     // The grid and the detail share the ['books', 'library'] prefix — one
     // invalidation refreshes both (the monitored dot vanishes from the grid).
-    void queryClient.invalidateQueries({ queryKey: ['books', 'library'] });
+    return queryClient.invalidateQueries({ queryKey: ['books', 'library'] });
   }
 
   const showError = (error: unknown) =>
-    setActionError(error === null ? null : bookManagementErrorText(error));
+    setActionError(error === null ? null : manageErrorText(t, error));
 
   return (
     <>
@@ -98,13 +100,7 @@ function AuthorDetailBody({
         )}
 
         {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <MonitoredButton
-              monitored={detail.author.monitored}
-              save={(monitored) => api.setAuthorMonitored(detail.author.id, monitored)}
-              onSaved={invalidateBooks}
-              onError={showError}
-            />
+          <ControlRow>
             <QualityProfileSelect
               profileId={detail.author.qualityProfileId}
               queryKey="book-quality-profiles"
@@ -113,7 +109,13 @@ function AuthorDetailBody({
               onSaved={invalidateBooks}
               onError={showError}
             />
-          </div>
+            <MonitoredSwitch
+              monitored={detail.author.monitored}
+              save={(monitored) => api.setAuthorMonitored(detail.author.id, monitored)}
+              onSaved={invalidateBooks}
+              onError={showError}
+            />
+          </ControlRow>
         )}
 
         {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
@@ -139,12 +141,13 @@ function AuthorDetailBody({
         )}
       </section>
 
-      <ReleaseSearchPanel
-        initialQuery={detail.author.name}
-        placeholder="Author name…"
-        guidance={`Searches your configured indexers for book releases — e.g. “${detail.author.name} epub”.`}
-        search={(q) => api.bookReleasesSearch(q)}
-      />
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
+        <ReleaseSearchPanel
+          initialQuery={detail.author.name}
+          hint={t('releases.hints.book', { query: detail.author.name })}
+          search={(q) => api.bookReleasesSearch(q)}
+        />
+      </div>
     </>
   );
 }

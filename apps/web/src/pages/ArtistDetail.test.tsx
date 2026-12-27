@@ -170,10 +170,21 @@ describe('artist detail admin flows (issue #42)', () => {
     const user = userEvent.setup();
     renderDetail();
 
-    const toggle = await screen.findByRole('button', { name: 'Monitored' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.click(toggle);
     expect(api.setArtistMonitored).toHaveBeenCalledWith('artist-1', false);
+  });
+
+  it('keeps showing the new value until the artist has loaded again', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    vi.mocked(api.musicArtistDetail).mockReturnValue(new Promise(() => {}));
+    await user.click(toggle);
+    await vi.waitFor(() => expect(api.musicArtistDetail).toHaveBeenCalledTimes(2));
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
   });
 
   it('assigns a quality profile and resets to the default', async () => {
@@ -199,15 +210,15 @@ describe('artist detail admin flows (issue #42)', () => {
     );
     renderDetail();
 
-    await user.click(await screen.findByRole('button', { name: 'Monitored' }));
-    expect(await screen.findByText('Artist not found.')).toBeInTheDocument();
+    await user.click(await screen.findByRole('switch', { name: 'Monitored' }));
+    expect(await screen.findByText('This is no longer in your library.')).toBeInTheDocument();
   });
 
   it('hides the management controls from non-admin users', async () => {
     renderDetail(VIEWER);
 
     expect(await screen.findByRole('heading', { name: 'The Beatels' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Monitored' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Quality profile' })).not.toBeInTheDocument();
   });
 });
@@ -231,7 +242,7 @@ describe('artist release search (issue #42)', () => {
     });
     renderDetail();
 
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
+    const input = await screen.findByRole('searchbox', { name: 'Search releases' });
     expect(input).toHaveValue('The Beatels');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 

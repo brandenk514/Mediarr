@@ -4,6 +4,7 @@ import type {
   DownloadImportSettings,
   RemotePathMapping,
   RootFolderModule,
+  RootFolderState,
   TorrentDto,
 } from '@mediarr/shared';
 import type { DownloadClientFile } from '../download-clients/clients.js';
@@ -288,6 +289,8 @@ interface HarnessOptions {
   settings?: Partial<DownloadImportSettings>;
   clients?: FakeClient[];
   rootFolders?: RootFolderRow[];
+  /** What the check before an import finds (#604); writable by default. */
+  rootFolderState?: () => RootFolderState;
   /** Stored naming formats; absent modules fall back to the shared defaults. */
   namingFormats?: Partial<Record<RootFolderModule, string>>;
   /** Pre-existing tracking rows (the untracked filter's input). */
@@ -505,6 +508,9 @@ function createHarness(options: HarnessOptions = {}) {
       async list() {
         return rootFolders;
       },
+    },
+    rootFolderMonitor: {
+      check: async () => ({ state: options.rootFolderState?.() ?? 'writable', checkedAt: new Date() }),
     },
     namingFormats: {
       tv: async () => storedFormats.tv ?? null,
@@ -1094,6 +1100,49 @@ describe('runDownloadImport — retries', () => {
     expect(await harness.run()).toMatchObject({ checked: 1, imported: 1 });
     expect(harness.rows).toHaveLength(1);
     expect(harness.rows[0]).toMatchObject({ status: 'imported', reason: null });
+    expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
+  });
+
+  it.each([
+    ['read_only', 'root_folder_read_only'],
+    ['not_found', 'root_folder_unavailable'],
+    ['unresponsive', 'root_folder_unavailable'],
+  ] as const)(
+    'touches nothing while the root folder is %s, and imports once it is writable (#604)',
+    async (state, reason) => {
+      let current: RootFolderState = state;
+      const harness = tvHarness({
+        rootFolderState: () => current,
+        grabs: [grabRow({ id: 'g1', torrentId: 't1' })],
+      });
+      harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+      expect(await harness.run()).toMatchObject({ checked: 1, failed: 1 });
+      expect(harness.rows[0]).toMatchObject({ status: 'failed', reason, moduleId: 'tv' });
+      expect(harness.grabs[0]).toMatchObject({ status: 'failed', reason });
+      expect(harness.fs.get('/library')).toBeUndefined();
+
+      current = 'writable';
+      expect(await harness.run()).toMatchObject({ checked: 1, imported: 1 });
+      expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
+    },
+  );
+
+  it('gives no verdict on a root folder that could not be checked, and imports later (#604)', async () => {
+    let current: RootFolderState = 'unknown';
+    const harness = tvHarness({
+      rootFolderState: () => current,
+      grabs: [grabRow({ id: 'g1', torrentId: 't1' })],
+    });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+    expect(await harness.run()).toMatchObject({ checked: 1, imported: 0, failed: 0 });
+    expect(harness.rows).toHaveLength(0);
+    expect(harness.grabs[0]).toMatchObject({ status: 'sent', reason: null });
+    expect(harness.fs.get('/library')).toBeUndefined();
+
+    current = 'writable';
+    expect(await harness.run()).toMatchObject({ checked: 1, imported: 1 });
     expect(harness.grabs[0]).toMatchObject({ status: 'imported', reason: null });
   });
 
@@ -2073,6 +2122,18 @@ describe('retryDownloadImport (#281)', () => {
 
     expect(result).toEqual({ kind: 'torrent_gone' });
     expect(harness.rows).toHaveLength(0);
+  });
+
+  it('answers root_folder_not_checked when the folder cannot be looked at — nothing is recorded (#604)', async () => {
+    const harness = tvHarness({ rootFolderState: () => 'unknown' });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+    const row = trackedRow();
+    harness.rows.push(row);
+
+    const result = await retryDownloadImport(harness.deps, row, harness.logger);
+
+    expect(result).toEqual({ kind: 'root_folder_not_checked' });
+    expect(harness.rows).toEqual([row]);
   });
 
   it('answers client_error when the client cannot be listed', async () => {

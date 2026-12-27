@@ -1,91 +1,52 @@
-import type { GrabStatus, IndexerRelease } from '@mediarr/shared';
-import { ApiError } from './api';
-
-/**
- * The grab UI helpers (#29 TV, #145 movies) — one implementation shared by
- * every module's detail page, moved out of tv-helpers.ts so the movie
- * detail page renders the same status vocabulary. #161/#176 reuse them.
- */
-
-function apiErrorCode(error: ApiError): string {
-  const body = error.body as { error?: unknown } | null;
-  return body !== null && typeof body.error === 'string' ? body.error : '';
-}
-
-/**
- * The module nouns the grab error text needs (#29 shipped TV's, #145 adds
- * movies'): the display name for the acquisition-default sentence and the
- * scope noun for the vanished-entity sentence.
- */
-export interface GrabErrorLabels {
-  module: string;
-  scope: string;
-}
-
-/**
- * Error text for the grab button (issue #29/#145): the codes a user can
- * act on get specific sentences — an ungrabbable link, a missing
- * acquisition default, a vanished scope, the resolution verdicts (#252),
- * and the download-client's own refusals. The codes are static
- * server-side; none leaks upstream text.
- */
-export function grabErrorText(error: unknown, labels: GrabErrorLabels): string {
-  if (error instanceof ApiError) {
-    const code = apiErrorCode(error);
-    if (code === 'not_grabbable') {
-      return 'This release can’t be pushed to a download client — only magnet and .torrent links are grabbable.';
-    }
-    if (code === 'no_default_client') {
-      return `No default download client for ${labels.module} — set one in Settings → Download clients.`;
-    }
-    if (code === 'not_found') {
-      return `The ${labels.scope} or download client no longer exists.`;
-    }
-    // Resolution verdicts (#252) — the 502/503 fallbacks below describe
-    // the download client, which is never reached when resolution fails.
-    if (code === 'link_unresolved') {
-      return 'Couldn’t resolve this release’s magnet from its detail page — the indexer may have removed it.';
-    }
-    if (code === 'solver_unreachable') {
-      return 'The Cloudflare solver didn’t answer — check it in Settings → Infrastructure.';
-    }
-    if (code === 'indexer_unavailable') {
-      return 'The indexer’s site didn’t deliver this release’s page — it may be down or blocking requests. Try again later.';
-    }
-    if (error.status === 502) {
-      return 'The download client didn’t accept the torrent — check its health in Settings.';
-    }
-    return `Request failed (HTTP ${error.status}).`;
-  }
-  return 'Something went wrong.';
-}
-
-/** Grab history status label (issue #29/#145). */
-export function grabStatusText(status: GrabStatus): string {
-  switch (status) {
-    case 'sent':
-      return 'Sent';
-    case 'imported':
-      return 'Imported';
-    case 'failed':
-      return 'Failed';
-  }
-}
-
-/** Grab history badge classes (issue #29/#145): sent neutral, imported green, failed red. */
-export function grabStatusBadgeClass(status: GrabStatus): string {
-  switch (status) {
-    case 'sent':
-      return 'bg-zinc-800 text-zinc-300';
-    case 'imported':
-      return 'bg-emerald-500/15 text-emerald-400';
-    case 'failed':
-      return 'bg-red-500/15 text-red-400';
-  }
-}
+import type { TFunction } from 'i18next';
+import type { DownloadImportReason, IndexerRelease } from '@mediarr/shared';
+import { formatReleaseSize } from './media-helpers';
 
 /** The part of a grab request that comes from the release itself. */
 export function releaseGrabFields(release: IndexerRelease) {
   const { title, downloadUrl, guid, size, seeders, category } = release;
   return { title, downloadUrl, guid, size, seeders, category };
+}
+
+/** Size and seeders, for a list of facts. Usenet has no seeders, some feeds no size. */
+export function releaseFacts(
+  t: TFunction,
+  { size, seeders }: { size: number | null; seeders: number | null },
+): string[] {
+  const facts = [size === null ? t('releases.unknownSize') : formatReleaseSize(size)];
+  if (seeders !== null) facts.push(t('releases.seeders', { count: seeders }));
+  return facts;
+}
+
+/** Why a release that was sent to a download client did not end up in the library. */
+export function grabFailureText(t: TFunction, reason: DownloadImportReason): string {
+  switch (reason) {
+    case 'no_category':
+    case 'unknown_category':
+      return t('grabs.failed.category');
+    case 'no_save_path':
+      return t('grabs.failed.savePath');
+    case 'no_files':
+      return t('grabs.failed.noFiles');
+    case 'no_root_folder':
+      return t('grabs.failed.rootFolder');
+    case 'root_folder_read_only':
+      return t('grabs.failed.rootFolderReadOnly');
+    case 'root_folder_unavailable':
+      return t('grabs.failed.rootFolderUnavailable');
+    case 'unparseable':
+      return t('grabs.failed.fileNames');
+    case 'target_conflict':
+      return t('grabs.failed.conflict');
+    case 'io_error':
+      return t('grabs.failed.copy');
+    case 'torrent_gone':
+      return t('grabs.failed.gone');
+    case 'stale':
+      return t('grabs.failed.stale');
+    case 'add_rejected':
+      return t('grabs.failed.refused');
+    case 'link_unresolved':
+      return t('grabs.failed.link');
+  }
 }

@@ -222,8 +222,8 @@ describe('book detail admin flows (issue #46)', () => {
     const user = userEvent.setup();
     await openManage();
 
-    const toggle = await screen.findByRole('button', { name: 'Monitored' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.click(toggle);
     expect(api.setBookMonitored).toHaveBeenCalledWith('book-1', false);
   });
@@ -235,14 +235,14 @@ describe('book detail admin flows (issue #46)', () => {
     );
     await openManage();
 
-    await user.click(await screen.findByRole('button', { name: 'Monitored' }));
-    expect(await screen.findByText('Book not found.')).toBeInTheDocument();
+    await user.click(await screen.findByRole('switch', { name: 'Monitored' }));
+    expect(await screen.findByText('This is no longer in your library.')).toBeInTheDocument();
   });
 
   it('hides the monitored toggle from non-admin users', async () => {
     await openManage(VIEWER);
 
-    expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Monitored' })).not.toBeInTheDocument();
   });
 });
 
@@ -251,7 +251,7 @@ describe('book release search (issue #46)', () => {
     const user = userEvent.setup();
     await openManage();
 
-    const input = screen.getByRole('textbox', { name: 'Release search query' });
+    const input = screen.getByRole('searchbox', { name: 'Search releases' });
     expect(input).toHaveValue('Rick Riordan The Lightning Thief');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
@@ -284,7 +284,7 @@ describe('book grab capability (#176)', () => {
     await openManage();
 
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
-    await user.click(await screen.findByRole('button', { name: 'Grab' }));
+    await user.click(await screen.findByRole('button', { name: /^Grab / }));
 
     expect(api.bookGrabRelease).toHaveBeenCalledWith({
       title: GRAB_RELEASE_TITLE,
@@ -297,7 +297,7 @@ describe('book grab capability (#176)', () => {
     });
     // The button confirms the grab, and the history query is scoped to
     // this book (the invalidation refires it).
-    expect(await screen.findByRole('button', { name: 'Grabbed' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Grabbed / })).toBeInTheDocument();
     expect(api.bookGrabs).toHaveBeenCalledWith('book-1');
   });
 
@@ -305,7 +305,7 @@ describe('book grab capability (#176)', () => {
     vi.mocked(api.bookGrabs).mockResolvedValue({ grabs: [grabDto()] });
     await openManage();
 
-    expect(await screen.findByRole('heading', { name: 'Grabs' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Grab history' })).toBeInTheDocument();
     expect(screen.getByText(GRAB_RELEASE_TITLE)).toBeInTheDocument();
     expect(screen.getByText('Sent')).toBeInTheDocument();
   });
@@ -316,7 +316,7 @@ describe('book grab capability (#176)', () => {
     });
     await openManage();
 
-    expect(await screen.findByText('Import failed: no_root_folder')).toBeInTheDocument();
+    expect(await screen.findByText(/^Import failed: this kind of media has no root folder/)).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 
@@ -329,9 +329,9 @@ describe('book grab capability (#176)', () => {
     await openManage();
 
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
-    await user.click(screen.getByRole('button', { name: 'Grab' }));
+    await user.click(screen.getByRole('button', { name: /^Grab / }));
 
-    expect(await screen.findByText(/pushed to a download client/)).toBeInTheDocument();
+    expect(await screen.findByText(/can’t go to a download client/)).toBeInTheDocument();
   });
 
   it('hides the grab button and history from non-admin users', async () => {
@@ -343,8 +343,8 @@ describe('book grab capability (#176)', () => {
     // is admin-only.
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
     expect(await screen.findByText(GRAB_RELEASE_TITLE)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Grab' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Grabs' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Grab / })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Grab history' })).not.toBeInTheDocument();
     expect(api.bookGrabs).not.toHaveBeenCalled();
     expect(api.bookGrabRelease).not.toHaveBeenCalled();
   });

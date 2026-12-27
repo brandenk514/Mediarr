@@ -16,6 +16,7 @@ import {
 import type { DownloadClientFile } from '../download-clients/clients.js';
 import type { DownloadClientService } from '../download-clients/service.js';
 import type { DownloadGrabRow, DownloadGrabStore } from '../grabs/store.js';
+import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { RootFolderRow, RootFolderStore } from '../root-folders/store.js';
 import type { Logger } from '../lib/logger.js';
 import {
@@ -95,6 +96,8 @@ export interface DownloadImportDeps {
   importStore: DownloadImportStore;
   settingsStore: DownloadImportSettingsStore;
   rootFolderStore: Pick<RootFolderStore, 'list'>;
+  /** Checks the target folder before anything is placed in it (#604). */
+  rootFolderMonitor: Pick<RootFolderMonitor, 'check'>;
   /** Stored naming formats per module; null → the shared default. */
   namingFormats: {
     tv: () => Promise<string | null>;
@@ -157,6 +160,7 @@ interface TorrentImportContext {
   /** Resolved once per sweep — a settings change applies to the next sweep. */
   namingFormats: Record<RootFolderModule, string>;
   rootFolders: RootFolderRow[];
+  rootFolderMonitor: Pick<RootFolderMonitor, 'check'>;
   /** The grab-scope lookups (#280): the album/book names a grab recorded. */
   grabStore: Pick<DownloadGrabStore, 'findAlbumScope' | 'findBookScope'>;
   logger: DownloadImportLogger;
@@ -370,7 +374,14 @@ async function placeFile(
   }
 }
 
-/** null: the client couldn't name the torrent's files — no verdict, ask again next sweep. */
+/**
+ * Why an attempt ended without a verdict: nothing is recorded and the next
+ * sweep asks again. `client_error`: the client couldn't name the torrent's
+ * files. `root_folder_not_checked`: other root folders that do not answer
+ * left no thread to look at this one, so it may well be fine (#604).
+ */
+type NoVerdict = 'client_error' | 'root_folder_not_checked';
+
 async function importTorrent(
   clientId: string,
   torrent: TorrentDto,
@@ -378,7 +389,7 @@ async function importTorrent(
   grab: DownloadGrabRow | null,
   /** The client's remote path mappings (#336); empty = paths assumed 1:1. */
   remotePathMappings: readonly RemotePathMapping[],
-): Promise<TorrentOutcome | null> {
+): Promise<TorrentOutcome | NoVerdict> {
   const classification = classifyCategory(torrent.category);
   if (classification.kind === 'unclassified') {
     return {
@@ -409,6 +420,26 @@ async function importTorrent(
       filesSkipped: 0,
     };
   }
+  // Before anything is placed (#604): creating the target directory would
+  // otherwise bring back a root folder whose disk is not mounted, inside the
+  // container, and a dead network drive would hold up every later import.
+  const { state } = await context.rootFolderMonitor.check(rootFolder.path, { forImport: true });
+  if (state === 'unknown') {
+    context.logger.warn(
+      { clientId, torrentId: torrent.id, rootFolderId: rootFolder.id },
+      'Root folder could not be checked before an import: others do not answer',
+    );
+    return 'root_folder_not_checked';
+  }
+  if (state !== 'writable') {
+    return {
+      status: 'failed',
+      reason: state === 'read_only' ? 'root_folder_read_only' : 'root_folder_unavailable',
+      moduleId,
+      filesImported: 0,
+      filesSkipped: 0,
+    };
+  }
   let torrentFiles: DownloadClientFile[];
   try {
     torrentFiles = await context.clientService.listTorrentFiles(clientId, torrent.id);
@@ -417,7 +448,7 @@ async function importTorrent(
       { clientId, torrentId: torrent.id, code: rpcErrorCode(error) },
       'Torrent file listing failed',
     );
-    return null;
+    return 'client_error';
   }
   const files = selectMediaFiles(
     torrentFiles,
@@ -596,6 +627,7 @@ async function buildContext(
     settings,
     namingFormats,
     rootFolders,
+    rootFolderMonitor: deps.rootFolderMonitor,
     grabStore: deps.grabStore,
     logger,
   };
@@ -796,7 +828,7 @@ async function sweepClients(
             'Grab attribution lookup failed',
           );
         }
-        let outcome: TorrentOutcome | null;
+        let outcome: TorrentOutcome | NoVerdict;
         try {
           outcome = await importTorrent(
             client.id,
@@ -828,7 +860,7 @@ async function sweepClients(
           summary.failed += 1;
           continue;
         }
-        if (outcome === null) {
+        if (typeof outcome === 'string') {
           continue;
         }
         // A write failure (database down) propagates: infrastructure
@@ -932,6 +964,8 @@ export type DownloadImportRetryResult =
   | { kind: 'not_completed' }
   /** The sweep or another retry is placing files right now. */
   | { kind: 'busy' }
+  /** Too many other root folders do not answer to look at this one (#604). */
+  | { kind: 'root_folder_not_checked' }
   | { kind: 'client_error' };
 
 /**
@@ -999,10 +1033,9 @@ async function retryLocked(
     );
   }
   const outcome = await importTorrent(row.clientId, torrent, context, grab, remotePathMappings);
-  if (outcome === null) {
-    // The client couldn't name the torrent's files — no verdict, nothing
-    // recorded; the caller answers "try again later".
-    return { kind: 'client_error' };
+  if (typeof outcome === 'string') {
+    // No verdict, nothing recorded; the caller answers "try again later".
+    return { kind: outcome };
   }
   // A write failure (database down) propagates: infrastructure failures
   // are loud — the same posture as the sweep.

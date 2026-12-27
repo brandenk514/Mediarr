@@ -1,3 +1,4 @@
+import { redactPathsForUsers } from '../media-files/redact-paths.js';
 import { createModuleVisibilityStore } from '../modules/visibility.js';
 import { moduleVisibilityRoutes } from '../modules/visibility-routes.js';
 import type { AppDeps, Routes } from './context.js';
@@ -19,6 +20,6 @@ export function setupModules(routes: Routes, deps: AppDeps): void {
   );
   for (const { id, router } of deps.registry.mounts(deps.moduleCtx)) {
     // Module data is user-scoped content; nothing under /modules is public.
-    routes.signedIn(`/modules/${id}`, router);
+    routes.signedIn(`/modules/${id}`, redactPathsForUsers, router);
   }
 }

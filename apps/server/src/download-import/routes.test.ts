@@ -377,6 +377,20 @@ describe('download-import routes', () => {
     expect(await res.json()).toEqual({ error });
   });
 
+  it('answers 503 when the root folder could not be checked (#604)', async () => {
+    const base = await mount({
+      store: createFakeStore([seedRow({ id: ROW_ID, status: 'failed', reason: 'io_error' })]),
+      settings: createFakeSettings({ mode: 'hardlink', fileMode: null }),
+      triggerSweep: async () => 'job-1',
+      retryImport: async () => ({ kind: 'root_folder_not_checked' }),
+    });
+
+    const res = await fetch(`${base}/download-imports/${ROW_ID}/retry`, { method: 'POST' });
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'root_folder_not_checked' });
+  });
+
   it('answers 502 when the download client cannot serve the retry', async () => {
     const base = await mount({
       store: createFakeStore([seedRow({ id: ROW_ID, status: 'failed', reason: 'io_error' })]),

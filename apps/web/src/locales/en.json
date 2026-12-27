@@ -46,6 +46,49 @@
     "loading": "Loading book…",
     "noFile": "No file yet"
   },
+  "errors": {
+    "clientRefused": "The download client didn’t accept this release. Check the client in Settings, under Infrastructure.",
+    "gone": "This is no longer in your library.",
+    "grabTargetGone": "This title or its download client no longer exists.",
+    "indexerUnavailable": "The indexer’s site didn’t show this release’s page. It may be down or blocking requests. Try again later.",
+    "linkUnresolved": "The release’s page has no download link. The indexer may have removed it.",
+    "matchChanged": "The match changed in the meantime. Reload the page and try again.",
+    "matchTaken": "Another title in your library already has that match.",
+    "noDefaultClient": "No download client is chosen for this kind of media. Choose one in Settings, under Infrastructure.",
+    "noIndexers": "There are no indexers to search. Add one in Settings, under Infrastructure.",
+    "notGrabbable": "This one can’t go to a download client. Only magnet and .torrent links can.",
+    "noTmdb": "TMDB is not set up on this server, so Mediarr can’t search for a match.",
+    "profileGone": "That quality profile no longer exists.",
+    "releaseQuery": "Search with 1 to 200 characters.",
+    "request": "Request failed (HTTP {{status}}).",
+    "solverUnreachable": "The Cloudflare solver didn’t answer. Check it in Settings, under Infrastructure.",
+    "unknown": "Something went wrong."
+  },
+  "grabs": {
+    "error": "Could not load the grab history.",
+    "failed": {
+      "category": "Import failed: the download’s category in the client doesn’t belong to a kind of media.",
+      "conflict": "Import failed: a different file is already in its place.",
+      "copy": "Import failed: the files could not be copied to the library.",
+      "fileNames": "Import failed: Mediarr could not tell from the file names what they are.",
+      "gone": "Import failed: the download left the client before it finished.",
+      "link": "Not sent: the release’s page had no download link.",
+      "noFiles": "Import failed: the download has no media files.",
+      "refused": "Not sent: the download client didn’t accept the release.",
+      "rootFolder": "Import failed: this kind of media has no root folder. Add one in Settings, under Infrastructure.",
+      "rootFolderReadOnly": "Import failed: the root folder is read-only. Mediarr tries again by itself.",
+      "rootFolderUnavailable": "Import failed: the root folder can’t be reached. Mediarr tries again by itself.",
+      "savePath": "Import failed: the download client didn’t say where the files are.",
+      "stale": "Import failed: the download didn’t finish within 30 days."
+    },
+    "note": "Everything sent to a download client, by you or by automatic search.",
+    "status": {
+      "failed": "Failed",
+      "imported": "Imported",
+      "sent": "Sent"
+    },
+    "title": "Grab history"
+  },
   "home": {
     "empty": {
       "addMediaServer": "Add a media server",
@@ -91,15 +134,74 @@
     "series": "Series",
     "seriesFrom": "{{year}} series"
   },
+  "manage": {
+    "match": {
+      "cancel": "Cancel",
+      "choose": "Choose the right match",
+      "confirm": "Replace the match with {{name}}?",
+      "current": "Current match",
+      "identify": "Identify",
+      "identifyNamed": "Identify as {{name}}",
+      "nameWithYear": "{{title}}, {{year}}",
+      "none": "No matches. Try a different spelling.",
+      "replace": "Replace match",
+      "saved": "Match saved. New details arrive with the next metadata refresh.",
+      "search": "Search TMDB",
+      "searching": "Searching TMDB…",
+      "use": "Use this",
+      "useNamed": "Use this: {{name}}"
+    },
+    "monitored": "Monitored",
+    "search": "Search"
+  },
   "movie": {
+    "collection": {
+      "monitor": "Monitor collection",
+      "stop": "Stop monitoring collection"
+    },
     "details": {
       "collection": "Collection",
+      "collectionMonitored": "{{name}}, monitored",
       "file": "File",
-      "onDisk": "On disk"
+      "onDisk": "On disk",
+      "onDiskIn": "On disk, {{quality}}"
     },
     "error": "Could not load the movie.",
     "loading": "Loading movie…",
+    "match": {
+      "confirmNote": "New details arrive with the next metadata refresh.",
+      "note": "Mediarr uses the TMDB match for the artwork and description. Your files stay where they are.",
+      "question": "Which movie is this?"
+    },
     "noFile": "No file yet"
+  },
+  "releases": {
+    "category": "category {{category}}",
+    "download": "Download",
+    "downloadNamed": "Download {{name}}",
+    "grab": "Grab",
+    "grabbed": "Grabbed",
+    "grabbedNamed": "Grabbed {{name}}",
+    "grabbing": "Grabbing…",
+    "grabbingNamed": "Grabbing {{name}}",
+    "grabNamed": "Grab {{name}}",
+    "hints": {
+      "book": "For one format, search for “{{query}} epub”, for example.",
+      "episode": "For one episode, search for “{{title}} S01E02”, for example.",
+      "music": "For one format, search for “{{query}} flac”, for example.",
+      "quality": "For one quality, search for “{{title}} 1080p”, for example."
+    },
+    "none": "No releases found.",
+    "note": "Searches all your indexers. Download saves a release’s file to this device.",
+    "noteWithGrab": "Grab sends a release to your download client. Download saves its file to this device.",
+    "search": "Search releases",
+    "searching": "Searching your indexers…",
+    "seeders_one": "{{count}} seeder",
+    "seeders_other": "{{count}} seeders",
+    "title": "Search releases",
+    "unanswered_one": "{{count}} indexer didn’t answer, so some releases may be missing.",
+    "unanswered_other": "{{count}} indexers didn’t answer, so some releases may be missing.",
+    "unknownSize": "Unknown size"
   },
   "search": {
     "error": "Could not search your library.",
@@ -120,6 +222,8 @@
       "files": "Files",
       "filesOf_one": "{{withFile}} of {{count}} episode",
       "filesOf_other": "{{withFile}} of {{count}} episodes",
+      "filesOfIn_one": "{{withFile}} of {{count}} episode, best is {{quality}}",
+      "filesOfIn_other": "{{withFile}} of {{count}} episodes, best is {{quality}}",
       "firstAired": "First aired",
       "network": "Network",
       "status": "Status"
@@ -146,6 +250,15 @@
     },
     "error": "Could not load the series.",
     "loading": "Loading series…",
+    "match": {
+      "confirmNote": "Episodes from the old match that have no file are removed. Episodes with files stay. New details arrive with the next metadata refresh.",
+      "kept_one": "Kept {{count}} episode with files.",
+      "kept_other": "Kept {{count}} episodes with files.",
+      "note": "Mediarr uses the TMDB match for the artwork, description and episode list. Your files stay where they are.",
+      "question": "Which series is this?",
+      "removed_one": "Removed {{count}} episode from the old match.",
+      "removed_other": "Removed {{count}} episodes from the old match."
+    },
     "missing_one": "{{count}} episode missing",
     "missing_other": "{{count}} episodes missing",
     "noFiles": "No episodes in your library yet",
@@ -175,7 +288,7 @@
       "defaultProfile": "Default profile",
       "folder": "Folder",
       "match": "TMDB",
-      "matched": "Matched",
+      "matched": "Matched, ID {{id}}",
       "profile": "Quality profile",
       "title": "Details"
     },

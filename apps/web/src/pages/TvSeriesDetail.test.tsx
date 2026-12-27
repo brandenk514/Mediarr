@@ -146,16 +146,23 @@ const episodeRows = () => within(screen.getByRole('tabpanel')).queryAllByRole('l
 
 /** The identify panel's open→search steps, repeated by several tests. */
 async function openIdentifyPanel(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: 'Identify on TMDB' }));
+  await user.click(await screen.findByRole('button', { name: 'Identify' }));
 }
 
 async function searchFor(
   user: ReturnType<typeof userEvent.setup>,
   term: string,
 ): Promise<void> {
-  await user.type(screen.getByRole('textbox', { name: 'TMDB search query' }), term);
-  await user.click(screen.getByRole('button', { name: 'Search' }));
+  const field = screen.getByRole('searchbox', { name: 'Search TMDB' });
+  await user.clear(field);
+  await user.type(field, term);
+  await user.click(screen.getByRole('button', { name: 'Search TMDB' }));
 }
+
+/** The question before a replacement, and its button. */
+const confirmation = () => screen.getByRole('group', { name: /^Replace the match with/ });
+const confirmButton = () =>
+  within(confirmation()).getByRole('button', { name: 'Replace match' });
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
@@ -351,8 +358,8 @@ describe('TV series management controls (issue #125)', () => {
     const user = userEvent.setup();
     await renderManage(user);
 
-    const toggle = await screen.findByRole('button', { name: 'Monitored' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const toggle = await screen.findByRole('switch', { name: 'Monitored' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.click(toggle);
     expect(api.setSeriesMonitored).toHaveBeenCalledWith('series-1', false);
   });
@@ -388,10 +395,10 @@ describe('TV series management controls (issue #125)', () => {
 
     // The needs-identify state stays visible — only the mutations are admin-only.
     expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Monitored' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Monitored' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Quality profile' })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: 'Identify on TMDB' }),
+      screen.queryByRole('button', { name: 'Identify' }),
     ).not.toBeInTheDocument();
   });
 });
@@ -417,7 +424,7 @@ describe('the Manage tab, after a look at the episodes', () => {
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
     await screen.findByText('Abbott Elementary');
-    const releases = screen.getByRole('textbox', { name: 'Release search query' });
+    const releases = screen.getByRole('searchbox', { name: 'Search releases' });
     await user.clear(releases);
     await user.type(releases, 'Inside Job S01E02');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
@@ -425,9 +432,9 @@ describe('the Manage tab, after a look at the episodes', () => {
 
     await lookAtEpisodes(user);
 
-    expect(screen.getByRole('textbox', { name: 'TMDB search query' })).toHaveValue('Abbott');
+    expect(screen.getByRole('searchbox', { name: 'Search TMDB' })).toHaveValue('Abbott');
     expect(screen.getByText('Abbott Elementary')).toBeVisible();
-    expect(screen.getByRole('textbox', { name: 'Release search query' })).toHaveValue(
+    expect(screen.getByRole('searchbox', { name: 'Search releases' })).toHaveValue(
       'Inside Job S01E02',
     );
     expect(screen.getByText('No releases found.')).toBeVisible();
@@ -447,15 +454,17 @@ describe('the Manage tab, after a look at the episodes', () => {
     await renderManage(user);
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
-    await user.click(await screen.findByRole('button', { name: 'Replace' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+    await user.click(await screen.findByRole('button', { name: /^Use this/ }));
+    await user.click(confirmButton());
 
     await user.click(screen.getByRole('tab', { name: 'Episodes' }));
     finish();
     await waitFor(() => expect(api.tvSeriesSummary).toHaveBeenCalledTimes(2));
     await user.click(screen.getByRole('tab', { name: 'Manage' }));
     expect(
-      await screen.findByText('Removed 2 wrong-match episodes; kept 1 with files.'),
+      await screen.findByText(
+        'Match saved. New details arrive with the next metadata refresh. Removed 2 episodes from the old match. Kept 1 episode with files.',
+      ),
     ).toBeVisible();
   });
 });
@@ -469,14 +478,14 @@ describe('TV series manual identify flow (issue #125)', () => {
 
     expect(await screen.findByText('In your library · Needs identify')).toBeInTheDocument();
     await openIdentifyPanel(user);
-    expect(screen.getByText(/arrive on the next metadata refresh/)).toBeInTheDocument();
+    expect(screen.getByText(/^Mediarr uses the TMDB match/)).toBeInTheDocument();
 
     await searchFor(user, 'Abbott');
     expect(api.tvMetadataSearch).toHaveBeenCalledWith('Abbott');
     expect(screen.getByText('Abbott Elementary')).toBeInTheDocument();
     expect(screen.getByText('2021')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Identify' }));
+    await user.click(screen.getByRole('button', { name: /^Identify as/ }));
     await vi.waitFor(() => {
       // The third argument is the replace flag (#131); undefined keeps the
       // plain-identify wire shape.
@@ -495,9 +504,9 @@ describe('TV series manual identify flow (issue #125)', () => {
 
     await openIdentifyPanel(user);
     await searchFor(user, 'Abbott');
-    await user.click(screen.getByRole('button', { name: 'Identify' }));
+    await user.click(screen.getByRole('button', { name: /^Identify as/ }));
 
-    expect(await screen.findByText('Another series already holds that TMDB id.')).toBeInTheDocument();
+    expect(await screen.findByText('Another title in your library already has that match.')).toBeInTheDocument();
   });
 
   it('explains when the metadata provider is not configured', async () => {
@@ -512,7 +521,7 @@ describe('TV series manual identify flow (issue #125)', () => {
     await searchFor(user, 'Abbott');
 
     expect(
-      await screen.findByText('TMDB metadata is not configured on this server.'),
+      await screen.findByText(/^TMDB is not set up on this server/),
     ).toBeInTheDocument();
   });
 
@@ -524,7 +533,7 @@ describe('TV series manual identify flow (issue #125)', () => {
     await openIdentifyPanel(user);
     await searchFor(user, 'zzz');
 
-    expect(await screen.findByText('No matches — try a different spelling.')).toBeInTheDocument();
+    expect(await screen.findByText('No matches. Try a different spelling.')).toBeInTheDocument();
   });
 });
 
@@ -535,8 +544,8 @@ describe('TV series replace-match flow (issue #132)', () => {
 
     const trigger = await screen.findByRole('button', { name: 'Replace match' });
     await user.click(trigger);
-    expect(screen.getByRole('heading', { name: 'Replace match' })).toBeInTheDocument();
-    expect(screen.getByText(/replace the current match \(TMDB 97727\)/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Choose the right match' })).toBeInTheDocument();
+    expect(detailOf('TMDB')).toHaveTextContent('Matched, ID 97727');
   });
 
   it('hides the replace control from non-admin users', async () => {
@@ -561,23 +570,23 @@ describe('TV series replace-match flow (issue #132)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
 
-    // The confirmation names the incoming match and the id being replaced,
-    // and nothing fires before it.
-    expect(
-      screen.getByText(
-        'Replace the match with "Abbott Elementary" (2021)? The series is currently matched to TMDB 97727.',
-      ),
-    ).toBeInTheDocument();
+    // The confirmation names the new match and what goes, and nothing happens before it.
+    expect(confirmation()).toHaveTextContent(
+      'Replace the match with Abbott Elementary, 2021? Episodes from the old match that have no file are removed.',
+    );
+    expect(confirmation()).toHaveFocus();
     expect(api.identifySeriesTmdbId).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+    await user.click(confirmButton());
     await vi.waitFor(() => {
       expect(api.identifySeriesTmdbId).toHaveBeenCalledWith('series-1', 1234, true);
     });
     expect(
-      await screen.findByText('Removed 2 wrong-match episodes; kept 1 with files.'),
+      await screen.findByText(
+        'Match saved. New details arrive with the next metadata refresh. Removed 2 episodes from the old match. Kept 1 episode with files.',
+      ),
     ).toBeInTheDocument();
   });
 
@@ -588,12 +597,11 @@ describe('TV series replace-match flow (issue #132)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    expect(
-      screen.queryByText(/currently matched to TMDB 97727/),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Use this/ })).toHaveFocus();
     expect(api.identifySeriesTmdbId).not.toHaveBeenCalled();
   });
 
@@ -604,13 +612,13 @@ describe('TV series replace-match flow (issue #132)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
+    await user.click(confirmButton());
 
     await vi.waitFor(() => {
       expect(api.identifySeriesTmdbId).toHaveBeenCalledWith('series-1', 1234, true);
     });
-    expect(screen.queryByText(/wrong-match/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/from the old match\./)).not.toBeInTheDocument();
   });
 
   it('surfaces replacement conflicts and keeps the panel open', async () => {
@@ -623,14 +631,14 @@ describe('TV series replace-match flow (issue #132)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Replace match' }));
     await searchFor(user, 'Abbott');
-    await user.click(screen.getByRole('button', { name: 'Replace' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+    await user.click(screen.getByRole('button', { name: /^Use this/ }));
+    await user.click(confirmButton());
 
     expect(
-      await screen.findByText('Another series already holds that TMDB id.'),
+      await screen.findByText('Another title in your library already has that match.'),
     ).toBeInTheDocument();
     // The panel stays open so the user can pick another hit or cancel.
-    expect(screen.getByRole('button', { name: 'Confirm replacement' })).toBeInTheDocument();
+    expect(confirmButton()).toBeInTheDocument();
   });
 });
 
@@ -663,26 +671,26 @@ describe('release search panel (issue #140)', () => {
     await renderManage(user);
 
     // The query starts as the series title; searching uses it as-is.
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
+    const input = await screen.findByRole('searchbox', { name: 'Search releases' });
     expect(input).toHaveValue('Inside Job');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
     expect(api.tvReleasesSearch).toHaveBeenCalledWith('Inside Job');
     expect(await screen.findByText('Inside.Job.S01E02.1080p.Web-DD')).toBeInTheDocument();
-    expect(screen.getByText('340.0 MB · 23 seeders · cat 5040')).toBeInTheDocument();
-    // The usenet row shows em dashes instead of guessed values.
-    expect(screen.getByText('— · —')).toBeInTheDocument();
-    const downloadLinks = screen.getAllByRole('link', { name: 'Download' });
+    expect(screen.getByText('340.0 MB · 23 seeders · category 5040')).toBeInTheDocument();
+    // Usenet has no seeders, and this feed gave no size.
+    expect(screen.getByText('Unknown size')).toBeInTheDocument();
+    const downloadLinks = screen.getAllByRole('link', { name: /^Download / });
     expect(downloadLinks).toHaveLength(2);
     expect(downloadLinks[0]).toHaveAttribute('href', 'https://fixture.example/dl/a.torrent');
-    expect(screen.getByText('1 indexer failed — results may be incomplete.')).toBeInTheDocument();
+    expect(screen.getByText('1 indexer didn’t answer, so some releases may be missing.')).toBeInTheDocument();
   });
 
   it('edits the query before searching for a specific episode', async () => {
     const user = userEvent.setup();
     await renderManage(user);
 
-    const input = await screen.findByRole('textbox', { name: 'Release search query' });
+    const input = await screen.findByRole('searchbox', { name: 'Search releases' });
     await user.clear(input);
     await user.type(input, 'Inside Job S01E02');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
@@ -700,7 +708,7 @@ describe('release search panel (issue #140)', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Search releases' }));
     expect(
-      await screen.findByText(/Indexer search is not configured/),
+      await screen.findByText(/^There are no indexers to search/),
     ).toBeInTheDocument();
   });
 });

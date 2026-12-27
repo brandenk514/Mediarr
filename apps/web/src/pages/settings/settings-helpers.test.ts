@@ -145,7 +145,11 @@ describe('rootFolderErrorText', () => {
   it('maps the save-time path check codes (issue #337)', () => {
     expect(rootFolderErrorText(apiError(400, 'path_not_found'))).toContain('does not exist');
     expect(rootFolderErrorText(apiError(400, 'not_a_directory'))).toContain('not a directory');
-    expect(rootFolderErrorText(apiError(400, 'path_not_writable'))).toContain('cannot write');
+    expect(rootFolderErrorText(apiError(400, 'path_not_readable'))).toContain('cannot read');
+    expect(rootFolderErrorText(apiError(503, 'path_io_error'))).toContain('reported an error');
+    expect(rootFolderErrorText(apiError(503, 'path_not_checked'))).toContain('other root folders');
+    // Removing them is not enough: their hung calls keep the threads.
+    expect(rootFolderErrorText(apiError(503, 'path_not_checked'))).toContain('restart');
     expect(rootFolderErrorText(apiError(503, 'path_unresponsive'))).toContain('no answer');
   });
 
