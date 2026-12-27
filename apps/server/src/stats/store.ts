@@ -1,4 +1,4 @@
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, lt, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { tvMissingEpisodes, tvTrackedEpisodes } from '@mediarr/module-tv';
 import type { RootFolderModule } from '@mediarr/shared';
@@ -7,8 +7,9 @@ import { missingAlbums, trackedAlbums } from '../music-wanted/store.js';
 import { missingBooks, trackedBooks } from '../book-wanted/store.js';
 
 /**
- * The statistics read path (M18, issue #261): the live SQL aggregations the
- * overview endpoint answers with. Every definition follows #510 — have and
+ * The statistics read path (M18, issues #261/#262): the live SQL
+ * aggregations the overview endpoint answers with, plus the per-module
+ * detail queries behind /stats/:module. Every definition follows #510 — have and
  * missing use each module's page/wanted-sweep rule, sizes are grabbed
  * release bytes with failed grabs left out, months and days are UTC.
  * Current stats are computed live and cached briefly by the service; the
@@ -94,6 +95,58 @@ export interface StatsModuleRows {
   imports: StatsImportRow[];
 }
 
+/** One series' tracked population and missing rows (#262's completion list). */
+export interface StatsSeriesCompletionRow {
+  seriesId: string;
+  seriesTitle: string;
+  /** The tracked population minus the missing rows — the shared rule. */
+  have: number;
+  missing: number;
+}
+
+/** TV's own figures on top of the shared set (#262). */
+export interface StatsTvDetail {
+  series: number;
+  seasons: number;
+  episodes: number;
+  /** Monitored episodes with an air date in the next 7 days. */
+  episodesAiringInNext7Days: number;
+  /** Every series, sorted by title; a series with nothing tracked is 0/0. */
+  perSeriesCompletion: StatsSeriesCompletionRow[];
+}
+
+/** Movies' own figures (#262); collections are Radarr parity. */
+export interface StatsMoviesDetail {
+  movies: number;
+  collections: number;
+  monitoredCollections: number;
+}
+
+/** Music's own figures (#262); playtime is summed track duration. */
+export interface StatsMusicDetail {
+  artists: number;
+  albums: number;
+  tracks: number;
+  /** Total playtime in ms across music_tracks.duration_ms. */
+  playtimeMs: number;
+}
+
+/** Books' own figures (#262); formats ride the shared quality set. */
+export interface StatsBooksDetail {
+  authors: number;
+  books: number;
+  editions: number;
+  /** Books with no file-bearing edition, monitored or not. */
+  booksWithoutFiles: number;
+}
+
+/** One module's own counts, tagged with its module id (#262). */
+export type StatsModuleDetail =
+  | ({ moduleId: 'tv' } & StatsTvDetail)
+  | ({ moduleId: 'movies' } & StatsMoviesDetail)
+  | ({ moduleId: 'music' } & StatsMusicDetail)
+  | ({ moduleId: 'books' } & StatsBooksDetail);
+
 /** One media library's sync freshness for the overview. */
 export interface StatsLibraryRow {
   name: string;
@@ -115,6 +168,14 @@ export interface StatsStore {
     windowStart: Date,
     monthStart: Date,
   ): Promise<StatsModuleRows>;
+  /**
+   * One module's own counts on top of the shared set (#262). `now` bounds
+   * the TV airing window and the tracked/missing rules the per-series
+   * completion counts with; the other modules ignore it. Only the
+   * /stats/:module endpoint calls this — the overview never pays for the
+   * extra queries.
+   */
+  moduleDetail(moduleId: StatsModuleId, now: Date): Promise<StatsModuleDetail>;
   /** Import rows whose torrent maps to no module; they count only in totals (#510). */
   unattributedImports(windowStart: Date): Promise<StatsImportRow[]>;
   /** Every library's sync freshness, hidden modules included (#510). */
@@ -124,6 +185,72 @@ export interface StatsStore {
 /** `count(*)` and bigint sums arrive as strings from some drivers; normalize at the boundary. */
 function asNumber(value: unknown): number {
   return Number(value ?? 0);
+}
+
+/** The "airing soon" window (#262): episodes airing within the next 7 days. */
+const AIRING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A whole-table row count — the detail queries' simple figures (#262). */
+async function countTable(db: MediarrDb, table: string): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`count(*)` })
+    .from(sql.raw(table));
+  return asNumber(row?.total);
+}
+
+/** A row count behind a raw where fragment — the monitored collections (#262). */
+async function countWhere(db: MediarrDb, table: string, where: string): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`count(*)` })
+    .from(sql.raw(table))
+    .where(sql.raw(where));
+  return asNumber(row?.total);
+}
+
+/**
+ * The monitored episodes airing in the next 7 days (#262): air date from
+ * now up to — not including — the window's end. Specials stay in: the
+ * calendar shows them, and the season-0 exclusion is the missing rule's,
+ * not a calendar's (#510, #297). The bounds ride through the builder
+ * columns' mappers like the state query's.
+ */
+async function countAiringSoon(db: MediarrDb, now: Date): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`count(*)` })
+    .from(schema.tvEpisodes)
+    .where(
+      and(
+        eq(schema.tvEpisodes.monitored, true),
+        gte(schema.tvEpisodes.airDate, now),
+        lt(schema.tvEpisodes.airDate, new Date(now.getTime() + AIRING_WINDOW_MS)),
+      ),
+    );
+  return asNumber(row?.total);
+}
+
+/** The total playtime across every music track (#262); the sum rides as text like the grab bytes — bigint sums arrive as strings from some drivers. */
+async function sumPlaytimeMs(db: MediarrDb): Promise<number> {
+  const [row] = await db
+    .select({ ms: sql<string>`coalesce(sum(duration_ms), 0)::text` })
+    .from(sql.raw('music_tracks'));
+  return asNumber(row?.ms);
+}
+
+/**
+ * Books with no file-bearing edition, monitored or not (#262): the
+ * library predicate's negation at the book level. Unlike the shared
+ * missing count, monitoring plays no part.
+ */
+async function countBooksWithoutFiles(db: MediarrDb): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`count(*)` })
+    .from(sql.raw('book_books b'))
+    .where(sql.raw(`not exists (
+      select 1 from book_editions ed2
+      where ed2.book_id = b.id
+        and (ed2.file_path is not null or ed2.media_item_id is not null)
+    )`));
+  return asNumber(row?.total);
 }
 
 /** The added-per-month chart's source column, per module (#510's added-date rule). */
@@ -421,6 +548,78 @@ export function createStatsStore(db: MediarrDb): StatsStore {
           filesSkipped: asNumber(row.filesSkipped),
         })),
       };
+    },
+
+    async moduleDetail(moduleId, now) {
+      switch (moduleId) {
+        case 'tv': {
+          const [series, seasons, episodes, episodesAiringInNext7Days, completionRows] =
+            await Promise.all([
+              countTable(db, 'tv_series'),
+              countTable(db, 'tv_seasons'),
+              countTable(db, 'tv_episodes'),
+              countAiringSoon(db, now),
+              // One row per series, sorted by title: the tracked population
+              // and the missing rows with the calendar store's exported
+              // builders — the same rules the state query counts with, so
+              // the completion list cannot drift from the page's numbers
+              // (#510). The left joins keep series with nothing tracked at
+              // 0/0, and have is the population minus the missing rows —
+              // the same subtraction the shared counts run.
+              db
+                .select({
+                  seriesId: schema.tvSeries.id,
+                  seriesTitle: schema.tvSeries.title,
+                  population: sql<number>`count(*) filter (where ${tvTrackedEpisodes(now)})`,
+                  missing: sql<number>`count(*) filter (where ${tvMissingEpisodes(now)})`,
+                })
+                .from(schema.tvSeries)
+                .leftJoin(schema.tvSeasons, eq(schema.tvSeasons.seriesId, schema.tvSeries.id))
+                .leftJoin(schema.tvEpisodes, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+                .groupBy(schema.tvSeries.id, schema.tvSeries.title)
+                .orderBy(asc(schema.tvSeries.title), asc(schema.tvSeries.id)),
+            ]);
+          return {
+            moduleId: 'tv',
+            series,
+            seasons,
+            episodes,
+            episodesAiringInNext7Days,
+            perSeriesCompletion: completionRows.map((row) => ({
+              seriesId: row.seriesId,
+              seriesTitle: row.seriesTitle,
+              have: asNumber(row.population) - asNumber(row.missing),
+              missing: asNumber(row.missing),
+            })),
+          };
+        }
+        case 'movies': {
+          const [movies, collections, monitoredCollections] = await Promise.all([
+            countTable(db, 'movies'),
+            countTable(db, 'movie_collections'),
+            countWhere(db, 'movie_collections', 'monitored'),
+          ]);
+          return { moduleId: 'movies', movies, collections, monitoredCollections };
+        }
+        case 'music': {
+          const [artists, albums, tracks, playtimeMs] = await Promise.all([
+            countTable(db, 'music_artists'),
+            countTable(db, 'music_albums'),
+            countTable(db, 'music_tracks'),
+            sumPlaytimeMs(db),
+          ]);
+          return { moduleId: 'music', artists, albums, tracks, playtimeMs };
+        }
+        case 'books': {
+          const [authors, books, editions, booksWithoutFiles] = await Promise.all([
+            countTable(db, 'book_authors'),
+            countTable(db, 'book_books'),
+            countTable(db, 'book_editions'),
+            countBooksWithoutFiles(db),
+          ]);
+          return { moduleId: 'books', authors, books, editions, booksWithoutFiles };
+        }
+      }
     },
 
     async unattributedImports(windowStart) {

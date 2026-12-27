@@ -6,12 +6,16 @@ import {
   STATS_OVERVIEW_RESPONSE_DTO,
   STATS_QUALITY_UNGRADED,
   TV_EPISODE_QUALITY,
+  type StatsBooksModuleDto,
   type StatsCountUnit,
   type StatsImportsDto,
   type StatsModuleStatsDto,
+  type StatsMoviesModuleDto,
+  type StatsMusicModuleDto,
   type StatsOverviewResponseDto,
   type StatsPipelineDto,
   type StatsQualityCountDto,
+  type StatsTvModuleDto,
 } from '@mediarr/shared';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ModuleVisibilityStore } from '../modules/visibility.js';
@@ -19,6 +23,7 @@ import {
   STATS_MODULE_IDS,
   type StatsGrabRow,
   type StatsImportRow,
+  type StatsModuleDetail,
   type StatsModuleId,
   type StatsModuleRows,
   type StatsQualityRow,
@@ -61,6 +66,36 @@ export function statsOverviewCacheKey(hidden: readonly string[]): string {
   return `${STATS_OVERVIEW_CACHE_KEY}:${JSON.stringify([...hidden].sort())}`;
 }
 
+/**
+ * One module's stat set: the shared figures plus that module's own (#262).
+ * The union mirrors the four STATS_*_MODULE_DTOs; a fifth module adds one
+ * member with its stat set.
+ */
+export type StatsModuleResponseDto =
+  | StatsTvModuleDto
+  | StatsMoviesModuleDto
+  | StatsMusicModuleDto
+  | StatsBooksModuleDto;
+
+/**
+ * The stats surface's typed faults (#262). Static codes only — never
+ * derived from the request's module id.
+ */
+export class StatsError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+    this.name = 'StatsError';
+  }
+}
+
+/** The engine's own module list — a registered module outside it has no stat set yet (#262). */
+function isStatsModuleId(value: string): value is StatsModuleId {
+  return (STATS_MODULE_IDS as readonly string[]).includes(value);
+}
+
 /** The grab/import window the page's "Grabs and imports" card covers. */
 const PIPELINE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -94,6 +129,16 @@ export interface StatsService {
    * admins get an empty list (#628 review).
    */
   overview(isAdmin: boolean): Promise<StatsOverviewResponseDto>;
+  /**
+   * One module's stat set behind /stats/:module (#262): the shared figures
+   * from the same window the overview uses, plus the module's own. The
+   * registry decides which ids exist — unknown ids throw the registry's
+   * 404 — and hidden modules still answer: dropping hidden modules is the
+   * overview's one exception, not this endpoint's (#510). Uncached for
+   * now: the queries are cheap at personal-library scale, and #262
+   * settled no caching for this path — add one if page loads show the need.
+   */
+  moduleStats(moduleId: string): Promise<StatsModuleResponseDto>;
 }
 
 /** The last six UTC calendar months, oldest first — the chart's x-axis. */
@@ -255,6 +300,47 @@ function assembleModule(moduleId: StatsModuleId, rows: StatsModuleRows, keys: st
   };
 }
 
+/** The shared set plus one module's own figures (#262); the switch narrows the detail union. */
+function assembleModuleResponse(
+  shared: StatsModuleStatsDto,
+  detail: StatsModuleDetail,
+): StatsModuleResponseDto {
+  switch (detail.moduleId) {
+    case 'tv':
+      return {
+        ...shared,
+        series: detail.series,
+        seasons: detail.seasons,
+        episodes: detail.episodes,
+        episodesAiringInNext7Days: detail.episodesAiringInNext7Days,
+        perSeriesCompletion: detail.perSeriesCompletion,
+      };
+    case 'movies':
+      return {
+        ...shared,
+        movies: detail.movies,
+        collections: detail.collections,
+        monitoredCollections: detail.monitoredCollections,
+      };
+    case 'music':
+      return {
+        ...shared,
+        artists: detail.artists,
+        albums: detail.albums,
+        tracks: detail.tracks,
+        playtimeMs: detail.playtimeMs,
+      };
+    case 'books':
+      return {
+        ...shared,
+        authors: detail.authors,
+        books: detail.books,
+        editions: detail.editions,
+        booksWithoutFiles: detail.booksWithoutFiles,
+      };
+  }
+}
+
 export function createStatsService(deps: StatsServiceDeps): StatsService {
   /** Best effort by design: a Redis outage degrades to uncached queries. */
   async function readCache(key: string): Promise<StatsOverviewResponseDto | null> {
@@ -352,6 +438,33 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
       // The cache entry holds the admin view; every caller gets the role
       // applied, the miss path included.
       return isAdmin ? response : { ...response, libraries: [] };
+    },
+
+    async moduleStats(moduleId) {
+      // The registry is the source of truth for which modules exist, and
+      // the engine answers only for the ids it has a stat set for; both
+      // gaps answer the registry's 404 (#262: "unknown module ids answer
+      // consistently with the module registry's 404 semantics"). A
+      // registered module without a stat set is a transient gap — the
+      // module's slice adds its set — so it answers the same 404 until
+      // then.
+      const registered = deps.registry.list().some((mod) => mod.id === moduleId);
+      if (!registered || !isStatsModuleId(moduleId)) {
+        throw new StatsError(404, 'not_found');
+      }
+      // The same window bounds the overview computes, so a page showing
+      // both answers never sees two different "last 30 days".
+      const now = deps.now ? deps.now() : new Date();
+      const windowStart = new Date(now.getTime() - PIPELINE_WINDOW_MS);
+      const keys = monthKeys(now);
+      const monthStartAt = monthStart(now);
+      const [rows, detail] = await Promise.all([
+        deps.store.moduleStats(moduleId, now, windowStart, monthStartAt),
+        deps.store.moduleDetail(moduleId, now),
+      ]);
+      // No visibility read: hidden modules answer here (#510's exception
+      // is the overview's alone).
+      return assembleModuleResponse(assembleModule(moduleId, rows, keys), detail);
     },
   };
 }
