@@ -18,16 +18,21 @@ import type {
   SystemTableSizeDto,
 } from '@mediarr/shared';
 import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
+import type { StorageCollector } from './storage.js';
 
 /**
  * The in-app system collectors (M19, issue #266): one reading per source,
  * assembled into the admin-only system stats on request. Zero new
  * privileges — Postgres catalog queries, one Redis `INFO`, BullMQ job
  * counts with the per-job-name outcomes the worker records (#514), the
- * process's own memory and the server container's own cgroup files. The API-traffic aggregates are not collected here: they live in
- * the request-logging middleware's memory (#266) and ride in through
- * `apiTraffic`. The Docker tier is slice B's (#267), env-gated, and adds
- * its section to the response additively — nothing here anticipates it.
+ * process's own memory and the server container's own cgroup files. The
+ * API-traffic aggregates are not collected here: they live in the
+ * request-logging middleware's memory (#266) and ride in through
+ * `apiTraffic`, and so does the storage collector (#513), which measures
+ * through the process's shared filesystem gate (#604) and degrades per
+ * folder — reason codes for the folders it cannot measure. The Docker tier
+ * is slice B's (#267), env-gated, and adds its section to the response
+ * additively — nothing here anticipates it.
  *
  * The Postgres queries follow the stats store's seam: raw SQL fragments
  * over literal identifiers, checked with a recording driver without a
@@ -328,6 +333,13 @@ export interface SystemStatsServiceDeps {
   queue: ReturnType<typeof createQueue>;
   apiTraffic: ApiTrafficMetrics;
   /**
+   * The storage collector (#513): root-folder disk space. Its probes run
+   * through the process's shared filesystem gate (#604); per-folder faults
+   * answer reason codes, while a fault in its root-folder listing fails the
+   * reading like any other source.
+   */
+  storage: StorageCollector;
+  /**
    * The cgroup file reader seam. The default reads /sys/fs/cgroup and
    * answers null for anything unreadable — a dev run outside a container
    * has no cgroup files, and the self section degrades to nulls there.
@@ -346,13 +358,16 @@ export function createSystemStatsService(deps: SystemStatsServiceDeps): SystemSt
     async stats(): Promise<SystemStatsResponseDto> {
       // The collectors read independent sources at request time and the
       // answer is assembled from all of them, so one failing source fails
-      // the whole reading — the cgroup reader is the one degradation built
-      // in (nulls outside a container), because that absence is normal.
-      const [postgres, redis, queue, cgroup] = await Promise.all([
+      // the whole reading. Two degradations are built in: the cgroup reader
+      // answers nulls outside a container, because that absence is normal,
+      // and the storage collector (#513) answers a reason code per folder,
+      // because one dead mount must not fail the reading.
+      const [postgres, redis, queue, cgroup, storage] = await Promise.all([
         postgresStats(deps.db),
         redisStats(deps.redis),
         queueStats(deps.queue, deps.redis),
         cgroupStats(readCgroupFile),
+        deps.storage.stats(),
       ]);
       return {
         postgres,
@@ -360,6 +375,7 @@ export function createSystemStatsService(deps: SystemStatsServiceDeps): SystemSt
         queue,
         apiTraffic: deps.apiTraffic.snapshot(),
         server: { process: processStats(), cgroup },
+        storage,
       };
     },
   };
