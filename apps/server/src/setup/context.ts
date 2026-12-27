@@ -1,5 +1,5 @@
 import type { Express, RequestHandler } from 'express';
-import { API_PREFIX } from '@mediarr/shared';
+import { API_PREFIX, type BackupSchedule } from '@mediarr/shared';
 import type { JobName } from '@mediarr/queue';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { MediarrDb } from '@mediarr/db';
@@ -11,6 +11,7 @@ import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
 import type { SessionStore } from '../auth/sessions.js';
+import type { BackupScheduleStore } from '../backups/settings.js';
 import type { BackupService } from '../backups/service.js';
 import type { BackupStatusStore } from '../backups/status.js';
 
@@ -42,6 +43,11 @@ export interface AppDeps {
   backupService: BackupService;
   /** The stored outcome of the last backup attempt (#568): /status returns it. */
   backupStatus: BackupStatusStore;
+  /** The backup schedule settings and the last scheduled run marker (#570). */
+  backupSchedule: BackupScheduleStore;
+  /** Re-applies the BullMQ job scheduler from the settings (#570): the
+   * settings row is the source of truth, Redis holds only the scheduler. */
+  syncBackupSchedule(schedule: BackupSchedule): Promise<void>;
   /**
    * Enqueues a background job and returns the (possibly deduplicated) job
    * id. Distinct from moduleCtx.enqueueJob because sync triggers pass BullMQ

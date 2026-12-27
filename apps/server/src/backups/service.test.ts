@@ -100,6 +100,7 @@ describe('createBackupService.create (#568)', () => {
       mediarrVersion: '0.10.0',
       schemaVersion: 35,
       postgresVersion: '18.7',
+      origin: 'manual',
     });
     expect(BACKUP_DTO.safeParse(record).success).toBe(true);
     const dump = await stat(path.join(dir, NAME)); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
@@ -323,6 +324,43 @@ describe('createBackupService.create (#568)', () => {
     releaseDump?.();
     await first;
     expect(svc.isRunning()).toBe(false);
+  });
+
+  it('stamps the origin into the manifest (#570)', async () => {
+    const dir = await backupDir();
+    const record = await service(dir, fakeSpawn().spawn).create('scheduled');
+    expect(record.origin).toBe('scheduled');
+    const manifest = JSON.parse(
+      await readFile(path.join(dir, 'backup-20261226T163000Z.json'), 'utf8'), // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+    );
+    expect(manifest.origin).toBe('scheduled');
+    // The default is 'manual': every new manifest says what made it, so
+    // retention can count scheduled backups by the stamp alone.
+    const later = service(dir, fakeSpawn().spawn, {
+      now: () => new Date('2026-12-27T00:00:00.000Z'),
+    });
+    expect((await later.create()).origin).toBe('manual');
+  });
+
+  it('lists and parses a pre-#570 manifest without an origin', async () => {
+    const dir = await backupDir();
+    // A manifest written before #570 carries no origin field. It must still
+    // parse and list — and retention reads the missing origin as "not
+    // scheduled", so the backup is never removed (#570 acceptance).
+    await writeFile(path.join(dir, NAME), DUMP_BYTES); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+    const oldManifest = JSON.stringify({
+      name: NAME,
+      createdAt: NOW.toISOString(),
+      sizeBytes: DUMP_BYTES.byteLength,
+      mediarrVersion: '0.10.0',
+      schemaVersion: 35,
+      postgresVersion: '18.7',
+    });
+    await writeFile(path.join(dir, 'backup-20261226T163000Z.json'), oldManifest); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+    const listed = await service(dir, fakeSpawn().spawn).list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.origin).toBeUndefined();
+    expect(BACKUP_DTO.safeParse(listed[0]).success).toBe(true);
   });
 
   it('reads the version stamps from the database when none are injected', async () => {

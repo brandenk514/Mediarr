@@ -85,6 +85,11 @@ import { createImportLock } from './download-import/lock.js';
 import { createBackupService } from './backups/service.js';
 import { createBackupJob } from './backups/job.js';
 import { createBackupStatusStore } from './backups/status.js';
+import { createBackupScheduleStore } from './backups/settings.js';
+import {
+  bootBackupSchedule,
+  syncBackupSchedule as applyBackupSchedule,
+} from './backups/schedule.js';
 import {
   createModuleImportGuard,
   enqueueModuleImports,
@@ -336,6 +341,11 @@ async function main(): Promise<void> {
   // The last attempt's outcome, stored so the 202's silence after a failure
   // stays visible (#568); the status API returns it for #570/#571.
   const backupStatus = createBackupStatusStore(db);
+  // The schedule settings and the last-scheduled-run marker (#570): the
+  // settings row is the source of truth for the job scheduler, and the
+  // marker tells the boot catch-up whether a slot came due while Mediarr
+  // was off.
+  const backupScheduleStore = createBackupScheduleStore(db);
   // A backup interrupted by a restart leaves a .partial dump or a manifest
   // whose dump never landed; sweep before serving (#568). A dump WITH its
   // final name is always complete and survives — that is what a restore
@@ -422,8 +432,14 @@ async function main(): Promise<void> {
   const worker = createWorker(connection, {
     // The outcome outlives the job: every attempt is recorded as the last
     // backup result in settings (#568), so the API can show a failure that
-    // only ever answered 202.
-    [JOB_NAMES.backupCreate]: createBackupJob({ service: backupService, status: backupStatus, logger }),
+    // only ever answered 202. The schedule store (#570) feeds the retention
+    // count and the last-scheduled-run marker.
+    [JOB_NAMES.backupCreate]: createBackupJob({
+      service: backupService,
+      status: backupStatus,
+      scheduleStore: backupScheduleStore,
+      logger,
+    }),
     [JOB_NAMES.moduleSync]: async (job) => {
       const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
       logger.info(summary, 'Module sync job completed');
@@ -733,6 +749,17 @@ async function main(): Promise<void> {
       },
     );
   }
+  // The backup schedule (#570): the settings row is the source of truth and
+  // Redis holds only the BullMQ job scheduler. Reconciling on every boot
+  // keeps a disabled or re-timed schedule from leaving an old slot behind,
+  // and a slot that came due while Mediarr was off runs once here as a
+  // catch-up.
+  await bootBackupSchedule({
+    store: backupScheduleStore,
+    sync: (schedule) => applyBackupSchedule(queue, schedule),
+    enqueueJob: async (jobName, data, opts) => String((await queue.add(jobName, data, opts)).id),
+    logger,
+  });
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();
@@ -790,6 +817,8 @@ async function main(): Promise<void> {
     importLock,
     backupService,
     backupStatus,
+    backupSchedule: backupScheduleStore,
+    syncBackupSchedule: (schedule) => applyBackupSchedule(queue, schedule),
     enqueueJob: async (jobName, data, opts) => {
       const job = await queue.add(jobName, data, opts);
       return String(job.id);
