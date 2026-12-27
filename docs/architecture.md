@@ -107,10 +107,13 @@ renders its navigation and module tabs from it), admin-only to write. Hiding is 
 background jobs keep working for hidden modules, and the registry listing
 stays unfiltered so an admin can always un-hide. The server
 leaves hidden modules out of its cross-module answers only: they have no row
-on Home (`/api/v1/home`, #587) and are never featured there, and they drop
-out of `/api/v1/stats/overview` and its totals (#261, decision #510), while
-`/api/v1/stats/:module` still answers for a hidden module — like every
-other module surface.
+on Home (`/api/v1/home`, #587) and are never featured there; hidden modules
+drop out of `/api/v1/stats/overview` and its totals and of
+`/api/v1/stats/history`'s default module scope (#261/#263, decision #510),
+while `/api/v1/stats/:module` — and history asked for one module by name —
+still answer for a hidden module, like every other module surface. The daily
+`stats.snapshot` job likewise records hidden modules, so un-hiding one
+leaves no gap in its charts.
 
 The global-vs-module split mirrors the API rule: settings used by
 two-or-more modules are **global** (Infrastructure tab, top-level routes);
@@ -182,9 +185,11 @@ contract is inventoried in the
 ## Background work
 
 One BullMQ queue (`mediarr`) with a single worker (concurrency 2) handles
-fourteen job types: platform jobs (`module.sync`, `library.scan`,
-`media-server.health`, `indexer.health`) and per-module jobs (`*.import`, `*.metadata-refresh`,
-`*.regrade`).
+the job types registered in `JOB_NAMES` (`packages/queue`): platform jobs
+(`module.sync`, `library.scan`, `media-server.health`, `indexer.health`,
+`download-client.health`, `download.import`, `backup.create`,
+`stats.snapshot`) and per-module jobs (`*.import`, `*.metadata-refresh`,
+`*.regrade`, `*.wanted-search`).
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
@@ -194,6 +199,7 @@ Scheduled work (idempotent schedulers, re-armed on every boot):
 | `indexer.health` | every 5 minutes |
 | `module.sync` | every 24 hours (full sweep of every registered server) |
 | `tv.metadata-refresh` | every 24 hours — only when a TMDB key is configured |
+| `stats.snapshot` | every 24 hours (daily `library_stats_daily` rollup — history only; current stats stay live-computed) |
 
 Everything else is on demand: admin triggers enqueue import/refresh/regrade
 jobs behind fixed dedupe ids (repeat clicks collapse into the running job;

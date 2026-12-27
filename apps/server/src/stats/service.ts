@@ -8,6 +8,7 @@ import {
   TV_EPISODE_QUALITY,
   type StatsBooksModuleDto,
   type StatsCountUnit,
+  type StatsHistoryResponseDto,
   type StatsImportsDto,
   type StatsModuleStatsDto,
   type StatsMoviesModuleDto,
@@ -99,6 +100,8 @@ function isStatsModuleId(value: string): value is StatsModuleId {
 /** The grab/import window the page's "Grabs and imports" card covers. */
 const PIPELINE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** The added-per-month chart's span: the current month plus five before it. */
 const MONTHS_SHOWN = 6;
 
@@ -121,6 +124,17 @@ export interface StatsServiceDeps {
   now?: () => Date;
 }
 
+/**
+ * The history endpoint's query (#263); the route validates the wire shape
+ * and hands the parsed values over.
+ */
+export interface StatsHistoryQuery {
+  /** One module id; omitted → every visible module's rows. */
+  module?: string;
+  /** Look-back in UTC days including today; omitted → every recorded day. */
+  days?: number;
+}
+
 export interface StatsService {
   /**
    * The overview for one caller. `isAdmin` gates the libraries section:
@@ -139,6 +153,16 @@ export interface StatsService {
    * settled no caching for this path — add one if page loads show the need.
    */
   moduleStats(moduleId: string): Promise<StatsModuleResponseDto>;
+  /**
+   * Chart history from the daily rollup (#263): one row per module per
+   * recorded UTC day, oldest day first — a day without a row is simply
+   * absent, never a zero. The default scope is the visible modules and
+   * the page sums their rows for "All"; an explicit module answers even
+   * when hidden, like /stats/:module (#510). `days` bounds the look-back
+   * including today; `firstDay` reports the scope's first recorded day
+   * regardless of the window — since when Mediarr counts.
+   */
+  history(query: StatsHistoryQuery): Promise<StatsHistoryResponseDto>;
 }
 
 /** The last six UTC calendar months, oldest first — the chart's x-axis. */
@@ -154,6 +178,12 @@ function monthKeys(now: Date): string[] {
 /** The first instant of the oldest shown month — the added query's bound. */
 function monthStart(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (MONTHS_SHOWN - 1), 1));
+}
+
+/** The first UTC day of the `days`-day history look-back, today included (#263). */
+function historySinceDay(now: Date, days: number): string {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return new Date(today - (days - 1) * DAY_MS).toISOString().slice(0, 10);
 }
 
 /** have ÷ (have + missing), rounded down; null when there is nothing to count (#510). */
@@ -465,6 +495,60 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
       // No visibility read: hidden modules answer here (#510's exception
       // is the overview's alone).
       return assembleModuleResponse(assembleModule(moduleId, rows, keys), detail);
+    },
+
+    async history(query) {
+      // An explicit module answers like /stats/:module does: the registry
+      // decides which ids exist and the engine which have a stat set, and
+      // both gaps answer the registry's 404 (#262). The hidden list is not
+      // consulted — dropping hidden modules is the default scope's rule,
+      // and an explicit request is the module endpoint's posture (#510).
+      let moduleIds: readonly string[];
+      if (query.module !== undefined) {
+        const registered = deps.registry.list().some((mod) => mod.id === query.module);
+        if (!registered || !isStatsModuleId(query.module)) {
+          throw new StatsError(404, 'not_found');
+        }
+        moduleIds = [query.module];
+      } else {
+        const hidden = await deps.visibility.getHidden();
+        moduleIds = deps.registry
+          .list()
+          .map((mod) => mod.id)
+          .filter(
+            (id): id is StatsModuleId =>
+              (STATS_MODULE_IDS as readonly string[]).includes(id) && !hidden.includes(id),
+          );
+      }
+      if (moduleIds.length === 0) {
+        // Every module hidden — the same empty answer the overview gives
+        // with nothing visible to chart.
+        return { firstDay: null, rows: [] };
+      }
+      const now = deps.now ? deps.now() : new Date();
+      const sinceDay = query.days !== undefined ? historySinceDay(now, query.days) : null;
+      const [rows, firstDay] = await Promise.all([
+        deps.store.historyRows(moduleIds, sinceDay),
+        deps.store.firstRecordedDay(moduleIds),
+      ]);
+      return {
+        firstDay,
+        rows: rows.map(
+          (row): StatsHistoryResponseDto['rows'][number] => ({
+            moduleId: row.moduleId,
+            day: row.day,
+            titles: row.titles,
+            total: row.totalItems,
+            have: row.haveFile,
+            missing: row.missing,
+            monitored: row.monitored,
+            playtimeMs: row.playtimeMs,
+            grabbedBytes: row.grabbedBytes,
+            grabbedUnknownSize: row.grabbedUnknownSize,
+            titlesAdded: row.titlesAdded,
+          }),
+        ),
+      };
     },
   };
 }
