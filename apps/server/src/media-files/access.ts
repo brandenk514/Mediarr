@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, realpath, stat } from 'node:fs/promises';
+import { access, open, realpath, stat, type FileHandle } from 'node:fs/promises';
 import { errnoCode } from '../download-import/fsops.js';
 import type { RootFolderStore } from '../root-folders/store.js';
 import { FsGateError, type FsGate } from './fs-gate.js';
@@ -36,9 +36,21 @@ export interface MediaFile {
   modifiedAt: Date;
 }
 
+export interface OpenMediaFile extends MediaFile {
+  /** Open for reading; the caller closes it. */
+  handle: FileHandle;
+  inode: string;
+  device: string;
+}
+
 export interface MediaFileAccess {
   /** Takes the stored absolute path; throws MediaFileError when it may not or cannot be opened. */
   resolve(storedPath: string): Promise<MediaFile>;
+  /**
+   * The same, and opens the file. For a program that gets the open file instead
+   * of a path (issue #605): it then needs no access to any other file.
+   */
+  open(storedPath: string): Promise<OpenMediaFile>;
 }
 
 export interface MediaFileAccessDeps {
@@ -82,41 +94,81 @@ export function createMediaFileAccess({
   rootFolderStore,
   gate,
 }: MediaFileAccessDeps): MediaFileAccess {
+  /** Runs `task` on the checked file, in the turn of its root folder. */
+  async function withFile<T>(
+    storedPath: string,
+    task: (file: MediaFile) => Promise<T>,
+  ): Promise<T> {
+    const folder = (await rootFolderStore.list()).find(({ path }) => isInside(path, storedPath));
+    if (
+      folder === undefined ||
+      storedPath.includes('\0') ||
+      storedPath.split('/').includes('..')
+    ) {
+      throw new MediaFileError('file_outside_root_folder');
+    }
+    try {
+      return await gate.run(folder.path, async () => {
+        // The root folder may be a symlink itself; what counts is where
+        // both really are.
+        const realFolder = await realpath(folder.path); // eslint-disable-line security/detect-non-literal-fs-filename -- a configured root folder
+        const path = await realpath(storedPath); // eslint-disable-line security/detect-non-literal-fs-filename -- checked against the root folder below
+        if (!isInside(realFolder, path)) {
+          throw new MediaFileError('file_outside_root_folder');
+        }
+        const stats = await stat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- checked above
+        if (!stats.isFile()) {
+          throw new MediaFileError('not_a_file');
+        }
+        await access(path, constants.R_OK);
+        return await task({
+          path,
+          rootFolderId: folder.id,
+          size: stats.size,
+          // Cut to milliseconds as the scanner does (#637), so the two compare
+          // equal; stats.mtime is rounded.
+          modifiedAt: new Date(Math.trunc(stats.mtimeMs)),
+        });
+      });
+    } catch (error) {
+      throw toMediaFileError(error);
+    }
+  }
+
   return {
-    async resolve(storedPath) {
-      const folder = (await rootFolderStore.list()).find(({ path }) => isInside(path, storedPath));
-      if (
-        folder === undefined ||
-        storedPath.includes('\0') ||
-        storedPath.split('/').includes('..')
-      ) {
-        throw new MediaFileError('file_outside_root_folder');
-      }
+    resolve: (storedPath) => withFile(storedPath, async (file) => file),
+
+    async open(storedPath) {
+      let abandoned = false;
       try {
-        return await gate.run(folder.path, async () => {
-          // The root folder may be a symlink itself; what counts is where
-          // both really are.
-          const realFolder = await realpath(folder.path); // eslint-disable-line security/detect-non-literal-fs-filename -- a configured root folder
-          const path = await realpath(storedPath); // eslint-disable-line security/detect-non-literal-fs-filename -- checked against the root folder below
-          if (!isInside(realFolder, path)) {
-            throw new MediaFileError('file_outside_root_folder');
+        return await withFile(storedPath, async (file) => {
+          // O_NOFOLLOW and O_NONBLOCK: the file may have been swapped for a
+          // symlink or a pipe since it was checked.
+          const handle = await open( // eslint-disable-line security/detect-non-literal-fs-filename -- the path checked by withFile
+            file.path,
+            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+          );
+          try {
+            const stats = await handle.stat({ bigint: true });
+            if (!stats.isFile()) throw new MediaFileError('not_a_file');
+            // The gate gave up on this call, so nobody else can close it.
+            if (abandoned) throw new MediaFileError('folder_unresponsive');
+            return {
+              ...file,
+              handle,
+              size: Number(stats.size),
+              modifiedAt: new Date(Number(stats.mtimeNs / 1_000_000n)),
+              inode: String(stats.ino),
+              device: String(stats.dev),
+            };
+          } catch (error) {
+            await handle.close();
+            throw error;
           }
-          const stats = await stat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- checked above
-          if (!stats.isFile()) {
-            throw new MediaFileError('not_a_file');
-          }
-          await access(path, constants.R_OK);
-          return {
-            path,
-            rootFolderId: folder.id,
-            size: stats.size,
-            // Cut to milliseconds as the scanner does (#637), so the two compare
-            // equal; stats.mtime is rounded.
-            modifiedAt: new Date(Math.trunc(stats.mtimeMs)),
-          };
         });
       } catch (error) {
-        throw toMediaFileError(error);
+        abandoned = true;
+        throw error;
       }
     },
   };

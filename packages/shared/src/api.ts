@@ -338,6 +338,22 @@ export const LIBRARY_FILE_REASON = z.enum([
 ]);
 export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
 
+/** Why the inside of a file could not be read (issue #605). */
+export const LIBRARY_FILE_READ_ERROR = z.enum([
+  'empty_file',
+  /** Damaged, or no format Mediarr knows, such as a disc image or a playlist. */
+  'not_recognized',
+  /** Neither video nor audio in it. */
+  'no_tracks',
+  'no_permission',
+  /** The disk answers, but the file could not be read to the end. */
+  'read_failed',
+  'timed_out',
+  /** ffprobe crashed on it, or answered more than a media file can hold. */
+  'reader_failed',
+]);
+export type LibraryFileReadError = z.infer<typeof LIBRARY_FILE_READ_ERROR>;
+
 /** Why a scan of a root folder stopped (issue #637). It then marked no file as missing. */
 export const LIBRARY_SCAN_REASON = z.enum([
   'folder_not_found',
