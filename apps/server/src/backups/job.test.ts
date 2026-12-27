@@ -84,13 +84,17 @@ describe('createBackupJob (#568)', () => {
     expect(f.warn).not.toHaveBeenCalled();
   });
 
-  it('records a static failure and lets the job finish', async () => {
+  it('records a static failure and still fails the job', async () => {
     const f = fakes();
     f.create.mockRejectedValueOnce(new BackupError(502, 'disk_full'));
     const { job: run } = job(f);
-    // A static code is not a job failure: the outcome lives in settings, and
-    // the queue must not retry a dump the admin has to fix first.
-    await expect(run()).resolves.toBeUndefined();
+    // A failed backup must fail the job too (#514): the queue's own
+    // completed/failed counts stay at zero under removeOnFail, so the
+    // worker's failed event is the only place a failure can be counted —
+    // swallowing the BackupError here would show it as completed. The
+    // static code is recorded either way, so the settings page and the
+    // queue's lastErrorCode carry the same reason.
+    await expect(run()).rejects.toThrow(BackupError);
     expect(f.set).toHaveBeenCalledWith({
       at: NOW.toISOString(),
       ok: false,
@@ -98,6 +102,27 @@ describe('createBackupJob (#568)', () => {
       origin: 'manual',
     });
     expect(f.warn).toHaveBeenCalledWith({ code: 'disk_full' }, 'Backup job failed');
+  });
+
+  it('rejects on disk_full after recording the result and the scheduled run', async () => {
+    const f = fakes();
+    f.create.mockRejectedValueOnce(new BackupError(502, 'disk_full'));
+    const { job: run } = job(f);
+
+    // #514 review: the scheduled dump fails — the job must reject so the
+    // outcome recording counts a failure — and both records are written
+    // before the rethrow: the settings result and the spent-slot marker.
+    await expect(run(SCHEDULED_JOB)).rejects.toThrow(BackupError);
+    expect(f.set).toHaveBeenCalledWith({
+      at: NOW.toISOString(),
+      ok: false,
+      code: 'disk_full',
+      origin: 'scheduled',
+    });
+    expect(f.setLastScheduledRun).toHaveBeenCalledWith(NOW.toISOString());
+    // A failed backup still trims nothing (#570).
+    expect(f.list).not.toHaveBeenCalled();
+    expect(f.remove).not.toHaveBeenCalled();
   });
 
   it('records an unexpected failure under a generic code and fails the job', async () => {
@@ -134,7 +159,10 @@ describe('createBackupJob (#568)', () => {
     f.create.mockRejectedValueOnce(new BackupError(503, 'backup_storage_unavailable'));
     f.set.mockRejectedValueOnce(new Error('settings down'));
     const { job: run } = job(f);
-    await expect(run()).resolves.toBeUndefined();
+    // The backup was already failing; an unrecordable result only costs the
+    // settings page its record — the job still rejects, so #514 counts the
+    // failure either way.
+    await expect(run()).rejects.toThrow(BackupError);
     expect(f.warn).toHaveBeenNthCalledWith(
       1,
       { code: 'backup_storage_unavailable' },
@@ -245,9 +273,11 @@ describe('createBackupJob schedule behaviors (#570)', () => {
     f.create.mockRejectedValue(new BackupError(502, 'disk_full'));
     const { job: run } = job(f);
 
-    await run(SCHEDULED_JOB);
-    await run(SCHEDULED_JOB);
-    await run(SCHEDULED_JOB);
+    // Every attempt fails the job (#514) — and each one still spends its
+    // slot and records its result below.
+    await expect(run(SCHEDULED_JOB)).rejects.toThrow(BackupError);
+    await expect(run(SCHEDULED_JOB)).rejects.toThrow(BackupError);
+    await expect(run(SCHEDULED_JOB)).rejects.toThrow(BackupError);
     // A failed backup never touches the retention pass (#570 acceptance):
     // the oldest backups survive every failure until one succeeds.
     expect(f.list).not.toHaveBeenCalled();

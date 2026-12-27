@@ -390,7 +390,39 @@ describe('system stats DTOs (issue #266)', () => {
       keyspaceMisses: 7,
       opsPerSecond: 12,
     },
-    queue: { waiting: 2, active: 1, delayed: 5 },
+    queue: {
+      waiting: 2,
+      active: 1,
+      delayed: 5,
+      // The per-job breakdown (#514): one job with recorded outcomes and
+      // one that has not run — both shapes the endpoint answers.
+      jobs: [
+        {
+          jobName: 'download.import',
+          waiting: 2,
+          active: 1,
+          delayed: 0,
+          completed: 7,
+          failed: 1,
+          lastRunAt: '2026-12-27T23:30:00.000Z',
+          lastOutcome: 'failed',
+          lastDurationMs: 1500,
+          lastErrorCode: '23505',
+        },
+        {
+          jobName: 'stats.snapshot',
+          waiting: 0,
+          active: 0,
+          delayed: 0,
+          completed: 0,
+          failed: 0,
+          lastRunAt: null,
+          lastOutcome: null,
+          lastDurationMs: null,
+          lastErrorCode: null,
+        },
+      ],
+    },
     apiTraffic: {
       requestsPerMinute: 30,
       totalRequests: 1234,
@@ -470,6 +502,29 @@ describe('system stats DTOs (issue #266)', () => {
     expect(
       SYSTEM_STATS_RESPONSE_DTO.safeParse({ ...systemStats, postgres: { ...systemStats.postgres, cacheHitRatio: -0.1 } })
         .success,
+    ).toBe(false);
+    // A per-job entry with a non-outcome value fails like any other field (#514).
+    expect(
+      SYSTEM_STATS_RESPONSE_DTO.safeParse({
+        ...systemStats,
+        queue: {
+          ...systemStats.queue,
+          jobs: [
+            {
+              jobName: 'download.import',
+              waiting: 0,
+              active: 0,
+              delayed: 0,
+              completed: 0,
+              failed: 0,
+              lastRunAt: null,
+              lastOutcome: 'exploded',
+              lastDurationMs: null,
+              lastErrorCode: null,
+            },
+          ],
+        },
+      }).success,
     ).toBe(false);
     expect(
       SYSTEM_STATS_RESPONSE_DTO.safeParse({

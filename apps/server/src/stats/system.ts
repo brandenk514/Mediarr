@@ -2,7 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { sql } from 'drizzle-orm';
 import type { MediarrDb } from '@mediarr/db';
 import type { Redis } from 'ioredis';
-import type { createQueue } from '@mediarr/queue';
+import {
+  JOB_NAMES,
+  readJobOutcomes,
+  type createQueue,
+  type JobOutcomeReadClient,
+} from '@mediarr/queue';
 import type {
   SystemPostgresStatsDto,
   SystemQueueStatsDto,
@@ -19,9 +24,10 @@ import type { StorageCollector } from './storage.js';
  * The in-app system collectors (M19, issue #266): one reading per source,
  * assembled into the admin-only system stats on request. Zero new
  * privileges — Postgres catalog queries, one Redis `INFO`, BullMQ job
- * counts, the process's own memory and the server container's own cgroup
- * files. The API-traffic aggregates are not collected here: they live in
- * the request-logging middleware's memory (#266) and ride in through
+ * counts with the per-job-name outcomes the worker records (#514), the
+ * process's own memory and the server container's own cgroup files. The
+ * API-traffic aggregates are not collected here: they live in the
+ * request-logging middleware's memory (#266) and ride in through
  * `apiTraffic`, and so does the storage collector (#513), which brings its
  * own bounded-probe state and its own degradation — reason codes for the
  * folders it cannot measure. The Docker tier is slice B's (#267), env-gated,
@@ -178,20 +184,59 @@ async function redisStats(redis: Redis): Promise<SystemRedisStatsDto> {
 }
 
 /**
- * Whole-queue job counts (#266). `getJobCounts()` without arguments counts
- * every state; the section answers the three live ones — completed and
- * failed outcomes are #514's, and the jobs' `removeOnComplete`/`removeOnFail`
- * (#289) keep those counts at or near zero however many jobs run.
+ * The queue section (#266, #514): whole-queue live counts from
+ * `getJobCounts`, the live state grouped per job name from the queue's
+ * current jobs, and the recorded outcomes the worker's events feed (#514 —
+ * the queue's own completed/failed counts stay at zero under
+ * `removeOnComplete`/`removeOnFail`, #289). `getJobs` drops each job's
+ * state from the objects it answers, so the grouping reads the three live
+ * states one call each — the same states the whole-queue counts answer. A
+ * job enqueued under a name outside `JOB_NAMES` stays out of the
+ * breakdown; the whole-queue counts include it.
  */
 async function queueStats(
   queue: ReturnType<typeof createQueue>,
+  outcomes: JobOutcomeReadClient,
 ): Promise<SystemQueueStatsDto> {
-  const counts = await queue.getJobCounts();
+  const [counts, waitingJobs, activeJobs, delayedJobs, recorded] = await Promise.all([
+    queue.getJobCounts(),
+    queue.getJobs(['waiting']),
+    queue.getJobs(['active']),
+    queue.getJobs(['delayed']),
+    readJobOutcomes(outcomes, Object.values(JOB_NAMES)),
+  ]);
   return {
     waiting: toNumber(counts['waiting']),
     active: toNumber(counts['active']),
     delayed: toNumber(counts['delayed']),
+    jobs: Object.values(JOB_NAMES).map((jobName) => {
+      // eslint-disable-next-line security/detect-object-injection -- fixed JOB_NAMES record keyed by one of its own names, never input
+      const outcome = recorded[jobName];
+      return {
+        jobName,
+        waiting: countInState(waitingJobs, jobName),
+        active: countInState(activeJobs, jobName),
+        delayed: countInState(delayedJobs, jobName),
+        completed: outcome?.completed ?? 0,
+        failed: outcome?.failed ?? 0,
+        lastRunAt: outcome?.lastRunAt ?? null,
+        lastOutcome: outcome?.lastOutcome ?? null,
+        lastDurationMs: outcome?.lastDurationMs ?? null,
+        lastErrorCode: outcome?.lastErrorCode ?? null,
+      };
+    }),
   };
+}
+
+/** How many of a state's jobs carry the given name (#514). */
+function countInState(jobs: ReadonlyArray<{ name: string }>, jobName: string): number {
+  let count = 0;
+  for (const job of jobs) {
+    if (job.name === jobName) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 /**
@@ -281,7 +326,10 @@ function processStats(): SystemServerProcessDto {
 export interface SystemStatsServiceDeps {
   db: MediarrDb;
   redis: Redis;
-  /** The process's BullMQ queue — the whole-queue counts only (#266). */
+  /**
+   * The process's BullMQ queue — the whole-queue counts (#266) and the
+   * per-job-name live grouping (#514).
+   */
   queue: ReturnType<typeof createQueue>;
   apiTraffic: ApiTrafficMetrics;
   /**
@@ -317,7 +365,7 @@ export function createSystemStatsService(deps: SystemStatsServiceDeps): SystemSt
       const [postgres, redis, queue, cgroup, storage] = await Promise.all([
         postgresStats(deps.db),
         redisStats(deps.redis),
-        queueStats(deps.queue),
+        queueStats(deps.queue, deps.redis),
         cgroupStats(readCgroupFile),
         deps.storage.stats(),
       ]);
