@@ -81,6 +81,8 @@ function SeriesTabs({ series }: { series: TvSeriesSummaryDto }) {
         {
           id: 'manage',
           label: isAdmin ? t('title.manage') : t('title.details.title'),
+          // A look at the episodes must not lose a search or what a replacement did.
+          keepsState: true,
           content: (
             <div className="space-y-8">
               <TvSeriesManage series={series} isAdmin={isAdmin}>

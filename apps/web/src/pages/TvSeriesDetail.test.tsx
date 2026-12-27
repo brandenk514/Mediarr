@@ -161,6 +161,7 @@ beforeEach(() => {
   vi.mocked(api.me).mockReset();
   vi.mocked(api.tvSeriesSummary).mockReset();
   vi.mocked(api.tvSeriesSeason).mockReset();
+  vi.mocked(api.tvSeriesGrabs).mockReset();
   vi.mocked(api.tvMetadataSearch).mockReset();
   vi.mocked(api.tvReleasesSearch).mockReset();
   vi.mocked(api.setSeriesMonitored).mockReset();
@@ -392,6 +393,70 @@ describe('TV series management controls (issue #125)', () => {
     expect(
       screen.queryByRole('button', { name: 'Identify on TMDB' }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('the Manage tab, after a look at the episodes', () => {
+  async function lookAtEpisodes(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('tab', { name: 'Episodes' }));
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Manage' }));
+  }
+
+  it('loads only once it is opened', async () => {
+    renderDetail();
+    await screen.findByText('Title 1');
+    expect(api.tvSeriesGrabs).not.toHaveBeenCalled();
+    expect(api.qualityProfiles).not.toHaveBeenCalled();
+  });
+
+  it('still has both searches with their results', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
+    await renderManage(user);
+    await user.click(await screen.findByRole('button', { name: 'Replace match' }));
+    await searchFor(user, 'Abbott');
+    await screen.findByText('Abbott Elementary');
+    const releases = screen.getByRole('textbox', { name: 'Release search query' });
+    await user.clear(releases);
+    await user.type(releases, 'Inside Job S01E02');
+    await user.click(screen.getByRole('button', { name: 'Search releases' }));
+    await screen.findByText('No releases found.');
+
+    await lookAtEpisodes(user);
+
+    expect(screen.getByRole('textbox', { name: 'TMDB search query' })).toHaveValue('Abbott');
+    expect(screen.getByText('Abbott Elementary')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Release search query' })).toHaveValue(
+      'Inside Job S01E02',
+    );
+    expect(screen.getByText('No releases found.')).toBeVisible();
+  });
+
+  it('says what a replacement did that finished meanwhile', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvMetadataSearch).mockResolvedValue([HIT]);
+    let finish = () => {};
+    vi.mocked(api.identifySeriesTmdbId).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ seriesId: 'series-1', tmdbId: HIT.tmdbId, purged: 2, retained: 1 });
+        }),
+    );
+    await renderManage(user);
+    await user.click(await screen.findByRole('button', { name: 'Replace match' }));
+    await searchFor(user, 'Abbott');
+    await user.click(await screen.findByRole('button', { name: 'Replace' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm replacement' }));
+
+    await user.click(screen.getByRole('tab', { name: 'Episodes' }));
+    finish();
+    await waitFor(() => expect(api.tvSeriesSummary).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole('tab', { name: 'Manage' }));
+    expect(
+      await screen.findByText('Removed 2 wrong-match episodes; kept 1 with files.'),
+    ).toBeVisible();
   });
 });
 
