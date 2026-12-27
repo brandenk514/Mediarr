@@ -128,6 +128,8 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     importLock: createImportLock(),
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],
+    backupSchedule: {} as unknown as AppDeps['backupSchedule'],
+    syncBackupSchedule: {} as unknown as AppDeps['syncBackupSchedule'],
     enqueueJob: vi.fn(),
   });
   const listening = app.listen(0, '127.0.0.1');

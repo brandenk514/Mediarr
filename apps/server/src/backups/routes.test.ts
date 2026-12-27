@@ -7,9 +7,16 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { JOB_NAMES } from '@mediarr/queue';
-import { BACKUP_INFO_DTO, type BackupLastResultDto, type BackupStatusDto } from '@mediarr/shared';
+import {
+  BACKUP_INFO_DTO,
+  DEFAULT_BACKUP_SCHEDULE,
+  type BackupLastResultDto,
+  type BackupSchedule,
+  type BackupStatusDto,
+} from '@mediarr/shared';
 import { backupRoutes } from './routes.js';
 import { createBackupService, type BackupService, type ToolSpawn } from './service.js';
+import type { BackupScheduleStore } from './settings.js';
 import type { BackupStatusStore } from './status.js';
 
 const servers: Server[] = [];
@@ -45,12 +52,29 @@ function fakeStatusStore(): BackupStatusStore {
   };
 }
 
+/** A schedule-store stand-in (#570): the stored schedule or the default. */
+function fakeScheduleStore(): BackupScheduleStore {
+  let stored: BackupSchedule | null = null;
+  return {
+    getSchedule: vi.fn(async () => stored ?? { ...DEFAULT_BACKUP_SCHEDULE }),
+    getStoredSchedule: vi.fn(async () => stored),
+    getScheduleChangedAt: vi.fn(async () => null),
+    setSchedule: vi.fn(async (schedule: BackupSchedule) => {
+      stored = schedule;
+    }),
+    getLastScheduledRun: vi.fn(async () => null),
+    setLastScheduledRun: vi.fn(async () => undefined),
+  };
+}
+
 async function mount(
   toolSpawn: ToolSpawn = fakeSpawn,
 ): Promise<{
   url: string;
   enqueue: ReturnType<typeof vi.fn>;
   backupStatus: BackupStatusStore;
+  scheduleStore: BackupScheduleStore;
+  syncSchedule: ReturnType<typeof vi.fn>;
   service: BackupService;
   createBackup: () => Promise<string>;
 }> {
@@ -67,8 +91,14 @@ async function mount(
   });
   const enqueue = vi.fn(async () => 'job-1');
   const backupStatus = fakeStatusStore();
+  const scheduleStore = fakeScheduleStore();
+  const syncSchedule = vi.fn(async (_schedule: BackupSchedule) => undefined);
   const app = express();
-  app.use('/api/v1/backups', backupRoutes({ service, backupStatus, enqueueJob: enqueue }));
+  app.use(express.json());
+  app.use(
+    '/api/v1/backups',
+    backupRoutes({ service, backupStatus, scheduleStore, syncSchedule, enqueueJob: enqueue }),
+  );
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: error.message });
   });
@@ -80,6 +110,8 @@ async function mount(
     url: `http://127.0.0.1:${port}/api/v1/backups`,
     enqueue,
     backupStatus,
+    scheduleStore,
+    syncSchedule,
     service,
     createBackup: async () => (await service.create()).name,
   };
@@ -210,7 +242,16 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
     });
     const app = express();
     const enqueueJob = vi.fn(async () => 'job-1');
-    app.use('/api/v1/backups', backupRoutes({ service, backupStatus: fakeStatusStore(), enqueueJob }));
+    app.use(
+      '/api/v1/backups',
+      backupRoutes({
+        service,
+        backupStatus: fakeStatusStore(),
+        scheduleStore: fakeScheduleStore(),
+        syncSchedule: vi.fn(async () => undefined),
+        enqueueJob,
+      }),
+    );
     const server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
     const { port } = server.address() as AddressInfo;
@@ -223,5 +264,70 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
     }
     expect(enqueueJob).not.toHaveBeenCalled();
     await expect(service.create()).rejects.toMatchObject({ code: 'backup_storage_unavailable' });
+  });
+});
+
+describe('GET|PUT /api/v1/backups/settings (#570)', () => {
+  // No return annotation: this file imports Response from 'express' for the
+  // error middleware, and that shadows the global fetch Response here.
+  const put = (url: string, body: unknown) =>
+    fetch(`${url}/settings`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('answers the default schedule when none is stored', async () => {
+    const { url } = await mount();
+    const res = await fetch(`${url}/settings`);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual(DEFAULT_BACKUP_SCHEDULE);
+  });
+
+  it('stores a partial edit merged over the current schedule and re-applies the scheduler', async () => {
+    const { url, scheduleStore, syncSchedule } = await mount();
+    const res = await put(url, { enabled: true, time: '04:30', keep: 3 });
+    expect(res.status).toBe(200);
+    // Omitted fields keep their stored value (#570, the download-import
+    // settings' posture).
+    const merged = { enabled: true, frequency: 'daily', time: '04:30', dayOfWeek: 0, keep: 3 };
+    await expect(res.json()).resolves.toEqual(merged);
+    expect(scheduleStore.setSchedule).toHaveBeenCalledWith(merged);
+    // The settings row is the source of truth: the Redis scheduler is
+    // re-applied from the merged schedule — and the route never touches a
+    // backup file. Lowering keep removes nothing until the next good
+    // backup (#570 acceptance; the job test pins the removal).
+    expect(syncSchedule).toHaveBeenCalledWith(merged);
+    const again = await (await fetch(`${url}/settings`)).json();
+    expect(again).toEqual(merged);
+  });
+
+  it('re-applies the scheduler with enabled:false when the schedule is turned off', async () => {
+    const { url, syncSchedule } = await mount();
+    const res = await put(url, { enabled: false });
+    expect(res.status).toBe(200);
+    // The upsert-or-removal decision is the sync's (#570); the route hands
+    // it the merged schedule either way.
+    expect(syncSchedule).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+  });
+
+  it('rejects a malformed schedule before storing or syncing anything', async () => {
+    const { url, scheduleStore, syncSchedule } = await mount();
+    for (const bad of [
+      { time: '24:00' },
+      { time: '3:00' },
+      { keep: 0 },
+      { keep: 1.5 },
+      { dayOfWeek: 7 },
+      { dayOfWeek: -1 },
+      { frequency: 'monthly' },
+      { enabled: 'yes' },
+    ]) {
+      const res = await put(url, bad);
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+      await expect(res.json()).resolves.toEqual({ error: 'invalid_request' });
+    }
+    expect(scheduleStore.setSchedule).not.toHaveBeenCalled();
+    expect(syncSchedule).not.toHaveBeenCalled();
   });
 });

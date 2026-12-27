@@ -35,7 +35,7 @@ a single box).
 
 - **Before every upgrade** — mandatory; the dump is the rollback
   ([upgrades & rollbacks](/operations/upgrades)).
-- **On a schedule** — a cron line like `0 3 * * 0 docker compose -f /path/to/compose.yml exec -T postgres pg_dump -U mediarr mediarr | gzip > /backup/mediarr-$(date +\%F).sql.gz` keeps a weekly history.
+- **On a schedule** — a cron line like `0 3 * * 0 docker compose -f /path/to/compose.yml exec -T postgres pg_dump -U mediarr mediarr | gzip > /backup/mediarr-$(date +\%F).sql.gz` keeps a weekly history. Or let Mediarr run them itself: [scheduled backups](#scheduled-backups) below (#570).
 
 ## Built-in backups (admin API)
 
@@ -63,6 +63,68 @@ version stamps stay unknown without a manifest) and can be downloaded or
 deleted like any other. The startup sweep removes only unfinished `.partial`
 dumps and manifests whose dump is gone — a dump with its final name is always
 complete and is never deleted.
+
+## Scheduled backups
+
+Mediarr can run the built-in backup on a schedule (#570): daily or weekly,
+at a time you choose, keeping the last N — and only those. It is **off by
+default**; nothing runs until an admin turns it on.
+
+Until the settings section (#571) renders it, the schedule is configured
+through the admin API:
+
+- `GET /api/v1/backups/settings` — the effective schedule. With nothing
+  stored that is the default: off, daily at 03:00, keep 7.
+- `PUT /api/v1/backups/settings` — a partial update: omitted fields keep
+  their stored value. Fields: `enabled`, `frequency` (`daily` or `weekly`),
+  `time` (`HH:MM`), `dayOfWeek` (0 = Sunday … 6 = Saturday, weekly only)
+  and `keep` — how many scheduled backups to retain, at least 1.
+
+### What timezone the time is in
+
+The `time` is the **server's clock** — not the browser's, and not UTC by
+definition. The scheduler and the missed-slot check both read the timezone
+the server process runs in. The compose stack sets no `TZ`, so out of the
+box that is **UTC**; to schedule around your own clock, add a `TZ` entry to
+the server service's `environment` in `compose.yml` (for example
+`TZ: Europe/Berlin`) and restart the stack.
+
+### What the scheduler keeps and removes
+
+- After every **successful** scheduled backup, the oldest scheduled backups
+  beyond `keep` are removed.
+- Only backups the scheduler itself made are ever removed. Manual backups
+  and dumps you placed into `BACKUP_DIR` are never counted against `keep`
+  and never removed — a file Mediarr did not schedule is not Mediarr's to
+  delete.
+- **A failed backup removes nothing** — however many fail in a row, the
+  existing dumps survive until one succeeds. Lowering `keep` likewise
+  removes nothing until the next good scheduled backup.
+- Every scheduled attempt — success or failure — spends its slot, so a
+  failed schedule is not silently re-run as if it never happened.
+
+### Missed slots and the first run
+
+- Turning the schedule on does **not** run a backup immediately: the first
+  one comes at the next slot.
+- If a slot came due while Mediarr was off, the next startup queues one
+  catch-up backup. It reuses the manual trigger's one-at-a-time job id, so
+  it collapses into a pending manual backup instead of queueing a second
+  dump — and if a dump is already running when a scheduled slot lands, the
+  scheduled run skips: the running dump *is* a fresh backup.
+- The missed-slot check compares against the **later** of the last scheduled
+  run and the moment the schedule was last turned on or changed: a schedule
+  that has never run still catches up once a slot has come due, and moving
+  the time to an hour already past today queues no spurious catch-up.
+
+### Where the schedule lives
+
+The settings row is the source of truth; Redis holds only the scheduler
+itself. Every startup and every settings change re-applies it, and turning
+the schedule off removes the scheduler together with its pending slot — no
+stale schedule survives a disable, in Redis or after a restart. A queue
+that is down at startup never blocks the server: the next slot, or the next
+boot, re-applies the schedule.
 
 ## Restore
 
