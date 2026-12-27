@@ -51,6 +51,7 @@ host directory into the server *and* your download client container:
 # compose.yml — server service
     volumes:
       - ${MEDIARR_DATA_DIR:?set MEDIARR_DATA_DIR in .env}:/data
+      - backups:/var/backups/mediarr
 ```
 
 Keep downloads and root folders inside it — e.g. a host directory
@@ -117,7 +118,7 @@ server neither owns nor can both read and write, and the import then
 silently copies instead.
 
 **To enable:** set `MEDIARR_DATA_DIR` in `.env`, then uncomment the
-`volumes` block marked *optional* in the `server` service of `compose.yml`.
+`MEDIARR_DATA_DIR` line under `volumes` in the `server` service of `compose.yml`.
 The container path (`/data` above) is a convention, not a requirement —
 whatever you choose must be identical in the server and the download
 client.
