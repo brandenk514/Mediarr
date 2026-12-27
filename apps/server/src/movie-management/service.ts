@@ -1,10 +1,21 @@
 import { ManagementError, monitoredToggle } from '../management/service.js';
-import type { MovieAdminStore } from './store.js';
+import {
+  MovieMetadataError,
+  reportedReleaseDates,
+  toReleaseYear,
+  type MovieMetadataProvider,
+} from '@mediarr/module-movies';
+import type { MovieSettingsStore } from '../movie-settings/store.js';
+import type { MovieAdminStore, MovieMatchMetadata } from './store.js';
 
 export { ManagementError as MovieManagementError } from '../management/service.js';
 
 export interface MovieManagementServiceDeps {
   store: MovieAdminStore;
+  /** Null without a TMDB API key. */
+  metadataProvider: MovieMetadataProvider | null;
+  /** The release-date country a re-match asks the provider for (#519). */
+  settings: Pick<MovieSettingsStore, 'getSettings'>;
 }
 
 export interface MovieManagementService {
@@ -16,8 +27,10 @@ export interface MovieManagementService {
    * Manual identify (issue #38): adopt (or replace) a provider id for a
    * movie. Movies are flat — no provider-created children to purge — so a
    * matched movie re-identifies directly instead of answering the TV
-   * flow's already_matched gate (#123/#131). The new match's metadata
-   * arrives on the next metadata refresh — no automatic job fires here.
+   * flow's already_matched gate (#123/#131). Replacing a match looks up
+   * the new movie first and stores its year and release dates with the id
+   * (#519); when the lookup fails, nothing changes. The rest of the
+   * metadata arrives on the next refresh — no automatic job fires here.
    */
   identifyMovieTmdbId(movieId: string, tmdbId: number): Promise<{ movieId: string; tmdbId: number }>;
 }
@@ -25,6 +38,32 @@ export interface MovieManagementService {
 export function createMovieManagementService(
   deps: MovieManagementServiceDeps,
 ): MovieManagementService {
+  /**
+   * The year and release dates a replaced match needs right away: a row
+   * without either counts as released, so an unreleased movie would be
+   * auto-searched until the next refresh (#519).
+   */
+  async function matchMetadata(tmdbId: number): Promise<MovieMatchMetadata | null> {
+    if (deps.metadataProvider === null) {
+      return null;
+    }
+    const { releaseDateCountry } = await deps.settings.getSettings();
+    let meta;
+    try {
+      meta = await deps.metadataProvider.getMovie(tmdbId, { releaseDateCountry });
+    } catch (error) {
+      if (!(error instanceof MovieMetadataError)) throw error;
+      if (error.reason !== 'not_found') {
+        throw new ManagementError(502, 'metadata_unavailable');
+      }
+      meta = null;
+    }
+    if (meta === null) {
+      throw new ManagementError(404, 'tmdb_id_not_found');
+    }
+    return { year: toReleaseYear(meta.releaseDate), releaseDates: reportedReleaseDates(meta) };
+  }
+
   return {
     setMovieMonitored: monitoredToggle('movieId', 'movie_not_found', (id, monitored) =>
       deps.store.setMonitored(id, monitored),
@@ -39,7 +78,8 @@ export function createMovieManagementService(
         // Re-identifying to the same provider id is a no-op success.
         return { movieId, tmdbId };
       }
-      const outcome = await deps.store.setTmdbId(movieId, tmdbId, movie.tmdbId);
+      const match = movie.tmdbId === null ? null : await matchMetadata(tmdbId);
+      const outcome = await deps.store.setTmdbId(movieId, tmdbId, movie.tmdbId, match);
       if (outcome.status === 'set') {
         return { movieId, tmdbId };
       }

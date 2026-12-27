@@ -72,11 +72,31 @@ describe('stats store — module predicates (#510)', () => {
     expect(queries[0]?.params[0]).toEqual(NOW.toISOString());
   });
 
-  it('movies count with the page/sweep rule: monitored, no file, no media item', async () => {
+  it('movies count with the page/sweep rule: monitored, no file, no media item, released (#519)', async () => {
     const queries = await run('movies');
     const state = sqlOf(queries, 0);
     expect(state).toContain('"movies"."monitored" =');
     expect(state).toContain('"movies"."file_path" is null and "movies"."media_item_id" is null');
+    // "Have" is the population minus the missing rows, so the population
+    // leaves out unreleased movies too, unless they already have a file.
+    expect(state).toContain(
+      '("movies"."file_path" is not null or "movies"."media_item_id" is not null or ("movies"."digital_release_date" <=',
+    );
+    // The released rule (#519) rides through the movies module's builder —
+    // the availability dates, the cinema+90 window and the year fallback,
+    // evaluated against the UTC day as parameters.
+    expect(state).toContain('"movies"."digital_release_date" <=');
+    expect(state).toContain('"movies"."physical_release_date" <=');
+    // The cinema window compares the bare column against today minus the
+    // window (#519 review, run against a real Postgres): "date + <untyped
+    // parameter>" is ambiguous there, so the SQL never carries the
+    // arithmetic and the window length never rides as a parameter.
+    expect(state).toContain('"movies"."theatrical_release_date" <=');
+    expect(state).not.toContain('"movies"."theatrical_release_date" +');
+    expect(state).toContain('"movies"."year" <');
+    expect(queries[0]?.params).toContain(NOW.toISOString().slice(0, 10));
+    expect(queries[0]?.params).toContain('2026-09-26'); // today minus 90 days.
+    expect(queries[0]?.params).not.toContain(90);
     // No air-date bound: movies have no aired rule.
     expect(state).not.toContain('air_date');
   });

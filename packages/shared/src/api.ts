@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isCountryCode } from './countries.js';
 
 export const API_PREFIX = '/api/v1';
 export const SESSION_COOKIE = 'mediarr_session';
@@ -533,6 +534,23 @@ export const MOVIE_DTO = z.object({
   /** The same backdrop at featured size (#586); null with `backdropUrl`. */
   backdropUrlLarge: z.string().nullable(),
   year: z.number().nullable(),
+  /**
+   * Cinema/digital/physical release dates for the release-date country
+   * (#519), YYYY-MM-DD or null when TMDB reports none. They are the
+   * inputs to `released`, which the server computes — clients never
+   * re-derive the rule.
+   */
+  theatricalReleaseDate: z.string().nullable(),
+  digitalReleaseDate: z.string().nullable(),
+  physicalReleaseDate: z.string().nullable(),
+  /**
+   * Whether the movie counts as released (#519): at the earlier of the
+   * digital and physical dates, else 90 days after the cinema date, else
+   * once a year-only movie's year is over, else immediately when it has
+   * no date and no year. The missing list and the wanted sweep skip
+   * unreleased movies; manual search and grab do not.
+   */
+  released: z.boolean(),
   monitored: z.boolean(),
   /** Movie folder on disk; null until a root folder assigns one. */
   path: z.string().nullable(),
@@ -584,6 +602,16 @@ export const MOVIE_METADATA = z.object({
   backdropPath: z.string().nullable(),
   /** YYYY-MM-DD, or null when TMDB has no release date. */
   releaseDate: z.string().nullable(),
+  /**
+   * The configured country's release dates (#519), asked for through the
+   * getMovie options — the refresh and the add flow store them. Absent
+   * when the provider does not track release dates; null when it tracks
+   * them but reports none for the country (a date TMDB withdrew is gone,
+   * never kept).
+   */
+  theatricalReleaseDate: z.string().nullable().optional(),
+  digitalReleaseDate: z.string().nullable().optional(),
+  physicalReleaseDate: z.string().nullable().optional(),
   /** Runtime in minutes; null when TMDB reports none. */
   runtimeMinutes: z.number().nullable(),
   /** Genre names in TMDB order. */
@@ -764,6 +792,25 @@ export const MOVIE_MONITORED_REQUEST = z.object({
   monitored: z.boolean(),
 });
 export type MovieMonitoredRequest = z.infer<typeof MOVIE_MONITORED_REQUEST>;
+
+/** A country code as TMDB's release dates carry it in iso_3166_1 (#519). */
+export const RELEASE_DATE_COUNTRY = z.string().refine(isCountryCode);
+
+/**
+ * Movie-module settings (#519): the country whose TMDB release dates the
+ * metadata refresh stores. Changed through the API for now — #522 reuses
+ * the key when it adds the Settings-area controls.
+ */
+export const MOVIE_SETTINGS_DTO = z.object({
+  releaseDateCountry: RELEASE_DATE_COUNTRY,
+});
+export type MovieSettingsDto = z.infer<typeof MOVIE_SETTINGS_DTO>;
+
+/** Partial movie-settings update (#519): omitted fields keep their stored value. */
+export const MOVIE_SETTINGS_REQUEST = z.object({
+  releaseDateCountry: RELEASE_DATE_COUNTRY.optional(),
+});
+export type MovieSettingsRequest = z.infer<typeof MOVIE_SETTINGS_REQUEST>;
 
 /**
  * Admin manual-identify request (issue #38): set this provider id for the

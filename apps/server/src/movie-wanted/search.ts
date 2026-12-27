@@ -43,8 +43,8 @@ export function runMovieWantedSearch(
       item: 'a movie',
       inFlightIds: () => grabStore.inFlightMovieIds(),
       recentlyImportedIds: (since) => grabStore.recentlyImportedMovieIds(since),
-      listWanted: (_now, cooldownBefore, limit, excludeIds) =>
-        wantedStore.listWanted(cooldownBefore, limit, excludeIds),
+      listWanted: (now, cooldownBefore, limit, excludeIds) =>
+        wantedStore.listWanted(now, cooldownBefore, limit, excludeIds),
       id: (movie) => movie.movieId,
       profileId: (movie) => movie.qualityProfileId,
       logIds: ({ movieId }) => ({ movieId }),

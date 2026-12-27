@@ -477,8 +477,8 @@ function moduleStateQuery(moduleId: StatsModuleId, db: MediarrDb, now: Date) {
     case 'movies':
       return db
         .select({
-          population: sql<number>`count(*) filter (where ${trackedMovies()})`,
-          missing: sql<number>`count(*) filter (where ${missingMovies()})`,
+          population: sql<number>`count(*) filter (where ${trackedMovies(now)})`,
+          missing: sql<number>`count(*) filter (where ${missingMovies(now)})`,
         })
         .from(schema.movies);
     case 'music':

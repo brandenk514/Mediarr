@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import { MOVIE_FILE_QUALITY, QUALITY, backdropUrlsFor } from '@mediarr/shared';
+import { movieIsReleased, movieReleased } from './release.js';
 import type {
   ListQuery,
   MovieCollectionDto,
@@ -32,6 +33,14 @@ export interface MovieLibraryRow {
   /** Bare TMDB backdrop path (#586); null until the refresh fills it. */
   backdropPath: string | null;
   year: number | null;
+  /**
+   * Cinema/digital/physical release dates for the release-date country
+   * (#519); YYYY-MM-DD, null until the refresh fills them. The released
+   * rule's inputs — `released` derives from them at serialization.
+   */
+  theatricalReleaseDate: string | null;
+  digitalReleaseDate: string | null;
+  physicalReleaseDate: string | null;
   monitored: boolean;
   path: string | null;
   /** Quality profile (issue #37); null → the default profile. */
@@ -102,9 +111,10 @@ export interface MovieCollectionRowWithMovies {
 
 export interface MovieLibraryStore {
   /**
-   * Monitored movies without a file — the movie counterpart of the TV
-   * missing view (#102). Movies have no air dates, so no temporal
-   * predicate. Searches here and below look at the title.
+   * Monitored movies without a file that count as released (#519) — the
+   * movie counterpart of the TV missing view (#102). The released rule
+   * (release.ts) is the temporal predicate: an unreleased movie is not
+   * missing yet. Searches here and below look at the title.
    */
   listMissingMovies(query?: ListQuery): Promise<MovieLibraryRow[]>;
   /** How many movies listMissingMovies finds across all pages. */
@@ -154,6 +164,12 @@ export function toMovieDto(row: MovieLibraryRow): MovieDto {
     // null when there is neither.
     ...backdropUrlsFor(row),
     year: row.year,
+    // Release dates (#519): the stored country dates plus the rule's
+    // answer — computed here, so clients never re-derive the rule.
+    theatricalReleaseDate: row.theatricalReleaseDate,
+    digitalReleaseDate: row.digitalReleaseDate,
+    physicalReleaseDate: row.physicalReleaseDate,
+    released: movieIsReleased(row, new Date()),
     monitored: row.monitored,
     path: row.path,
     qualityProfileId: row.qualityProfileId,
@@ -213,6 +229,9 @@ const MOVIE_COLUMNS = {
   posterUrl: schema.movies.posterUrl,
   backdropPath: schema.movies.backdropPath,
   year: schema.movies.year,
+  theatricalReleaseDate: schema.movies.theatricalReleaseDate,
+  digitalReleaseDate: schema.movies.digitalReleaseDate,
+  physicalReleaseDate: schema.movies.physicalReleaseDate,
   monitored: schema.movies.monitored,
   path: schema.movies.path,
   qualityProfileId: schema.movies.qualityProfileId,
@@ -242,6 +261,9 @@ function isMissing(q?: string) {
     eq(schema.movies.monitored, true),
     isNull(schema.movies.mediaItemId),
     isNull(schema.movies.filePath),
+    // Unreleased movies are not missing (#519): the same released rule
+    // the statistics and the wanted sweep count with.
+    movieReleased(new Date()),
     containsText(q, schema.movies.title),
   );
 }

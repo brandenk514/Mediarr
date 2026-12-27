@@ -13,6 +13,8 @@ import { movieManagementRoutes } from '../movie-management/routes.js';
 import { createMovieNamingStore } from '../movie-naming/store.js';
 import { createMovieNamingService } from '../movie-naming/service.js';
 import { movieNamingRoutes } from '../movie-naming/routes.js';
+import { createMovieSettingsStore } from '../movie-settings/store.js';
+import { movieSettingsRoutes } from '../movie-settings/routes.js';
 import { createQualityProfileModule } from '../quality-profiles/module.js';
 import { MOVIES_MODULE } from '../quality-profiles/modules.js';
 import type { AppDeps, Routes } from './context.js';
@@ -61,12 +63,16 @@ export function setupMovies(routes: Routes, deps: AppDeps): void {
   // surface; the user-scoped reads live on the module router
   // (GET /api/v1/modules/movies/library). Movies are flat: re-identifying a
   // matched movie replaces the match directly (no replace flag, contrast
-  // the TV flow #123/#131), and the new match's metadata arrives on the
-  // next metadata refresh — no automatic job fires here.
+  // the TV flow #123/#131). The new match's year and release dates are
+  // stored with it (#519); the rest arrives on the next metadata refresh.
   routes.admin(
     '/movies',
     movieManagementRoutes({
-      service: createMovieManagementService({ store: createMovieManagementStore(deps.db) }),
+      service: createMovieManagementService({
+        store: createMovieManagementStore(deps.db),
+        metadataProvider: deps.metadataProviders.movieMetadataProvider,
+        settings: createMovieSettingsStore(deps.db),
+      }),
     }),
   );
   // Movie grabs (#145): the manual half of the movie acquisition chain —
@@ -100,4 +106,8 @@ export function setupMovies(routes: Routes, deps: AppDeps): void {
       service: createMovieNamingService({ store: createMovieNamingStore(deps.db) }),
     }),
   );
+  // Movie-module settings (#519): the release-date country the metadata
+  // refresh stores — admin-only like the rest of the /movies config
+  // surface; #522 reuses the key when it adds the Settings-area controls.
+  routes.admin('/movies', movieSettingsRoutes({ store: createMovieSettingsStore(deps.db) }));
 }

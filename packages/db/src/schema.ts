@@ -313,6 +313,16 @@ export const movies = pgTable('movies', {
   // serving layer builds the tile- and featured-size URLs from it.
   backdropPath: text('backdrop_path'),
   year: integer('year'),
+  // Cinema/digital/physical release dates for the release-date country
+  // (#519): TMDB's per-country release dates as YYYY-MM-DD strings, filled
+  // by the daily metadata refresh from the movies.release-date-country
+  // setting; null until a refresh reports them. They are the INPUTS to the
+  // released rule (movieReleased in @mediarr/module-movies), which is
+  // computed at query time and never stored — a moved date or a rule tweak
+  // needs no backfill.
+  theatricalReleaseDate: date('theatrical_release_date'),
+  digitalReleaseDate: date('digital_release_date'),
+  physicalReleaseDate: date('physical_release_date'),
   monitored: boolean('monitored').notNull().default(true),
   // Movie folder on disk; assigned later from the root-folder mapping
   // (issue #22). Null until the movie has a home.
