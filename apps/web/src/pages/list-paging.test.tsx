@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { MovieLibraryItemDto, MusicArtistDto } from '@mediarr/shared';
 import { api } from '../lib/api';
+import { AuthProvider } from '../lib/auth';
 import { BackToList } from '../components/ListLink';
 import Books from './Books';
 import Movies from './Movies';
@@ -19,8 +20,10 @@ vi.mock('../lib/api', async (importOriginal) => {
   return {
     ...actual,
     api: {
+      me: vi.fn(),
       tvSeries: vi.fn(),
       tvMissing: vi.fn(),
+      tvWanted: vi.fn(),
       tvCalendar: vi.fn(),
       movieLibrary: vi.fn(),
       movieMissing: vi.fn(),
@@ -46,6 +49,7 @@ function movie(n: number): MovieLibraryItemDto {
     qualityProfileId: null,
     qualityProfileName: null,
     filePath: null,
+    released: true,
     quality: null,
   };
 }
@@ -55,8 +59,12 @@ const MOVIES = Array.from({ length: 125 }, (_, index) => movie(index + 1));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(api.me).mockResolvedValue({
+    user: { id: 'u1', username: 'sam', role: 'user', createdAt: '2026-01-01T00:00:00.000Z' },
+  });
   vi.mocked(api.tvSeries).mockResolvedValue({ series: [], total: 0 });
   vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
+  vi.mocked(api.tvWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
   vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
   vi.mocked(api.movieLibrary).mockImplementation(async ({ q = '', limit, offset = 0 }) => {
     const found = MOVIES.filter(({ title }) => title.includes(q));
@@ -90,17 +98,19 @@ function renderAt(url: string, page: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/start', url]}>
-        <Routes>
-          <Route path="/list" element={page} />
-          <Route path="/movies" element={page} />
-          <Route path="/movies/:id" element={<p>Movie</p>} />
-          <Route path="/music" element={page} />
-          <Route path="/music/artists/:id" element={<BackToList to="/music">Back to music</BackToList>} />
-          <Route path="/start" element={<p>Start</p>} />
-        </Routes>
-        <Url />
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/start', url]}>
+          <Routes>
+            <Route path="/list" element={page} />
+            <Route path="/movies" element={page} />
+            <Route path="/movies/:id" element={<p>Movie</p>} />
+            <Route path="/music" element={page} />
+            <Route path="/music/artists/:id" element={<BackToList to="/music">Back to music</BackToList>} />
+            <Route path="/start" element={<p>Start</p>} />
+          </Routes>
+          <Url />
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   );
   return userEvent.setup();
@@ -112,7 +122,7 @@ const lastLibraryQuery = () => vi.mocked(api.movieLibrary).mock.lastCall?.[0];
 describe('every list asks for the search and page in the URL', () => {
   it.each([
     ['TV series', <Tv />, '', () => api.tvSeries, 60],
-    ['missing episodes', <Tv />, 'view=calendar&', () => api.tvMissing, 50],
+    ['missing episodes', <Tv />, 'view=wanted&', () => api.tvMissing, 50],
     ['movies', <Movies />, '', () => api.movieLibrary, 60],
     ['missing movies', <Movies />, 'view=wanted&', () => api.movieMissing, 50],
     ['artists', <Music />, '', () => api.musicLibrary, 60],
@@ -166,7 +176,7 @@ describe('search', () => {
 describe('paging', () => {
   it('steps through the pages and stops at both ends', async () => {
     const user = renderAt('/movies', <Movies />);
-    const pager = within(await screen.findByRole('navigation', { name: 'Movies pages' }));
+    const pager = within(await screen.findByRole('navigation', { name: 'Movie pages' }));
     const previous = pager.getByRole('button', { name: 'Previous' });
     const next = pager.getByRole('button', { name: 'Next' });
     expect(pager.getByText('Page 1 of 3')).toBeInTheDocument();
@@ -189,6 +199,12 @@ describe('paging', () => {
     renderAt('/movies?q=125', <Movies />);
     expect(await screen.findByText('Movie 125')).toBeInTheDocument();
     expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  it('pages the better versions of episodes apart from the missing ones', async () => {
+    renderAt('/list?view=wanted&q=a&upgradePage=2', <Tv />);
+    await waitFor(() => expect(api.tvWanted).toHaveBeenCalledWith({ q: 'a', limit: 50, offset: 50 }));
+    expect(api.tvMissing).toHaveBeenLastCalledWith({ q: 'a', limit: 50, offset: 0 });
   });
 
   it('goes back a page with the Back button', async () => {
@@ -216,7 +232,7 @@ describe('paging', () => {
 
   it('pages the two wanted lists separately under one search', async () => {
     const user = renderAt('/movies?view=wanted&q=a', <Movies />);
-    const upgrades = await screen.findByRole('navigation', { name: 'Upgrade candidate pages' });
+    const upgrades = await screen.findByRole('navigation', { name: 'Better version pages' });
     await user.click(within(upgrades).getByRole('button', { name: 'Next' }));
 
     await waitFor(() =>

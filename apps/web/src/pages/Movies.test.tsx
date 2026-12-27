@@ -1,22 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import type { MovieDto, MovieLibraryItemDto, UserDto } from '@mediarr/shared';
 import Movies from './Movies';
 import { api } from '../lib/api';
-import type {
-  MovieDto,
-  MovieLibraryItemDto,
-  MovieLibraryListResponse,
-  MovieWantedResponse,
-} from '@mediarr/shared';
+import { AuthProvider } from '../lib/auth';
+
+/** The movie library and its Wanted view (issue #593); list-paging.test.tsx has search and paging. */
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { movieLibrary: vi.fn(), movieMissing: vi.fn(), movieWanted: vi.fn() },
+    api: { me: vi.fn(), movieLibrary: vi.fn(), movieMissing: vi.fn(), movieWanted: vi.fn() },
   };
 });
 
@@ -32,7 +30,8 @@ function movieItem(overrides: Partial<MovieLibraryItemDto> = {}): MovieLibraryIt
     monitored: true,
     qualityProfileId: null,
     qualityProfileName: null,
-    filePath: null,
+    filePath: '/movies/The Matrix (1999).mkv',
+    released: true,
     quality: null,
     ...overrides,
   };
@@ -65,217 +64,125 @@ function movieDto(overrides: Partial<MovieDto> = {}): MovieDto {
   };
 }
 
-// One matched movie (poster, badge, year) and one needs-identify movie (no
-// poster, no provider id, ungraded) — the two grid states together.
-const LIBRARY: MovieLibraryListResponse = {
-  total: 2,
-  movies: [
-    movieItem({
-      posterUrl: 'https://image.invalid/matrix.jpg',
-      quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
-    }),
-    movieItem({
-      id: 'movie-2',
-      title: 'Inception',
-      tmdbId: null,
-      year: 2010,
-    }),
-  ],
-};
-
-const WANTED: MovieWantedResponse = {
-  missingTotal: 1,
-  upgradeCandidatesTotal: 1,
-  missing: [movieDto({ id: 'movie-9', title: 'Oppenheimer', year: 2023 })],
-  upgradeCandidates: [
-    movieDto({
-      id: 'movie-8',
-      title: 'Interstellar',
-      year: 2014,
-      filePath: '/movies/Interstellar (2014)/Interstellar (2014).mkv',
-      quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
-    }),
-  ],
-};
-
-function renderMovies() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <Movies />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
-
-/** The grid is the default view; the wanted list lives behind the toggle. */
-async function openWantedView(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Wanted' }));
-}
-
-beforeEach(() => {
-  vi.mocked(api.movieLibrary).mockReset();
-  vi.mocked(api.movieMissing).mockReset();
-  vi.mocked(api.movieWanted).mockReset();
-  // Sensible defaults so tests that do not exercise a view stay quiet.
-  vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [], total: 0 });
-  vi.mocked(api.movieMissing).mockResolvedValue({ movies: [], total: 0 });
-  vi.mocked(api.movieWanted).mockResolvedValue({ missing: [], missingTotal: 0, upgradeCandidates: [], upgradeCandidatesTotal: 0 });
-});
-
-describe('movies library grid (issue #38)', () => {
-  it('renders the movie grid by default with titles, years and badges', async () => {
-    vi.mocked(api.movieLibrary).mockResolvedValue(LIBRARY);
-    renderMovies();
-
-    expect(await screen.findByText('The Matrix')).toBeInTheDocument();
-    expect(screen.getByText('Inception')).toBeInTheDocument();
-    expect(screen.getByText('1999')).toBeInTheDocument();
-    expect(screen.getByText('1080p · bluray')).toBeInTheDocument();
-    // The ungraded movie shows its year and no badge.
-    expect(screen.getByText('2010')).toBeInTheDocument();
+function renderMovies(role: UserDto['role'] = 'user', url = '/') {
+  vi.mocked(api.me).mockResolvedValue({
+    user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
   });
-
-  it('shows the needs-identify pill only for unmatched movies', async () => {
-    vi.mocked(api.movieLibrary).mockResolvedValue(LIBRARY);
-    renderMovies();
-
-    expect(await screen.findByText('Needs identify')).toBeInTheDocument();
-    expect(screen.getAllByText('Needs identify')).toHaveLength(1);
-  });
-
-  it('renders poster images and falls back to initial tiles', async () => {
-    vi.mocked(api.movieLibrary).mockResolvedValue(LIBRARY);
-    renderMovies();
-
-    // Inception has no poster — the fallback tile shows its initial.
-    expect(await screen.findByText('I')).toBeInTheDocument();
-    const poster = screen.getByRole('img', { name: 'The Matrix' });
-    expect(poster).toHaveAttribute('src', 'https://image.invalid/matrix.jpg');
-  });
-
-  it('links every card to its movie detail route', async () => {
-    vi.mocked(api.movieLibrary).mockResolvedValue(LIBRARY);
-    renderMovies();
-
-    await screen.findByText('The Matrix');
-    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
-      '/movies/movie-1',
-      '/movies/movie-2',
-    ]);
-  });
-
-  it('shows the empty-library state', async () => {
-    renderMovies();
-
-    expect(await screen.findByText('No movies tracked yet.')).toBeInTheDocument();
-  });
-
-  it('reports a movie load failure', async () => {
-    vi.mocked(api.movieLibrary).mockRejectedValue(new Error('network down'));
-    renderMovies();
-
-    expect(await screen.findByText('Could not load your movies.')).toBeInTheDocument();
-  });
-});
-
-describe('movies wanted view (issue #38)', () => {
-  it('renders the missing list and upgrade candidates behind the toggle', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.movieLibrary).mockResolvedValue(LIBRARY);
-    vi.mocked(api.movieMissing).mockResolvedValue({ movies: WANTED.missing, total: 1 });
-    vi.mocked(api.movieWanted).mockResolvedValue(WANTED);
-    renderMovies();
-
-    expect(await screen.findByText('The Matrix')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Wanted' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-
-    await openWantedView(user);
-    expect(await screen.findByText('Oppenheimer (2023)')).toBeInTheDocument();
-    expect(screen.getByText('Interstellar (2014)')).toBeInTheDocument();
-    // The candidate row carries the stored grade; the missing row has none.
-    expect(screen.getByText('720p · web')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Wanted' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.queryByText('The Matrix')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Library' }));
-    expect(await screen.findByText('The Matrix')).toBeInTheDocument();
-  });
-
-  it('links wanted rows to the movie detail route', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.movieMissing).mockResolvedValue({ movies: WANTED.missing, total: 1 });
-    vi.mocked(api.movieWanted).mockResolvedValue(WANTED);
-    renderMovies();
-    await openWantedView(user);
-
-    const rowLink = await screen.findByRole('link', { name: 'Oppenheimer (2023)' });
-    expect(rowLink).toHaveAttribute('href', '/movies/movie-9');
-  });
-
-  it('shows both empty states when nothing is wanted', async () => {
-    const user = userEvent.setup();
-    renderMovies();
-    await openWantedView(user);
-
-    expect(
-      await screen.findByText('Nothing missing — every monitored movie has a file.'),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("No upgrade candidates — every graded file meets its profile's cutoff."),
-    ).toBeInTheDocument();
-  });
-
-  it('reports which half failed to load and keeps the other', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.movieWanted).mockRejectedValue(new Error('network down'));
-    renderMovies();
-    await openWantedView(user);
-
-    expect(await screen.findByText('Could not load upgrade candidates.')).toBeInTheDocument();
-    expect(
-      screen.getByText('Nothing missing — every monitored movie has a file.'),
-    ).toBeInTheDocument();
-  });
-});
-
-describe('Movies accessibility', () => {
-  function renderMovies() {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[url]}>
           <Movies />
         </MemoryRouter>
-      </QueryClientProvider>,
-    );
-  }
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+  return userEvent.setup();
+}
 
-  it('names the monitored state of each card (#390)', async () => {
-    vi.mocked(api.movieLibrary).mockResolvedValue({
-      total: 2,
-      movies: [movieItem(), movieItem({ id: 'movie-2', title: 'Inception', monitored: false })],
-    });
+const showLibrary = (...movies: MovieLibraryItemDto[]) =>
+  vi.mocked(api.movieLibrary).mockResolvedValue({ movies, total: movies.length });
+const tile = (name: RegExp) => screen.findByRole('link', { name });
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  showLibrary();
+  vi.mocked(api.movieMissing).mockResolvedValue({ movies: [], total: 0 });
+  vi.mocked(api.movieWanted).mockResolvedValue({
+    missing: [], missingTotal: 0, upgradeCandidates: [], upgradeCandidatesTotal: 0,
+  });
+});
+
+describe('the movie library', () => {
+  it.each([
+    ['its year and quality', { quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' } }, '1999 · 1080p · bluray'],
+    ['only what is known', { year: null, monitored: false }, 'Not monitored'],
+    ['that the file is missing', { filePath: null }, '1999 · No file yet'],
+    ['that it is not out yet', { filePath: null, released: false }, '1999 · Not released yet'],
+    ['that it needs a match', { tmdbId: null }, '1999 · Needs identify'],
+  ] satisfies [string, Partial<MovieLibraryItemDto>, string][])('says %s', async (_name, overrides, caption) => {
+    showLibrary(movieItem(overrides));
     renderMovies();
+    expect(await screen.findByText(caption)).toBeInTheDocument();
+  });
 
-    expect(await screen.findByRole('link', { name: /The Matrix.*Monitored/ })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Inception.*Not monitored/ })).toBeInTheDocument();
-    // Told apart by shape as well: only the monitored dot is filled.
-    expect(screen.getByRole('img', { name: 'Monitored' })).toHaveClass('bg-emerald-500');
-    expect(screen.getByRole('img', { name: 'Not monitored' }).className).not.toMatch(/bg-/);
+  it('shows the wide artwork, or the poster without it', async () => {
+    showLibrary(
+      movieItem({ backdropUrl: '/wide.jpg', posterUrl: '/poster.jpg' }),
+      movieItem({ id: 'movie-2', title: 'Inception', posterUrl: '/inception.jpg' }),
+    );
+    renderMovies();
+    const sources = async (name: RegExp) =>
+      [...(await tile(name)).querySelectorAll('img')].map((img) => img.getAttribute('src'));
+    expect(await sources(/The Matrix/)).toEqual(['/wide.jpg']);
+    expect(new Set(await sources(/Inception/))).toEqual(new Set(['/inception.jpg']));
+  });
+
+  it('opens a movie, and for an admin the match of one that has none', async () => {
+    showLibrary(movieItem(), movieItem({ id: 'movie-2', title: 'Inception', tmdbId: null }));
+    renderMovies('admin');
+    await waitFor(async () =>
+      expect(await tile(/Inception/)).toHaveAttribute('href', '/movies/movie-2?identify'),
+    );
+    expect(await tile(/The Matrix/)).toHaveAttribute('href', '/movies/movie-1');
+  });
+
+  it('does not send anyone else to the match', async () => {
+    showLibrary(movieItem({ tmdbId: null }));
+    renderMovies();
+    expect(await tile(/The Matrix/)).toHaveAttribute('href', '/movies/movie-1');
+  });
+
+  it('says that it is empty', async () => {
+    renderMovies();
+    expect(await screen.findByText('No movies tracked yet.')).toBeInTheDocument();
   });
 
   it('announces a load failure (#391)', async () => {
     vi.mocked(api.movieLibrary).mockRejectedValue(new Error('offline'));
     renderMovies();
-
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your movies.');
+  });
+});
+
+describe('wanted movies', () => {
+  const section = async (name: string) =>
+    within((await screen.findByRole('heading', { name })).closest('section')!);
+
+  it('lists the missing ones and the better versions, each with its count', async () => {
+    vi.mocked(api.movieMissing).mockResolvedValue({
+      movies: [movieDto({ title: 'Oppenheimer', year: 2023 })], total: 1,
+    });
+    const candidate = {
+      ...movieDto({ id: 'movie-8', title: 'Interstellar', year: 2014, quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' } }),
+      preferredQuality: { resolution: '1080p' as const, source: 'web' as const },
+    };
+    vi.mocked(api.movieWanted).mockResolvedValue({
+      missing: [], missingTotal: 1, upgradeCandidatesTotal: 2,
+      upgradeCandidates: [candidate, { ...candidate, id: 'movie-7', title: 'Undated', year: null }],
+    });
+    const user = renderMovies();
+    await user.click(await screen.findByRole('button', { name: 'Wanted' }));
+
+    const missing = await section('Missing, 1');
+    expect(missing.getByRole('link', { name: 'Oppenheimer' })).toHaveAttribute('href', '/movies/movie-9');
+    expect(missing.getByText('2023')).toBeInTheDocument();
+    const upgrades = await section('Better version available, 2');
+    expect(upgrades.getByRole('link', { name: 'Interstellar' })).toHaveAttribute('href', '/movies/movie-8');
+    expect(upgrades.getByText('2014. You have 720p · web, your profile prefers 1080p · web.')).toBeInTheDocument();
+    expect(upgrades.getByText('You have 720p · web, your profile prefers 1080p · web.')).toBeInTheDocument();
+  });
+
+  it('says when nothing is wanted', async () => {
+    renderMovies('user', '/?view=wanted');
+    expect(await (await section('Missing')).findByText(/^Nothing is missing/)).toBeInTheDocument();
+    expect(await (await section('Better version available')).findByText(/^Nothing to upgrade/)).toBeInTheDocument();
+  });
+
+  it('keeps one list when the other fails', async () => {
+    vi.mocked(api.movieWanted).mockRejectedValue(new Error('offline'));
+    renderMovies('user', '/?view=wanted');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the movies with a better version.');
+    expect(await screen.findByText(/^Nothing is missing/)).toBeInTheDocument();
   });
 });

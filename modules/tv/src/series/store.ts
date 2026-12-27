@@ -63,6 +63,8 @@ export interface TvSeriesEpisodeStatRow {
   filePath: string | null;
   /** Raw jsonb quality slot; feeds pickBestQuality (#124). */
   quality: unknown;
+  /** Counted by the missing list (tvMissingEpisodes). */
+  missing: boolean;
 }
 
 /** A library row with its computed stats and representative quality. */
@@ -97,8 +99,6 @@ export interface TvSeriesDetailRow {
 /** Per-episode facts for one series' summary (#590). */
 export interface TvSeriesSummaryEpisodeRow extends TvSeriesEpisodeStatRow {
   seasonNumber: number;
-  /** Counted by the missing list (tvMissingEpisodes). */
-  missing: boolean;
 }
 
 /** A series and its seasons, without the episodes themselves (#590). */
@@ -132,14 +132,14 @@ export interface TvSeriesStore {
 }
 
 function emptyStats(): TvSeriesStatsDto {
-  return { total: 0, aired: 0, withFile: 0 };
+  return { total: 0, aired: 0, withFile: 0, missing: 0 };
 }
 
 /**
  * Aggregates episode stats per series from one flat query. The predicates
  * mirror the calendar/missing views exactly — aired = air date strictly
  * before `now`, withFile = linked to a media-server item or a file path —
- * and live in JS so the three counts share one definition and are unit
+ * and live in JS so the counts share one definition and are unit
  * testable without a database.
  */
 export function aggregateEpisodeStatsBySeries(
@@ -160,6 +160,7 @@ export function aggregateEpisodeStatsBySeries(
     if (row.mediaItemId !== null || row.filePath !== null) {
       stats.withFile += 1;
     }
+    if (row.missing) stats.missing += 1;
   }
   return bySeries;
 }
@@ -392,7 +393,10 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       );
   }
 
-  async function episodeStatRows(seriesIds?: string[]): Promise<TvSeriesEpisodeStatRow[]> {
+  /** The missing list's own condition as a column; without a date it is null. */
+  const isMissing = (now: Date) => sql<boolean>`coalesce(${tvMissingEpisodes(now)}, false)`;
+
+  async function episodeStatRows(now: Date, seriesIds?: string[]): Promise<TvSeriesEpisodeStatRow[]> {
     const query = db
       .select({
         seriesId: schema.tvSeasons.seriesId,
@@ -400,6 +404,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
         quality: schema.tvEpisodes.quality,
+        missing: isMissing(now),
       })
       .from(schema.tvEpisodes)
       .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id));
@@ -484,9 +489,6 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
     quality: schema.tvEpisodes.quality,
   };
 
-  /** The missing list's own condition as a column; without a date it is null. */
-  const isMissing = (now: Date) => sql<boolean>`coalesce(${tvMissingEpisodes(now)}, false)`;
-
   return {
     async listSeries(now, query = {}) {
       const seriesRows = await onPage(
@@ -499,6 +501,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       // A page needs only its own episodes. The full list reads them all
       // instead of naming every series in the query.
       const statRows = await episodeStatRows(
+        now,
         query.limit === undefined ? undefined : seriesRows.map((row) => row.id),
       );
       const stats = aggregateEpisodeStatsBySeries(statRows, now);
@@ -544,7 +547,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         return null;
       }
       const stats =
-        aggregateEpisodeStatsBySeries(await episodeStatRows([id]), now).get(id) ?? emptyStats();
+        aggregateEpisodeStatsBySeries(await episodeStatRows(now, [id]), now).get(id) ?? emptyStats();
       const episodes = await db
         .select(detailEpisodeColumns)
         .from(schema.tvEpisodes)

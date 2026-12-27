@@ -5,10 +5,7 @@ import {
   calendarWindow,
   formatSeasonEpisode,
   groupEpisodesByDate,
-  needsIdentifyLabel,
   qualityBadgeText,
-  seriesFileCountLabel,
-  seriesInitial,
   shiftDateOnly,
   toDateOnly,
 } from './tv-helpers';
@@ -115,25 +112,6 @@ describe('formatSeasonEpisode', () => {
 
   it('pads each side of a multi-episode range', () => {
     expect(formatSeasonEpisode(1, '5-6')).toBe('S01E05-06');
-  });
-});
-
-describe('series grid helpers (issue #124)', () => {
-  it('renders the file count as withFile over total', () => {
-    expect(seriesFileCountLabel({ total: 30, aired: 28, withFile: 23 })).toBe('23/30');
-    expect(seriesFileCountLabel({ total: 0, aired: 0, withFile: 0 })).toBe('0/0');
-  });
-
-  it('takes the first meaningful character, uppercased, for the fallback tile', () => {
-    expect(seriesInitial('Inside Job')).toBe('I');
-    expect(seriesInitial('  abbott elementary')).toBe('A');
-    expect(seriesInitial('')).toBe('?');
-    expect(seriesInitial('   ')).toBe('?');
-  });
-
-  it('only labels the needs-identify state while tmdbId is null', () => {
-    expect(needsIdentifyLabel(null)).toBe('Needs identify');
-    expect(needsIdentifyLabel(97727)).toBeNull();
   });
 });
 

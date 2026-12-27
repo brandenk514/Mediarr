@@ -20,6 +20,8 @@ vi.mock('../lib/api', async (importOriginal) => {
       tvSeries: vi.fn(),
       tvSeriesSummary: vi.fn(),
       tvSeriesSeason: vi.fn(),
+      tvSeriesGrabs: vi.fn(),
+      qualityProfiles: vi.fn(),
       musicLibrary: vi.fn(),
       musicArtistDetail: vi.fn(),
       musicAlbumDetail: vi.fn(),
@@ -46,7 +48,7 @@ vi.mock('./ReleaseSearchPanel', () => ({
 function item(id: string, title: string): MovieLibraryItemDto {
   return {
     id, title, tmdbId: 1, year: 2000, posterUrl: null, backdropUrl: null, backdropUrlLarge: null,
-    monitored: true, qualityProfileId: null, qualityProfileName: null, filePath: null, quality: null,
+    monitored: true, qualityProfileId: null, qualityProfileName: null, filePath: null, released: true, quality: null,
   };
 }
 
@@ -225,7 +227,7 @@ describe('a series', () => {
     id: 'holmes', title: 'Sherlock Holmes', tmdbId: 1, monitored: true, qualityProfileId: null,
     qualityProfileName: null, posterUrl: null, backdropUrl: null, backdropUrlLarge: null,
     status: null, network: null, firstAiredAt: null,
-    stats: { total: 0, aired: 0, withFile: 0 }, bestQuality: null,
+    stats: { total: 0, aired: 0, withFile: 0, missing: 0 }, bestQuality: null,
   };
 
   beforeEach(() => {
@@ -259,6 +261,87 @@ describe('a series', () => {
   it('shows the "not found" page when there is no such series', async () => {
     openAt('/tv/series/nothing');
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeVisible();
+  });
+});
+
+describe('an address that says where to start', () => {
+  const start = { posterUrl: null, backdropUrl: null, backdropUrlLarge: null, qualityProfileId: null, qualityProfileName: null };
+  const series: TvSeriesListItemDto = {
+    ...start, id: 'pilot', title: 'Pilot 01', tmdbId: null, monitored: true, status: null, network: null,
+    firstAiredAt: null, stats: { total: 2, aired: 2, withFile: 2, missing: 0 }, bestQuality: null,
+  };
+  const signIn = (role: 'admin' | 'user') =>
+    vi.mocked(api.me).mockResolvedValue({
+      user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
+    });
+  const matchField = () => screen.findByRole('searchbox', { name: 'Search TMDB' });
+
+  beforeEach(() => {
+    vi.mocked(api.tvSeries).mockResolvedValue({ series: [series], total: 1 });
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue({
+      ...series, overview: null, path: null, newestSeason: 2,
+      seasons: [{ seasonNumber: 1, episodes: 1, missing: 0 }, { seasonNumber: 2, episodes: 1, missing: 0 }],
+    });
+    vi.mocked(api.tvSeriesSeason).mockImplementation(async (_id, seasonNumber) => ({ seasonNumber, episodes: [] }));
+    vi.mocked(api.qualityProfiles).mockResolvedValue([]);
+    vi.mocked(api.movieQualityProfiles).mockResolvedValue([]);
+    vi.mocked(api.tvSeriesGrabs).mockResolvedValue({ grabs: [] });
+    vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
+  });
+
+  // Before the admin's: the app keeps who is signed in until it asks again.
+  it('shows everyone else the episodes', async () => {
+    signIn('user');
+    openAt('/tv/series/pilot?identify');
+    await popUp('Pilot 01');
+    expect(screen.getByRole('tab', { name: 'Episodes' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('takes an admin from an unmatched series to its TMDB search in one click', async () => {
+    signIn('admin');
+    const user = openAt('/tv');
+    const link = await screen.findByRole('link', { name: /Pilot 01.*Needs identify/ });
+    await waitFor(() => expect(link).toHaveAttribute('href', '/tv/series/pilot?identify'));
+    await user.click(link);
+    await popUp('Pilot 01');
+    expect(await matchField()).toHaveValue('Pilot 01');
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Search TMDB' })).toHaveFocus());
+
+    await user.keyboard('{Escape}');
+    await noPopUp();
+    expect(address()).toBe('/tv');
+  });
+
+  it('takes an admin from an unmatched movie to its TMDB search in one click', async () => {
+    signIn('admin');
+    vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [{ ...item('haxan', 'Haxan'), tmdbId: null }], total: 1 });
+    vi.mocked(api.movieLibraryDetail).mockResolvedValue({
+      ...item('haxan', 'Haxan'), tmdbId: null, sortTitle: null, overview: null, path: null, mediaItemId: null,
+      createdAt: '2026-01-01T00:00:00.000Z', collectionId: null, collectionName: null, collectionMonitored: null,
+    } as MovieLibraryDetailDto);
+    const user = openAt('/movies');
+    const link = await movieLink(/Haxan/);
+    await waitFor(() => expect(link).toHaveAttribute('href', '/movies/haxan?identify'));
+    await user.click(link);
+    await popUp('Haxan');
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Search TMDB' })).toHaveFocus());
+  });
+
+  it('does nothing for a title that has its match', async () => {
+    signIn('admin');
+    openAt('/movies/dune?identify');
+    await popUp('Dune');
+    expect(await screen.findByRole('button', { name: 'Replace match' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each([
+    ['1', 1],
+    ['9', 2],
+    ['x', 2],
+  ])('opens a series at season %s, or at its newest', async (asked, shown) => {
+    signIn('user');
+    openAt(`/tv/series/pilot?season=${asked}`);
+    expect(await screen.findByRole('combobox', { name: 'Season' })).toHaveValue(String(shown));
   });
 });
 

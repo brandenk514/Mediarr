@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import type { TvSeriesSummaryDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
 import { TitleDetails } from '../components/TitleDetails';
@@ -11,7 +11,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dateText } from '../lib/dates';
 import { qualityBadgeText } from '../lib/media-helpers';
-import { kindText } from '../lib/titles';
+import { IDENTIFY_PARAM, SEASON_PARAM, kindText } from '../lib/titles';
 import { TvEpisodes } from './TvEpisodes';
 import { TvSeriesManage } from './TvSeriesManage';
 
@@ -69,9 +69,15 @@ function Details({ series }: { series: TvSeriesSummaryDto }) {
 function SeriesTabs({ series }: { series: TvSeriesSummaryDto }) {
   const { t } = useTranslation();
   const isAdmin = useAuth().user?.role === 'admin';
-  const [tab, setTab] = useState<'episodes' | 'manage'>('episodes');
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<'episodes' | 'manage'>(
+    isAdmin && series.tmdbId === null && params.has(IDENTIFY_PARAM) ? 'manage' : 'episodes',
+  );
   // Kept here, so that it is still picked after a look at the other tab.
-  const [season, setSeason] = useState<number | null>(null);
+  const [season, setSeason] = useState<number | null>(() => {
+    const asked = params.get(SEASON_PARAM);
+    return asked === null ? null : Number(asked);
+  });
   return (
     <Tabs
       label={series.title}

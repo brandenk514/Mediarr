@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
-import { matchPath, useLocation, useNavigate, type Location } from 'react-router-dom';
+import { matchPath, parsePath, useLocation, useNavigate, type Location } from 'react-router-dom';
 
 /**
  * Titles open in a pop-up over the page they were opened from (#589), and
@@ -38,7 +38,7 @@ export function popUpAt({ pathname, state }: Location): PopUpState | null {
 /** The history state for a link to a title; undefined when that title has a page. */
 export function usePopUpLinkState(to: string): PopUpState | undefined {
   const location = useLocation();
-  if (libraryBelow(to) === undefined) return undefined;
+  if (libraryBelow(parsePath(to).pathname ?? '') === undefined) return undefined;
   const current = popUpAt(location);
   if (current === null) return { page: location, steps: 1 };
   // One title opens another: closing that one leaves both.

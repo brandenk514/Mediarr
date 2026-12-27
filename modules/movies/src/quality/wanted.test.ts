@@ -49,7 +49,7 @@ function quality(
 describe('selectUpgradeCandidates', () => {
   it('selects movies below their effective profile cutoff', () => {
     const selected = selectUpgradeCandidates([movie()], [profile()]);
-    expect(selected.map((row) => row.id)).toEqual(['movie-1']);
+    expect(selected).toEqual([{ ...movie(), preferredQuality: { resolution: '1080p', source: 'web' } }]);
   });
 
   it('excludes movies at or above the cutoff', () => {
@@ -81,7 +81,7 @@ describe('selectUpgradeCandidates', () => {
     // 1080p web sits AT the default's cutoff but BELOW the assigned one:
     // the assignment wins, so it is a candidate.
     expect(selectUpgradeCandidates([atDefaultCutoff, belowAssignedCutoff], [profile(), assigned])).toEqual(
-      [belowAssignedCutoff],
+      [{ ...belowAssignedCutoff, preferredQuality: { resolution: '2160p', source: 'bluray' } }],
     );
   });
 

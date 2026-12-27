@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { IDENTIFY_PARAM } from './titles';
 
 /** What the panel needs from a TMDB search hit; each module's has more. */
 export interface TmdbHit {
@@ -34,9 +36,23 @@ export function useTmdbMatch<Hit extends TmdbHit, Result>({
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<'identify' | 'replace' | null>(null);
+  const [params] = useSearchParams();
+  // A link can lead straight here, for a title that still needs its match.
+  const [startsOpen] = useState(tmdbId === null && params.has(IDENTIFY_PARAM));
+  const [mode, setMode] = useState<'identify' | 'replace' | null>(startsOpen ? 'identify' : null);
   const [pending, setPending] = useState<Hit | null>(null);
   const [query, setQuery] = useState(title);
+
+  // The panel lies below the artwork, out of sight on most screens.
+  useEffect(() => {
+    if (!startsOpen) return;
+    // After the pop-up has opened and focused its first control.
+    const timer = setTimeout(() => {
+      panelRef.current?.querySelector('input')?.focus({ preventScroll: true });
+      panelRef.current?.scrollIntoView?.({ block: 'center' });
+    });
+    return () => clearTimeout(timer);
+  }, [startsOpen]);
 
   const searchMutation = useMutation({ mutationFn: (q: string) => search(q) });
 

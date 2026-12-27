@@ -23,11 +23,6 @@ export function posterInitial(title: string): string {
   return first === '' ? '?' : first.toUpperCase();
 }
 
-/** "Needs identify" pill text (#124): null once the row has a provider id. */
-export function needsIdentifyLabel(tmdbId: number | null): string | null {
-  return tmdbId === null ? 'Needs identify' : null;
-}
-
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 /**
