@@ -63,12 +63,16 @@ export function setupMovies(routes: Routes, deps: AppDeps): void {
   // surface; the user-scoped reads live on the module router
   // (GET /api/v1/modules/movies/library). Movies are flat: re-identifying a
   // matched movie replaces the match directly (no replace flag, contrast
-  // the TV flow #123/#131), and the new match's metadata arrives on the
-  // next metadata refresh — no automatic job fires here.
+  // the TV flow #123/#131). The new match's year and release dates are
+  // stored with it (#519); the rest arrives on the next metadata refresh.
   routes.admin(
     '/movies',
     movieManagementRoutes({
-      service: createMovieManagementService({ store: createMovieManagementStore(deps.db) }),
+      service: createMovieManagementService({
+        store: createMovieManagementStore(deps.db),
+        metadataProvider: deps.metadataProviders.movieMetadataProvider,
+        settings: createMovieSettingsStore(deps.db),
+      }),
     }),
   );
   // Movie grabs (#145): the manual half of the movie acquisition chain —

@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { RELEASE_DATE_COUNTRY_PATTERN, type MovieSettingsDto } from '@mediarr/shared';
+import { isCountryCode, type MovieSettingsDto } from '@mediarr/shared';
 import { schema, StoredDataError, type MediarrDb } from '@mediarr/db';
 
 /** The release-date country's key in the generic `settings` table (#519). */
@@ -17,7 +17,7 @@ export function parseStoredReleaseDateCountry(value: string | null): string {
   if (value === null) {
     return DEFAULT_RELEASE_DATE_COUNTRY;
   }
-  if (!RELEASE_DATE_COUNTRY_PATTERN.test(value)) {
+  if (!isCountryCode(value)) {
     throw new StoredDataError(
       `invalid_setting.${MOVIE_RELEASE_DATE_COUNTRY_KEY}`,
       'Stored movie release-date country is invalid',

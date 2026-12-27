@@ -40,10 +40,11 @@ function fakeStore(state: Partial<FakeState> = {}): MovieRefreshStore & { state:
       full.collections.push(created);
       return created;
     }),
-    updateMovieMetadata: vi.fn(async (movieId: string, values: MovieMetadataValues) => {
+    updateMovieMetadata: vi.fn(async (movieId: string, _tmdbId: number, values: MovieMetadataValues) => {
       full.updates.push({ movieId, values });
       const movie = full.movies.find((entry) => entry.id === movieId);
       if (movie) Object.assign(movie, values);
+      return true;
     }),
   };
   return store;
@@ -374,5 +375,19 @@ describe('runMovieMetadataRefresh — release dates (#519)', () => {
 
     expect(summary).toMatchObject({ moviesScanned: 1, moviesFailed: 1, moviesUpdated: 0 });
     expect(store.state.updates).toEqual([]);
+  });
+
+  it('does not count a write the store declined because the movie was re-matched', async () => {
+    const store = fakeStore({ movies: [movieRow()] });
+    store.updateMovieMetadata = vi.fn(async () => false);
+    const summary = await runMovieMetadataRefresh(store, fakeProvider(async () => meta()));
+
+    // The id the metadata was fetched for guards the write (#519).
+    expect(store.updateMovieMetadata).toHaveBeenCalledWith('movie-1', 603, expect.anything());
+    expect(summary).toMatchObject({
+      moviesRefreshed: 1,
+      moviesUpdated: 0,
+      moviesCollectionLinked: 0,
+    });
   });
 });

@@ -80,7 +80,11 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
 
   const mcpManageService = createMcpManageService({
     tvSeries: createTvSeriesService({ store: mcpTvSeriesAdminStore }),
-    movies: createMovieManagementService({ store: mcpMovieManagementStore }),
+    movies: createMovieManagementService({
+      store: mcpMovieManagementStore,
+      metadataProvider: deps.metadataProviders.movieMetadataProvider,
+      settings: createMovieSettingsStore(deps.db),
+    }),
     music: createMusicManagementService({ store: mcpMusicManagementStore }),
     books: createBookManagementService({ store: mcpBooksManagementStore }),
     qualityProfiles: {

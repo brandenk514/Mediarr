@@ -29,9 +29,26 @@ function recordingDb(answer: (sql: string) => unknown[][] = () => []) {
 const UPDATE_INDEX = 1;
 
 describe('movie management store — re-match clearing (#358/#519)', () => {
-  it('a re-match nulls the old match year, collection and release dates', async () => {
+  it('a re-match stores the new match year and dates with the id, and clears the collection', async () => {
     const { db, queries } = recordingDb((sql) => (sql.startsWith('update') ? [['movie-1']] : []));
-    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111);
+    await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111, {
+      year: 2027,
+      releaseDates: {
+        theatricalReleaseDate: '2027-06-01',
+        digitalReleaseDate: null,
+        physicalReleaseDate: '2027-11-02',
+      },
+    });
+
+    const update = queries[UPDATE_INDEX];
+    expect(update?.params).toEqual([
+      603, 2027, '2027-06-01', null, '2027-11-02', null, 'movie-1', 111,
+    ]);
+  });
+
+  it('a re-match without provider data nulls the old match year, collection and release dates', async () => {
+    const { db, queries } = recordingDb((sql) => (sql.startsWith('update') ? [['movie-1']] : []));
+    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111, null);
 
     expect(outcome).toEqual({ status: 'set' });
     const update = queries[UPDATE_INDEX];
@@ -47,7 +64,7 @@ describe('movie management store — re-match clearing (#358/#519)', () => {
 
   it('a first-time adoption keeps the file-owned year and writes only the id', async () => {
     const { db, queries } = recordingDb((sql) => (sql.startsWith('update') ? [['movie-1']] : []));
-    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, null);
+    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, null, null);
 
     expect(outcome).toEqual({ status: 'set' });
     const update = queries[UPDATE_INDEX];
@@ -59,7 +76,7 @@ describe('movie management store — re-match clearing (#358/#519)', () => {
 
   it('answers conflict without writing when another movie holds the id', async () => {
     const { db, queries } = recordingDb((sql) => (sql.startsWith('select') ? [['other']] : []));
-    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111);
+    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111, null);
 
     expect(outcome).toEqual({ status: 'conflict' });
     expect(queries).toHaveLength(1);
@@ -68,7 +85,7 @@ describe('movie management store — re-match clearing (#358/#519)', () => {
 
   it('answers stale when the guard no longer matches', async () => {
     const { db } = recordingDb(() => []);
-    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111);
+    const outcome = await createMovieManagementStore(db).setTmdbId('movie-1', 603, 111, null);
 
     expect(outcome).toEqual({ status: 'stale' });
   });

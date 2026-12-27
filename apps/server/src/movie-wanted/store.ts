@@ -1,16 +1,24 @@
-import { and, asc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { movieReleased } from '@mediarr/module-movies';
 import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
- * The tracked-movie population (#510): every monitored movie — the base the
- * have/missing counts run over. Exported as a condition builder so the
- * statistics overview (#261) counts with the page's and the sweep's rule
- * instead of a copy that can drift.
+ * The tracked-movie population (#510): monitored movies that are released
+ * or already have a file — the base the have/missing counts run over. "Have"
+ * is this population minus the missing rows, so an unreleased movie without
+ * a file (#519) must be in neither: counted here, it would show as owned.
+ * The movie counterpart of the air-date bound in tvTrackedEpisodes.
+ * Exported as a condition builder so the statistics overview (#261) counts
+ * with the page's and the sweep's rule instead of a copy that can drift.
  */
-export function trackedMovies(): SQL {
-  return eq(schema.movies.monitored, true);
+export function trackedMovies(now: Date): SQL {
+  const { monitored, filePath, mediaItemId } = schema.movies;
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(
+    eq(monitored, true),
+    or(isNotNull(filePath), isNotNull(mediaItemId), movieReleased(now)),
+  ) as SQL;
 }
 
 /**
@@ -26,7 +34,7 @@ export function trackedMovies(): SQL {
 export function missingMovies(now: Date): SQL {
   // and() is typed undefined-only-when-empty; every condition is a literal.
   return and(
-    trackedMovies(),
+    eq(schema.movies.monitored, true),
     isNull(schema.movies.filePath),
     isNull(schema.movies.mediaItemId),
     movieReleased(now),

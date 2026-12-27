@@ -19,9 +19,8 @@ describe('movie settings (#519)', () => {
   });
 
   it('rejects corrupted country values', () => {
-    // Lowercase, three-letter, empty, digit and non-ASCII shapes all fail
-    // the ISO 3166-1 alpha-2 pattern TMDB's iso_3166_1 carries.
-    for (const value of ['us', 'USA', '', 'U1', 'ÜS']) {
+    // Wrong shapes, and a well-formed code that names no country.
+    for (const value of ['us', 'USA', '', 'U1', 'ÜS', 'UK']) {
       expect(() => parseStoredReleaseDateCountry(value), value).toThrow(
         'Stored movie release-date country is invalid',
       );

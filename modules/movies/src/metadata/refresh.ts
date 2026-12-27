@@ -158,12 +158,14 @@ export async function runMovieMetadataRefresh(
         }
         if (movie.collectionId !== collection.id) {
           values.collectionId = collection.id;
-          summary.moviesCollectionLinked += 1;
         }
       }
-      if (Object.keys(values).length > 0) {
-        await store.updateMovieMetadata(movie.id, values);
+      if (
+        Object.keys(values).length > 0 &&
+        (await store.updateMovieMetadata(movie.id, movie.tmdbId, values))
+      ) {
         summary.moviesUpdated += 1;
+        if (values.collectionId !== undefined) summary.moviesCollectionLinked += 1;
       }
       summary.moviesRefreshed += 1;
     } catch (error) {

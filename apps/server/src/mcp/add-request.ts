@@ -661,7 +661,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         // released from its dates, exactly like a freshly inserted one.
         if (releaseDates !== null) Object.assign(values, releaseDates);
         if (Object.keys(values).length > 0) {
-          await deps.movieRefreshStore.updateMovieMetadata(unmatched.id, values);
+          await deps.movieRefreshStore.updateMovieMetadata(unmatched.id, input.tmdbId, values);
         }
         const detail = await deps.movieLibraryStore.getMovie(unmatched.id);
         if (detail === null) {

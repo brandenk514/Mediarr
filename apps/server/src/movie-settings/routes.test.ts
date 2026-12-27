@@ -66,13 +66,17 @@ describe('movie settings routes (#519)', () => {
     await expect(read.json()).resolves.toEqual({ releaseDateCountry: 'DE' });
   });
 
-  it('rejects a country that is not ISO 3166-1 alpha-2 without writing', async () => {
+  it('rejects anything that is not a country code without writing', async () => {
     const store = fakeStore({ releaseDateCountry: 'US' });
     const base = await mount(store);
 
     for (const body of [
       { releaseDateCountry: 'de' },
       { releaseDateCountry: 'USA' },
+      // Well-formed, but no country: TMDB knows the UK as GB, so a refresh
+      // would find no dates and clear every stored one.
+      { releaseDateCountry: 'UK' },
+      { releaseDateCountry: 'XX' },
       { releaseDateCountry: 1 },
       { releaseDateCountry: '' },
     ]) {

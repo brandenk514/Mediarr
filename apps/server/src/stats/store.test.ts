@@ -77,6 +77,11 @@ describe('stats store — module predicates (#510)', () => {
     const state = sqlOf(queries, 0);
     expect(state).toContain('"movies"."monitored" =');
     expect(state).toContain('"movies"."file_path" is null and "movies"."media_item_id" is null');
+    // "Have" is the population minus the missing rows, so the population
+    // leaves out unreleased movies too, unless they already have a file.
+    expect(state).toContain(
+      '("movies"."file_path" is not null or "movies"."media_item_id" is not null or ("movies"."digital_release_date" <=',
+    );
     // The released rule (#519) rides through the movies module's builder —
     // the availability dates, the cinema+90 window and the year fallback,
     // evaluated against the UTC day as parameters.

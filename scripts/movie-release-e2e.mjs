@@ -177,9 +177,13 @@ for (;;) {
     );
   }
   if (
-    spawnSync('docker', ['exec', CONTAINER, 'pg_isready', '-U', 'mediarr', '-d', 'mediarr'], {
-      stdio: 'ignore',
-    }).status === 0
+    // Over TCP: the image's init phase runs a temporary server that answers
+    // on the socket only and restarts, so the socket says ready too early.
+    spawnSync(
+      'docker',
+      ['exec', CONTAINER, 'pg_isready', '-h', '127.0.0.1', '-U', 'mediarr', '-d', 'mediarr'],
+      { stdio: 'ignore' },
+    ).status === 0
   ) {
     break;
   }
@@ -194,7 +198,7 @@ pass(`Postgres ready on 127.0.0.1:${dbPort}`);
 step('applying migrations');
 db = createDb(`postgres://mediarr:${dbPassword}@127.0.0.1:${dbPort}/mediarr`);
 await runMigrations(db);
-pass('all migrations applied — including 0036, the release-date columns');
+pass('all migrations applied — including the release-date columns');
 
 // ------------------------------------------------------------- the case set
 // One row per case of the rule's case table (release.test.ts), with the
@@ -332,15 +336,28 @@ checkEqual(
   expectedReleased.length,
 );
 checkEqual(
-  'the tracked population is every seeded row',
+  'the monitored count is every seeded row',
   stats.counts.monitored,
   caseRows.length,
 );
+checkEqual('no seeded row has a file, so nothing counts as had', stats.counts.have, 0);
+// An unreleased movie that already has a file is owned, not waiting.
+const [ownedEarly] = await db
+  .insert(schema.movies)
+  .values({
+    title: 'E2E Owned Before Release',
+    digitalReleaseDate: dayOffset(30),
+    filePath: '/movies/owned-early.mkv',
+  })
+  .returning({ id: schema.movies.id });
+const ownedStats = await createStatsStore(db).moduleStats('movies', NOW, windowStart, monthStart);
+checkEqual('an unreleased movie with a file counts as had', ownedStats.counts.have, 1);
 checkEqual(
-  'have is the population minus the missing rows',
-  stats.counts.have,
-  caseRows.length - expectedReleased.length,
+  'and does not change the missing count',
+  ownedStats.counts.missing,
+  expectedReleased.length,
 );
+await db.delete(schema.movies).where(eq(schema.movies.id, ownedEarly.id));
 
 // -------------------------------------------------------------------- sweep
 step('the wanted sweep searches exactly the released movies');
@@ -530,6 +547,50 @@ checkEqual(
   await datesOf(failedRow.id),
   ['2021-01-01', '2021-06-01', '2021-09-01'],
 );
+
+// ------------------------------------------- a re-match during the refresh
+step('a movie re-matched during a refresh run keeps the new match\'s data');
+const { createMovieManagementStore } = await import(
+  '../apps/server/dist/movie-management/store.js'
+);
+const [rematchRow] = await db
+  .insert(schema.movies)
+  .values({ title: 'E2E Re-match', tmdbId: 903, year: 2001, digitalReleaseDate: '2001-06-01' })
+  .returning({ id: schema.movies.id });
+const newMatch = {
+  year: CURRENT_YEAR + 1,
+  releaseDates: {
+    theatricalReleaseDate: dayOffset(200),
+    digitalReleaseDate: null,
+    physicalReleaseDate: null,
+  },
+};
+await runMovieMetadataRefresh(
+  createMovieRefreshStore(db),
+  {
+    ...provider,
+    getMovie: async (tmdbId) => {
+      if (tmdbId !== 903) {
+        throw new MovieMetadataError('rate_limited');
+      }
+      // The run has listed the movie under its old id; the re-match lands
+      // while the old id's metadata is being fetched.
+      await createMovieManagementStore(db).setTmdbId(rematchRow.id, 904, 903, newMatch);
+      return {
+        ...(await provider.getMovie(tmdbId, {})),
+        releaseDate: '2001-01-01',
+        digitalReleaseDate: '2001-06-01',
+      };
+    },
+  },
+  { releaseDateCountry: 'US' },
+);
+checkEqual(
+  'the old match\'s dates are not written over the new match\'s',
+  await datesOf(rematchRow.id),
+  [dayOffset(200), null, null],
+);
+check('the re-matched unreleased movie is not searched', !(await flipIds()).has(rematchRow.id));
 
 cleanup();
 console.log(

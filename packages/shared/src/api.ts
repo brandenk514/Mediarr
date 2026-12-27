@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isCountryCode } from './countries.js';
 
 export const API_PREFIX = '/api/v1';
 export const SESSION_COOKIE = 'mediarr_session';
@@ -771,12 +772,8 @@ export const MOVIE_MONITORED_REQUEST = z.object({
 });
 export type MovieMonitoredRequest = z.infer<typeof MOVIE_MONITORED_REQUEST>;
 
-/**
- * ISO 3166-1 alpha-2 country code — the shape TMDB's release dates carry
- * as iso_3166_1 (#519).
- */
-export const RELEASE_DATE_COUNTRY_PATTERN = /^[A-Z]{2}$/;
-export const RELEASE_DATE_COUNTRY = z.string().regex(RELEASE_DATE_COUNTRY_PATTERN);
+/** A country code as TMDB's release dates carry it in iso_3166_1 (#519). */
+export const RELEASE_DATE_COUNTRY = z.string().refine(isCountryCode);
 
 /**
  * Movie-module settings (#519): the country whose TMDB release dates the

@@ -17,7 +17,7 @@ function fakeStore(rows: MovieRefreshRow[] = []): MovieRefreshStore {
     listIdentifiedMovies: vi.fn().mockResolvedValue(rows),
     findCollectionByTmdbId: vi.fn().mockResolvedValue(null),
     createCollection: vi.fn().mockResolvedValue({ id: 'col-1', tmdbId: 1, name: 'x' }),
-    updateMovieMetadata: vi.fn().mockResolvedValue(undefined),
+    updateMovieMetadata: vi.fn().mockResolvedValue(true),
   };
 }
 
@@ -106,7 +106,7 @@ describe('runMovieMetadataRefreshJob', () => {
 
     expect(result.status).toBe('refreshed');
     expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: 'DE' });
-    expect(store.updateMovieMetadata).toHaveBeenCalledWith('movie-1', {
+    expect(store.updateMovieMetadata).toHaveBeenCalledWith('movie-1', 603, {
       theatricalReleaseDate: null,
       digitalReleaseDate: '2026-05-14',
       physicalReleaseDate: null,

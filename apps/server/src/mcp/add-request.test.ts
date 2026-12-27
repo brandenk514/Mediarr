@@ -467,8 +467,9 @@ function fakeMovieRefreshStore() {
       state.collections.push(created);
       return created;
     },
-    async updateMovieMetadata(id, values) {
+    async updateMovieMetadata(id, _tmdbId, values) {
       state.updates.push({ id, values });
+      return true;
     },
   };
   return { store, state };
