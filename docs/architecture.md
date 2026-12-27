@@ -194,7 +194,8 @@ the job types registered in `JOB_NAMES` (`packages/queue`): platform jobs
 
 Scans of the media folders (`root-folder.scan`) can take hours, so they have a
 queue and worker of their own (`mediarr-library-scan`) that runs one at a time.
-A scan that a restart cuts off starts again with the server.
+A scan that a restart cuts off starts again with the server, with the folder or
+the confirmed number it was asked for.
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
@@ -241,11 +242,13 @@ answers the latest scan of every root folder.
 
 - **It only reads.** A scan changes no file and no modification time, and only
   writes to the database what changed.
-- **It leaves out** hidden files and folders, folders that hold a file named
-  `.ignore`, system folders of NAS devices, unfinished downloads, and for TV and
-  movies also samples, trailers and extras.
+- **It leaves out** hidden files and folders, folders that hold an empty file
+  named `.ignore`, system folders of NAS devices, unfinished downloads, and for
+  TV and movies also samples, trailers and extras. Patterns in an `.ignore` file
+  are not read: such a folder is scanned as a whole.
 - **Moved and renamed files keep their row.** They are recognised by their
-  inode and size, or else by their size and name.
+  inode, size and modification time, or else by their name, size and
+  modification time. A copy that does not keep the time counts as a new file.
 - **Missing files** are marked by the first scan that does not find them, and
   count as gone after the second.
 - **A missing disk is not a missing library.** A scan of a folder that is empty,

@@ -62,7 +62,7 @@ export async function runLibraryScan(
     signal,
   }: {
     scanner: LibraryScanner;
-    trigger: Pick<LibraryScanTrigger, 'scan'>;
+    trigger: LibraryScanTrigger;
     logger: Pick<Logger, 'info' | 'warn'>;
     signal: AbortSignal;
   },
@@ -86,7 +86,19 @@ export async function runLibraryScan(
   } catch (error) {
     if (!(error instanceof ScanAborted)) throw error;
     logger.info({ rootFolderId }, 'Library scan interrupted by the shutdown');
+    // The job ends here, and `library_scans` knows neither the folder nor the
+    // confirmed number. BullMQ adds the same request again once this one ended.
+    await requestAgain(trigger, request);
   }
+}
+
+function requestAgain(
+  trigger: LibraryScanTrigger,
+  { rootFolderId, folder, confirmedMissing }: ScanRequest,
+): Promise<string> {
+  if (folder !== undefined) return trigger.scanFolder(rootFolderId, folder);
+  if (confirmedMissing !== undefined) return trigger.confirmMissing(rootFolderId, confirmedMissing);
+  return trigger.scan(rootFolderId);
 }
 
 /** What the start of the server needs of the queue for scans; BullMQ's has it. */
@@ -106,10 +118,15 @@ export async function resumeLibraryScans(
   queue: LibraryScanQueue,
   enqueue: LibraryScanEnqueue,
 ): Promise<number> {
+  const queued = (await queue.getJobs(['active', 'waiting'])).map(({ data }) => data as ScanRequest);
+  // One scan is enough: a second one right after it would count what the first
+  // one marks as missing as gone.
+  const isQueued = (id: string) =>
+    queued.some(({ rootFolderId, folder }) => rootFolderId === id && (folder ?? '') === '');
   const requests = [
-    ...(await queue.getJobs(['active', 'waiting'])).map(({ data }) => data as ScanRequest),
+    ...queued,
     ...(await store.scans())
-      .filter(({ status }) => status === 'running')
+      .filter(({ status, rootFolderId }) => status === 'running' && !isQueued(rootFolderId))
       .map(({ rootFolderId }) => ({ rootFolderId })),
   ];
   if (requests.length === 0) return 0;

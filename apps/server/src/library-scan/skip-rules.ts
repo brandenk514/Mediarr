@@ -6,8 +6,14 @@ import type { RootFolderModule } from '@mediarr/shared';
  * is not a media extension.
  */
 
-/** A folder that holds a file with this name is skipped, with all that is in it. */
+/**
+ * A folder that holds an empty file with this name is skipped, with all that is
+ * in it. One with content does not hide the folder: Jellyfin reads patterns
+ * from it and leaves out only what they match. A scan does not read them.
+ */
 export const IGNORE_FILE = '.ignore';
+/** A line break alone still counts as empty. */
+export const MAX_EMPTY_IGNORE_BYTES = 2n;
 
 /** aria2 keeps this next to a file for as long as it is incomplete. */
 export const UNFINISHED_MARKER = '.aria2';
@@ -54,8 +60,10 @@ const EXTRAS_FOLDERS: ReadonlySet<string> = new Set([
 ]);
 
 /** Their endings for the same in file names. Lower case only: `-SCENE` may be a release group. */
-const EXTRAS_ENDING =
-  /-(behindthescenes|clip|deleted|deletedscene|extra|featurette|interview|other|scene|short)$/;
+const EXTRAS_ENDING = /-(behindthescenes|deletedscene|featurette)$/;
+/** The endings that are also words a title may end in, such as `the-big-short`: see isExtra. */
+const WORD_ENDING = /-(clip|deleted|extra|interview|other|scene|short)$/;
+const EPISODE_NUMBER = /s\d+[-._ ]*e\d+|(^|\D)\d{1,2}x\d{2,3}(\D|$)/i;
 const TRAILER = /(^|[-._])trailer\d*$/i;
 const SAMPLE = /^sample$|^sample[-._]|[-._]sample$/i;
 /** Larger than this it is a film with "sample" in its title. */
@@ -63,6 +71,10 @@ const MAX_SAMPLE_BYTES = 300 * 1024 * 1024;
 
 function isVideo(moduleId: RootFolderModule): boolean {
   return moduleId === 'tv' || moduleId === 'movies';
+}
+
+function stemOf(name: string): string {
+  return name.slice(0, name.lastIndexOf('.'));
 }
 
 export function isHidden(name: string): boolean {
@@ -80,10 +92,34 @@ export function isSkippedFolder(moduleId: RootFolderModule, name: string, depth:
 export function isSkippedFile(moduleId: RootFolderModule, name: string, size: number): boolean {
   if (isHidden(name)) return true;
   if (!isVideo(moduleId)) return false;
-  const stem = name.slice(0, name.lastIndexOf('.'));
+  const stem = stemOf(name);
   return (
     EXTRAS_ENDING.test(stem) ||
     TRAILER.test(stem) ||
     (SAMPLE.test(stem) && size <= MAX_SAMPLE_BYTES)
   );
+}
+
+/**
+ * Whether a file is an extra by an ending that may just as well belong to the
+ * title. It is one next to the file it is named after, or in the folder of
+ * another video. `files` are the files of the folder that isSkippedFile keeps.
+ */
+export function isExtra(
+  moduleId: RootFolderModule,
+  name: string,
+  depth: number,
+  files: readonly string[],
+): boolean {
+  if (!isVideo(moduleId)) return false;
+  const stem = stemOf(name);
+  const ending = WORD_ENDING.exec(stem);
+  if (ending === null) return false;
+  const owner = stem.slice(0, ending.index);
+  const stems = files.map(stemOf);
+  if (stems.includes(owner)) return true;
+  // Directly in the root folder, and in the folder of a season, the files next
+  // to it are other titles.
+  if (depth === 0 || (moduleId === 'tv' && EPISODE_NUMBER.test(stem))) return false;
+  return stems.some((other) => !WORD_ENDING.test(other));
 }

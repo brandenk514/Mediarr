@@ -37,6 +37,20 @@ const MORE_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
   'rmvb',
 ]);
 const MORE_MUSIC_EXTENSIONS: ReadonlySet<string> = new Set(['wma', 'ape', 'wv', 'mpc', 'dsf', 'dff']);
+/** Comics and older e-book formats. Audiobooks come with M11. */
+const MORE_BOOK_EXTENSIONS: ReadonlySet<string> = new Set([
+  'azw4',
+  'cb7',
+  'cbr',
+  'cbt',
+  'cbz',
+  'djvu',
+  'kfx',
+  'lit',
+  'lrf',
+  'pdb',
+  'prc',
+]);
 
 /** Whether the download import places this file; subtitles stay out. */
 export function isMediaFile(moduleId: RootFolderModule, filePath: string): boolean {
@@ -60,7 +74,7 @@ export function isLibraryFile(moduleId: RootFolderModule, filePath: string): boo
     case 'music':
       return MORE_MUSIC_EXTENSIONS.has(extensionOf(filePath));
     case 'books':
-      return false;
+      return MORE_BOOK_EXTENSIONS.has(extensionOf(filePath));
     case 'tv':
     case 'movies':
       return MORE_VIDEO_EXTENSIONS.has(extensionOf(filePath));

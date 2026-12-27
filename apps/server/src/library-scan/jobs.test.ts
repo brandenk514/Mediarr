@@ -40,7 +40,11 @@ describe('library scan trigger', () => {
 describe('runLibraryScan', () => {
   async function run(request: ScanRequest, scan: () => Promise<ScanResult | null>) {
     const logger = { info: vi.fn(), warn: vi.fn() };
-    const trigger = { scan: vi.fn(async () => 'job') };
+    const trigger = {
+      scan: vi.fn(async () => 'job'),
+      scanFolder: vi.fn(async () => 'job'),
+      confirmMissing: vi.fn(async () => 'job'),
+    };
     await runLibraryScan(request, {
       scanner: { scan },
       trigger,
@@ -65,6 +69,25 @@ describe('runLibraryScan', () => {
   });
 });
 
+describe('a scan that a shutdown cuts off', () => {
+  it('is added again with its folder and with the number an admin confirmed', async () => {
+    for (const request of [
+      { rootFolderId: 'a' },
+      { rootFolderId: 'a', folder: 'Show/S01' },
+      { rootFolderId: 'a', confirmedMissing: 40 },
+    ]) {
+      const { added, enqueue } = fakeQueue();
+      await runLibraryScan(request, {
+        scanner: { scan: () => Promise.reject(new ScanAborted()) },
+        trigger: createLibraryScanTrigger(enqueue),
+        logger: { info: vi.fn(), warn: vi.fn() },
+        signal: new AbortController().signal,
+      });
+      expect(added.map((job) => job.request)).toEqual([request]);
+    }
+  });
+});
+
 describe('resumeLibraryScans', () => {
   const store = (statuses: Record<string, LibraryScanRow['status']>) => ({
     scans: async () =>
@@ -81,6 +104,18 @@ describe('resumeLibraryScans', () => {
     expect(await resumeLibraryScans(store({ a: 'running', c: 'stopped' }), queue, enqueue)).toBe(2);
     expect(obliterate).toHaveBeenCalledOnce();
     expect(added.map(({ request }) => request)).toEqual([waiting, { rootFolderId: 'a' }]);
+  });
+
+  it('does not scan a root folder twice when its request is still in the queue', async () => {
+    const { added, enqueue } = fakeQueue();
+    const confirmed = { rootFolderId: 'a', confirmedMissing: 3 };
+    const folder = { rootFolderId: 'b', folder: 'Show' };
+    const queue = {
+      getJobs: async () => [{ data: confirmed }, { data: folder }],
+      obliterate: async () => undefined,
+    };
+    await resumeLibraryScans(store({ a: 'running', b: 'running' }), queue, enqueue);
+    expect(added.map(({ request }) => request)).toEqual([confirmed, folder, { rootFolderId: 'b' }]);
   });
 
   it('leaves the queue alone when nothing was cut off', async () => {

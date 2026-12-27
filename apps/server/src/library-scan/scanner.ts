@@ -1,8 +1,10 @@
+import type { BigIntStats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import type { LibraryScanCounts, LibraryScanReason, RootFolderState } from '@mediarr/shared';
 import { errnoCode } from '../download-import/fsops.js';
 import { FsGateError, type FsGate } from '../media-files/fs-gate.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
+import { escapedPathBytes } from './file-name.js';
 import type {
   LibraryFileFacts,
   LibraryFileRow,
@@ -34,6 +36,9 @@ const BATCH_SIZE = 500;
 
 /** With more files of the same name and size than this, none is looked for on the disk. */
 const MAX_NAMESAKES = 20;
+
+/** Filesystems keep times to the nanosecond, or only to two seconds (FAT). */
+const TIME_PRECISION_MS = 2000;
 
 export interface ScanRequest {
   rootFolderId: string;
@@ -86,6 +91,39 @@ function isSameContent(row: LibraryFileRow, file: FoundFile): boolean {
   return row.size === file.size && row.modifiedAt.getTime() === file.modifiedAt.getTime();
 }
 
+/**
+ * Whether the file may be the one of the row under another path. A move keeps
+ * the modification time. Without it, a new file could take the row of a deleted
+ * one and be linked to the wrong title: the parts of DVDs all have the same
+ * names and sizes, and a filesystem gives out the inode of a deleted file again.
+ */
+function mayHaveMoved(row: MoveCandidate, file: FoundFile): boolean {
+  return (
+    row.size === file.size &&
+    Math.abs(row.modifiedAt.getTime() - file.modifiedAt.getTime()) <= TIME_PRECISION_MS
+  );
+}
+
+/** The same for names that a disk which ignores case cannot tell apart. */
+function foldCase(path: string): string {
+  return path.normalize('NFC').toLowerCase();
+}
+
+/**
+ * Whether what is at the row's path is the found file itself: a disk that
+ * ignores case still finds a renamed file by its old name.
+ */
+function isRenamedInCase(row: MoveCandidate, file: FoundFile, atOldPath: BigIntStats): boolean {
+  return (
+    !file.viaLink &&
+    row.path !== file.path &&
+    foldCase(row.path) === foldCase(file.path) &&
+    atOldPath.nlink === 1n &&
+    String(atOldPath.ino) === file.inode &&
+    String(atOldPath.dev) === file.device
+  );
+}
+
 /** What a row says once its file was found; `retry` lets an unidentified file be looked at again. */
 function factsOf(
   folder: ScanRootFolder,
@@ -131,22 +169,33 @@ export function createLibraryScanner({
   monitor,
   now = () => new Date(),
 }: ScannerDeps): LibraryScanner {
-  /** Whether the file of a row is certainly not where the row says. */
-  async function hasLeft(row: MoveCandidate, ownRoot: string): Promise<boolean> {
+  /** What is at the path of a row: null when certainly nothing, `unknown` when that is unclear. */
+  async function lookUp(
+    row: MoveCandidate,
+    ownRoot: string,
+  ): Promise<BigIntStats | 'unknown' | null> {
+    const path = Buffer.from(row.path);
+    const bytes = escapedPathBytes(row.path);
+    // A name can also hold U+FFFD itself, so an escaped path is looked up both ways.
+    const paths = bytes.equals(path) ? [path] : [bytes, path];
     try {
-      await gate.run(row.rootPath, () => lstat(`${row.rootPath}/${row.path}`)); // eslint-disable-line security/detect-non-literal-fs-filename -- a stored path in a configured root folder; only its existence is read
-      return false;
-    } catch (error) {
-      if (error instanceof FsGateError) {
-        if (row.rootPath === ownRoot) {
-          throw new ScanStopped(
-            error.code === 'busy' ? 'folder_not_checked' : 'folder_unresponsive',
-          );
+      return await gate.run(row.rootPath, async () => {
+        for (const each of paths) {
+          try {
+            return await lstat(Buffer.concat([Buffer.from(`${row.rootPath}/`), each]), { bigint: true }); // eslint-disable-line security/detect-non-literal-fs-filename -- a stored path in a configured root folder; only its existence and identity are read
+          } catch (error) {
+            const code = errnoCode(error);
+            if (code !== 'ENOENT' && code !== 'ENOTDIR') return 'unknown';
+          }
         }
-        return false;
+        return null;
+      });
+    } catch (error) {
+      if (!(error instanceof FsGateError)) throw error;
+      if (row.rootPath === ownRoot) {
+        throw new ScanStopped(error.code === 'busy' ? 'folder_not_checked' : 'folder_unresponsive');
       }
-      const code = errnoCode(error);
-      return code === 'ENOENT' || code === 'ENOTDIR';
+      return 'unknown';
     }
   }
 
@@ -208,14 +257,19 @@ export function createLibraryScanner({
         if (row.rootFolderId === folder.id) add(byName, `${row.size}:${nameOf(row.path)}`, row);
       }
 
-      const left = new Map<string, boolean>();
-      async function claim(rows: MoveCandidate[] = [], mustBeOnly: boolean) {
+      const atOldPath = new Map<string, BigIntStats | 'unknown' | null>();
+      async function claim(file: FoundFile, rows: MoveCandidate[] = [], mustBeOnly: boolean) {
         if (mustBeOnly && rows.length > MAX_NAMESAKES) return undefined;
         const free: MoveCandidate[] = [];
         for (const row of rows) {
-          if (moved.has(row.id)) continue;
-          if (!left.has(row.id)) left.set(row.id, await hasLeft(row, folder.path));
-          if (left.get(row.id) === true) free.push(row);
+          if (moved.has(row.id) || !mayHaveMoved(row, file)) continue;
+          let there = atOldPath.get(row.id);
+          if (there === undefined) {
+            there = await lookUp(row, folder.path);
+            atOldPath.set(row.id, there);
+          }
+          if (there === 'unknown') continue;
+          if (there === null || isRenamedInCase(row, file, there)) free.push(row);
         }
         return mustBeOnly && free.length > 1 ? undefined : free[0];
       }
@@ -224,8 +278,8 @@ export function createLibraryScanner({
       const added: LibraryFileFacts[] = [];
       for (const file of found) {
         const row =
-          (await claim(byInode.get(`${file.device}:${file.inode}:${file.size}`), false)) ??
-          (await claim(byName.get(`${file.size}:${nameOf(file.path)}`), true));
+          (await claim(file, byInode.get(`${file.device}:${file.inode}:${file.size}`), false)) ??
+          (await claim(file, byName.get(`${file.size}:${nameOf(file.path)}`), true));
         if (row === undefined) {
           added.push(factsOf(folder, file, null, false));
           continue;

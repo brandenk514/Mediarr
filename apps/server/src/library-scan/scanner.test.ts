@@ -11,6 +11,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -33,6 +34,8 @@ import { ScanAborted } from './walk.js';
 /** Root bypasses permission bits, so these cases would prove nothing. */
 const runningAsRoot = process.getuid?.() === 0;
 const databaseUrl = process.env.TEST_DATABASE_URL;
+/** As on macOS; Linux has it on network shares and FAT only. */
+const ignoresCase = existsSync(import.meta.filename.toUpperCase());
 
 let database: Awaited<ReturnType<typeof openTestDatabase>> | undefined;
 beforeAll(async () => {
@@ -232,6 +235,45 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
       expect((await scan())?.counts).toMatchObject({ moved: 0, added: 1, missing: 1 });
     });
 
+    it('are not mixed up with a file of another title that has the same name and size', async () => {
+      // As the parts of DVDs, which are all cut at the same size.
+      const [old, other] = ['A/VIDEO_TS/VTS_01_1.VOB', 'B/VIDEO_TS/VTS_01_1.VOB'];
+      await put(old, 'part');
+      await utimes(join(root, old), 1_000_000, 1_000_000);
+      await put('Film.mkv');
+      await scan();
+      const { id } = await rowAt(old);
+      await test.setState(id, 'identified');
+      await rm(join(root, 'A'), { recursive: true });
+      await put(other, 'trap');
+      expect((await scan())?.counts).toMatchObject({ moved: 0, added: 1, missing: 1 });
+      expect(await rowAt(other)).toMatchObject({ state: 'new' });
+      expect(await rowAt(old)).toMatchObject({ id, state: 'identified' });
+      // Nor when it also got the inode, or once the old one is gone.
+      await scan();
+      await rm(join(root, 'B'), { recursive: true });
+      await put('C/VIDEO_TS/VTS_01_1.VOB', 'disc');
+      await utimes(join(root, 'C/VIDEO_TS/VTS_01_1.VOB'), 2_000_000, 2_000_000);
+      const { ino } = await stat(join(root, 'C/VIDEO_TS/VTS_01_1.VOB'), { bigint: true });
+      const gone = await rowAt(old);
+      await test.store.update([{ ...gone, reason: null, inode: String(ino) }], gone.lastSeenAt);
+      expect((await scan())?.counts).toMatchObject({ moved: 0, added: 1 });
+      expect((await rowAt(old)).id).toBe(id);
+    });
+
+    it.runIf(ignoresCase)('keep their row when only the case of a name changes', async () => {
+      await put('film/film.mkv');
+      await put('Other.mkv');
+      await scan();
+      const { id } = await rowAt('film/film.mkv');
+      await test.setState(id, 'identified');
+      await rename(join(root, 'film'), join(root, 'Film'));
+      await rename(join(root, 'Film/film.mkv'), join(root, 'Film/Film.mkv'));
+      expect((await scan())?.counts).toMatchObject({ files: 2, moved: 1, added: 0, missing: 0 });
+      expect(await rowAt('Film/Film.mkv')).toMatchObject({ id, state: 'identified' });
+      expect((await scan())?.counts).toMatchObject({ moved: 0, added: 0, missing: 0 });
+    });
+
     it('keep their row in another root folder of the module', async () => {
       const second = await test.addRootFolder({ moduleId: 'movies', path: join(base, 'more') });
       await put('Film.mkv');
@@ -428,15 +470,49 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
       ...kept,
       '.hidden/x.mkv', 'Film/._Film.mkv', '@eaDir/x.mkv', 'Film/@eaDir/x.mkv', '#recycle/x.mkv',
       '$RECYCLE.BIN/x.mkv', '_UNPACK_Film/x.mkv', 'Film/Film.mkv.part', 'Film/Part.mkv',
-      'Film/Part.mkv.aria2', 'Film/.mediarr-1.partial', 'Ignored/deep/x.mkv', 'Ignored/.ignore',
+      'Film/Part.mkv.aria2', 'Film/.mediarr-1.partial', 'Ignored/deep/x.mkv',
       'Film/Sample/x.mkv', 'Film/film-sample.mkv', 'Film/sample.mkv', 'Film/Trailers/x.mkv',
       'Film/Film-trailer.mkv', 'Film/Extras/x.mkv', 'Film/Behind The Scenes/x.mkv',
       'Film/Cut-deleted.mkv',
     ]) {
       await put(path);
     }
+    await put('Ignored/.ignore', '');
     await scan();
     expect(await paths()).toEqual(kept);
+  });
+
+  it('skips a folder for an empty .ignore only: Jellyfin reads patterns from the others', async () => {
+    await put('.ignore', '*-behindthescenes.mkv\n');
+    await put('Film/Film.mkv');
+    await put('Line/.ignore', '\r\n');
+    await put('Line/x.mkv');
+    await scan();
+    expect(await paths()).toEqual(['Film/Film.mkv']);
+  });
+
+  it('keeps titles that end in a word for extras, but not next to another video', async () => {
+    const kept = ['Big/the-big-short.mkv', 'Both/Both.mkv', 'Flat.mkv', 'the-interview.mkv'];
+    for (const path of [...kept, 'Both/cast-interview.mkv', 'Flat-short.mkv', 'Only/x-featurette.mkv']) {
+      await put(path);
+    }
+    await scan();
+    expect(await paths()).toEqual(kept);
+    folder = await test.addRootFolder({ moduleId: 'tv', path: join(base, 'tv') });
+    await put('Show/show-s01e01-pilot.mkv', 'x', folder.path);
+    await put('Show/show-s01e02-the-interview.mkv', 'xx', folder.path);
+    await put('Show/show-s01e01-pilot-clip.mkv', 'xxx', folder.path);
+    expect((await scan())?.counts.files).toBe(2);
+    expect(await paths()).toContain('Show/show-s01e02-the-interview.mkv');
+  });
+
+  it('records comics and older e-books in a folder for books', async () => {
+    folder = await test.addRootFolder({ moduleId: 'books', path: join(base, 'books') });
+    for (const path of ['A/One.cbz', 'A/Two.djvu', 'A/Three.epub', 'A/cover.jpg']) {
+      await put(path, path, folder.path);
+    }
+    await scan();
+    expect(await paths()).toEqual(['A/One.cbz', 'A/Three.epub', 'A/Two.djvu']);
   });
 
   it('keeps music that is called a sample or a trailer', async () => {
@@ -494,6 +570,14 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     const before = await test.rows();
     await scan();
     expect(await test.rows()).toEqual(before);
+    // A copy of the same name must not take the row of a file that is there.
+    await mkdir(join(root, 'Copy'));
+    const copy = Buffer.concat([Buffer.from(`${root}/Copy/A`), Buffer.from([0xe9]), Buffer.from('.mkv')]);
+    await writeFile(copy, '1');
+    expect((await scan())?.counts).toMatchObject({ moved: 0, added: 1, missing: 0 });
+    expect((await scan())?.counts).toMatchObject({ moved: 0, added: 0, missing: 0 });
+    await rm(copy);
+    await scan();
     await rename(odd([0x41, 0xe9]), join(root, 'Aé.mkv'));
     expect((await scan())?.counts).toMatchObject({ moved: 1, added: 0 });
     expect(await rowAt('Aé.mkv')).toMatchObject({ state: 'new', reason: null });
@@ -522,7 +606,7 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     });
 
     it('keeps to the rules for the folders above it', async () => {
-      await put('Hidden/.ignore');
+      await put('Hidden/.ignore', '');
       await put('Hidden/Show/a.mkv');
       await put('outside/Show/a.mkv', 'x', base);
       await symlink(join(base, 'outside'), join(root, 'Out'));

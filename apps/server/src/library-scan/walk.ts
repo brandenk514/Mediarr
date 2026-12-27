@@ -7,9 +7,11 @@ import { isLibraryFile } from '../media-files/media-types.js';
 import { storedName } from './file-name.js';
 import {
   IGNORE_FILE,
+  isExtra,
   isHidden,
   isSkippedFile,
   isSkippedFolder,
+  MAX_EMPTY_IGNORE_BYTES,
   UNFINISHED_MARKER,
 } from './skip-rules.js';
 
@@ -48,6 +50,8 @@ export interface FoundFile {
   modifiedAt: Date;
   inode: string;
   device: string;
+  /** Whether a symlink is on the way to it, or it is one. */
+  viaLink: boolean;
 }
 
 export interface WalkDeps {
@@ -207,7 +211,17 @@ export function createWalk({ gate, checkRoot }: WalkDeps, request: WalkRequest):
       await handleError(folder.path, error);
       return null;
     }
-    if (names.some((name) => name.toString('latin1') === IGNORE_FILE)) return null;
+    if (names.some((name) => name.toString('latin1') === IGNORE_FILE)) {
+      const ignoreFile = Buffer.concat([folder.location, SLASH, Buffer.from(IGNORE_FILE)]);
+      try {
+        const { size } = await turn(() => stat(ignoreFile, { bigint: true })); // eslint-disable-line security/detect-non-literal-fs-filename -- below a configured root folder; only its size is read
+        if (size <= MAX_EMPTY_IGNORE_BYTES) return null;
+      } catch (error) {
+        // It is not known whether the folder counts, so its rows stay as they are.
+        await handleError(folder.path, error);
+        if (unreadable.has(folder.path)) return null;
+      }
+    }
 
     const unfinished = new Set(
       names
@@ -265,7 +279,10 @@ export function createWalk({ gate, checkRoot }: WalkDeps, request: WalkRequest):
       });
       for (const { path, error } of failed) await handleError(path, error);
     }
-    return entries.sort((a, b) => Buffer.compare(a.sortKey, b.sortKey));
+    const files = entries.filter(({ isFolder }) => !isFolder).map(({ text }) => text);
+    return entries
+      .filter(({ text, isFolder }) => isFolder || !isExtra(moduleId, text, folder.depth, files))
+      .sort((a, b) => Buffer.compare(a.sortKey, b.sortKey));
   }
 
   async function* walkFolder(folder: Folder, realRoot: Buffer): AsyncGenerator<FoundFile> {
@@ -297,6 +314,7 @@ export function createWalk({ gate, checkRoot }: WalkDeps, request: WalkRequest):
           modifiedAt: modifiedAt(entry.stats),
           inode: String(entry.stats.ino),
           device: String(entry.stats.dev),
+          viaLink: entry.viaLink,
         };
       }
     }
