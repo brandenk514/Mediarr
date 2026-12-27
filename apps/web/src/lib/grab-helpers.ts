@@ -30,6 +30,10 @@ export function grabFailureText(t: TFunction, reason: DownloadImportReason): str
       return t('grabs.failed.noFiles');
     case 'no_root_folder':
       return t('grabs.failed.rootFolder');
+    case 'root_folder_read_only':
+      return t('grabs.failed.rootFolderReadOnly');
+    case 'root_folder_unavailable':
+      return t('grabs.failed.rootFolderUnavailable');
     case 'unparseable':
       return t('grabs.failed.fileNames');
     case 'target_conflict':

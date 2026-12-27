@@ -1,4 +1,5 @@
-import type { RootFolderDto, RootFolderRequest } from '@mediarr/shared';
+import type { RootFolderDto, RootFolderRequest, RootFolderState } from '@mediarr/shared';
+import type { RootFolderMonitor } from './monitor.js';
 import type { RootFolderRow, RootFolderStore } from './store.js';
 
 /** Static error codes only — never derived from user input or upstream bodies. */
@@ -13,15 +14,24 @@ export class RootFolderError extends Error {
 }
 
 /**
- * Save-time filesystem check (issue #337); throws RootFolderError with the
- * static codes path_not_found / not_a_directory / path_not_writable /
- * path_unresponsive.
+ * What a save answers for a folder that cannot be used (issue #337). Reading
+ * is enough to scan and play, so a read-only folder is saved (issue #604).
  */
-export type RootFolderProbe = (path: string) => Promise<void>;
+const SAVE_ERRORS: Readonly<
+  Record<Exclude<RootFolderState, 'writable' | 'read_only'>, [status: number, code: string]>
+> = {
+  not_found: [400, 'path_not_found'],
+  not_a_directory: [400, 'not_a_directory'],
+  no_permission: [400, 'path_not_readable'],
+  unresponsive: [503, 'path_unresponsive'],
+  io_error: [503, 'path_io_error'],
+  // Other folders that do not answer kept this one from being checked.
+  unknown: [503, 'path_not_checked'],
+};
 
 export interface RootFolderServiceDeps {
   store: RootFolderStore;
-  probePath: RootFolderProbe;
+  monitor: Pick<RootFolderMonitor, 'check' | 'status'>;
 }
 
 export interface RootFolderService {
@@ -31,21 +41,12 @@ export interface RootFolderService {
   remove(id: string): Promise<void>;
 }
 
-function toDto(row: RootFolderRow): RootFolderDto {
-  return {
-    id: row.id,
-    moduleId: row.moduleId,
-    path: row.path,
-    createdAt: row.createdAt.toISOString(),
-  };
-}
-
 /**
  * Normalizes a root-folder path: absolute, no "." / ".." segments, no
  * control characters, redundant slashes collapsed and the trailing slash
  * removed. Normalization itself never touches the filesystem — the
- * exists-and-writable check is the separate injected probe (issue #337),
- * which the service runs whenever a save sets a new path.
+ * check that the server can read the folder is the monitor's (issues #337,
+ * #604), which the service runs whenever a save sets a new path.
  */
 export function normalizeRootFolderPath(raw: string): string {
   const trimmed = raw.trim();
@@ -74,6 +75,18 @@ export function rootFolderPathsOverlap(a: string, b: string): boolean {
 }
 
 export function createRootFolderService(deps: RootFolderServiceDeps): RootFolderService {
+  function toDto(row: RootFolderRow): RootFolderDto {
+    const { state, checkedAt } = deps.monitor.status(row.path);
+    return {
+      id: row.id,
+      moduleId: row.moduleId,
+      path: row.path,
+      createdAt: row.createdAt.toISOString(),
+      state,
+      checkedAt: checkedAt?.toISOString() ?? null,
+    };
+  }
+
   /**
    * Rejects a path that duplicates or overlaps an existing root folder.
    * Overlap is rejected rather than surfaced because an ambiguous mapping
@@ -93,7 +106,7 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
   }
 
   /**
-   * Save-time exists-and-writable check (issue #337). Sonarr offers to
+   * Save-time check that the server can read the folder (issue #337). Sonarr offers to
    * create a missing root folder when it is saved; Mediarr deliberately
    * does NOT auto-create: in a containerized deployment `mkdir -p` on a
    * path whose host directory is not mounted would create a directory in
@@ -102,11 +115,15 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
    * sends the operator to the mount instead of to a failed import later.
    */
   async function assertPathUsable(path: string): Promise<void> {
-    await deps.probePath(path);
+    const { state } = await deps.monitor.check(path);
+    if (state !== 'writable' && state !== 'read_only') {
+      // eslint-disable-next-line security/detect-object-injection -- state comes from the RootFolderState enum
+      throw new RootFolderError(...SAVE_ERRORS[state]);
+    }
   }
 
   /**
-   * Runs the conflict check and the write as one step. The probe can take
+   * Runs the conflict check and the write as one step. The check can take
    * seconds on a slow mount, so a check made before it may be out of date by
    * the time the row is written, and the database only enforces exact-path
    * uniqueness. The API runs in a single process, so a queue is enough.

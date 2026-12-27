@@ -58,6 +58,14 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   `TMDB_API_KEY` and injects it into the TV/movies providers (module routes,
   worker jobs, MCP tools), so every caller shares one throttle and cache;
   the modules keep their response schemas and domain mapping.
+- **Media files (#604)**: whatever opens a media file, itself or through a
+  program, first passes the stored path to `resolve()` in
+  `apps/server/src/media-files/access.ts` and opens the path it returns.
+  Filesystem calls on media folders outside an import go through the one
+  `FsGate` of the process, so a dead network drive cannot use up libuv's
+  threads. The state of each root folder comes from `RootFolderMonitor`.
+  Server paths reach admins only: `redactPathsForUsers` strips `path` and
+  `filePath` from the module routes and the MCP tools for everyone else.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`.
 - **API**: everything under `/api/v1`. DTOs and request schemas live in

@@ -14,6 +14,8 @@ const REASON_FAULT: Readonly<Record<DownloadImportReason, 'release' | 'local'>> 
   no_save_path: 'local',
   no_files: 'release',
   no_root_folder: 'local',
+  root_folder_read_only: 'local',
+  root_folder_unavailable: 'local',
   unparseable: 'release',
   target_conflict: 'local',
   io_error: 'local',
@@ -66,7 +68,8 @@ export interface TrackedImport {
  * Whether a tracked torrent should be attempted again: only failures whose
  * cause can go away on its own or through setup. A missing root folder
  * retries as soon as the module has one — until then the attempt could
- * only fail the same way.
+ * only fail the same way. A root folder that was read-only or out of reach
+ * is checked before anything is copied, so every sweep may look again.
  */
 export function isRetryDue(
   tracked: TrackedImport,
@@ -79,6 +82,9 @@ export function isRetryDue(
   switch (tracked.reason) {
     case 'no_root_folder':
       return tracked.moduleId !== null && modulesWithRootFolder.has(tracked.moduleId);
+    case 'root_folder_read_only':
+    case 'root_folder_unavailable':
+      return true;
     case 'io_error':
       return now.getTime() - tracked.createdAt.getTime() >= IO_ERROR_RETRY_MS;
     default:

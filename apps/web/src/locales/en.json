@@ -76,6 +76,8 @@
       "noFiles": "Import failed: the download has no media files.",
       "refused": "Not sent: the download client didn’t accept the release.",
       "rootFolder": "Import failed: this kind of media has no root folder. Add one in Settings, under Infrastructure.",
+      "rootFolderReadOnly": "Import failed: the root folder is read-only. Mediarr tries again by itself.",
+      "rootFolderUnavailable": "Import failed: the root folder can’t be reached. Mediarr tries again by itself.",
       "savePath": "Import failed: the download client didn’t say where the files are.",
       "stale": "Import failed: the download didn’t finish within 30 days."
     },

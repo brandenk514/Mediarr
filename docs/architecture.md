@@ -214,8 +214,8 @@ enqueues the affected module's regrade job.
 - **Platform:** `users`, `media_servers` (credentials encrypted AES-256-GCM
   with `CREDENTIAL_KEY`), `media_libraries`, `media_items` (generic items
   synced from media servers), `indexers`, `root_folders` (configured in
-  Settings today; assigning them as library homes arrives with later
-  milestones), and a generic `settings` table (key + jsonb value; keys are
+  Settings; whether each can be reached is checked in the background and kept
+  in memory), and a generic `settings` table (key + jsonb value; keys are
   dot-namespaced per module).
 - **Per module:** series/seasons/episodes (TV), movies, artists/albums/
   tracks (music), authors/books/editions (books) — plus shared

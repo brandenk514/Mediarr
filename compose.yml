@@ -43,14 +43,14 @@ services:
       CREDENTIAL_KEY: ${CREDENTIAL_KEY:?CREDENTIAL_KEY must be set in .env (openssl rand -hex 32)}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
-    # Optional — required for download → import (since M10). Mount ONE shared
-    # host directory into the server AND your download client container, at
-    # the same path in both, so hardlink import works without copying. Keep
-    # downloads and root folders under it (e.g. /data/downloads, /data/media).
-    # The directory must be writable by the server's "node" user (UID 1000).
-    # Setup guide: docs/operations/deployment.md
     volumes:
-      # - ${MEDIARR_DATA_DIR:?MEDIARR_DATA_DIR must point at the shared host directory}:/data
+      # Your media and downloads: set MEDIARR_DATA_DIR in .env to the host
+      # directory that holds both, and mount it into your download client at
+      # the same path, so hardlink import works without copying. Importing
+      # needs it writable by the server's "node" user (UID 1000). Without the
+      # variable, an empty volume takes its place. Media on more disks goes in
+      # a compose.override.yml: docs/operations/deployment.md
+      - ${MEDIARR_DATA_DIR:-no-media}:/data
       # Backups land on their own volume (#568). Keep this line: without it
       # they stay inside the container and disappear on the next upgrade.
       - backups:/var/backups/mediarr
@@ -74,4 +74,6 @@ services:
 
 volumes:
   pgdata:
+  # Stands in for the media folder while MEDIARR_DATA_DIR is not set.
+  no-media:
   backups:

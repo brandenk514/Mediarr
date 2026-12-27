@@ -136,12 +136,16 @@ const FOLDER_A: RootFolderDto = {
   moduleId: 'tv',
   path: '/media/tv-a',
   createdAt: TS,
+  state: 'writable',
+  checkedAt: TS,
 };
 const FOLDER_B: RootFolderDto = {
   id: 'rf-b',
   moduleId: 'movies',
   path: '/media/movies-b',
   createdAt: TS,
+  state: 'writable',
+  checkedAt: TS,
 };
 
 const PROFILE_A: TvQualityProfileDto = {
@@ -570,5 +574,18 @@ describe('settings manager focus (#392)', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByLabelText('Path')).toBeInTheDocument();
+  });
+});
+
+describe('root folder states (#604)', () => {
+  it('says what does not work in a folder, and nothing about one that is fine', async () => {
+    vi.mocked(api.rootFolders).mockResolvedValue([
+      { ...FOLDER_A, state: 'read_only' },
+      FOLDER_B,
+    ]);
+    vi.mocked(api.libraries).mockResolvedValue([]);
+    renderManager(<RootFoldersManager />);
+    expect(await screen.findByText(/^Read-only: files can be scanned and played/)).toBeVisible();
+    expect(screen.getAllByText(/^(Read-only|Not found|No answer|Not checked)/)).toHaveLength(1);
   });
 });
