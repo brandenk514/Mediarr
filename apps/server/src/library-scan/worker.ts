@@ -3,6 +3,7 @@ import {
   attachJobFailureLogging,
   createQueue,
   createWorker,
+  describeJobFailure,
   JOB_NAMES,
   LIBRARY_SCAN_QUEUE_NAME,
   type connectionOptionsFromUrl,
@@ -46,8 +47,13 @@ export async function startLibraryScans({
   const enqueue: LibraryScanEnqueue = async (jobName, data, options) =>
     String((await queue.add(jobName, data, options)).id);
   const trigger = createLibraryScanTrigger(enqueue);
-  const resumed = await resumeLibraryScans(store, queue, enqueue);
-  if (resumed > 0) logger.info({ resumed }, 'Interrupted library scans start again');
+  try {
+    const resumed = await resumeLibraryScans(store, queue, enqueue);
+    if (resumed > 0) logger.info({ resumed }, 'Interrupted library scans start again');
+  } catch (error) {
+    // Everything else works without it, and an admin can start a scan by hand.
+    logger.warn(describeJobFailure(undefined, error), 'Interrupted library scans did not start again');
+  }
   const shutdown = new AbortController();
   const worker = createWorker(
     connection,
