@@ -358,61 +358,150 @@ describe('createTmdbMovieClient — caching + throttling', () => {
 });
 
 describe('createTmdbMovieClient — per-country release dates (#519)', () => {
-  const RELEASE_DATES_BODY = {
-    id: 603,
-    results: [
-      // Another country: never consulted for the requested one.
-      {
-        iso_3166_1: 'GB',
-        release_dates: [{ release_date: '1999-05-01T00:00:00.000Z', type: 3 }],
-      },
-      {
-        iso_3166_1: 'US',
-        release_dates: [
-          // The cinema family (premiere/limited/theatrical): the earliest
-          // entry wins, in both date shapes TMDB has emitted.
-          { release_date: '1999-04-06T00:00:00.000Z', type: 1 },
-          { release_date: '1999-03-31', type: 2 },
-          { release_date: '1999-03-31T00:00:00.000Z', type: 3 },
-          // Digital: the earliest of several entries.
-          { release_date: '2010-01-05T00:00:00.000Z', note: 'Prime Video', type: 4 },
-          { release_date: '1999-08-03T00:00:00.000Z', type: 4 },
-          // Physical.
-          { release_date: '1999-09-21T00:00:00.000Z', type: 5 },
-          // Never mapped: TV, missing dates, calendar-invalid dates and a
-          // missing type — all unknown, never a wrong day.
-          { release_date: '1999-10-01T00:00:00.000Z', type: 6 },
-          { release_date: null, type: 3 },
-          { release_date: 'not-a-date', type: 3 },
-          { release_date: '1999-02-30T00:00:00.000Z', type: 3 },
-          { release_date: '1999-06-01T00:00:00.000Z' },
-        ],
-      },
-    ],
-  };
+  // The release dates ride the movie lookup (#519 review): one request
+  // per movie, never a second one — the appended body nests the
+  // /movie/{id}/release_dates shape under release_dates.
+  const withReleaseDates = (results: unknown[]) => ({
+    ...MOVIE_BODY,
+    release_dates: { results },
+  });
+
+  it('asks for release_dates on the movie request when a country is given', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: withReleaseDates([{ iso_3166_1: 'US', release_dates: [] }]) },
+    ]);
+    await client({ fetchImpl: impl }).getMovie(603, { releaseDateCountry: 'US' });
+
+    // The URL API encodes the comma-separated append list as %2C.
+    expect(urls[0]).toBe(
+      'https://api.themoviedb.org/3/movie/603?append_to_response=images%2Crelease_dates&include_image_language=null&api_key=test-key',
+    );
+  });
 
   it('maps the earliest cinema/digital/physical dates of the requested country', async () => {
-    const { impl, urls } = fakeFetch([{ status: 200, body: RELEASE_DATES_BODY }]);
-    const dates = await client({ fetchImpl: impl }).getReleaseDates(603, 'US');
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: withReleaseDates([
+          // Another country with an EARLIER date: never consulted for the
+          // requested one — including it would move the cinema date.
+          {
+            iso_3166_1: 'GB',
+            release_dates: [{ release_date: '1999-01-15T00:00:00.000Z', type: 3 }],
+          },
+          {
+            iso_3166_1: 'US',
+            release_dates: [
+              // The premiere stands aside while theatrical (types 2 and 3)
+              // exists — it is often a festival screening, and here it is
+              // not even the earliest.
+              { release_date: '1999-04-06T00:00:00.000Z', type: 1 },
+              { release_date: '1999-03-31', type: 2 },
+              { release_date: '1999-03-31T00:00:00.000Z', type: 3 },
+              // Digital: the earliest of several entries.
+              { release_date: '2010-01-05T00:00:00.000Z', note: 'Prime Video', type: 4 },
+              { release_date: '1999-08-03T00:00:00.000Z', type: 4 },
+              // Physical.
+              { release_date: '1999-09-21T00:00:00.000Z', type: 5 },
+              // Never mapped: TV, missing dates, calendar-invalid dates and a
+              // missing type — all unknown, never a wrong day.
+              { release_date: '1999-10-01T00:00:00.000Z', type: 6 },
+              { release_date: null, type: 3 },
+              { release_date: 'not-a-date', type: 3 },
+              { release_date: '1999-02-30T00:00:00.000Z', type: 3 },
+              { release_date: '1999-06-01T00:00:00.000Z' },
+            ],
+          },
+        ]),
+      },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603, { releaseDateCountry: 'US' });
 
-    expect(urls[0]).toBe(
-      'https://api.themoviedb.org/3/movie/603/release_dates?api_key=test-key',
-    );
-    expect(dates).toEqual({
-      theatrical: '1999-03-31',
-      digital: '1999-08-03',
-      physical: '1999-09-21',
+    expect(movie).toMatchObject({
+      theatricalReleaseDate: '1999-03-31',
+      digitalReleaseDate: '1999-08-03',
+      physicalReleaseDate: '1999-09-21',
+    });
+  });
+
+  it('never counts a festival premiere over the theatrical dates (#519 review)', async () => {
+    // A premiere months before the cinemas must not start the 90-day
+    // window early: the search would run while the movie is still in
+    // cinemas. Types 2 and 3 win whenever the country has them.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: withReleaseDates([
+          {
+            iso_3166_1: 'US',
+            release_dates: [
+              { release_date: '1999-02-10T00:00:00.000Z', type: 1 },
+              { release_date: '1999-03-31T00:00:00.000Z', type: 3 },
+            ],
+          },
+        ]),
+      },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603, { releaseDateCountry: 'US' });
+
+    expect(movie?.theatricalReleaseDate).toBe('1999-03-31');
+  });
+
+  it('falls back to the premiere only when the country has no theatrical dates', async () => {
+    // No type 2/3 at all: the premiere is the only cinema evidence TMDB
+    // has, so it stands in — earlier than nothing, never guessed past it.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: withReleaseDates([
+          {
+            iso_3166_1: 'US',
+            release_dates: [
+              { release_date: '2026-02-10T00:00:00.000Z', type: 1 },
+              { release_date: '2026-02-14T00:00:00.000Z', type: 1 },
+              { release_date: '2026-05-14T00:00:00.000Z', type: 4 },
+            ],
+          },
+        ]),
+      },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603, { releaseDateCountry: 'US' });
+
+    expect(movie).toMatchObject({
+      theatricalReleaseDate: '2026-02-10',
+      digitalReleaseDate: '2026-05-14',
+      physicalReleaseDate: null,
     });
   });
 
   it('answers all-null for a country TMDB has no dates for', async () => {
-    const { impl } = fakeFetch([{ status: 200, body: { id: 603, results: [] } }]);
-    const dates = await client({ fetchImpl: impl }).getReleaseDates(603, 'DE');
-    expect(dates).toEqual({ theatrical: null, digital: null, physical: null });
+    const { impl } = fakeFetch([
+      { status: 200, body: withReleaseDates([{ iso_3166_1: 'US', release_dates: [] }]) },
+    ]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603, { releaseDateCountry: 'DE' });
+    expect(movie).toMatchObject({
+      theatricalReleaseDate: null,
+      digitalReleaseDate: null,
+      physicalReleaseDate: null,
+    });
+  });
+
+  it('carries no release-date fields when no country is asked for', async () => {
+    // The fields stay absent — the refresh and the add flow read their
+    // presence as "the provider reported dates", and callers that do not
+    // ask must never carry them (the exact-shape tests above pin it too).
+    const { impl } = fakeFetch([{ status: 200, body: MOVIE_BODY }]);
+    const movie = await client({ fetchImpl: impl }).getMovie(603);
+    expect(movie).not.toHaveProperty('theatricalReleaseDate');
+    expect(movie).not.toHaveProperty('digitalReleaseDate');
+    expect(movie).not.toHaveProperty('physicalReleaseDate');
   });
 
   it('maps provider failures to MovieMetadataError like every other call', async () => {
     const { impl } = fakeFetch([{ status: 404 }]);
-    await expectReason(client({ fetchImpl: impl }).getReleaseDates(603, 'US'), 'not_found');
+    await expectReason(
+      client({ fetchImpl: impl }).getMovie(603, { releaseDateCountry: 'US' }),
+      'not_found',
+    );
   });
 });

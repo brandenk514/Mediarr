@@ -82,9 +82,16 @@ describe('stats store — module predicates (#510)', () => {
     // evaluated against the UTC day as parameters.
     expect(state).toContain('"movies"."digital_release_date" <=');
     expect(state).toContain('"movies"."physical_release_date" <=');
-    expect(state).toContain('"movies"."theatrical_release_date" +');
+    // The cinema window compares the bare column against today minus the
+    // window (#519 review, run against a real Postgres): "date + <untyped
+    // parameter>" is ambiguous there, so the SQL never carries the
+    // arithmetic and the window length never rides as a parameter.
+    expect(state).toContain('"movies"."theatrical_release_date" <=');
+    expect(state).not.toContain('"movies"."theatrical_release_date" +');
     expect(state).toContain('"movies"."year" <');
     expect(queries[0]?.params).toContain(NOW.toISOString().slice(0, 10));
+    expect(queries[0]?.params).toContain('2026-09-26'); // today minus 90 days.
+    expect(queries[0]?.params).not.toContain(90);
     // No air-date bound: movies have no aired rule.
     expect(state).not.toContain('air_date');
   });

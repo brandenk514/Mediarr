@@ -1,4 +1,4 @@
-import { and, isNotNull, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, isNotNull, isNull, lt, lte, or, type SQL } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 
 /**
@@ -94,11 +94,15 @@ export function movieReleased(now: Date): SQL {
     //    one having arrived releases the movie.
     lte(movies.digitalReleaseDate, today),
     lte(movies.physicalReleaseDate, today),
-    // 2. Else the cinema date plus the availability window.
+    // 2. Else the cinema date plus the availability window. The window is
+    //    JS-computed and the column stays bare (#519 review, run against a
+    //    real Postgres): "date + <untyped parameter>" is ambiguous there —
+    //    operator is not unique: date + unknown — so the query compares the
+    //    column against today minus the window instead, the same bound.
     and(
       noDigitalOrPhysical,
       isNotNull(movies.theatricalReleaseDate),
-      lte(sql`${movies.theatricalReleaseDate} + ${THEATRICAL_AVAILABILITY_DAYS}`, today),
+      lte(movies.theatricalReleaseDate, addDays(today, -THEATRICAL_AVAILABILITY_DAYS)),
     ),
     // 3. Else a year-only movie is released once that year is over.
     and(noReleaseDates, isNotNull(movies.year), lt(movies.year, currentYear)),

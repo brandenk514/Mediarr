@@ -40,7 +40,7 @@ function movieRow(): MovieRefreshRow {
   return { id: 'movie-1', tmdbId: 603, year: 2026, collectionId: null, hasFile: false };
 }
 
-function meta(): MovieMetadata {
+function meta(overrides: Partial<MovieMetadata> = {}): MovieMetadata {
   return {
     tmdbId: 603,
     title: 'Dune: Part Two',
@@ -52,6 +52,7 @@ function meta(): MovieMetadata {
     runtimeMinutes: null,
     genres: [],
     collection: null,
+    ...overrides,
   };
 }
 
@@ -86,24 +87,29 @@ describe('runMovieMetadataRefreshJob', () => {
 
   it('passes the stored release-date country into the refresh (#519)', async () => {
     // The daily sweep is what fills existing movies' release dates: the
-    // configured country must reach the provider call, and the reported
-    // date must reach the store under the write-through rule.
+    // configured country must reach the provider through the movie lookup
+    // (the dates ride that one request), and the reported dates must
+    // reach the store — null included, because there a null is an answer.
     const store = fakeStore([movieRow()]);
-    const getReleaseDates = vi.fn(async () => ({
-      theatrical: null,
-      digital: '2026-05-14',
-      physical: null,
-    }));
+    const getMovie = vi.fn(async () =>
+      meta({
+        theatricalReleaseDate: null,
+        digitalReleaseDate: '2026-05-14',
+        physicalReleaseDate: null,
+      }),
+    );
     const result = await runMovieMetadataRefreshJob(
       store,
-      fakeProvider({ getMovie: vi.fn(async () => meta()), getReleaseDates }),
+      fakeProvider({ getMovie }),
       fakeSettings('DE'),
     );
 
     expect(result.status).toBe('refreshed');
-    expect(getReleaseDates).toHaveBeenCalledWith(603, 'DE');
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: 'DE' });
     expect(store.updateMovieMetadata).toHaveBeenCalledWith('movie-1', {
+      theatricalReleaseDate: null,
       digitalReleaseDate: '2026-05-14',
+      physicalReleaseDate: null,
     });
   });
 

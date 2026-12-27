@@ -32,10 +32,15 @@ export interface MovieMetadataValues {
   /** Bare TMDB backdrop image path (#586). */
   backdropPath?: string;
   year?: number;
-  /** Cinema/digital/physical release dates (#519); YYYY-MM-DD. */
-  theatricalReleaseDate?: string;
-  digitalReleaseDate?: string;
-  physicalReleaseDate?: string;
+  /**
+   * Cinema/digital/physical release dates (#519); YYYY-MM-DD, or null when
+   * the provider withdrew them — a successful run writes all three, null
+   * included, so a postponed movie is not searched on its old date and a
+   * country change never mixes two countries' calendars.
+   */
+  theatricalReleaseDate?: string | null;
+  digitalReleaseDate?: string | null;
+  physicalReleaseDate?: string | null;
   collectionId?: string;
 }
 

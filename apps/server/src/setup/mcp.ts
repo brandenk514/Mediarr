@@ -20,6 +20,7 @@ import { createBookManagementService } from '../books-management/service.js';
 import { createBooksManagementStore } from '../books-management/store.js';
 import { createMovieManagementService } from '../movie-management/service.js';
 import { createMovieManagementStore } from '../movie-management/store.js';
+import { createMovieSettingsStore } from '../movie-settings/store.js';
 import { createMusicManagementService } from '../music-management/service.js';
 import { createMusicManagementStore } from '../music-management/store.js';
 import {
@@ -165,6 +166,8 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
       movieAddStore: createMovieAddStore(deps.db),
       movieImportStore: createMovieImportStore(deps.db),
       movieRefreshStore: createMovieRefreshStore(deps.db),
+      // The release-date country the add flow's getMovie asks for (#519).
+      movieSettings: createMovieSettingsStore(deps.db),
       tvSeriesStore: mcpSeriesStore,
       movieLibraryStore: mcpMovieStore,
       musicMetadataProvider: deps.metadataProviders.musicMetadataProvider,

@@ -580,6 +580,16 @@ export const MOVIE_METADATA = z.object({
   backdropPath: z.string().nullable(),
   /** YYYY-MM-DD, or null when TMDB has no release date. */
   releaseDate: z.string().nullable(),
+  /**
+   * The configured country's release dates (#519), asked for through the
+   * getMovie options — the refresh and the add flow store them. Absent
+   * when the provider does not track release dates; null when it tracks
+   * them but reports none for the country (a date TMDB withdrew is gone,
+   * never kept).
+   */
+  theatricalReleaseDate: z.string().nullable().optional(),
+  digitalReleaseDate: z.string().nullable().optional(),
+  physicalReleaseDate: z.string().nullable().optional(),
   /** Runtime in minutes; null when TMDB reports none. */
   runtimeMinutes: z.number().nullable(),
   /** Genre names in TMDB order. */

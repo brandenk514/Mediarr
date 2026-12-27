@@ -660,6 +660,8 @@ function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
     movieAddStore: movieAdd.store,
     movieImportStore: movieImport.store,
     movieRefreshStore: movieRefresh.store,
+    // The release-date country the add flow's getMovie asks for (#519).
+    movieSettings: { getSettings: async () => ({ releaseDateCountry: 'US' }) },
     // MusicBrainz and OpenLibrary are anonymous: never-null providers (#219).
     musicMetadataProvider: musicProvider(),
     booksMetadataProvider: {
@@ -1025,6 +1027,8 @@ describe('add-request service (issue #218)', () => {
       expect(movieRefresh.state.created).toEqual([
         { tmdbId: 1234, name: 'Inception Collection' },
       ]);
+      // The fake provider reports no release dates, so the row carries
+      // nulls — the columns start empty and the refresh fills them.
       expect(movieAdd.state.inserts).toEqual([
         {
           tmdbId: 27205,
@@ -1034,8 +1038,36 @@ describe('add-request service (issue #218)', () => {
           posterUrl: 'https://tmdb.example/inception.jpg',
           backdropPath: null,
           collectionId: 'collection-1',
+          theatricalReleaseDate: null,
+          digitalReleaseDate: null,
+          physicalReleaseDate: null,
         },
       ]);
+    });
+
+    it('stores the configured country\'s release dates with the movie (#519)', async () => {
+      // The dates ride the getMovie lookup (#519 review): an added movie
+      // counts as released from its dates instead of waiting for the next
+      // daily refresh — which is up to 24 hours away.
+      const getMovie = vi.fn(async () => ({
+        ...movieMeta(),
+        theatricalReleaseDate: '2010-07-16',
+        digitalReleaseDate: '2010-10-14',
+        physicalReleaseDate: '2010-11-16',
+      }));
+      const { deps, movieAdd } = fakeDeps({
+        movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        movieSettings: { getSettings: async () => ({ releaseDateCountry: 'DE' }) },
+      });
+
+      await createAddRequestService(deps).addMovie({ tmdbId: 27205 });
+
+      expect(getMovie).toHaveBeenCalledWith(27205, { releaseDateCountry: 'DE' });
+      expect(movieAdd.state.inserts[0]).toMatchObject({
+        theatricalReleaseDate: '2010-07-16',
+        digitalReleaseDate: '2010-10-14',
+        physicalReleaseDate: '2010-11-16',
+      });
     });
 
     it('links an existing franchise collection instead of creating one', async () => {
@@ -1098,6 +1130,38 @@ describe('add-request service (issue #218)', () => {
             values: {
               overview: 'A thief who steals secrets dreams them.',
               posterUrl: 'https://tmdb.example/inception.jpg',
+            },
+          },
+        ]);
+        expect(movieAdd.state.inserts).toEqual([]);
+      });
+
+      it('stores the provider\'s release dates on the adopted row too (#519)', async () => {
+        // The unmatched path writes the same dates the insert path does:
+        // the adopted row counts as released from its dates immediately.
+        const getMovie = vi.fn(async () => ({
+          ...movieMeta(),
+          theatricalReleaseDate: '2010-07-16',
+          digitalReleaseDate: '2010-10-14',
+          physicalReleaseDate: '2010-11-16',
+        }));
+        const { deps, movieAdd, movieImport, movieRefresh } = fakeDeps({
+          movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        });
+        movieImport.state.rows = [libraryRow()];
+
+        await createAddRequestService(deps).addMovie({ tmdbId: 27205 });
+
+        expect(movieImport.state.rows[0]?.tmdbId).toBe(27205);
+        expect(movieRefresh.state.updates).toEqual([
+          {
+            id: 'old',
+            values: {
+              overview: 'A thief who steals secrets dreams them.',
+              posterUrl: 'https://tmdb.example/inception.jpg',
+              theatricalReleaseDate: '2010-07-16',
+              digitalReleaseDate: '2010-10-14',
+              physicalReleaseDate: '2010-11-16',
             },
           },
         ]);

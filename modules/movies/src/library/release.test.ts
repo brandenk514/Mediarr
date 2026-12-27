@@ -188,19 +188,30 @@ describe('movieReleased — the SQL mirror (#519)', () => {
     // 1. Either availability date having arrived releases the movie.
     expect(sql).toContain('"movies"."digital_release_date" <=');
     expect(sql).toContain('"movies"."physical_release_date" <=');
-    // 2. Else the cinema date plus the availability window.
-    expect(sql).toContain('"movies"."theatrical_release_date" +');
+    // 2. Else the cinema date plus the availability window — computed in
+    //    JS and compared as a bare column (#519 review, run against a real
+    //    Postgres): "date + <untyped parameter>" is ambiguous there
+    //    (operator is not unique: date + unknown), so the SQL must never
+    //    carry date arithmetic of its own.
+    expect(sql).toContain('"movies"."theatrical_release_date" <=');
+    expect(sql).not.toContain('"movies"."theatrical_release_date" +');
     // 3. Else the year-only bound: the year must be over.
     expect(sql).toContain('"movies"."year" <');
     // 4. Else no date and no year — searched as today.
     expect(sql).toContain('"movies"."digital_release_date" is null');
     expect(sql).toContain('"movies"."physical_release_date" is null');
     expect(sql).toContain('"movies"."theatrical_release_date" is null');
-    // The bound values ride as parameters: the UTC day, the current year
-    // and the window length — never Date objects (postgres-js rejects
-    // those as query parameters).
+    // The bound values ride as parameters: the UTC day, the window bound
+    // (today minus the availability window, as YYYY-MM-DD) and the current
+    // year — never Date objects (postgres-js rejects those as query
+    // parameters) and never the raw window length (an untyped number is
+    // what made "date + 90" ambiguous).
     expect(params).toContain(TODAY);
+    // The window bound: today minus the availability window, as the JS
+    // rule computes it — the case table's boundary (theatrical 2026-09-27
+    // released ON today) pins the same date here.
+    expect(params).toContain('2026-09-27');
     expect(params).toContain(2026);
-    expect(params).toContain(THEATRICAL_AVAILABILITY_DAYS);
+    expect(params).not.toContain(THEATRICAL_AVAILABILITY_DAYS);
   });
 });

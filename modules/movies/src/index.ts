@@ -31,17 +31,9 @@ import {
 import { selectUpgradeCandidates } from './quality/wanted.js';
 
 export { createTmdbMovieClient } from './metadata/tmdb.js';
-export type {
-  TmdbClientOptions,
-  TmdbFetch,
-  TmdbFetchResponse,
-  TmdbMovieClient,
-} from './metadata/tmdb.js';
+export type { TmdbClientOptions, TmdbFetch, TmdbFetchResponse } from './metadata/tmdb.js';
 export { MovieMetadataError } from './metadata/types.js';
-export type {
-  MovieCountryReleaseDates,
-  MovieMetadataProvider,
-} from './metadata/types.js';
+export type { MovieMetadataOptions, MovieMetadataProvider } from './metadata/types.js';
 export {
   runMovieImport,
   type MovieImportSummary,
@@ -56,10 +48,12 @@ export {
 } from './import/store.js';
 export { parseMovieQuality, parseMovieTitle, parseMovieYear } from './import/filename.js';
 export {
+  reportedReleaseDates,
   runMovieMetadataRefresh,
   toReleaseYear,
   type MovieMetadataRefreshOptions,
   type MovieMetadataRefreshSummary,
+  type ReportedReleaseDates,
 } from './metadata/refresh.js';
 export {
   createMovieRefreshStore,

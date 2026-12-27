@@ -10,26 +10,30 @@ import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
  * messages, mirroring the media-server client rule in apps/server.
  */
 /**
- * One country's release dates as the provider reports them (#519): the
- * cinema (premiere/theatrical) date and the digital and physical dates,
- * each YYYY-MM-DD or null when the provider knows none for that country.
+ * What a getMovie call may ask for beyond the movie itself (#519): the
+ * release dates ride the SAME request — the TMDB client folds
+ * append_to_response=release_dates into the movie lookup, so the refresh
+ * and the add flow cost one request per movie, never a second one.
  */
-export interface MovieCountryReleaseDates {
-  theatrical: string | null;
-  digital: string | null;
-  physical: string | null;
+export interface MovieMetadataOptions {
+  /**
+   * ISO 3166-1 alpha-2 country whose release dates the metadata carries.
+   * Absent: the metadata carries no release dates (the fields stay
+   * undefined), and a provider that does not track them is none the wiser.
+   */
+  releaseDateCountry?: string;
 }
 
 export interface MovieMetadataProvider {
   searchMovies(query: string): Promise<MovieMetadataSearchHit[]>;
-  /** Null when TMDB has no movie with that id. */
-  getMovie(tmdbId: number): Promise<MovieMetadata | null>;
   /**
-   * The country's release dates (#519), keyed by the ISO 3166-1 alpha-2
-   * code. Optional: a provider that does not track release dates omits
-   * it, and the metadata refresh skips the fetch.
+   * Null when TMDB has no movie with that id. With
+   * `options.releaseDateCountry` set, the returned metadata carries that
+   * country's cinema/digital/physical release dates (#519); providers that
+   * do not track release dates ignore the option and leave the fields
+   * undefined.
    */
-  getReleaseDates?(tmdbId: number, country: string): Promise<MovieCountryReleaseDates>;
+  getMovie(tmdbId: number, options?: MovieMetadataOptions): Promise<MovieMetadata | null>;
 }
 
 export type MovieMetadataErrorReason =

@@ -25,6 +25,14 @@ export interface MovieTrackedInsert {
   /** Bare TMDB backdrop image path (#586); null when TMDB reports none. */
   backdropPath: string | null;
   collectionId: string | null;
+  /**
+   * The release-date country's cinema/digital/physical dates (#519), so an
+   * added movie counts as released from its dates instead of waiting for
+   * the next daily refresh; null when the provider reports none.
+   */
+  theatricalReleaseDate: string | null;
+  digitalReleaseDate: string | null;
+  physicalReleaseDate: string | null;
 }
 
 export interface MovieAddStore {
@@ -65,6 +73,9 @@ export function createMovieAddStore(db: MediarrDb): MovieAddStore {
           posterUrl: row.posterUrl,
           backdropPath: row.backdropPath,
           collectionId: row.collectionId,
+          theatricalReleaseDate: row.theatricalReleaseDate,
+          digitalReleaseDate: row.digitalReleaseDate,
+          physicalReleaseDate: row.physicalReleaseDate,
           monitored: true,
         })
         .onConflictDoNothing({ target: schema.movies.tmdbId })

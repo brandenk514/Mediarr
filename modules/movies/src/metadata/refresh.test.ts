@@ -60,11 +60,8 @@ function movieRow(overrides: Partial<MovieRefreshRow> = {}): MovieRefreshRow {
   };
 }
 
-function fakeProvider(
-  getMovie: MovieMetadataProvider['getMovie'],
-  getReleaseDates?: MovieMetadataProvider['getReleaseDates'],
-): MovieMetadataProvider {
-  return { searchMovies: vi.fn(), getMovie, ...(getReleaseDates ? { getReleaseDates } : {}) };
+function fakeProvider(getMovie: MovieMetadataProvider['getMovie']): MovieMetadataProvider {
+  return { searchMovies: vi.fn(), getMovie };
 }
 
 describe('toReleaseYear (issue #36)', () => {
@@ -283,20 +280,26 @@ describe('runMovieMetadataRefresh — failure isolation', () => {
 });
 
 describe('runMovieMetadataRefresh — release dates (#519)', () => {
-  it('stores the dates of the configured country when the provider reports them', async () => {
+  it('asks for the configured country\'s dates on the movie lookup itself', async () => {
+    // The dates ride the getMovie request (#519 review): one request per
+    // movie per day, never a second one — so the country must reach the
+    // provider through the lookup's options.
     const store = fakeStore({ movies: [movieRow()] });
-    const getReleaseDates = vi.fn(async () => ({
-      theatrical: '1999-03-31',
-      digital: '1999-08-03',
-      physical: '1999-09-21',
-    }));
+    const getMovie = vi.fn(async () =>
+      meta({
+        collection: null,
+        theatricalReleaseDate: '1999-03-31',
+        digitalReleaseDate: '1999-08-03',
+        physicalReleaseDate: '1999-09-21',
+      }),
+    );
     const summary = await runMovieMetadataRefresh(
       store,
-      fakeProvider(async () => meta({ collection: null }), getReleaseDates),
+      fakeProvider(getMovie),
       { releaseDateCountry: 'US' },
     );
 
-    expect(getReleaseDates).toHaveBeenCalledWith(603, 'US');
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: 'US' });
     expect(store.state.updates[0]?.values).toMatchObject({
       theatricalReleaseDate: '1999-03-31',
       digitalReleaseDate: '1999-08-03',
@@ -305,57 +308,67 @@ describe('runMovieMetadataRefresh — release dates (#519)', () => {
     expect(summary.moviesUpdated).toBe(1);
   });
 
-  it('skips the fetch entirely without a configured country', async () => {
+  it('asks without a country when none is configured', async () => {
     const store = fakeStore({ movies: [movieRow()] });
-    const getReleaseDates = vi.fn(async () => ({
-      theatrical: '1999-03-31',
-      digital: null,
-      physical: null,
-    }));
-    await runMovieMetadataRefresh(
-      store,
-      fakeProvider(async () => meta({ collection: null }), getReleaseDates),
-    );
+    const getMovie = vi.fn(async () => meta({ collection: null }));
+    await runMovieMetadataRefresh(store, fakeProvider(getMovie));
 
-    expect(getReleaseDates).not.toHaveBeenCalled();
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: undefined });
     expect(store.state.updates[0]?.values).not.toHaveProperty('theatricalReleaseDate');
   });
 
-  it('never writes a null date over a stored one, and skips a provider without the method', async () => {
-    // The country reports no dates: nothing is written, stored dates stay.
+  it('writes null over stored dates when the provider reports none (#519 review)', async () => {
+    // Null IS an answer here: a successful run whose dates are missing
+    // means TMDB does not know them or no longer does. Keeping the old
+    // value would search a postponed movie on its old date, and mix two
+    // countries' calendars after a country change.
     const store = fakeStore({ movies: [movieRow()] });
-    const getReleaseDates = vi.fn(async () => ({
-      theatrical: null,
-      digital: null,
-      physical: null,
-    }));
-    await runMovieMetadataRefresh(
+    const getMovie = vi.fn(async () =>
+      meta({
+        collection: null,
+        theatricalReleaseDate: null,
+        digitalReleaseDate: null,
+        physicalReleaseDate: null,
+      }),
+    );
+    const summary = await runMovieMetadataRefresh(
       store,
-      fakeProvider(async () => meta({ collection: null }), getReleaseDates),
+      fakeProvider(getMovie),
       { releaseDateCountry: 'DE' },
     );
-    expect(getReleaseDates).toHaveBeenCalledWith(603, 'DE');
-    expect(store.state.updates[0]?.values).not.toHaveProperty('digitalReleaseDate');
 
-    // A provider without the method refreshes the other columns as before.
-    const second = fakeStore({ movies: [movieRow()] });
+    expect(getMovie).toHaveBeenCalledWith(603, { releaseDateCountry: 'DE' });
+    expect(store.state.updates[0]?.values).toMatchObject({
+      theatricalReleaseDate: null,
+      digitalReleaseDate: null,
+      physicalReleaseDate: null,
+    });
+    expect(summary.moviesUpdated).toBe(1);
+  });
+
+  it('leaves stored dates alone when the provider reports none at all', async () => {
+    // A provider that does not track release dates omits the fields —
+    // indistinguishable from "nothing to say", so the columns stay.
+    const store = fakeStore({ movies: [movieRow()] });
     const summary = await runMovieMetadataRefresh(
-      second,
+      store,
       fakeProvider(async () => meta({ collection: null })),
       { releaseDateCountry: 'US' },
     );
+
     expect(summary.moviesRefreshed).toBe(1);
-    expect(second.state.updates[0]?.values).not.toHaveProperty('theatricalReleaseDate');
+    expect(store.state.updates[0]?.values).not.toHaveProperty('theatricalReleaseDate');
+    expect(store.state.updates[0]?.values).not.toHaveProperty('digitalReleaseDate');
+    expect(store.state.updates[0]?.values).not.toHaveProperty('physicalReleaseDate');
   });
 
-  it('isolates a release-date provider failure like any other (#519)', async () => {
+  it('isolates a provider failure like any other, keeping the stored dates (#519)', async () => {
     const store = fakeStore({ movies: [movieRow()] });
-    const getReleaseDates = vi.fn(async () => {
-      throw new MovieMetadataError('rate_limited');
-    });
     const summary = await runMovieMetadataRefresh(
       store,
-      fakeProvider(async () => meta(), getReleaseDates),
+      fakeProvider(async () => {
+        throw new MovieMetadataError('rate_limited');
+      }),
       { releaseDateCountry: 'US' },
     );
 
