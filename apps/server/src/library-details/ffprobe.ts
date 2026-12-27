@@ -254,15 +254,20 @@ function normalizeKeys(tags: Record<string, string>): Map<string, string> {
   );
 }
 
+const POSITION = /^\d{1,4}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** `3/12` to 3 and 12. A side of a record, such as `A1`, is no number. */
 function position(value: string | undefined, total: string | undefined) {
-  const [, number, of] = /^\s*(\d{1,4})(?:\s*\/\s*(\d{1,4}))?\s*$/.exec(value ?? '') ?? [];
-  return { number: count(Number(number ?? 0)), total: count(Number(of ?? total ?? 0)) };
+  const [number = '', of = total ?? ''] = (value ?? '').split('/').map((part) => part.trim());
+  const parse = (part: string) => (POSITION.test(part) ? count(Number(part)) : null);
+  return { number: parse(number), total: parse(of.trim()) };
 }
 
+/** Several ids are joined in one value, with a separator that depends on the format. */
 function ids(value: string | undefined): string[] {
-  const found = value?.toLowerCase().match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g);
-  return [...new Set(found ?? [])].slice(0, 100);
+  const parts = (value ?? '').toLowerCase().split(/[^0-9a-f-]/);
+  return [...new Set(parts.filter((part) => UUID.test(part)))].slice(0, 100);
 }
 
 function audioTags(tags: Map<string, string>, hasPicture: boolean): AudioTags {
@@ -345,7 +350,11 @@ export function parseProbe(json: string): ProbeResult {
       durationMs: durationMs !== null && durationMs <= MAX_DURATION_MS ? durationMs : null,
       bitRate: count(format.bit_rate),
       video: video === undefined ? null : videoTrack(video),
-      audio: audio.map(audioTrack),
+      audio: audio.map((stream) => ({
+        ...audioTrack(stream),
+        // In a file without video, the title is that of the song: see `tags`.
+        ...(video === undefined ? { name: null } : {}),
+      })),
       subtitles: ofType('subtitle').map(subtitleTrack),
       tags:
         video === undefined

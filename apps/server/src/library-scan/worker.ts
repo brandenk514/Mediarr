@@ -39,6 +39,7 @@ export async function startLibraryScans({
   gate,
   monitor,
   logger,
+  onScanned,
 }: {
   db: MediarrDb;
   redis: Redis;
@@ -46,6 +47,8 @@ export async function startLibraryScans({
   gate: FsGate;
   monitor: RootFolderMonitor;
   logger: Logger;
+  /** After every scan, also one that stopped: it may have added files. */
+  onScanned: () => Promise<void>;
 }): Promise<LibraryScans> {
   const store = createLibraryScanStore(db);
   const scanner = createLibraryScanner({ store, gate, monitor });
@@ -64,13 +67,15 @@ export async function startLibraryScans({
   const worker = createWorker(
     connection,
     {
-      [JOB_NAMES.rootFolderScan]: (job) =>
-        runLibraryScan(job.data as ScanRequest, {
+      [JOB_NAMES.rootFolderScan]: async (job) => {
+        await runLibraryScan(job.data as ScanRequest, {
           scanner,
           trigger,
           logger,
           signal: shutdown.signal,
-        }),
+        });
+        await onScanned();
+      },
     },
     // One at a time: the scanner relies on it, and most disks prefer it.
     1,
