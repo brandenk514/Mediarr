@@ -20,7 +20,8 @@ export function WantedLists<Missing extends { id: string }, Upgrade extends { id
   missing,
   upgrades,
 }: {
-  missing: Wanted<Missing>;
+  /** `empty` says what it means that nothing is missing: the rule differs per module. */
+  missing: Wanted<Missing> & { empty: string };
   upgrades: Wanted<Upgrade>;
 }) {
   const { t } = useTranslation();
@@ -49,7 +50,7 @@ export function WantedLists<Missing extends { id: string }, Upgrade extends { id
           pagerLabel={t('wanted.missingPages')}
           error={missing.error}
           loading={t('wanted.loading')}
-          empty={t('wanted.nothingMissing')}
+          empty={missing.empty}
         >
           {(row) => <WantedRow key={row.id} {...missing.row(row)} />}
         </WantedList>

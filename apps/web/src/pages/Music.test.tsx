@@ -199,7 +199,11 @@ describe('wanted music', () => {
 
   it('says when nothing is wanted', async () => {
     renderMusic('/?view=wanted');
-    expect(await screen.findByText(/^Nothing is missing/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'No missing albums. Albums matched to your media server aren’t checked for missing tracks.',
+      ),
+    ).toBeInTheDocument();
     expect(await screen.findByText(/^Nothing to upgrade/)).toBeInTheDocument();
   });
 
@@ -207,6 +211,6 @@ describe('wanted music', () => {
     vi.mocked(api.musicWanted).mockRejectedValue(new Error('offline'));
     renderMusic('/?view=wanted');
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the tracks with a better version.');
-    expect(await screen.findByText(/^Nothing is missing/)).toBeInTheDocument();
+    expect(await screen.findByText(/^No missing albums/)).toBeInTheDocument();
   });
 });

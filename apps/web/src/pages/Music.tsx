@@ -94,6 +94,8 @@ function Wanted() {
           return { rows: albums, total };
         },
         error: t('music.missingError'),
+        // The list leaves these albums out, even when some of their tracks have no file.
+        empty: t('music.nothingMissing'),
         row: (album) => ({
           title: album.title,
           detail: missingText(t, album),

@@ -85,6 +85,7 @@ function Wanted() {
           return { rows: books, total };
         },
         error: t('books.missingError'),
+        empty: t('wanted.nothingMissing'),
         row: (book) => ({
           title: book.title,
           detail: book.authorName,

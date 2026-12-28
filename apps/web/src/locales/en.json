@@ -258,6 +258,7 @@
     "missingTracks_other": "{{artist}}. {{without}} of {{count}} tracks without a file.",
     "noAlbums": "No albums tracked yet.",
     "noArtists": "No artists tracked yet.",
+    "nothingMissing": "No missing albums. Albums matched to your media server aren’t checked for missing tracks.",
     "searchAlbums": "Search albums",
     "searchArtists": "Search artists",
     "title": "Music",
