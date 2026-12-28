@@ -1,6 +1,6 @@
 import { and, asc, count, eq, gte, lte, lt, ne, not, type SQL } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
-import { hasFile, tvEpisodeHasFile } from '../library/has-file.js';
+import { hasFile, libraryFileGone, tvEpisodeHasFile } from '../library/has-file.js';
 import {
   TV_EPISODE_QUALITY,
   type ListQuery,
@@ -29,6 +29,11 @@ export interface TvCalendarEpisodeRow {
   monitored: boolean;
   mediaItemId: string | null;
   filePath: string | null;
+  /**
+   * Whether the episode's library-file link points at a file the scanner
+   * has marked gone (#639 review); the JS form of the rule reads it.
+   */
+  libraryFileGone: boolean;
   /** Raw jsonb quality slot; parsed by toCalendarEpisodeDto (#112 badges). */
   quality: unknown;
 }
@@ -152,6 +157,9 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
         monitored: schema.tvEpisodes.monitored,
         mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
+        // The gone mark of the episode's library file (#639 review): the
+        // JS form of the rule answers it from the fetched row.
+        libraryFileGone: libraryFileGone(schema.tvEpisodes.libraryFileId),
         quality: schema.tvEpisodes.quality,
         seriesPosterUrl: schema.tvSeries.posterUrl,
         seriesBackdropPath: schema.tvSeries.backdropPath,

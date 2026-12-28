@@ -2511,6 +2511,90 @@ describe('runDownloadImport — library link (#639)', () => {
     ]);
   });
 
+  // #639 review: a pack that dies half way counted as a single movie — the
+  // count read the placed files, not the torrent's — so its one landed file
+  // was named with the grab's movie the file never belonged to.
+  it('does not let a half-placed pack name its landed file with the grab movie', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies', movieId: 'movie-zodiac' })],
+      linkSeed: {
+        movies: [{ id: 'movie-alpha', title: 'Alpha', year: 2018 }],
+      },
+    });
+    // Alpha lands first (the order is by path); Zodiac's target already
+    // holds a file of a different size — the conflict kills the torrent
+    // half way, with Alpha on the disk.
+    harness.fs.addFile('/dl/Alpha.2018.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/dl/Zodiac.2007.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/library/Zodiac (2007)/Zodiac (2007).mkv', 999);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ checked: 1, imported: 0, failed: 1 });
+    expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'target_conflict' });
+    // Alpha landed before the conflict: recorded and linked like any placed
+    // file — but the pack holds two movies (the file that failed to place
+    // still belongs to the pack), so the grab's movie (Zodiac) names
+    // neither: Alpha is matched by its own title and year.
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.recorded[0]).toMatchObject({
+      path: 'Alpha (2018)/Alpha (2018).mkv',
+    });
+    expect(harness.links.movieLinks).toHaveLength(1);
+    expect(harness.links.movieLinks[0]).toMatchObject({
+      movieId: 'movie-alpha',
+      libraryFileId: 'lf-1',
+      filePath: '/library/Alpha (2018)/Alpha (2018).mkv',
+    });
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  // #639 review: a sample beside the movie counted as a second movie, so the
+  // grab's movie was ignored — the exact-title fallback then missed whenever
+  // the release is named differently from the tracked title.
+  it('links the grab movie past a sample beside it', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies', movieId: 'movie-amelie' })],
+      linkSeed: {
+        movies: [{ id: 'movie-amelie', title: 'Amelie', year: 2001 }],
+      },
+    });
+    harness.fs.addFile('/dl/Le.Fabuleux.Destin.2001.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/dl/sample.mkv', 64);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, failed: 0, filesImported: 1 });
+    // The sample never lands: the library's own sample rule (#637) says it
+    // is not one of the torrent's movies, so nothing is placed, recorded or
+    // linked for it.
+    expect(
+      [...harness.fs.entries.keys()].filter((path) => path.startsWith('/library/sample')),
+    ).toEqual([]);
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.recorded[0]).toMatchObject({
+      path: 'Le Fabuleux Destin (2001)/Le Fabuleux Destin (2001).mkv',
+    });
+    // The torrent holds one movie: the grab's movie names its file, even
+    // though the release is named differently from the tracked title — the
+    // exact-title match would have missed it.
+    expect(harness.links.movieLinks).toHaveLength(1);
+    expect(harness.links.movieLinks[0]).toMatchObject({
+      movieId: 'movie-amelie',
+      libraryFileId: 'lf-1',
+      filePath: '/library/Le Fabuleux Destin (2001)/Le Fabuleux Destin (2001).mkv',
+    });
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
   it('links every episode a multi-episode file holds, from one row', async () => {
     const harness = tvHarness({
       grabs: [grabRow({ id: 'g1', torrentId: 't1', seriesId: 'series-1' })],

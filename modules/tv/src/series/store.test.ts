@@ -24,6 +24,7 @@ function statRow(overrides: Partial<TvSeriesEpisodeStatRow> = {}): TvSeriesEpiso
     airDate: null,
     mediaItemId: null,
     filePath: null,
+    libraryFileGone: false,
     quality: null,
     missing: false,
     ...overrides,
@@ -74,6 +75,7 @@ function detailEpisodeRow(
     stillUrl: null,
     mediaItemId: null,
     filePath: null,
+    libraryFileGone: false,
     quality: null,
     ...overrides,
   };

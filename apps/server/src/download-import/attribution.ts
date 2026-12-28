@@ -108,9 +108,10 @@ export function isSingleBook(torrentPaths: readonly string[]): boolean {
  * names parse to more than one movie, and the grab's movie must not name
  * its other files: each is matched by title and year instead, the way an
  * ungrabbed download is. The year is part of the identity, so a title
- * shared by two releases of different years is two movies. Files whose
- * names parse to nothing cannot be placed at all and never reach the
- * check.
+ * shared by two releases of different years is two movies. The check reads
+ * every file of the torrent — a file that failed to place still belongs to
+ * the pack (#639 review) — and files whose names parse to nothing carry no
+ * identity, so they neither count nor split.
  */
 export function isSingleMovie(releasePaths: readonly string[]): boolean {
   const identities = new Set<string>();

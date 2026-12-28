@@ -19,6 +19,7 @@ import {
 import type { DownloadClientFile } from '../download-clients/clients.js';
 import type { DownloadClientService } from '../download-clients/service.js';
 import type { DownloadGrabRow, DownloadGrabStore } from '../grabs/store.js';
+import { isSample } from '../library-scan/skip-rules.js';
 import { isMediaFile } from '../media-files/media-types.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { RootFolderRow, RootFolderStore } from '../root-folders/store.js';
@@ -198,7 +199,11 @@ function torrentFilePath(savePath: string, name: string): string | null {
 /**
  * The torrent's own finished media files. The client names them, because
  * the save path is normally shared: walking it would pick up every other
- * torrent in the folder, unfinished ones included.
+ * torrent in the folder, unfinished ones included. A movie sample is not
+ * one of them (#639 review): the library's own sample rule (#637) says
+ * so, so the import never places, links or counts a sample — one beside
+ * the file it samples would otherwise split the torrent's movie count, or
+ * collide with the file it samples.
  */
 function selectMediaFiles(
   files: DownloadClientFile[],
@@ -212,7 +217,17 @@ function selectMediaFiles(
   const found: MediaFile[] = [];
   for (const file of files) {
     const clientPath = torrentFilePath(clientSavePath, file.name);
-    if (clientPath !== null && file.complete && isMediaFile(moduleId, clientPath)) {
+    // The sample rule reads a file's own name; the client's name may
+    // carry the torrent's folders, which are no part of it.
+    const name = clientPath === null ? '' : clientPath.slice(clientPath.lastIndexOf('/') + 1);
+    if (
+      clientPath !== null &&
+      file.complete &&
+      isMediaFile(moduleId, clientPath) &&
+      // The rule's subject in the import is the movie (#639 review): a TV
+      // sample keeps the treatment the TV import has always given it.
+      !(moduleId === 'movies' && isSample(moduleId, name, file.size))
+    ) {
       found.push({
         path: joinPath(savePath, file.name),
         clientPath,
@@ -579,7 +594,10 @@ async function importTorrent(
     // the grab's movie names the torrent's files only while it holds one
     // movie — otherwise every file is matched by title and year, the way
     // an ungrabbed download is, and the pack's other movies are not
-    // linked to the movie the grab recorded.
+    // linked to the movie the grab recorded. The count reads every file
+    // of the torrent, not only the ones that landed: a pack that dies
+    // half way must not read as a single movie and name its one landed
+    // file with the grab's movie.
     const grabMovieId = grab?.movieId ?? null;
     linkFailures = await linkPlacedFiles(
       context.placement,
@@ -591,7 +609,7 @@ async function importTorrent(
         bookScope,
         seriesId: grab?.seriesId ?? null,
         movieId:
-          grabMovieId !== null && isSingleMovie(placed.map((file) => file.releasePath))
+          grabMovieId !== null && isSingleMovie(files.map((file) => file.clientPath))
             ? grabMovieId
             : null,
         // The album and book ids only ride when their scope lookup proved
