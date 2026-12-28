@@ -106,6 +106,29 @@ export interface LibraryScanStore {
   /** Also clears the missing marks. */
   update(files: LibraryFileUpdate[], seenAt: Date): Promise<void>;
   /**
+   * Records a file an import just placed (#639), with the facts of its own
+   * walk, so the next scan of the root folder recognizes it and adds it not
+   * a second time. An existing row at the path takes the file's current
+   * facts and loses its missing marks; the state and reason stay — the
+   * import's link step settles those with setPlacedState. Answers the row's
+   * id.
+   */
+  recordPlaced(
+    file: Omit<LibraryFileFacts, 'state' | 'reason'>,
+    seenAt: Date,
+  ): Promise<string>;
+  /**
+   * Settles the identification of a placed file (#639): `identified` when
+   * the import linked it to its module row, `unidentified` with its reason
+   * when nothing tracked matched. A row an admin ignored keeps its state —
+   * that choice outlasts an import.
+   */
+  setPlacedState(
+    id: string,
+    state: Extract<LibraryFileState, 'identified' | 'unidentified'>,
+    reason: LibraryFileReason | null,
+  ): Promise<void>;
+  /**
    * Marks files as missing, or as gone when an earlier scan missed them too, in
    * one step. Rows written since `startedAt` are left out. False, and nothing
    * marked, when the root folder was edited since it was read.
@@ -296,6 +319,41 @@ export function createLibraryScanStore(db: MediarrDb): LibraryScanStore {
           select 1 from library_files o
           where o.root_folder_id = n.root_folder_id and o.path = n.path and o.id <> n.id
         )`);
+    },
+
+    async recordPlaced(file, seenAt) {
+      const [row] = await db
+        .insert(libraryFiles)
+        .values({ ...file, firstSeenAt: seenAt, lastSeenAt: seenAt })
+        .onConflictDoUpdate({
+          target: [libraryFiles.rootFolderId, libraryFiles.path],
+          // The facts of the disk win, and a file that is back is not
+          // missing; the state and reason stay theirs (#639) — a row a scan
+          // identified keeps it, a new one waits at its `new` default until
+          // the import's link step settles it.
+          set: {
+            module: file.module,
+            size: file.size,
+            modifiedAt: file.modifiedAt,
+            inode: file.inode,
+            device: file.device,
+            lastSeenAt: seenAt,
+            missingSince: null,
+            goneAt: null,
+          },
+        })
+        .returning({ id: libraryFiles.id });
+      if (row === undefined) {
+        throw new Error('Placed file record returned no row');
+      }
+      return row.id;
+    },
+
+    async setPlacedState(id, state, reason) {
+      await db
+        .update(libraryFiles)
+        .set({ state, reason })
+        .where(and(eq(libraryFiles.id, id), sql`${libraryFiles.state} <> 'ignored'`));
     },
 
     async mark({ rootFolder, missing, gone, startedAt }) {

@@ -89,15 +89,24 @@ export function isSkippedFolder(moduleId: RootFolderModule, name: string, depth:
   return depth > 0 && isVideo(moduleId) && EXTRAS_FOLDERS.has(lower);
 }
 
+/**
+ * Whether the file is a sample of a film or episode rather than one: a
+ * name that says so, and small enough to be a sample. Larger than
+ * MAX_SAMPLE_BYTES it is a film with "sample" in its title. The download
+ * import shares the rule (#639 review): a sample is never placed, linked
+ * or counted as one of the torrent's movies.
+ */
+export function isSample(moduleId: RootFolderModule, name: string, size: number): boolean {
+  if (!isVideo(moduleId)) return false;
+  const stem = stemOf(name);
+  return SAMPLE.test(stem) && size <= MAX_SAMPLE_BYTES;
+}
+
 export function isSkippedFile(moduleId: RootFolderModule, name: string, size: number): boolean {
   if (isHidden(name)) return true;
   if (!isVideo(moduleId)) return false;
   const stem = stemOf(name);
-  return (
-    EXTRAS_ENDING.test(stem) ||
-    TRAILER.test(stem) ||
-    (SAMPLE.test(stem) && size <= MAX_SAMPLE_BYTES)
-  );
+  return EXTRAS_ENDING.test(stem) || TRAILER.test(stem) || isSample(moduleId, name, size);
 }
 
 /**

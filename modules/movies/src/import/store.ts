@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
 
@@ -41,6 +41,22 @@ export interface MovieFileWrite {
   quality: MovieFileQuality | null;
 }
 
+/**
+ * The file slot of an imported download (#639): what the link step writes
+ * when a placed file resolves to a tracked movie. The add date is the
+ * import moment, and it only lands while the row carries no date.
+ */
+export interface MovieFileLinkWrite {
+  movieId: string;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+  /** Graded from the release name (#639); null when no tokens parse. */
+  quality: MovieFileQuality | null;
+  addedAt: Date;
+}
+
 export interface MovieImportStore {
   /** Every movie item under libraries mapped to the 'movies' module. */
   listMovieItems(): Promise<MovieImportItemRow[]>;
@@ -54,6 +70,18 @@ export interface MovieImportStore {
   }): Promise<MovieRow>;
   /** Writes the file state onto an existing movie row. */
   updateMovieFile(write: MovieFileWrite): Promise<void>;
+  /**
+   * Links a file an import just placed (#639): the file slot takes the
+   * placed path and its grade, and the row gains the library_files link.
+   * mediaItemId stays the sync engine's. The add date is set at the first
+   * link and never moved — a better file replaces the link without
+   * re-dating the movie. A row that already points at this file is left
+   * alone, so a re-run changes nothing — unless the re-download changed
+   * the row's path or grade (#639 review): the same path lands on the
+   * same library_files row, and the file link alone cannot tell the two
+   * imports apart. Resolves true when THIS call wrote the link.
+   */
+  linkImportedFile(write: MovieFileLinkWrite): Promise<boolean>;
   /**
    * Fills a TMDB id the row lacks (#357): set-when-null, so a refresh or
    * manual edit that set the id first is never overwritten. Returns false —
@@ -128,6 +156,21 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
     },
 
     async updateMovieFile(write) {
+      // The two statements are mutually exclusive on library_file_id
+      // (#639 review): a row an import linked keeps its file's path, grade
+      // and date — the next sync must not write the server's placed name
+      // (which carries no quality tokens) over them — and moves its
+      // media-server link only. An unlinked row refreshes the whole file
+      // slot, as before.
+      await db
+        .update(schema.movies)
+        .set({ mediaItemId: write.mediaItemId })
+        .where(
+          and(
+            eq(schema.movies.id, write.movieId),
+            isNotNull(schema.movies.libraryFileId),
+          ),
+        );
       await db
         .update(schema.movies)
         .set({
@@ -138,7 +181,46 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
           filePath: write.filePath,
           quality: write.quality,
         })
-        .where(eq(schema.movies.id, write.movieId));
+        .where(
+          and(
+            eq(schema.movies.id, write.movieId),
+            isNull(schema.movies.libraryFileId),
+          ),
+        );
+    },
+
+    async linkImportedFile(write) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op.
+      const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
+      const updated = await db
+        .update(schema.movies)
+        .set({
+          filePath: write.filePath,
+          quality: write.quality,
+          libraryFileId: write.libraryFileId,
+          // The date is set at the first link and never moved (#639). The
+          // driver takes the bound date as an ISO string (postgres-js).
+          addedAt: sql`coalesce(${schema.movies.addedAt}, ${write.addedAt.toISOString()}::timestamptz)`,
+        })
+        .where(
+          and(
+            eq(schema.movies.id, write.movieId),
+            // A re-run finds the row already pointing at this file — but a
+            // re-download of the same path lands on the same library_files
+            // row (#639 review), and the file link alone cannot tell the
+            // two imports apart: the write also fires while the row's path
+            // or grade differs, so the re-downloaded file's grade replaces
+            // the old one.
+            or(
+              sql`${schema.movies.libraryFileId} is distinct from ${write.libraryFileId}`,
+              sql`${schema.movies.filePath} is distinct from ${write.filePath}`,
+              sql`${schema.movies.quality} is distinct from ${qualityParam}`,
+            ),
+          ),
+        )
+        .returning({ id: schema.movies.id });
+      return updated.length > 0;
     },
 
     async backfillMovieTmdbId(movieId, tmdbId) {

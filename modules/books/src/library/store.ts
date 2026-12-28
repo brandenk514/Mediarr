@@ -99,9 +99,10 @@ export interface BookStatsRow extends BookLibraryRow {
 
 export interface BooksLibraryStore {
   /**
-   * Every edition row that has a file path — the wanted candidates, by author
-   * and book. A search looks at both names. The caller grades the rows, so
-   * they cannot be paged here.
+   * Every edition row that has a file — the has-file rule (#638, gone mark
+   * #639 review), so an edition whose file the scanner marked gone is no
+   * candidate — the wanted candidates, by author and book. A search looks
+   * at both names. The caller grades the rows, so they cannot be paged here.
    */
   listUpgradeCandidateEditions(q?: string): Promise<BookEditionCandidateRow[]>;
   /** Every quality profile (#45); the allow-lists are validated here. */
@@ -350,7 +351,10 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
         .innerJoin(schema.bookAuthors, eq(schema.bookBooks.authorId, schema.bookAuthors.id))
         .where(
           and(
-            isNotNull(schema.bookEditions.filePath),
+            // The has-file rule (#638, with the gone mark of #639 review):
+            // an edition whose file the scanner marked gone is no candidate —
+            // there is nothing on disk to upgrade.
+            editionHasFile(),
             containsText(q, schema.bookAuthors.name, schema.bookBooks.title),
           ),
         )

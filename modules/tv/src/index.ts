@@ -50,6 +50,7 @@ export {
 } from './import/engine.js';
 export {
   createTvImportStore,
+  type TvEpisodeFileLinkWrite,
   type TvEpisodeWrite,
   type TvImportItemRow,
   type TvImportStore,
@@ -61,6 +62,7 @@ export {
   parseSeriesTitle,
   type FilenameParseResult,
 } from './import/filename.js';
+export { linkImportedEpisodeFile, type ImportedEpisodeFileLink } from './import/link.js';
 export { replaceSeriesTmdbId, type TvTmdbReplaceOutcome } from './series/replace-tmdb-id.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runTvRegrade, type TvRegradeSummary } from './quality/regrade.js';

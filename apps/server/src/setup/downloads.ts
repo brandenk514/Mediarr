@@ -1,5 +1,10 @@
 import { JOB_NAMES } from '@mediarr/queue';
+import { createTvImportStore } from '@mediarr/module-tv';
+import { createMovieImportStore } from '@mediarr/module-movies';
+import { createMusicImportStore } from '@mediarr/module-music';
+import { createBooksImportStore } from '@mediarr/module-books';
 import { LIBRARY_SCAN_JOB_OPTS } from '../libraries/post-import.js';
+import { createLibraryScanStore } from '../library-scan/store.js';
 import { createDownloadClientStore } from '../download-clients/store.js';
 import { createDownloadClientService } from '../download-clients/service.js';
 import { createDownloadDefaultsStore } from '../download-clients/settings.js';
@@ -111,6 +116,17 @@ export function setupDownloads(routes: Routes, deps: AppDeps): void {
               deps.enqueueJob(JOB_NAMES.libraryScan, { moduleIds }, LIBRARY_SCAN_JOB_OPTS),
             grabStore: createDownloadGrabStore(deps.db),
             importLock: deps.importLock,
+            // #639: the same link wiring as the worker's deps — a retried
+            // torrent records and links its placed files like a swept one.
+            linkStores: {
+              tv: createTvImportStore(deps.db),
+              movies: createMovieImportStore(deps.db),
+              music: createMusicImportStore(deps.db),
+              books: createBooksImportStore(deps.db),
+            },
+            libraryFiles: createLibraryScanStore(deps.db),
+            scanFolder: (rootFolderId, folder) =>
+              deps.libraryScanTrigger.scanFolder(rootFolderId, folder),
           },
           row,
           deps.logger,

@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runMovieImport } from './engine.js';
-import type { MovieFileWrite, MovieImportItemRow, MovieImportStore } from './store.js';
+import type {
+  MovieFileLinkWrite,
+  MovieFileWrite,
+  MovieImportItemRow,
+  MovieImportStore,
+} from './store.js';
 
 interface FakeState {
   items: MovieImportItemRow[];
@@ -13,10 +18,12 @@ interface FakeState {
     mediaItemId?: string | null;
   }>;
   writes: MovieFileWrite[];
+  /** Import-time file links (#639); the engine never writes these. */
+  importedLinks: MovieFileLinkWrite[];
 }
 
 function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: FakeState } {
-  const full: FakeState = { items: [], movies: [], writes: [], ...state };
+  const full: FakeState = { items: [], movies: [], writes: [], importedLinks: [], ...state };
   let nextId = 1;
   const movieRow = (movie: FakeState['movies'][number]) => ({
     id: movie.id,
@@ -43,6 +50,12 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
     }),
     updateMovieFile: vi.fn(async (write: MovieFileWrite) => {
       full.writes.push(write);
+    }),
+    // The engine never links import files (#639); the stub exists so the
+    // fake stays a complete store double.
+    linkImportedFile: vi.fn(async (write: MovieFileLinkWrite) => {
+      full.importedLinks.push(write);
+      return true;
     }),
     backfillMovieTmdbId: vi.fn(async (movieId: string, tmdbId: number) => {
       // Mirror the real store: skip when another row holds the id (UNIQUE),

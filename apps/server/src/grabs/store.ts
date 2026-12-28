@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, ne, not, notExists, or } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, ne, not, notExists, or } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
+import { trackHasFile } from '@mediarr/module-music';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import type { GrabStatus, RootFolderModule } from '@mediarr/shared';
 import type { BookGrabScope, MusicGrabScope } from '../download-import/attribution.js';
@@ -352,7 +353,10 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
                     .select({ id: musicTracks.id })
                     .from(musicTracks)
                     .where(
-                      and(eq(musicTracks.albumId, grabs.albumId), isNull(musicTracks.filePath)),
+                      // The track's has-file rule (#638, gone mark #639
+                      // review) inverted: a track whose library file the
+                      // scanner marked gone leaves the album unfilled.
+                      and(eq(musicTracks.albumId, grabs.albumId), not(trackHasFile())),
                     ),
                 ),
               ),

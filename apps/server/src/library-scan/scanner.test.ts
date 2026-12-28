@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { MediarrDb } from '@mediarr/db';
 import type { RootFolderState } from '@mediarr/shared';
+import { createFsOps } from '../download-import/fsops.js';
 import { createFsGate, FsGateError, type FsGate } from '../media-files/fs-gate.js';
 import { createRootFolderMonitor } from '../root-folders/monitor.js';
 import { createLibraryScanner, type ScanRequest } from './scanner.js';
@@ -126,6 +127,41 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     expect(await test.store.scans()).toMatchObject([
       { status: 'completed', reason: null, files: 1, added: 1, completedAt: new Date(clock) },
     ]);
+  });
+
+  it('recognizes a file an import recorded, and adds it not a second time (#639)', async () => {
+    await put('Heat (1995)/Heat.mkv', 'heat');
+    // The facts the import's link step records: createFsOps reads them the
+    // way the scanner's walk does, so the row it writes is the row the scan
+    // recognizes — the file is added not a second time.
+    const placed = await createFsOps().facts(join(root, 'Heat (1995)/Heat.mkv'));
+    if (placed === null) {
+      throw new Error('the placed file must have facts');
+    }
+    const fileId = await test.store.recordPlaced(
+      {
+        rootFolderId: folder.id,
+        module: 'movies',
+        path: 'Heat (1995)/Heat.mkv',
+        ...placed,
+      },
+      new Date(clock),
+    );
+    await test.store.setPlacedState(fileId, 'identified', null);
+
+    const result = await scan();
+
+    expect(result).toMatchObject({
+      reason: null,
+      counts: { files: 1, added: 0, changed: 0, moved: 0, restored: 0, missing: 0 },
+    });
+    expect(await paths()).toEqual(['Heat (1995)/Heat.mkv']);
+    expect(await rowAt('Heat (1995)/Heat.mkv')).toMatchObject({
+      id: fileId,
+      state: 'identified',
+      reason: null,
+      size: 4,
+    });
   });
 
   it('writes nothing for an unchanged library, whatever order the names are in', async () => {

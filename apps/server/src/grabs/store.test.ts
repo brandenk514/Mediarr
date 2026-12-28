@@ -197,3 +197,25 @@ describe('download grab store — insert', () => {
     expect(queries.some(({ sql }) => sql.includes('into "download_grab_episodes"'))).toBe(false);
   });
 });
+
+describe('download grab store — the filed-item check (#639 review)', () => {
+  it('judges a music album by the has-file rule, gone mark included', async () => {
+    const { db, queries } = recordingDb();
+    await createDownloadGrabStore(db).grabsWithFiledItem(['grab-1']);
+
+    expect(queries).toHaveLength(1);
+    const sql = queries[0]?.sql ?? '';
+    // The album branch: a synced album item fills the grab on its own.
+    expect(sql).toContain('"music_albums"."media_item_id" is not null');
+    // The track branch inverts the has-file rule (#638) — not a bare
+    // "file_path is null": a track whose library file the scanner marked
+    // gone (#637) leaves the grab unfilled, so the album is searched
+    // again once its files are deleted (#639 review).
+    expect(sql).toContain(
+      '"music_tracks"."album_id" = "download_grabs"."album_id" and not ("music_tracks"."media_item_id" ' +
+        'is not null or ("music_tracks"."file_path" is not null and not (exists (select 1 from ' +
+        'library_files lf where lf.id = "music_tracks"."library_file_id" and lf.gone_at is not null))))',
+    );
+    expect(sql).not.toContain('"music_tracks"."file_path" is null');
+  });
+});

@@ -1,4 +1,4 @@
-import { and, asc, count, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
@@ -16,6 +16,7 @@ import {
   type MusicTrackDto,
   type MusicWantedTrackDto,
 } from '@mediarr/shared';
+import { trackHasFile } from './has-file.js';
 import { missingAlbums } from './missing.js';
 
 /**
@@ -126,9 +127,11 @@ export interface MusicAlbumListRow extends MusicAlbumStatsRow {
 
 export interface MusicLibraryStore {
   /**
-   * Every track row that has a file path — the wanted candidates, by artist,
-   * album and position. A search looks at the artist, album and track names.
-   * The caller grades the rows, so they cannot be paged here.
+   * Every track row that has a file — the has-file rule (#638, gone mark
+   * #639 review), so a track whose file the scanner marked gone is no
+   * candidate — the wanted candidates, by artist, album and position. A
+   * search looks at the artist, album and track names. The caller grades
+   * the rows, so they cannot be paged here.
    */
   listUpgradeCandidateTracks(q?: string): Promise<MusicTrackCandidateRow[]>;
   /** Every quality profile (#41); the allow-lists are validated here. */
@@ -334,7 +337,10 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
         mediaItemThumbKey: mediaItems.thumbKey,
         artistName: musicArtists.name,
         trackCount: tracksOfAlbum(),
-        tracksWithFile: tracksOfAlbum(isNotNull(musicTracks.filePath)),
+        // The has-file rule (#638, with the gone mark of #639 review): a
+        // track whose library file the scanner marked gone is not counted
+        // as there.
+        tracksWithFile: tracksOfAlbum(trackHasFile()),
         missing: sql<boolean>`${missingAlbums(db)}`,
       })
       .from(musicAlbums)
@@ -375,7 +381,10 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
         .leftJoin(schema.mediaItems, eq(schema.musicAlbums.mediaItemId, schema.mediaItems.id))
         .where(
           and(
-            isNotNull(schema.musicTracks.filePath),
+            // The has-file rule (#638, with the gone mark of #639 review):
+            // a track whose file the scanner marked gone is no candidate —
+            // there is nothing on disk to upgrade.
+            trackHasFile(),
             containsText(
               q,
               schema.musicArtists.name,

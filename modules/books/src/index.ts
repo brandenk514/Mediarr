@@ -51,6 +51,7 @@ export {
 export {
   createBooksImportStore,
   type BookAuthorRow,
+  type BookEditionFileLinkWrite,
   type BookEditionWrite,
   type BookRefByIsbn,
   type BookRow,
@@ -64,6 +65,7 @@ export {
   parseBookReleaseQuality,
   type BookPathParse,
 } from './import/filename.js';
+export { linkImportedBookFile, type ImportedBookFileLink } from './import/link.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runBookRegrade, type BookRegradeSummary } from './quality/regrade.js';
 export {

@@ -18,6 +18,7 @@ import type { DownloadImportDeps, DownloadImportSweepSummary } from './pipeline.
 import { retryDownloadImport, runDownloadImport } from './pipeline.js';
 import type { DownloadImportSettingsStore } from './settings.js';
 import type { DownloadImportRow, DownloadImportStore } from './store.js';
+import { createLinkStoreDeps, type LinkKnobs, type LinkSeed } from './test-link-stores.js';
 
 /**
  * The download→library pipeline (#32) end to end: an in-memory fake
@@ -61,6 +62,9 @@ interface FakeFs extends FsOps {
   addFile(path: string, size: number): void;
   get(path: string): FakeEntry | undefined;
 }
+
+/** The mtime facts() reports for every file — stable, so rows compare equal. */
+const FAKE_FILE_MTIME_MS = Date.UTC(2026, 0, 1);
 
 function createFakeFs(): FakeFs {
   const entries = new Map<string, FakeEntry>();
@@ -137,6 +141,23 @@ function createFakeFs(): FakeFs {
       }
       const entry = entries.get(path);
       return entry === undefined ? null : { size: entry.size, isDirectory: entry.isDirectory };
+    },
+    async facts(path) {
+      if (knobs.failStatPaths.has(path)) {
+        throw errno('EIO');
+      }
+      const entry = entries.get(path);
+      if (entry === undefined) {
+        return null;
+      }
+      return {
+        size: entry.size,
+        modifiedAt: new Date(FAKE_FILE_MTIME_MS),
+        inode: String(entry.inode),
+        // The fake's device model: the top-level directory, like
+        // assertSameDevice's.
+        device: path.split('/')[1] ?? '',
+      };
     },
     async link(from, to) {
       if (knobs.linkFailCode !== null) {
@@ -309,6 +330,10 @@ interface HarnessOptions {
   recordFailsFor?: string;
   /** Rows an earlier sweep left with a scan still owed (#294). */
   pendingScanIds?: string[];
+  /** What the library tracks for the link step's doubles (#639). */
+  linkSeed?: LinkSeed;
+  /** Faults for the best-effort link step (#639). */
+  linkKnobs?: LinkKnobs;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -498,12 +523,14 @@ function createHarness(options: HarnessOptions = {}) {
 
   let syncCalls = 0;
   const scanCalls: RootFolderModule[][] = [];
+  const link = createLinkStoreDeps(options.linkSeed, options.linkKnobs);
   const deps: DownloadImportDeps = {
     clientService,
     importStore,
     settingsStore,
     grabStore,
     importLock: createImportLock(),
+    ...link.deps,
     rootFolderStore: {
       async list() {
         return rootFolders;
@@ -545,6 +572,8 @@ function createHarness(options: HarnessOptions = {}) {
     scanCalls,
     scansOwed,
     queue,
+    /** What the link step recorded and wrote (#639). */
+    links: link.state,
     get syncCalls(): number {
       return syncCalls;
     },
@@ -764,6 +793,16 @@ describe('runDownloadImport — placement', () => {
     });
     // The first file landed before the failure — it stays.
     expect(harness.fs.get('/library/Show/Season 01/Show - S01E01.mkv')).toBeDefined();
+    // The verdict is the IO failure, but the file that landed is recorded
+    // and linked before it (#639 review): nothing tracked matches the
+    // harness's empty library, so it settles unidentified.
+    expect(harness.links.recorded.map((file) => file.path)).toEqual([
+      'Show/Season 01/Show - S01E01.mkv',
+    ]);
+    expect(harness.links.stateChanges).toEqual([
+      { id: 'lf-1', state: 'unidentified', reason: 'no_tracked_match' },
+    ]);
+    expect(harness.links.episodeLinks).toEqual([]);
     expect(harness.logger.error).toHaveBeenCalledWith(
       { clientId: 'c1', torrentId: 't1', reason: 'io_error' },
       'Download import placement failed',
@@ -2348,5 +2387,447 @@ describe('remote path mappings (#336)', () => {
       row: { status: 'imported', filesImported: 1 },
     });
     expect(harness.fs.get('/library/Show/Season 01/Show - S01E02.mkv')).toBeDefined();
+  });
+});
+
+describe('runDownloadImport — library link (#639)', () => {
+  it('records and links a placed movie file, so the library shows it at once', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies', movieId: 'movie-9' })],
+    });
+    harness.fs.addFile('/dl/The.Matrix.1999.1080p.BluRay.x264.mkv', 4096);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ checked: 1, imported: 1, failed: 0 });
+    // The scanner's own facts, recorded at the placed path (#639).
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.recorded[0]).toMatchObject({
+      rootFolderId: 'rf-movies',
+      module: 'movies',
+      path: 'The Matrix (1999)/The Matrix (1999).mkv',
+      size: 4096,
+      modifiedAt: new Date(FAKE_FILE_MTIME_MS),
+      inode: expect.any(String),
+      device: 'library',
+    });
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+    expect(harness.links.movieLinks).toHaveLength(1);
+    expect(harness.links.movieLinks[0]).toMatchObject({
+      movieId: 'movie-9',
+      libraryFileId: 'lf-1',
+      filePath: '/library/The Matrix (1999)/The Matrix (1999).mkv',
+      quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
+    });
+    expect(harness.links.movieLinks[0]?.addedAt).toBeInstanceOf(Date);
+    // The folder scan comes last: the rows are recorded by then (#637).
+    expect(harness.links.scanFolderCalls).toEqual([
+      { rootFolderId: 'rf-movies', folder: 'The Matrix (1999)' },
+    ]);
+    expect(harness.links.timeline).toEqual([
+      'record:The Matrix (1999)/The Matrix (1999).mkv',
+      'link:movie',
+      'state:lf-1:identified',
+      'scan:The Matrix (1999)',
+    ]);
+  });
+
+  it('leaves the file unidentified when nothing tracked matches', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+    });
+    harness.fs.addFile('/dl/The.Matrix.1999.1080p.BluRay.x264.mkv', 4096);
+
+    const summary = await harness.run();
+
+    // The link is derived state: the import stands on its own.
+    expect(summary).toMatchObject({ imported: 1, failed: 0 });
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.stateChanges).toEqual([
+      { id: 'lf-1', state: 'unidentified', reason: 'no_tracked_match' },
+    ]);
+    expect(harness.links.movieLinks).toEqual([]);
+    // The scan still comes: the file is in the library either way.
+    expect(harness.links.scanFolderCalls).toEqual([
+      { rootFolderId: 'rf-movies', folder: 'The Matrix (1999)' },
+    ]);
+  });
+
+  it('matches the tracked movie by title when the grab recorded none', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies' })],
+      linkSeed: { movies: [{ id: 'movie-1', title: 'The Matrix', year: 1999 }] },
+    });
+    harness.fs.addFile('/dl/The.Matrix.1999.1080p.BluRay.x264.mkv', 4096);
+
+    await harness.run();
+
+    expect(harness.links.movieLinks).toHaveLength(1);
+    expect(harness.links.movieLinks[0]).toMatchObject({ movieId: 'movie-1', libraryFileId: 'lf-1' });
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  // #639 review: a pack grabbed for one of its movies linked every file to
+  // the grab's movie — the pack's other movies got nothing.
+  it('matches each file of a movie pack by title and year, not the grab', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies', movieId: 'movie-9' })],
+      linkSeed: {
+        movies: [
+          { id: 'movie-1', title: 'The Matrix', year: 1999 },
+          { id: 'movie-2', title: 'The Matrix Reloaded', year: 2003 },
+        ],
+      },
+    });
+    harness.fs.addFile('/dl/The.Matrix.1999.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/dl/The.Matrix.Reloaded.2003.1080p.BluRay.x264.mkv', 4096);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 2 });
+    // The pack holds two movies: the grab's movie names neither file —
+    // each is matched by its own title and year, the way an ungrabbed
+    // download is.
+    expect(harness.links.movieLinks.map((write) => write.movieId)).toEqual(['movie-1', 'movie-2']);
+    expect(harness.links.movieLinks.map((write) => write.libraryFileId)).toEqual(['lf-1', 'lf-2']);
+    expect(harness.links.stateChanges.map((change) => change.state)).toEqual([
+      'identified',
+      'identified',
+    ]);
+  });
+
+  // #639 review: a pack that dies half way counted as a single movie — the
+  // count read the placed files, not the torrent's — so its one landed file
+  // was named with the grab's movie the file never belonged to.
+  it('does not let a half-placed pack name its landed file with the grab movie', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies', movieId: 'movie-zodiac' })],
+      linkSeed: {
+        movies: [{ id: 'movie-alpha', title: 'Alpha', year: 2018 }],
+      },
+    });
+    // Alpha lands first (the order is by path); Zodiac's target already
+    // holds a file of a different size — the conflict kills the torrent
+    // half way, with Alpha on the disk.
+    harness.fs.addFile('/dl/Alpha.2018.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/dl/Zodiac.2007.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/library/Zodiac (2007)/Zodiac (2007).mkv', 999);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ checked: 1, imported: 0, failed: 1 });
+    expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'target_conflict' });
+    // Alpha landed before the conflict: recorded and linked like any placed
+    // file — but the pack holds two movies (the file that failed to place
+    // still belongs to the pack), so the grab's movie (Zodiac) names
+    // neither: Alpha is matched by its own title and year.
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.recorded[0]).toMatchObject({
+      path: 'Alpha (2018)/Alpha (2018).mkv',
+    });
+    expect(harness.links.movieLinks).toHaveLength(1);
+    expect(harness.links.movieLinks[0]).toMatchObject({
+      movieId: 'movie-alpha',
+      libraryFileId: 'lf-1',
+      filePath: '/library/Alpha (2018)/Alpha (2018).mkv',
+    });
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  // #639 review: a sample beside the movie counted as a second movie, so the
+  // grab's movie was ignored — the exact-title fallback then missed whenever
+  // the release is named differently from the tracked title.
+  it('links the grab movie past a sample beside it', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'radarr', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('movies', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'movies', movieId: 'movie-amelie' })],
+      linkSeed: {
+        movies: [{ id: 'movie-amelie', title: 'Amelie', year: 2001 }],
+      },
+    });
+    harness.fs.addFile('/dl/Le.Fabuleux.Destin.2001.1080p.BluRay.x264.mkv', 4096);
+    harness.fs.addFile('/dl/sample.mkv', 64);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, failed: 0, filesImported: 1 });
+    // The sample never lands: the library's own sample rule (#637) says it
+    // is not one of the torrent's movies, so nothing is placed, recorded or
+    // linked for it.
+    expect(
+      [...harness.fs.entries.keys()].filter((path) => path.startsWith('/library/sample')),
+    ).toEqual([]);
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.recorded[0]).toMatchObject({
+      path: 'Le Fabuleux Destin (2001)/Le Fabuleux Destin (2001).mkv',
+    });
+    // The torrent holds one movie: the grab's movie names its file, even
+    // though the release is named differently from the tracked title — the
+    // exact-title match would have missed it.
+    expect(harness.links.movieLinks).toHaveLength(1);
+    expect(harness.links.movieLinks[0]).toMatchObject({
+      movieId: 'movie-amelie',
+      libraryFileId: 'lf-1',
+      filePath: '/library/Le Fabuleux Destin (2001)/Le Fabuleux Destin (2001).mkv',
+    });
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  it('links every episode a multi-episode file holds, from one row', async () => {
+    const harness = tvHarness({
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', seriesId: 'series-1' })],
+      linkSeed: { seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }] },
+    });
+    harness.fs.addFile('/dl/Show.S01E05E06.1080p.mkv', 2048);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
+    // One file, one library_files row: every episode points at the same.
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.episodeLinks).toHaveLength(2);
+    expect(harness.links.episodeLinks.map((row) => row.episodeNumber)).toEqual(['5', '6']);
+    expect(harness.links.episodeLinks.every((row) => row.libraryFileId === 'lf-1')).toBe(true);
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  it('links an album under the album the grab proved, one trigger per folder', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'music', downloadPath: '/dl/music' })] },
+      ],
+      rootFolders: [rootFolder('music', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'music', albumId: 'album-9' })],
+      // The tracked album's title carries no year; the year is its own
+      // column and the layout renders it (#280).
+      scopes: { album: { artist: 'Radiohead', album: 'OK Computer', albumYear: 1997 } },
+    });
+    const folder = '/dl/music/Radiohead - OK Computer (1997) [FLAC]';
+    harness.fs.addFile(`${folder}/09 Climbing Up the Walls.flac`, 8192);
+    harness.fs.addFile(`${folder}/10 No Surprises.flac`, 4096);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 2 });
+    expect(harness.links.recorded).toHaveLength(2);
+    expect(harness.links.trackLinks).toHaveLength(2);
+    // The scope proved the row (#280): the album id rides the link.
+    expect(harness.links.trackLinks[0]).toMatchObject({
+      albumId: 'album-9',
+      libraryFileId: 'lf-1',
+      discNumber: 1,
+      trackNumber: 9,
+      title: 'Climbing Up the Walls',
+      quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
+    });
+    expect(harness.links.trackLinks[1]).toMatchObject({ trackNumber: 10, title: 'No Surprises' });
+    // The album carries the date (#638); both files ask for it.
+    expect(harness.links.albumDates.map((date) => date.albumId)).toEqual(['album-9', 'album-9']);
+    // The per-folder scan dedupes the two files into one trigger (#637).
+    expect(harness.links.scanFolderCalls).toEqual([
+      { rootFolderId: 'rf-music', folder: 'Radiohead/OK Computer (1997)' },
+    ]);
+    expect(harness.links.stateChanges.map((change) => change.state)).toEqual([
+      'identified',
+      'identified',
+    ]);
+  });
+
+  it('links a placed book edition to the book the grab proved', async () => {
+    const harness = createHarness({
+      clients: [
+        { id: 'c1', torrents: [torrent({ id: 't1', category: 'books', downloadPath: '/dl' })] },
+      ],
+      rootFolders: [rootFolder('books', '/library')],
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', moduleId: 'books', bookId: 'book-1' })],
+      scopes: { book: { author: 'Frank Herbert', title: 'Dune', bookYear: 1965 } },
+    });
+    harness.fs.addFile('/dl/Dune (epub)/dune.epub', 512);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.editionLinks).toHaveLength(1);
+    expect(harness.links.editionLinks[0]).toMatchObject({
+      bookId: 'book-1',
+      libraryFileId: 'lf-1',
+      filePath: '/library/Frank Herbert/Frank Herbert - Dune.epub',
+      format: 'epub',
+      quality: { format: 'epub', gradedFrom: 'filename' },
+    });
+    expect(harness.links.editionLinks[0]?.addedAt).toBeInstanceOf(Date);
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  it('links the files a failed attempt left in place when the retry re-runs', async () => {
+    const harness = tvHarness({
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', seriesId: 'series-1' })],
+      linkSeed: { seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }] },
+    });
+    harness.fs.addFile('/dl/Show.S01E01.1080p.mkv', 1024);
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 1024);
+    // A file of a different size sits where E02 should land: E01 places,
+    // E02 conflicts, and the attempt dies before its verdict.
+    harness.fs.addFile('/library/Show/Season 01/Show - S01E02.mkv', 999);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 0, failed: 1 });
+    expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'target_conflict' });
+    expect(harness.fs.get('/library/Show/Season 01/Show - S01E01.mkv')).toBeDefined();
+    // The verdict is the conflict, but what landed is linked before it
+    // (#639 review): E01 is recorded and identified while the attempt ends.
+    expect(harness.links.recorded.map((file) => file.path)).toEqual([
+      'Show/Season 01/Show - S01E01.mkv',
+    ]);
+    expect(harness.links.episodeLinks.map((link) => link.episodeNumber)).toEqual(['1']);
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+
+    // The conflict is gone; the manual retry (#281) re-runs the torrent,
+    // and E01 is found as the duplicate it is — then recorded and linked
+    // again (the real store's guards make that a no-op; the doubles count
+    // every call), and E02 places and links.
+    harness.fs.entries.delete('/library/Show/Season 01/Show - S01E02.mkv');
+    const [row] = harness.rows;
+    if (row === undefined) {
+      throw new Error('the failed attempt must have recorded the row');
+    }
+
+    const result = await retryDownloadImport(harness.deps, row, harness.logger);
+
+    expect(result).toMatchObject({ kind: 'retried', row: { status: 'imported' } });
+    expect(harness.links.recorded.map((file) => file.path)).toEqual([
+      'Show/Season 01/Show - S01E01.mkv',
+      'Show/Season 01/Show - S01E01.mkv',
+      'Show/Season 01/Show - S01E02.mkv',
+    ]);
+    expect(harness.links.episodeLinks.map((link) => link.episodeNumber)).toEqual(['1', '1', '2']);
+    expect(harness.links.stateChanges.map((change) => change.state)).toEqual([
+      'identified',
+      'identified',
+      'identified',
+    ]);
+    expect(harness.links.scanFolderCalls).toEqual([
+      { rootFolderId: 'rf-tv', folder: 'Show/Season 01' },
+      { rootFolderId: 'rf-tv', folder: 'Show/Season 01' },
+    ]);
+  });
+
+  it('retries a recording failure on the next sweep, and the file settles then', async () => {
+    const knobs: LinkKnobs = { recordFails: true };
+    const harness = tvHarness({
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', seriesId: 'series-1' })],
+      linkSeed: { seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }] },
+      linkKnobs: knobs,
+    });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+    const summary = await harness.run();
+
+    // The files are placed, but the recording went away: the verdict is a
+    // retryable failure, so a failed link has a way to try again (#639
+    // review) — and the manual retry answers it, not not_retryable.
+    expect(summary).toMatchObject({ imported: 0, failed: 1 });
+    expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'link_failed' });
+    expect(harness.links.recorded).toEqual([]);
+    expect(harness.links.stateChanges).toEqual([]);
+    expect(harness.links.episodeLinks).toEqual([]);
+    // The scan still comes: the file is on the disk either way.
+    expect(harness.links.scanFolderCalls).toHaveLength(1);
+    expect(harness.logger.warn).toHaveBeenCalledWith(
+      { rootFolderId: 'rf-tv', code: 'internal_error' },
+      'Placed file recording or linking failed',
+    );
+
+    // The database is back: the next sweep re-runs the torrent — it places
+    // nothing (the file is the duplicate it is) and records and links it.
+    knobs.recordFails = false;
+    const next = await harness.run();
+
+    expect(next).toMatchObject({ checked: 1, imported: 1, failed: 0 });
+    expect(harness.rows[0]).toMatchObject({ status: 'imported', reason: null });
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.episodeLinks).toHaveLength(1);
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+  });
+
+  it('retries a link write failure on the next sweep, and the file settles then', async () => {
+    const knobs: LinkKnobs = { writeFails: true };
+    const harness = tvHarness({
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', seriesId: 'series-1' })],
+      linkSeed: { seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }] },
+      linkKnobs: knobs,
+    });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 0, failed: 1 });
+    expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'link_failed' });
+    // Recorded, but neither linked nor settled: the re-run repairs it.
+    expect(harness.links.recorded).toHaveLength(1);
+    expect(harness.links.episodeLinks).toEqual([]);
+    expect(harness.links.stateChanges).toEqual([]);
+    expect(harness.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'internal_error' }),
+      'Placed file recording or linking failed',
+    );
+
+    // The write is back: the next sweep re-runs the torrent — it places
+    // nothing and links what is in place (#639 review).
+    knobs.writeFails = false;
+    const next = await harness.run();
+
+    expect(next).toMatchObject({ checked: 1, imported: 1, failed: 0 });
+    expect(harness.rows[0]).toMatchObject({ status: 'imported', reason: null });
+    expect(harness.links.episodeLinks).toHaveLength(1);
+    expect(harness.links.stateChanges.map((change) => change.state)).toEqual(['identified']);
+    // The recording happens twice — the doubles count every call; the real
+    // store's conflict keeps the one row it recorded the first time.
+    expect(harness.links.recorded).toHaveLength(2);
+  });
+
+  it('keeps the import when the scan trigger fails', async () => {
+    const harness = tvHarness({
+      grabs: [grabRow({ id: 'g1', torrentId: 't1', seriesId: 'series-1' })],
+      linkSeed: { seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }] },
+    });
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+    harness.deps.scanFolder = async () => {
+      throw new Error('queue down');
+    };
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, failed: 0 });
+    // The rows are recorded and linked; only the timing is lost.
+    expect(harness.links.stateChanges).toEqual([{ id: 'lf-1', state: 'identified', reason: null }]);
+    expect(harness.logger.warn).toHaveBeenCalledWith(
+      { rootFolderId: 'rf-tv' },
+      'Placed folder scan trigger failed',
+    );
   });
 });

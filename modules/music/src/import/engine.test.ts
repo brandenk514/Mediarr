@@ -6,6 +6,7 @@ import type {
   MusicContainerItemRow,
   MusicImportItemRow,
   MusicImportStore,
+  MusicTrackFileLinkWrite,
 } from './store.js';
 
 interface FakeArtist {
@@ -37,6 +38,8 @@ interface FakeTrack {
   quality: MusicFileQuality | null;
   mediaItemId: string;
   filePath: string;
+  /** The import's file link (#639); set when the link step wrote the row. */
+  libraryFileId?: string | null;
 }
 
 interface FakeState {
@@ -63,6 +66,10 @@ interface FakeState {
     mediaItemId: string;
     filePath: string;
   }>;
+  /** Import-time file links (#639); the engine never writes these. */
+  trackLinks: MusicTrackFileLinkWrite[];
+  /** Album add dates the link step sets (#638); the engine never sets these. */
+  albumDates: Array<{ albumId: string; addedAt: Date }>;
 }
 
 function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: FakeState } {
@@ -77,6 +84,8 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
     artistMbidBackfills: [],
     albumMbidBackfills: [],
     writes: [],
+    trackLinks: [],
+    albumDates: [],
     ...state,
   };
   let nextArtistId = 1;
@@ -153,7 +162,9 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
     upsertTrack: vi.fn(async (write: FakeState['writes'][number]) => {
       full.writes.push(write);
       // Mirrors the real store's ON CONFLICT (album, disc, track): refresh
-      // the row at that tuple in place, or insert a new one (#293).
+      // the row at that tuple in place, or insert a new one (#293). A row
+      // the import linked (#639) keeps its file facts — the sync refreshes
+      // the media-server facts (title, duration, item link) only.
       const existing = full.tracks.find(
         (track) =>
           track.albumId === write.albumId &&
@@ -161,7 +172,13 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
           track.trackNumber === write.trackNumber,
       );
       if (existing !== undefined) {
-        Object.assign(existing, write);
+        if (existing.libraryFileId != null) {
+          existing.title = write.title;
+          existing.durationMs = write.durationMs;
+          existing.mediaItemId = write.mediaItemId;
+        } else {
+          Object.assign(existing, write);
+        }
       } else {
         full.tracks.push({ ...write });
       }
@@ -169,10 +186,12 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
     deleteStaleTracksForItem: vi.fn(
       async (mediaItemId: string, albumId: string, discNumber: number, trackNumber: number) => {
         // Mirrors the real store: rows linked to the item whose tuple no
-        // longer matches the item's current attribution are stale (#293).
+        // longer matches the item's current attribution are stale (#293) —
+        // never a row the import linked (#639), which owns a recorded file.
         const stale = full.tracks.filter(
           (track) =>
             track.mediaItemId === mediaItemId &&
+            track.libraryFileId == null &&
             (track.albumId !== albumId ||
               track.discNumber !== discNumber ||
               track.trackNumber !== trackNumber),
@@ -188,6 +207,16 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
       const before = full.albums.length;
       full.albums = full.albums.filter((album) => album.id !== albumId);
       return full.albums.length < before;
+    }),
+    // The engine never links import files (#639); the stubs exist so the
+    // fake stays a complete store double.
+    linkTrackFile: vi.fn(async (write: MusicTrackFileLinkWrite) => {
+      full.trackLinks.push(write);
+      return true;
+    }),
+    setAlbumAddedDate: vi.fn(async (albumId: string, addedAt: Date) => {
+      full.albumDates.push({ albumId, addedAt });
+      return true;
     }),
   };
   return store;
@@ -1305,5 +1334,104 @@ describe('runMusicImport — stale-track reconciliation (#293)', () => {
     expect(second.staleTracksRemoved).toBe(0);
     expect(store.state.tracks).toHaveLength(1);
     expect(store.state.tracks[0]?.trackNumber).toBe(1);
+  });
+});
+
+describe('runMusicImport — files an import linked (#639)', () => {
+  it('keeps a linked track’s grade and path when the sync refreshes it', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          // The sync's placed name: parses to the same tuple, but carries
+          // no bitrate token — the old code wrote the poorer grade and the
+          // server's path over the import's facts.
+          filePath: '/data/media/music/The Beatles - Please Please Me - 01 - Love Me Do.mp3',
+          episodeNumber: 1,
+          runTicks: 150_000_000,
+        }, { title: 'Love Me Do' }),
+      ],
+      artists: [{ id: 'artist-1', name: 'The Beatles', artistMbid: null }],
+      albums: [
+        { id: 'album-1', artistId: 'artist-1', title: 'Please Please Me', year: null, releaseGroupId: null },
+      ],
+      tracks: [
+        {
+          albumId: 'album-1',
+          discNumber: 1,
+          trackNumber: 1,
+          title: 'Love Me Do',
+          durationMs: 144_000,
+          // Graded from the release name at import (#639) — with the
+          // bitrate token the placed name no longer carries.
+          quality: { format: 'mp3', bitrateKbps: 320, gradedFrom: 'filename' },
+          mediaItemId: 'mi-1',
+          filePath: '/library/music/The Beatles/Please Please Me/01 - Love Me Do.mp3',
+          libraryFileId: 'lf-1',
+        },
+      ],
+    });
+    const summary = await runMusicImport(store);
+
+    // One row: the sync refreshes the media-server facts (title, duration,
+    // item link) and leaves the file's grade and path alone.
+    expect(store.state.tracks).toHaveLength(1);
+    expect(store.state.tracks[0]).toEqual({
+      albumId: 'album-1',
+      discNumber: 1,
+      trackNumber: 1,
+      title: 'Love Me Do',
+      durationMs: 15_000,
+      quality: { format: 'mp3', bitrateKbps: 320, gradedFrom: 'filename' },
+      mediaItemId: 'mi-1',
+      filePath: '/library/music/The Beatles/Please Please Me/01 - Love Me Do.mp3',
+      libraryFileId: 'lf-1',
+    });
+    expect(summary.staleTracksRemoved).toBe(0);
+  });
+
+  it('never removes a linked row the stale pass would prune', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', {
+          filePath: '/data/media/music/The Beatles - Please Please Me - 07 - Love Me Do.mp3',
+          episodeNumber: 7,
+        }, { title: 'Love Me Do' }),
+      ],
+      artists: [{ id: 'artist-1', name: 'The Beatles', artistMbid: null }],
+      albums: [
+        { id: 'album-1', artistId: 'artist-1', title: 'Please Please Me', year: null, releaseGroupId: null },
+      ],
+      tracks: [
+        {
+          albumId: 'album-1',
+          discNumber: 1,
+          // The import's row at the file's OLD position — the item link
+          // the FK kept and the file link the import wrote (#639).
+          trackNumber: 5,
+          title: 'Love Me Do',
+          durationMs: null,
+          quality: null,
+          mediaItemId: 'mi-1',
+          filePath: '/library/music/The Beatles/Please Please Me/05 - Love Me Do.mp3',
+          libraryFileId: 'lf-1',
+        },
+      ],
+    });
+    const summary = await runMusicImport(store);
+
+    // The item re-attributed to track 7: a new row upserts under the new
+    // tuple; the linked row at the old tuple survives — the stale pass
+    // deleting it would undo the import.
+    expect(summary.staleTracksRemoved).toBe(0);
+    expect(store.state.tracks).toHaveLength(2);
+    expect(store.state.tracks[0]).toMatchObject({
+      trackNumber: 5,
+      mediaItemId: 'mi-1',
+      libraryFileId: 'lf-1',
+    });
+    expect(store.state.tracks[1]).toMatchObject({
+      trackNumber: 7,
+      mediaItemId: 'mi-1',
+    });
   });
 });

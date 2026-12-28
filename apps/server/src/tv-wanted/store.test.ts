@@ -26,7 +26,9 @@ describe('tv wanted store — missingEpisodeIds', () => {
     expect(ids).toEqual(['ep-1', 'ep-2']);
     expect(queries).toHaveLength(1);
     expect(queries[0]?.sql).toContain(
-      'not ("tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null)',
+      'not ("tv_episodes"."media_item_id" is not null or ("tv_episodes"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "tv_episodes"."library_file_id" ' +
+        'and lf.gone_at is not null))))',
     );
     // Episode numbers are stored as text.
     expect(queries[0]?.params).toEqual(['series-1', 3, '1', '2']);

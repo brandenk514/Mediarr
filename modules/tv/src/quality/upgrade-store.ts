@@ -25,7 +25,7 @@ import {
   seriesArtworkUrls,
   type TvMissingEpisodeRow,
 } from '../calendar/store.js';
-import { tvEpisodeHasFile } from '../library/has-file.js';
+import { libraryFileGone, tvEpisodeHasFile } from '../library/has-file.js';
 import { isUpgrade, preferredQuality } from './grade.js';
 
 /**
@@ -163,6 +163,9 @@ export function createTvUpgradeStore(db: MediarrDb): TvUpgradeStore {
             monitored: schema.tvEpisodes.monitored,
             mediaItemId: schema.tvEpisodes.mediaItemId,
             filePath: schema.tvEpisodes.filePath,
+            // The gone mark of the episode's library file (#639 review):
+            // the row keeps the missing-episode shape whole.
+            libraryFileGone: libraryFileGone(schema.tvEpisodes.libraryFileId),
             quality,
           })
           .from(schema.tvEpisodes)
