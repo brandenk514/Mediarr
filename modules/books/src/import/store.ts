@@ -54,6 +54,26 @@ export interface BookEditionWrite {
   isbn13: string | null;
 }
 
+/**
+ * The edition row of an imported download (#639): what the link step
+ * writes when a placed file resolves to a tracked book. One file owns one
+ * row — the engine's rule — but keyed by the file, since editions carry
+ * no unique tuple. The ISBNs and the edition key stay for the provider
+ * paths to fill.
+ */
+export interface BookEditionFileLinkWrite {
+  bookId: string;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+  /** Extension-derived format token; null when the extension doesn't parse. */
+  format: string | null;
+  /** Graded from the release name (#639); null when unparseable. */
+  quality: BookFileQuality | null;
+  addedAt: Date;
+}
+
 export interface BooksImportStore {
   /** Every book item under libraries mapped to the 'books' module. */
   listBookItems(): Promise<BooksImportItemRow[]>;
@@ -74,6 +94,13 @@ export interface BooksImportStore {
   /** Insert-or-refresh the edition linked to one media item; re-imports
    *  update the same row instead of duplicating. */
   upsertEdition(write: BookEditionWrite): Promise<void>;
+  /**
+   * Inserts the edition row a placed file owns (#639): one file owns one
+   * row, the engine's rule — but keyed by the file, since editions carry
+   * no unique tuple. A file that is already linked is a no-op, so a re-run
+   * changes nothing. Resolves true when THIS call wrote the row.
+   */
+  linkEditionFile(write: BookEditionFileLinkWrite): Promise<boolean>;
   /**
    * The edition currently linked to one media item, with its book (#293):
    * the engine reads this BEFORE upserting, so a re-link that moves an
@@ -264,6 +291,28 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
         // existing rows, like music's #41).
         quality: write.quality,
       });
+    },
+
+    async linkEditionFile(write) {
+      // The file link is the key (#639): a row that holds this file already
+      // is the link, and a re-run must not duplicate the edition.
+      const [existing] = await db
+        .select({ id: schema.bookEditions.id })
+        .from(schema.bookEditions)
+        .where(eq(schema.bookEditions.libraryFileId, write.libraryFileId))
+        .limit(1);
+      if (existing !== undefined) {
+        return false;
+      }
+      await db.insert(schema.bookEditions).values({
+        bookId: write.bookId,
+        libraryFileId: write.libraryFileId,
+        filePath: write.filePath,
+        format: write.format,
+        quality: write.quality,
+        addedAt: write.addedAt,
+      });
+      return true;
     },
 
     async findEditionByMediaItem(mediaItemId) {

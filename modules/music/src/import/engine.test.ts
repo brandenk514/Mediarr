@@ -6,6 +6,7 @@ import type {
   MusicContainerItemRow,
   MusicImportItemRow,
   MusicImportStore,
+  MusicTrackFileLinkWrite,
 } from './store.js';
 
 interface FakeArtist {
@@ -63,6 +64,10 @@ interface FakeState {
     mediaItemId: string;
     filePath: string;
   }>;
+  /** Import-time file links (#639); the engine never writes these. */
+  trackLinks: MusicTrackFileLinkWrite[];
+  /** Album add dates the link step sets (#638); the engine never sets these. */
+  albumDates: Array<{ albumId: string; addedAt: Date }>;
 }
 
 function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: FakeState } {
@@ -77,6 +82,8 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
     artistMbidBackfills: [],
     albumMbidBackfills: [],
     writes: [],
+    trackLinks: [],
+    albumDates: [],
     ...state,
   };
   let nextArtistId = 1;
@@ -188,6 +195,16 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
       const before = full.albums.length;
       full.albums = full.albums.filter((album) => album.id !== albumId);
       return full.albums.length < before;
+    }),
+    // The engine never links import files (#639); the stubs exist so the
+    // fake stays a complete store double.
+    linkTrackFile: vi.fn(async (write: MusicTrackFileLinkWrite) => {
+      full.trackLinks.push(write);
+      return true;
+    }),
+    setAlbumAddedDate: vi.fn(async (albumId: string, addedAt: Date) => {
+      full.albumDates.push({ albumId, addedAt });
+      return true;
     }),
   };
   return store;

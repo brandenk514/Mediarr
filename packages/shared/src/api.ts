@@ -335,6 +335,12 @@ export type LibraryFileState = z.infer<typeof LIBRARY_FILE_STATE>;
 export const LIBRARY_FILE_REASON = z.enum([
   /** Its name, or that of a folder it is in, is not valid UTF-8, so it cannot be opened. */
   'name_not_utf8',
+  /**
+   * An import placed it, but nothing it named is tracked — the title is
+   * not in the library, or matches more than one row (#639). Identification
+   * from the file's name and tags (#640-#643) is what settles these.
+   */
+  'no_tracked_match',
 ]);
 export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
 

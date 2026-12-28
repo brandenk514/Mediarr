@@ -116,6 +116,35 @@ export function createMemoryStore(): TestStore {
         });
       }
     },
+    async recordPlaced(file, seenAt) {
+      const existing = at(file.rootFolderId, file.path);
+      if (existing !== undefined) {
+        Object.assign(existing, file, {
+          lastSeenAt: seenAt,
+          missingSince: null,
+          goneAt: null,
+        });
+        return existing.id;
+      }
+      const id = randomUUID();
+      files.set(id, {
+        id,
+        ...file,
+        state: 'new',
+        reason: null,
+        firstSeenAt: seenAt,
+        lastSeenAt: seenAt,
+        missingSince: null,
+        goneAt: null,
+      });
+      return id;
+    },
+    async setPlacedState(id, state, reason) {
+      const file = files.get(id);
+      if (file === undefined || file.state === 'ignored') return;
+      file.state = state;
+      file.reason = reason;
+    },
     async mark({ rootFolder, missing, gone, startedAt }) {
       const current = folders.get(rootFolder.id);
       if (current?.path !== rootFolder.path || current.moduleId !== rootFolder.moduleId) return false;

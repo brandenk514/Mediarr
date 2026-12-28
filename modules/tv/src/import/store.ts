@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { TvEpisodeQuality } from '@mediarr/shared';
 import { replaceSeriesTmdbId } from '../series/replace-tmdb-id.js';
@@ -56,6 +56,24 @@ export interface TvEpisodeWrite {
   quality: TvEpisodeQuality | null;
 }
 
+/**
+ * The file slot of an imported download (#639): what the link step writes
+ * when a placed file resolves to tracked episodes. The add date is the
+ * import moment, and it only lands while the row carries no date.
+ */
+export interface TvEpisodeFileLinkWrite {
+  seasonId: string;
+  /** Text episode number: multi-episode files write one row per number. */
+  episodeNumber: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+  /** Graded from the release name (#639); null when no tokens parse. */
+  quality: TvEpisodeQuality | null;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  addedAt: Date;
+}
+
 /** An episode row currently linked to a synced item. */
 export interface TvEpisodeLinkRow {
   id: string;
@@ -89,6 +107,15 @@ export interface TvImportStore {
   createSeason(seriesId: string, seasonNumber: number): Promise<TvSeriesRow>;
   /** Insert-or-update by (seasonId, episodeNumber); re-imports refresh the file link. */
   upsertEpisode(row: TvEpisodeWrite): Promise<void>;
+  /**
+   * Links a file an import just placed (#639): insert-or-refresh the file
+   * slot by (seasonId, episodeNumber), like upsertEpisode — but for the
+   * file, never touching title or mediaItemId, which stay the sync
+   * engine's. The add date is set at the first link and never moved; a row
+   * already pointing at this file is left alone, so a re-run changes
+   * nothing. Resolves true when THIS call wrote the link.
+   */
+  linkEpisodeFile(row: TvEpisodeFileLinkWrite): Promise<boolean>;
   /** Every episode row linked to a synced item. */
   listEpisodeLinks(): Promise<TvEpisodeLinkRow[]>;
   /** Drops the file state of rows whose item no longer covers them; empty input is a no-op. */
@@ -241,6 +268,34 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
             quality: row.quality,
           },
         });
+    },
+
+    async linkEpisodeFile(row) {
+      const written = await db
+        .insert(schema.tvEpisodes)
+        .values({
+          seasonId: row.seasonId,
+          episodeNumber: row.episodeNumber,
+          addedAt: row.addedAt,
+          filePath: row.filePath,
+          quality: row.quality,
+          libraryFileId: row.libraryFileId,
+        })
+        .onConflictDoUpdate({
+          target: [schema.tvEpisodes.seasonId, schema.tvEpisodes.episodeNumber],
+          set: {
+            // The date is set at the first link and never moved (#639).
+            // The driver takes the bound date as an ISO string (postgres-js).
+            addedAt: sql`coalesce(${schema.tvEpisodes.addedAt}, ${row.addedAt.toISOString()}::timestamptz)`,
+            filePath: row.filePath,
+            quality: row.quality,
+            libraryFileId: row.libraryFileId,
+          },
+          // A re-run finds the row already pointing at this file.
+          setWhere: sql`${schema.tvEpisodes.libraryFileId} is distinct from ${row.libraryFileId}`,
+        })
+        .returning({ id: schema.tvEpisodes.id });
+      return written.length > 0;
     },
 
     async listEpisodeLinks() {

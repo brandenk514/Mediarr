@@ -41,12 +41,14 @@ export {
 } from './import/engine.js';
 export {
   createMovieImportStore,
+  type MovieFileLinkWrite,
   type MovieFileWrite,
   type MovieImportItemRow,
   type MovieImportStore,
   type MovieRow,
 } from './import/store.js';
 export { parseMovieQuality, parseMovieTitle, parseMovieYear } from './import/filename.js';
+export { linkImportedMovieFile, type ImportedMovieFileLink } from './import/link.js';
 export {
   reportedReleaseDates,
   runMovieMetadataRefresh,

@@ -11,6 +11,11 @@ import {
   indexLooseTrackNumbers,
   musicFolderKey,
 } from '@mediarr/module-music';
+import {
+  linkPlacedFiles,
+  type PlacedFileLinkInput,
+  type PlacementLinkDeps,
+} from './placement-link.js';
 import type { DownloadClientFile } from '../download-clients/clients.js';
 import type { DownloadClientService } from '../download-clients/service.js';
 import type { DownloadGrabRow, DownloadGrabStore } from '../grabs/store.js';
@@ -66,7 +71,7 @@ import type { DownloadImportRow, DownloadImportStore } from './store.js';
  */
 const LINK_FALLBACK_CODES = new Set(['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'ENOSYS']);
 
-export interface DownloadImportDeps {
+export interface DownloadImportDeps extends PlacementLinkDeps {
   /** The download-client service: lists configured clients and their torrents. */
   clientService: Pick<DownloadClientService, 'list' | 'listTorrents' | 'listTorrentFiles'>;
   importStore: DownloadImportStore;
@@ -81,7 +86,6 @@ export interface DownloadImportDeps {
     music: () => Promise<string | null>;
     books: () => Promise<string | null>;
   };
-  fsOps: FsOps;
   /** Enqueues a module.sync sweep after successful placements. */
   enqueueModuleSync: () => Promise<string>;
   /**
@@ -139,6 +143,8 @@ interface TorrentImportContext {
   rootFolderMonitor: Pick<RootFolderMonitor, 'check'>;
   /** The grab-scope lookups (#280): the album/book names a grab recorded. */
   grabStore: Pick<DownloadGrabStore, 'findAlbumScope' | 'findBookScope'>;
+  /** What placed files are recorded and linked with (#639). */
+  placement: PlacementLinkDeps;
   logger: DownloadImportLogger;
 }
 
@@ -466,6 +472,12 @@ async function importTorrent(
   let filesImported = 0;
   let filesSkipped = 0;
   let duplicateSkips = 0;
+  /**
+   * What landed — or was already in place — and gets recorded and linked
+   * (#639). A file placed before a conflict or an IO failure stays; the
+   * re-run finds it as a duplicate and links it there.
+   */
+  const placed: PlacedFileLinkInput[] = [];
   const looseNumbers = indexLooseTrackNumbers(files.map((file) => file.clientPath));
 
   try {
@@ -476,13 +488,14 @@ async function importTorrent(
       // rules read the torrent's own directories, and musicPath tells the
       // music parser when the folder above is the download directory.
       const attributionPath = moduleId === 'books' ? file.torrentPath : file.clientPath;
+      const musicPath = {
+        releaseFolder: isInTopFolder(file),
+        folderNumbers: looseNumbers.get(musicFolderKey(file.clientPath)),
+      };
       const target = planTarget(moduleId, attributionPath, rootFolder.path, format, {
         musicScope,
         bookScope,
-        musicPath: {
-          releaseFolder: isInTopFolder(file),
-          folderNumbers: looseNumbers.get(musicFolderKey(file.clientPath)),
-        },
+        musicPath,
       });
       if (target === null) {
         // The layout can't attribute this file (a sample, a loose file):
@@ -507,8 +520,12 @@ async function importTorrent(
           };
         }
         // Equal size at the target: already imported (idempotent re-run).
+        // It still gets recorded and linked (#639): an attempt that died
+        // before the link step is repaired here, and the link's guards
+        // make a row that already points at the file a no-op.
         filesSkipped += 1;
         duplicateSkips += 1;
+        placed.push({ placedPath: targetPath, releasePath: file.clientPath, attributionPath, musicPath });
         continue;
       }
       // Checked before mkdir: a download folder this server can't see must
@@ -529,6 +546,7 @@ async function importTorrent(
         }
       }
       filesImported += 1;
+      placed.push({ placedPath: targetPath, releasePath: file.clientPath, attributionPath, musicPath });
     }
   } catch {
     // Placement IO failed (a save path this server can't see, a disk
@@ -543,6 +561,31 @@ async function importTorrent(
       'Download import placement failed',
     );
     return { status: 'failed', reason: 'io_error', moduleId, filesImported, filesSkipped };
+  }
+
+  // #639: record what landed in library_files and link it to the rows it
+  // names, so the library shows the import's work right away — without a
+  // media server. The step is best-effort per file inside (the placement is
+  // the outcome), and it asks for scans of the folders the files landed in.
+  if (placed.length > 0) {
+    await linkPlacedFiles(
+      context.placement,
+      {
+        moduleId,
+        rootFolderId: rootFolder.id,
+        rootPath: rootFolder.path,
+        musicScope,
+        bookScope,
+        seriesId: grab?.seriesId ?? null,
+        movieId: grab?.movieId ?? null,
+        // The album and book ids only ride when their scope lookup proved
+        // the row — the placement's own authority rule (#280).
+        albumId: musicScope !== null ? (grab?.albumId ?? null) : null,
+        bookId: bookScope !== null ? (grab?.bookId ?? null) : null,
+      },
+      placed,
+      context.logger,
+    );
   }
 
   if (filesImported === 0) {
@@ -589,6 +632,12 @@ async function buildContext(
     rootFolders,
     rootFolderMonitor: deps.rootFolderMonitor,
     grabStore: deps.grabStore,
+    placement: {
+      fsOps: deps.fsOps,
+      linkStores: deps.linkStores,
+      libraryFiles: deps.libraryFiles,
+      scanFolder: deps.scanFolder,
+    },
     logger,
   };
 }

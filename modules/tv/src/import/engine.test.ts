@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runTvImport } from './engine.js';
-import type { TvEpisodeWrite, TvImportItemRow, TvImportStore } from './store.js';
+import type {
+  TvEpisodeFileLinkWrite,
+  TvEpisodeWrite,
+  TvImportItemRow,
+  TvImportStore,
+} from './store.js';
 
 /** A stored row: file links go null when the import clears them. */
 type FakeEpisode = Omit<TvEpisodeWrite, 'mediaItemId' | 'filePath'> & {
@@ -17,10 +22,20 @@ interface FakeState {
   series: Array<{ id: string; title: string; tmdbId: number | null }>;
   seasons: Array<{ id: string; seriesId: string; seasonNumber: number }>;
   episodes: FakeEpisode[];
+  /** Import-time file links (#639); the engine never writes these. */
+  episodeLinks: TvEpisodeFileLinkWrite[];
 }
 
 function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: FakeState } {
-  const full: FakeState = { items: [], seriesItems: [], series: [], seasons: [], episodes: [], ...state };
+  const full: FakeState = {
+    items: [],
+    seriesItems: [],
+    series: [],
+    seasons: [],
+    episodes: [],
+    episodeLinks: [],
+    ...state,
+  };
   let nextId = 1;
   const store: TvImportStore & { state: FakeState } = {
     state: full,
@@ -89,6 +104,12 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
           Object.assign(episode, { mediaItemId: null, addedAt: null, filePath: null, quality: null });
         }
       }
+    }),
+    // The engine never links import files (#639); the stub exists so the
+    // fake stays a complete store double.
+    linkEpisodeFile: vi.fn(async (row: TvEpisodeFileLinkWrite) => {
+      full.episodeLinks.push(row);
+      return true;
     }),
   };
   return store;

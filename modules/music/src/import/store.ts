@@ -71,6 +71,26 @@ export interface MusicTrackWrite {
   filePath: string;
 }
 
+/**
+ * The file slot of an imported download (#639): what the link step writes
+ * when a placed file resolves to a tracked album. mediaItemId stays the
+ * sync engine's; the track carries no date of its own — the album does.
+ */
+export interface MusicTrackFileLinkWrite {
+  albumId: string;
+  discNumber: number;
+  /** Null when the release name carries no position: no tuple to key on. */
+  trackNumber: number | null;
+  /** Null when the release name carries none: a stored title is kept. */
+  title: string | null;
+  /** Graded from the release name (#639); null when the extension doesn't parse. */
+  quality: MusicFileQuality | null;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+}
+
 export interface MusicImportStore {
   /** Every audio item under libraries mapped to the 'music' module. */
   listMusicAudioItems(): Promise<MusicImportItemRow[]>;
@@ -123,6 +143,21 @@ export interface MusicImportStore {
   /** Insert-or-update by (albumId, discNumber, trackNumber); re-imports
    *  refresh the file link instead of duplicating rows. */
   upsertTrack(write: MusicTrackWrite): Promise<void>;
+  /**
+   * Links a file an import just placed (#639). A track number forms the
+   * tuple like upsertTrack — but for the file, never touching mediaItemId,
+   * and a row already pointing at this file is left alone, so a re-run
+   * changes nothing. Without one there is no tuple to key on: the file
+   * link is, and the row is inserted once. Resolves true when THIS call
+   * wrote a track row.
+   */
+  linkTrackFile(write: MusicTrackFileLinkWrite): Promise<boolean>;
+  /**
+   * Sets an album's add date when it carries none (#639): the first file
+   * link dates the album — albums carry the date, the tracks the files —
+   * and a later file never re-dates it. Resolves true when THIS call wrote.
+   */
+  setAlbumAddedDate(albumId: string, addedAt: Date): Promise<boolean>;
   /**
    * Deletes the stale track rows of one media item (#293): rows linked to
    * the item whose (album, disc, track) tuple no longer matches the item's
@@ -405,6 +440,71 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
             filePath: write.filePath,
           },
         });
+    },
+
+    async linkTrackFile(write) {
+      if (write.trackNumber === null) {
+        // No tuple to conflict on: the file link is the only key (#639),
+        // and a row that holds this file already is the link.
+        const [existing] = await db
+          .select({ id: schema.musicTracks.id })
+          .from(schema.musicTracks)
+          .where(eq(schema.musicTracks.libraryFileId, write.libraryFileId))
+          .limit(1);
+        if (existing !== undefined) {
+          return false;
+        }
+        await db.insert(schema.musicTracks).values({
+          albumId: write.albumId,
+          discNumber: write.discNumber,
+          trackNumber: null,
+          title: write.title,
+          quality: write.quality,
+          libraryFileId: write.libraryFileId,
+          filePath: write.filePath,
+        });
+        return true;
+      }
+      const written = await db
+        .insert(schema.musicTracks)
+        .values({
+          albumId: write.albumId,
+          discNumber: write.discNumber,
+          trackNumber: write.trackNumber,
+          title: write.title,
+          quality: write.quality,
+          libraryFileId: write.libraryFileId,
+          filePath: write.filePath,
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.musicTracks.albumId,
+            schema.musicTracks.discNumber,
+            schema.musicTracks.trackNumber,
+          ],
+          set: {
+            quality: write.quality,
+            libraryFileId: write.libraryFileId,
+            filePath: write.filePath,
+            // A title parsed from the release name refreshes the row; one
+            // the name doesn't carry keeps what is stored (the books
+            // store's fill-never-wipe rule).
+            ...(write.title === null ? {} : { title: write.title }),
+          },
+          // A re-run finds the row already pointing at this file.
+          setWhere: sql`${schema.musicTracks.libraryFileId} is distinct from ${write.libraryFileId}`,
+        })
+        .returning({ id: schema.musicTracks.id });
+      return written.length > 0;
+    },
+
+    async setAlbumAddedDate(albumId, addedAt) {
+      const updated = await db
+        .update(schema.musicAlbums)
+        .set({ addedAt })
+        .where(and(eq(schema.musicAlbums.id, albumId), isNull(schema.musicAlbums.addedAt)))
+        .returning({ id: schema.musicAlbums.id });
+      return updated.length > 0;
     },
 
     async deleteStaleTracksForItem(mediaItemId, albumId, discNumber, trackNumber) {

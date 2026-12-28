@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
 
@@ -41,6 +41,22 @@ export interface MovieFileWrite {
   quality: MovieFileQuality | null;
 }
 
+/**
+ * The file slot of an imported download (#639): what the link step writes
+ * when a placed file resolves to a tracked movie. The add date is the
+ * import moment, and it only lands while the row carries no date.
+ */
+export interface MovieFileLinkWrite {
+  movieId: string;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+  /** Graded from the release name (#639); null when no tokens parse. */
+  quality: MovieFileQuality | null;
+  addedAt: Date;
+}
+
 export interface MovieImportStore {
   /** Every movie item under libraries mapped to the 'movies' module. */
   listMovieItems(): Promise<MovieImportItemRow[]>;
@@ -54,6 +70,16 @@ export interface MovieImportStore {
   }): Promise<MovieRow>;
   /** Writes the file state onto an existing movie row. */
   updateMovieFile(write: MovieFileWrite): Promise<void>;
+  /**
+   * Links a file an import just placed (#639): the file slot takes the
+   * placed path and its grade, and the row gains the library_files link.
+   * mediaItemId stays the sync engine's. The add date is set at the first
+   * link and never moved — a better file replaces the link without
+   * re-dating the movie — and a row that already points at this file is
+   * left alone, so a re-run changes nothing. Resolves true when THIS call
+   * wrote the link.
+   */
+  linkImportedFile(write: MovieFileLinkWrite): Promise<boolean>;
   /**
    * Fills a TMDB id the row lacks (#357): set-when-null, so a refresh or
    * manual edit that set the id first is never overwritten. Returns false —
@@ -139,6 +165,28 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
           quality: write.quality,
         })
         .where(eq(schema.movies.id, write.movieId));
+    },
+
+    async linkImportedFile(write) {
+      const updated = await db
+        .update(schema.movies)
+        .set({
+          filePath: write.filePath,
+          quality: write.quality,
+          libraryFileId: write.libraryFileId,
+          // The date is set at the first link and never moved (#639). The
+          // driver takes the bound date as an ISO string (postgres-js).
+          addedAt: sql`coalesce(${schema.movies.addedAt}, ${write.addedAt.toISOString()}::timestamptz)`,
+        })
+        .where(
+          and(
+            eq(schema.movies.id, write.movieId),
+            // A re-run finds the row already pointing at this file.
+            sql`${schema.movies.libraryFileId} is distinct from ${write.libraryFileId}`,
+          ),
+        )
+        .returning({ id: schema.movies.id });
+      return updated.length > 0;
     },
 
     async backfillMovieTmdbId(movieId, tmdbId) {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BookFileQuality } from '@mediarr/shared';
 import { runBooksImport } from './engine.js';
 import type {
+  BookEditionFileLinkWrite,
   BookEditionWrite,
   BooksImportItemRow,
   BooksImportStore,
@@ -37,6 +38,8 @@ interface FakeState {
   books: FakeBook[];
   editions: FakeEdition[];
   writes: BookEditionWrite[];
+  /** Import-time file links (#639); the engine never writes these. */
+  editionLinks: BookEditionFileLinkWrite[];
 }
 
 function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: FakeState } {
@@ -46,6 +49,7 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
     books: [],
     editions: [],
     writes: [],
+    editionLinks: [],
     ...state,
   };
   // Counters continue past any pre-seeded rows (authored as author-1,
@@ -142,6 +146,12 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
         isbn10: write.isbn10,
         isbn13: write.isbn13,
       });
+    }),
+    // The engine never links import files (#639); the stub exists so the
+    // fake stays a complete store double.
+    linkEditionFile: vi.fn(async (write: BookEditionFileLinkWrite) => {
+      full.editionLinks.push(write);
+      return true;
     }),
     findEditionByMediaItem: vi.fn(async (mediaItemId: string) => {
       const match =
