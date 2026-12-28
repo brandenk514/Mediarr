@@ -20,6 +20,7 @@ import { setupMediaServers } from './setup/media-servers.js';
 import { setupModules } from './setup/modules.js';
 import { setupMovies } from './setup/movies.js';
 import { setupMusic } from './setup/music.js';
+import { setupPlayback } from './setup/playback.js';
 import { setupRootFolders } from './setup/root-folders.js';
 import { setupSearch } from './setup/search.js';
 import { setupStats } from './setup/stats.js';
@@ -72,6 +73,7 @@ export function createApp(deps: AppDeps): Express {
   setupDownloads(routes, deps);
   setupRootFolders(routes, deps);
   setupLibraryScans(routes, deps);
+  setupPlayback(routes, deps);
   setupTv(routes, deps);
   setupMovies(routes, deps);
   setupMusic(routes, deps);

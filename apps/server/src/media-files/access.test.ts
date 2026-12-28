@@ -52,6 +52,30 @@ async function codeOf(promise: Promise<unknown>): Promise<string> {
 }
 
 describe('createMediaFileAccess', () => {
+  it('reads a part of an open file, in the turn of its root folder', async () => {
+    const folders: string[] = [];
+    let broken = false;
+    const gate: FsGate = {
+      async run(folder, task) {
+        folders.push(folder);
+        if (broken) throw new FsGateError('unresponsive');
+        return task();
+      },
+    };
+    const file = await accessTo(media, gate).open(join(media, 'Show', 'S01E01.mkv'));
+    try {
+      const target = Buffer.alloc(10);
+      await expect(file.read(target, 2)).resolves.toBe(3);
+      expect(target.toString('utf8', 0, 3)).toBe('deo');
+      await expect(file.read(target, 5)).resolves.toBe(0);
+      expect(folders).toEqual([media, media, media]);
+      broken = true;
+      expect(await codeOf(file.read(target, 0))).toBe('folder_unresponsive');
+    } finally {
+      await file.handle.close();
+    }
+  });
+
   it('returns the real path and the facts of a file in a root folder', async () => {
     const file = join(media, 'Show', 'S01E01.mkv');
     await expect(accessTo(media).resolve(file)).resolves.toMatchObject({

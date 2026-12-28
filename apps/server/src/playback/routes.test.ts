@@ -1,0 +1,319 @@
+/** Real files over real HTTP, with the request log and the traffic figures in front. */
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readdir, readlink, realpath, rm, truncate, utimes, writeFile } from 'node:fs/promises';
+import { get as httpGet, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Writable } from 'node:stream';
+import cookieParser from 'cookie-parser';
+import express from 'express';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_COOKIE } from '@mediarr/shared';
+import { requireAuth } from '../auth/middleware.js';
+import {
+  bumpAuthEpoch,
+  createSession,
+  destroySession,
+  type SessionStore,
+} from '../auth/sessions.js';
+import type { FileDetails } from '../library-details/details.js';
+import { createApiTrafficMetrics } from '../lib/api-traffic.js';
+import { createRequestLogging } from '../lib/request-logging.js';
+import { createMediaFileAccess } from '../media-files/access.js';
+import { createFsGate } from '../media-files/fs-gate.js';
+import { playbackRoutes } from './routes.js';
+import { createPlaybackService } from './service.js';
+import { createPlaybackSessions } from './sessions.js';
+
+/* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
+
+const TITLE = '00000000-0000-4000-8000-000000000001';
+const SIZE = 3 * 1024 * 1024 + 7;
+const CONTENT = randomBytes(SIZE);
+/** Larger than what the sockets on the way hold, so a stream of it has to wait. */
+const LARGE = 200 * 1024 * 1024;
+
+let folder: string;
+let film: string;
+let server: Server;
+let base: string;
+let store: SessionStore;
+let lines: string[];
+let allowed: boolean;
+let traffic: ReturnType<typeof createApiTrafficMetrics>;
+
+beforeEach(async () => {
+  folder = await realpath(await mkdtemp(join(tmpdir(), 'mediarr-secret-place-')));
+  film = join(folder, 'Film.mp4');
+  await writeFile(film, CONTENT);
+  allowed = true;
+  lines = [];
+  const entries = new Map<string, string>();
+  store = {
+    get: async (key) => entries.get(key) ?? null,
+    set: async (key, value) => void entries.set(key, value),
+    del: async (key) => void entries.delete(key),
+  };
+  const access = createMediaFileAccess({
+    rootFolderStore: {
+      list: async () => [{ id: 'r', moduleId: 'movies', path: folder, createdAt: new Date(0) }],
+    },
+    gate: createFsGate(),
+  });
+  const details = {
+    ...{ container: 'mp4', durationMs: 1000, bitRate: 1, audio: [], subtitles: [], tags: null },
+    video: {
+      ...{ index: 0, codec: 'h264', width: 2, height: 2, pixelFormat: 'yuv420p' },
+      ...{ bitDepth: 8, hdr: null, dolbyVision: null },
+    },
+  } as unknown as FileDetails;
+  const sessions = createPlaybackSessions();
+  const mayOpenModule = async () => allowed;
+  const logger = pino(
+    { level: 'info' },
+    new Writable({
+      write(chunk, _encoding, callback) {
+        lines.push(String(chunk));
+        callback();
+      },
+    }),
+  );
+  traffic = createApiTrafficMetrics();
+  const app = express();
+  app.use(createRequestLogging(logger));
+  app.use(traffic.middleware);
+  app.use(cookieParser());
+  app.use(express.json());
+  app.use(
+    '/api/v1/playback',
+    requireAuth(store),
+    playbackRoutes({
+      service: createPlaybackService({
+        store: {
+          files: async () => [
+            {
+              ...{ id: 'f', rootPath: folder, path: 'Film.mp4', size: 0, modifiedAt: new Date(0) },
+              ...{ inode: '1', device: '1', gone: false },
+            },
+          ],
+        },
+        reader: { read: async () => ({ details }), details: async () => ({ details }) },
+        access,
+        sessions,
+        mayOpenModule,
+      }),
+      sessions,
+      access,
+      mayOpenModule,
+      logger,
+      recheckMs: 20,
+    }),
+  );
+  server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await rm(folder, { recursive: true, force: true });
+});
+
+async function signIn(userId = 'anna') {
+  const { token } = await createSession(store, {
+    ...{ userId, username: userId, role: 'user' as const, epoch: '0' },
+  });
+  return { token, cookie: `${SESSION_COOKIE}=${token}` };
+}
+
+function call(method: string, path: string, cookie?: string, body?: unknown) {
+  return fetch(base + path, {
+    method,
+    headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function start(cookie: string): Promise<{ id: string; streamUrl: string }> {
+  const res = await call('POST', '/api/v1/playback/sessions', cookie, {
+    title: { type: 'movie', id: TITLE },
+    formats: [{ container: 'mp4', video: [{ codec: 'h264', maxBitDepth: 8 }], audio: ['aac'] }],
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { id: string; streamUrl: string };
+}
+
+function stream(url: string, cookie: string, headers: Record<string, string> = {}, method = 'GET') {
+  return fetch(base + url, { method, headers: { cookie, ...headers } });
+}
+
+/** A client that takes the headers and then nothing, like a paused player. */
+function paused(url: string, cookie: string): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    httpGet(base + url, { headers: { cookie } }, (res) => {
+      res.on('error', () => undefined);
+      resolve(res);
+    }).on('error', reject);
+  });
+}
+
+/** Whether this process has the film open. */
+async function isOpen(): Promise<boolean> {
+  for (const fd of await readdir('/proc/self/fd')) {
+    if ((await readlink(`/proc/self/fd/${fd}`).catch(() => '')) === film) return true;
+  }
+  return false;
+}
+
+const closes = (res: IncomingMessage) =>
+  new Promise<void>((resolve) => res.once('close', () => resolve()).resume());
+
+describe('streaming', () => {
+  it.each([
+    ['the start', 'bytes=0-99', 0, 99],
+    ['the middle', 'bytes=1048570-2097160', 1_048_570, 2_097_160],
+    ['the end', 'bytes=-7', SIZE - 7, SIZE - 1],
+    ['everything from a point on', 'bytes=3000000-', 3_000_000, SIZE - 1],
+    ['more than there is', 'bytes=3145730-99999999', 3_145_730, SIZE - 1],
+  ])('sends %s', async (_name, range, from, to) => {
+    const { cookie } = await signIn();
+    const res = await stream((await start(cookie)).streamUrl, cookie, { range });
+    expect(res.status).toBe(206);
+    expect(res.headers.get('content-range')).toBe(`bytes ${from}-${to}/${SIZE}`);
+    expect(res.headers.get('content-length')).toBe(String(to - from + 1));
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(body.equals(CONTENT.subarray(from, to + 1))).toBe(true);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['no range', {}],
+    ['another unit', { range: 'lines=1-2' }],
+    ['several parts', { range: 'bytes=0-1,9-10' }],
+  ])(
+    'sends the whole file for %s',
+    async (_name, headers) => {
+      const { cookie } = await signIn();
+      const res = await stream((await start(cookie)).streamUrl, cookie, headers);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('video/mp4');
+      expect(res.headers.get('accept-ranges')).toBe('bytes');
+      expect(res.headers.get('x-accel-buffering')).toBe('no');
+      expect(Buffer.from(await res.arrayBuffer()).equals(CONTENT)).toBe(true);
+    },
+  );
+
+  it('answers 416 for a part beyond the end', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie);
+    const res = await stream(streamUrl, cookie, { range: `bytes=${SIZE}-` });
+    expect(res.status).toBe(416);
+    expect(res.headers.get('content-range')).toBe(`bytes */${SIZE}`);
+  });
+
+  it('sends a part only of the version the client knows', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie);
+    const head = await stream(streamUrl, cookie, {}, 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(SIZE));
+    const etag = head.headers.get('etag')!;
+    const part = (condition: string) =>
+      stream(streamUrl, cookie, { range: 'bytes=0-9', 'if-range': condition });
+    expect((await part(etag)).status).toBe(206);
+    expect((await part('"other"')).status).toBe(200);
+    expect((await stream(streamUrl, cookie, { 'if-none-match': etag, 'cache-control': 'max-age=0' })).status).toBe(304);
+  });
+
+  it('refuses a file that was replaced since playing started', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie);
+    await utimes(film, 1, 1);
+    const res = await stream(streamUrl, cookie);
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({ error: 'file_changed' });
+  });
+
+  it('tells a user nothing about a file that is gone', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie);
+    await rm(film);
+    const res = await stream(streamUrl, cookie);
+    expect(res.status).toBe(503);
+    await expect(res.json()).resolves.toEqual({ error: 'file_unreachable' });
+  });
+});
+
+describe('who may stream', () => {
+  it('turns signed-out callers away', async () => {
+    const { cookie } = await signIn();
+    const { id, streamUrl } = await start(cookie);
+    expect((await call('GET', streamUrl)).status).toBe(401);
+    expect((await call('POST', '/api/v1/playback/sessions')).status).toBe(401);
+    expect((await call('DELETE', `/api/v1/playback/sessions/${id}`)).status).toBe(401);
+  });
+
+  it('knows a session only for the user who started it', async () => {
+    const { cookie } = await signIn();
+    const { id, streamUrl } = await start(cookie);
+    const other = (await signIn('ben')).cookie;
+    expect((await stream(streamUrl, other)).status).toBe(404);
+    expect((await call('POST', `/api/v1/playback/sessions/${id}/keep-alive`, other)).status).toBe(404);
+    expect((await call('DELETE', `/api/v1/playback/sessions/${id}`, other)).status).toBe(404);
+    expect((await call('POST', `/api/v1/playback/sessions/${id}/keep-alive`, cookie)).status).toBe(204);
+  });
+
+  it.each<[string, (who: { token: string; cookie: string; id: string }) => Promise<unknown>]>([
+    ['signing out', ({ token }) => destroySession(store, token)],
+    ['deleting the user', () => bumpAuthEpoch(store, 'anna')],
+    ['losing the module', async () => (allowed = false)],
+    ['ending the session', ({ cookie, id }) => call('DELETE', `/api/v1/playback/sessions/${id}`, cookie)],
+  ])('stops a running stream after %s', async (_name, act) => {
+    await truncate(film, LARGE);
+    const { token, cookie } = await signIn();
+    const { id, streamUrl } = await start(cookie);
+    const res = await paused(streamUrl, cookie);
+    expect(await isOpen()).toBe(true);
+    // It survives the checks for as long as nothing changes.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await isOpen()).toBe(true);
+    await act({ token, cookie, id });
+    await vi.waitFor(async () => expect(await isOpen()).toBe(false));
+    await closes(res);
+    expect(res.complete).toBe(false);
+    expect([401, 404]).toContain((await stream(streamUrl, cookie)).status);
+  });
+});
+
+describe('what stays behind', () => {
+  it('releases the file when the client leaves', async () => {
+    await truncate(film, LARGE);
+    const { cookie } = await signIn();
+    const res = await paused((await start(cookie)).streamUrl, cookie);
+    expect(await isOpen()).toBe(true);
+    res.destroy();
+    await vi.waitFor(async () => expect(await isOpen()).toBe(false));
+  });
+
+  it('logs no streams and no paths, and leaves streams out of the figures', async () => {
+    await truncate(film, LARGE);
+    const { cookie } = await signIn();
+    const started = await start(cookie);
+    expect(JSON.stringify(started)).not.toContain('Film');
+    const res = await stream(started.streamUrl, cookie, { range: 'bytes=0-9' });
+    expect(JSON.stringify([...res.headers])).not.toContain('Film');
+    await res.arrayBuffer();
+    const aborted = await paused(started.streamUrl, cookie);
+    aborted.destroy();
+    await vi.waitFor(async () => expect(await isOpen()).toBe(false));
+    // A failure is logged, by its code only.
+    await rm(film);
+    await (await stream(started.streamUrl, cookie)).arrayBuffer();
+    await vi.waitFor(() => expect(lines.join('')).toContain('file_not_found'));
+    expect(lines).toHaveLength(2);
+    expect(lines.join('')).not.toContain('secret-place');
+    expect(traffic.snapshot().totalRequests).toBe(1);
+  });
+});

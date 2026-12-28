@@ -40,6 +40,12 @@ export interface MediaFile {
 export interface OpenMediaFile extends MediaFile {
   /** Open for reading; the caller closes it. */
   handle: FileHandle;
+  /**
+   * Reads from `position` on, in the turn of its root folder, and returns how
+   * much it read. For reading more than a little: a disk that stops answering
+   * then holds one thread and not one for each reader.
+   */
+  read(target: Buffer, position: number): Promise<number>;
   inode: string;
   device: string;
 }
@@ -98,7 +104,7 @@ export function createMediaFileAccess({
   /** Runs `task` on the checked file, in the turn of its root folder. */
   async function withFile<T>(
     storedPath: string,
-    task: (file: MediaFile) => Promise<T>,
+    task: (file: MediaFile, folder: string) => Promise<T>,
   ): Promise<T> {
     const folder = (await rootFolderStore.list()).find(({ path }) => isInside(path, storedPath));
     if (
@@ -122,12 +128,15 @@ export function createMediaFileAccess({
           throw new MediaFileError('not_a_file');
         }
         await access(path, constants.R_OK);
-        return await task({
-          path,
-          rootFolderId: folder.id,
-          size: Number(stats.size),
-          modifiedAt: storedModifiedAt(stats),
-        });
+        return await task(
+          {
+            path,
+            rootFolderId: folder.id,
+            size: Number(stats.size),
+            modifiedAt: storedModifiedAt(stats),
+          },
+          folder.path,
+        );
       });
     } catch (error) {
       throw toMediaFileError(error);
@@ -140,7 +149,7 @@ export function createMediaFileAccess({
     async open(storedPath) {
       let abandoned = false;
       try {
-        return await withFile(storedPath, async (file) => {
+        return await withFile(storedPath, async (file, folder) => {
           // O_NOFOLLOW and O_NONBLOCK: the file may have been swapped for a
           // symlink or a pipe since it was checked.
           const handle = await open( // eslint-disable-line security/detect-non-literal-fs-filename -- the path checked by withFile
@@ -155,6 +164,16 @@ export function createMediaFileAccess({
             return {
               ...file,
               handle,
+              async read(target, position) {
+                try {
+                  return await gate.run(
+                    folder,
+                    async () => (await handle.read(target, 0, target.length, position)).bytesRead,
+                  );
+                } catch (error) {
+                  throw toMediaFileError(error);
+                }
+              },
               size: Number(stats.size),
               modifiedAt: storedModifiedAt(stats),
               inode: String(stats.ino),

@@ -81,6 +81,13 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   files elsewhere. ffmpeg's programs are run through `media-files/run-tool.ts`
   with the open file from `MediaFileAccess.open()`: a path, or the `file`
   protocol, would let a playlist open other files.
+- **Playback (#606)**: `apps/server/src/playback/` starts a session for a title
+  and streams its file, under `/api/v1/playback/sessions`. Sessions live in
+  memory, belong to one user and end after five minutes without a keep-alive.
+  A long answer checks again who it is for: `req.checkSession`, and
+  `mayOpenModule` in `setup/playback.ts`, where the check of #557 belongs.
+  Read media files with the `read()` of `MediaFileAccess.open()`, which takes
+  its turn at the `FsGate`.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared
