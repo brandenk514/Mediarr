@@ -24,19 +24,16 @@ export interface BookWantedRow {
 export interface BookWantedStore {
   /**
    * Missing books eligible for a search: monitored (author AND book, like
-   * TV's series and episode, #297), not matched to a
-   * synced media-server item and carrying no file — the same missing
-   * definition the movie sweep uses (#26's posture: media-item-linked rows
-   * are managed by the sync/attribution flow, never auto-searched), lifted
-   * to the edition level because the books library's files live on the
-   * editions: a book is missing when NO edition has a file_path, and not
-   * sync-managed when NO edition has a media_item_id (the #175 import
-   * engine writes both columns together). The MCP add flow seeds file-less
-   * book rows the same way music's does (#219), so like music (#161) a
-   * file-less book IS the missing state; a book with a file is never
-   * re-searched — below-cutoff upgrades stay manual, like #145/#161. Not
-   * searched within the cooldown; never-searched books sort first, so a
-   * backlog of unmatchable releases can't starve the queue.
+   * TV's series and episode, #297) and no edition has a file — the
+   * has-file rule (#638) inverted, lifted to the edition level because the
+   * books library's files live on the editions (#175). #26's posture rides
+   * inside the rule: media-item-linked rows are managed by the
+   * sync/attribution flow, never auto-searched. The MCP add flow seeds
+   * file-less book rows the same way music's does (#219), so like music
+   * (#161) a file-less book IS the missing state; a book with a file is
+   * never re-searched — below-cutoff upgrades stay manual, like
+   * #145/#161. Not searched within the cooldown; never-searched books sort
+   * first, so a backlog of unmatchable releases can't starve the queue.
    * `excludeIds` are left out before the limit applies: dropped after it,
    * they would keep their place at the front and crowd out the rest (#294).
    */

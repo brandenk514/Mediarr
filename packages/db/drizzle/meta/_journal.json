@@ -274,6 +274,20 @@
       "when": 1798395351905,
       "tag": "0038_slim_nehzno",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798414931028,
+      "tag": "0039_panoramic_cobalt_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798418367244,
+      "tag": "0040_spotty_glorian",
+      "breakpoints": true
     }
   ]
 }

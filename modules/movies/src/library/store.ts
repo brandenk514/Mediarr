@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, not } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import { MOVIE_FILE_QUALITY, QUALITY, backdropUrlsFor } from '@mediarr/shared';
+import { movieHasFile } from './has-file.js';
 import { movieIsReleased, movieReleased } from './release.js';
 import type {
   ListQuery,
@@ -264,8 +265,8 @@ const MOVIE_ORDER = [asc(schema.movies.title), asc(schema.movies.id)];
 function isMissing(q?: string) {
   return and(
     eq(schema.movies.monitored, true),
-    isNull(schema.movies.mediaItemId),
-    isNull(schema.movies.filePath),
+    // No file linked — the has-file rule (#638) inverted.
+    not(movieHasFile()),
     // Unreleased movies are not missing (#519): the same released rule
     // the statistics and the wanted sweep count with.
     movieReleased(new Date()),
@@ -300,7 +301,10 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
         .where(
           and(
             eq(schema.movies.monitored, true),
-            isNotNull(schema.movies.filePath),
+            // The complement of isMissing: the has-file rule (#638) itself,
+            // so a linked movie without a recorded path stays visible here
+            // instead of falling out of both lists.
+            movieHasFile(),
             containsText(q, schema.movies.title),
           ),
         )

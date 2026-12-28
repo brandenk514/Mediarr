@@ -16,6 +16,7 @@ import {
   type BookWantedEditionDto,
   type ListQuery,
 } from '@mediarr/shared';
+import { editionHasFile } from './has-file.js';
 import { missingBooks } from './missing.js';
 
 /**
@@ -295,8 +296,7 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       .from(bookEditions)
       .innerJoin(mediaItems, eq(mediaItems.id, bookEditions.mediaItemId))
       .where(and(eq(bookEditions.bookId, bookBooks.id), isNotNull(mediaItems.thumbKey)))}`;
-  const withFile = () =>
-    and(eq(bookEditions.bookId, bookBooks.id), isNotNull(bookEditions.filePath));
+  const withFile = () => and(eq(bookEditions.bookId, bookBooks.id), editionHasFile());
 
   /** Books with their author, their cover and what is there of them. */
   function selectBooks() {

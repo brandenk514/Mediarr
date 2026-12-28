@@ -1,5 +1,6 @@
-import { and, eq, isNotNull, notExists, type SQL } from 'drizzle-orm';
+import { and, eq, notExists, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { editionHasFile } from './has-file.js';
 
 /**
  * The tracked-book population (#510): books of monitored authors, the book
@@ -16,14 +17,14 @@ export function trackedBooks(): SQL {
 }
 
 /**
- * The missing-book rule the sweep uses (#510's books rule): tracked, not
- * matched to a synced media-server item and carrying no file — #26's
- * posture lifted to the edition level because the books library's files
- * live on the editions (#175): a book is missing when NO edition has a
- * file_path, and not sync-managed when NO edition has a media_item_id.
- * Exported without the sweep's search cooldown so the statistics overview
- * (#261) counts with it. The db builds the edition-level EXISTS subqueries
- * the rule needs.
+ * The missing-book rule the sweep uses (#510's books rule): tracked and no
+ * edition has a file — the has-file rule (#638) inverted, lifted to the
+ * edition level because the books library's files live on the editions
+ * (#175). #26's posture rides inside the rule: media-item-linked editions
+ * are managed by the sync/attribution flow, never auto-searched. Exported
+ * without the sweep's search cooldown so the statistics overview (#261)
+ * counts with it. The db builds the edition-level EXISTS subquery the rule
+ * needs.
  */
 export function missingBooks(db: MediarrDb): SQL {
   const books = schema.bookBooks;
@@ -35,13 +36,7 @@ export function missingBooks(db: MediarrDb): SQL {
       db
         .select({ editionId: editions.id })
         .from(editions)
-        .where(and(eq(editions.bookId, books.id), isNotNull(editions.filePath))),
-    ),
-    notExists(
-      db
-        .select({ editionId: editions.id })
-        .from(editions)
-        .where(and(eq(editions.bookId, books.id), isNotNull(editions.mediaItemId))),
+        .where(and(eq(editions.bookId, books.id), editionHasFile())),
     ),
   ) as SQL;
 }

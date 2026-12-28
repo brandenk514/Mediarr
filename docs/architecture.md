@@ -195,7 +195,9 @@ the job types registered in `JOB_NAMES` (`packages/queue`): platform jobs
 Scans of the media folders (`root-folder.scan`) can take hours, so they have a
 queue and worker of their own (`mediarr-library-scan`) that runs one at a time.
 A scan that a restart cuts off starts again with the server, with the folder or
-the confirmed number it was asked for.
+the confirmed number it was asked for. Reading what is inside the files
+(`media-file.read`) takes longer still, and has a third queue
+(`mediarr-media-files`), also one at a time.
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
@@ -205,6 +207,7 @@ Scheduled work (idempotent schedulers, re-armed on every boot):
 | `indexer.health` | every 5 minutes |
 | `module.sync` | every 24 hours (full sweep of every registered server) |
 | `tv.metadata-refresh` | every 24 hours — only when a TMDB key is configured |
+| `media-file.read` | every 6 hours, after every scan and at startup — reads only files that are new or changed |
 | `stats.snapshot` | every 24 hours (daily `library_stats_daily` rollup — history only; current stats stay live-computed) |
 
 Everything else is on demand: admin triggers enqueue import/refresh/regrade
@@ -220,8 +223,9 @@ enqueues the affected module's regrade job.
   with `CREDENTIAL_KEY`), `media_libraries`, `media_items` (generic items
   synced from media servers), `indexers`, `root_folders` (configured in
   Settings; whether each can be reached is checked in the background and kept
-  in memory), `library_files` (the media files found in them) and
-  `library_scans` (the latest scan of each), and a generic `settings` table (key + jsonb value; keys are
+  in memory), `library_files` (the media files found in them),
+  `library_file_details` (what is inside each) and `library_scans` (the latest
+  scan of each), and a generic `settings` table (key + jsonb value; keys are
   dot-namespaced per module).
 - **Per module:** series/seasons/episodes (TV), movies, artists/albums/
   tracks (music), authors/books/editions (books) — plus shared
@@ -256,6 +260,28 @@ answers the latest scan of every root folder.
   and more than 20 % of a root folder are gone at once, the scan stops with
   `many_missing` until an admin confirms it with
   `POST /api/v1/library-scans/<root folder>/confirm-missing`.
+
+### What is inside the files
+
+After a scan, a background job runs ffprobe on every new or changed file and
+stores its length, container, video, audio and subtitle tracks, and for music the
+tags, in `library_file_details`.
+
+- **Slow on purpose.** One file at a time, with a rest after each that is as long
+  as the file took. The table shows what is left, so a restart loses nothing.
+- **Read again** when the size or date changes, or when a new version of Mediarr
+  reads more (`READER_VERSION`).
+- **A file that cannot be read** is stored with a reason, such as
+  `not_recognized` or `timed_out`, and the job goes on. Reasons that may have
+  been the disk's fault are tried again after a day. When a folder does not
+  answer, nothing is stored about its files, and the next run starts after the
+  file where it stopped, in case only that one hangs.
+- **Files are untrusted.** ffprobe gets the open file instead of its path, may
+  open nothing else, neither files nor addresses, and knows no playlist formats.
+  It runs without a shell and without the server's environment, and is ended
+  after 30 seconds.
+- **Not read:** HDR10+ is stored as HDR10, and the MusicBrainz recording id of
+  MP3 files is missing, because ffprobe does not give either.
 
 ## Media-server integration
 

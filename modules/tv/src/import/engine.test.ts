@@ -86,7 +86,7 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
     clearEpisodeFiles: vi.fn(async (ids: string[]) => {
       for (const episode of full.episodes) {
         if (ids.includes(fakeEpisodeId(episode))) {
-          Object.assign(episode, { mediaItemId: null, filePath: null, quality: null });
+          Object.assign(episode, { mediaItemId: null, addedAt: null, filePath: null, quality: null });
         }
       }
     }),
@@ -99,7 +99,7 @@ function fakeEpisodeId(row: { seasonId: string; episodeNumber: string }): string
 }
 
 function item(id: string, details: Record<string, unknown> | null, title = 'Pilot'): TvImportItemRow {
-  return { id, title, details };
+  return { id, title, addedAt: null, details };
 }
 
 describe('runTvImport — attribution', () => {
@@ -131,6 +131,7 @@ describe('runTvImport — attribution', () => {
         episodeNumber: '1',
         title: 'Pilot',
         mediaItemId: 'mi-1',
+        addedAt: null,
         filePath: '/data/tv/Breaking Bad S01E01 Pilot.mkv',
         quality: null,
       },
@@ -250,6 +251,7 @@ describe('runTvImport — multi-episode files (issue #285)', () => {
           episodeNumber: '2',
           title: 'From TMDB',
           mediaItemId: null,
+          addedAt: null,
           filePath: null,
           quality: null,
         },
@@ -319,6 +321,7 @@ describe('runTvImport — multi-episode files (issue #285)', () => {
           episodeNumber: '2',
           title: 'Episode of the wrong show',
           mediaItemId: 'mi-1',
+          addedAt: null,
           filePath: '/data/tv/Show S01E01.mkv',
           quality: null,
           providerCreated: true,

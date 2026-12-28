@@ -5,9 +5,13 @@
 # they contain. Dependabot's docker ecosystem keeps the node pins current
 # (it updates digest pins in Dockerfile* files); the # syntax directive is
 # not parsed by Dependabot and is updated by hand.
+#
+# Debian, not Alpine (#605): NVIDIA's driver libraries, which convert video on
+# the GPU (#610), are built for glibc. Every stage uses the same image, because
+# native modules are built for one of the two.
 
 # ---- Base: install all workspace dependencies from the lockfile ----
-FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS base
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/
@@ -35,7 +39,7 @@ RUN npm run build -w @mediarr/shared -w @mediarr/db -w @mediarr/module-api -w @m
   && npm prune --omit=dev
 
 # ---- Runtime ----
-FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # Threads for file access, up from Node's 4 (#604): a call to a network drive
@@ -56,16 +60,27 @@ COPY --from=build /app/apps/server apps/server
 # npm rewrites some manifests with mode 600 during the build; the unprivileged
 # runtime user must still be able to read them.
 RUN chmod -R a+rX /app
-# The Postgres 18 client for backups (#568): Alpine packages it as
-# postgresql18-client, and /usr/bin/pg_dump lands on PATH, so the tool is
-# called by name, not by an Alpine path. pg_dump refuses a server newer than
-# itself; the backup job pre-checks and reports server_version_mismatch
-# instead of failing mid-dump. The backup directory is the node user's alone
-# and a named volume seeded from it inherits that ownership.
-RUN apk add --no-cache postgresql18-client \
+# ffmpeg and ffprobe read what is inside media files (#605). They come from
+# Debian, so a new build brings Debian's security updates.
+#
+# The Postgres 18 client is for backups (#568). Debian 13 has version 17, and
+# pg_dump refuses a server newer than itself, so it comes from the PostgreSQL
+# project's own repository; docker/apt.postgresql.org.asc is its signing key. The
+# backup job pre-checks the version and reports server_version_mismatch instead
+# of failing mid-dump. The backup directory is the node user's alone and a named
+# volume seeded from it inherits that ownership. ca-certificates is for the TLS
+# connection to a Postgres elsewhere (`sslrootcert`); the client only recommends it.
+COPY --chmod=644 docker/apt.postgresql.org.asc /etc/apt/keyrings/
+RUN echo 'deb [signed-by=/etc/apt/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main' \
+    > /etc/apt/sources.list.d/pgdg.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates ffmpeg postgresql-client-18 \
+  && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/backups/mediarr \
   && chown node:node /var/backups/mediarr \
   && chmod 700 /var/backups/mediarr
+# The programs themselves, not Debian's wrapper that picks a version.
+ENV PATH=/usr/lib/postgresql/18/bin:$PATH
 USER node
 EXPOSE 3001
 CMD ["node", "apps/server/dist/index.js"]

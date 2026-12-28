@@ -97,6 +97,7 @@ export {
   type MusicQualityProfileRow,
   type MusicTrackCandidateRow,
 } from './library/store.js';
+export { albumHasFile, trackHasFile } from './library/has-file.js';
 export { renderMusicTrackFileName, type MusicNamingInput } from './naming/format.js';
 
 export interface MusicModuleOptions {

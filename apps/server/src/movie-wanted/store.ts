@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, not, or, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { movieReleased } from '@mediarr/module-movies';
+import { movieHasFile, movieReleased } from '@mediarr/module-movies';
 import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
@@ -13,30 +13,26 @@ import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
  * with the page's and the sweep's rule instead of a copy that can drift.
  */
 export function trackedMovies(now: Date): SQL {
-  const { monitored, filePath, mediaItemId } = schema.movies;
+  const { monitored } = schema.movies;
   // and() is typed undefined-only-when-empty; every condition is a literal.
-  return and(
-    eq(monitored, true),
-    or(isNotNull(filePath), isNotNull(mediaItemId), movieReleased(now)),
-  ) as SQL;
+  return and(eq(monitored, true), or(movieHasFile(), movieReleased(now))) as SQL;
 }
 
 /**
  * The missing-movie rule the movie page and the sweep share (#510):
- * monitored, no file on disk, no synced media-server item — #26's posture:
- * media-item-linked rows are managed by the sync/attribution flow, never
- * auto-searched — and released (#519): a movie whose release dates have
- * not arrived is not missing, so the first sweep after its release picks
- * it up. The released rule lives in the movies module and rides here as
- * one condition, exported without the sweep's search cooldown so the
- * statistics overview (#261) counts with it.
+ * monitored, no file linked — the has-file rule (#638) inverted, which is
+ * #26's posture in the one condition: media-item-linked rows are managed
+ * by the sync/attribution flow, never auto-searched — and released
+ * (#519): a movie whose release dates have not arrived is not missing, so
+ * the first sweep after its release picks it up. The rules live in the
+ * movies module and ride here as conditions, exported without the sweep's
+ * search cooldown so the statistics overview (#261) counts with them.
  */
 export function missingMovies(now: Date): SQL {
   // and() is typed undefined-only-when-empty; every condition is a literal.
   return and(
     eq(schema.movies.monitored, true),
-    isNull(schema.movies.filePath),
-    isNull(schema.movies.mediaItemId),
+    not(movieHasFile()),
     movieReleased(now),
   ) as SQL;
 }

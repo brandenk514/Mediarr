@@ -69,7 +69,7 @@ function item(
   details: Record<string, unknown> | null,
   overrides: Partial<MovieImportItemRow> = {},
 ): MovieImportItemRow {
-  return { id, title: 'The Matrix', year: null, details, ...overrides };
+  return { id, title: 'The Matrix', year: null, addedAt: null, details, ...overrides };
 }
 
 describe('runMovieImport — attribution', () => {
@@ -91,6 +91,7 @@ describe('runMovieImport — attribution', () => {
       {
         movieId: 'movie-1',
         mediaItemId: 'mi-1',
+        addedAt: null,
         filePath: '/data/movies/The.Matrix.1999.1080p.BluRay.x264.mkv',
         quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
       },

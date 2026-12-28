@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { LibrarySyncState } from '@mediarr/shared';
-import { clearModuleFileState } from './prune-cleanup.js';
+import { clearModuleAddedDates, clearModuleFileState } from './prune-cleanup.js';
 import type { DiscoveredItem } from './types.js';
 
 /**
@@ -54,7 +54,8 @@ export interface LibraryStore {
    * Removes a library row; its items go with it via the FK cascade. The
    * linked module rows deliberately keep file_path/quality (#277): a section
    * that vanished from the server says nothing about the files on disk, and
-   * clearing them would make the wanted sweeps re-download owned media.
+   * clearing them would make the wanted sweeps re-download owned media. Only
+   * their added_at goes, which is this library's date (#638).
    */
   deleteLibrary(id: string): Promise<boolean>;
   /**
@@ -141,6 +142,8 @@ export function createLibraryStore(db: MediarrDb): LibraryStore {
     },
 
     async deleteLibrary(id) {
+      // Before the delete: the cascade nulls the links that find the rows.
+      await clearModuleAddedDates(db, eq(schema.mediaItems.mediaLibraryId, id));
       const deleted = await db
         .delete(schema.mediaLibraries)
         .where(eq(schema.mediaLibraries.id, id))

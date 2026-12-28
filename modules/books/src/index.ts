@@ -87,6 +87,7 @@ export {
   type BookQualityProfileRow,
   type BooksLibraryStore,
 } from './library/store.js';
+export { editionHasFile } from './library/has-file.js';
 export { renderBookEditionFileName, type BookNamingInput } from './naming/format.js';
 
 export interface BooksModuleOptions {
