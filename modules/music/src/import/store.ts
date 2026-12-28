@@ -29,6 +29,8 @@ export interface MusicImportItemRow {
 export interface MusicContainerItemRow {
   id: string;
   contentType: 'musicartist' | 'musicalbum';
+  /** The item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   /** Walker-reported folder path; null when the server reports none. */
   filePath: string | null;
   /**
@@ -83,8 +85,12 @@ export interface MusicImportStore {
    * (set-when-null); resolves true when THIS call wrote the link.
    */
   linkArtistMediaItem(artistId: string, mediaItemId: string): Promise<boolean>;
-  /** Set-when-null album link; resolves true when THIS call wrote it. */
-  linkAlbumMediaItem(albumId: string, mediaItemId: string): Promise<boolean>;
+  /**
+   * Set-when-null album link; resolves true when THIS call wrote it. The
+   * item's add date rides the link (#638) — albums carry no file columns,
+   * the date is the only add fact they hold.
+   */
+  linkAlbumMediaItem(albumId: string, mediaItemId: string, addedAt: Date | null): Promise<boolean>;
   /**
    * Backfills an artist's MusicBrainz id from its synced container item's
    * provider ids (issue #173), only when null — an already-matched or
@@ -171,6 +177,7 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         .select({
           id: schema.mediaItems.id,
           contentType: schema.mediaItems.contentType,
+          addedAt: schema.mediaItems.addedAt,
           details: schema.mediaItems.details,
         })
         .from(schema.mediaItems)
@@ -191,6 +198,7 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         return {
           id: row.id,
           contentType: row.contentType as 'musicartist' | 'musicalbum',
+          addedAt: row.addedAt,
           filePath: typeof rawPath === 'string' && rawPath.length > 0 ? rawPath : null,
           providerIds:
             typeof rawIds === 'object' && rawIds !== null
@@ -211,10 +219,12 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
       return updated.length > 0;
     },
 
-    async linkAlbumMediaItem(albumId, mediaItemId) {
+    async linkAlbumMediaItem(albumId, mediaItemId, addedAt) {
       const updated = await db
         .update(schema.musicAlbums)
-        .set({ mediaItemId })
+        // The link and its add date are the item's current facts — they
+        // always ride together (#638).
+        .set({ mediaItemId, addedAt })
         .where(and(eq(schema.musicAlbums.id, albumId), isNull(schema.musicAlbums.mediaItemId)))
         .returning({ id: schema.musicAlbums.id });
       return updated.length > 0;

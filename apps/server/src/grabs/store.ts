@@ -1,5 +1,8 @@
-import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, ne, notExists, or } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, ne, not, notExists, or } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { editionHasFile } from '@mediarr/module-books';
+import { movieHasFile } from '@mediarr/module-movies';
+import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import type { GrabStatus, RootFolderModule } from '@mediarr/shared';
 import type { BookGrabScope, MusicGrabScope } from '../download-import/attribution.js';
 import { LOCAL_FAILURE_REASONS, type SentGrab } from '../download-import/failures.js';
@@ -321,12 +324,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
                 db
                   .select({ id: movies.id })
                   .from(movies)
-                  .where(
-                    and(
-                      eq(movies.id, grabs.movieId),
-                      or(isNotNull(movies.filePath), isNotNull(movies.mediaItemId)),
-                    ),
-                  ),
+                  .where(and(eq(movies.id, grabs.movieId), movieHasFile())),
               ),
               // No scoped episode still lacks its file — or none is scoped.
               and(
@@ -336,13 +334,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
                     .select({ id: grabEpisodes.id })
                     .from(grabEpisodes)
                     .innerJoin(episodes, eq(grabEpisodes.episodeId, episodes.id))
-                    .where(
-                      and(
-                        eq(grabEpisodes.grabId, grabs.id),
-                        isNull(episodes.filePath),
-                        isNull(episodes.mediaItemId),
-                      ),
-                    ),
+                    .where(and(eq(grabEpisodes.grabId, grabs.id), not(tvEpisodeHasFile()))),
                 ),
               ),
               exists(
@@ -368,12 +360,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
                 db
                   .select({ id: bookEditions.id })
                   .from(bookEditions)
-                  .where(
-                    and(
-                      eq(bookEditions.bookId, grabs.bookId),
-                      or(isNotNull(bookEditions.filePath), isNotNull(bookEditions.mediaItemId)),
-                    ),
-                  ),
+                  .where(and(eq(bookEditions.bookId, grabs.bookId), editionHasFile())),
               ),
             ),
           ),

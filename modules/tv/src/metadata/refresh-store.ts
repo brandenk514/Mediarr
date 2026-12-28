@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, isNull, ne, notExists } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, not, notExists } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { tvEpisodeHasFile } from '../library/has-file.js';
 
 /**
  * Persistence surface the metadata refresh engine (issue #103) needs, so the
@@ -246,11 +247,9 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
           return 0;
         }
 
-        const purgeable = and(
-          eq(episodes.providerCreated, true),
-          isNull(episodes.mediaItemId),
-          isNull(episodes.filePath),
-        );
+        // Stale means the provider row never gained a file — the has-file
+        // rule (#638) inverted.
+        const purgeable = and(eq(episodes.providerCreated, true), not(tvEpisodeHasFile()));
         // Locked in id order, like the grab store's insert, so the two can
         // wait for each other but never deadlock.
         const candidates = await tx

@@ -62,7 +62,10 @@ describe('listUpgradeCandidates', () => {
     expect(sql).toContain('"tv_series"."monitored" =');
     expect(sql).toContain('"tv_seasons"."season_number" <>');
     expect(sql).toContain('"tv_episodes"."monitored" =');
-    expect(sql).toMatch(/"media_item_id" is not null or "tv_episodes"\."file_path" is not null/);
+    // The has-file rule (#638) — the module's builder, file_path first.
+    expect(sql).toMatch(
+      /"tv_episodes"\."file_path" is not null or "tv_episodes"\."media_item_id" is not null/,
+    );
   });
 
   it('applies the default profile to series without one, and each other to its own', async () => {

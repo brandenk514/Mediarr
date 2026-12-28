@@ -91,6 +91,7 @@ export {
   utcToday,
   type MovieReleaseRuleInputs,
 } from './library/release.js';
+export { hasFile, movieHasFile, type MovieFileSlots } from './library/has-file.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runMovieRegrade, type MovieRegradeSummary } from './quality/regrade.js';
 export {

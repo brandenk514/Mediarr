@@ -49,10 +49,17 @@ describe('createLibraryStore — #277 prune cleanup', () => {
     const updates = queries.slice(1, 6);
     expect(updatedTables(updates)).toEqual(CLEAR_TABLES);
     // drizzle parameterizes the nulls: set values first, then the ids.
-    expect(updates.slice(0, 4).map((query) => query.params)).toEqual(
-      Array(4).fill([null, null, 'item-1', 'item-2']),
-    );
-    expect(updates[4]?.params).toEqual([null, 'item-1', 'item-2']);
+    // movies, tv_episodes and book_editions clear file_path + added_at +
+    // quality (#638); tracks carry no date of their own — the album does —
+    // so they clear file_path + quality; the album clears added_at +
+    // quality.
+    expect(updates.slice(0, 4).map((query) => query.params)).toEqual([
+      [null, null, null, 'item-1', 'item-2'],
+      [null, null, null, 'item-1', 'item-2'],
+      [null, null, 'item-1', 'item-2'],
+      [null, null, null, 'item-1', 'item-2'],
+    ]);
+    expect(updates[4]?.params).toEqual([null, null, 'item-1', 'item-2']);
     // The delete comes last.
     expect(queries[6]?.sql).toContain('delete from "media_items"');
     expect(deleted).toBe(0); // the driver answered the delete with no rows

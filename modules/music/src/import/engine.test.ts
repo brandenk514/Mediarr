@@ -207,7 +207,7 @@ function containerRow(
   filePath: string | null,
   providerIds: Record<string, unknown> | null = null,
 ): MusicContainerItemRow {
-  return { id, contentType, filePath, providerIds };
+  return { id, contentType, addedAt: null, filePath, providerIds };
 }
 
 describe('runMusicImport — attribution', () => {

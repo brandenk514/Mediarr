@@ -6,11 +6,13 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * vanished from a library that still exists (#277). Every media-item link is
  * an FK with `on delete set null`, so the link itself clears when the item
  * row goes away — but
- * file_path and quality are ordinary columns that would stay stale, and
+ * file_path, added_at and quality are ordinary columns that would stay
+ * stale, and
  * every "missing" predicate (the wanted sweeps, the missing views, the
  * calendar, the re-grab shield) treats a row as present while either file
- * slot is filled. Without this, a pruned item leaves its row permanently
- * "present" and the auto-searches have nothing to do.
+ * slot is filled. A stale added_at would also keep dating a row that is
+ * linked to nothing anymore. Without this, a pruned item leaves its row
+ * permanently "present" and the auto-searches have nothing to do.
  *
  * Not for removing a whole library or media server: that says nothing about
  * the files on disk, so those rows stay owned instead of becoming wanted and
@@ -20,10 +22,11 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * gone the FK has already nulled the links, and the referencing module
  * rows can no longer be found by item id.
  *
- * Covers every table carrying a media-item link: movies, tv_episodes,
- * music_tracks and book_editions clear file_path + quality; music_albums
- * clears quality only (album files live on the tracks); music_artists has
- * no file-state columns and needs no clearing.
+ * Covers every table carrying a media-item link: movies, tv_episodes and
+ * book_editions clear file_path + added_at + quality; music_tracks clears
+ * file_path + quality (tracks carry no date of their own — the album
+ * does); music_albums clears added_at + quality (album files live on the
+ * tracks); music_artists has no file-state columns and needs no clearing.
  */
 
 /** Keeps single statements well under the Postgres parameter limit. */
@@ -44,23 +47,24 @@ export async function clearModuleFileState(
   for (const batch of chunk(mediaItemIds, BATCH_SIZE)) {
     await db
       .update(schema.movies)
-      .set({ filePath: null, quality: null })
+      .set({ filePath: null, addedAt: null, quality: null })
       .where(inArray(schema.movies.mediaItemId, batch));
     await db
       .update(schema.tvEpisodes)
-      .set({ filePath: null, quality: null })
+      .set({ filePath: null, addedAt: null, quality: null })
       .where(inArray(schema.tvEpisodes.mediaItemId, batch));
+    // Tracks carry no added_at of their own — the album does (#638).
     await db
       .update(schema.musicTracks)
       .set({ filePath: null, quality: null })
       .where(inArray(schema.musicTracks.mediaItemId, batch));
     await db
       .update(schema.bookEditions)
-      .set({ filePath: null, quality: null })
+      .set({ filePath: null, addedAt: null, quality: null })
       .where(inArray(schema.bookEditions.mediaItemId, batch));
     await db
       .update(schema.musicAlbums)
-      .set({ quality: null })
+      .set({ addedAt: null, quality: null })
       .where(inArray(schema.musicAlbums.mediaItemId, batch));
   }
 }
