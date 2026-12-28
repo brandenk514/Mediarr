@@ -109,6 +109,7 @@ beforeEach(async () => {
       mayOpenModule,
       logger,
       recheckMs: 20,
+      recheckTimeoutMs: 200,
     }),
   );
   server = app.listen(0, '127.0.0.1');
@@ -178,6 +179,8 @@ describe('streaming', () => {
     ['the end', 'bytes=-7', SIZE - 7, SIZE - 1],
     ['everything from a point on', 'bytes=3000000-', 3_000_000, SIZE - 1],
     ['more than there is', 'bytes=3145730-99999999', 3_145_730, SIZE - 1],
+    ['more from the end than there is', 'bytes=-99999999', 0, SIZE - 1],
+    ['exactly all from the end', `bytes=-${SIZE}`, 0, SIZE - 1],
   ])('sends %s', async (_name, range, from, to) => {
     const { cookie } = await signIn();
     const res = await stream((await start(cookie)).streamUrl, cookie, { range });
@@ -205,10 +208,10 @@ describe('streaming', () => {
     },
   );
 
-  it('answers 416 for a part beyond the end', async () => {
+  it.each([`bytes=${SIZE}-`, 'bytes=-0'])('answers 416 for a part with nothing in it: %s', async (range) => {
     const { cookie } = await signIn();
     const { streamUrl } = await start(cookie);
-    const res = await stream(streamUrl, cookie, { range: `bytes=${SIZE}-` });
+    const res = await stream(streamUrl, cookie, { range });
     expect(res.status).toBe(416);
     expect(res.headers.get('content-range')).toBe(`bytes */${SIZE}`);
   });
@@ -284,6 +287,20 @@ describe('who may stream', () => {
     await closes(res);
     expect(res.complete).toBe(false);
     expect([401, 404]).toContain((await stream(streamUrl, cookie)).status);
+  });
+});
+
+describe('a check that gets no answer', () => {
+  it('stops the stream', async () => {
+    await truncate(film, LARGE);
+    const { cookie } = await signIn();
+    const res = await paused((await start(cookie)).streamUrl, cookie);
+    // As without Redis: the client waits for it to come back.
+    store.get = () => new Promise(() => undefined);
+    // Reading on before it was stopped would get the whole film.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await closes(res);
+    expect(res.complete).toBe(false);
   });
 });
 

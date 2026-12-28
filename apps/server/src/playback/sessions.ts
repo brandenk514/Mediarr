@@ -12,9 +12,14 @@ const IDLE_MS = 5 * 60_000;
 const MAX_SESSIONS_PER_USER = 20;
 /**
  * A player that seeks opens a new request, and may leave the old one waiting.
- * Each holds an open file, so the oldest makes room.
+ * Each holds an open file, so the one without data for longest makes room.
  */
 const MAX_STREAMS_PER_SESSION = 6;
+/**
+ * Over all sessions of a user: each stream also holds a few megabytes. Enough
+ * for some films at once, on several devices.
+ */
+const MAX_STREAMS_PER_USER = 12;
 
 export interface PlaybackSource {
   userId: string;
@@ -50,24 +55,47 @@ export interface PlaybackSessions {
 
 interface Session {
   source: PlaybackSource;
-  streams: Set<AbortController>;
   timer: NodeJS.Timeout;
+}
+
+interface OpenStream {
+  session: Session;
+  controller: AbortController;
 }
 
 export function createPlaybackSessions({
   idleMs = IDLE_MS,
   maxPerUser = MAX_SESSIONS_PER_USER,
   maxStreams = MAX_STREAMS_PER_SESSION,
-}: { idleMs?: number; maxPerUser?: number; maxStreams?: number } = {}): PlaybackSessions {
+  maxStreamsPerUser = MAX_STREAMS_PER_USER,
+}: {
+  idleMs?: number;
+  maxPerUser?: number;
+  maxStreams?: number;
+  maxStreamsPerUser?: number;
+} = {}): PlaybackSessions {
   /** The one that was used last comes last. */
   const sessions = new Map<string, Session>();
+  /** Of all sessions. The one that delivered data last comes last. */
+  const streams = new Set<OpenStream>();
+
+  function stop(stream: OpenStream): void {
+    streams.delete(stream);
+    stream.controller.abort();
+  }
+
+  /** Leaves room for one more stream among those that `counts` picks. */
+  function makeRoom(limit: number, counts: (stream: OpenStream) => boolean): void {
+    const open = [...streams].filter(counts);
+    for (const stream of open.slice(0, Math.max(0, open.length - limit + 1))) stop(stream);
+  }
 
   function remove(id: string): void {
     const session = sessions.get(id);
     if (session === undefined) return;
     sessions.delete(id);
     clearTimeout(session.timer);
-    for (const stream of session.streams) stream.abort();
+    for (const stream of [...streams]) if (stream.session === session) stop(stream);
   }
 
   function use(id: string, session: Session): void {
@@ -90,7 +118,7 @@ export function createPlaybackSessions({
       const id = randomUUID();
       const timer = setTimeout(() => remove(id), idleMs);
       timer.unref();
-      sessions.set(id, { source, streams: new Set(), timer });
+      sessions.set(id, { source, timer });
       return id;
     },
 
@@ -111,19 +139,21 @@ export function createPlaybackSessions({
       const session = find(id, userId);
       if (session === null) return null;
       use(id, session);
+      makeRoom(maxStreams, (stream) => stream.session === session);
+      makeRoom(maxStreamsPerUser, (stream) => stream.session.source.userId === userId);
       const controller = new AbortController();
-      const [oldest] = session.streams;
-      if (oldest !== undefined && session.streams.size >= maxStreams) {
-        session.streams.delete(oldest);
-        oldest.abort();
-      }
-      session.streams.add(controller);
+      const stream: OpenStream = { session, controller };
+      streams.add(stream);
       return {
         source: session.source,
         signal: controller.signal,
-        stop: () => controller.abort(),
-        active: () => use(id, session),
-        close: () => void session.streams.delete(controller),
+        stop: () => stop(stream),
+        active() {
+          use(id, session);
+          // A stream may still deliver a last piece after it was stopped.
+          if (streams.delete(stream)) streams.add(stream);
+        },
+        close: () => void streams.delete(stream),
       };
     },
   };

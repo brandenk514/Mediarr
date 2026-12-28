@@ -86,8 +86,8 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   memory, belong to one user and end after five minutes without a keep-alive.
   A long answer checks again who it is for: `req.checkSession`, and
   `mayOpenModule` in `setup/playback.ts`, where the check of #557 belongs.
-  Read media files with the `read()` of `MediaFileAccess.open()`, which takes
-  its turn at the `FsGate`.
+  Read media files with the `read()` of `MediaFileAccess.open()`, and close them
+  with its `close()`: both take their turn at the `FsGate`.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared

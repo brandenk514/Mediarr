@@ -4,8 +4,9 @@ import type { Request, Response } from 'express';
 import { MediaFileError, type OpenMediaFile } from '../media-files/access.js';
 
 /**
- * How much is read at once, and about how much one stream holds in memory. The
- * streams of a folder take turns reading, so it is not too small either.
+ * How much is read at once. A stream holds up to about four of these in memory
+ * while its client is slow or paused. The streams of a folder take turns
+ * reading, so it is not too small either.
  */
 const CHUNK_BYTES = 1024 * 1024;
 
@@ -13,6 +14,9 @@ const CHUNK_BYTES = 1024 * 1024;
 function etagOf({ size, modifiedAt }: OpenMediaFile): string {
   return `"${size.toString(16)}-${modifiedAt.getTime().toString(16)}"`;
 }
+
+/** Such as `bytes=-500`, the last 500 bytes. */
+const LAST_BYTES = /^bytes=\s*-(\d+)\s*$/i;
 
 /** The part to send, `null` for all of it. */
 function requestedRange(
@@ -23,6 +27,9 @@ function requestedRange(
   const condition = req.get('if-range');
   // The part would belong to another version than the ones it already has.
   if (condition !== undefined && condition !== etag) return null;
+  // Asking for more than there is means all of it; `req.range` finds nothing then.
+  const last = LAST_BYTES.exec(req.get('range') ?? '');
+  if (last !== null && size > 0 && Number(last[1]) >= size) return { start: 0, end: size - 1 };
   const ranges = req.range(size, { combine: true });
   if (ranges === -1) return 'unsatisfiable';
   // Not understood, or several parts at once: the whole file is a valid answer.

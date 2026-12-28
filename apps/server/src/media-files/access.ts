@@ -46,6 +46,13 @@ export interface OpenMediaFile extends MediaFile {
    * then holds one thread and not one for each reader.
    */
   read(target: Buffer, position: number): Promise<number>;
+  /**
+   * Closes `handle` in the turn of its root folder, after the reads that are
+   * still going on. On a network drive that is offline, closing waits for the
+   * drive as well, so many files must not be closed at once. Do not wait for
+   * it before answering someone: it can take until the drive is back.
+   */
+  close(): Promise<void>;
   inode: string;
   device: string;
 }
@@ -174,6 +181,7 @@ export function createMediaFileAccess({
                   throw toMediaFileError(error);
                 }
               },
+              close: () => gate.run(folder, () => handle.close(), { mustRun: true }),
               size: Number(stats.size),
               modifiedAt: storedModifiedAt(stats),
               inode: String(stats.ino),

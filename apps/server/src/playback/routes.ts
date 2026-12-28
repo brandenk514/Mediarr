@@ -16,6 +16,8 @@ import type { PlaybackSessions, PlaybackStream } from './sessions.js';
 
 /** How long a stream may go on after its user signed out or lost access. */
 const RECHECK_MS = 5_000;
+/** How long one check may take: without Redis it would wait, and the stream go on. */
+const RECHECK_TIMEOUT_MS = 10_000;
 
 export interface PlaybackRouteDeps {
   service: PlaybackService;
@@ -24,13 +26,15 @@ export interface PlaybackRouteDeps {
   mayOpenModule: ModuleAccess;
   logger: Pick<Logger, 'warn'>;
   recheckMs?: number;
+  recheckTimeoutMs?: number;
 }
 
 const ID_SCHEMA = z.string().uuid();
 
 /** Playing titles (issue #606); for every signed-in user. No answer holds a path. */
 export function playbackRoutes(deps: PlaybackRouteDeps): Router {
-  const { service, sessions, access, mayOpenModule, logger, recheckMs = RECHECK_MS } = deps;
+  const { service, sessions, access, mayOpenModule, logger } = deps;
+  const { recheckMs = RECHECK_MS, recheckTimeoutMs = RECHECK_TIMEOUT_MS } = deps;
   const router = Router();
 
   /** A request is checked once, but a stream can last for hours. */
@@ -39,14 +43,17 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
       const current = (await req.checkSession?.()) ?? null;
       return current?.userId === userId && (await mayOpenModule(current, stream.source.moduleId));
     }
-    let checking = false;
+    let checkingSince: number | null = null;
     const timer = setInterval(() => {
-      if (checking) return;
-      checking = true;
+      if (checkingSince !== null) {
+        if (performance.now() - checkingSince >= recheckTimeoutMs) stream.stop();
+        return;
+      }
+      checkingSince = performance.now();
       mayGoOn()
         .catch(() => false)
         .then((allowed) => {
-          checking = false;
+          checkingSince = null;
           if (!allowed) stream.stop();
         });
     }, recheckMs);
@@ -137,8 +144,8 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
     } finally {
       stopWatching();
       stream.close();
-      // Waits for a read that is still going on, so not awaited.
-      file?.handle.close().catch(() => undefined);
+      // Waits for its turn, and for a drive that is offline, so not awaited.
+      file?.close().catch(() => undefined);
     }
   });
 

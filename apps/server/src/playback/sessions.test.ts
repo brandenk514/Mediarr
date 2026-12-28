@@ -65,4 +65,24 @@ describe('createPlaybackSessions', () => {
     expect(first.signal.aborted).toBe(true);
     expect(third.signal.aborted).toBe(false);
   });
+
+  it('limits the streams of a user over all sessions, and spares those in use', () => {
+    const sessions = createPlaybackSessions({ maxStreams: 2, maxStreamsPerUser: 3 });
+    const open = (userId = 'anna') =>
+      sessions.openStream(sessions.start({ ...SOURCE, userId }), userId)!;
+    const other = open('ben');
+    const [watched, paused, third] = [open(), open(), open()];
+    watched.active();
+    const fourth = open();
+    expect([watched, paused, third, fourth].map(({ signal }) => signal.aborted)).toEqual([
+      ...[false, true, false, false],
+    ]);
+    // A last piece of data does not make a stopped stream count again.
+    paused.active();
+    fourth.close();
+    open();
+    expect([watched, third, other].map(({ signal }) => signal.aborted)).toEqual([
+      ...[false, false, false],
+    ]);
+  });
 });

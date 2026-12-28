@@ -76,6 +76,23 @@ describe('createMediaFileAccess', () => {
     }
   });
 
+  it('closes an open file in the turn of its root folder, and is not given up on', async () => {
+    const turns: unknown[] = [];
+    const gate: FsGate = {
+      async run(folder, task, options) {
+        turns.push([folder, options]);
+        return task();
+      },
+    };
+    const file = await accessTo(media, gate).open(join(media, 'Show', 'S01E01.mkv'));
+    await file.close();
+    expect(turns).toEqual([
+      [media, undefined],
+      [media, { mustRun: true }],
+    ]);
+    expect(file.handle.fd).toBe(-1);
+  });
+
   it('returns the real path and the facts of a file in a root folder', async () => {
     const file = join(media, 'Show', 'S01E01.mkv');
     await expect(accessTo(media).resolve(file)).resolves.toMatchObject({

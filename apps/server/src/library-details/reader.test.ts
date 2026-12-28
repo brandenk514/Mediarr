@@ -131,4 +131,66 @@ describe('createFileReader', () => {
     getFile.mockResolvedValueOnce(null);
     expect(await reader.details('gone')).toBeNull();
   });
+
+  it('reads a file once for everyone who wants to play it at the same time', async () => {
+    let finish = (_result: ProbeResult) => {};
+    const probe = vi.fn<Probe>(() => new Promise((resolve) => (finish = resolve)));
+    const reader = readerWith(probe);
+    const play = () => reader.read(file, { background: false });
+    const both = Promise.all([play(), play()]);
+    await vi.waitFor(() => expect(probe).toHaveBeenCalled());
+    finish(DAMAGED);
+    await expect(both).resolves.toEqual([DAMAGED, DAMAGED]);
+    expect(probe).toHaveBeenCalledOnce();
+    // Only while it runs: a damaged file may have been repaired since.
+    const again = play();
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    finish(DETAILS);
+    await expect(again).resolves.toBe(DETAILS);
+  });
+
+  it('reads few files at once for playback, and refuses more than can wait', async () => {
+    const finish: Array<() => void> = [];
+    let mostAtOnce = 0;
+    let atOnce = 0;
+    const reader = readerWith(async () => {
+      atOnce += 1;
+      mostAtOnce = Math.max(mostAtOnce, atOnce);
+      await new Promise<void>((resolve) => finish.push(resolve));
+      atOnce -= 1;
+      return DETAILS;
+    });
+    const play = (id: number) => reader.read({ ...file, id: `f${id}` }, { background: false });
+    const accepted = Promise.allSettled(Array.from({ length: 24 }, (_, id) => play(id)));
+    await expect(play(24)).rejects.toMatchObject({ code: 'folder_busy' });
+    // The background job is not held up.
+    const background = reader.read({ ...file, id: 'job' }, { background: true });
+    await vi.waitFor(() => expect(finish).toHaveLength(5));
+    expect(mostAtOnce).toBe(5);
+    let ended = 0;
+    while (ended < 25) {
+      await vi.waitFor(() => expect(finish.length).toBeGreaterThan(ended));
+      finish.at(ended)!();
+      ended += 1;
+    }
+    await background;
+    expect((await accepted).every(({ status }) => status === 'fulfilled')).toBe(true);
+    expect(mostAtOnce).toBe(5);
+    // Every place is free again.
+    const last = play(25);
+    await vi.waitFor(() => expect(finish).toHaveLength(26));
+    finish[25]!();
+    await expect(last).resolves.toBe(DETAILS);
+  });
+
+  it('frees its place when reading fails', async () => {
+    const reader = readerWith(async () => {
+      throw new Error('no memory');
+    });
+    for (let id = 0; id < 30; id += 1) {
+      await expect(
+        reader.read({ ...file, id: `f${id}` }, { background: false }),
+      ).rejects.toThrow('no memory');
+    }
+  });
 });
