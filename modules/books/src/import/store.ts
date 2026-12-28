@@ -1,4 +1,4 @@
-import { and, eq, exists, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, eq, exists, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
 import { matchPlacedName, type BookFileQuality } from '@mediarr/shared';
@@ -103,7 +103,10 @@ export interface BooksImportStore {
    * Inserts the edition row a placed file owns (#639): one file owns one
    * row, the engine's rule — but keyed by the file, since editions carry
    * no unique tuple. A file that is already linked is a no-op, so a re-run
-   * changes nothing. Resolves true when THIS call wrote the row.
+   * changes nothing — unless the re-download changed the row's path or
+   * grade (#639 review): the same path lands on the same library_files
+   * row, and the file link alone cannot tell the two imports apart.
+   * Resolves true when THIS call wrote the row.
    */
   linkEditionFile(write: BookEditionFileLinkWrite): Promise<boolean>;
   /**
@@ -350,14 +353,38 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
 
     async linkEditionFile(write) {
       // The file link is the key (#639): a row that holds this file already
-      // is the link, and a re-run must not duplicate the edition.
+      // is the link, and a re-run must not duplicate the edition — unless
+      // the re-download changed its path or grade (#639 review): the same
+      // path lands on the same library_files row, and the file link alone
+      // cannot tell the two imports apart.
       const [existing] = await db
         .select({ id: schema.bookEditions.id })
         .from(schema.bookEditions)
         .where(eq(schema.bookEditions.libraryFileId, write.libraryFileId))
         .limit(1);
       if (existing !== undefined) {
-        return false;
+        // The graded JSON text as the comparison parameter; an ungraded
+        // write rides as SQL NULL, so an ungraded row stays a no-op. The
+        // add date is not in the set — it stays the first link's (#639).
+        const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
+        const refreshed = await db
+          .update(schema.bookEditions)
+          .set({
+            filePath: write.filePath,
+            format: write.format,
+            quality: write.quality,
+          })
+          .where(
+            and(
+              eq(schema.bookEditions.id, existing.id),
+              or(
+                sql`${schema.bookEditions.filePath} is distinct from ${write.filePath}`,
+                sql`${schema.bookEditions.quality} is distinct from ${qualityParam}`,
+              ),
+            ),
+          )
+          .returning({ id: schema.bookEditions.id });
+        return refreshed.length > 0;
       }
       await db.insert(schema.bookEditions).values({
         bookId: write.bookId,

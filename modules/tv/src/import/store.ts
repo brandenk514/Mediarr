@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { TvEpisodeQuality } from '@mediarr/shared';
 import { replaceSeriesTmdbId } from '../series/replace-tmdb-id.js';
@@ -120,7 +120,10 @@ export interface TvImportStore {
    * file, never touching title or mediaItemId, which stay the sync
    * engine's. The add date is set at the first link and never moved; a row
    * already pointing at this file is left alone, so a re-run changes
-   * nothing. Resolves true when THIS call wrote the link.
+   * nothing — unless the re-download changed the row's path or grade
+   * (#639 review): the same path lands on the same library_files row, and
+   * the file link alone cannot tell the two imports apart. Resolves true
+   * when THIS call wrote the link.
    */
   linkEpisodeFile(row: TvEpisodeFileLinkWrite): Promise<boolean>;
   /** Every episode row linked to a synced item. */
@@ -310,6 +313,9 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
     },
 
     async linkEpisodeFile(row) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op.
+      const qualityParam = row.quality === null ? null : JSON.stringify(row.quality);
       const written = await db
         .insert(schema.tvEpisodes)
         .values({
@@ -330,8 +336,17 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
             quality: row.quality,
             libraryFileId: row.libraryFileId,
           },
-          // A re-run finds the row already pointing at this file.
-          setWhere: sql`${schema.tvEpisodes.libraryFileId} is distinct from ${row.libraryFileId}`,
+          // A re-run finds the row already pointing at this file — but a
+          // re-download of the same path lands on the same library_files
+          // row (#639 review), and the file link alone cannot tell the two
+          // imports apart: the write also fires while the row's path or
+          // grade differs, so the re-downloaded file's grade replaces the
+          // old one.
+          setWhere: or(
+            sql`${schema.tvEpisodes.libraryFileId} is distinct from ${row.libraryFileId}`,
+            sql`${schema.tvEpisodes.filePath} is distinct from ${row.filePath}`,
+            sql`${schema.tvEpisodes.quality} is distinct from ${qualityParam}`,
+          ),
         })
         .returning({ id: schema.tvEpisodes.id });
       return written.length > 0;

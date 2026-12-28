@@ -117,3 +117,34 @@ describe('tv import store — the episode file-slot guard (#639)', () => {
     expect(queries[0]?.params).toEqual(['Show']);
   });
 });
+describe('tv import store — the link write’s path-or-grade guard (#639 review)', () => {
+  const QUALITY_1080P = { resolution: '1080p', source: 'web', gradedFrom: 'filename' } as const;
+
+  it('refreshes the file slot while the row’s path or grade differs', async () => {
+    const { db, queries } = fakeDb([[['episode-1']]]);
+    const written = await createTvImportStore(db).linkEpisodeFile({
+      seasonId: 'season-1',
+      episodeNumber: '2',
+      filePath: '/library/Show/Season 01/Show - S01E02 [1080p][web].mkv',
+      quality: QUALITY_1080P,
+      libraryFileId: 'lf-1',
+      addedAt: ADDED,
+    });
+
+    expect(written).toBe(true);
+    expect(queries).toHaveLength(1);
+    const sql = queries[0]?.sql ?? '';
+    expect(sql).toContain('on conflict');
+    // A re-download of the same path lands on the same library_files row
+    // (#639 review): the conflict's WHERE must not skip the write on the
+    // file link alone — the path and the grade carry their own
+    // comparisons, so the re-imported file's grade replaces the old one.
+    expect(sql).toContain('"library_file_id" is distinct from');
+    expect(sql).toContain('"file_path" is distinct from');
+    expect(sql).toContain('"quality" is distinct from');
+    // The grade rides as its graded JSON text; the add date keeps its
+    // first-link coalesce (#639).
+    expect(queries[0]?.params).toContain(JSON.stringify(QUALITY_1080P));
+    expect(sql).toContain('coalesce("tv_episodes"."added_at"');
+  });
+});

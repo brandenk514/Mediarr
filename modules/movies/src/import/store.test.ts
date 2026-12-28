@@ -56,3 +56,50 @@ describe('movies import store — the movie file-slot guard (#639)', () => {
     ]);
   });
 });
+
+describe('movies import store — the link write’s path-or-grade guard (#639 review)', () => {
+  const QUALITY_1080P = { resolution: '1080p', source: 'web', gradedFrom: 'filename' } as const;
+
+  it('compares the file link, the path and the grade — not the link alone', async () => {
+    const { db, queries } = fakeDb([[['movie-1']]]);
+    const written = await createMovieImportStore(db).linkImportedFile({
+      movieId: 'movie-1',
+      libraryFileId: 'lf-1',
+      filePath: '/library/The Matrix (1999)/The Matrix (1999) [1080p][web].mkv',
+      quality: QUALITY_1080P,
+      addedAt: ADDED,
+    });
+
+    expect(written).toBe(true);
+    expect(queries).toHaveLength(1);
+    const sql = queries[0]?.sql ?? '';
+    // A re-download of the same path lands on the same library_files row
+    // (#639 review): the guard must not skip the write on the file link
+    // alone — the path and the grade carry their own comparisons, so the
+    // re-imported file's grade replaces the old one.
+    expect(sql).toContain('"library_file_id" is distinct from');
+    expect(sql).toContain('"file_path" is distinct from');
+    expect(sql).toContain('"quality" is distinct from');
+    // The grade rides as its graded JSON text; the add date keeps its
+    // first-link coalesce (#639).
+    expect(queries[0]?.params).toContain(JSON.stringify(QUALITY_1080P));
+    expect(sql).toContain('coalesce("movies"."added_at"');
+  });
+
+  it('rides an ungraded write as SQL NULL, keeping a re-run a no-op', async () => {
+    const { db, queries } = fakeDb([[]]);
+    await createMovieImportStore(db).linkImportedFile({
+      movieId: 'movie-1',
+      libraryFileId: 'lf-1',
+      filePath: '/library/The Matrix (1999)/The Matrix (1999).mkv',
+      quality: null,
+      addedAt: ADDED,
+    });
+
+    // The quality comparison parameter — the last one, after the SET —
+    // is a null parameter, SQL NULL: a re-run of an ungraded file finds
+    // nothing distinct (#639 review); a JSON 'null' text would compare
+    // distinct from SQL NULL and rewrite every re-run.
+    expect(queries[0]?.params.at(-1)).toBeNull();
+  });
+});

@@ -38,8 +38,9 @@ import { errnoCode, type FsOps } from './fsops.js';
  * Best-effort by design: the placement is the import's outcome, and the
  * link is derived state. A failed record or link is logged and left to the
  * scanner's row and the later identification slices — it never fails the
- * import, and a re-run repairs it (the module writes are guarded so a row
- * already pointing at the file is left alone).
+ * import, and a re-run repairs it (the module writes are guarded so a
+ * re-run that changed neither the file nor its grade leaves the row
+ * alone — #639 review).
  */
 
 export type PlacementLinkLogger = Pick<Logger, 'warn'>;

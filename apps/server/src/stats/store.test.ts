@@ -127,8 +127,14 @@ describe('stats store — module predicates (#510)', () => {
     expect(state).toContain(
       'not exists (select "id" from "music_tracks" where "music_tracks"."album_id" = "music_albums"."id")',
     );
+    // The track-level has-file rule (#638) inverted — the music module's
+    // builder, with the gone mark of the track's library file (#639
+    // review): a track whose file the scanner marked gone leaves the
+    // album missing to the sweep again.
     expect(state).toContain(
-      '"music_tracks"."album_id" = "music_albums"."id" and "music_tracks"."file_path" is null',
+      '"music_tracks"."album_id" = "music_albums"."id" and not ("music_tracks"."media_item_id" ' +
+        'is not null or ("music_tracks"."file_path" is not null and not (exists (select 1 from ' +
+        'library_files lf where lf.id = "music_tracks"."library_file_id" and lf.gone_at is not null))))',
     );
     // The sweep's search cooldown is not part of the statistics (#510).
     expect(state).not.toContain('last_wanted_search_at');

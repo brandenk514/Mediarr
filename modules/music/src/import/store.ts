@@ -147,9 +147,12 @@ export interface MusicImportStore {
    * Links a file an import just placed (#639). A track number forms the
    * tuple like upsertTrack — but for the file, never touching mediaItemId,
    * and a row already pointing at this file is left alone, so a re-run
-   * changes nothing. Without one there is no tuple to key on: the file
-   * link is, and the row is inserted once. Resolves true when THIS call
-   * wrote a track row.
+   * changes nothing — unless the re-download changed the row's path or
+   * grade (#639 review): the same path lands on the same library_files
+   * row, and the file link alone cannot tell the two imports apart.
+   * Without one there is no tuple to key on: the file link is, and the
+   * row is inserted once, with the same path-or-grade rule. Resolves true
+   * when THIS call wrote a track row.
    */
   linkTrackFile(write: MusicTrackFileLinkWrite): Promise<boolean>;
   /**
@@ -467,16 +470,42 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
     },
 
     async linkTrackFile(write) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op.
+      const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
       if (write.trackNumber === null) {
         // No tuple to conflict on: the file link is the only key (#639),
-        // and a row that holds this file already is the link.
+        // and a row that holds this file already is the link — unless the
+        // re-download changed its path or grade (#639 review): the same
+        // path lands on the same library_files row, and the file link
+        // alone cannot tell the two imports apart.
         const [existing] = await db
           .select({ id: schema.musicTracks.id })
           .from(schema.musicTracks)
           .where(eq(schema.musicTracks.libraryFileId, write.libraryFileId))
           .limit(1);
         if (existing !== undefined) {
-          return false;
+          const refreshed = await db
+            .update(schema.musicTracks)
+            .set({
+              quality: write.quality,
+              filePath: write.filePath,
+              // A title parsed from the release name refreshes the row; one
+              // the name doesn't carry keeps what is stored (the books
+              // store's fill-never-wipe rule).
+              ...(write.title === null ? {} : { title: write.title }),
+            })
+            .where(
+              and(
+                eq(schema.musicTracks.id, existing.id),
+                or(
+                  sql`${schema.musicTracks.filePath} is distinct from ${write.filePath}`,
+                  sql`${schema.musicTracks.quality} is distinct from ${qualityParam}`,
+                ),
+              ),
+            )
+            .returning({ id: schema.musicTracks.id });
+          return refreshed.length > 0;
         }
         await db.insert(schema.musicTracks).values({
           albumId: write.albumId,
@@ -515,8 +544,17 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
             // store's fill-never-wipe rule).
             ...(write.title === null ? {} : { title: write.title }),
           },
-          // A re-run finds the row already pointing at this file.
-          setWhere: sql`${schema.musicTracks.libraryFileId} is distinct from ${write.libraryFileId}`,
+          // A re-run finds the row already pointing at this file — but a
+          // re-download of the same path lands on the same library_files
+          // row (#639 review), and the file link alone cannot tell the two
+          // imports apart: the write also fires while the row's path or
+          // grade differs, so the re-downloaded file's grade replaces the
+          // old one.
+          setWhere: or(
+            sql`${schema.musicTracks.libraryFileId} is distinct from ${write.libraryFileId}`,
+            sql`${schema.musicTracks.filePath} is distinct from ${write.filePath}`,
+            sql`${schema.musicTracks.quality} is distinct from ${qualityParam}`,
+          ),
         })
         .returning({ id: schema.musicTracks.id });
       return written.length > 0;

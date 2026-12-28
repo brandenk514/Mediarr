@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
 
@@ -75,9 +75,11 @@ export interface MovieImportStore {
    * placed path and its grade, and the row gains the library_files link.
    * mediaItemId stays the sync engine's. The add date is set at the first
    * link and never moved — a better file replaces the link without
-   * re-dating the movie — and a row that already points at this file is
-   * left alone, so a re-run changes nothing. Resolves true when THIS call
-   * wrote the link.
+   * re-dating the movie. A row that already points at this file is left
+   * alone, so a re-run changes nothing — unless the re-download changed
+   * the row's path or grade (#639 review): the same path lands on the
+   * same library_files row, and the file link alone cannot tell the two
+   * imports apart. Resolves true when THIS call wrote the link.
    */
   linkImportedFile(write: MovieFileLinkWrite): Promise<boolean>;
   /**
@@ -188,6 +190,9 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
     },
 
     async linkImportedFile(write) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op.
+      const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
       const updated = await db
         .update(schema.movies)
         .set({
@@ -201,8 +206,17 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         .where(
           and(
             eq(schema.movies.id, write.movieId),
-            // A re-run finds the row already pointing at this file.
-            sql`${schema.movies.libraryFileId} is distinct from ${write.libraryFileId}`,
+            // A re-run finds the row already pointing at this file — but a
+            // re-download of the same path lands on the same library_files
+            // row (#639 review), and the file link alone cannot tell the
+            // two imports apart: the write also fires while the row's path
+            // or grade differs, so the re-downloaded file's grade replaces
+            // the old one.
+            or(
+              sql`${schema.movies.libraryFileId} is distinct from ${write.libraryFileId}`,
+              sql`${schema.movies.filePath} is distinct from ${write.filePath}`,
+              sql`${schema.movies.quality} is distinct from ${qualityParam}`,
+            ),
           ),
         )
         .returning({ id: schema.movies.id });
