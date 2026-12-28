@@ -115,6 +115,7 @@
       "copy": "Import failed: the files could not be copied to the library.",
       "fileNames": "Import failed: Mediarr could not tell from the file names what they are.",
       "gone": "Import failed: the download left the client before it finished.",
+      "libraryRecord": "Import failed: the files are in the library, but Mediarr could not record or link them. Mediarr tries again by itself.",
       "link": "Not sent: the release’s page had no download link.",
       "noFiles": "Import failed: the download has no media files.",
       "refused": "Not sent: the download client didn’t accept the release.",

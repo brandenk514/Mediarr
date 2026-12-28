@@ -39,11 +39,17 @@ export async function linkImportedEpisodeFile(
   link: ImportedEpisodeFileLink,
 ): Promise<boolean> {
   // The grab's series outranks the title parse: it was recorded when the
-  // download was pushed, and its row exists (the link is set-null). The
-  // title lookup is the engine's first-wins one — duplicate series titles
-  // are the user's to tell apart, and #640-#643 re-check what a file names.
-  const seriesId =
-    link.seriesId ?? (await store.findSeriesByTitle(link.seriesTitle))?.id ?? null;
+  // download was pushed, and its row exists (the link is set-null). A
+  // title lookup identifies a file only while exactly one series holds the
+  // title (#639 review): two series sharing a title are the user's to tell
+  // apart, and a first-wins guess would mark the file identified while it
+  // is not certain — movies and albums already leave those unidentified.
+  // #640-#643 re-check what a file names.
+  let seriesId = link.seriesId;
+  if (seriesId === null) {
+    const matches = await store.listSeriesByTitle(link.seriesTitle);
+    seriesId = matches.length === 1 ? (matches[0]?.id ?? null) : null;
+  }
   if (seriesId === null) {
     return false;
   }

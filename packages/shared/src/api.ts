@@ -2007,6 +2007,10 @@ export const DOWNLOAD_IMPORT_REASON = z.enum([
   // magnet, so there was never a torrent to push. A release fault — the
   // guid enters the failed-grab cooldown and the sweeps try another.
   'link_unresolved',
+  // The files were placed, but this installation could not record or link
+  // them in the library (#639). A local fault: the re-run places nothing
+  // and re-links what is in place, so the next sweep tries again.
+  'link_failed',
 ]);
 export type DownloadImportReason = z.infer<typeof DOWNLOAD_IMPORT_REASON>;
 

@@ -102,6 +102,27 @@ export function isSingleBook(torrentPaths: readonly string[]): boolean {
   return new Set(formats).size === formats.length;
 }
 
+/**
+ * Whether a download's movie files are one movie. A pack grabbed for one
+ * of its movies — a franchise set, a remake pair — holds files whose
+ * names parse to more than one movie, and the grab's movie must not name
+ * its other files: each is matched by title and year instead, the way an
+ * ungrabbed download is. The year is part of the identity, so a title
+ * shared by two releases of different years is two movies. Files whose
+ * names parse to nothing cannot be placed at all and never reach the
+ * check.
+ */
+export function isSingleMovie(releasePaths: readonly string[]): boolean {
+  const identities = new Set<string>();
+  for (const path of releasePaths) {
+    const attribution = attributeMovieFile(path);
+    if (attribution.kind === 'parsed') {
+      identities.add(JSON.stringify([attribution.title, attribution.year]));
+    }
+  }
+  return identities.size === 1;
+}
+
 export function attributeTvFile(filePath: string): TvAttribution {
   const seriesTitle = parseSeriesTitle(filePath);
   const numbering = parseEpisodePath(filePath);

@@ -127,6 +127,10 @@ export function createLinkStoreDeps(
       const match = (seed.series ?? []).find((series) => series.title === title);
       return match === undefined ? null : ({ id: match.id } satisfies TvSeriesRow);
     },
+    listSeriesByTitle: async (title: string) =>
+      (seed.series ?? [])
+        .filter((series) => series.title === title)
+        .map((series): TvSeriesRow => ({ id: series.id })),
     createSeries: () => unexpected('createSeries'),
     repairSeriesTmdbId: () => unexpected('repairSeriesTmdbId'),
     findSeason: async (seriesId: string, seasonNumber: number) =>

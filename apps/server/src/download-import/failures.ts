@@ -31,6 +31,10 @@ const REASON_FAULT: Readonly<Record<DownloadImportReason, 'release' | 'local'>> 
   // A release fault — the guid enters the failed-grab cooldown, so the
   // next sweep tries another release instead of this one again.
   link_unresolved: 'release',
+  // The files were placed, but this installation could not record or link
+  // them in the library (#639). A local fault: the data arrived, and the
+  // re-run places nothing — it re-links what is in place.
+  link_failed: 'local',
 };
 
 /**
@@ -84,6 +88,12 @@ export function isRetryDue(
       return tracked.moduleId !== null && modulesWithRootFolder.has(tracked.moduleId);
     case 'root_folder_read_only':
     case 'root_folder_unavailable':
+      return true;
+    // The files are placed; only the library recording or link write
+    // failed (#639). The re-run places nothing — it finds the files as the
+    // duplicates they are and re-links them — so every sweep may look
+    // again, like the root-folder states a setup fixes.
+    case 'link_failed':
       return true;
     case 'io_error':
       return now.getTime() - tracked.createdAt.getTime() >= IO_ERROR_RETRY_MS;

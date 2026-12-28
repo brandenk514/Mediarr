@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
 
@@ -154,6 +154,21 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
     },
 
     async updateMovieFile(write) {
+      // The two statements are mutually exclusive on library_file_id
+      // (#639 review): a row an import linked keeps its file's path, grade
+      // and date — the next sync must not write the server's placed name
+      // (which carries no quality tokens) over them — and moves its
+      // media-server link only. An unlinked row refreshes the whole file
+      // slot, as before.
+      await db
+        .update(schema.movies)
+        .set({ mediaItemId: write.mediaItemId })
+        .where(
+          and(
+            eq(schema.movies.id, write.movieId),
+            isNotNull(schema.movies.libraryFileId),
+          ),
+        );
       await db
         .update(schema.movies)
         .set({
@@ -164,7 +179,12 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
           filePath: write.filePath,
           quality: write.quality,
         })
-        .where(eq(schema.movies.id, write.movieId));
+        .where(
+          and(
+            eq(schema.movies.id, write.movieId),
+            isNull(schema.movies.libraryFileId),
+          ),
+        );
     },
 
     async linkImportedFile(write) {

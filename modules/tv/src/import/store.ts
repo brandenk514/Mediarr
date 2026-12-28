@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { TvEpisodeQuality } from '@mediarr/shared';
 import { replaceSeriesTmdbId } from '../series/replace-tmdb-id.js';
@@ -95,6 +95,13 @@ export interface TvImportStore {
   listSeriesRows(): Promise<TvSeriesIdRow[]>;
   findSeriesByTmdbId(tmdbId: number): Promise<TvSeriesRow | null>;
   findSeriesByTitle(title: string): Promise<TvSeriesRow | null>;
+  /**
+   * Every series row with this exact title (#639 review): the import link
+   * has to see whether a title is ambiguous — a file naming one of two
+   * series that share a title is not certain, and the link leaves it
+   * unidentified instead of guessing, the way movies and albums do.
+   */
+  listSeriesByTitle(title: string): Promise<TvSeriesRow[]>;
   createSeries(row: { title: string; tmdbId: number | null }): Promise<TvSeriesRow>;
   /**
    * Swaps a series row's wrong TMDB id for the series-level one (issue #278
@@ -118,7 +125,11 @@ export interface TvImportStore {
   linkEpisodeFile(row: TvEpisodeFileLinkWrite): Promise<boolean>;
   /** Every episode row linked to a synced item. */
   listEpisodeLinks(): Promise<TvEpisodeLinkRow[]>;
-  /** Drops the file state of rows whose item no longer covers them; empty input is a no-op. */
+  /**
+   * Drops the file state of rows whose item no longer covers them; empty
+   * input is a no-op. A row an import linked (#639) keeps its path, grade
+   * and date — only its media-server link drops.
+   */
   clearEpisodeFiles(episodeIds: string[]): Promise<void>;
 }
 
@@ -206,6 +217,13 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
       return row ?? null;
     },
 
+    async listSeriesByTitle(title) {
+      return db
+        .select({ id: schema.tvSeries.id })
+        .from(schema.tvSeries)
+        .where(eq(schema.tvSeries.title, title));
+    },
+
     async createSeries(row) {
       const [created] = await db.insert(schema.tvSeries).values(row).returning({ id: schema.tvSeries.id });
       if (!created) {
@@ -267,7 +285,28 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
             filePath: row.filePath,
             quality: row.quality,
           },
+          // A row an import linked (#639): the sync refreshes the file slot
+          // only while the row carries no library file — the linked row's
+          // path, grade and date belong to the file. The statement below
+          // moves the media-server link of a linked row and nothing else.
+          setWhere: isNull(schema.tvEpisodes.libraryFileId),
         });
+      // The sync still owns the media-server link of a linked row (#639
+      // review): an item that is replaced re-links, while the file's path,
+      // grade and date stay the import's.
+      await db
+        .update(schema.tvEpisodes)
+        .set({
+          ...(row.title === null ? {} : { title: row.title }),
+          mediaItemId: row.mediaItemId,
+        })
+        .where(
+          and(
+            eq(schema.tvEpisodes.seasonId, row.seasonId),
+            eq(schema.tvEpisodes.episodeNumber, row.episodeNumber),
+            isNotNull(schema.tvEpisodes.libraryFileId),
+          ),
+        );
     },
 
     async linkEpisodeFile(row) {
@@ -314,10 +353,23 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
 
     async clearEpisodeFiles(episodeIds) {
       for (let i = 0; i < episodeIds.length; i += CLEAR_BATCH_SIZE) {
+        const batch = episodeIds.slice(i, i + CLEAR_BATCH_SIZE);
+        // A row an import linked (#639): the stale item is the sync's to
+        // drop and the file is the library's to keep — the row loses its
+        // media-server link and keeps its path, grade and date, so the
+        // episode stays counted while its file is on disk.
+        await db
+          .update(schema.tvEpisodes)
+          .set({ mediaItemId: null })
+          .where(
+            and(inArray(schema.tvEpisodes.id, batch), isNotNull(schema.tvEpisodes.libraryFileId)),
+          );
         await db
           .update(schema.tvEpisodes)
           .set({ mediaItemId: null, addedAt: null, filePath: null, quality: null })
-          .where(inArray(schema.tvEpisodes.id, episodeIds.slice(i, i + CLEAR_BATCH_SIZE)));
+          .where(
+            and(inArray(schema.tvEpisodes.id, batch), isNull(schema.tvEpisodes.libraryFileId)),
+          );
       }
     },
   };

@@ -14,7 +14,7 @@ import type {
  */
 
 interface FakeState {
-  /** Seeded as the store would answer findSeriesByTitle; title drives the match. */
+  /** Seeded as the store would answer listSeriesByTitle; title drives the match. */
   series: Array<{ id: string; title?: string }>;
   seasons: Array<{ id: string; seriesId: string; seasonNumber: number }>;
   links: TvEpisodeFileLinkWrite[];
@@ -38,6 +38,12 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
       const match = full.series.find((row) => row.title === title);
       return match === undefined ? null : ({ id: match.id } satisfies TvSeriesRow);
     }),
+    listSeriesByTitle: vi.fn(async (title: string) =>
+      // Mirrors the real store: every row with the exact title.
+      full.series
+        .filter((row) => row.title === title)
+        .map((row): TvSeriesRow => ({ id: row.id })),
+    ),
     createSeries: vi.fn(() => never()),
     repairSeriesTmdbId: vi.fn(() => never()),
     findSeason: vi.fn(async (seriesId: string, seasonNumber: number) => {
@@ -85,7 +91,7 @@ describe('linkImportedEpisodeFile — identity', () => {
     const linked = await linkImportedEpisodeFile(store, linkInput({ seriesId: 'series-9' }));
 
     expect(linked).toBe(true);
-    expect(store.findSeriesByTitle).not.toHaveBeenCalled();
+    expect(store.listSeriesByTitle).not.toHaveBeenCalled();
     expect(store.state.links).toHaveLength(1);
     expect(store.state.links[0]).toMatchObject({
       seasonId: 'season-1',
@@ -101,7 +107,7 @@ describe('linkImportedEpisodeFile — identity', () => {
     const linked = await linkImportedEpisodeFile(store, linkInput());
 
     expect(linked).toBe(true);
-    expect(store.findSeriesByTitle).toHaveBeenCalledWith('Show');
+    expect(store.listSeriesByTitle).toHaveBeenCalledWith('Show');
     expect(store.createSeason).toHaveBeenCalledWith('series-1', 1);
     expect(store.state.links[0]).toMatchObject({ seasonId: 'season-1', episodeNumber: '2' });
   });
@@ -112,9 +118,46 @@ describe('linkImportedEpisodeFile — identity', () => {
     const linked = await linkImportedEpisodeFile(store, linkInput());
 
     expect(linked).toBe(false);
-    expect(store.findSeriesByTitle).toHaveBeenCalledWith('Show');
+    expect(store.listSeriesByTitle).toHaveBeenCalledWith('Show');
     expect(store.createSeason).not.toHaveBeenCalled();
     expect(store.state.links).toEqual([]);
+  });
+
+  // #639 review: a first-wins guess marked a file identified while the
+  // series behind its title was uncertain — movies and albums already
+  // leave those unidentified.
+  it('stays unidentified when two tracked series share the title', async () => {
+    const store = fakeStore({
+      series: [
+        { id: 'series-1', title: 'Show' },
+        { id: 'series-2', title: 'Show' },
+      ],
+      seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }],
+    });
+
+    const linked = await linkImportedEpisodeFile(store, linkInput());
+
+    expect(linked).toBe(false);
+    expect(store.listSeriesByTitle).toHaveBeenCalledWith('Show');
+    expect(store.createSeason).not.toHaveBeenCalled();
+    expect(store.state.links).toEqual([]);
+  });
+
+  it('links an ambiguous title when the grab recorded the series', async () => {
+    const store = fakeStore({
+      series: [
+        { id: 'series-1', title: 'Show' },
+        { id: 'series-2', title: 'Show' },
+      ],
+      seasons: [{ id: 'season-2', seriesId: 'series-2', seasonNumber: 1 }],
+    });
+
+    const linked = await linkImportedEpisodeFile(store, linkInput({ seriesId: 'series-2' }));
+
+    expect(linked).toBe(true);
+    expect(store.listSeriesByTitle).not.toHaveBeenCalled();
+    expect(store.state.links).toHaveLength(1);
+    expect(store.state.links[0]).toMatchObject({ seasonId: 'season-2' });
   });
 });
 

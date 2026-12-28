@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm';
 import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
 import { matchPlacedName, type MusicFileQuality } from '@mediarr/shared';
 
@@ -162,7 +162,8 @@ export interface MusicImportStore {
    * Deletes the stale track rows of one media item (#293): rows linked to
    * the item whose (album, disc, track) tuple no longer matches the item's
    * current attribution. A moved or renumbered track upserts under its new
-   * tuple and would leave its old row behind — one file owns one row.
+   * tuple and would leave its old row behind — one file owns one row. A
+   * row an import linked (#639) is never deleted: it owns its file.
    * Returns the album of each deleted row, one entry per row.
    */
   deleteStaleTracksForItem(
@@ -439,7 +440,30 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
             mediaItemId: write.mediaItemId,
             filePath: write.filePath,
           },
+          // A row an import linked (#639): the sync refreshes the file slot
+          // only while the row carries no library file — the linked row's
+          // path and grade belong to the file. The statement below moves
+          // the media-server link of a linked row and nothing else.
+          setWhere: isNull(schema.musicTracks.libraryFileId),
         });
+      // The sync still owns the media-server link of a linked row (#639
+      // review); the file's path and grade stay the import's. Tracks carry
+      // no date of their own (#638).
+      await db
+        .update(schema.musicTracks)
+        .set({
+          title: write.title,
+          durationMs: write.durationMs,
+          mediaItemId: write.mediaItemId,
+        })
+        .where(
+          and(
+            eq(schema.musicTracks.albumId, write.albumId),
+            eq(schema.musicTracks.discNumber, write.discNumber),
+            eq(schema.musicTracks.trackNumber, write.trackNumber),
+            isNotNull(schema.musicTracks.libraryFileId),
+          ),
+        );
     },
 
     async linkTrackFile(write) {
@@ -513,6 +537,11 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         .where(
           and(
             eq(schema.musicTracks.mediaItemId, mediaItemId),
+            // A row an import linked owns its file (#639): the sync never
+            // deletes it — a renumbered track upserts under its new tuple
+            // and leaves its old row behind, but a linked row's file is
+            // recorded, and deleting the row would undo the import.
+            isNull(schema.musicTracks.libraryFileId),
             or(
               ne(schema.musicTracks.albumId, albumId),
               ne(schema.musicTracks.discNumber, discNumber),

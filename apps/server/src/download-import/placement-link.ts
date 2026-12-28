@@ -107,15 +107,24 @@ export type PlacedFileOutcome = Extract<LibraryFileState, 'identified' | 'uniden
 /**
  * Records and links every file of one torrent, then asks for scans of the
  * folders they landed in. A file's failure never stops the others.
+ *
+ * Answers how many files' record-or-link step failed (#639): the pipeline
+ * turns that into a retryable verdict, because a failed link must have a
+ * way to try again — the next sweep re-runs the torrent and the
+ * duplicate-skip path re-links what is in place.
  */
 export async function linkPlacedFiles(
   deps: PlacementLinkDeps,
   context: PlacedFileContext,
   files: readonly PlacedFileLinkInput[],
   logger: PlacementLinkLogger,
-): Promise<void> {
+): Promise<number> {
+  let failed = 0;
   for (const file of files) {
-    await linkPlacedFile(deps, context, file, logger);
+    const outcome = await linkPlacedFile(deps, context, file, logger);
+    if (outcome === 'failed') {
+      failed += 1;
+    }
   }
   // The folder scans come last: the rows above are recorded by then, so a
   // scan of the folder recognizes them and adds nothing. Best-effort like
@@ -134,6 +143,7 @@ export async function linkPlacedFiles(
       logger.warn({ rootFolderId: context.rootFolderId }, 'Placed folder scan trigger failed');
     }
   }
+  return failed;
 }
 
 async function linkPlacedFile(

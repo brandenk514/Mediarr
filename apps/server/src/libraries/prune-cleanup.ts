@@ -1,4 +1,4 @@
-import { inArray, type SQL } from 'drizzle-orm';
+import { and, inArray, isNull, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
@@ -27,6 +27,11 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * file_path + quality (tracks carry no date of their own — the album
  * does); music_albums clears added_at + quality (album files live on the
  * tracks); music_artists has no file-state columns and needs no clearing.
+ *
+ * A row an import linked keeps its file state (#639): the pruned item says
+ * nothing about a file the library recorded — the row's library_file_id
+ * still points at its file, and only the media-item link clears, which the
+ * FK does on its own. The file-state clears below skip those rows.
  */
 
 /** Keeps single statements well under the Postgres parameter limit. */
@@ -48,20 +53,22 @@ export async function clearModuleFileState(
     await db
       .update(schema.movies)
       .set({ filePath: null, addedAt: null, quality: null })
-      .where(inArray(schema.movies.mediaItemId, batch));
+      .where(and(inArray(schema.movies.mediaItemId, batch), isNull(schema.movies.libraryFileId)));
     await db
       .update(schema.tvEpisodes)
       .set({ filePath: null, addedAt: null, quality: null })
-      .where(inArray(schema.tvEpisodes.mediaItemId, batch));
+      .where(and(inArray(schema.tvEpisodes.mediaItemId, batch), isNull(schema.tvEpisodes.libraryFileId)));
     // Tracks carry no added_at of their own — the album does (#638).
     await db
       .update(schema.musicTracks)
       .set({ filePath: null, quality: null })
-      .where(inArray(schema.musicTracks.mediaItemId, batch));
+      .where(and(inArray(schema.musicTracks.mediaItemId, batch), isNull(schema.musicTracks.libraryFileId)));
     await db
       .update(schema.bookEditions)
       .set({ filePath: null, addedAt: null, quality: null })
-      .where(inArray(schema.bookEditions.mediaItemId, batch));
+      .where(and(inArray(schema.bookEditions.mediaItemId, batch), isNull(schema.bookEditions.libraryFileId)));
+    // Albums carry no library_file_id of their own — their files live on
+    // the tracks, which the guard above keeps.
     await db
       .update(schema.musicAlbums)
       .set({ addedAt: null, quality: null })

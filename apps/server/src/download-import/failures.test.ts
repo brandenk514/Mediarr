@@ -1,6 +1,13 @@
 import { DOWNLOAD_IMPORT_REASON } from '@mediarr/shared';
 import { describe, expect, it } from 'vitest';
-import { LOCAL_FAILURE_REASONS, STALE_GRAB_MS, selectExpiredSentGrabs } from './failures.js';
+import {
+  IO_ERROR_RETRY_MS,
+  LOCAL_FAILURE_REASONS,
+  STALE_GRAB_MS,
+  isRetryDue,
+  selectExpiredSentGrabs,
+  type TrackedImport,
+} from './failures.js';
 
 describe('LOCAL_FAILURE_REASONS', () => {
   it('sends auto-search after another release only when the download was at fault', () => {
@@ -77,5 +84,60 @@ describe('selectExpiredSentGrabs', () => {
       now,
     );
     expect(result).toEqual({ goneIds: [], staleIds: ['edge'] });
+  });
+});
+
+describe('isRetryDue', () => {
+  const now = new Date('2026-12-24T00:00:00Z');
+
+  function tracked(overrides: Partial<TrackedImport> = {}): TrackedImport {
+    return {
+      status: 'failed',
+      reason: 'link_failed',
+      moduleId: 'tv',
+      createdAt: now,
+      ...overrides,
+    };
+  }
+
+  it('retries a failed link on the very next sweep (#639)', () => {
+    // The files are placed and the re-run places nothing — it finds them
+    // as the duplicates they are and re-links them. A failed link is a
+    // state the next sweep repairs, like the root-folder states a setup
+    // fixes: no cooldown, no verdict needed — even one recorded this
+    // instant.
+    expect(isRetryDue(tracked(), new Set(), now)).toBe(true);
+    expect(isRetryDue(tracked({ createdAt: new Date(now) }), new Set(), now)).toBe(true);
+  });
+
+  it('retries the root-folder states a setup fixes, every sweep', () => {
+    expect(isRetryDue(tracked({ reason: 'root_folder_read_only' }), new Set(), now)).toBe(true);
+    expect(isRetryDue(tracked({ reason: 'root_folder_unavailable' }), new Set(), now)).toBe(true);
+    // no_root_folder waits for the module to have one.
+    expect(
+      isRetryDue(tracked({ reason: 'no_root_folder', moduleId: 'tv' }), new Set(['tv']), now),
+    ).toBe(true);
+    expect(
+      isRetryDue(tracked({ reason: 'no_root_folder', moduleId: 'tv' }), new Set(), now),
+    ).toBe(false);
+    expect(
+      isRetryDue(tracked({ reason: 'no_root_folder', moduleId: null }), new Set(['tv']), now),
+    ).toBe(false);
+  });
+
+  it('waits out the io_error window before trying the copy again', () => {
+    expect(
+      isRetryDue(tracked({ reason: 'io_error' }), new Set(), new Date(now.getTime() + IO_ERROR_RETRY_MS - 1)),
+    ).toBe(false);
+    expect(
+      isRetryDue(tracked({ reason: 'io_error' }), new Set(), new Date(now.getTime() + IO_ERROR_RETRY_MS)),
+    ).toBe(true);
+  });
+
+  it('never retries an imported torrent or a verdict the setup cannot fix', () => {
+    expect(isRetryDue(tracked({ status: 'imported', reason: null }), new Set(), now)).toBe(false);
+    expect(isRetryDue(tracked({ reason: 'target_conflict' }), new Set(), now)).toBe(false);
+    expect(isRetryDue(tracked({ reason: 'no_files' }), new Set(), now)).toBe(false);
+    expect(isRetryDue(tracked({ reason: 'stale' }), new Set(), now)).toBe(false);
   });
 });

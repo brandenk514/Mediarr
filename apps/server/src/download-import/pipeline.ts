@@ -26,6 +26,7 @@ import type { Logger } from '../lib/logger.js';
 import {
   isSingleAlbum,
   isSingleBook,
+  isSingleMovie,
   type BookGrabScope,
   type MusicGrabScope,
 } from './attribution.js';
@@ -478,6 +479,13 @@ async function importTorrent(
    * re-run finds it as a duplicate and links it there.
    */
   const placed: PlacedFileLinkInput[] = [];
+  /**
+   * Set when placement died half way (#639 review): the verdict is the
+   * placement failure, but the files that landed before it are recorded
+   * and linked first — a conflict is not retried by itself, and whatever
+   * is on the disk must show in the library either way.
+   */
+  let placementFailure: 'target_conflict' | 'io_error' | null = null;
   const looseNumbers = indexLooseTrackNumbers(files.map((file) => file.clientPath));
 
   try {
@@ -511,13 +519,8 @@ async function importTorrent(
           // different size: a real conflict — abort the torrent, reported.
           // Files placed before the conflict stay; a re-run skips them as
           // duplicates.
-          return {
-            status: 'failed',
-            reason: 'target_conflict',
-            moduleId,
-            filesImported,
-            filesSkipped,
-          };
+          placementFailure = 'target_conflict';
+          break;
         }
         // Equal size at the target: already imported (idempotent re-run).
         // It still gets recorded and linked (#639): an attempt that died
@@ -560,15 +563,25 @@ async function importTorrent(
       },
       'Download import placement failed',
     );
-    return { status: 'failed', reason: 'io_error', moduleId, filesImported, filesSkipped };
+    placementFailure = 'io_error';
   }
 
   // #639: record what landed in library_files and link it to the rows it
   // names, so the library shows the import's work right away — without a
-  // media server. The step is best-effort per file inside (the placement is
-  // the outcome), and it asks for scans of the folders the files landed in.
+  // media server. This runs before any verdict: files that landed before
+  // a conflict or an IO failure are recorded and linked too (#639
+  // review). The step is best-effort per file inside (the placement is
+  // the outcome), and it asks for scans of the folders the files landed
+  // in.
+  let linkFailures = 0;
   if (placed.length > 0) {
-    await linkPlacedFiles(
+    // A pack grabbed for one of its movies holds several (#639 review):
+    // the grab's movie names the torrent's files only while it holds one
+    // movie — otherwise every file is matched by title and year, the way
+    // an ungrabbed download is, and the pack's other movies are not
+    // linked to the movie the grab recorded.
+    const grabMovieId = grab?.movieId ?? null;
+    linkFailures = await linkPlacedFiles(
       context.placement,
       {
         moduleId,
@@ -577,7 +590,10 @@ async function importTorrent(
         musicScope,
         bookScope,
         seriesId: grab?.seriesId ?? null,
-        movieId: grab?.movieId ?? null,
+        movieId:
+          grabMovieId !== null && isSingleMovie(placed.map((file) => file.releasePath))
+            ? grabMovieId
+            : null,
         // The album and book ids only ride when their scope lookup proved
         // the row — the placement's own authority rule (#280).
         albumId: musicScope !== null ? (grab?.albumId ?? null) : null,
@@ -586,6 +602,28 @@ async function importTorrent(
       placed,
       context.logger,
     );
+  }
+
+  if (placementFailure !== null) {
+    return {
+      status: 'failed',
+      reason: placementFailure,
+      moduleId,
+      filesImported,
+      filesSkipped,
+    };
+  }
+  if (linkFailures > 0) {
+    // A failed record or link must have a way to try again (#639
+    // review): the files are placed, but the verdict is a retryable
+    // failure — the next sweep re-runs the torrent, which places nothing
+    // and re-links what is in place, and the manual retry answers it
+    // instead of not_retryable.
+    context.logger.warn(
+      { clientId, torrentId: torrent.id, files: linkFailures },
+      'Placed files could not be recorded or linked; the next sweep tries again',
+    );
+    return { status: 'failed', reason: 'link_failed', moduleId, filesImported, filesSkipped };
   }
 
   if (filesImported === 0) {

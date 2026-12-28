@@ -49,3 +49,59 @@ describe('music import store — linkAlbumMediaItem (#638)', () => {
     ]);
   });
 });
+
+describe('music import store — the track file-slot guard (#639)', () => {
+  const trackWrite = {
+    albumId: 'album-1',
+    discNumber: 1,
+    trackNumber: 2,
+    title: 'Taxman',
+    durationMs: null,
+    quality: null,
+    mediaItemId: 'mi-1',
+    filePath: '/library/music/The Beatles/Revolver/02 - Taxman.mp3',
+  };
+
+  it('keeps a linked row out of the conflict refresh and moves its link separately', async () => {
+    const { db, queries } = fakeDb();
+    await createMusicImportStore(db).upsertTrack(trackWrite);
+
+    expect(queries).toHaveLength(2);
+    const [upsert, linked] = queries;
+    // The conflict refresh writes the whole file slot — but only while the
+    // row carries no library file: a row an import linked keeps its path
+    // and grade, which belong to the file.
+    expect(upsert?.sql).toContain('on conflict');
+    expect(upsert?.sql).toContain('"file_path"');
+    expect(upsert?.sql).toContain('"quality"');
+    expect(upsert?.sql).toContain('"library_file_id" is null');
+    // The follow-up moves the media-server facts of a linked row only.
+    expect(linked?.sql).toMatch(/^update "music_tracks" set/);
+    expect(linked?.sql).toContain('"title"');
+    expect(linked?.sql).toContain('"duration_ms"');
+    expect(linked?.sql).toContain('"media_item_id"');
+    expect(linked?.sql).toContain('"library_file_id" is not null');
+    expect(linked?.sql).not.toContain('"file_path"');
+    expect(linked?.sql).not.toContain('"quality"');
+  });
+
+  it('never deletes a linked row as stale', async () => {
+    const { db, queries } = fakeDb([[['album-1']]]);
+    const removed = await createMusicImportStore(db).deleteStaleTracksForItem(
+      'mi-1',
+      'album-1',
+      1,
+      2,
+    );
+
+    expect(removed).toEqual(['album-1']);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.sql).toMatch(/^delete from "music_tracks"/);
+    expect(queries[0]?.sql).toContain('"media_item_id" = $1');
+    // A row the import linked owns its recorded file — the stale pass
+    // deleting it would undo the import.
+    expect(queries[0]?.sql).toContain('"library_file_id" is null');
+    expect(queries[0]?.sql).toContain('IS DISTINCT FROM');
+    expect(queries[0]?.params).toEqual(['mi-1', 'album-1', 1, 2]);
+  });
+});

@@ -91,8 +91,13 @@ export interface BooksImportStore {
    *  like this in a path — the engine breaks ties by year, never guesses. */
   findBooksByTitle(authorId: string, title: string): Promise<BookRow[]>;
   createBook(row: { authorId: string; title: string; year: number | null }): Promise<BookRow>;
-  /** Insert-or-refresh the edition linked to one media item; re-imports
-   *  update the same row instead of duplicating. */
+  /**
+   * Insert-or-refresh the edition linked to one media item; re-imports
+   * update the same row instead of duplicating. An edition an import
+   * linked to the same file is taken over instead of duplicated (#639),
+   * and a linked edition keeps its file's path, grade and date — the sync
+   * moves the media-item link only.
+   */
   upsertEdition(write: BookEditionWrite): Promise<void>;
   /**
    * Inserts the edition row a placed file owns (#639): one file owns one
@@ -122,6 +127,8 @@ export interface BooksImportStore {
    * the book of each deleted row, one entry per row. A shell nothing
    * replaces stays: its file path is what keeps the wanted sweep from
    * re-downloading the book after a server is removed or a file renamed.
+   * A row an import linked (#639) never counts as a shell: it owns a
+   * recorded file, and deleting it would undo the import.
    */
   deleteSupersededEditionShells(): Promise<string[]>;
 }
@@ -249,11 +256,33 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
       // the upsert is find-then-write; the fixed dedupe jobId keeps one
       // import job running at a time, so the read-then-write is safe here.
       const [existing] = await db
-        .select({ id: schema.bookEditions.id })
+        .select({
+          id: schema.bookEditions.id,
+          libraryFileId: schema.bookEditions.libraryFileId,
+        })
         .from(schema.bookEditions)
         .where(eq(schema.bookEditions.mediaItemId, write.mediaItemId))
         .limit(1);
+      // Server facts refresh when present; holes fill, never wipe — a
+      // re-sync without providerIds keeps the tracked ISBN/format.
+      const serverFacts = {
+        ...(write.format !== null ? { format: write.format } : {}),
+        ...(write.isbn10 !== null ? { isbn10: write.isbn10 } : {}),
+        ...(write.isbn13 !== null ? { isbn13: write.isbn13 } : {}),
+      };
       if (existing !== undefined) {
+        if (existing.libraryFileId !== null) {
+          // A row an import linked (#639): the sync owns the media-server
+          // link only — the file's path, grade and date belong to the
+          // library file, and the next sync must not write the server's
+          // placed name (which carries no quality tokens) over them. The
+          // book re-link still happens: an ISBN correction re-points it.
+          await db
+            .update(schema.bookEditions)
+            .set({ bookId: write.bookId, mediaItemId: write.mediaItemId, ...serverFacts })
+            .where(eq(schema.bookEditions.id, existing.id));
+          return;
+        }
         await db
           .update(schema.bookEditions)
           .set({
@@ -269,13 +298,39 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
             // grade. The grade is derived from the path, so it mirrors the
             // path exactly; the server facts below keep fill-never-wipe.
             quality: write.quality,
-            // Server facts refresh when present; holes fill, never wipe —
-            // a re-sync without providerIds keeps the tracked ISBN/format.
-            ...(write.format !== null ? { format: write.format } : {}),
-            ...(write.isbn10 !== null ? { isbn10: write.isbn10 } : {}),
-            ...(write.isbn13 !== null ? { isbn13: write.isbn13 } : {}),
+            ...serverFacts,
           })
           .where(eq(schema.bookEditions.id, existing.id));
+        return;
+      }
+      // No edition carries this item — but one may already carry the FILE
+      // (#639 review): an import placed and linked the edition before the
+      // server saw it, and the sync has not linked the item yet. Take that
+      // row over instead of inserting a second edition for the same file —
+      // the extra row is what the shells pass deletes, link and all. Only
+      // an import-linked row is taken over: a plain shell (no file link) is
+      // the #293 replacement mechanism's own input — inserting beside it
+      // and letting the shells pass delete it is how a re-added item's old
+      // book gets pruned.
+      const [fileOwner] = await db
+        .select({ id: schema.bookEditions.id })
+        .from(schema.bookEditions)
+        .where(
+          and(
+            eq(schema.bookEditions.filePath, write.filePath),
+            isNull(schema.bookEditions.mediaItemId),
+            isNotNull(schema.bookEditions.libraryFileId),
+          ),
+        )
+        .limit(1);
+      if (fileOwner !== undefined) {
+        // The row carries the import's file link: take it over, keeping
+        // its path, grade and date — like any linked row above, the sync
+        // moves the media-item link (and the book re-link) only.
+        await db
+          .update(schema.bookEditions)
+          .set({ bookId: write.bookId, mediaItemId: write.mediaItemId, ...serverFacts })
+          .where(eq(schema.bookEditions.id, fileOwner.id));
         return;
       }
       await db.insert(schema.bookEditions).values({
@@ -348,6 +403,10 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
           and(
             isNull(schema.bookEditions.mediaItemId),
             isNull(schema.bookEditions.editionKey),
+            // A row an import linked is not a shell (#639 review): it owns
+            // a recorded file, and the pass that deletes superseded rows
+            // must never undo the import.
+            isNull(schema.bookEditions.libraryFileId),
             exists(
               db
                 .select({ id: linked.id })
