@@ -24,6 +24,22 @@
     "withoutFile_one": "{{count}} track without a file",
     "withoutFile_other": "{{count}} tracks without a file"
   },
+  "artist": {
+    "back": "Back to Music",
+    "empty": "No albums yet. They arrive with the next library import.",
+    "error": "Could not load the artist.",
+    "grab": "To grab a release, open an album.",
+    "loading": "Loading artist…",
+    "profileNote": "The quality profile covers all of this artist’s albums."
+  },
+  "author": {
+    "back": "Back to Books",
+    "empty": "No books yet. They arrive with the next library import.",
+    "error": "Could not load the author.",
+    "grab": "To grab a release, open a book.",
+    "loading": "Loading author…",
+    "profileNote": "The quality profile covers all of this author’s books."
+  },
   "book": {
     "details": {
       "files": "Files",
@@ -45,6 +61,27 @@
     "error": "Could not load the book.",
     "loading": "Loading book…",
     "noFile": "No file yet"
+  },
+  "books": {
+    "authorPages": "Author pages",
+    "authors": "Authors",
+    "authorsError": "Could not load your authors.",
+    "bookCount_one": "{{count}} book",
+    "bookCount_other": "{{count}} books",
+    "bookPages": "Book pages",
+    "booksError": "Could not load your books.",
+    "loadingAuthors": "Loading authors…",
+    "loadingBooks": "Loading books…",
+    "missingError": "Could not load the missing books.",
+    "noAuthors": "No authors tracked yet.",
+    "noBooks": "No books tracked yet.",
+    "searchAuthors": "Search authors",
+    "searchBooks": "Search books",
+    "title": "Books",
+    "upgrade": "{{author}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradeIsbn": "{{author}}, ISBN {{isbn}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradesError": "Could not load the books with a better version.",
+    "view": "Books view"
   },
   "errors": {
     "clientRefused": "The download client didn’t accept this release. Check the client in Settings, under Infrastructure.",
@@ -136,6 +173,10 @@
   },
   "library": {
     "library": "Library",
+    "missing": "Missing",
+    "missingCount_one": "{{count}} missing",
+    "missingCount_other": "{{count}} missing",
+    "noFiles": "No files yet",
     "wanted": "Wanted"
   },
   "list": {
@@ -198,6 +239,34 @@
     "upgradeFrom": "{{year}}. You have {{current}}, your profile prefers {{preferred}}.",
     "upgradesError": "Could not load the movies with a better version.",
     "view": "Movies view"
+  },
+  "music": {
+    "albumCount_one": "{{count}} album",
+    "albumCount_other": "{{count}} albums",
+    "albumPages": "Album pages",
+    "albums": "Albums",
+    "albumsError": "Could not load your albums.",
+    "artistPages": "Artist pages",
+    "artists": "Artists",
+    "artistsError": "Could not load your artists.",
+    "loadingAlbums": "Loading albums…",
+    "loadingArtists": "Loading artists…",
+    "missingAlbum_one": "{{artist}}, {{count}} track",
+    "missingAlbum_other": "{{artist}}, {{count}} tracks",
+    "missingError": "Could not load the missing albums.",
+    "missingTracks_one": "{{artist}}. {{without}} of {{count}} track without a file.",
+    "missingTracks_other": "{{artist}}. {{without}} of {{count}} tracks without a file.",
+    "noAlbums": "No albums tracked yet.",
+    "noArtists": "No artists tracked yet.",
+    "nothingMissing": "No missing albums. Albums matched to your media server aren’t checked for missing tracks.",
+    "searchAlbums": "Search albums",
+    "searchArtists": "Search artists",
+    "title": "Music",
+    "upgrade": "{{artist}}, {{album}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradeOnDisc": "{{artist}}, {{album}}, disc {{disc}}, track {{track}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "upgradesError": "Could not load the tracks with a better version.",
+    "upgradeTrack": "{{artist}}, {{album}}, track {{track}}. You have {{current}}, your profile prefers {{preferred}}.",
+    "view": "Music view"
   },
   "releases": {
     "category": "category {{category}}",

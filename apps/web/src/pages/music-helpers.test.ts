@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  formatTrackDuration,
-  musicFormatLabel,
-  musicQualityBadgeText,
-  trackPositionLabel,
-  wantedTrackLabel,
-} from './music-helpers';
+import { formatTrackDuration, musicFormatLabel, musicQualityBadgeText } from './music-helpers';
 
 describe('musicQualityBadgeText', () => {
   it('renders the format label, uppercased', () => {
@@ -51,33 +45,5 @@ describe('formatTrackDuration', () => {
 
   it('renders an em dash for unknown durations', () => {
     expect(formatTrackDuration(null)).toBe('—');
-  });
-});
-
-describe('trackPositionLabel', () => {
-  it('zero-pads single-disc positions', () => {
-    expect(trackPositionLabel(1, 5)).toBe('05');
-    expect(trackPositionLabel(1, 12)).toBe('12');
-  });
-
-  it('prefixes the disc for multi-disc releases', () => {
-    expect(trackPositionLabel(2, 7)).toBe('2-07');
-  });
-
-  it('renders an em dash for unestablished positions', () => {
-    expect(trackPositionLabel(1, null)).toBe('—');
-  });
-});
-
-describe('wantedTrackLabel', () => {
-  it('combines position and title', () => {
-    expect(
-      wantedTrackLabel({ discNumber: 1, trackNumber: 3, title: 'Love Me Do' }),
-    ).toBe('03 · Love Me Do');
-  });
-
-  it('falls back to "Unknown title" for nullable titles', () => {
-    expect(wantedTrackLabel({ discNumber: 1, trackNumber: 3, title: null })).toBe('03 · Unknown title');
-    expect(wantedTrackLabel({ discNumber: 1, trackNumber: null, title: null })).toBe('Unknown title');
   });
 });

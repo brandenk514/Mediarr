@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ListQuery } from '@mediarr/shared';
 import { usePageParam, useSearchParam } from './list-params';
 
-/** Fills the last row of a grid at 2, 3, 4, 5 and 6 columns. */
+/** Fills the last row of a grid at 2, 3, 4, 5, 6 and 10 columns. */
 export const GRID_PAGE_SIZE = 60;
 export const ROWS_PAGE_SIZE = 50;
 

@@ -90,6 +90,7 @@ export function ReleaseSearchPanel({
   hint,
   search,
   grab,
+  grabElsewhere,
 }: {
   /** The prefilled query — the movie's or series' title. */
   initialQuery: string;
@@ -97,6 +98,8 @@ export function ReleaseSearchPanel({
   hint: string;
   search: (query: string) => Promise<IndexerSearchResponse>;
   grab?: ReleaseGrabCapability;
+  /** Without `grab`: where an admin can do that. */
+  grabElsewhere?: string;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState(initialQuery);
@@ -110,7 +113,8 @@ export function ReleaseSearchPanel({
       title={t('releases.title')}
       note={
         <>
-          {grab === undefined ? t('releases.note') : t('releases.noteWithGrab')} {hint}
+          {grab === undefined ? t('releases.note') : t('releases.noteWithGrab')} {grabElsewhere}{' '}
+          {hint}
         </>
       }
     >

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
@@ -7,12 +7,16 @@ import {
   mediaItemArtworkPath,
   type ListQuery,
   type MusicAlbumDto,
+  type MusicAlbumListItemDto,
   type MusicArtistDto,
   type MusicFileQuality,
+  type MusicLibraryAlbumDto,
+  type MusicLibraryArtistDto,
   type MusicQuality,
   type MusicTrackDto,
   type MusicWantedTrackDto,
 } from '@mediarr/shared';
+import { missingAlbums } from './missing.js';
 
 /**
  * Persistence + serialization surface the music module's reads need — the
@@ -50,10 +54,20 @@ export interface MusicTrackCandidateRow {
   /** Hierarchy context for the wanted rows (#42) — names, never ids. */
   artistName: string;
   albumTitle: string;
+  /** The album's own media-server item, for its artwork (#594). */
+  albumMediaItemId: string | null;
+  albumMediaItemThumbKey: string | null;
 }
 
 /** A track row inside an album detail (#42): no profile/artist joins. */
-export type MusicAlbumTrackRow = Omit<MusicTrackCandidateRow, 'artistQualityProfileId' | 'artistName' | 'albumTitle'>;
+export type MusicAlbumTrackRow = Omit<
+  MusicTrackCandidateRow,
+  | 'artistQualityProfileId'
+  | 'artistName'
+  | 'albumTitle'
+  | 'albumMediaItemId'
+  | 'albumMediaItemThumbKey'
+>;
 
 /** An artist row in full MUSIC_ARTIST_DTO shape (#42 library views). */
 export interface MusicArtistLibraryRow {
@@ -91,6 +105,25 @@ export interface MusicAlbumLibraryRow {
   createdAt: Date;
 }
 
+/** An artist on the grid, with how many albums there are and are missing (#594). */
+export interface MusicArtistListRow extends MusicArtistLibraryRow {
+  albumCount: number;
+  missingCount: number;
+}
+
+/** An album with how much of it is there (#594). */
+export interface MusicAlbumStatsRow extends MusicAlbumLibraryRow {
+  trackCount: number;
+  tracksWithFile: number;
+  /** Held by the missing list (missingAlbums). */
+  missing: boolean;
+}
+
+/** An album in a list that mixes many artists (#594). */
+export interface MusicAlbumListRow extends MusicAlbumStatsRow {
+  artistName: string;
+}
+
 export interface MusicLibraryStore {
   /**
    * Every track row that has a file path — the wanted candidates, by artist,
@@ -101,9 +134,17 @@ export interface MusicLibraryStore {
   /** Every quality profile (#41); the allow-lists are validated here. */
   listQualityProfiles(): Promise<MusicQualityProfileRow[]>;
   /** Every artist, name order — the library grid (#42). A search looks at the name. */
-  listArtists(query?: ListQuery): Promise<MusicArtistLibraryRow[]>;
+  listArtists(query?: ListQuery): Promise<MusicArtistListRow[]>;
   /** How many artists listArtists finds across all pages. */
   countArtists(q?: string): Promise<number>;
+  /** Every album, title order (#594). A search looks at the artist and album names. */
+  listAlbums(query?: ListQuery): Promise<MusicAlbumListRow[]>;
+  /** How many albums listAlbums finds across all pages. */
+  countAlbums(q?: string): Promise<number>;
+  /** The albums auto-search looks for (missingAlbums), by artist; searched like listAlbums. */
+  listMissingAlbums(query?: ListQuery): Promise<MusicAlbumListRow[]>;
+  /** How many albums listMissingAlbums finds across all pages. */
+  countMissingAlbums(q?: string): Promise<number>;
   /**
    * One artist with its albums (#42 detail); null when the artist is
    * absent. Albums year-order with unknown years last (Postgres asc
@@ -111,7 +152,7 @@ export interface MusicLibraryStore {
    */
   getArtistWithAlbums(artistId: string): Promise<{
     artist: MusicArtistLibraryRow;
-    albums: MusicAlbumLibraryRow[];
+    albums: MusicAlbumStatsRow[];
   } | null>;
   /** One album with its tracks (#42 detail); null when the album is absent. */
   getAlbumWithTracks(albumId: string): Promise<{
@@ -157,11 +198,15 @@ export function toMusicTrackDto(row: MusicAlbumTrackRow): MusicTrackDto {
 }
 
 /** Wanted rows carry the hierarchy context (#42); the track fields pass through. */
-export function toMusicWantedTrackDto(row: MusicTrackCandidateRow): MusicWantedTrackDto {
+export function toMusicWantedTrackDto(
+  row: MusicTrackCandidateRow & Pick<MusicWantedTrackDto, 'preferredQuality'>,
+): MusicWantedTrackDto {
   return {
     ...toMusicTrackDto(row),
     artistName: row.artistName,
     albumTitle: row.albumTitle,
+    albumArtworkUrl: artworkUrlFor(row.albumMediaItemId, row.albumMediaItemThumbKey),
+    preferredQuality: row.preferredQuality,
   };
 }
 
@@ -207,6 +252,27 @@ export function toMusicAlbumDto(row: MusicAlbumLibraryRow): MusicAlbumDto {
   };
 }
 
+export function toMusicLibraryArtistDto(row: MusicArtistListRow): MusicLibraryArtistDto {
+  return {
+    ...toMusicArtistDto(row),
+    albumCount: row.albumCount,
+    missingCount: row.missingCount,
+  };
+}
+
+export function toMusicLibraryAlbumDto(row: MusicAlbumStatsRow): MusicLibraryAlbumDto {
+  return {
+    ...toMusicAlbumDto(row),
+    trackCount: row.trackCount,
+    tracksWithFile: row.tracksWithFile,
+    missing: row.missing,
+  };
+}
+
+export function toMusicAlbumListItemDto(row: MusicAlbumListRow): MusicAlbumListItemDto {
+  return { ...toMusicLibraryAlbumDto(row), artistName: row.artistName };
+}
+
 const ARTIST_COLUMNS = {
   id: schema.musicArtists.id,
   artistMbid: schema.musicArtists.artistMbid,
@@ -246,6 +312,47 @@ const TRACK_COLUMNS = {
 } as const;
 
 export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
+  const { musicArtists, musicAlbums, musicTracks, mediaItems } = schema;
+
+  // Counted per row in the select, so a page counts only its own rows.
+  const albumsOfArtist = (condition?: SQL) =>
+    sql<number>`${db
+      .select({ count: count(musicAlbums.id) })
+      .from(musicAlbums)
+      .where(and(eq(musicAlbums.artistId, musicArtists.id), condition))}`.mapWith(Number);
+  const tracksOfAlbum = (condition?: SQL) =>
+    sql<number>`${db
+      .select({ count: count(musicTracks.id) })
+      .from(musicTracks)
+      .where(and(eq(musicTracks.albumId, musicAlbums.id), condition))}`.mapWith(Number);
+
+  /** Albums with their artist and how much of them is there. */
+  function selectAlbums() {
+    return db
+      .select({
+        ...ALBUM_COLUMNS,
+        mediaItemThumbKey: mediaItems.thumbKey,
+        artistName: musicArtists.name,
+        trackCount: tracksOfAlbum(),
+        tracksWithFile: tracksOfAlbum(isNotNull(musicTracks.filePath)),
+        missing: sql<boolean>`${missingAlbums(db)}`,
+      })
+      .from(musicAlbums)
+      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
+      .leftJoin(mediaItems, eq(musicAlbums.mediaItemId, mediaItems.id));
+  }
+
+  const albumMatches = (q?: string) => containsText(q, musicArtists.name, musicAlbums.title);
+
+  async function countAlbumsWhere(condition?: SQL): Promise<number> {
+    const [row] = await db
+      .select({ count: count() })
+      .from(musicAlbums)
+      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
+      .where(condition);
+    return row?.count ?? 0;
+  }
+
   return {
     async listUpgradeCandidateTracks(q) {
       const rows = await db
@@ -256,6 +363,8 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           // names — track titles are nullable and meaningless alone.
           artistName: schema.musicArtists.name,
           albumTitle: schema.musicAlbums.title,
+          albumMediaItemId: schema.musicAlbums.mediaItemId,
+          albumMediaItemThumbKey: schema.mediaItems.thumbKey,
         })
         .from(schema.musicTracks)
         .innerJoin(
@@ -263,6 +372,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           eq(schema.musicTracks.albumId, schema.musicAlbums.id),
         )
         .innerJoin(schema.musicArtists, eq(schema.musicAlbums.artistId, schema.musicArtists.id))
+        .leftJoin(schema.mediaItems, eq(schema.musicAlbums.mediaItemId, schema.mediaItems.id))
         .where(
           and(
             isNotNull(schema.musicTracks.filePath),
@@ -307,7 +417,12 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
       // (#172) — an unlinked artist simply joins to nothing.
       return onPage(
         db
-          .select({ ...ARTIST_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
+          .select({
+            ...ARTIST_COLUMNS,
+            mediaItemThumbKey: schema.mediaItems.thumbKey,
+            albumCount: albumsOfArtist(),
+            missingCount: albumsOfArtist(missingAlbums(db)),
+          })
           .from(schema.musicArtists)
           .leftJoin(schema.mediaItems, eq(schema.musicArtists.mediaItemId, schema.mediaItems.id))
           .where(containsText(query.q, schema.musicArtists.name))
@@ -319,6 +434,34 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
 
     async countArtists(q) {
       return db.$count(schema.musicArtists, containsText(q, schema.musicArtists.name));
+    },
+
+    async listAlbums(query = {}) {
+      return onPage(
+        selectAlbums()
+          .where(albumMatches(query.q))
+          .orderBy(asc(musicAlbums.title), asc(musicAlbums.id))
+          .$dynamic(),
+        query,
+      );
+    },
+
+    async countAlbums(q) {
+      return countAlbumsWhere(albumMatches(q));
+    },
+
+    async listMissingAlbums(query = {}) {
+      return onPage(
+        selectAlbums()
+          .where(and(missingAlbums(db), albumMatches(query.q)))
+          .orderBy(asc(musicArtists.name), asc(musicAlbums.title), asc(musicAlbums.id))
+          .$dynamic(),
+        query,
+      );
+    },
+
+    async countMissingAlbums(q) {
+      return countAlbumsWhere(and(missingAlbums(db), albumMatches(q)));
     },
 
     async getArtistWithAlbums(artistId) {
@@ -333,10 +476,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
       }
       // Year order with unknown years last (Postgres asc default); the
       // web UI owns any further display ordering.
-      const albums = await db
-        .select({ ...ALBUM_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
-        .from(schema.musicAlbums)
-        .leftJoin(schema.mediaItems, eq(schema.musicAlbums.mediaItemId, schema.mediaItems.id))
+      const albums = await selectAlbums()
         .where(eq(schema.musicAlbums.artistId, artistId))
         .orderBy(asc(schema.musicAlbums.year), asc(schema.musicAlbums.title));
       return { artist, albums };

@@ -2393,17 +2393,46 @@ export type MusicTrackDto = z.infer<typeof MUSIC_TRACK_DTO>;
  * the row's linked media-server item, so the grid renders art without any
  * client-side derivation.
  */
+export const MUSIC_LIBRARY_ARTIST_DTO = MUSIC_ARTIST_DTO.extend({
+  albumCount: z.number(),
+  /** What the missing list holds of this artist (issue #594). */
+  missingCount: z.number(),
+});
+export type MusicLibraryArtistDto = z.infer<typeof MUSIC_LIBRARY_ARTIST_DTO>;
+
+/** An album with how much of it is in the library (issue #594). */
+export const MUSIC_LIBRARY_ALBUM_DTO = MUSIC_ALBUM_DTO.extend({
+  trackCount: z.number(),
+  tracksWithFile: z.number(),
+  /** Whether the missing list holds it: monitored, and a track or more has no file. */
+  missing: z.boolean(),
+});
+export type MusicLibraryAlbumDto = z.infer<typeof MUSIC_LIBRARY_ALBUM_DTO>;
+
 export const MUSIC_LIBRARY_LIST_RESPONSE_DTO = z.object({
-  artists: z.array(MUSIC_ARTIST_DTO),
+  artists: z.array(MUSIC_LIBRARY_ARTIST_DTO),
   total: LIST_TOTAL,
 });
 export type MusicLibraryListResponse = z.infer<typeof MUSIC_LIBRARY_LIST_RESPONSE_DTO>;
 
 export const MUSIC_LIBRARY_DETAIL_DTO = z.object({
   artist: MUSIC_ARTIST_DTO,
-  albums: z.array(MUSIC_ALBUM_DTO),
+  albums: z.array(MUSIC_LIBRARY_ALBUM_DTO),
 });
 export type MusicLibraryDetailDto = z.infer<typeof MUSIC_LIBRARY_DETAIL_DTO>;
+
+/** An album in a list that mixes the albums of many artists (issue #594). */
+export const MUSIC_ALBUM_LIST_ITEM_DTO = MUSIC_LIBRARY_ALBUM_DTO.extend({
+  artistName: z.string(),
+});
+export type MusicAlbumListItemDto = z.infer<typeof MUSIC_ALBUM_LIST_ITEM_DTO>;
+
+/** Albums across all artists: every one, or only the missing ones (issue #594). */
+export const MUSIC_ALBUM_LIST_RESPONSE_DTO = z.object({
+  albums: z.array(MUSIC_ALBUM_LIST_ITEM_DTO),
+  total: LIST_TOTAL,
+});
+export type MusicAlbumListResponse = z.infer<typeof MUSIC_ALBUM_LIST_RESPONSE_DTO>;
 
 /**
  * An MCP add-artist outcome (M16 slice D2, issue #219): the same contract
@@ -2442,6 +2471,10 @@ export type MusicAlbumDetailDto = z.infer<typeof MUSIC_ALBUM_DETAIL_DTO>;
 export const MUSIC_WANTED_TRACK_DTO = MUSIC_TRACK_DTO.extend({
   artistName: z.string(),
   albumTitle: z.string(),
+  /** The album's artwork (issue #594). */
+  albumArtworkUrl: z.string().nullable(),
+  /** The format that the artist's profile prefers over the one it has (issue #594). */
+  preferredQuality: MUSIC_QUALITY,
 });
 export type MusicWantedTrackDto = z.infer<typeof MUSIC_WANTED_TRACK_DTO>;
 
@@ -2449,9 +2482,8 @@ export type MusicWantedTrackDto = z.infer<typeof MUSIC_WANTED_TRACK_DTO>;
  * Wanted list (issue #41): tracks whose stored grade ranks below their
  * artist's EFFECTIVE profile cutoff (assigned profile, else the seeded
  * default) and upgrades are allowed. Candidates come from the stored
- * filename grade, never guessed — ungraded tracks are absent. The
- * movie-shaped `missing` half (monitored albums with no file) has no
- * music counterpart in this slice.
+ * filename grade, never guessed — ungraded tracks are absent. The missing
+ * albums have a list of their own (MUSIC_ALBUM_LIST_RESPONSE_DTO).
  */
 export const MUSIC_WANTED_RESPONSE_DTO = z.object({
   upgradeCandidates: z.array(MUSIC_WANTED_TRACK_DTO),
@@ -2784,17 +2816,48 @@ export type BookEditionDto = z.infer<typeof BOOK_EDITION_DTO>;
  * OpenLibrary photo key — the grid derives each matched author's photo
  * URL from it (#192). A book's cover comes from its editions (#591).
  */
+export const BOOK_LIBRARY_AUTHOR_DTO = BOOK_AUTHOR_DTO.extend({
+  bookCount: z.number(),
+  /** What the missing list holds of this author (issue #594). */
+  missingCount: z.number(),
+});
+export type BookLibraryAuthorDto = z.infer<typeof BOOK_LIBRARY_AUTHOR_DTO>;
+
+/** A book with its cover and what is in the library of it (issue #594). */
+export const BOOK_LIBRARY_BOOK_DTO = BOOK_DTO.extend({
+  /** The picture of one of its editions; null when none has one. */
+  coverUrl: z.string().nullable(),
+  /** One edition with a file is enough. */
+  hasFile: z.boolean(),
+  /** The known formats of the editions with a file, such as "epub". */
+  formats: z.array(z.string()),
+  /** Whether the missing list holds it: monitored, and without any file. */
+  missing: z.boolean(),
+});
+export type BookLibraryBookDto = z.infer<typeof BOOK_LIBRARY_BOOK_DTO>;
+
 export const BOOK_LIBRARY_LIST_RESPONSE_DTO = z.object({
-  authors: z.array(BOOK_AUTHOR_DTO),
+  authors: z.array(BOOK_LIBRARY_AUTHOR_DTO),
   total: LIST_TOTAL,
 });
 export type BookLibraryListResponse = z.infer<typeof BOOK_LIBRARY_LIST_RESPONSE_DTO>;
 
 export const BOOK_LIBRARY_DETAIL_DTO = z.object({
   author: BOOK_AUTHOR_DTO,
-  books: z.array(BOOK_DTO),
+  books: z.array(BOOK_LIBRARY_BOOK_DTO),
 });
 export type BookLibraryDetailDto = z.infer<typeof BOOK_LIBRARY_DETAIL_DTO>;
+
+/** A book in a list that mixes the books of many authors (issue #594). */
+export const BOOK_LIST_ITEM_DTO = BOOK_LIBRARY_BOOK_DTO.extend({ authorName: z.string() });
+export type BookListItemDto = z.infer<typeof BOOK_LIST_ITEM_DTO>;
+
+/** Books across all authors: every one, or only the missing ones (issue #594). */
+export const BOOK_LIST_RESPONSE_DTO = z.object({
+  books: z.array(BOOK_LIST_ITEM_DTO),
+  total: LIST_TOTAL,
+});
+export type BookListResponse = z.infer<typeof BOOK_LIST_RESPONSE_DTO>;
 
 export const BOOK_BOOK_DETAIL_DTO = z.object({
   book: BOOK_DTO,
@@ -2952,15 +3015,19 @@ export type ErrorResponse = z.infer<typeof ERROR_RESPONSE>;
 export const BOOK_WANTED_EDITION_DTO = BOOK_EDITION_DTO.extend({
   authorName: z.string(),
   bookTitle: z.string(),
+  /** The book's cover (issue #594). */
+  coverUrl: z.string().nullable(),
+  /** The format that the author's profile prefers over the one it has (issue #594). */
+  preferredQuality: BOOK_QUALITY,
 });
 export type BookWantedEditionDto = z.infer<typeof BOOK_WANTED_EDITION_DTO>;
 
 /**
  * Wanted-list response (M7, issue #45): editions whose stored grade ranks
  * below their author's effective profile cutoff — the books counterpart of
- * the music wanted response (#41). Like music, the movie-shaped `missing`
- * half (monitored books without a file) has no counterpart in this slice,
- * and the rows carry their hierarchy context (#46).
+ * the music wanted response (#41). The missing books have a list of their
+ * own (BOOK_LIST_RESPONSE_DTO), and the rows carry their hierarchy context
+ * (#46).
  */
 export const BOOK_WANTED_RESPONSE_DTO = z.object({
   upgradeCandidates: z.array(BOOK_WANTED_EDITION_DTO),

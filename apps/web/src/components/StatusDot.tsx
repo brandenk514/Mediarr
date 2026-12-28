@@ -15,10 +15,6 @@ function StatusDot({ on, label }: { on: boolean; label: string }) {
   );
 }
 
-export function MonitoredDot({ monitored }: { monitored: boolean }) {
-  return <StatusDot on={monitored} label={monitored ? 'Monitored' : 'Not monitored'} />;
-}
-
 export function OnDiskDot({ hasFile }: { hasFile: boolean }) {
   return <StatusDot on={hasFile} label={hasFile ? 'On disk' : 'No file'} />;
 }

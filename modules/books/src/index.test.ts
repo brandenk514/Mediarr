@@ -5,11 +5,11 @@ import type { NextFunction, Request, Response, Router } from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ModuleContext } from '@mediarr/module-api';
 import type {
-  BookAuthorDto,
   BookAuthorMetadata,
-  BookDto,
   BookEditionDto,
   BookEditionMetadata,
+  BookLibraryAuthorDto,
+  BookListItemDto,
   BookWorkMetadata,
 } from '@mediarr/shared';
 import type { BooksMetadataProvider } from './metadata/types.js';
@@ -54,15 +54,19 @@ function fakeLibraryStore(
   return {
     listUpgradeCandidateEditions: vi.fn(async () => options.upgradeCandidates ?? []),
     listQualityProfiles: vi.fn(async () => options.profiles ?? []),
-    getAuthors: vi.fn(async () => [] as BookAuthorDto[]),
+    getAuthors: vi.fn(async () => []),
     getAuthorCount: vi.fn(async () => 0),
+    getBooks: vi.fn(async () => []),
+    getBookCount: vi.fn(async () => 0),
+    getMissingBooks: vi.fn(async () => []),
+    getMissingBookCount: vi.fn(async () => 0),
     getAuthorWithBooks: vi.fn(async () => null),
     getBookWithEditions: vi.fn(async () => null),
     ...options,
   };
 }
 
-function authorDto(overrides: Partial<BookAuthorDto> = {}): BookAuthorDto {
+function authorDto(overrides: Partial<BookLibraryAuthorDto> = {}): BookLibraryAuthorDto {
   return {
     id: AUTHOR_ID,
     authorKey: AUTHOR_KEY,
@@ -71,12 +75,14 @@ function authorDto(overrides: Partial<BookAuthorDto> = {}): BookAuthorDto {
     monitored: true,
     path: null,
     qualityProfileId: null,
+    bookCount: 2,
+    missingCount: 1,
     createdAt: '2026-12-15T00:00:00.000Z',
     ...overrides,
   };
 }
 
-function bookDto(overrides: Partial<BookDto> = {}): BookDto {
+function bookDto(overrides: Partial<BookListItemDto> = {}): BookListItemDto {
   return {
     id: BOOK_ID,
     authorId: AUTHOR_ID,
@@ -84,6 +90,11 @@ function bookDto(overrides: Partial<BookDto> = {}): BookDto {
     workKey: WORK_KEY,
     year: 1937,
     monitored: true,
+    authorName: 'J.R.R. Tolkien',
+    coverUrl: null,
+    hasFile: true,
+    formats: ['epub'],
+    missing: false,
     createdAt: '2026-12-15T00:00:00.000Z',
     ...overrides,
   };
@@ -382,6 +393,7 @@ describe('GET /wanted (issue #45)', () => {
           // Hierarchy context (#46): the rows render author/book names.
           authorName: 'Andy Weir',
           bookTitle: 'The Martian',
+          coverItemId: 'mi-1',
         },
       ],
       profiles: [
@@ -418,6 +430,8 @@ describe('GET /wanted (issue #45)', () => {
           quality: { format: 'mobi', gradedFrom: 'filename' },
           authorName: 'Andy Weir',
           bookTitle: 'The Martian',
+          coverUrl: '/api/v1/media-servers/items/mi-1/artwork',
+          preferredQuality: { format: 'epub' },
         },
       ],
       upgradeCandidatesTotal: 1,
@@ -457,6 +471,8 @@ describe('GET /library (issue #46)', () => {
           monitored: true,
           path: null,
           qualityProfileId: null,
+          bookCount: 2,
+          missingCount: 1,
           createdAt: '2026-12-15T00:00:00.000Z',
         },
       ],
@@ -507,6 +523,10 @@ describe('GET /library/:authorId (issue #46)', () => {
           workKey: WORK_KEY,
           year: 1937,
           monitored: true,
+          coverUrl: null,
+          hasFile: true,
+          formats: ['epub'],
+          missing: false,
           createdAt: '2026-12-15T00:00:00.000Z',
         },
       ],
@@ -536,6 +556,24 @@ describe('GET /library/:authorId (issue #46)', () => {
     expect(res.status).toBe(400);
     await expect(res.json()).resolves.toEqual({ error: 'invalid_author_id' });
     expect(store.getAuthorWithBooks).not.toHaveBeenCalled();
+  });
+});
+
+describe('the book lists (issue #594)', () => {
+  it.each(['/books', '/missing'])('GET %s answers with books and their author', async (path) => {
+    const books = vi.fn(async () => [bookDto()]);
+    const others = vi.fn(async () => []);
+    const store = fakeLibraryStore({
+      getBooks: path === '/books' ? books : others,
+      getMissingBooks: path === '/missing' ? books : others,
+    });
+    const url = await mount(
+      createBooksModule({ metadataProvider: fakeProvider(), libraryStore: store }).createRouter(stubCtx),
+    );
+
+    const res = await fetch(`${url}${path}`);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ books: [bookDto()], total: 1 });
   });
 });
 

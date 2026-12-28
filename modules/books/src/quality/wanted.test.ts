@@ -20,6 +20,7 @@ function edition(overrides: Partial<BookEditionCandidateRow> = {}): BookEditionC
     authorQualityProfileId: null,
     authorName: 'Andy Weir',
     bookTitle: 'The Martian',
+    coverItemId: null,
     ...overrides,
   };
 }
@@ -79,7 +80,7 @@ describe('selectBookUpgradeCandidates', () => {
     const belowDefaultCutoff = edition({ id: 'edition-2', quality: quality('azw3') });
     expect(
       selectBookUpgradeCandidates([atAssignedCutoff, belowDefaultCutoff], [profile(), assigned]),
-    ).toEqual([belowDefaultCutoff]);
+    ).toEqual([{ ...belowDefaultCutoff, preferredQuality: { format: 'epub' } }]);
   });
 
   it('falls back to the default for null and dangling assignments', () => {

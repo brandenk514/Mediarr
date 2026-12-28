@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MusicFileQuality, MusicQuality } from '@mediarr/shared';
-import { isUpgrade, meetsProfile, qualityRank } from './grade.js';
+import { isUpgrade, meetsProfile, preferredQuality, qualityRank } from './grade.js';
 
 function quality(format: MusicFileQuality['format']): MusicFileQuality {
   return { format, bitrateKbps: null, gradedFrom: 'filename' };
@@ -104,5 +104,17 @@ describe('isUpgrade', () => {
     };
     expect(qualityRank(withBitrate)).toBe(rank('mp3'));
     expect(isUpgrade(withBitrate, PROFILE_LOSSLESS, true)).toBe(true);
+  });
+});
+
+describe('preferredQuality (issue #594)', () => {
+  it('is the best allowed format, whatever order the list is in', () => {
+    const allowed = [{ format: 'mp3' as const }, { format: 'flac' as const }];
+    expect(preferredQuality(allowed)).toEqual({ format: 'flac' });
+    expect(preferredQuality([...allowed].reverse())).toEqual({ format: 'flac' });
+  });
+
+  it('is nothing for an empty profile', () => {
+    expect(preferredQuality([])).toBeNull();
   });
 });

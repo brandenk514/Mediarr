@@ -1,9 +1,15 @@
-import { isUpgrade } from './grade.js';
+import type { BookQuality } from '@mediarr/shared';
+import { isUpgrade, preferredQuality } from './grade.js';
 import {
   parseBookFileQualityOrNull,
   type BookEditionCandidateRow,
   type BookQualityProfileRow,
 } from '../library/store.js';
+
+/** An edition row with the format its author's profile prefers (#594). */
+export interface BookUpgradeCandidateRow extends BookEditionCandidateRow {
+  preferredQuality: BookQuality;
+}
 
 /**
  * Wanted-list upgrade-candidate selection (issue #45) — pure decision
@@ -17,7 +23,7 @@ import {
 export function selectBookUpgradeCandidates(
   editions: BookEditionCandidateRow[],
   profiles: BookQualityProfileRow[],
-): BookEditionCandidateRow[] {
+): BookUpgradeCandidateRow[] {
   const byId = new Map<string, BookQualityProfileRow>();
   let fallback: BookQualityProfileRow | null = null;
   for (const profile of profiles) {
@@ -27,7 +33,7 @@ export function selectBookUpgradeCandidates(
     }
   }
 
-  return editions.filter((edition) => {
+  return editions.flatMap((edition) => {
     // Assigned profile, else the seeded default. A dangling assignment
     // (manual DB edits only — the FK normally nulls it on delete) falls
     // back to the default too, mirroring the profile-deletion semantics.
@@ -36,14 +42,14 @@ export function selectBookUpgradeCandidates(
         ? undefined
         : byId.get(edition.authorQualityProfileId);
     const profile = assigned ?? fallback;
-    if (profile === undefined || profile === null) {
+    const preferred = profile === null ? null : preferredQuality(profile.qualities);
+    if (profile === null || preferred === null) {
       // No usable profile at all: no cutoff to compare against.
-      return false;
+      return [];
     }
-    return isUpgrade(
-      parseBookFileQualityOrNull(edition.quality),
-      profile.qualities,
-      profile.upgradeAllowed,
-    );
+    const quality = parseBookFileQualityOrNull(edition.quality);
+    return isUpgrade(quality, profile.qualities, profile.upgradeAllowed)
+      ? [{ ...edition, preferredQuality: preferred }]
+      : [];
   });
 }

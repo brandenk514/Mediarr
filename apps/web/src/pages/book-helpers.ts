@@ -1,4 +1,4 @@
-import type { BookFileQuality, BookWantedEditionDto } from '@mediarr/shared';
+import type { BookFileQuality } from '@mediarr/shared';
 
 /**
  * Pure display text for the Books pages
@@ -20,15 +20,4 @@ export function bookFormatLabel(format: string): string {
  */
 export function bookQualityBadgeText(quality: BookFileQuality | null): string | null {
   return quality === null ? null : bookFormatLabel(quality.format);
-}
-
-/**
- * Wanted-row edition label (issue #46): the edition's best identifier —
- * ISBN-13, else ISBN-10, else the raw format token. The row's link names
- * its book, so the label only disambiguates editions of the same book.
- */
-export function wantedEditionLabel(
-  edition: Pick<BookWantedEditionDto, 'isbn13' | 'isbn10' | 'format'>,
-): string {
-  return edition.isbn13 ?? edition.isbn10 ?? edition.format ?? 'Unknown edition';
 }

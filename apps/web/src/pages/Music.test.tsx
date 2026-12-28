@@ -1,220 +1,216 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import type { MusicAlbumListItemDto, MusicLibraryArtistDto, MusicWantedTrackDto } from '@mediarr/shared';
 import Music from './Music';
 import { api } from '../lib/api';
-import type {
-  MusicArtistDto,
-  MusicLibraryListResponse,
-  MusicWantedResponse,
-  MusicWantedTrackDto,
-} from '@mediarr/shared';
+
+/** The music library and its Wanted view (issue #594); list-paging.test.tsx has search and paging. */
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { musicLibrary: vi.fn(), musicWanted: vi.fn() },
+    api: { musicLibrary: vi.fn(), musicAlbums: vi.fn(), musicMissing: vi.fn(), musicWanted: vi.fn() },
   };
 });
 
-function artistDto(overrides: Partial<MusicArtistDto> = {}): MusicArtistDto {
+const createdAt = '2026-12-15T00:00:00.000Z';
+
+function artist(overrides: Partial<MusicLibraryArtistDto> = {}): MusicLibraryArtistDto {
   return {
     id: 'artist-1',
-    artistMbid: 'b10bbbfc-cf9e-42e4-be9e-49eafdd54694',
-    name: 'The Beatels',
-    sortName: 'Beatels, The',
+    artistMbid: null,
+    name: 'Gustav Holst',
+    sortName: null,
     monitored: true,
     path: null,
     qualityProfileId: null,
     artworkUrl: null,
-    createdAt: '2026-12-15T00:00:00.000Z',
+    albumCount: 3,
+    missingCount: 0,
+    createdAt,
     ...overrides,
   };
 }
 
-function wantedTrack(overrides: Partial<MusicWantedTrackDto> = {}): MusicWantedTrackDto {
+function album(overrides: Partial<MusicAlbumListItemDto> = {}): MusicAlbumListItemDto {
+  return {
+    id: 'album-1',
+    artistId: 'artist-1',
+    artistName: 'Gustav Holst',
+    title: 'The Planets',
+    releaseMbid: null,
+    releaseGroupId: null,
+    year: 1918,
+    monitored: true,
+    mediaItemId: null,
+    artworkUrl: null,
+    quality: null,
+    trackCount: 7,
+    tracksWithFile: 7,
+    missing: false,
+    createdAt,
+    ...overrides,
+  };
+}
+
+function track(overrides: Partial<MusicWantedTrackDto> = {}): MusicWantedTrackDto {
   return {
     id: 'track-1',
     albumId: 'album-1',
     discNumber: 1,
-    trackNumber: 1,
-    title: 'Love Me Do',
-    durationMs: 124_000,
+    trackNumber: 4,
+    title: 'Jupiter',
+    durationMs: null,
     isrc: null,
-    mediaItemId: 'mi-1',
-    filePath: '/data/media/music/album/01 - Love Me Do.mp3',
-    quality: { format: 'mp3', bitrateKbps: null, gradedFrom: 'filename' },
-    artistName: 'The Beatels',
-    albumTitle: 'Please Please Me',
+    mediaItemId: null,
+    filePath: '/music/jupiter.mp3',
+    quality: { format: 'mp3', bitrateKbps: 320, gradedFrom: 'filename' },
+    preferredQuality: { format: 'flac' },
+    artistName: 'Gustav Holst',
+    albumTitle: 'The Planets',
+    albumArtworkUrl: null,
     ...overrides,
   };
 }
 
-// One monitored artist and one unmonitored artist — the two grid states.
-const LIBRARY: MusicLibraryListResponse = {
-  artists: [artistDto(), artistDto({ id: 'artist-2', name: 'Akon', monitored: false })],
-  total: 2,
-};
-
-const WANTED: MusicWantedResponse = {
-  upgradeCandidatesTotal: 2,
-  upgradeCandidates: [
-    wantedTrack(),
-    wantedTrack({
-      id: 'track-2',
-      albumId: 'album-2',
-      trackNumber: null,
-      title: null,
-      quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
-      artistName: 'AFI',
-      albumTitle: 'Bodies',
-    }),
-  ],
-};
-
-function renderMusic() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+function renderMusic(url = '/') {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[url]}>
         <Music />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return userEvent.setup();
 }
 
-/** The grid is the default view; the wanted list lives behind the toggle. */
-async function openWantedView(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Wanted' }));
-}
+const tile = (name: RegExp) => screen.findByRole('link', { name });
+const section = async (name: string) =>
+  within((await screen.findByRole('heading', { name })).closest('section')!);
 
 beforeEach(() => {
-  vi.mocked(api.musicLibrary).mockReset();
-  vi.mocked(api.musicWanted).mockReset();
-  // Sensible defaults so tests that do not exercise a view stay quiet.
+  vi.resetAllMocks();
   vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [], total: 0 });
+  vi.mocked(api.musicAlbums).mockResolvedValue({ albums: [], total: 0 });
+  vi.mocked(api.musicMissing).mockResolvedValue({ albums: [], total: 0 });
   vi.mocked(api.musicWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
-describe('music artist grid (issue #42)', () => {
-  it('renders the artist grid by default with initial tiles', async () => {
-    vi.mocked(api.musicLibrary).mockResolvedValue(LIBRARY);
+describe('artists', () => {
+  it.each([
+    ['how many albums there are', {}, '3 albums'],
+    ['how many are missing', { albumCount: 1, missingCount: 1 }, '1 album · 1 missing'],
+    ['that it is not monitored', { monitored: false }, '3 albums · Not monitored'],
+  ])('say %s', async (_name, overrides, caption) => {
+    vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [artist(overrides)], total: 1 });
     renderMusic();
-
-    expect(await screen.findByText('The Beatels')).toBeInTheDocument();
-    expect(screen.getByText('Akon')).toBeInTheDocument();
-    // No artwork linked — every card is an initial tile (#172 fallback).
-    expect(screen.getByText('T')).toBeInTheDocument();
-    expect(screen.getByText('A')).toBeInTheDocument();
+    expect(await screen.findByText(caption)).toBeInTheDocument();
   });
 
-  it('renders media-server artwork when the artist row carries an artworkUrl (#172)', async () => {
+  it('show their picture, or their initial without one, and open their page', async () => {
     vi.mocked(api.musicLibrary).mockResolvedValue({
-      artists: [artistDto({ artworkUrl: '/api/v1/media-servers/items/mi-9/artwork' })],
-      total: 1,
+      artists: [artist({ artworkUrl: '/holst.jpg' }), artist({ id: 'artist-2', name: 'Erik Satie' })],
+      total: 2,
     });
     renderMusic();
-
-    await screen.findByText('The Beatels');
-    // The image is decorative (alt=""), so it carries no accessible role —
-    // query the DOM directly.
-    const image = document.querySelector('img');
-    expect(image).not.toBeNull();
-    expect(image).toHaveAttribute('src', '/api/v1/media-servers/items/mi-9/artwork');
-    // The image replaces the initial tile, it doesn't stack on it.
-    expect(screen.queryByText('T')).not.toBeInTheDocument();
+    const holst = await tile(/Gustav Holst/);
+    expect(holst).toHaveAttribute('href', '/music/artists/artist-1');
+    expect(holst.querySelector('img')).toHaveAttribute('src', '/holst.jpg');
+    const satie = await tile(/Erik Satie/);
+    expect(satie.querySelector('img')).toBeNull();
+    expect(within(satie).getByText('E')).toBeInTheDocument();
   });
 
-  it('links every card to its artist detail route', async () => {
-    vi.mocked(api.musicLibrary).mockResolvedValue(LIBRARY);
+  it('are none in an empty library', async () => {
     renderMusic();
-
-    await screen.findByText('The Beatels');
-    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
-      '/music/artists/artist-1',
-      '/music/artists/artist-2',
-    ]);
-  });
-
-  it('shows the empty-library state', async () => {
-    renderMusic();
-
     expect(await screen.findByText('No artists tracked yet.')).toBeInTheDocument();
   });
 
-  it('reports a library load failure', async () => {
-    vi.mocked(api.musicLibrary).mockRejectedValue(new Error('network down'));
+  it('announce a load failure', async () => {
+    vi.mocked(api.musicLibrary).mockRejectedValue(new Error('offline'));
     renderMusic();
-
-    expect(await screen.findByText('Could not load your music library.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your artists.');
   });
 });
 
-describe('music wanted view (issue #42)', () => {
-  it('renders the upgrade candidates behind the toggle', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.musicLibrary).mockResolvedValue(LIBRARY);
-    vi.mocked(api.musicWanted).mockResolvedValue(WANTED);
-    renderMusic();
-
-    expect(await screen.findByText('The Beatels')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Wanted' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-
-    await openWantedView(user);
-    expect(await screen.findByText('The Beatels — Please Please Me')).toBeInTheDocument();
-    expect(screen.getByText('AFI — Bodies')).toBeInTheDocument();
-    // The row carries the stored format grade and the track position.
-    expect(screen.getByText('01 · Love Me Do')).toBeInTheDocument();
-    expect(screen.getByText('MP3')).toBeInTheDocument();
-    expect(screen.getByText('FLAC')).toBeInTheDocument();
-    // An unnumbered, untitled track still names its album context.
-    expect(screen.getByText('Unknown title')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Wanted' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Library' }));
-    expect(await screen.findByText('The Beatels')).toBeInTheDocument();
+describe('albums', () => {
+  it.each([
+    ['how many tracks there are', {}, 'Gustav Holst · 7 tracks'],
+    ['how many have a file', { tracksWithFile: 5, missing: true }, 'Gustav Holst · 5 of 7 tracks'],
+    ['that they are missing', { tracksWithFile: 0, missing: true }, 'Gustav Holst · Missing'],
+    [
+      'that nobody looks for the files',
+      { tracksWithFile: 0, monitored: false },
+      'Gustav Holst · No files yet · Not monitored',
+    ],
+  ])('say %s', async (_name, overrides, caption) => {
+    vi.mocked(api.musicAlbums).mockResolvedValue({ albums: [album(overrides)], total: 1 });
+    renderMusic('/?view=albums');
+    expect(await screen.findByText(caption)).toBeInTheDocument();
   });
 
-  it('links wanted rows to the album detail route', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.musicWanted).mockResolvedValue(WANTED);
-    renderMusic();
-    await openWantedView(user);
+  it('open behind their own button', async () => {
+    vi.mocked(api.musicAlbums).mockResolvedValue({ albums: [album()], total: 1 });
+    const user = renderMusic();
+    await user.click(screen.getByRole('button', { name: 'Albums' }));
+    expect(await tile(/The Planets/)).toHaveAttribute('href', '/music/albums/album-1');
+  });
+});
 
-    const rowLinks = await screen.findAllByRole('link');
-    expect(rowLinks.map((link) => link.getAttribute('href'))).toEqual([
-      '/music/albums/album-1',
-      '/music/albums/album-2',
-    ]);
+describe('wanted music', () => {
+  it('lists the missing albums and the better versions, each with its count', async () => {
+    vi.mocked(api.musicMissing).mockResolvedValue({
+      albums: [
+        album({ tracksWithFile: 0, missing: true }),
+        album({ id: 'album-2', title: 'The Mystic Trumpeter', tracksWithFile: 5, missing: true }),
+        album({ id: 'album-3', title: 'Unknown', trackCount: 0, tracksWithFile: 0, missing: true }),
+      ],
+      total: 3,
+    });
+    vi.mocked(api.musicWanted).mockResolvedValue({
+      upgradeCandidates: [
+        track(),
+        track({ id: 'track-2', title: 'Saturn', discNumber: 2 }),
+        track({ id: 'track-3', title: null, trackNumber: null }),
+      ],
+      upgradeCandidatesTotal: 3,
+    });
+    const user = renderMusic();
+    await user.click(screen.getByRole('button', { name: 'Wanted' }));
+
+    const missing = await section('Missing, 3');
+    expect(missing.getByRole('link', { name: 'The Planets' })).toHaveAttribute('href', '/music/albums/album-1');
+    expect(missing.getByText('Gustav Holst, 7 tracks')).toBeInTheDocument();
+    expect(missing.getByText('Gustav Holst. 2 of 7 tracks without a file.')).toBeInTheDocument();
+    expect(missing.getByText('Gustav Holst')).toBeInTheDocument();
+
+    const upgrades = await section('Better version available, 3');
+    const have = 'You have MP3 · 320kbps, your profile prefers FLAC.';
+    expect(upgrades.getByRole('link', { name: 'Jupiter' })).toHaveAttribute('href', '/music/albums/album-1');
+    expect(upgrades.getByText(`Gustav Holst, The Planets, track 4. ${have}`)).toBeInTheDocument();
+    expect(upgrades.getByText(`Gustav Holst, The Planets, disc 2, track 4. ${have}`)).toBeInTheDocument();
+    expect(upgrades.getByRole('link', { name: 'Unknown title' })).toBeInTheDocument();
+    expect(upgrades.getByText(`Gustav Holst, The Planets. ${have}`)).toBeInTheDocument();
   });
 
-  it('shows the empty state when nothing is wanted', async () => {
-    const user = userEvent.setup();
-    renderMusic();
-    await openWantedView(user);
-
+  it('says when nothing is wanted', async () => {
+    renderMusic('/?view=wanted');
     expect(
       await screen.findByText(
-        "No upgrade candidates — every graded track meets its artist's profile cutoff.",
+        'No missing albums. Albums matched to your media server aren’t checked for missing tracks.',
       ),
     ).toBeInTheDocument();
+    expect(await screen.findByText(/^Nothing to upgrade/)).toBeInTheDocument();
   });
 
-  it('reports a wanted load failure', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.musicWanted).mockRejectedValue(new Error('network down'));
-    renderMusic();
-    await openWantedView(user);
-
-    expect(await screen.findByText('Could not load your wanted list.')).toBeInTheDocument();
+  it('keeps one list when the other fails', async () => {
+    vi.mocked(api.musicWanted).mockRejectedValue(new Error('offline'));
+    renderMusic('/?view=wanted');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the tracks with a better version.');
+    expect(await screen.findByText(/^No missing albums/)).toBeInTheDocument();
   });
 });

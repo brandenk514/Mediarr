@@ -350,18 +350,20 @@ describe('albums and books', () => {
   const album = {
     id: 'planets', artistId: 'holst', title: 'The Planets', releaseMbid: null, releaseGroupId: null,
     year: null, monitored: true, mediaItemId: null, artworkUrl: null, quality: null, createdAt,
+    trackCount: 7, tracksWithFile: 7, missing: false,
   };
   const artist = {
     id: 'holst', artistMbid: null, name: 'Gustav Holst', sortName: null, monitored: true,
     path: null, qualityProfileId: null, artworkUrl: null, createdAt,
+    albumCount: 1, missingCount: 0,
   };
   const book = {
     id: 'machine', authorId: 'wells', title: 'The Time Machine', workKey: null, year: null,
-    monitored: true, createdAt,
+    monitored: true, createdAt, coverUrl: null, hasFile: true, formats: ['epub' as const], missing: false,
   };
   const author = {
     id: 'wells', authorKey: null, name: 'H. G. Wells', sortName: null, monitored: true,
-    path: null, qualityProfileId: null, createdAt,
+    path: null, qualityProfileId: null, createdAt, bookCount: 1, missingCount: 0,
   };
   const unknown = new ApiError(404, { error: 'not_found' });
 
@@ -385,7 +387,7 @@ describe('albums and books', () => {
     ['The Time Machine', '/books/authors/wells', '/books/books/machine', '/books', 'H. G. Wells'],
   ])('%s opens over the page it was picked from, or over its library', async (title, page, own, library, creator) => {
     const user = openAt(page);
-    const link = await screen.findByRole('link', { name: title });
+    const link = await screen.findByRole('link', { name: new RegExp(title) });
     await user.click(link);
     await popUp(title);
     expect(address()).toBe(own);
@@ -412,11 +414,11 @@ describe('albums and books', () => {
   it('keep the way back to a searched list when they lead to the page below them', async () => {
     const user = openAt('/music?q=hol');
     await user.click(await screen.findByRole('link', { name: /Gustav Holst/ }));
-    await user.click(await screen.findByRole('link', { name: 'The Planets' }));
+    await user.click(await screen.findByRole('link', { name: /The Planets/ }));
     await popUp('The Planets');
     await user.click(screen.getByRole('link', { name: 'Go to Gustav Holst' }));
     await noPopUp();
-    expect(screen.getByRole('link', { name: '← Back to music' })).toHaveAttribute('href', '/music?q=hol');
+    expect(screen.getByRole('link', { name: 'Back to Music' })).toHaveAttribute('href', '/music?q=hol');
   });
 
   it.each(['/music/albums/nothing', '/books/books/nothing'])(

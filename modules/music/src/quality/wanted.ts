@@ -1,9 +1,15 @@
-import { isUpgrade } from './grade.js';
+import type { MusicQuality } from '@mediarr/shared';
+import { isUpgrade, preferredQuality } from './grade.js';
 import {
   parseMusicFileQualityOrNull,
   type MusicQualityProfileRow,
   type MusicTrackCandidateRow,
 } from '../library/store.js';
+
+/** A track row with the format its artist's profile prefers (#594). */
+export interface MusicUpgradeCandidateRow extends MusicTrackCandidateRow {
+  preferredQuality: MusicQuality;
+}
 
 /**
  * Wanted-list upgrade-candidate selection (issue #41) — pure decision
@@ -17,7 +23,7 @@ import {
 export function selectMusicUpgradeCandidates(
   tracks: MusicTrackCandidateRow[],
   profiles: MusicQualityProfileRow[],
-): MusicTrackCandidateRow[] {
+): MusicUpgradeCandidateRow[] {
   const byId = new Map<string, MusicQualityProfileRow>();
   let fallback: MusicQualityProfileRow | null = null;
   for (const profile of profiles) {
@@ -27,7 +33,7 @@ export function selectMusicUpgradeCandidates(
     }
   }
 
-  return tracks.filter((track) => {
+  return tracks.flatMap((track) => {
     // Assigned profile, else the seeded default. A dangling assignment
     // (manual DB edits only — the FK normally nulls it on delete) falls
     // back to the default too, mirroring the profile-deletion semantics.
@@ -36,14 +42,14 @@ export function selectMusicUpgradeCandidates(
         ? undefined
         : byId.get(track.artistQualityProfileId);
     const profile = assigned ?? fallback;
-    if (profile === undefined || profile === null) {
+    const preferred = profile === null ? null : preferredQuality(profile.qualities);
+    if (profile === null || preferred === null) {
       // No usable profile at all: no cutoff to compare against.
-      return false;
+      return [];
     }
-    return isUpgrade(
-      parseMusicFileQualityOrNull(track.quality),
-      profile.qualities,
-      profile.upgradeAllowed,
-    );
+    const quality = parseMusicFileQualityOrNull(track.quality);
+    return isUpgrade(quality, profile.qualities, profile.upgradeAllowed)
+      ? [{ ...track, preferredQuality: preferred }]
+      : [];
   });
 }

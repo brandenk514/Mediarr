@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import type { MovieLibraryItemDto, MusicArtistDto } from '@mediarr/shared';
+import type { MovieLibraryItemDto, MusicLibraryArtistDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import { BackToList } from '../components/ListLink';
@@ -29,8 +29,12 @@ vi.mock('../lib/api', async (importOriginal) => {
       movieMissing: vi.fn(),
       movieWanted: vi.fn(),
       musicLibrary: vi.fn(),
+      musicAlbums: vi.fn(),
+      musicMissing: vi.fn(),
       musicWanted: vi.fn(),
       booksLibrary: vi.fn(),
+      books: vi.fn(),
+      booksMissing: vi.fn(),
       bookWanted: vi.fn(),
     },
   };
@@ -78,8 +82,12 @@ beforeEach(() => {
     upgradeCandidatesTotal: 120,
   });
   vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [], total: 0 });
+  vi.mocked(api.musicAlbums).mockResolvedValue({ albums: [], total: 0 });
+  vi.mocked(api.musicMissing).mockResolvedValue({ albums: [], total: 0 });
   vi.mocked(api.musicWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
   vi.mocked(api.booksLibrary).mockResolvedValue({ authors: [], total: 0 });
+  vi.mocked(api.books).mockResolvedValue({ books: [], total: 0 });
+  vi.mocked(api.booksMissing).mockResolvedValue({ books: [], total: 0 });
   vi.mocked(api.bookWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
 
@@ -105,7 +113,7 @@ function renderAt(url: string, page: ReactNode) {
             <Route path="/movies" element={page} />
             <Route path="/movies/:id" element={<p>Movie</p>} />
             <Route path="/music" element={page} />
-            <Route path="/music/artists/:id" element={<BackToList to="/music">Back to music</BackToList>} />
+            <Route path="/music/artists/:id" element={<BackToList to="/music" label="Back to Music">Music</BackToList>} />
             <Route path="/start" element={<p>Start</p>} />
           </Routes>
           <Url />
@@ -126,9 +134,11 @@ describe('every list asks for the search and page in the URL', () => {
     ['movies', <Movies />, '', () => api.movieLibrary, 60],
     ['missing movies', <Movies />, 'view=wanted&', () => api.movieMissing, 50],
     ['artists', <Music />, '', () => api.musicLibrary, 60],
-    ['wanted tracks', <Music />, 'view=wanted&', () => api.musicWanted, 50],
+    ['albums', <Music />, 'view=albums&', () => api.musicAlbums, 60],
+    ['missing albums', <Music />, 'view=wanted&', () => api.musicMissing, 50],
     ['authors', <Books />, '', () => api.booksLibrary, 60],
-    ['wanted books', <Books />, 'view=wanted&', () => api.bookWanted, 50],
+    ['books', <Books />, 'view=books&', () => api.books, 60],
+    ['missing books', <Books />, 'view=wanted&', () => api.booksMissing, 50],
   ])('%s', async (_name, page, view, load, limit) => {
     renderAt(`/list?${view}q=dune&page=2`, page);
     await waitFor(() =>
@@ -201,10 +211,14 @@ describe('paging', () => {
     expect(screen.queryByRole('navigation')).toBeNull();
   });
 
-  it('pages the better versions of episodes apart from the missing ones', async () => {
-    renderAt('/list?view=wanted&q=a&upgradePage=2', <Tv />);
-    await waitFor(() => expect(api.tvWanted).toHaveBeenCalledWith({ q: 'a', limit: 50, offset: 50 }));
-    expect(api.tvMissing).toHaveBeenLastCalledWith({ q: 'a', limit: 50, offset: 0 });
+  it.each([
+    ['episodes', <Tv />, () => api.tvWanted, () => api.tvMissing],
+    ['tracks', <Music />, () => api.musicWanted, () => api.musicMissing],
+    ['books', <Books />, () => api.bookWanted, () => api.booksMissing],
+  ])('pages the better versions of %s apart from what is missing', async (_name, page, better, missing) => {
+    renderAt('/list?view=wanted&q=a&upgradePage=2', page);
+    await waitFor(() => expect(better()).toHaveBeenCalledWith({ q: 'a', limit: 50, offset: 50 }));
+    expect(missing()).toHaveBeenLastCalledWith({ q: 'a', limit: 50, offset: 0 });
   });
 
   it('goes back a page with the Back button', async () => {
@@ -280,10 +294,11 @@ describe('a list that fails to load', () => {
 });
 
 describe('leaving a list and coming back', () => {
-  it.each(['Browser back', '← Back to music'])('%s keeps the search and page', async (back) => {
-    const artist: MusicArtistDto = {
+  it.each(['Browser back', 'Music'])('%s keeps the search and page', async (back) => {
+    const artist: MusicLibraryArtistDto = {
       id: 'artist-61', artistMbid: null, name: 'Artist 61', sortName: null, artworkUrl: null,
       monitored: true, path: null, qualityProfileId: null, createdAt: '2026-12-13T00:00:00.000Z',
+      albumCount: 1, missingCount: 0,
     };
     vi.mocked(api.musicLibrary).mockResolvedValue({ artists: [artist], total: 125 });
     const user = renderAt('/music?q=Artist&page=2', <Music />);

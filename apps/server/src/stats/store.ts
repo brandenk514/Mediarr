@@ -1,13 +1,11 @@
 import { and, asc, eq, exists, gte, inArray, lt, notExists, sql, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { editionHasFile } from '@mediarr/module-books';
+import { editionHasFile, missingBooks, trackedBooks } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
-import { albumHasFile, trackHasFile } from '@mediarr/module-music';
+import { albumHasFile, missingAlbums, trackHasFile, trackedAlbums } from '@mediarr/module-music';
 import { tvEpisodeHasFile, tvMissingEpisodes, tvTrackedEpisodes } from '@mediarr/module-tv';
 import type { RootFolderModule } from '@mediarr/shared';
 import { missingMovies, trackedMovies } from '../movie-wanted/store.js';
-import { missingAlbums, trackedAlbums } from '../music-wanted/store.js';
-import { missingBooks, trackedBooks } from '../book-wanted/store.js';
 
 /**
  * The statistics store (M18, issues #261/#262/#263): the live SQL

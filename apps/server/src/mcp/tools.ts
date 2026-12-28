@@ -76,6 +76,7 @@ import {
   MusicMetadataError,
   toMusicAlbumDto,
   toMusicArtistDto,
+  toMusicLibraryAlbumDto,
   toMusicTrackDto,
   type MusicLibraryStore,
   type MusicMetadataProvider,
@@ -540,7 +541,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
               return toolResult(
                 MUSIC_LIBRARY_DETAIL_DTO.parse({
                   artist: toMusicArtistDto(artist.artist),
-                  albums: artist.albums.map(toMusicAlbumDto),
+                  albums: artist.albums.map(toMusicLibraryAlbumDto),
                 }),
               );
             }
@@ -858,7 +859,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
                 albumsAdded: outcome.albumsAdded,
                 artist: {
                   artist: toMusicArtistDto(outcome.detail.artist),
-                  albums: outcome.detail.albums.map(toMusicAlbumDto),
+                  albums: outcome.detail.albums.map(toMusicLibraryAlbumDto),
                 },
               }),
             );

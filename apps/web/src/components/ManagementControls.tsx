@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CompactSelect } from './fields';
@@ -43,6 +43,8 @@ export function MonitoredSwitch({
 export function QualityProfileSelect({
   profileId,
   queryKey,
+  showLabel = 'above',
+  describedBy,
   load,
   save,
   onSaved,
@@ -51,6 +53,9 @@ export function QualityProfileSelect({
   profileId: string | null;
   /** The key Settings uses for the same profiles, so both see one list. */
   queryKey: string;
+  showLabel?: ComponentProps<typeof CompactSelect>['showLabel'];
+  /** The id of a text that says what the profile covers. */
+  describedBy?: string;
   load: () => Promise<{ id: string; name: string }[]>;
 }) {
   const { t } = useTranslation();
@@ -59,7 +64,8 @@ export function QualityProfileSelect({
   return (
     <CompactSelect
       label={t('title.details.profile')}
-      showLabel="above"
+      showLabel={showLabel}
+      aria-describedby={describedBy}
       value={(mutation.isPending ? mutation.variables : profileId) ?? ''}
       disabled={mutation.isPending || profiles.isPending}
       onChange={(event) => {

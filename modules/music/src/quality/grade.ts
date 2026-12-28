@@ -36,6 +36,16 @@ export function meetsProfile(
   return profileQualities.some((allowed) => allowed.format === quality.format);
 }
 
+/** The best format a profile allows: its cutoff, whatever order the list is in. */
+export function preferredQuality(profileQualities: MusicQuality[]): MusicQuality | null {
+  let best: { quality: MusicQuality; rank: number } | null = null;
+  for (const quality of profileQualities) {
+    const rank = QUALITY_RANK.get(quality.format);
+    if (rank !== undefined && (best === null || rank < best.rank)) best = { quality, rank };
+  }
+  return best?.quality ?? null;
+}
+
 /**
  * True when a re-download could improve the track: upgrades are allowed
  * and a better allowed format exists — i.e. the current format ranks
@@ -50,16 +60,11 @@ export function isUpgrade(
   profileQualities: MusicQuality[],
   upgradeAllowed: boolean,
 ): boolean {
-  if (!upgradeAllowed || quality === null || profileQualities.length === 0) {
+  const preferred = preferredQuality(profileQualities);
+  if (!upgradeAllowed || quality === null || preferred === null) {
     return false;
   }
   const current = qualityRank(quality);
-  let cutoff: number | null = null;
-  for (const allowed of profileQualities) {
-    const rank = QUALITY_RANK.get(allowed.format);
-    if (rank !== undefined && (cutoff === null || rank < cutoff)) {
-      cutoff = rank;
-    }
-  }
-  return current !== null && cutoff !== null && current > cutoff;
+  const cutoff = QUALITY_RANK.get(preferred.format);
+  return current !== null && cutoff !== undefined && current > cutoff;
 }

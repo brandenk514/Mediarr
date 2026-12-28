@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { ArtworkImage } from './ArtworkImage';
 import { ListRow, ROW_LINK_CLASS, RowList } from './ListRow';
 import { PagedRows } from './PagedRows';
-import { INITIAL_CLASS, PosterInWideTile } from './PosterTile';
+import { INITIAL_CLASS, PosterInWideTile, SMALL_INITIAL_CLASS } from './PosterTile';
 import { TitleLink } from './TitleLink';
 
 /** One list on a Wanted view (#593), such as Missing, with paging of its own. */
@@ -24,32 +24,40 @@ export function WantedList<T>({
   );
 }
 
-/** One wanted movie or episode. The whole row opens the title's pop-up. */
+const ARTWORK = {
+  wide: { box: 'aspect-video w-24 sm:w-27', initial: INITIAL_CLASS },
+  square: { box: 'aspect-square w-15', initial: SMALL_INITIAL_CLASS },
+  book: { box: 'aspect-2/3 w-10.5', initial: SMALL_INITIAL_CLASS },
+};
+
+/** One wanted title or a part of it. The whole row opens the title's pop-up. */
 export function WantedRow({
   title,
   detail,
   to,
+  shape = 'wide',
   artwork,
-  poster,
+  poster = null,
   artworkName,
 }: {
   title: string;
   detail?: string;
   to: string;
+  shape?: keyof typeof ARTWORK;
   artwork: string | null;
-  /** Stands in when there is no wide artwork, or it doesn't load. */
-  poster: string | null;
+  /** For `wide` artwork: stands in when there is no wide artwork, or it doesn't load. */
+  poster?: string | null;
   /** Whose artwork it is: its first letter shows when there is none. */
   artworkName: string;
 }) {
   return (
     <ListRow
       media={
-        <span className="block aspect-video w-24 overflow-hidden rounded-[3px] bg-raised sm:w-27">
+        <span className={`block overflow-hidden rounded-[3px] bg-raised ${ARTWORK[shape].box}`}>
           <ArtworkImage
             src={artwork}
             name={artworkName}
-            fallbackClassName={INITIAL_CLASS}
+            fallbackClassName={ARTWORK[shape].initial}
             fallback={
               poster === null ? undefined : (
                 <PosterInWideTile poster={poster} title={artworkName} />

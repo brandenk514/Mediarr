@@ -28,9 +28,12 @@ type Caption =
   /** Missing or on the way. The caption has to say which. */
   | { caption: string; dimmed: boolean };
 
+const INITIAL_BASE = 'grid size-full place-items-center bg-control font-bold text-ink-soft';
+
 /** The look of a title's first letter, where it has no artwork at all. */
-export const INITIAL_CLASS =
-  'grid size-full place-items-center bg-control text-4xl font-bold text-ink-soft';
+export const INITIAL_CLASS = `${INITIAL_BASE} text-4xl`;
+/** The same for a thumbnail in a list. */
+export const SMALL_INITIAL_CLASS = `${INITIAL_BASE} text-xl`;
 
 /** An upright poster in a wide tile: whole, on a blurred copy of itself. */
 export function PosterInWideTile({ poster, title }: { poster: string; title: string }) {

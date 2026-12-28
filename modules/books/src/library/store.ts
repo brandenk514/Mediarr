@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, count, eq, exists, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
@@ -9,10 +9,15 @@ import {
   type BookDto,
   type BookEditionDto,
   type BookFileQuality,
+  type BookLibraryAuthorDto,
+  type BookLibraryBookDto,
+  type BookListItemDto,
   type BookQuality,
   type BookWantedEditionDto,
   type ListQuery,
 } from '@mediarr/shared';
+import { editionHasFile } from './has-file.js';
+import { missingBooks } from './missing.js';
 
 /**
  * Persistence + serialization surface the books module's reads need — the
@@ -49,12 +54,14 @@ export interface BookEditionCandidateRow {
   /** Hierarchy context for the wanted rows (#46) — names, never ids. */
   authorName: string;
   bookTitle: string;
+  /** The media-server item whose picture is the book's cover (#594). */
+  coverItemId: string | null;
 }
 
 /** An edition row inside a book detail (#46): no profile/author joins. */
 export type BookEditionLibraryRow = Omit<
   BookEditionCandidateRow,
-  'authorQualityProfileId' | 'authorName' | 'bookTitle'
+  'authorQualityProfileId' | 'authorName' | 'bookTitle' | 'coverItemId'
 >;
 
 /** An author row in full BOOK_AUTHOR_DTO shape (#46 library views). */
@@ -80,6 +87,16 @@ export interface BookLibraryRow {
   createdAt: Date;
 }
 
+/** A book with its cover and what is there of it (#594). */
+export interface BookStatsRow extends BookLibraryRow {
+  coverItemId: string | null;
+  hasFile: boolean;
+  /** Null when no edition with a file has a known format. */
+  formats: string[] | null;
+  /** Held by the missing list (missingBooks). */
+  missing: boolean;
+}
+
 export interface BooksLibraryStore {
   /**
    * Every edition row that has a file path — the wanted candidates, by author
@@ -100,9 +117,17 @@ export interface BooksLibraryStore {
    * — "listAuthors" tripped it (PR #182). Don't rename without checking
    * the query.
    */
-  getAuthors(query?: ListQuery): Promise<BookAuthorDto[]>;
+  getAuthors(query?: ListQuery): Promise<BookLibraryAuthorDto[]>;
   /** How many authors getAuthors finds across all pages. */
   getAuthorCount(q?: string): Promise<number>;
+  /** Every book, title order (#594). A search looks at the author and book names. */
+  getBooks(query?: ListQuery): Promise<BookListItemDto[]>;
+  /** How many books getBooks finds across all pages. */
+  getBookCount(q?: string): Promise<number>;
+  /** The books auto-search looks for (missingBooks), by author; searched like getBooks. */
+  getMissingBooks(query?: ListQuery): Promise<BookListItemDto[]>;
+  /** How many books getMissingBooks finds across all pages. */
+  getMissingBookCount(q?: string): Promise<number>;
   /**
    * One author with its books (#46 detail); null when the author is
    * absent. Books year-order with unknown years last (Postgres asc
@@ -110,7 +135,7 @@ export interface BooksLibraryStore {
    */
   getAuthorWithBooks(authorId: string): Promise<{
     author: BookAuthorDto;
-    books: BookDto[];
+    books: BookLibraryBookDto[];
   } | null>;
   /** One book with its editions (#46 detail); null when the book is absent. */
   getBookWithEditions(bookId: string): Promise<{
@@ -157,7 +182,8 @@ export function toBookEditionDto(row: BookEditionLibraryRow): BookEditionDto {
 
 /**
  * The cover of a book is the picture of one of its editions. Which one must
- * match the tiles (the server's titles/store.ts): the first by id.
+ * match the lists below (`coverItem`) and the tiles (the server's
+ * titles/store.ts): the first by id.
  */
 export function bookCoverUrl(
   editions: { id: string; mediaItemId: string | null; mediaItemThumbKey: string | null }[],
@@ -168,12 +194,19 @@ export function bookCoverUrl(
   return first?.mediaItemId ? mediaItemArtworkPath(first.mediaItemId) : null;
 }
 
+const itemArtwork = (mediaItemId: string | null) =>
+  mediaItemId === null ? null : mediaItemArtworkPath(mediaItemId);
+
 /** Wanted rows carry the hierarchy context (#46); the edition fields pass through. */
-export function toBookWantedEditionDto(row: BookEditionCandidateRow): BookWantedEditionDto {
+export function toBookWantedEditionDto(
+  row: BookEditionCandidateRow & Pick<BookWantedEditionDto, 'preferredQuality'>,
+): BookWantedEditionDto {
   return {
     ...toBookEditionDto(row),
     authorName: row.authorName,
     bookTitle: row.bookTitle,
+    coverUrl: itemArtwork(row.coverItemId),
+    preferredQuality: row.preferredQuality,
   };
 }
 
@@ -199,6 +232,16 @@ export function toBookDto(row: BookLibraryRow): BookDto {
     year: row.year,
     monitored: row.monitored,
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toBookLibraryBookDto(row: BookStatsRow): BookLibraryBookDto {
+  return {
+    ...toBookDto(row),
+    coverUrl: itemArtwork(row.coverItemId),
+    hasFile: row.hasFile,
+    formats: row.formats ?? [],
+    missing: row.missing,
   };
 }
 
@@ -236,6 +279,60 @@ const EDITION_COLUMNS = {
 } as const;
 
 export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
+  const { bookAuthors, bookBooks, bookEditions, mediaItems } = schema;
+
+  // Looked up per row in the select, so a page looks at only its own rows.
+  const booksOfAuthor = (condition?: SQL) =>
+    sql<number>`${db
+      .select({ count: count(bookBooks.id) })
+      .from(bookBooks)
+      .where(and(eq(bookBooks.authorId, bookAuthors.id), condition))}`.mapWith(Number);
+  /** The first edition by id that has a picture, like `bookCoverUrl`. */
+  const coverItem = () =>
+    sql<string | null>`${db
+      .select({
+        id: sql`(array_agg(${mediaItems.id} order by ${bookEditions.id}))[1]`,
+      })
+      .from(bookEditions)
+      .innerJoin(mediaItems, eq(mediaItems.id, bookEditions.mediaItemId))
+      .where(and(eq(bookEditions.bookId, bookBooks.id), isNotNull(mediaItems.thumbKey)))}`;
+  const withFile = () => and(eq(bookEditions.bookId, bookBooks.id), editionHasFile());
+
+  /** Books with their author, their cover and what is there of them. */
+  function selectBooks() {
+    return db
+      .select({
+        ...BOOK_COLUMNS,
+        authorName: bookAuthors.name,
+        coverItemId: coverItem(),
+        hasFile: sql<boolean>`${exists(
+          db.select({ id: bookEditions.id }).from(bookEditions).where(withFile()),
+        )}`,
+        formats: sql<string[] | null>`${db
+          .select({ formats: sql`array_agg(distinct ${bookEditions.format})` })
+          .from(bookEditions)
+          .where(and(withFile(), isNotNull(bookEditions.format)))}`,
+        missing: sql<boolean>`${missingBooks(db)}`,
+      })
+      .from(bookBooks)
+      .innerJoin(bookAuthors, eq(bookBooks.authorId, bookAuthors.id));
+  }
+
+  const toListItem = (row: BookStatsRow & { authorName: string }): BookListItemDto => ({
+    ...toBookLibraryBookDto(row),
+    authorName: row.authorName,
+  });
+  const bookMatches = (q?: string) => containsText(q, bookAuthors.name, bookBooks.title);
+
+  async function countBooksWhere(condition?: SQL): Promise<number> {
+    const [row] = await db
+      .select({ count: count() })
+      .from(bookBooks)
+      .innerJoin(bookAuthors, eq(bookBooks.authorId, bookAuthors.id))
+      .where(condition);
+    return row?.count ?? 0;
+  }
+
   return {
     async listUpgradeCandidateEditions(q) {
       const rows = await db
@@ -246,6 +343,7 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
           // names — edition rows are meaningless without them.
           authorName: schema.bookAuthors.name,
           bookTitle: schema.bookBooks.title,
+          coverItemId: coverItem(),
         })
         .from(schema.bookEditions)
         .innerJoin(schema.bookBooks, eq(schema.bookEditions.bookId, schema.bookBooks.id))
@@ -286,18 +384,56 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       // further display ordering.
       const rows = await onPage(
         db
-          .select(AUTHOR_COLUMNS)
+          .select({
+            ...AUTHOR_COLUMNS,
+            bookCount: booksOfAuthor(),
+            missingCount: booksOfAuthor(missingBooks(db)),
+          })
           .from(schema.bookAuthors)
           .where(containsText(query.q, schema.bookAuthors.name))
           .orderBy(asc(schema.bookAuthors.name), asc(schema.bookAuthors.id))
           .$dynamic(),
         query,
       );
-      return rows.map(toBookAuthorDto);
+      return rows.map((row) => ({
+        ...toBookAuthorDto(row),
+        bookCount: row.bookCount,
+        missingCount: row.missingCount,
+      }));
     },
 
     async getAuthorCount(q) {
       return db.$count(schema.bookAuthors, containsText(q, schema.bookAuthors.name));
+    },
+
+    async getBooks(query = {}) {
+      const rows = await onPage(
+        selectBooks()
+          .where(bookMatches(query.q))
+          .orderBy(asc(bookBooks.title), asc(bookBooks.id))
+          .$dynamic(),
+        query,
+      );
+      return rows.map(toListItem);
+    },
+
+    async getBookCount(q) {
+      return countBooksWhere(bookMatches(q));
+    },
+
+    async getMissingBooks(query = {}) {
+      const rows = await onPage(
+        selectBooks()
+          .where(and(missingBooks(db), bookMatches(query.q)))
+          .orderBy(asc(bookAuthors.name), asc(bookBooks.title), asc(bookBooks.id))
+          .$dynamic(),
+        query,
+      );
+      return rows.map(toListItem);
+    },
+
+    async getMissingBookCount(q) {
+      return countBooksWhere(and(missingBooks(db), bookMatches(q)));
     },
 
     async getAuthorWithBooks(authorId) {
@@ -311,12 +447,10 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       }
       // Year order with unknown years last (Postgres asc default); the
       // web UI owns any further display ordering.
-      const books = await db
-        .select(BOOK_COLUMNS)
-        .from(schema.bookBooks)
+      const books = await selectBooks()
         .where(eq(schema.bookBooks.authorId, authorId))
         .orderBy(asc(schema.bookBooks.year), asc(schema.bookBooks.title));
-      return { author: toBookAuthorDto(author), books: books.map(toBookDto) };
+      return { author: toBookAuthorDto(author), books: books.map(toBookLibraryBookDto) };
     },
 
     async getBookWithEditions(bookId) {
