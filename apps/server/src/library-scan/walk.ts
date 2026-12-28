@@ -2,6 +2,7 @@ import type { BigIntStats } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import type { LibraryScanReason, RootFolderModule } from '@mediarr/shared';
 import { errnoCode } from '../download-import/fsops.js';
+import { storedModifiedAt } from '../media-files/file-time.js';
 import { FsGateError, type FsGate } from '../media-files/fs-gate.js';
 import { isLibraryFile } from '../media-files/media-types.js';
 import { storedName } from './file-name.js';
@@ -87,15 +88,6 @@ const TURN_MS = 200;
 const MAX_PATH_BYTES = 2000;
 
 const SLASH = Buffer.from('/');
-
-/** Outside the years 1 to 9999, Postgres does not take the dates JavaScript writes. */
-const MIN_TIME = Date.parse('0001-01-01T00:00:00Z');
-const MAX_TIME = Date.parse('9999-12-31T00:00:00Z');
-
-function modifiedAt(stats: BigIntStats): Date {
-  const time = Number(stats.mtimeMs);
-  return new Date(time >= MIN_TIME && time <= MAX_TIME ? time : 0);
-}
 
 function identity(stats: BigIntStats): string {
   return `${stats.dev}:${stats.ino}`;
@@ -311,7 +303,7 @@ export function createWalk({ gate, checkRoot }: WalkDeps, request: WalkRequest):
           path,
           validName,
           size: Number(entry.stats.size),
-          modifiedAt: modifiedAt(entry.stats),
+          modifiedAt: storedModifiedAt(entry.stats),
           inode: String(entry.stats.ino),
           device: String(entry.stats.dev),
           viaLink: entry.viaLink,

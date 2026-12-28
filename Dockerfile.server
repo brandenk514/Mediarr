@@ -68,12 +68,13 @@ RUN chmod -R a+rX /app
 # project's own repository; docker/apt.postgresql.org.asc is its signing key. The
 # backup job pre-checks the version and reports server_version_mismatch instead
 # of failing mid-dump. The backup directory is the node user's alone and a named
-# volume seeded from it inherits that ownership.
+# volume seeded from it inherits that ownership. ca-certificates is for the TLS
+# connection to a Postgres elsewhere (`sslrootcert`); the client only recommends it.
 COPY --chmod=644 docker/apt.postgresql.org.asc /etc/apt/keyrings/
 RUN echo 'deb [signed-by=/etc/apt/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main' \
     > /etc/apt/sources.list.d/pgdg.list \
   && apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg postgresql-client-18 \
+  && apt-get install -y --no-install-recommends ca-certificates ffmpeg postgresql-client-18 \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/backups/mediarr \
   && chown node:node /var/backups/mediarr \

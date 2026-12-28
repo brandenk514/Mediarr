@@ -269,12 +269,13 @@ tags, in `library_file_details`.
 
 - **Slow on purpose.** One file at a time, with a rest after each that is as long
   as the file took. The table shows what is left, so a restart loses nothing.
-- **Read again** when the size, date or inode changes, or when a new version of
-  Mediarr reads more (`READER_VERSION`).
+- **Read again** when the size or date changes, or when a new version of Mediarr
+  reads more (`READER_VERSION`).
 - **A file that cannot be read** is stored with a reason, such as
   `not_recognized` or `timed_out`, and the job goes on. Reasons that may have
   been the disk's fault are tried again after a day. When a folder does not
-  answer, nothing is stored about its files.
+  answer, nothing is stored about its files, and the next run starts after the
+  file where it stopped, in case only that one hangs.
 - **Files are untrusted.** ffprobe gets the open file instead of its path, may
   open nothing else, neither files nor addresses, and knows no playlist formats.
   It runs without a shell and without the server's environment, and is ended

@@ -60,6 +60,13 @@ export function runTool({
       // Its messages can hold parts of the file, so they are not kept.
       stdio: ['ignore', 'pipe', 'ignore', inputFd],
     });
+    const { stdout } = child;
+    // Without a free file descriptor, Node makes no pipes and only reports the
+    // error; nobody listening for it would end the server.
+    if (!stdout) {
+      child.on('error', reject);
+      return;
+    }
     if (background && child.pid !== undefined) {
       try {
         setPriority(child.pid, constants.priority.PRIORITY_LOW);
@@ -77,7 +84,7 @@ export function runTool({
       killedFor = why;
       child.kill('SIGKILL');
       grace = setTimeout(() => {
-        child.stdout!.destroy();
+        child.stdout?.destroy();
         child.unref();
         settle('stuck');
       }, KILL_GRACE_MS);
@@ -97,7 +104,7 @@ export function runTool({
       else resolve({ end, stdout: Buffer.concat(chunks).toString('utf8') });
     }
 
-    child.stdout!.on('data', (chunk: Buffer) => {
+    stdout.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > maxOutputBytes) kill('too_much_output');
       else chunks.push(chunk);

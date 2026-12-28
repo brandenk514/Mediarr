@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { access, open, realpath, stat, type FileHandle } from 'node:fs/promises';
 import { errnoCode } from '../download-import/fsops.js';
 import type { RootFolderStore } from '../root-folders/store.js';
+import { storedModifiedAt } from './file-time.js';
 import { FsGateError, type FsGate } from './fs-gate.js';
 
 /**
@@ -116,7 +117,7 @@ export function createMediaFileAccess({
         if (!isInside(realFolder, path)) {
           throw new MediaFileError('file_outside_root_folder');
         }
-        const stats = await stat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- checked above
+        const stats = await stat(path, { bigint: true }); // eslint-disable-line security/detect-non-literal-fs-filename -- checked above
         if (!stats.isFile()) {
           throw new MediaFileError('not_a_file');
         }
@@ -124,10 +125,8 @@ export function createMediaFileAccess({
         return await task({
           path,
           rootFolderId: folder.id,
-          size: stats.size,
-          // Cut to milliseconds as the scanner does (#637), so the two compare
-          // equal; stats.mtime is rounded.
-          modifiedAt: new Date(Math.trunc(stats.mtimeMs)),
+          size: Number(stats.size),
+          modifiedAt: storedModifiedAt(stats),
         });
       });
     } catch (error) {
@@ -157,7 +156,7 @@ export function createMediaFileAccess({
               ...file,
               handle,
               size: Number(stats.size),
-              modifiedAt: new Date(Number(stats.mtimeNs / 1_000_000n)),
+              modifiedAt: storedModifiedAt(stats),
               inode: String(stats.ino),
               device: String(stats.dev),
             };

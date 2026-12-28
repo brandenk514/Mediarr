@@ -69,18 +69,17 @@ const FILE_COLUMNS = {
   device: libraryFiles.device,
 };
 
-/** No details, or those of another version of the file, or by an older reader. */
+/**
+ * No details, or those of another version of the file, or by an older reader.
+ * Size and date tell versions apart, as for the scanner. The inode does not:
+ * some network and FUSE mounts give a file a new one again and again, and the
+ * whole library would be read each time.
+ */
 const OUTDATED = or(
   isNull(libraryFileDetails.fileId),
   lt(libraryFileDetails.readerVersion, READER_VERSION),
   ne(libraryFileDetails.size, libraryFiles.size),
   ne(libraryFileDetails.modifiedAt, libraryFiles.modifiedAt),
-  // Replaced by one of the same size and date. The device's number can change
-  // whenever it is mounted, and its inodes with it.
-  and(
-    eq(libraryFileDetails.device, libraryFiles.device),
-    ne(libraryFileDetails.inode, libraryFiles.inode),
-  ),
 );
 
 function toResult(row: typeof libraryFileDetails.$inferSelect): ProbeResult {

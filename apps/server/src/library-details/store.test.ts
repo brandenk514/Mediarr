@@ -85,16 +85,16 @@ describe.skipIf(databaseUrl === undefined)('createFileDetailsStore', () => {
     expect(await store.file(randomUUID())).toBeNull();
   });
 
-  it('wants a file again once it changed or was replaced', async () => {
+  it('wants a file again once it changed', async () => {
     const id = await add('a');
     await store.save(id, FACTS, DETAILS, NOW);
-    for (const changed of [{ size: 1 }, { modifiedAt: NOW }, { inode: '8' }]) {
+    for (const changed of [{ size: 1 }, { modifiedAt: NOW }]) {
       await change(id, { ...FACTS, ...changed });
       expect(await unread(), JSON.stringify(changed)).toEqual(['a']);
       expect((await store.file(id))!.stored).toBeNull();
     }
-    // Moved, or mounted anew with other numbers.
-    for (const same of [{ path: 'b' }, { inode: '8', device: '2' }]) {
+    // Moved, on a mount that numbers its files anew, or mounted anew.
+    for (const same of [{ path: 'b' }, { inode: '8' }, { inode: '8', device: '2' }]) {
       await change(id, { ...FACTS, ...same });
       expect(await unread(), JSON.stringify(same)).toEqual([]);
     }

@@ -53,11 +53,12 @@ export async function startFileReading({
   });
   const queue = createQueue(connection, MEDIA_FILE_QUEUE_NAME);
   const shutdown = new AbortController();
+  const stoppedAt = new Map<string, string>();
   const worker = createWorker(
     connection,
     {
       [JOB_NAMES.mediaFileRead]: async () => {
-        await runFileReading({ store, reader, logger, signal: shutdown.signal });
+        await runFileReading({ store, reader, logger, signal: shutdown.signal, stoppedAt });
       },
     },
     // One file at a time, whatever other jobs join this queue.

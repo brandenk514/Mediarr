@@ -20,10 +20,14 @@ ffmpeg -hide_banner -encoders | grep nvenc
 pg_dump --version | grep ' 18\.'
 pg_restore --version | grep ' 18\.'
 
+# For a Postgres that is reached over TLS.
+test -s /etc/ssl/certs/ca-certificates.crt
+
 cd /tmp
-ffmpeg -loglevel error -f lavfi -i testsrc=d=1:s=320x240 -f lavfi -i sine=d=1 \
+# This script is ffmpeg's standard input as well, so it must not read that.
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=1:s=320x240 -f lavfi -i sine=d=1 \
   -c:v libx264 -c:a aac -metadata:s:a language=eng video.mkv
-ffmpeg -loglevel error -f lavfi -i sine=d=1 -metadata title=Song -metadata track=3/12 song.flac
+ffmpeg -nostdin -loglevel error -f lavfi -i sine=d=1 -metadata title=Song -metadata track=3/12 song.flac
 printf '#EXTM3U\n#EXTINF:1,\nfile:///tmp/video.mkv\n#EXT-X-ENDLIST\n' > hls.mkv
 printf "ffconcat version 1.0\nfile 'video.mkv'\n" > concat.mkv
 head -c 4096 /dev/urandom > damaged.mkv

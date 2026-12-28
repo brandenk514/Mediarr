@@ -24,6 +24,12 @@ export interface FileReadingDeps {
   reader: Pick<FileReader, 'read'>;
   logger: Pick<Logger, 'info' | 'warn'>;
   signal: AbortSignal;
+  /**
+   * Where each root folder stopped answering, by its id; kept between runs. The
+   * next one starts after that file: it may be the only one that hangs, and
+   * would keep every file after it from being read.
+   */
+  stoppedAt?: Map<string, string>;
   now?: () => Date;
   rest?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -39,6 +45,7 @@ export async function runFileReading({
   reader,
   logger,
   signal,
+  stoppedAt = new Map(),
   now = () => new Date(),
   rest = (ms, abort) => sleep(ms, undefined, { signal: abort }),
 }: FileReadingDeps): Promise<FileReadingSummary> {
@@ -46,7 +53,9 @@ export async function runFileReading({
 
   /** False when the folder does not answer. */
   async function readFolder(rootFolderId: string): Promise<boolean> {
-    let after: string | null = null;
+    let after = stoppedAt.get(rootFolderId) ?? null;
+    let fromStart = after === null;
+    stoppedAt.delete(rootFolderId);
     for (;;) {
       const files = await store.unread({ rootFolderId, after, limit: PAGE_SIZE, now: now() });
       for (const file of files) {
@@ -58,13 +67,23 @@ export async function runFileReading({
           else summary.unreadable += 1;
         } catch (error) {
           if (!(error instanceof MediaFileError)) throw error;
-          if (error.code === 'folder_unresponsive' || error.code === 'folder_busy') return false;
+          if (error.code === 'folder_unresponsive' || error.code === 'folder_busy') {
+            stoppedAt.set(rootFolderId, file.path);
+            return false;
+          }
           summary.skipped += 1;
         }
         await rest(Math.max(MIN_REST_MS, performance.now() - startedAt), signal);
       }
-      if (files.length < PAGE_SIZE) return true;
-      after = files.at(-1)!.path;
+      if (files.length === PAGE_SIZE) {
+        after = files.at(-1)!.path;
+      } else if (fromStart) {
+        return true;
+      } else {
+        // Now the files up to the one where the last run stopped.
+        fromStart = true;
+        after = null;
+      }
     }
   }
 

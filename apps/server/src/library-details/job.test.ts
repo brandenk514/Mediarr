@@ -22,7 +22,7 @@ beforeEach(() => {
   read.mockResolvedValue(DETAILS);
 });
 
-function run(signal = new AbortController().signal) {
+function run(signal = new AbortController().signal, stoppedAt?: Map<string, string>) {
   return runFileReading({
     store: {
       folders: async () => [...left.keys()].map((id) => ({ id, path: `/${id}` })),
@@ -36,6 +36,7 @@ function run(signal = new AbortController().signal) {
     reader: { read },
     logger,
     signal,
+    stoppedAt,
     rest,
   });
 }
@@ -62,6 +63,27 @@ describe('runFileReading', () => {
     read.mockRejectedValueOnce(new MediaFileError('folder_unresponsive'));
     expect(await run()).toMatchObject({ read: 1, foldersStopped: 1 });
     expect(pathsRead()).toEqual(['1', '4']);
+  });
+
+  it('gets past a file that hangs every time, and still reads the ones before it', async () => {
+    const stoppedAt = new Map<string, string>();
+    read.mockImplementation(async ({ path }) => {
+      if (path === '2') throw new MediaFileError('folder_unresponsive');
+      for (const [id, paths] of left) left.set(id, paths.filter((each) => each !== path));
+      return DETAILS;
+    });
+    await run(undefined, stoppedAt);
+    expect(pathsRead()).toEqual(['1', '2', '4']);
+    left.get('a')!.unshift('0');
+    read.mockClear();
+    expect(await run(undefined, stoppedAt)).toMatchObject({ read: 2, foldersStopped: 1 });
+    expect(pathsRead()).toEqual(['3', '0', '2']);
+    // It answers again.
+    read.mockReset();
+    read.mockResolvedValue(DETAILS);
+    left.set('a', ['2']);
+    expect(await run(undefined, stoppedAt)).toMatchObject({ read: 1, foldersStopped: 0 });
+    expect(stoppedAt.size).toBe(0);
   });
 
   it('ends quietly on a shutdown', async () => {
