@@ -1,6 +1,7 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MediaServerHealth, MediaServerType } from '@mediarr/shared';
+import { clearModuleAddedDates } from '../libraries/prune-cleanup.js';
 
 /**
  * Minimal persistence surface the media-server service needs, so credential
@@ -36,7 +37,8 @@ export interface MediaServerStore {
    * Removes a media server row; its libraries and items go with it via the
    * FK cascades. The linked module rows deliberately keep file_path/quality
    * (#277): disconnecting a server says nothing about the files on disk, and
-   * clearing them would make the wanted sweeps re-download owned media.
+   * clearing them would make the wanted sweeps re-download owned media. Only
+   * their added_at goes, which is this server's date (#638).
    */
   remove(id: string): Promise<boolean>;
   /**
@@ -83,6 +85,18 @@ export function createMediaServerStore(db: MediarrDb): MediaServerStore {
       return updated ?? null;
     },
     async remove(id) {
+      // Before the delete: the cascade nulls the links that find the rows.
+      const { mediaItems, mediaLibraries } = schema;
+      await clearModuleAddedDates(
+        db,
+        inArray(
+          mediaItems.mediaLibraryId,
+          db
+            .select({ id: mediaLibraries.id })
+            .from(mediaLibraries)
+            .where(eq(mediaLibraries.mediaServerId, id)),
+        ),
+      );
       const deleted = await db
         .delete(schema.mediaServers)
         .where(eq(schema.mediaServers.id, id))

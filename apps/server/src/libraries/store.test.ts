@@ -30,6 +30,8 @@ function seededDb(selectRows: Record<string, Array<{ id: string }>>) {
 }
 
 const CLEAR_TABLES = ['movies', 'tv_episodes', 'music_tracks', 'book_editions', 'music_albums'];
+/** The tables with an added_at of their own (#638): tracks have none. */
+const DATED_TABLES = ['movies', 'tv_episodes', 'book_editions', 'music_albums'];
 
 function updatedTables(queries: Array<{ sql: string }>): Array<string | undefined> {
   return queries.map((query) => /update "([a-z_]+)"/.exec(query.sql)?.[1]);
@@ -73,15 +75,24 @@ describe('createLibraryStore — #277 prune cleanup', () => {
     expect(deleted).toBe(0);
   });
 
-  it('deleteLibrary only deletes: linked module rows stay owned', async () => {
+  it('deleteLibrary clears only the add dates: linked module rows stay owned', async () => {
     const { db, queries } = seededDb({ media_items: [{ id: 'item-9' }] });
     const removed = await createLibraryStore(db).deleteLibrary('lib-1');
 
     // No file-state clear: a vanished section does not mean the files are
     // gone, and clearing would make the wanted sweeps re-download them.
-    expect(queries).toHaveLength(1);
-    expect(queries[0]?.sql).toContain('delete from "media_libraries"');
-    expect(queries[0]?.params).toEqual(['lib-1']);
+    // Their add date came with the link, so it goes with it (#638) — before
+    // the delete, whose cascade nulls the links that find the rows.
+    expect(queries).toHaveLength(5);
+    const clears = queries.slice(0, 4);
+    expect(updatedTables(clears)).toEqual(DATED_TABLES);
+    for (const clear of clears) {
+      expect(clear.sql).toContain('set "added_at" = $1 where');
+      expect(clear.sql).toContain('"media_items"."media_library_id" = $2');
+      expect(clear.params).toEqual([null, 'lib-1']);
+    }
+    expect(queries[4]?.sql).toContain('delete from "media_libraries"');
+    expect(queries[4]?.params).toEqual(['lib-1']);
     expect(removed).toBe(false); // the driver answered the delete with no rows
   });
 });

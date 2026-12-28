@@ -1,4 +1,5 @@
 import { schema, type MediarrDb } from '@mediarr/db';
+import { getTableConfig } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import { describe, expect, it } from 'vitest';
 import { createHomeStore, mergeNewest, newestTitles } from './store.js';
@@ -89,13 +90,32 @@ describe('home store (#587, reworked by #638)', () => {
     expect(await createHomeStore(db).recentMovies(20)).toEqual([]);
     const walks = queries.filter((sql) => MOVIES_DATED.test(sql));
     expect(walks).toHaveLength(1);
-    // Written exactly as the partial index is ordered — added_at desc where
-    // added_at is not null — or Postgres sorts the table.
+    // Written exactly as the partial index is ordered, nulls last included,
+    // or Postgres sorts the table.
     expect(walks[0]).toContain('"movies"."added_at" is not null');
-    expect(walks[0]).toContain('order by "movies"."added_at" desc limit');
+    expect(walks[0]).toContain('order by "movies"."added_at" desc nulls last limit');
     // The dated walk and the undated read — and nothing else: the old
     // per-library media_items walk is gone (#638).
     expect(queries).toHaveLength(2);
+  });
+
+  it('orders every dated walk the way its index is built', async () => {
+    const { db, queries } = fakeDb([]);
+    const store = createHomeStore(db);
+    await store.recentMovies(20);
+    await store.recentSeries(20);
+    await store.recentAlbums(20);
+    await store.recentBooks(20);
+    for (const table of [schema.movies, schema.tvEpisodes, schema.musicAlbums, schema.bookEditions]) {
+      const { name, indexes } = getTableConfig(table);
+      const index = indexes.find(({ config }) =>
+        config.columns.some((column) => 'name' in column && column.name === 'added_at'),
+      );
+      const [column] = index?.config.columns ?? [];
+      expect(column).toMatchObject({ indexConfig: { order: 'desc', nulls: 'last' } });
+      const walk = queries.find((sql) => sql.includes(`"${name}"."added_at" is not null`));
+      expect(walk).toContain(`order by "${name}"."added_at" desc nulls last limit`);
+    }
   });
 
   it('leaves out titles without a file', async () => {

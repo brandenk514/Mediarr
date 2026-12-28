@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm';
+import { inArray, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
@@ -16,7 +16,7 @@ import { schema, type MediarrDb } from '@mediarr/db';
  *
  * Not for removing a whole library or media server: that says nothing about
  * the files on disk, so those rows stay owned instead of becoming wanted and
- * being downloaded again.
+ * being downloaded again. They only lose the date: clearModuleAddedDates.
  *
  * Callers must run this BEFORE deleting the items: once the item rows are
  * gone the FK has already nulled the links, and the referencing module
@@ -66,5 +66,26 @@ export async function clearModuleFileState(
       .update(schema.musicAlbums)
       .set({ addedAt: null, quality: null })
       .where(inArray(schema.musicAlbums.mediaItemId, batch));
+  }
+}
+
+/**
+ * Clears the add date of the module rows linked to the media items that match
+ * `items`, for when a whole library or media server is removed (#638). The
+ * date belongs to the link: without it the rows count from their created_at,
+ * and a row without a file would otherwise stay on Home. The rows keep their
+ * file state, see above.
+ *
+ * Like clearModuleFileState, this must run BEFORE the items are deleted.
+ */
+export async function clearModuleAddedDates(db: MediarrDb, items: SQL): Promise<void> {
+  const doomed = db.select({ id: schema.mediaItems.id }).from(schema.mediaItems).where(items);
+  for (const table of [
+    schema.movies,
+    schema.tvEpisodes,
+    schema.bookEditions,
+    schema.musicAlbums,
+  ]) {
+    await db.update(table).set({ addedAt: null }).where(inArray(table.mediaItemId, doomed));
   }
 }

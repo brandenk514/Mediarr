@@ -88,7 +88,9 @@ export interface MusicImportStore {
   /**
    * Set-when-null album link; resolves true when THIS call wrote it. The
    * item's add date rides the link (#638) — albums carry no file columns,
-   * the date is the only add fact they hold.
+   * the date is the only add fact they hold. An album already linked to this
+   * item takes its current date: the server can report one later, or change
+   * it.
    */
   linkAlbumMediaItem(albumId: string, mediaItemId: string, addedAt: Date | null): Promise<boolean>;
   /**
@@ -227,7 +229,19 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         .set({ mediaItemId, addedAt })
         .where(and(eq(schema.musicAlbums.id, albumId), isNull(schema.musicAlbums.mediaItemId)))
         .returning({ id: schema.musicAlbums.id });
-      return updated.length > 0;
+      if (updated.length > 0) return true;
+      const current = sql.param(addedAt, schema.musicAlbums.addedAt);
+      await db
+        .update(schema.musicAlbums)
+        .set({ addedAt })
+        .where(
+          and(
+            eq(schema.musicAlbums.id, albumId),
+            eq(schema.musicAlbums.mediaItemId, mediaItemId),
+            sql`${schema.musicAlbums.addedAt} is distinct from ${current}`,
+          ),
+        );
+      return false;
     },
 
     async backfillArtistMbid(artistId, artistMbid) {

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
@@ -97,6 +97,15 @@ export function mergeNewest(lists: Added[][], count: number): Added[] {
   return [...titles.values()].sort((a, b) => time(b.addedAt) - time(a.addedAt)).slice(0, count);
 }
 
+/**
+ * The order of the dated walks, spelled as the added_at indexes are built.
+ * A plain `desc` means nulls first: Postgres then sorts the whole table, even
+ * though the walks leave the nulls out.
+ */
+function newestFirst(addedAt: AnyColumn): SQL {
+  return sql`${addedAt} desc nulls last`;
+}
+
 /** Null for a title that can't be featured, for lack of a backdrop. */
 function featuredFrom<Kind extends 'series' | 'movie'>(
   row: VideoRow<Kind>,
@@ -174,7 +183,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .from(tvEpisodes)
             .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
             .where(isNotNull(tvEpisodes.addedAt))
-            .orderBy(desc(tvEpisodes.addedAt))
+            .orderBy(newestFirst(tvEpisodes.addedAt))
             .limit(limit),
         (limit) => {
           const withFile = db
@@ -214,7 +223,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .select({ titleId: movies.id, addedAt: movies.addedAt })
             .from(movies)
             .where(isNotNull(movies.addedAt))
-            .orderBy(desc(movies.addedAt))
+            .orderBy(newestFirst(movies.addedAt))
             .limit(limit),
         (limit) =>
           db
@@ -242,7 +251,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .select({ titleId: musicAlbums.id, addedAt: musicAlbums.addedAt })
             .from(musicAlbums)
             .where(isNotNull(musicAlbums.addedAt))
-            .orderBy(desc(musicAlbums.addedAt))
+            .orderBy(newestFirst(musicAlbums.addedAt))
             .limit(limit),
         (limit) =>
           db
@@ -263,7 +272,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .select({ titleId: bookEditions.bookId, addedAt: bookEditions.addedAt })
             .from(bookEditions)
             .where(isNotNull(bookEditions.addedAt))
-            .orderBy(desc(bookEditions.addedAt))
+            .orderBy(newestFirst(bookEditions.addedAt))
             .limit(limit),
         (limit) => {
           const withFile = db
