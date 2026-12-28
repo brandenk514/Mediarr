@@ -219,6 +219,33 @@ export const libraryFiles = pgTable(
   ],
 );
 
+// What is inside each file of `library_files` (M25, issue #605), written by the
+// file reader only. No row: not read yet. The facts say which version of the
+// file was read; when they differ from the scanner's, it is read again.
+export const libraryFileDetails = pgTable('library_file_details', {
+  fileId: uuid('file_id')
+    .primaryKey()
+    .references(() => libraryFiles.id, { onDelete: 'cascade' }),
+  size: bigint('size', { mode: 'number' }).notNull(),
+  modifiedAt: timestamp('modified_at', { withTimezone: true }).notNull(),
+  inode: text('inode').notNull(),
+  device: text('device').notNull(),
+  readAt: timestamp('read_at', { withTimezone: true }).notNull(),
+  // The READER_VERSION that wrote the row; older ones are read again.
+  readerVersion: integer('reader_version').notNull(),
+  // A LIBRARY_FILE_READ_ERROR code when the file cannot be read; the columns
+  // below are then empty.
+  error: text('error'),
+  container: text('container'),
+  durationMs: integer('duration_ms'),
+  bitRate: bigint('bit_rate', { mode: 'number' }),
+  // Shaped by FileDetails in the server's `library-details/details.ts`.
+  video: jsonb('video'),
+  audio: jsonb('audio').notNull().default([]),
+  subtitles: jsonb('subtitles').notNull().default([]),
+  tags: jsonb('tags'),
+});
+
 // The latest scan of each whole root folder (issue #637). A row that says
 // `running` when the server starts belongs to a scan that was cut off, and is
 // started again.

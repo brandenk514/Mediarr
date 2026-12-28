@@ -11,8 +11,17 @@ export const MEDIARR_QUEUE_NAME = 'mediarr';
  * whole libraries of files should get its own queue in the same way.
  */
 export const LIBRARY_SCAN_QUEUE_NAME = 'mediarr-library-scan';
+/**
+ * Long jobs that open media files, one after the other (issue #605). Apart from
+ * the scans: a first read of a library takes far longer than a scan of it.
+ */
+export const MEDIA_FILE_QUEUE_NAME = 'mediarr-media-files';
 /** Every queue there is; a restore empties them all. */
-export const QUEUE_NAMES = [MEDIARR_QUEUE_NAME, LIBRARY_SCAN_QUEUE_NAME] as const;
+export const QUEUE_NAMES = [
+  MEDIARR_QUEUE_NAME,
+  LIBRARY_SCAN_QUEUE_NAME,
+  MEDIA_FILE_QUEUE_NAME,
+] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
 export const JOB_NAMES = {
@@ -40,6 +49,7 @@ export const JOB_NAMES = {
   backupCreate: 'backup.create',
   statsSnapshot: 'stats.snapshot',
   rootFolderScan: 'root-folder.scan',
+  mediaFileRead: 'media-file.read',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

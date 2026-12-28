@@ -41,10 +41,12 @@ jobs:
       - run: npm run check:translations
       - run: npm run build
       - run: npm run typecheck
+      # The tests of the file reader (#605) generate media files and read them.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm test
         env:
-          # The library scanner's tests also run against Postgres, each run in
-          # a database of its own.
+          # The tests of the library scanner and the file reader also run
+          # against Postgres, each run in a database of its own.
           TEST_DATABASE_URL: postgres://mediarr:mediarr@localhost:5432/mediarr
       # Production-dependency audit gate. The former dev-only exception
       # (drizzle-kit's @esbuild-kit chain resolving vulnerable esbuild 0.18,
@@ -74,8 +76,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build server image
         run: docker build -f Dockerfile.server -t mediarr-server:ci .
+      - name: The server image reads media files (#605)
+        run: bash scripts/check-server-image.sh mediarr-server:ci
       - name: Build web image
         run: docker build -f Dockerfile.web -t mediarr-web:ci .
+
+  # Releases are built for arm64 too, and the server image installs programs
+  # whose packages differ per architecture (#605).
+  docker-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build server image
+        run: docker build -f Dockerfile.server -t mediarr-server:ci .
+      - name: The server image reads media files (#605)
+        run: bash scripts/check-server-image.sh mediarr-server:ci
 
   # Upgrade-path guard (issue #55): the clean-database step above proves the
   # schema builds from nothing; this proves an EXISTING install survives an

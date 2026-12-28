@@ -104,6 +104,7 @@ import { createFsOps } from './download-import/fsops.js';
 import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
+import { startFileReading } from './library-details/worker.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createRootFolderMonitor } from './root-folders/monitor.js';
@@ -799,6 +800,8 @@ async function main(): Promise<void> {
     enqueueJob: async (jobName, data, opts) => String((await queue.add(jobName, data, opts)).id),
     logger,
   });
+  // Reading what is inside the media files (#605), on a queue of its own too.
+  const fileReading = await startFileReading({ db, redis, connection, gate: fsGate, logger });
   // Scans of the media folders (#637) have a queue and worker of their own.
   const libraryScans = await startLibraryScans({
     db,
@@ -807,6 +810,7 @@ async function main(): Promise<void> {
     gate: fsGate,
     monitor: rootFolderMonitor,
     logger,
+    onScanned: () => fileReading.start(),
   });
   logger.info('Queue worker started');
 
@@ -865,7 +869,7 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queues: [queue, libraryScans.queue],
+    queues: [queue, libraryScans.queue, fileReading.queue],
     apiTraffic,
     importLock,
     rootFolderMonitor,
@@ -889,6 +893,8 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'Shutting down');
     server.close();
     await Promise.all([worker.close(), libraryScans.close()]);
+    // After the scans, which start it when they end.
+    await fileReading.close();
     await queue.close();
     await redis.quit();
     await db.$client.end();
