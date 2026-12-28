@@ -47,11 +47,17 @@ export class FsGateError extends Error {
 export interface FsGateOptions {
   /** For the check before an import: may also use the threads kept for it. */
   forImport?: boolean;
+  /**
+   * For what has to happen in the end, such as closing a file: waits for its
+   * turn however long that takes, and is never refused or given up on.
+   */
+  mustRun?: boolean;
 }
 
 export interface FsGate {
   /**
-   * Runs `task` once `folder` has its turn. The time limit includes the wait.
+   * Runs `task` once `folder` has its turn. The time limit includes the wait,
+   * except with `mustRun`.
    * The task must make its filesystem calls one after another: it is given
    * one thread.
    */
@@ -93,23 +99,26 @@ export function createFsGate({
     run<T>(
       folder: string,
       task: () => Promise<T>,
-      { forImport = false }: FsGateOptions = {},
+      { forImport = false, mustRun = false }: FsGateOptions = {},
     ): Promise<T> {
       const limit = forImport ? maxRunning + keptForImports : maxRunning;
-      if (running.get(folder) === true) {
+      if (!mustRun && running.get(folder) === true) {
         return Promise.reject(new FsGateError('unresponsive'));
       }
-      if (allOverdue(limit)) {
+      if (!mustRun && allOverdue(limit)) {
         return Promise.reject(new FsGateError('busy'));
       }
       return new Promise<T>((resolve, reject) => {
         let started = false;
+        let timer: NodeJS.Timeout | undefined;
         const entry: Waiting = {
           folder,
           limit,
           start() {
             started = true;
             running.set(folder, false);
+            // Others are refused while it is overdue, but it is not given up on.
+            if (mustRun) timer = setTimeout(() => running.set(folder, true), timeoutMs);
             void (async () => {
               try {
                 resolve(await task());
@@ -123,15 +132,17 @@ export function createFsGate({
             })();
           },
         };
-        const timer = setTimeout(() => {
-          if (started) {
-            running.set(folder, true);
-            reject(new FsGateError('unresponsive'));
-            return;
-          }
-          waiting.splice(waiting.indexOf(entry), 1);
-          reject(new FsGateError(running.has(folder) ? 'unresponsive' : 'busy'));
-        }, timeoutMs);
+        if (!mustRun) {
+          timer = setTimeout(() => {
+            if (started) {
+              running.set(folder, true);
+              reject(new FsGateError('unresponsive'));
+              return;
+            }
+            waiting.splice(waiting.indexOf(entry), 1);
+            reject(new FsGateError(running.has(folder) ? 'unresponsive' : 'busy'));
+          }, timeoutMs);
+        }
         waiting.push(entry);
         startWaiting();
       });

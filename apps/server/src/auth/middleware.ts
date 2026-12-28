@@ -6,6 +6,11 @@ import { readAuthEpoch, readSession } from './sessions.js';
 declare module 'express-serve-static-core' {
   interface Request {
     session?: SessionData;
+    /**
+     * Checks the request's credentials again: null once they no longer count.
+     * For answers that go on for a long time, such as a stream (issue #606).
+     */
+    checkSession?: () => Promise<SessionData | null>;
   }
 }
 
@@ -85,17 +90,15 @@ export const requireAuth: (
   async (req, res, next) => {
     // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
     const cookieToken = req.cookies?.[SESSION_COOKIE];
-    const session = await resolveRequestSession(
-      store,
-      cookieToken,
-      req.get('authorization'),
-      resolveBearer,
-    );
+    const checkSession = () =>
+      resolveRequestSession(store, cookieToken, req.get('authorization'), resolveBearer);
+    const session = await checkSession();
     if (session === null) {
       res.status(401).json({ error: 'unauthenticated' });
       return;
     }
     req.session = session;
+    req.checkSession = checkSession;
     next();
   };
 
