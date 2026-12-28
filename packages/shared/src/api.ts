@@ -3740,3 +3740,83 @@ export const SEARCH_RESPONSE_DTO = z.object({
   truncated: z.boolean(),
 });
 export type SearchResponseDto = z.infer<typeof SEARCH_RESPONSE_DTO>;
+
+/**
+ * Playing a title (M22, issue #606). Containers and codecs go by ffmpeg's
+ * names, except that WebM is told apart from Matroska: browsers play the one
+ * and mostly not the other.
+ */
+export const PLAYBACK_CONTAINER = z.enum([
+  'mp4',
+  'webm',
+  'matroska',
+  'mpegts',
+  'ogg',
+  'mp3',
+  'flac',
+  'wav',
+  'aac',
+]);
+export type PlaybackContainer = z.infer<typeof PLAYBACK_CONTAINER>;
+
+const PLAYBACK_CODEC = z.string().min(1).max(50);
+
+/** What a browser can play in one container. */
+export const PLAYBACK_FORMAT = z.object({
+  container: PLAYBACK_CONTAINER,
+  /** Such as `h264` with 8 bits and `hevc` with 10. */
+  video: z
+    .array(z.object({ codec: PLAYBACK_CODEC, maxBitDepth: z.number().int().min(8).max(16) }))
+    .max(30),
+  audio: z.array(PLAYBACK_CODEC).max(50),
+});
+export type PlaybackFormat = z.infer<typeof PLAYBACK_FORMAT>;
+
+export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track']);
+export type PlaybackTitleType = z.infer<typeof PLAYBACK_TITLE_TYPE>;
+
+/** POST /playback/sessions */
+export const PLAYBACK_START_REQUEST = z.object({
+  title: z.object({ type: PLAYBACK_TITLE_TYPE, id: z.string().uuid() }),
+  /** What the browser can play as it is. */
+  formats: z.array(PLAYBACK_FORMAT).max(PLAYBACK_CONTAINER.options.length),
+});
+export type PlaybackStartRequest = z.infer<typeof PLAYBACK_START_REQUEST>;
+
+const PLAYBACK_TRACK = z.object({
+  /** The number of the track in the file. */
+  index: z.number().int(),
+  codec: z.string().nullable(),
+  /** As the file says it, mostly three letters such as `eng`. */
+  language: z.string().nullable(),
+  name: z.string().nullable(),
+  default: z.boolean(),
+  commentary: z.boolean(),
+});
+
+export const PLAYBACK_SESSION_DTO = z.object({
+  id: z.string().uuid(),
+  /** For the `src` of a player. Answers range requests, while the session lives. */
+  streamUrl: z.string(),
+  contentType: z.string(),
+  durationMs: z.number().int().nullable(),
+  /** How often to call keep-alive, also while paused; a session without it ends. */
+  keepAliveSeconds: z.number().int(),
+  container: PLAYBACK_CONTAINER,
+  video: z
+    .object({
+      codec: z.string().nullable(),
+      width: z.number().int().nullable(),
+      height: z.number().int().nullable(),
+      hdr: z.enum(['hdr10', 'hlg', 'dolby_vision']).nullable(),
+    })
+    .nullable(),
+  audio: z.array(
+    PLAYBACK_TRACK.extend({
+      channels: z.number().int().nullable(),
+      audioDescription: z.boolean(),
+    }),
+  ),
+  subtitles: z.array(PLAYBACK_TRACK.extend({ forced: z.boolean(), hearingImpaired: z.boolean() })),
+});
+export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;

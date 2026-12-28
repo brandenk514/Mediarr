@@ -1,5 +1,6 @@
 import type { Request, RequestHandler } from 'express';
 import { API_PREFIX, type SystemApiLatencyDto, type SystemApiTrafficDto } from '@mediarr/shared';
+import { isPlaybackTraffic } from '../playback/traffic.js';
 
 /**
  * The API-traffic aggregates (M19, issue #266): a small metrics middleware
@@ -127,8 +128,9 @@ export function createApiTrafficMetrics(deps: ApiTrafficMetricsDeps = {}): ApiTr
     middleware: (req, res, next) => {
       // The health endpoint is polled constantly and answers nothing
       // sensitive — out of the aggregates, the same as pino-http's access
-      // log keeps it out (#99).
-      if (req.url === `${API_PREFIX}/health`) {
+      // log keeps it out (#99). A stream (#606) lasts as long as someone
+      // watches, which says nothing about how fast the server answers.
+      if (req.url === `${API_PREFIX}/health` || isPlaybackTraffic(req.url)) {
         next();
         return;
       }
