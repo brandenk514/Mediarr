@@ -11,6 +11,8 @@ import {
   allBookQualities,
   allMusicQualities,
   allQualities,
+  QUALITY_RESOLUTIONS,
+  QUALITY_SOURCES,
   BOOK_NAMING_DEFAULT_FORMAT,
   BOOK_NAMING_FORMAT_MAX_LENGTH,
   BOOK_NAMING_PLACEHOLDERS,
@@ -138,8 +140,40 @@ export type QualityProfilesConfig<
   description: string;
   /** 'quality' for resolution/source modules, 'format' for music/books. */
   itemNoun: 'quality' | 'format';
-  addLabel: string;
-  nameInputId: string;
+  /** The resolution-by-source picker grid (docs/design/settings-tv.webp) for
+   * the resolution/source vocabulary; absent for format-based modules. */
+  grid?: QualityGrid<TQuality>;
+};
+
+/**
+ * The profile editor's grid: a resolution row by a source column, one cell per
+ * catalog pair. Column labels are the vocabulary's own words, like the other
+ * label records in helpers.ts — not prose for en.json.
+ */
+export type QualityGrid<TQuality> = {
+  /** Row headers in order — the resolutions, best first. */
+  rows: readonly string[];
+  /** Column headers in order — the sources, best first. */
+  columns: readonly { key: string; label: string }[];
+  /** The catalog quality for a cell; null when the catalog has no such pair. */
+  qualityAt: (row: string, column: string) => TQuality | null;
+};
+
+/** The TV and movies vocabulary is the same catalog (#109), so both profile
+ * configs draw their picker from it. Column keys follow QUALITY_SOURCES in
+ * order; the labels are the vocabulary's own words. */
+const RESOLUTION_SOURCE_GRID: QualityGrid<TvQuality> = {
+  rows: QUALITY_RESOLUTIONS,
+  columns: [
+    { key: 'bluray', label: 'Blu-ray' },
+    { key: 'web', label: 'Web' },
+    { key: 'hdtv', label: 'HDTV' },
+    { key: 'dvd', label: 'DVD' },
+  ],
+  qualityAt: (row, column) => ({
+    resolution: row as (typeof QUALITY_RESOLUTIONS)[number],
+    source: column as (typeof QUALITY_SOURCES)[number],
+  }),
 };
 
 /** The subset of every module's naming-preview DTO the editor renders. */
@@ -209,8 +243,7 @@ export const TV_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of qualities. Import grading compares each episode against the profile assigned to its series.',
   itemNoun: 'quality',
-  addLabel: 'Add quality profile',
-  nameInputId: 'profile-name',
+  grid: RESOLUTION_SOURCE_GRID,
 };
 
 export const MOVIES_QUALITY_PROFILES: QualityProfilesConfig<
@@ -234,8 +267,7 @@ export const MOVIES_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of qualities. Import grading compares each movie against the profile assigned to it.',
   itemNoun: 'quality',
-  addLabel: 'Add movie quality profile',
-  nameInputId: 'movie-profile-name',
+  grid: RESOLUTION_SOURCE_GRID,
 };
 
 export const MUSIC_QUALITY_PROFILES: QualityProfilesConfig<
@@ -259,8 +291,6 @@ export const MUSIC_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of formats. Import grading compares each track against the profile assigned to its artist.',
   itemNoun: 'format',
-  addLabel: 'Add music quality profile',
-  nameInputId: 'music-profile-name',
 };
 
 export const BOOKS_QUALITY_PROFILES: QualityProfilesConfig<
@@ -284,8 +314,6 @@ export const BOOKS_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of formats. Import grading compares each edition against the profile assigned to its author.',
   itemNoun: 'format',
-  addLabel: 'Add book quality profile',
-  nameInputId: 'book-profile-name',
 };
 
 // ---------- Naming ----------

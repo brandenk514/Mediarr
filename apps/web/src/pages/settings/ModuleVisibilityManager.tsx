@@ -5,13 +5,19 @@
 // server-side and applied to every user, per the issue's decision.
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { ModuleVisibilityRequest } from '@mediarr/shared';
 import { api } from '../../lib/api';
+import { Switch } from '../../components/Switch';
 import { WEB_ONLY_MODULES } from './module-config';
 import { moduleVisibilityErrorText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
+import { SettingsRow, SettingsSection } from './SettingsSection';
 
+// Mounted only for admins (GeneralTab gates it, #598): the section and its
+// reads are an admin's.
 export function ModuleVisibilityManager() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const modules = useQuery({ queryKey: ['modules'], queryFn: api.modules });
   const visibility = useQuery({
@@ -69,53 +75,43 @@ export function ModuleVisibilityManager() {
     );
   }
 
-  if (visibility.isError || modules.isError) {
-    return (
-      <ErrorMessage>
-        {moduleVisibilityErrorText(visibility.error ?? modules.error)}
-      </ErrorMessage>
-    );
-  }
-
-  const loading = visibility.isLoading || modules.isLoading;
-
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-zinc-400">
-        Hide the media types you do not use. Hidden modules disappear from the
-        navigation, Home and their settings tab — direct links, module
-        APIs and background jobs keep working. The setting is global: it applies
-        to every user.
-      </p>
-      {loading && <p className="text-sm text-zinc-500">Loading modules…</p>}
-      <ul className="max-w-md space-y-2">
-        {rows.map((row) => {
-          const visible = !currentHidden.includes(row.id);
-          return (
-            <li key={row.id} className="flex items-center justify-between gap-3">
-              <span className="text-sm font-medium text-zinc-200">{row.name}</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={visible}
-                aria-label={`${row.name} visible`}
-                disabled={loading || saveMutation.isPending}
-                onClick={() => handleToggle(row.id)}
-                className={`relative h-6 w-11 rounded-full transition disabled:opacity-50 ${
-                  visible ? 'bg-indigo-600' : 'bg-zinc-700'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${
-                    visible ? 'left-[22px]' : 'left-0.5'
-                  }`}
-                />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+    <SettingsSection
+      title={t('settings.general.modules.title')}
+      description={t('settings.general.modules.description')}
+    >
+      {visibility.isError || modules.isError ? (
+        <ErrorMessage>
+          {moduleVisibilityErrorText(visibility.error ?? modules.error)}
+        </ErrorMessage>
+      ) : (
+        <div>
+          {visibility.isLoading || modules.isLoading ? (
+            <p className="text-sm text-ink-muted">
+              {t('settings.general.modules.loading')}
+            </p>
+          ) : null}
+          {rows.map((row) => {
+            const visible = !currentHidden.includes(row.id);
+            return (
+              <SettingsRow
+                key={row.id}
+                title={row.name}
+                actions={
+                  <Switch
+                    label={t('settings.general.modules.visibleSwitch', { module: row.name })}
+                    hideLabel
+                    checked={visible}
+                    disabled={visibility.isLoading || modules.isLoading || saveMutation.isPending}
+                    onChange={() => handleToggle(row.id)}
+                  />
+                }
+              />
+            );
+          })}
+        </div>
+      )}
       {error && <ErrorMessage>{error}</ErrorMessage>}
-    </div>
+    </SettingsSection>
   );
 }

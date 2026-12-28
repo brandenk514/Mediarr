@@ -33,7 +33,8 @@ interface DialogProps {
   banner?: ReactNode;
   /** Leave off for forms: a stray click would lose what was typed. */
   closeOnOutsideClick?: boolean;
-  /** Gets the focus on opening; otherwise the first control does. */
+  /** Gets the focus on opening; otherwise the first content control does —
+   *  never the Close button, so a form lands on its first field. */
   initialFocus?: RefObject<HTMLElement | null>;
   /**
    * Gets the focus on closing; otherwise whatever had it before. Pass the
@@ -64,6 +65,7 @@ export function Dialog({
 }: DialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pressedOutside = useRef(false);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -91,9 +93,16 @@ export function Dialog({
     }
   });
 
-  const focusOnOpen = useEffectEvent((dialog: HTMLElement) =>
-    (initialFocus?.current ?? focusable(dialog)[0])?.focus(),
-  );
+  const focusOnOpen = useEffectEvent((dialog: HTMLElement) => {
+    // The Close button is chrome, not somewhere to start: open on the first
+    // content control, so a form dialog lands on its first field.
+    const controls = focusable(dialog);
+    const target =
+      initialFocus?.current ??
+      controls.find((el) => el !== closeButtonRef.current) ??
+      controls[0];
+    target?.focus();
+  });
   const focusOnClose = useEffectEvent((opener: Element | null) => {
     const target = returnFocus?.current ?? opener;
     if (target instanceof HTMLElement) target.focus();
@@ -113,12 +122,23 @@ export function Dialog({
       window.removeEventListener('keydown', listener);
       openDialogs.splice(openDialogs.indexOf(dialog), 1);
       dialog.close();
-      focusOnClose(opener);
+      // A dialog stacked on top of this one — the discard guard's
+      // confirmation — is still modal while this cleanup runs, and focus
+      // outside the topmost modal dialog is inert, so a synchronous focus
+      // there is dropped on the floor. Hand the focus return to a
+      // microtask, by which time every dialog of the closing commit has
+      // closed and the target can take the focus again.
+      if (document.querySelector('dialog[open]') !== null) {
+        queueMicrotask(() => focusOnClose(opener));
+      } else {
+        focusOnClose(opener);
+      }
     };
   }, []);
 
   const closeButton = role === 'dialog' && (
     <IconButton
+      ref={closeButtonRef}
       label="Close"
       onClick={onClose}
       className={banner ? 'absolute top-4 right-4 bg-surface' : '-mr-3'}

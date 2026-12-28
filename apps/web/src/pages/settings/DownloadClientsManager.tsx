@@ -1,39 +1,45 @@
-// Download-client management + connection testing + acquisition defaults
-// (M10, issue #33) — the Infrastructure tab's download-clients section.
-// Mirrors the IndexersManager/MediaServersManager pattern: list with health,
-// per-row Test/Edit/Delete, and a form with an unsaved-config probe.
-import { useState, type FormEvent } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+// Download-client management + connection testing (M10, issue #33) — moved
+// from the old monolithic Settings.tsx into the Infrastructure tab
+// (issue #206), redesigned by #598: hairline rows and the form in a dialog
+// with an unsaved-changes guard. The module defaults moved out to their own
+// section (DownloadClientDefaults).
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
-import {
-  ROOT_FOLDER_MODULE,
-  type DownloadAcquisitionDefaults,
-  type DownloadAcquisitionDefaultsRequest,
-  type DownloadClientDto,
-  type DownloadClientRequest,
-  type DownloadClientTestResult,
-  type DownloadClientType,
-  type RemotePathMapping,
-  type RootFolderModule,
+import { Dialog } from '../../components/Dialog';
+import { SelectField, TextField } from '../../components/fields';
+import type {
+  DownloadClientDto,
+  DownloadClientRequest,
+  DownloadClientTestResult,
+  DownloadClientType,
+  RemotePathMapping,
 } from '@mediarr/shared';
 import {
   DOWNLOAD_CLIENT_TYPE_LABEL,
-  MODULE_LABEL,
   downloadClientErrorText,
   downloadClientHealthText,
   downloadClientTestResultText,
-  downloadDefaultsErrorText,
-  inputClass,
-  labelClass,
-  secondaryButtonClass,
 } from './helpers';
-import { ErrorMessage, ResultMessage, SuccessMessage } from '../../components/Message';
-import { useFormFocus } from '../../lib/form-focus';
+import { ErrorMessage, ResultMessage } from '../../components/Message';
+import { RowStatus, SettingsRow, SettingsSection } from './SettingsSection';
+import { useDiscardGuard } from './DiscardChanges';
+import { useSettingsFocus } from './settings-focus';
 
 export function DownloadClientsManager() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const queryClient = useQueryClient();
-  const clients = useQuery({ queryKey: ['download-clients'], queryFn: api.downloadClients });
+  const clients = useQuery({
+    queryKey: ['download-clients'],
+    queryFn: api.downloadClients,
+    enabled: isAdmin,
+  });
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<DownloadClientDto | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -43,15 +49,7 @@ export function DownloadClientsManager() {
     text: string;
     ok: boolean;
   } | null>(null);
-
-  const unhealthy = (clients.data ?? []).filter(
-    (client) => client.health !== null && !client.health.ok,
-  );
-
-  // Switching rows remounts the form, which would drop the pending save's
-  // error and list refetch — so Edit waits for the save to settle.
-  const savePending = useIsMutating({ mutationKey: ['save-download-client'] }) > 0;
-  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
+  const { addButtonRef, editButtonRef, returnFocus } = useSettingsFocus();
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteDownloadClient(id),
@@ -66,178 +64,184 @@ export function DownloadClientsManager() {
   }
 
   return (
-    <div className="space-y-4">
-      {clients.isError && (
-        <ErrorMessage>{downloadClientErrorText(clients.error)}</ErrorMessage>
-      )}
-
-      {clients.data?.length === 0 && !showForm && (
-        <p className="text-sm text-zinc-400">
-          No download clients configured yet. Add a Transmission or qBittorrent client to enable
-          grabbing.
+    <SettingsSection
+      title={t('settings.infrastructure.clients.title')}
+      action={
+        isAdmin ? (
+          <Button
+            ref={addButtonRef}
+            // Hidden, not unmounted, while the dialog is up: the button has to
+            // still exist to take the focus back on close (#392), but a hidden
+            // control is out of the accessibility tree, so it never doubles the
+            // dialog's same-named submit.
+            hidden={showForm}
+            onClick={() => {
+              setActionError(null);
+              setShowForm(true);
+            }}
+          >
+            {t('settings.infrastructure.clients.add')}
+          </Button>
+        ) : undefined
+      }
+    >
+      {!isAdmin ? (
+        <p className="text-sm text-ink-muted">
+          {t('settings.infrastructure.clients.adminOnly')}
         </p>
-      )}
+      ) : (
+        <>
+          {clients.isError && (
+            <ErrorMessage>{downloadClientErrorText(clients.error)}</ErrorMessage>
+          )}
 
-      {unhealthy.length > 0 && (
-        <div className="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">
-          {unhealthy.length === 1
-            ? `${unhealthy[0]?.name} is unhealthy.`
-            : `${unhealthy.length} download clients are unhealthy.`}{' '}
-          Results below are from the last health check — run Test to re-check now.
-        </div>
-      )}
+          {clients.data?.length === 0 && !showForm && editing === null && (
+            <p className="text-sm text-ink-muted">
+              {t('settings.infrastructure.clients.empty')}
+            </p>
+          )}
 
-      <ul className="space-y-2">
-        {clients.data?.map((client) => {
-          return (
-            <li
-              key={client.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-zinc-100">{client.name}</span>
-                  <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                    {DOWNLOAD_CLIENT_TYPE_LABEL[client.type]}
-                  </span>
-                </div>
-                <p className="truncate text-xs text-zinc-500">
-                  {client.url}
-                  {client.username !== null ? ` · ${client.username}` : ''}
-                </p>
-                {client.seedRatioLimit !== null || client.seedLimitMinutes !== null ? (
-                  <p className="text-xs text-zinc-500">
-                    Seed limits:{' '}
-                    {[
-                      client.seedRatioLimit !== null ? `ratio ${client.seedRatioLimit}` : null,
-                      client.seedLimitMinutes !== null
-                        ? `${client.seedLimitMinutes} min idle`
-                        : null,
-                    ]
-                      .filter((part) => part !== null)
-                      .join(' · ')}
-                  </p>
-                ) : null}
-                {client.remotePathMappings.length > 0 ? (
-                  <p className="text-xs text-zinc-500">
-                    Remote path mappings: {client.remotePathMappings.length}
-                  </p>
-                ) : null}
-                {client.health ? (
-                  <p
-                    className={`text-xs ${client.health.ok ? 'text-emerald-400' : 'text-red-400'}`}
-                  >
-                    {downloadClientHealthText(client.health)}
-                  </p>
-                ) : (
-                  <p className="text-xs text-zinc-500">Not checked yet</p>
-                )}
-                {probeOutcome !== null && probeOutcome.id === client.id && (
-                  <ResultMessage ok={probeOutcome.ok} className="text-xs">
-                    {probeOutcome.text}
-                  </ResultMessage>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={secondaryButtonClass}
-                  disabled={testMutation.isPending}
-                  onClick={() => {
-                    setActionError(null);
-                    setProbeOutcome(null);
-                    testMutation.mutate(client.id, {
-                      // The probe result is persisted server-side; refetch so
-                      // the health line is the single source of truth.
-                      onSuccess: (result) => {
-                        setProbeOutcome({
-                          id: client.id,
-                          text: downloadClientTestResultText(result),
-                          ok: result.ok,
-                        });
-                        queryClient.invalidateQueries({ queryKey: ['download-clients'] });
-                      },
-                      onError: (error) => setActionError(downloadClientErrorText(error)),
-                    });
-                  }}
-                >
-                  Test
-                </button>
-                <button
-                  type="button"
-                  className={secondaryButtonClass}
-                  disabled={savePending}
-                  onClick={(event) => {
-                    formFocus.openedFrom(event.currentTarget);
-                    setActionError(null);
-                    setShowForm(false);
-                    setEditing(client);
-                  }}
-                >
-                  Edit
-                </button>
-                <ConfirmDeleteButton
-                  itemName={client.name}
-                  consequence="Its grab history will also be removed."
-                  disabled={deleteMutation.isPending}
-                  onConfirm={() => {
-                    setActionError(null);
-                    deleteMutation.mutate(client.id, {
-                      onSuccess: () => {
-                        queryClient.invalidateQueries({ queryKey: ['download-clients'] });
-                        // The deleted client may have been a module default.
-                        queryClient.invalidateQueries({
-                          queryKey: ['download-client-defaults'],
-                        });
-                      },
-                      onError: (error) => setActionError(downloadClientErrorText(error)),
-                    });
-                  }}
+          <div>
+            {clients.data?.map((client) => {
+              const seedParts = [
+                client.seedRatioLimit !== null
+                  ? t('settings.infrastructure.clients.ratioPart', {
+                      value: client.seedRatioLimit,
+                    })
+                  : null,
+                client.seedLimitMinutes !== null
+                  ? t('settings.infrastructure.clients.idlePart', {
+                      value: client.seedLimitMinutes,
+                    })
+                  : null,
+              ].filter((part) => part !== null);
+              return (
+                <SettingsRow
+                  key={client.id}
+                  title={client.name}
+                  meta={
+                    <>
+                      {DOWNLOAD_CLIENT_TYPE_LABEL[client.type]}
+                      {client.username !== null ? ` · ${client.username}` : ''}
+                      <span className="block">{client.url}</span>
+                      {seedParts.length > 0 && (
+                        <span className="block">
+                          {t('settings.infrastructure.clients.seedLimits', {
+                            limits: seedParts.join(' · '),
+                          })}
+                        </span>
+                      )}
+                      {client.remotePathMappings.length > 0 && (
+                        <span className="block">
+                          {t('settings.infrastructure.clients.mappingsCount', {
+                            count: client.remotePathMappings.length,
+                          })}
+                        </span>
+                      )}
+                      {client.health !== null && (
+                        <span className="block">
+                          {downloadClientHealthText(client.health)}
+                        </span>
+                      )}
+                      {probeOutcome !== null && probeOutcome.id === client.id && (
+                        <ResultMessage ok={probeOutcome.ok} className="text-xs">
+                          {probeOutcome.text}
+                        </ResultMessage>
+                      )}
+                    </>
+                  }
+                  status={
+                    client.health === null ? (
+                      <RowStatus tone="muted">
+                        {t('settings.infrastructure.clients.notChecked')}
+                      </RowStatus>
+                    ) : client.health.ok ? (
+                      <RowStatus tone="good">
+                        {t('settings.infrastructure.connected')}
+                      </RowStatus>
+                    ) : (
+                      <RowStatus tone="problem">
+                        {t('settings.infrastructure.notResponding')}
+                      </RowStatus>
+                    )
+                  }
+                  actions={
+                    <>
+                      <Button
+                        disabled={testMutation.isPending}
+                        onClick={() => {
+                          setActionError(null);
+                          setProbeOutcome(null);
+                          testMutation.mutate(client.id, {
+                            // The probe result is persisted server-side; refetch so
+                            // the health line is the single source of truth.
+                            onSuccess: (result) => {
+                              setProbeOutcome({
+                                id: client.id,
+                                text: downloadClientTestResultText(result),
+                                ok: result.ok,
+                              });
+                              queryClient.invalidateQueries({
+                                queryKey: ['download-clients'],
+                              });
+                            },
+                            onError: (error) => setActionError(downloadClientErrorText(error)),
+                          });
+                        }}
+                      >
+                        {t('settings.infrastructure.test')}
+                      </Button>
+                      <Button
+                        ref={client.id === editing?.id ? editButtonRef : undefined}
+                        onClick={() => {
+                          setActionError(null);
+                          setShowForm(false);
+                          setEditing(client);
+                        }}
+                      >
+                        {t('settings.edit')}
+                      </Button>
+                      <ConfirmDeleteButton
+                        itemName={client.name}
+                        consequence={t('settings.infrastructure.clients.deleteConsequence')}
+                        disabled={deleteMutation.isPending}
+                        onConfirm={() => {
+                          setActionError(null);
+                          deleteMutation.mutate(client.id, {
+                            onSuccess: () => {
+                              queryClient.invalidateQueries({
+                                queryKey: ['download-clients'],
+                              });
+                              // The deleted client may have been a module default.
+                              queryClient.invalidateQueries({
+                                queryKey: ['download-client-defaults'],
+                              });
+                            },
+                            onError: (error) => setActionError(downloadClientErrorText(error)),
+                          });
+                        }}
+                      />
+                    </>
+                  }
                 />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
-      {showForm || editing ? (
-        // Keyed by the edited row: the form seeds its state from `initial`
-        // once, so switching Edit targets must remount it (#279).
-        <div ref={formFocus.formRef}>
-          <ClientForm
-            key={editing?.id ?? 'new'}
-            initial={editing}
-            onSaved={closeForm}
-            onCancel={closeForm}
-          />
-        </div>
-      ) : (
-        <button
-          ref={formFocus.addButtonRef}
-          type="button"
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-          onClick={() => {
-            formFocus.openedFrom(null);
-            setActionError(null);
-            setShowForm(true);
-          }}
-        >
-          Add download client
-        </button>
+      {(showForm || editing !== null) && isAdmin && (
+        <ClientFormDialog
+          key={editing?.id ?? 'new'}
+          initial={editing}
+          onSaved={closeForm}
+          onClose={closeForm}
+          returnFocus={returnFocus}
+        />
       )}
-
-      <div className="border-t border-zinc-800 pt-4">
-        <h3 className="mb-1 text-sm font-semibold text-zinc-200">Module defaults</h3>
-        <p className="mb-3 text-xs text-zinc-500">
-          Which client grabs use by default for each module, and the category their torrents are
-          tagged with. The category must classify to its own module so imported files land in the
-          right place.
-        </p>
-        <DefaultsManager clients={clients.data ?? []} />
-      </div>
-    </div>
+    </SettingsSection>
   );
 }
 
@@ -250,15 +254,18 @@ function normalizeUrl(raw: string): string {
   }
 }
 
-function ClientForm({
+function ClientFormDialog({
   initial,
   onSaved,
-  onCancel,
+  onClose,
+  returnFocus,
 }: {
   initial: DownloadClientDto | null;
   onSaved: () => void;
-  onCancel: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [name, setName] = useState(initial?.name ?? '');
   const [type, setType] = useState<DownloadClientType>(initial?.type ?? 'transmission');
@@ -280,11 +287,19 @@ function ClientForm({
   );
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<DownloadClientTestResult | null>(null);
+  const dirtyRef = useRef(false);
+  const guard = useDiscardGuard(() => dirtyRef.current, onClose);
 
   const saveMutation = useMutation({
     mutationKey: ['save-download-client'],
     mutationFn: (body: DownloadClientRequest) =>
       initial ? api.updateDownloadClient(initial.id, body) : api.createDownloadClient(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['download-clients'] });
+    },
   });
   const testMutation = useMutation({
     mutationFn: (body: DownloadClientRequest) => api.testDownloadClientConfig(body),
@@ -319,11 +334,11 @@ function ClientForm({
     if (hasStoredPassword && passwordBlank && !targetUnchanged) {
       return {
         ok: false,
-        error: 'Changing the URL or type requires entering the username and password again.',
+        error: t('settings.infrastructure.clients.errReauth'),
       };
     }
     if (!keepingStoredPassword && (username === '') !== (password === '')) {
-      return { ok: false, error: 'A username and password are both required — or neither.' };
+      return { ok: false, error: t('settings.infrastructure.clients.errCredentialsPair') };
     }
     const request: DownloadClientRequest = { name, type, url };
     if (username !== '' && !keepingStoredPassword) request.username = username;
@@ -333,7 +348,7 @@ function ClientForm({
     if (ratio !== '') {
       const parsed = Number(ratio);
       if (!Number.isFinite(parsed) || parsed <= 0) {
-        return { ok: false, error: 'The seed ratio limit must be a number greater than 0.' };
+        return { ok: false, error: t('settings.infrastructure.clients.errSeedRatio') };
       }
       request.seedRatioLimit = parsed;
     } else if (initial !== null) {
@@ -343,7 +358,7 @@ function ClientForm({
     if (minutes !== '') {
       const parsed = Number(minutes);
       if (!Number.isInteger(parsed) || parsed <= 0) {
-        return { ok: false, error: 'The idle-seeding limit must be a whole number of minutes greater than 0.' };
+        return { ok: false, error: t('settings.infrastructure.clients.errSeedMinutes') };
       }
       request.seedLimitMinutes = parsed;
     } else if (initial !== null) {
@@ -364,19 +379,19 @@ function ClientForm({
       if (mapping.clientPath === '' || mapping.serverPath === '') {
         return {
           ok: false,
-          error: 'Every remote path mapping needs both a client path and a server path.',
+          error: t('settings.infrastructure.clients.errMappingPair'),
         };
       }
       if (!mapping.clientPath.startsWith('/') || !mapping.serverPath.startsWith('/')) {
         return {
           ok: false,
-          error: 'Remote path mappings must be absolute paths — both starting with /.',
+          error: t('settings.infrastructure.clients.errMappingAbsolute'),
         };
       }
       if (seenClientPaths.has(mapping.clientPath)) {
         return {
           ok: false,
-          error: 'Two remote path mappings share the same client path.',
+          error: t('settings.infrastructure.clients.errMappingDuplicate'),
         };
       }
       seenClientPaths.add(mapping.clientPath);
@@ -395,11 +410,20 @@ function ClientForm({
     }
     saveMutation.mutate(built.request, {
       onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['download-clients'] });
+        dirtyRef.current = false;
         onSaved();
       },
       onError: (err) => setError(downloadClientErrorText(err)),
     });
+  }
+
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
   }
 
   function handleTest() {
@@ -430,364 +454,178 @@ function ClientForm({
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
-    >
-      <h3 className="text-sm font-semibold text-zinc-200">
-        {initial ? `Edit ${initial.name}` : 'Add download client'}
-      </h3>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="download-client-name" className={labelClass}>
-            Name
-          </label>
-          <input
-            id="download-client-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-            maxLength={100}
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="download-client-type" className={labelClass}>
-            Type
-          </label>
-          <select
-            id="download-client-type"
-            value={type}
-            onChange={(event) => setType(event.target.value as DownloadClientType)}
-            className={inputClass}
-          >
-            <option value="transmission">Transmission</option>
-            <option value="qbittorrent">qBittorrent</option>
-          </select>
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor="download-client-url" className={labelClass}>
-          URL
-        </label>
-        <input
-          id="download-client-url"
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-          required
-          type="url"
-          placeholder={
-            type === 'transmission' ? 'http://transmission.local:9091' : 'http://qbittorrent.local:8080'
-          }
-          className={inputClass}
-        />
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="download-client-username" className={labelClass}>
-            Username
-          </label>
-          <input
-            id="download-client-username"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            autoComplete="off"
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="download-client-password" className={labelClass}>
-            Password {initial !== null ? '(leave blank to keep the stored one)' : ''}
-          </label>
-          <input
-            id="download-client-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            type="password"
-            autoComplete="off"
-            className={inputClass}
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="download-client-seed-ratio" className={labelClass}>
-            Seed ratio limit
-          </label>
-          <input
-            id="download-client-seed-ratio"
-            value={seedRatio}
-            onChange={(event) => setSeedRatio(event.target.value)}
-            type="number"
-            min={0}
-            step="any"
-            placeholder="e.g. 2"
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="download-client-seed-minutes" className={labelClass}>
-            Idle-seeding limit (minutes)
-          </label>
-          <input
-            id="download-client-seed-minutes"
-            value={seedMinutes}
-            onChange={(event) => setSeedMinutes(event.target.value)}
-            type="number"
-            min={1}
-            step={1}
-            placeholder="e.g. 300"
-            className={inputClass}
-          />
-        </div>
-      </div>
-      <p className="text-xs text-zinc-500">
-        Optional seeding limits for torrents grabbed to this client — leave empty for no limit.
-        The idle limit stops a torrent once nobody has downloaded from it for that long; qBittorrent
-        before 4.6 counts its total seeding time instead.
-      </p>
-
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <span className={labelClass}>Remote path mappings</span>
-          <button
-            type="button"
-            className={secondaryButtonClass}
-            onClick={() =>
-              setMappings((current) => [...current, { clientPath: '', serverPath: '' }])
-            }
-          >
-            Add mapping
-          </button>
-        </div>
-        <p className="mb-2 text-xs text-zinc-500">
-          Translate the paths this download client reports into the paths the Mediarr server sees —
-          for clients whose container mounts your downloads elsewhere. The longest matching client
-          path wins. Leave empty when both see the same files at the same paths.
-        </p>
-        {mappings.map((mapping, index) => (
-          <div key={index} className="mb-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-            <input
-              aria-label={`Client path ${index + 1}`}
-              value={mapping.clientPath}
-              onChange={(event) =>
-                setMappings((current) =>
-                  current.map((entry, entryIndex) =>
-                    entryIndex === index ? { ...entry, clientPath: event.target.value } : entry,
-                  ),
-                )
-              }
-              placeholder="/downloads/complete"
-              maxLength={4096}
-              className={inputClass}
-            />
-            <input
-              aria-label={`Server path ${index + 1}`}
-              value={mapping.serverPath}
-              onChange={(event) =>
-                setMappings((current) =>
-                  current.map((entry, entryIndex) =>
-                    entryIndex === index ? { ...entry, serverPath: event.target.value } : entry,
-                  ),
-                )
-              }
-              placeholder="/data/downloads/complete"
-              maxLength={4096}
-              className={inputClass}
-            />
-            <button
-              type="button"
-              aria-label={`Remove mapping ${index + 1}`}
-              className={secondaryButtonClass}
-              onClick={() =>
-                setMappings((current) => current.filter((_, rowIndex) => rowIndex !== index))
-              }
-            >
-              Remove
-            </button>
-          </div>
-        ))}
-      </div>
-
-      {testResult && (
-        <ResultMessage ok={testResult.ok}>
-          {downloadClientTestResultText(testResult)}
-        </ResultMessage>
-      )}
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-
-      <div className="flex gap-2 pt-1">
-        <button
-          type="submit"
-          disabled={saveMutation.isPending}
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-        >
-          Save
-        </button>
-        <button
-          type="button"
-          className={secondaryButtonClass}
-          disabled={testMutation.isPending || testSavedMutation.isPending}
-          onClick={handleTest}
-        >
-          Test connection
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function DefaultsManager({ clients }: { clients: DownloadClientDto[] }) {
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: ['download-client-defaults'],
-    queryFn: api.downloadClientDefaults,
-  });
-  const [draft, setDraft] = useState<DownloadAcquisitionDefaults | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const saveMutation = useMutation({
-    mutationFn: (body: DownloadAcquisitionDefaultsRequest) => api.setDownloadClientDefaults(body),
-  });
-
-  // null until the query lands (or an error shows) — the render gate below
-  // keeps the form off undefined data.
-  const current = draft ?? query.data ?? null;
-
-  function setDefaultClient(moduleId: RootFolderModule, value: string | null) {
-    if (current === null) return;
-    setDraft({
-      ...current,
-      defaultClients: { ...current.defaultClients, [moduleId]: value },
-    });
-    setSaved(false);
-  }
-
-  function setCategory(moduleId: RootFolderModule, value: string) {
-    if (current === null) return;
-    setDraft({
-      ...current,
-      categories: { ...current.categories, [moduleId]: value },
-    });
-    setSaved(false);
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (current === null) return;
-    setError(null);
-    const body: DownloadAcquisitionDefaultsRequest = {
-      defaultClients: { ...current.defaultClients },
-      categories: { ...current.categories },
-    };
-    for (const moduleId of ROOT_FOLDER_MODULE.options) {
-      // An empty category input restores the module-id default (null clears).
-      // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
-      const category = body.categories?.[moduleId]?.trim() ?? '';
-      // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
-      body.categories![moduleId] = category === '' ? null : category;
-    }
-    saveMutation.mutate(body, {
-      onSuccess: () => {
-        setDraft(null);
-        setSaved(true);
-        queryClient.invalidateQueries({ queryKey: ['download-client-defaults'] });
-      },
-      onError: (err) => setError(downloadDefaultsErrorText(err)),
-    });
-  }
-
-  if (current === null) {
-    return query.isError ? (
-      <ErrorMessage>{downloadDefaultsErrorText(query.error)}</ErrorMessage>
-    ) : (
-      <p className="text-sm text-zinc-400">Loading defaults…</p>
-    );
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        {ROOT_FOLDER_MODULE.options.map((moduleId) => {
-          // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
-          const clientValue = current.defaultClients[moduleId] ?? '';
-          // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
-          const categoryValue = current.categories[moduleId];
-          return (
-            <div key={moduleId} className="rounded-lg border border-zinc-800 bg-zinc-900 p-3">
-              {/* eslint-disable-next-line security/detect-object-injection -- fixed module-label record keyed by ROOT_FOLDER_MODULE options */}
-              <p className="mb-2 text-sm font-medium text-zinc-200">{MODULE_LABEL[moduleId]}</p>
-              <div className="space-y-2">
-                <div>
-                  <label
-                    htmlFor={`defaults-client-${moduleId}`}
-                    className={labelClass}
-                  >
-                    Default client
-                  </label>
-                  <select
-                    id={`defaults-client-${moduleId}`}
-                    value={clientValue}
-                    onChange={(event) =>
-                      setDefaultClient(moduleId, event.target.value === '' ? null : event.target.value)
-                    }
-                    className={inputClass}
-                  >
-                    <option value="">No default</option>
-                    {clients.map((client) => (
-                      <option key={client.id} value={client.id}>
-                        {client.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label
-                    htmlFor={`defaults-category-${moduleId}`}
-                    className={labelClass}
-                  >
-                    Category
-                  </label>
-                  <input
-                    id={`defaults-category-${moduleId}`}
-                    value={categoryValue}
-                    onChange={(event) => setCategory(moduleId, event.target.value)}
-                    placeholder={`default: ${moduleId}`}
-                    maxLength={100}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {error && (
-        <ErrorMessage>
-          {error}
-        </ErrorMessage>
-      )}
-      {saved && (
-        <SuccessMessage>
-          Defaults saved.
-        </SuccessMessage>
-      )}
-
-      <button
-        type="submit"
-        disabled={saveMutation.isPending}
-        className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+    <>
+      <Dialog
+        title={
+          initial !== null
+            ? t('settings.infrastructure.clients.editTitle', { name: initial.name })
+            : t('settings.infrastructure.clients.addTitle')
+        }
+        onClose={requestClose}
+        returnFocus={returnFocus}
       >
-        Save defaults
-      </button>
-    </form>
+        <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField
+              label={t('settings.fields.name')}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={100}
+            />
+            <SelectField
+              label={t('settings.infrastructure.clients.type')}
+              value={type}
+              onChange={(event) => setType(event.target.value as DownloadClientType)}
+            >
+              <option value="transmission">Transmission</option>
+              <option value="qbittorrent">qBittorrent</option>
+            </SelectField>
+          </div>
+
+          <TextField
+            label={t('settings.fields.url')}
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            required
+            type="url"
+            placeholder={
+              type === 'transmission' ? 'http://transmission.local:9091' : 'http://qbittorrent.local:8080'
+            }
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField
+              label={t('settings.fields.username')}
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="off"
+            />
+            <TextField
+              label={t('settings.fields.password')}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              type="password"
+              autoComplete="off"
+              hint={initial !== null ? t('settings.fields.keepStoredSecret') : undefined}
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField
+              label={t('settings.infrastructure.clients.seedRatio')}
+              value={seedRatio}
+              onChange={(event) => setSeedRatio(event.target.value)}
+              type="number"
+              min={0}
+              step="any"
+              placeholder={t('settings.infrastructure.clients.seedRatioPlaceholder')}
+            />
+            <TextField
+              label={t('settings.infrastructure.clients.seedMinutes')}
+              value={seedMinutes}
+              onChange={(event) => setSeedMinutes(event.target.value)}
+              type="number"
+              min={1}
+              step={1}
+              placeholder={t('settings.infrastructure.clients.seedMinutesPlaceholder')}
+            />
+          </div>
+          <p className="text-sm text-ink-muted">
+            {t('settings.infrastructure.clients.seedLimitsNote')}
+          </p>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-[15px] font-medium text-ink-soft">
+                {t('settings.infrastructure.clients.mappings')}
+              </span>
+              <Button
+                onClick={() => {
+                  dirtyRef.current = true;
+                  setMappings((current) => [...current, { clientPath: '', serverPath: '' }]);
+                }}
+              >
+                {t('settings.infrastructure.clients.addMapping')}
+              </Button>
+            </div>
+            <p className="mt-1.5 text-sm text-ink-muted">
+              {t('settings.infrastructure.clients.mappingsNote')}
+            </p>
+            {mappings.map((mapping, index) => (
+              <div
+                key={index}
+                className="mt-3 grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"
+              >
+                <TextField
+                  label={t('settings.infrastructure.clients.clientPathLabel', {
+                    n: index + 1,
+                  })}
+                  value={mapping.clientPath}
+                  onChange={(event) =>
+                    setMappings((current) =>
+                      current.map((entry, entryIndex) =>
+                        entryIndex === index ? { ...entry, clientPath: event.target.value } : entry,
+                      ),
+                    )
+                  }
+                  placeholder="/downloads/complete"
+                  maxLength={4096}
+                />
+                <TextField
+                  label={t('settings.infrastructure.clients.serverPathLabel', {
+                    n: index + 1,
+                  })}
+                  value={mapping.serverPath}
+                  onChange={(event) =>
+                    setMappings((current) =>
+                      current.map((entry, entryIndex) =>
+                        entryIndex === index ? { ...entry, serverPath: event.target.value } : entry,
+                      ),
+                    )
+                  }
+                  placeholder="/data/downloads/complete"
+                  maxLength={4096}
+                />
+                <Button
+                  aria-label={t('settings.infrastructure.clients.removeMappingNamed', {
+                    n: index + 1,
+                  })}
+                  onClick={() => {
+                    dirtyRef.current = true;
+                    setMappings((current) =>
+                      current.filter((_, rowIndex) => rowIndex !== index),
+                    );
+                  }}
+                >
+                  {t('settings.infrastructure.clients.removeMapping')}
+                </Button>
+              </div>
+            ))}
+          </div>
+
+          {testResult && (
+            <ResultMessage ok={testResult.ok}>
+              {downloadClientTestResultText(testResult)}
+            </ResultMessage>
+          )}
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
+            <Button
+              disabled={testMutation.isPending || testSavedMutation.isPending}
+              onClick={handleTest}
+            >
+              {t('settings.infrastructure.testConnection')}
+            </Button>
+            <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
+              {initial !== null ? t('settings.save') : t('settings.infrastructure.clients.add')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }

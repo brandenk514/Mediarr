@@ -3,28 +3,28 @@
 // bearer tokens; admins additionally get the "all users" oversight
 // listing, with usernames mapped client-side through the existing
 // admin-only /users endpoint. No server changes: slice A's REST surface
-// already carries everything this UI needs.
-import { useMemo, useState, type FormEvent } from 'react';
+// already carries everything this UI needs. Redesigned by #598: the create
+// form is a dialog, the listing is hairline rows.
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { API_TOKEN_LIMIT_PER_USER, type CreateApiTokenResponse } from '@mediarr/shared';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
+import { Dialog } from '../../components/Dialog';
 import { ErrorMessage } from '../../components/Message';
-import { useFormFocus } from '../../lib/form-focus';
-import { apiTokenErrorText, inputClass, labelClass, secondaryButtonClass } from './helpers';
+import { TextField } from '../../components/fields';
+import { ViewPills } from '../../components/ViewPills';
+import { apiTokenErrorText } from './helpers';
+import { SettingsRow, SettingsSection } from './SettingsSection';
+import { useDiscardGuard } from './DiscardChanges';
 
 type TokenScope = 'own' | 'all';
 
-function scopeButtonClass(active: boolean): string {
-  return `rounded-lg border px-3 py-1.5 text-sm transition ${
-    active
-      ? 'border-indigo-500 bg-indigo-950 text-indigo-200'
-      : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'
-  }`;
-}
-
 export function ApiTokensManager() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -36,7 +36,13 @@ export function ApiTokensManager() {
   const [created, setCreated] = useState<CreateApiTokenResponse | null>(null);
   const [copied, setCopied] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const formFocus = useFormFocus(showForm ? 'new' : null);
+  const newTokenButtonRef = useRef<HTMLButtonElement>(null);
+  const guard = useDiscardGuard(() => name !== '', () => {
+    setShowForm(false);
+    setName('');
+    // The create error belongs to the form that is going away with it.
+    setActionError(null);
+  });
 
   // Keyed by user: the query cache outlives a logout, and the next user must
   // not see the previous one's tokens while their own listing loads.
@@ -96,191 +102,165 @@ export function ApiTokensManager() {
       await navigator.clipboard.writeText(created.plaintext);
       setCopied(true);
     } catch {
-      setActionError(
-        'The clipboard is unavailable — select the token text and copy it manually.',
-      );
+      setActionError(t('settings.general.apiTokens.clipboardError'));
     }
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-zinc-400">
-        Tokens let AI agents and scripts sign in to Mediarr as you — the MCP
-        endpoint at{' '}
-        <code className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-200">
-          /api/v1/mcp
-        </code>{' '}
-        and the REST API. Each token acts with your permissions and can be
-        revoked at any time.{' '}
-        <a
-          href="https://brandenk514.github.io/Mediarr/mcp.html"
-          className="text-indigo-400 underline-offset-2 hover:underline"
+    <SettingsSection
+      title={t('settings.general.apiTokens.title')}
+      description={
+        <>
+          {t('settings.general.apiTokens.description')}{' '}
+          <code className="rounded bg-raised px-1.5 py-0.5 font-mono text-sm text-ink">
+            /api/v1/mcp
+          </code>
+          . {t('settings.general.apiTokens.permissions')}{' '}
+          <a
+            href="https://brandenk514.github.io/Mediarr/mcp.html"
+            className="text-accent-ink underline-offset-2 hover:underline"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t('settings.general.apiTokens.guide')}
+          </a>
+          .
+        </>
+      }
+      action={
+        <Button
+          ref={newTokenButtonRef}
+          // Hidden, not unmounted, while the dialog is up: the button has to
+          // still exist to take the focus back on close (#392, #598 review),
+          // and a hidden control is out of the accessibility tree, so it
+          // never doubles the dialog's same-named submit.
+          hidden={showForm}
+          onClick={() => {
+            setActionError(null);
+            setName('');
+            setShowForm(true);
+          }}
         >
-          Agent-access docs
-        </a>
-        .
-      </p>
-
+          {t('settings.general.apiTokens.new')}
+        </Button>
+      }
+    >
       {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}
 
       {created !== null && (
-        <div className="space-y-2 rounded-lg border border-indigo-900 bg-indigo-950/40 p-4">
-          <p className="text-sm font-medium text-indigo-200">
-            Token &ldquo;{created.token.name}&rdquo; created — copy it now.
+        <div className="space-y-2 rounded-lg border border-line bg-surface p-4">
+          <p className="text-[15px] font-semibold text-ink">
+            {t('settings.general.apiTokens.createdTitle', { name: created.token.name })}
           </p>
-          <p className="text-sm text-zinc-400">
-            This is the only time the full token is shown; Mediarr stores a
-            hash and cannot display it again.
+          <p className="text-sm text-ink-muted">
+            {t('settings.general.apiTokens.createdBody')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 font-mono text-sm break-all text-zinc-100">
+            <code className="min-w-0 flex-1 rounded-md bg-field px-3 py-2 font-mono text-sm break-all text-ink">
               {created.plaintext}
             </code>
-            <button type="button" className={secondaryButtonClass} onClick={copyPlaintext}>
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              className={secondaryButtonClass}
-              onClick={() => setCreated(null)}
-            >
-              Dismiss
-            </button>
+            <Button onClick={copyPlaintext}>{copied ? t('common.copied') : t('common.copy')}</Button>
+            <Button onClick={() => setCreated(null)}>{t('common.dismiss')}</Button>
           </div>
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         {isAdmin ? (
-          <div className="flex gap-1" role="group" aria-label="Token listing">
-            <button
-              type="button"
-              aria-pressed={scope === 'own'}
-              className={scopeButtonClass(scope === 'own')}
-              onClick={() => setScope('own')}
-            >
-              Mine
-            </button>
-            <button
-              type="button"
-              aria-pressed={scope === 'all'}
-              className={scopeButtonClass(scope === 'all')}
-              onClick={() => setScope('all')}
-            >
-              All users
-            </button>
-          </div>
+          <ViewPills
+            label={t('settings.general.apiTokens.listing')}
+            views={[
+              { id: 'own', label: t('settings.general.apiTokens.mine') },
+              { id: 'all', label: t('settings.general.apiTokens.allUsers') },
+            ]}
+            value={scope}
+            onChange={setScope}
+          />
         ) : (
           <span aria-hidden="true" />
         )}
-        {!showForm && (
-          <button
-            ref={formFocus.addButtonRef}
-            type="button"
-            className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-            onClick={(event) => {
-              formFocus.openedFrom(event.currentTarget);
-              setActionError(null);
-              setShowForm(true);
-            }}
-          >
-            New token
-          </button>
-        )}
       </div>
-
-      {showForm && (
-        <div ref={formFocus.formRef}>
-          <form
-            onSubmit={handleSubmit}
-            className="max-w-md space-y-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
-          >
-            <div>
-              <label htmlFor="new-token-name" className={labelClass}>
-                Token name
-              </label>
-              <input
-                id="new-token-name"
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                maxLength={100}
-                placeholder="e.g. Home assistant"
-                className={inputClass}
-              />
-            </div>
-            <p className="text-xs text-zinc-500">
-              Up to {API_TOKEN_LIMIT_PER_USER} tokens per user. The full token is
-              shown once, right after creation.
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={createMutation.isPending}
-                className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-              >
-                Create token
-              </button>
-              <button
-                type="button"
-                className={secondaryButtonClass}
-                onClick={() => {
-                  setActionError(null);
-                  setShowForm(false);
-                  setName('');
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {tokens.isError && <ErrorMessage>{apiTokenErrorText(tokens.error)}</ErrorMessage>}
 
       {tokens.data !== undefined && tokens.data.length === 0 && (
-        <p className="text-sm text-zinc-500">
-          No tokens yet — create one to let an agent or script sign in.
-        </p>
+        <p className="text-sm text-ink-muted">{t('settings.general.apiTokens.empty')}</p>
       )}
 
-      <ul className="space-y-2">
+      <div>
         {(tokens.data ?? []).map((token) => (
-          <li
+          <SettingsRow
             key={token.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-zinc-100">{token.name}</span>
+            title={token.name}
+            meta={
+              <>
                 {scope === 'all' && (
-                  <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                    {usernameById.get(token.userId) ?? 'unknown user'}
-                  </span>
+                  <>
+                    <span>
+                      {usernameById.get(token.userId) ??
+                        t('settings.general.apiTokens.unknownUser')}
+                    </span>
+                    {' · '}
+                  </>
                 )}
-              </div>
-              <p className="text-xs text-zinc-500">
-                <code className="font-mono">{token.tokenPrefix}…</code> · created{' '}
-                {new Date(token.createdAt).toLocaleDateString()} ·{' '}
+                <code className="font-mono">{token.tokenPrefix}…</code> ·{' '}
+                {t('settings.general.apiTokens.created', {
+                  date: new Date(token.createdAt).toLocaleDateString(),
+                })}{' '}
+                ·{' '}
                 {token.lastUsedAt === null
-                  ? 'never used'
-                  : `last used ${new Date(token.lastUsedAt).toLocaleString()}`}
-              </p>
-            </div>
-            <ConfirmDeleteButton
-              itemName={token.name}
-              consequence="Agents and scripts signing in with this token lose access immediately."
-              disabled={revokeMutation.isPending}
-              onConfirm={() => {
-                setActionError(null);
-                revokeMutation.mutate(token.id);
-              }}
-            />
-          </li>
+                  ? t('settings.general.apiTokens.neverUsed')
+                  : t('settings.general.apiTokens.lastUsed', {
+                      when: new Date(token.lastUsedAt).toLocaleString(),
+                    })}
+              </>
+            }
+            actions={
+              <ConfirmDeleteButton
+                itemName={token.name}
+                consequence={t('settings.general.apiTokens.revokeConsequence')}
+                disabled={revokeMutation.isPending}
+                onConfirm={() => {
+                  setActionError(null);
+                  revokeMutation.mutate(token.id);
+                }}
+              />
+            }
+          />
         ))}
-      </ul>
-    </div>
+      </div>
+
+      {showForm && (
+        <>
+        <Dialog
+          title={t('settings.general.apiTokens.createTitle')}
+          onClose={guard.requestClose}
+          returnFocus={newTokenButtonRef}
+        >
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <TextField
+              label={t('settings.general.apiTokens.nameField')}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={100}
+              placeholder={t('settings.general.apiTokens.namePlaceholder')}
+              hint={t('settings.general.apiTokens.nameHint', {
+                limit: API_TOKEN_LIMIT_PER_USER,
+              })}
+              autoFocus
+            />
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+              <Button type="submit" variant="accent" disabled={createMutation.isPending}>
+                {t('settings.general.apiTokens.create')}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+        {guard.dialog}
+        </>
+      )}
+    </SettingsSection>
   );
 }

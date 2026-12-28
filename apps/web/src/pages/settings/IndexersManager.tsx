@@ -1,10 +1,17 @@
 // Indexer management (M4, issues #79/#80) + the indexer form — moved
 // verbatim from the old monolithic Settings.tsx into the Infrastructure
-// tab (issue #206).
-import { useState, type FormEvent } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+// tab (issue #206), redesigned by #598: hairline rows, the form in a dialog
+// with an unsaved-changes guard, and the Cloudflare solver as one of the
+// section's rows.
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
+import { Dialog } from '../../components/Dialog';
+import { SelectField, TextField } from '../../components/fields';
 import type {
   IndexerDefinitionDto,
   IndexerDto,
@@ -18,15 +25,18 @@ import {
   indexerHealthText,
   indexerRefetchInterval,
   indexerTestResultText,
-  inputClass,
-  labelClass,
   parseIndexerCategories,
-  secondaryButtonClass,
 } from './helpers';
 import { ErrorMessage, ResultMessage } from '../../components/Message';
-import { useFormFocus } from '../../lib/form-focus';
+import { RowStatus, SettingsRow, SettingsSection } from './SettingsSection';
+import { FlareSolverrSettings } from './FlareSolverrSettings';
+import { useDiscardGuard } from './DiscardChanges';
+import { useSettingsFocus } from './settings-focus';
 
 export function IndexersManager() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const queryClient = useQueryClient();
   // The server checks a just-saved indexer in the background; polling picks
   // that outcome up. Polling pauses when the tab is hidden (react-query
@@ -34,6 +44,7 @@ export function IndexersManager() {
   const indexers = useQuery({
     queryKey: ['indexers'],
     queryFn: api.indexers,
+    enabled: isAdmin,
     refetchInterval: (query) => indexerRefetchInterval(query.state.data),
   });
   // Built-in scraper definitions (#244) feed the definition picker and the
@@ -41,6 +52,7 @@ export function IndexersManager() {
   const definitions = useQuery({
     queryKey: ['indexer-definitions'],
     queryFn: api.indexerDefinitions,
+    enabled: isAdmin,
   });
   const definitionNames = new Map(
     (definitions.data ?? []).map((definition) => [definition.id, definition.displayName]),
@@ -54,15 +66,7 @@ export function IndexersManager() {
     text: string;
     ok: boolean;
   } | null>(null);
-
-  const unhealthy = (indexers.data ?? []).filter(
-    (indexer) => indexer.enabled && indexer.health !== null && !indexer.health.ok,
-  );
-
-  // Switching rows remounts the form, which would drop the pending save's
-  // error and list refetch — so Edit waits for the save to settle.
-  const savePending = useIsMutating({ mutationKey: ['save-indexer'] }) > 0;
-  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
+  const { addButtonRef, editButtonRef, returnFocus } = useSettingsFocus();
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteIndexer(id),
@@ -77,180 +81,189 @@ export function IndexersManager() {
   }
 
   return (
-    <div className="space-y-4">
-      {indexers.isError && (
-        <ErrorMessage>{indexerErrorText(indexers.error)}</ErrorMessage>
-      )}
-
-      {indexers.data?.length === 0 && !showForm && (
-        <p className="text-sm text-zinc-400">
-          No indexers configured yet. Add a Torznab, Newznab, RSS or scraper indexer to enable
-          release searches.
+    <SettingsSection
+      title={t('settings.infrastructure.indexers.title')}
+      action={
+        isAdmin ? (
+          <Button
+            ref={addButtonRef}
+            // Hidden, not unmounted, while the dialog is up: the button has to
+            // still exist to take the focus back on close (#392), but a hidden
+            // control is out of the accessibility tree, so it never doubles the
+            // dialog's same-named submit.
+            hidden={showForm}
+            onClick={() => {
+              setActionError(null);
+              setShowForm(true);
+            }}
+          >
+            {t('settings.infrastructure.indexers.add')}
+          </Button>
+        ) : undefined
+      }
+    >
+      {!isAdmin ? (
+        <p className="text-sm text-ink-muted">
+          {t('settings.infrastructure.indexers.adminOnly')}
         </p>
-      )}
+      ) : (
+        <>
+          {indexers.isError && (
+            <ErrorMessage>{indexerErrorText(indexers.error)}</ErrorMessage>
+          )}
 
-      {unhealthy.length > 0 && (
-        <div className="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">
-          {unhealthy.length === 1
-            ? `${unhealthy[0]?.name} is unhealthy.`
-            : `${unhealthy.length} indexers are unhealthy.`}{' '}
-          Results below are from the last health check — run Test to re-check now.
-        </div>
-      )}
+          {indexers.data?.length === 0 && !showForm && editing === null && (
+            <p className="text-sm text-ink-muted">
+              {t('settings.infrastructure.indexers.empty')}
+            </p>
+          )}
 
-      <ul className="space-y-2">
-        {indexers.data?.map((indexer) => {
-          return (
-            <li
-              key={indexer.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-zinc-100">{indexer.name}</span>
-                  <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                    {INDEXER_PROTOCOL_LABEL[indexer.protocol]}
-                  </span>
-                  {!indexer.enabled && (
-                    <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                      disabled
-                    </span>
-                  )}
-                </div>
-                <p className="truncate text-xs text-zinc-500">
-                  {/* Feed indexers carry no category vocabulary (#243) and
-                   scraper rows carry a definition instead (#244) — the
-                   category summary would misdescribe both. */}
-                  {indexer.protocol === 'scraper'
-                    ? `${indexer.baseUrl} · ${
-                        indexer.definition !== null
-                          ? (definitionNames.get(indexer.definition) ?? indexer.definition)
-                          : 'no definition'
-                      }`
-                    : indexer.protocol === 'rss'
-                      ? indexer.baseUrl
-                      : `${indexer.baseUrl} · ${indexerCategoriesText(indexer.categories)}`}
-                </p>
-                {!indexer.enabled ? (
-                  <p className="text-xs text-zinc-500">
-                    Disabled — skipped by searches and health checks
-                  </p>
-                ) : indexer.health ? (
-                  <p
-                    className={`text-xs ${indexer.health.ok ? 'text-emerald-400' : 'text-red-400'}`}
-                  >
-                    {indexerHealthText(indexer.health)}
-                  </p>
-                ) : (
-                  <p className="text-xs text-zinc-500">Not checked yet</p>
-                )}
-                {probeOutcome !== null && probeOutcome.id === indexer.id && (
-                  <ResultMessage ok={probeOutcome.ok} className="text-xs">
-                    {probeOutcome.text}
-                  </ResultMessage>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={secondaryButtonClass}
-                  disabled={testMutation.isPending}
-                  onClick={() => {
-                    setActionError(null);
-                    setProbeOutcome(null);
-                    testMutation.mutate(indexer.id, {
-                      // The probe result is persisted server-side; refetch so
-                      // the health line is the single source of truth.
-                      onSuccess: (result) => {
-                        setProbeOutcome({
-                          id: indexer.id,
-                          text: indexerTestResultText(result),
-                          ok: result.ok,
-                        });
-                        queryClient.invalidateQueries({ queryKey: ['indexers'] });
-                      },
-                      onError: (error) => setActionError(indexerErrorText(error)),
-                    });
-                  }}
-                >
-                  Test
-                </button>
-                <button
-                  type="button"
-                  className={secondaryButtonClass}
-                  disabled={savePending}
-                  onClick={(event) => {
-                    formFocus.openedFrom(event.currentTarget);
-                    setActionError(null);
-                    setShowForm(false);
-                    setEditing(indexer);
-                  }}
-                >
-                  Edit
-                </button>
-                <ConfirmDeleteButton
-                  itemName={indexer.name}
-                  consequence="It will be removed from searches and RSS sync."
-                  disabled={deleteMutation.isPending}
-                  onConfirm={() => {
-                    setActionError(null);
-                    deleteMutation.mutate(indexer.id, {
-                      onSuccess: () =>
-                        queryClient.invalidateQueries({ queryKey: ['indexers'] }),
-                      onError: (error) => setActionError(indexerErrorText(error)),
-                    });
-                  }}
+          <div>
+            {indexers.data?.map((indexer) => {
+              return (
+                <SettingsRow
+                  key={indexer.id}
+                  title={indexer.name}
+                  meta={
+                    <>
+                      {/* Feed indexers carry no category vocabulary (#243) and
+                       scraper rows carry a definition instead (#244) — the
+                       category summary would misdescribe both. */}
+                      {INDEXER_PROTOCOL_LABEL[indexer.protocol]}
+                      {indexer.protocol === 'scraper'
+                        ? ` · ${
+                            indexer.definition !== null
+                              ? (definitionNames.get(indexer.definition) ?? indexer.definition)
+                              : t('settings.infrastructure.indexers.noDefinition')
+                          }`
+                        : indexer.protocol === 'rss'
+                          ? ''
+                          : ` · ${indexerCategoriesText(indexer.categories)}`}
+                      <span className="block">{indexer.baseUrl}</span>
+                      {!indexer.enabled && (
+                        <span className="block">
+                          {t('settings.infrastructure.indexers.disabledNote')}
+                        </span>
+                      )}
+                      {indexer.enabled && indexer.health !== null && (
+                        <span className="block">
+                          {indexerHealthText(indexer.health)}
+                        </span>
+                      )}
+                      {probeOutcome !== null && probeOutcome.id === indexer.id && (
+                        <ResultMessage ok={probeOutcome.ok} className="text-xs">
+                          {probeOutcome.text}
+                        </ResultMessage>
+                      )}
+                    </>
+                  }
+                  status={
+                    !indexer.enabled ? (
+                      <RowStatus tone="muted">
+                        {t('settings.infrastructure.indexers.off')}
+                      </RowStatus>
+                    ) : indexer.health === null ? (
+                      <RowStatus tone="muted">
+                        {t('settings.infrastructure.indexers.notChecked')}
+                      </RowStatus>
+                    ) : indexer.health.ok ? (
+                      <RowStatus tone="good">
+                        {t('settings.infrastructure.connected')}
+                      </RowStatus>
+                    ) : (
+                      <RowStatus tone="problem">
+                        {t('settings.infrastructure.notResponding')}
+                      </RowStatus>
+                    )
+                  }
+                  actions={
+                    <>
+                      <Button
+                        disabled={testMutation.isPending}
+                        onClick={() => {
+                          setActionError(null);
+                          setProbeOutcome(null);
+                          testMutation.mutate(indexer.id, {
+                            // The probe result is persisted server-side; refetch so
+                            // the health line is the single source of truth.
+                            onSuccess: (result) => {
+                              setProbeOutcome({
+                                id: indexer.id,
+                                text: indexerTestResultText(result),
+                                ok: result.ok,
+                              });
+                              queryClient.invalidateQueries({ queryKey: ['indexers'] });
+                            },
+                            onError: (error) => setActionError(indexerErrorText(error)),
+                          });
+                        }}
+                      >
+                        {t('settings.infrastructure.test')}
+                      </Button>
+                      <Button
+                        ref={indexer.id === editing?.id ? editButtonRef : undefined}
+                        onClick={() => {
+                          setActionError(null);
+                          setShowForm(false);
+                          setEditing(indexer);
+                        }}
+                      >
+                        {t('settings.edit')}
+                      </Button>
+                      <ConfirmDeleteButton
+                        itemName={indexer.name}
+                        consequence={t('settings.infrastructure.indexers.deleteConsequence')}
+                        disabled={deleteMutation.isPending}
+                        onConfirm={() => {
+                          setActionError(null);
+                          deleteMutation.mutate(indexer.id, {
+                            onSuccess: () =>
+                              queryClient.invalidateQueries({ queryKey: ['indexers'] }),
+                            onError: (error) => setActionError(indexerErrorText(error)),
+                          });
+                        }}
+                      />
+                    </>
+                  }
                 />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+              );
+            })}
+            <FlareSolverrSettings />
+          </div>
+        </>
+      )}
 
       {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
-      {showForm || editing ? (
-        // Keyed by the edited row: the form seeds its state from `initial`
-        // once, so switching Edit targets must remount it (#279).
-        <div ref={formFocus.formRef}>
-          <IndexerForm
-            key={editing?.id ?? 'new'}
-            initial={editing}
-            definitions={definitions.data ?? []}
-            onSaved={closeForm}
-            onCancel={closeForm}
-          />
-        </div>
-      ) : (
-        <button
-          ref={formFocus.addButtonRef}
-          type="button"
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-          onClick={() => {
-            formFocus.openedFrom(null);
-            setActionError(null);
-            setShowForm(true);
-          }}
-        >
-          Add indexer
-        </button>
+      {(showForm || editing !== null) && isAdmin && (
+        <IndexerFormDialog
+          key={editing?.id ?? 'new'}
+          initial={editing}
+          definitions={definitions.data ?? []}
+          onSaved={closeForm}
+          onClose={closeForm}
+          returnFocus={returnFocus}
+        />
       )}
-    </div>
+    </SettingsSection>
   );
 }
 
-function IndexerForm({
+function IndexerFormDialog({
   initial,
   definitions,
   onSaved,
-  onCancel,
+  onClose,
+  returnFocus,
 }: {
   initial: IndexerDto | null;
   /** Built-in scraper definitions (#244) the picker lists. */
   definitions: IndexerDefinitionDto[];
   onSaved: () => void;
-  onCancel: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [name, setName] = useState(initial?.name ?? '');
   const [protocol, setProtocol] = useState<IndexerProtocol>(initial?.protocol ?? 'torznab');
@@ -262,6 +275,8 @@ function IndexerForm({
   );
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [error, setError] = useState<string | null>(null);
+  const dirtyRef = useRef(false);
+  const guard = useDiscardGuard(() => dirtyRef.current, onClose);
   // Feed indexers (#243) keyless-public first: no key field (the stored-key
   // slot stays reserved for a future private-feed decision) and no category
   // field (raw feeds carry no category vocabulary — relevance comes from
@@ -282,6 +297,12 @@ function IndexerForm({
     mutationKey: ['save-indexer'],
     mutationFn: (body: IndexerRequest) =>
       initial ? api.updateIndexer(initial.id, body) : api.createIndexer(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['indexers'] });
+    },
   });
 
   // A blank API key creates a public (keyless) indexer; on edit it keeps
@@ -290,7 +311,7 @@ function IndexerForm({
     event.preventDefault();
     setError(null);
     if (isScraper && definitionId === '') {
-      setError('Pick a site definition.');
+      setError(t('settings.infrastructure.indexers.pickDefinition'));
       return;
     }
     // Scraper (#244) and RSS (#243) rows carry no categories: skip the hidden
@@ -299,7 +320,7 @@ function IndexerForm({
     if (!isScraper && !isRss) {
       const parsed = parseIndexerCategories(categoriesInput);
       if (!parsed.ok) {
-        setError('Category ids must be positive integers, separated by commas.');
+        setError(t('settings.infrastructure.indexers.categoriesInvalid'));
         return;
       }
       categories = parsed.categories;
@@ -313,195 +334,165 @@ function IndexerForm({
     }
     saveMutation.mutate(request, {
       onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['indexers'] });
+        dirtyRef.current = false;
         onSaved();
       },
       onError: (err) => setError(indexerErrorText(err)),
     });
   }
 
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
+  }
+
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
-    >
-      <h3 className="text-sm font-semibold text-zinc-200">
-        {initial ? `Edit ${initial.name}` : 'Add indexer'}
-      </h3>
+    <>
+      <Dialog
+        title={
+          initial !== null
+            ? t('settings.infrastructure.indexers.editTitle', { name: initial.name })
+            : t('settings.infrastructure.indexers.addTitle')
+        }
+        onClose={requestClose}
+        returnFocus={returnFocus}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField
+              label={t('settings.fields.name')}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={100}
+            />
+            <SelectField
+              label={t('settings.infrastructure.indexers.protocol')}
+              value={protocol}
+              onChange={(event) => setProtocol(event.target.value as IndexerProtocol)}
+            >
+              <option value="torznab">Torznab</option>
+              <option value="newznab">Newznab</option>
+              <option value="rss">RSS</option>
+              <option value="scraper">Scraper</option>
+            </SelectField>
+          </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="indexer-name" className={labelClass}>
-            Name
-          </label>
-          <input
-            id="indexer-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
+          {isScraper && (
+            <div className="space-y-2">
+              <SelectField
+                label={t('settings.infrastructure.indexers.definition')}
+                value={definitionId}
+                required
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setDefinitionId(nextId);
+                  // Seeding the base URL: on create the definition's default
+                  // site fills the field (the user can still point it at a
+                  // mirror); on edit the stored URL wins.
+                  if (initial === null) {
+                    const next = definitions.find((definition) => definition.id === nextId);
+                    if (next !== undefined) {
+                      setBaseUrl(next.defaultBaseUrl);
+                    }
+                  }
+                }}
+              >
+                <option value="" disabled>
+                  {t('settings.infrastructure.indexers.pickDefinitionOption')}
+                </option>
+                {definitions.map((definition) => (
+                  <option key={definition.id} value={definition.id}>
+                    {definition.displayName}
+                    {definition.needsSolver === true
+                      ? ` (${t('settings.infrastructure.indexers.cloudflareProtected')})`
+                      : ''}
+                  </option>
+                ))}
+              </SelectField>
+              <p className="text-sm text-ink-muted">
+                {t('settings.infrastructure.indexers.definitionNote')}
+              </p>
+              {activeDefinition?.needsSolver === true && (
+                <p className="text-sm text-accent-ink">
+                  {t('settings.infrastructure.indexers.needsSolverNote')}
+                </p>
+              )}
+              {activeDefinition?.categories !== undefined && (
+                <p className="text-sm text-ink-muted">
+                  {t('settings.infrastructure.indexers.definitionCategories', {
+                    mapping: Object.entries(activeDefinition.categories)
+                      .map(([mediaType, value]) => `${mediaType} → ${String(value)}`)
+                      .join(', '),
+                  })}
+                </p>
+              )}
+            </div>
+          )}
+
+          <TextField
+            label={
+              isRss
+                ? t('settings.infrastructure.indexers.feedUrl')
+                : t('settings.fields.baseUrl')
+            }
+            value={baseUrl}
+            onChange={(event) => setBaseUrl(event.target.value)}
             required
-            maxLength={100}
-            className={inputClass}
+            type="url"
+            placeholder={urlPlaceholder}
+            hint={isRss ? t('settings.infrastructure.indexers.feedNote') : undefined}
           />
-        </div>
-        <div>
-          <label htmlFor="indexer-protocol" className={labelClass}>
-            Protocol
-          </label>
-          <select
-            id="indexer-protocol"
-            value={protocol}
-            onChange={(event) => setProtocol(event.target.value as IndexerProtocol)}
-            className={inputClass}
-          >
-            <option value="torznab">Torznab</option>
-            <option value="newznab">Newznab</option>
-            <option value="rss">RSS</option>
-            <option value="scraper">Scraper</option>
-          </select>
-        </div>
-      </div>
 
-      {isScraper && (
-        <div>
-          <label htmlFor="indexer-definition" className={labelClass}>
-            Site definition
-          </label>
-          <select
-            id="indexer-definition"
-            value={definitionId}
-            required
-            className={inputClass}
-            onChange={(event) => {
-              const nextId = event.target.value;
-              setDefinitionId(nextId);
-              // Seeding the base URL: on create the definition's default
-              // site fills the field (the user can still point it at a
-              // mirror); on edit the stored URL wins.
-              if (initial === null) {
-                const next = definitions.find((definition) => definition.id === nextId);
-                if (next !== undefined) {
-                  setBaseUrl(next.defaultBaseUrl);
-                }
+          {!isRss && !isScraper && (
+            <TextField
+              label={t('settings.infrastructure.indexers.apiKey')}
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              autoComplete="off"
+              hint={
+                initial !== null
+                  ? t('settings.fields.keepStoredSecret')
+                  : t('settings.infrastructure.indexers.publicNote')
               }
-            }}
-          >
-            <option value="" disabled>
-              Select a definition…
-            </option>
-            {definitions.map((definition) => (
-              <option key={definition.id} value={definition.id}>
-                {definition.displayName}
-                {definition.needsSolver === true ? ' (Cloudflare-protected)' : ''}
-              </option>
-            ))}
-          </select>
-          <p className="mt-1 text-xs text-zinc-500">
-            Built-in, curated definitions ship with Mediarr. The base URL
-            starts at the definition&apos;s default site — change it to point
-            at a mirror.
-          </p>
-          {activeDefinition?.needsSolver === true && (
-            <p className="mt-1 text-xs text-amber-400">
-              Cloudflare-protected site — when a solver is configured
-              (Infrastructure → Cloudflare solver), this definition&apos;s
-              requests go through FlareSolverr.
-            </p>
+            />
           )}
-          {activeDefinition?.categories !== undefined && (
-            <p className="mt-1 text-xs text-zinc-500">
-              Searches narrow by media type:{' '}
-              {Object.entries(activeDefinition.categories)
-                .map(([mediaType, value]) => `${mediaType} → ${String(value)}`)
-                .join(', ')}
-              . Unmapped media types search every category.
-            </p>
+
+          {!isRss && !isScraper && (
+            <TextField
+              label={t('settings.infrastructure.indexers.categories')}
+              value={categoriesInput}
+              onChange={(event) => setCategoriesInput(event.target.value)}
+              placeholder={t('settings.infrastructure.indexers.categoriesPlaceholder')}
+              hint={t('settings.infrastructure.indexers.categoriesNote')}
+            />
           )}
-        </div>
-      )}
 
-      <div>
-        <label htmlFor="indexer-url" className={labelClass}>
-          {isRss ? 'Feed URL' : 'Base URL'}
-        </label>
-        <input
-          id="indexer-url"
-          value={baseUrl}
-          onChange={(event) => setBaseUrl(event.target.value)}
-          required
-          type="url"
-          placeholder={urlPlaceholder}
-          className={inputClass}
-        />
-        {isRss && (
-          <p className="mt-1 text-xs text-zinc-500">
-            The tracker&apos;s public RSS feed. Query parameters (e.g. category feeds) are
-            allowed; results are filtered client-side.
-          </p>
-        )}
-      </div>
-
-      {!isRss && !isScraper && (
-        <div>
-          <label htmlFor="indexer-api-key" className={labelClass}>
-            API key{' '}
-            {initial !== null
-              ? '(leave blank to keep the stored one)'
-              : '(optional — public indexers need none)'}
+          <label className="flex items-center gap-3 text-base font-semibold text-ink">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+              className="size-5 rounded border-line-control bg-field accent-accent"
+            />
+            {t('settings.infrastructure.indexers.enabledNote')}
           </label>
-          <input
-            id="indexer-api-key"
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-            autoComplete="off"
-            className={inputClass}
-          />
-        </div>
-      )}
 
-      {!isRss && !isScraper && (
-        <div>
-          <label htmlFor="indexer-categories" className={labelClass}>
-            Categories
-          </label>
-          <input
-            id="indexer-categories"
-            value={categoriesInput}
-            onChange={(event) => setCategoriesInput(event.target.value)}
-            placeholder="e.g. 5000, 5030, 5040"
-            className={inputClass}
-          />
-          <p className="mt-1 text-xs text-zinc-500">
-            Torznab/Newznab category ids. Leave empty to search every category of each media
-            type.
-          </p>
-        </div>
-      )}
+          {error && <ErrorMessage>{error}</ErrorMessage>}
 
-      <label className="flex items-center gap-2 text-sm text-zinc-300">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-          className="rounded border-zinc-700 bg-zinc-800"
-        />
-        Enabled — include this indexer in searches and health checks
-      </label>
-
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-
-      <div className="flex gap-2 pt-1">
-        <button
-          type="submit"
-          disabled={saveMutation.isPending}
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-        >
-          Save
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
+            <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
+              {initial !== null ? t('settings.save') : t('settings.infrastructure.indexers.add')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
-

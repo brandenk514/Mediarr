@@ -1,26 +1,32 @@
 // Download-import settings (issue #32; UI in #33) — the Infrastructure
-// tab's download-import section: placement mode + file permissions. The
-// report surface (recent import outcomes) stays empty until the grab slices
-// (#29/#145/#161/#176) exist, so it lands with them, not here.
+// tab's download-import section, redesigned by #598: placement mode and
+// file permissions as one inline form (docs/design/settings-infrastructure
+// .webp). The report surface (recent import outcomes) stays empty until the
+// grab slices (#29/#145/#161/#176) exist, so it lands with them, not here.
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { Button } from '../../components/Button';
+import { SelectField, TextField } from '../../components/fields';
 import {
   DOWNLOAD_IMPORT_FILE_MODE_PATTERN,
   type DownloadImportMode,
 } from '@mediarr/shared';
-import {
-  downloadImportSettingsErrorText,
-  inputClass,
-  labelClass,
-} from './helpers';
+import { downloadImportSettingsErrorText } from './helpers';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
+import { SettingsSection } from './SettingsSection';
 
 export function DownloadImportManager() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ['download-import-settings'],
     queryFn: api.downloadImportSettings,
+    enabled: isAdmin,
   });
   const [draft, setDraft] = useState<{ mode: DownloadImportMode; fileMode: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +47,7 @@ export function DownloadImportManager() {
     setError(null);
     const fileMode = current.fileMode.trim();
     if (fileMode !== '' && !DOWNLOAD_IMPORT_FILE_MODE_PATTERN.test(fileMode)) {
-      setError('The file mode must be a 3-4 digit octal permission like 0644.');
+      setError(t('settings.infrastructure.downloadImport.errFileMode'));
       return;
     }
     saveMutation.mutate(
@@ -57,77 +63,61 @@ export function DownloadImportManager() {
     );
   }
 
-  if (query.isError) {
-    return <ErrorMessage>{downloadImportSettingsErrorText(query.error)}</ErrorMessage>;
-  }
-
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <p className="text-sm text-zinc-400">
-        How the import pipeline places files from completed downloads into the library root
-        folders. Changes apply to the next sweep.
-      </p>
-
-      <div>
-        <label htmlFor="download-import-mode" className={labelClass}>
-          Placement mode
-        </label>
-        <select
-          id="download-import-mode"
-          value={current.mode}
-          onChange={(event) => {
-            setDraft({ ...current, mode: event.target.value as DownloadImportMode });
-            setSaved(false);
-          }}
-          className={inputClass}
-        >
-          <option value="hardlink">Hardlink — keep the download in the client (default)</option>
-          <option value="move">Move — transfer the files out of the client</option>
-        </select>
-        <p className="mt-1 text-xs text-zinc-500">
-          Hardlinking keeps seeding going. If downloads and library are on different
-          filesystems, files are copied instead and take up space in both places.
+    <SettingsSection
+      title={t('settings.infrastructure.downloadImport.title')}
+      description={t('settings.infrastructure.downloadImport.description')}
+    >
+      {!isAdmin ? (
+        <p className="text-sm text-ink-muted">
+          {t('settings.infrastructure.downloadImport.adminOnly')}
         </p>
-      </div>
+      ) : query.isError ? (
+        <ErrorMessage>{downloadImportSettingsErrorText(query.error)}</ErrorMessage>
+      ) : (
+        <form onSubmit={handleSubmit} className="max-w-[75ch] space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <SelectField
+              label={t('settings.infrastructure.downloadImport.modeLabel')}
+              value={current.mode}
+              onChange={(event) => {
+                setDraft({ ...current, mode: event.target.value as DownloadImportMode });
+                setSaved(false);
+              }}
+              hint={t('settings.infrastructure.downloadImport.modeNote')}
+            >
+              <option value="hardlink">
+                {t('settings.infrastructure.downloadImport.modeHardlink')}
+              </option>
+              <option value="move">
+                {t('settings.infrastructure.downloadImport.modeMove')}
+              </option>
+            </SelectField>
+            <TextField
+              label={t('settings.infrastructure.downloadImport.fileModeLabel')}
+              value={current.fileMode}
+              onChange={(event) => {
+                setDraft({ ...current, fileMode: event.target.value });
+                setSaved(false);
+              }}
+              placeholder={t('settings.infrastructure.downloadImport.fileModePlaceholder')}
+              maxLength={4}
+              hint={t('settings.infrastructure.downloadImport.fileModeNote')}
+            />
+          </div>
 
-      <div>
-        <label htmlFor="download-import-file-mode" className={labelClass}>
-          File permissions
-        </label>
-        <input
-          id="download-import-file-mode"
-          value={current.fileMode}
-          onChange={(event) => {
-            setDraft({ ...current, fileMode: event.target.value });
-            setSaved(false);
-          }}
-          placeholder="e.g. 0644 — empty leaves files untouched"
-          maxLength={4}
-          className={inputClass}
-        />
-        <p className="mt-1 text-xs text-zinc-500">
-          Octal permissions applied to imported files. Leave empty to leave them untouched.
-        </p>
-      </div>
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          {saved && (
+            <SuccessMessage>{t('settings.infrastructure.downloadImport.saved')}</SuccessMessage>
+          )}
 
-      {error && (
-        <ErrorMessage>
-          {error}
-        </ErrorMessage>
+          <div>
+            <Button type="submit" variant="accent" disabled={saveMutation.isPending || query.isLoading}>
+              {t('settings.infrastructure.downloadImport.save')}
+            </Button>
+          </div>
+        </form>
       )}
-      {saved && (
-        <SuccessMessage>
-          Settings saved.
-        </SuccessMessage>
-      )}
-
-      <button
-        type="submit"
-        disabled={saveMutation.isPending || query.isLoading}
-        className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-      >
-        Save settings
-      </button>
-    </form>
+    </SettingsSection>
   );
 }

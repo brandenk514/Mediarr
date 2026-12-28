@@ -4,19 +4,35 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Navigate, Route, Routes } from 'react-router-dom';
 import Settings from './Settings';
+import { AuthProvider } from '../lib/auth';
 import { api } from '../lib/api';
-import type { ModuleDto } from '@mediarr/shared';
+import type { ModuleDto, UserDto } from '@mediarr/shared';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
     api: {
+      me: vi.fn(),
       modules: vi.fn(),
       moduleVisibility: vi.fn(),
     },
   };
 });
+
+const ADMIN: UserDto = {
+  id: 'u1',
+  username: 'admin',
+  role: 'admin',
+  createdAt: '2026-12-18T00:00:00.000Z',
+};
+
+const VIEWER: UserDto = {
+  id: 'u2',
+  username: 'viewer',
+  role: 'user',
+  createdAt: '2026-12-18T00:00:00.000Z',
+};
 
 const MODULES: ModuleDto[] = [
   { id: 'tv', name: 'TV', description: '', path: '/api/v1/modules/tv' },
@@ -34,27 +50,31 @@ function renderSettings(initialEntry: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        {/* Mirrors the settings route block in App.tsx (issue #206). */}
-        <Routes>
-          <Route path="/settings" element={<Settings />}>
-            <Route index element={<Navigate to="general" replace />} />
-            <Route path="general" element={<div>General panel</div>} />
-            <Route path="infrastructure" element={<div>Infrastructure panel</div>} />
-            <Route path="users" element={<div>Users panel</div>} />
-            <Route path="tv" element={<div>TV panel</div>} />
-            <Route path="movies" element={<div>Movies panel</div>} />
-            <Route path="music" element={<div>Music panel</div>} />
-            <Route path="books" element={<div>Books panel</div>} />
-            <Route path="*" element={<Navigate to="/settings/general" replace />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          {/* Mirrors the settings route block in App.tsx (issue #206). */}
+          <Routes>
+            <Route path="/settings" element={<Settings />}>
+              <Route index element={<Navigate to="general" replace />} />
+              <Route path="general" element={<div>General panel</div>} />
+              <Route path="infrastructure" element={<div>Infrastructure panel</div>} />
+              <Route path="users" element={<div>Users panel</div>} />
+              <Route path="tv" element={<div>TV panel</div>} />
+              <Route path="movies" element={<div>Movies panel</div>} />
+              <Route path="music" element={<div>Music panel</div>} />
+              <Route path="books" element={<div>Books panel</div>} />
+              <Route path="*" element={<Navigate to="/settings/general" replace />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
+  vi.mocked(api.me).mockReset();
+  vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.modules).mockReset();
   vi.mocked(api.modules).mockResolvedValue(MODULES);
   vi.mocked(api.moduleVisibility).mockReset();
@@ -62,7 +82,7 @@ beforeEach(() => {
 });
 
 describe('Settings shell', () => {
-  it('redirects /settings to General and renders the static tabs', async () => {
+  it('redirects /settings to General and renders the admin sections', async () => {
     renderSettings('/settings');
 
     expect(await screen.findByText('General panel')).toBeInTheDocument();
@@ -108,6 +128,16 @@ describe('Settings shell', () => {
     expect(screen.getByRole('link', { name: 'Movies' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Music' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Books' })).not.toBeInTheDocument();
+  });
+
+  it('shows non-admins General and their account only (#598)', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
+    renderSettings('/settings');
+
+    expect(await screen.findByRole('link', { name: 'General' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Users' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Infrastructure' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'TV' })).not.toBeInTheDocument();
   });
 
   it('redirects unknown settings paths to General', async () => {

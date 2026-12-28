@@ -212,13 +212,20 @@ describe('GeneralTab modules section (#166)', () => {
     expect(booksSwitch).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('shows the admin gating for non-admins', async () => {
+  // #598 review: a normal user sees their own API tokens and system health,
+  // so the admin's Modules section is left out rather than gated inside.
+  it('leaves the modules section out for non-admins', async () => {
     vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
     renderGeneralTab();
 
+    // The rest of the tab still renders for them, once the session settles.
     expect(
-      await screen.findByText('Only admins can manage module visibility.'),
+      await screen.findByRole('heading', { name: 'API tokens' }),
     ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Modules' })).not.toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    // Neither of the section's reads runs for a normal user.
+    expect(vi.mocked(api.modules)).not.toHaveBeenCalled();
+    expect(vi.mocked(api.moduleVisibility)).not.toHaveBeenCalled();
   });
 });

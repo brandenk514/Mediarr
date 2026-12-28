@@ -1,20 +1,22 @@
-// Tabbed settings shell (issue #206, #117 decision): /settings renders this
-// shell with nested routes — General, Infrastructure, Users and one tab per
-// module. The module tabs derive from the server module registry minus the
-// hidden modules (#166); the top navigation keeps its single Settings entry. The
-// sections live under pages/settings/.
+// Settings shell (issue #598, restyling #206's tabbed area): the sections at
+// the side — a wrapping row of chips on phones — with the section's content at
+// the right. The routes and their addresses are unchanged; the module tabs
+// derive from the server module registry minus the hidden modules (#166), and
+// the list is derived, so later slices (#600 Activity, #599 users and
+// passwords, #269 System, #571 Backups) add sections without touching this
+// layout. Non-admins see General and their account only: the admin sections
+// stay reachable by address, where their own gates answer.
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { hasModuleSettings } from './settings/module-config';
 
-const STATIC_TABS = [
-  { path: 'general', label: 'General' },
-  { path: 'infrastructure', label: 'Infrastructure' },
-  { path: 'users', label: 'Users' },
-];
-
 export default function Settings() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   // Shares the ['modules'] cache with the Home page's module cards.
   const modules = useQuery({ queryKey: ['modules'], queryFn: api.modules });
   // Hidden modules lose their tab (#166); until the visibility list loads
@@ -27,35 +29,46 @@ export default function Settings() {
     .filter((mod) => hasModuleSettings(mod.id) && !visibility.data?.hidden.includes(mod.id))
     .map((mod) => ({ path: mod.id, label: mod.name }));
 
+  const sections = [
+    { path: 'general', label: t('settings.sections.general'), adminOnly: false },
+    { path: 'infrastructure', label: t('settings.sections.infrastructure'), adminOnly: true },
+    { path: 'users', label: t('settings.sections.users'), adminOnly: false },
+    ...moduleTabs.map((tab) => ({ ...tab, adminOnly: true })),
+  ].filter((section) => isAdmin || !section.adminOnly);
+
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-        <p className="text-sm text-zinc-400">Server connections and application info</p>
-      </header>
-
-      <nav
-        aria-label="Settings sections"
-        className="flex flex-wrap gap-1 border-b border-zinc-800"
-      >
-        {[...STATIC_TABS, ...moduleTabs].map((tab) => (
-          <NavLink
-            key={tab.path}
-            to={tab.path}
-            className={({ isActive }) =>
-              `rounded-t-lg border-b-2 px-3 py-2 text-sm font-medium transition ${
-                isActive
-                  ? 'border-indigo-500 text-indigo-300'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-100'
-              }`
-            }
-          >
-            {tab.label}
-          </NavLink>
-        ))}
-      </nav>
-
-      <Outlet />
+    <div className="space-y-8 pb-8 pt-6 md:space-y-10">
+      <h1 className="text-4xl font-bold tracking-tight text-ink md:text-[42px]">
+        {t('settings.title')}
+      </h1>
+      <div className="flex flex-col gap-6 md:flex-row md:gap-12">
+        <nav
+          aria-label={t('settings.sectionsAria')}
+          className="shrink-0 md:w-52 lg:w-56"
+        >
+          <ul className="flex flex-wrap gap-1.5 md:flex-col md:gap-0.5">
+            {sections.map((section) => (
+              <li key={section.path}>
+                <NavLink
+                  to={section.path}
+                  className={({ isActive }) =>
+                    `block rounded-md px-3.5 py-2 text-[15px] font-semibold motion-safe:transition-colors ${
+                      isActive
+                        ? 'bg-control text-ink'
+                        : 'text-ink-soft hover:bg-surface hover:text-ink'
+                    }`
+                  }
+                >
+                  {section.label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="min-w-0 flex-1 space-y-10">
+          <Outlet />
+        </div>
+      </div>
     </div>
   );
 }

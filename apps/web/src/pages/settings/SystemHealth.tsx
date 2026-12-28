@@ -1,26 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import type { HealthResponse } from '@mediarr/shared';
 import { ErrorMessage } from '../../components/Message';
 import { ApiError, api } from '../../lib/api';
 import { formatUptime } from '../../lib/uptime';
+import { RowStatus, SettingsRow, SettingsSection } from './SettingsSection';
 
-function StatusPill({ label, state }: { label: string; state: 'up' | 'down' | 'unknown' }) {
-  const color =
-    state === 'up'
-      ? 'bg-emerald-500/15 text-emerald-400'
-      : state === 'down'
-        ? 'bg-red-500/15 text-red-400'
-        : 'bg-zinc-700/40 text-zinc-400';
-  return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${color}`}>
-      <span className="size-1.5 rounded-full bg-current" />
-      {label}: {state}
-    </span>
-  );
-}
-
-/** Whether the API, the database and Redis are up; on Home until #587. */
+/** Whether the API, the database and Redis are up (#587 put it on Home; the
+ * redesign moved it into General, #598). */
 export function SystemHealth() {
+  const { t } = useTranslation();
   const health = useQuery({ queryKey: ['health'], queryFn: api.health });
   const degradedHealth =
     health.error instanceof ApiError &&
@@ -35,34 +24,65 @@ export function SystemHealth() {
   const downServices = healthData
     ? (['database', 'redis'] as const)
         .filter((key) => healthData.checks[key] === 'down')
-        .map((key) => (key === 'database' ? 'Database' : 'Redis'))
+        .map((key) => (key === 'database' ? t('settings.general.systemHealth.database') : t('settings.general.systemHealth.redis')))
     : [];
 
+  function stateOf(value: 'up' | 'down' | 'unknown' | undefined): {
+    tone: 'good' | 'problem' | 'muted';
+    text: string;
+  } {
+    if (value === 'up') return { tone: 'good', text: t('settings.general.systemHealth.up') };
+    if (value === 'down') return { tone: 'problem', text: t('settings.general.systemHealth.down') };
+    return { tone: 'muted', text: '—' };
+  }
+
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">System health</h2>
-        {healthData && (
-          <span className="text-xs text-zinc-500">
-            v{healthData.version} · uptime {formatUptime(healthData.uptimeSeconds)}
-          </span>
-        )}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <StatusPill
-          label="API"
-          state={health.isLoading ? 'unknown' : healthData ? 'up' : 'down'}
-        />
-        <StatusPill label="Database" state={healthData?.checks.database ?? 'unknown'} />
-        <StatusPill label="Redis" state={healthData?.checks.redis ?? 'unknown'} />
-      </div>
+    <SettingsSection title={t('settings.general.systemHealth.title')}>
+      <SettingsRow
+        title={t('settings.general.systemHealth.api')}
+        status={
+          <RowStatus tone={health.isLoading ? 'muted' : healthData ? 'good' : 'problem'}>
+            {stateOf(health.isLoading ? 'unknown' : healthData ? 'up' : 'down').text}
+          </RowStatus>
+        }
+      />
+      <SettingsRow
+        title={t('settings.general.systemHealth.database')}
+        status={
+          <RowStatus tone={stateOf(healthData?.checks.database).tone}>
+            {stateOf(healthData?.checks.database).text}
+          </RowStatus>
+        }
+      />
+      <SettingsRow
+        title={t('settings.general.systemHealth.redis')}
+        status={
+          <RowStatus tone={stateOf(healthData?.checks.redis).tone}>
+            {stateOf(healthData?.checks.redis).text}
+          </RowStatus>
+        }
+      />
       {downServices.length > 0 ? (
-        <ErrorMessage className="mt-3 text-sm">
-          {downServices.join(' and ')} {downServices.length === 1 ? 'is' : 'are'} down.
+        <ErrorMessage className="text-sm">
+          {t('settings.general.systemHealth.downServices', {
+            services: downServices.join(t('settings.general.systemHealth.servicesSeparator')),
+            count: downServices.length,
+          })}
         </ErrorMessage>
       ) : health.isError ? (
-        <ErrorMessage className="mt-3 text-sm">Could not reach the API.</ErrorMessage>
+        <ErrorMessage className="text-sm">
+          {t('settings.general.systemHealth.unreachable')}
+        </ErrorMessage>
       ) : null}
-    </section>
+      {healthData !== undefined && (
+        <p className="text-sm text-ink-muted">
+          {t('settings.general.systemHealth.footer', {
+            version: healthData.version,
+            uptime: formatUptime(healthData.uptimeSeconds),
+          })}{' '}
+          {t('settings.general.systemHealth.apiAt')} <code className="font-mono">/api/v1</code>.
+        </p>
+      )}
+    </SettingsSection>
   );
 }

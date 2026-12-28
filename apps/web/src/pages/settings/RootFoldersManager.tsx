@@ -1,36 +1,45 @@
-// Root-folder mapping (M2 issue #22) — moved verbatim from the old
-// monolithic Settings.tsx into the Infrastructure tab (issue #206).
-import { useState, type FormEvent } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+// Root-folder mapping (M2 issue #22) — moved from the old monolithic
+// Settings.tsx into the Infrastructure tab (issue #206), redesigned by
+// #598: one hairline row per module with its folders nested inside, and the
+// form in a dialog with an unsaved-changes guard.
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
+import { Dialog } from '../../components/Dialog';
+import { SelectField, TextField } from '../../components/fields';
 import { ROOT_FOLDER_MODULE } from '@mediarr/shared';
 import type { RootFolderDto, RootFolderModule, RootFolderRequest } from '@mediarr/shared';
-import {
-  inputClass,
-  labelClass,
-  MODULE_LABEL,
-  rootFolderErrorText,
-  rootFolderStateText,
-  secondaryButtonClass,
-} from './helpers';
+import { MODULE_LABEL, rootFolderErrorText, rootFolderStateText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
-import { useFormFocus } from '../../lib/form-focus';
+import { RowStatus, SettingsRow, SettingsSection } from './SettingsSection';
+import { useDiscardGuard } from './DiscardChanges';
+import { useSettingsFocus } from './settings-focus';
 
 export function RootFoldersManager() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const queryClient = useQueryClient();
-  const rootFolders = useQuery({ queryKey: ['root-folders'], queryFn: api.rootFolders });
+  const rootFolders = useQuery({
+    queryKey: ['root-folders'],
+    queryFn: api.rootFolders,
+    enabled: isAdmin,
+  });
   // Shares the libraries cache with LibrariesManager; only used to surface
   // modules that have synced libraries but no root folder yet.
-  const libraries = useQuery({ queryKey: ['libraries'], queryFn: api.libraries });
+  const libraries = useQuery({
+    queryKey: ['libraries'],
+    queryFn: api.libraries,
+    enabled: isAdmin,
+  });
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<RootFolderDto | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  // Switching rows remounts the form, which would drop the pending save's
-  // error and list refetch — so Edit waits for the save to settle.
-  const savePending = useIsMutating({ mutationKey: ['save-root-folder'] }) > 0;
-  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
+  const { addButtonRef, editButtonRef, returnFocus } = useSettingsFocus();
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteRootFolder(id),
@@ -59,161 +68,207 @@ export function RootFoldersManager() {
   );
 
   return (
-    <div className="space-y-4">
-      {rootFolders.isError && (
-        <ErrorMessage>{rootFolderErrorText(rootFolders.error)}</ErrorMessage>
-      )}
-
-      {unmappedModules.length > 0 && (
-        <div className="rounded-lg border border-amber-900 bg-amber-950/40 px-4 py-3 text-sm text-amber-300">
-          {unmappedModules.length === 1
-            ? `${MODULE_LABEL[unmappedModules[0] ?? ''] ?? unmappedModules[0]} has synced libraries but no root folder.`
-            : `${unmappedModules.length} modules have synced libraries but no root folder.`}{' '}
-          Imported content would have nowhere to go until one is defined.
-        </div>
-      )}
-
-      {folders.length === 0 && !showForm && !editing && (
-        <p className="text-sm text-zinc-400">
-          No root folders defined yet. A root folder says where a module&apos;s content
-          lives — e.g. /media/tv for TV shows.
+    <SettingsSection
+      title={t('settings.infrastructure.rootFolders.title')}
+      action={
+        isAdmin ? (
+          <Button
+            ref={addButtonRef}
+            // Hidden, not unmounted, while the dialog is up: the button has to
+            // still exist to take the focus back on close (#392), but a hidden
+            // control is out of the accessibility tree, so it never doubles the
+            // dialog's same-named submit.
+            hidden={showForm}
+            onClick={() => {
+              setActionError(null);
+              setShowForm(true);
+            }}
+          >
+            {t('settings.infrastructure.rootFolders.add')}
+          </Button>
+        ) : undefined
+      }
+    >
+      {!isAdmin ? (
+        <p className="text-sm text-ink-muted">
+          {t('settings.infrastructure.rootFolders.adminOnly')}
         </p>
-      )}
+      ) : (
+        <>
+          {rootFolders.isError && (
+            <ErrorMessage>{rootFolderErrorText(rootFolders.error)}</ErrorMessage>
+          )}
 
-      <ul className="space-y-2">
-        {ROOT_FOLDER_MODULE.options.map((moduleId) => {
-          const moduleFolders = folders.filter((folder) => folder.moduleId === moduleId);
-          const libraryCount = libraryCountByModule.get(moduleId) ?? 0;
-          if (moduleFolders.length === 0 && libraryCount === 0) {
-            return null;
-          }
-          return (
-            <li
-              key={moduleId}
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
+          {unmappedModules.length > 0 && (
+            <div
+              className="rounded-lg bg-problem-surface px-5 py-4 text-sm text-problem"
+              role="alert"
             >
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-medium text-zinc-100">
-                  {
+              {unmappedModules.length === 1
+                ? t('settings.infrastructure.rootFolders.unmappedOne', {
+                    module:
+                      // eslint-disable-next-line security/detect-object-injection -- moduleId comes from the ROOT_FOLDER_MODULE enum, not user input
+                      MODULE_LABEL[unmappedModules[0] ?? ''] ?? unmappedModules[0],
+                  })
+                : t('settings.infrastructure.rootFolders.unmappedMany', {
+                    count: unmappedModules.length,
+                  })}{' '}
+              {t('settings.infrastructure.rootFolders.unmappedNote')}
+            </div>
+          )}
+
+          {folders.length === 0 && !showForm && editing === null && (
+            <p className="text-sm text-ink-muted">
+              {t('settings.infrastructure.rootFolders.empty')}
+            </p>
+          )}
+
+          <div>
+            {ROOT_FOLDER_MODULE.options.map((moduleId) => {
+              const moduleFolders = folders.filter((folder) => folder.moduleId === moduleId);
+              const libraryCount = libraryCountByModule.get(moduleId) ?? 0;
+              if (moduleFolders.length === 0 && libraryCount === 0) {
+                return null;
+              }
+              return (
+                <SettingsRow
+                  key={moduleId}
+                  title={
                     // eslint-disable-next-line security/detect-object-injection -- moduleId comes from the ROOT_FOLDER_MODULE enum, not user input
                     MODULE_LABEL[moduleId] ?? moduleId
                   }
-                </span>
-                <span className="text-xs text-zinc-500">
-                  {libraryCount === 0
-                    ? 'No libraries synced'
-                    : `${libraryCount} synced ${libraryCount === 1 ? 'library' : 'libraries'}`}
-                </span>
-              </div>
-              {moduleFolders.length === 0 ? (
-                <p className="mt-1 text-xs text-amber-400">No root folder defined.</p>
-              ) : (
-                <ul className="mt-2 space-y-1">
-                  {moduleFolders.map((folder) => (
-                    <li
-                      key={folder.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-zinc-800/60 px-3 py-2"
-                    >
-                      <div className="min-w-0 flex-[1_1_14rem]">
-                        <code className="block truncate text-xs text-zinc-200">{folder.path}</code>
-                        <RootFolderState state={folder.state} />
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          className={secondaryButtonClass}
-                          disabled={savePending}
-                          onClick={(event) => {
-                            formFocus.openedFrom(event.currentTarget);
-                            setActionError(null);
-                            setShowForm(false);
-                            setEditing(folder);
-                          }}
+                  meta={
+                    libraryCount === 0
+                      ? t('settings.infrastructure.rootFolders.noLibraries')
+                      : t('settings.infrastructure.rootFolders.syncedLibraries', {
+                          count: libraryCount,
+                        })
+                  }
+                >
+                  {moduleFolders.length === 0 ? (
+                    <p className="mt-2 text-sm text-problem">
+                      {t('settings.infrastructure.rootFolders.noRootFolder')}
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {moduleFolders.map((folder) => (
+                        <div
+                          key={folder.id}
+                          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-md bg-raised px-4 py-3"
                         >
-                          Edit
-                        </button>
-                        <ConfirmDeleteButton
-                          itemName={folder.path}
-                          consequence="It will be removed from library management. Files on disk are not deleted."
-                          disabled={deleteMutation.isPending}
-                          onConfirm={() => {
-                            setActionError(null);
-                            deleteMutation.mutate(folder.id, {
-                              onSuccess: () =>
-                                queryClient.invalidateQueries({ queryKey: ['root-folders'] }),
-                              onError: (error) => setActionError(rootFolderErrorText(error)),
-                            });
-                          }}
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                          <div className="min-w-0 flex-1 basis-56">
+                            <code className="block truncate text-sm text-ink">
+                              {folder.path}
+                            </code>
+                            <RootFolderState state={folder.state} />
+                          </div>
+                          <RowStatus
+                            tone={
+                              folder.state === 'writable'
+                                ? 'good'
+                                : folder.state === 'unknown'
+                                  ? 'muted'
+                                  : 'problem'
+                            }
+                          >
+                            {folder.state === 'writable'
+                              ? t('settings.infrastructure.rootFolders.writable')
+                              : folder.state === 'unknown'
+                                ? t('settings.infrastructure.rootFolders.notChecked')
+                                : t('settings.infrastructure.rootFolders.problem')}
+                          </RowStatus>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              ref={folder.id === editing?.id ? editButtonRef : undefined}
+                              onClick={() => {
+                                setActionError(null);
+                                setShowForm(false);
+                                setEditing(folder);
+                              }}
+                            >
+                              {t('settings.edit')}
+                            </Button>
+                            <ConfirmDeleteButton
+                              itemName={folder.path}
+                              consequence={t(
+                                'settings.infrastructure.rootFolders.deleteConsequence',
+                              )}
+                              disabled={deleteMutation.isPending}
+                              onConfirm={() => {
+                                setActionError(null);
+                                deleteMutation.mutate(folder.id, {
+                                  onSuccess: () =>
+                                    queryClient.invalidateQueries({
+                                      queryKey: ['root-folders'],
+                                    }),
+                                  onError: (error) =>
+                                    setActionError(rootFolderErrorText(error)),
+                                });
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </SettingsRow>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
-      {showForm || editing ? (
-        // Keyed by the edited row: the form seeds its state from `initial`
-        // once, so switching Edit targets must remount it (#279).
-        <div ref={formFocus.formRef}>
-          <RootFolderForm
-            key={editing?.id ?? 'new'}
-            initial={editing}
-            onSaved={closeForm}
-            onCancel={closeForm}
-          />
-        </div>
-      ) : (
-        <button
-          ref={formFocus.addButtonRef}
-          type="button"
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-          onClick={() => {
-            formFocus.openedFrom(null);
-            setActionError(null);
-            setShowForm(true);
-          }}
-        >
-          Add root folder
-        </button>
+      {(showForm || editing !== null) && isAdmin && (
+        <RootFolderDialog
+          key={editing?.id ?? 'new'}
+          initial={editing}
+          onSaved={closeForm}
+          onClose={closeForm}
+          returnFocus={returnFocus}
+        />
       )}
-    </div>
+    </SettingsSection>
   );
 }
 
+/** The folder's state as a second line: null when nothing is wrong. */
 function RootFolderState({ state }: { state: RootFolderDto['state'] }) {
   const text = rootFolderStateText(state);
-  if (text === null) return null;
-  return (
-    <p className={`mt-1 text-xs ${state === 'unknown' ? 'text-zinc-400' : 'text-amber-400'}`}>
-      {text}
-    </p>
-  );
+  if (text === null || state === 'unknown') return null;
+  return <p className="mt-1 text-sm text-problem">{text}</p>;
 }
 
-function RootFolderForm({
+function RootFolderDialog({
   initial,
   onSaved,
-  onCancel,
+  onClose,
+  returnFocus,
 }: {
   initial: RootFolderDto | null;
   onSaved: () => void;
-  onCancel: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [moduleId, setModuleId] = useState<RootFolderModule>(initial?.moduleId ?? 'tv');
   const [path, setPath] = useState(initial?.path ?? '');
   const [error, setError] = useState<string | null>(null);
+  const dirtyRef = useRef(false);
+  const guard = useDiscardGuard(() => dirtyRef.current, onClose);
 
   const saveMutation = useMutation({
     mutationKey: ['save-root-folder'],
     mutationFn: (body: RootFolderRequest) =>
       initial ? api.updateRootFolder(initial.id, body) : api.createRootFolder(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['root-folders'] });
+    },
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -221,73 +276,69 @@ function RootFolderForm({
     setError(null);
     saveMutation.mutate({ moduleId, path }, {
       onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['root-folders'] });
+        dirtyRef.current = false;
         onSaved();
       },
       onError: (err) => setError(rootFolderErrorText(err)),
     });
   }
 
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
+  }
+
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
-    >
-      <h3 className="text-sm font-semibold text-zinc-200">
-        {initial ? 'Edit root folder' : 'Add root folder'}
-      </h3>
+    <>
+      <Dialog
+        title={
+          initial !== null
+            ? t('settings.infrastructure.rootFolders.editTitle')
+            : t('settings.infrastructure.rootFolders.addTitle')
+        }
+        onClose={requestClose}
+        returnFocus={returnFocus}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <SelectField
+              label={t('settings.infrastructure.rootFolders.module')}
+              value={moduleId}
+              onChange={(event) => setModuleId(event.target.value as RootFolderModule)}
+            >
+              {ROOT_FOLDER_MODULE.options.map((option) => (
+                <option key={option} value={option}>
+                  {
+                    // eslint-disable-next-line security/detect-object-injection -- option comes from the ROOT_FOLDER_MODULE enum, not user input
+                    MODULE_LABEL[option] ?? option
+                  }
+                </option>
+              ))}
+            </SelectField>
+            <TextField
+              label={t('settings.fields.path')}
+              value={path}
+              onChange={(event) => setPath(event.target.value)}
+              required
+              placeholder="/media/tv"
+            />
+          </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="root-folder-module" className={labelClass}>
-            Module
-          </label>
-          <select
-            id="root-folder-module"
-            value={moduleId}
-            onChange={(event) => setModuleId(event.target.value as RootFolderModule)}
-            className={inputClass}
-          >
-            {ROOT_FOLDER_MODULE.options.map((option) => (
-              <option key={option} value={option}>
-                {
-                  // eslint-disable-next-line security/detect-object-injection -- option comes from the ROOT_FOLDER_MODULE enum, not user input
-                  MODULE_LABEL[option] ?? option
-                }
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="root-folder-path" className={labelClass}>
-            Path
-          </label>
-          <input
-            id="root-folder-path"
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            required
-            placeholder="/media/tv"
-            className={inputClass}
-          />
-        </div>
-      </div>
+          {error && <ErrorMessage>{error}</ErrorMessage>}
 
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-
-      <div className="flex gap-2 pt-1">
-        <button
-          type="submit"
-          disabled={saveMutation.isPending}
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-        >
-          Save
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
+            <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
+              {t('settings.save')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
-

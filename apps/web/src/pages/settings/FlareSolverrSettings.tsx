@@ -1,102 +1,164 @@
-// FlareSolverr solver settings (M17 slice E, #245) — the Infrastructure
-// tab's optional challenge-solver section: the one setting that lets
-// Cloudflare-protected indexers route their requests through a solver
+// FlareSolverr solver settings (M17 slice E, #245) — restyled by #598 into
+// one row inside the Indexers section: the optional challenge-solver that
+// lets Cloudflare-protected indexers route their requests through a solver
 // container. Blank URL = disabled; every request then stays direct.
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
-import { inputClass, labelClass, solverSettingsErrorText } from './helpers';
-import { ErrorMessage, SuccessMessage } from '../../components/Message';
+import { Button } from '../../components/Button';
+import { Dialog } from '../../components/Dialog';
+import { TextField } from '../../components/fields';
+import { ErrorMessage } from '../../components/Message';
+import { solverSettingsErrorText } from './helpers';
+import { RowStatus, SettingsRow } from './SettingsSection';
+import { useDiscardGuard } from './DiscardChanges';
 
 export function FlareSolverrSettings() {
-  const queryClient = useQueryClient();
+  const { t } = useTranslation();
   const query = useQuery({ queryKey: ['indexer-solver'], queryFn: api.indexerSolver });
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const saveMutation = useMutation({
-    mutationFn: (url: string | null) => api.updateIndexerSolver(url),
-  });
-
-  // The draft wins while editing; otherwise the field mirrors the stored
-  // setting (the DownloadImportManager's seeding posture).
-  const current = draft ?? query.data?.url ?? '';
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    const url = current.trim();
-    saveMutation.mutate(url === '' ? null : url, {
-      onSuccess: () => {
-        setDraft(null);
-        setSaved(true);
-        queryClient.invalidateQueries({ queryKey: ['indexer-solver'] });
-      },
-      onError: (err) => setError(solverSettingsErrorText(err)),
-    });
-  }
+  const [showForm, setShowForm] = useState(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
 
   if (query.isError) {
     return <ErrorMessage>{solverSettingsErrorText(query.error)}</ErrorMessage>;
   }
 
+  const storedUrl = query.data?.url ?? null;
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <p className="text-sm text-zinc-400">
-        Optional. A{' '}
-        <a
-          href="https://github.com/FlareSolverr/FlareSolverr"
-          className="text-indigo-400 transition hover:text-indigo-300"
-          target="_blank"
-          rel="noreferrer"
-        >
-          FlareSolverr
-        </a>{' '}
-        container that solves Cloudflare challenges for protected indexers.
-        When configured, challenged searches and health checks retry through
-        the solver; everything else stays direct. Leave the URL blank to
-        disable the solver.
-      </p>
-
-      <div>
-        <label htmlFor="indexer-solver-url" className={labelClass}>
-          Solver URL
-        </label>
-        <input
-          id="indexer-solver-url"
-          value={current}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setSaved(false);
-          }}
-          placeholder="e.g. http://flaresolverr:8191"
-          className={inputClass}
+    <>
+      <SettingsRow
+        title="FlareSolverr"
+        meta={
+          <>
+            {t('settings.infrastructure.solver.description')}
+            <span className="block">
+              {storedUrl !== null
+                ? t('settings.infrastructure.solver.currentlyConfigured', { url: storedUrl })
+                : t('settings.infrastructure.solver.currentlyDisabled')}
+            </span>
+          </>
+        }
+        status={
+          storedUrl !== null ? (
+            <RowStatus tone="good">
+              {t('settings.infrastructure.solver.configured')}
+            </RowStatus>
+          ) : (
+            <RowStatus tone="muted">
+              {t('settings.infrastructure.solver.off')}
+            </RowStatus>
+          )
+        }
+        actions={
+          <Button ref={editButtonRef} onClick={() => setShowForm(true)}>
+            {t('settings.edit')}
+          </Button>
+        }
+      />
+      {showForm && (
+        <SolverFormDialog
+          initialUrl={storedUrl ?? ''}
+          onSaved={() => setShowForm(false)}
+          onClose={() => setShowForm(false)}
+          returnFocus={editButtonRef}
         />
-        <p className="mt-1 text-xs text-zinc-500">
-          {query.data?.url !== undefined && query.data?.url !== null
-            ? `Currently configured: ${query.data.url}`
-            : 'Currently disabled — every indexer request goes direct.'}
-        </p>
-      </div>
-
-      {error && (
-        <ErrorMessage>
-          {error}
-        </ErrorMessage>
       )}
-      {saved && (
-        <SuccessMessage>
-          Settings saved.
-        </SuccessMessage>
-      )}
+    </>
+  );
+}
 
-      <button
-        type="submit"
-        disabled={saveMutation.isPending || query.isLoading}
-        className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+function SolverFormDialog({
+  initialUrl,
+  onSaved,
+  onClose,
+  returnFocus,
+}: {
+  initialUrl: string;
+  onSaved: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLButtonElement | null>;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [url, setUrl] = useState(initialUrl);
+  const [error, setError] = useState<string | null>(null);
+  const dirtyRef = useRef(false);
+  const guard = useDiscardGuard(() => dirtyRef.current, onClose);
+
+  const saveMutation = useMutation({
+    mutationFn: (value: string | null) => api.updateIndexerSolver(value),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // row would keep the stale URL until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['indexer-solver'] });
+    },
+  });
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const trimmed = url.trim();
+    saveMutation.mutate(trimmed === '' ? null : trimmed, {
+      onSuccess: () => {
+        dirtyRef.current = false;
+        onSaved();
+      },
+      onError: (err) => setError(solverSettingsErrorText(err)),
+    });
+  }
+
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
+  }
+
+  return (
+    <>
+      <Dialog
+        title={t('settings.infrastructure.solver.editTitle')}
+        onClose={requestClose}
+        returnFocus={returnFocus}
       >
-        Save settings
-      </button>
-    </form>
+        <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
+          <TextField
+            label={t('settings.infrastructure.solver.urlField')}
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder="http://flaresolverr:8191"
+            autoComplete="off"
+            hint={t('settings.infrastructure.solver.blankDisables')}
+          />
+          <p className="text-sm text-ink-muted">
+            {t('settings.infrastructure.solver.hintIntro')}{' '}
+            <a
+              href="https://github.com/FlareSolverr/FlareSolverr"
+              className="text-accent-ink underline-offset-2 hover:underline"
+              target="_blank"
+              rel="noreferrer"
+            >
+              FlareSolverr
+            </a>
+            {t('settings.infrastructure.solver.hintOutro')}
+          </p>
+
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
+            <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
+              {t('settings.save')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
