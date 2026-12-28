@@ -1,14 +1,22 @@
 // The "something is not responding" banner at the top of Infrastructure
 // (#598): one banner per media server, indexer or download client whose last
 // health check failed, with the row's own Test action as "Test again". It
-// reads the same query caches the managers use, so it costs no extra reads.
+// reads the same query caches the managers use, so it costs no extra reads —
+// all three reads are admin-only endpoints, so they wait for an admin
+// session like the managers' own do (#598 review).
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { Button } from '../../components/Button';
+import { ErrorMessage } from '../../components/Message';
 import {
+  apiErrorText,
+  downloadClientErrorText,
   downloadClientHealthText,
   healthText,
+  indexerErrorText,
   indexerHealthText,
 } from './helpers';
 
@@ -22,21 +30,51 @@ type Problem = {
 export function InfrastructureBanner() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const servers = useQuery({ queryKey: ['media-servers'], queryFn: api.mediaServers });
-  const indexers = useQuery({ queryKey: ['indexers'], queryFn: api.indexers });
-  const clients = useQuery({ queryKey: ['download-clients'], queryFn: api.downloadClients });
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const [testError, setTestError] = useState<string | null>(null);
+  const servers = useQuery({
+    queryKey: ['media-servers'],
+    queryFn: api.mediaServers,
+    enabled: isAdmin,
+  });
+  const indexers = useQuery({
+    queryKey: ['indexers'],
+    queryFn: api.indexers,
+    enabled: isAdmin,
+  });
+  const clients = useQuery({
+    queryKey: ['download-clients'],
+    queryFn: api.downloadClients,
+    enabled: isAdmin,
+  });
 
+  // A failed probe (the health check itself coming back bad) refetches the
+  // row's health line; a request that fails outright has to say so — the
+  // banner is the only surface the row's Test button reaches from here.
   const serverTest = useMutation({
     mutationFn: (id: string) => api.testMediaServer(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['media-servers'] }),
+    onSuccess: () => {
+      setTestError(null);
+      queryClient.invalidateQueries({ queryKey: ['media-servers'] });
+    },
+    onError: (error) => setTestError(apiErrorText(error)),
   });
   const indexerTest = useMutation({
     mutationFn: (id: string) => api.testIndexer(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['indexers'] }),
+    onSuccess: () => {
+      setTestError(null);
+      queryClient.invalidateQueries({ queryKey: ['indexers'] });
+    },
+    onError: (error) => setTestError(indexerErrorText(error)),
   });
   const clientTest = useMutation({
     mutationFn: (id: string) => api.testDownloadClient(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['download-clients'] }),
+    onSuccess: () => {
+      setTestError(null);
+      queryClient.invalidateQueries({ queryKey: ['download-clients'] });
+    },
+    onError: (error) => setTestError(downloadClientErrorText(error)),
   });
 
   const problems: Problem[] = [
@@ -88,12 +126,16 @@ export function InfrastructureBanner() {
             disabled={
               serverTest.isPending || indexerTest.isPending || clientTest.isPending
             }
-            onClick={problem.test}
+            onClick={() => {
+              setTestError(null);
+              problem.test();
+            }}
           >
             {t('settings.infrastructure.banner.testAgain')}
           </Button>
         </div>
       ))}
+      {testError !== null && <ErrorMessage>{testError}</ErrorMessage>}
     </div>
   );
 }

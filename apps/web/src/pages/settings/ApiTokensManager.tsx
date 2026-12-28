@@ -102,9 +102,7 @@ export function ApiTokensManager() {
       await navigator.clipboard.writeText(created.plaintext);
       setCopied(true);
     } catch {
-      setActionError(
-        'The clipboard is unavailable — select the token text and copy it manually.',
-      );
+      setActionError(t('settings.general.apiTokens.clipboardError'));
     }
   }
 
@@ -130,18 +128,21 @@ export function ApiTokensManager() {
         </>
       }
       action={
-        !showForm ? (
-          <Button
-            ref={newTokenButtonRef}
-            onClick={() => {
-              setActionError(null);
-              setName('');
-              setShowForm(true);
-            }}
-          >
-            {t('settings.general.apiTokens.new')}
-          </Button>
-        ) : undefined
+        <Button
+          ref={newTokenButtonRef}
+          // Hidden, not unmounted, while the dialog is up: the button has to
+          // still exist to take the focus back on close (#392, #598 review),
+          // and a hidden control is out of the accessibility tree, so it
+          // never doubles the dialog's same-named submit.
+          hidden={showForm}
+          onClick={() => {
+            setActionError(null);
+            setName('');
+            setShowForm(true);
+          }}
+        >
+          {t('settings.general.apiTokens.new')}
+        </Button>
       }
     >
       {actionError !== null && <ErrorMessage>{actionError}</ErrorMessage>}

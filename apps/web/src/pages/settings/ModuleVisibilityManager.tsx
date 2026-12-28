@@ -8,17 +8,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ModuleVisibilityRequest } from '@mediarr/shared';
 import { api } from '../../lib/api';
-import { useAuth } from '../../lib/auth';
 import { Switch } from '../../components/Switch';
 import { WEB_ONLY_MODULES } from './module-config';
 import { moduleVisibilityErrorText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 
+// Mounted only for admins (GeneralTab gates it, #598): the section and its
+// reads are an admin's.
 export function ModuleVisibilityManager() {
   const { t } = useTranslation();
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
   const queryClient = useQueryClient();
   const modules = useQuery({ queryKey: ['modules'], queryFn: api.modules });
   const visibility = useQuery({
@@ -81,11 +80,7 @@ export function ModuleVisibilityManager() {
       title={t('settings.general.modules.title')}
       description={t('settings.general.modules.description')}
     >
-      {!isAdmin ? (
-        <p className="text-sm text-ink-muted">
-          {t('settings.general.modules.adminOnly')}
-        </p>
-      ) : visibility.isError || modules.isError ? (
+      {visibility.isError || modules.isError ? (
         <ErrorMessage>
           {moduleVisibilityErrorText(visibility.error ?? modules.error)}
         </ErrorMessage>

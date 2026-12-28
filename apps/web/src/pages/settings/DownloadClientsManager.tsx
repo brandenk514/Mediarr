@@ -294,6 +294,12 @@ function ClientFormDialog({
     mutationKey: ['save-download-client'],
     mutationFn: (body: DownloadClientRequest) =>
       initial ? api.updateDownloadClient(initial.id, body) : api.createDownloadClient(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['download-clients'] });
+    },
   });
   const testMutation = useMutation({
     mutationFn: (body: DownloadClientRequest) => api.testDownloadClientConfig(body),
@@ -404,12 +410,20 @@ function ClientFormDialog({
     }
     saveMutation.mutate(built.request, {
       onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['download-clients'] });
         dirtyRef.current = false;
         onSaved();
       },
       onError: (err) => setError(downloadClientErrorText(err)),
     });
+  }
+
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
   }
 
   function handleTest() {
@@ -447,7 +461,7 @@ function ClientFormDialog({
             ? t('settings.infrastructure.clients.editTitle', { name: initial.name })
             : t('settings.infrastructure.clients.addTitle')
         }
-        onClose={guard.requestClose}
+        onClose={requestClose}
         returnFocus={returnFocus}
       >
         <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
@@ -505,7 +519,7 @@ function ClientFormDialog({
               type="number"
               min={0}
               step="any"
-              placeholder="e.g. 2"
+              placeholder={t('settings.infrastructure.clients.seedRatioPlaceholder')}
             />
             <TextField
               label={t('settings.infrastructure.clients.seedMinutes')}
@@ -514,7 +528,7 @@ function ClientFormDialog({
               type="number"
               min={1}
               step={1}
-              placeholder="e.g. 300"
+              placeholder={t('settings.infrastructure.clients.seedMinutesPlaceholder')}
             />
           </div>
           <p className="text-sm text-ink-muted">
@@ -527,9 +541,10 @@ function ClientFormDialog({
                 {t('settings.infrastructure.clients.mappings')}
               </span>
               <Button
-                onClick={() =>
-                  setMappings((current) => [...current, { clientPath: '', serverPath: '' }])
-                }
+                onClick={() => {
+                  dirtyRef.current = true;
+                  setMappings((current) => [...current, { clientPath: '', serverPath: '' }]);
+                }}
               >
                 {t('settings.infrastructure.clients.addMapping')}
               </Button>
@@ -573,9 +588,15 @@ function ClientFormDialog({
                   maxLength={4096}
                 />
                 <Button
-                  onClick={() =>
-                    setMappings((current) => current.filter((_, rowIndex) => rowIndex !== index))
-                  }
+                  aria-label={t('settings.infrastructure.clients.removeMappingNamed', {
+                    n: index + 1,
+                  })}
+                  onClick={() => {
+                    dirtyRef.current = true;
+                    setMappings((current) =>
+                      current.filter((_, rowIndex) => rowIndex !== index),
+                    );
+                  }}
                 >
                   {t('settings.infrastructure.clients.removeMapping')}
                 </Button>
@@ -591,7 +612,7 @@ function ClientFormDialog({
           {error && <ErrorMessage>{error}</ErrorMessage>}
 
           <div className="flex flex-wrap justify-end gap-2.5">
-            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
             <Button
               disabled={testMutation.isPending || testSavedMutation.isPending}
               onClick={handleTest}

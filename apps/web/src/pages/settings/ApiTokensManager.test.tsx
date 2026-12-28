@@ -255,4 +255,25 @@ describe('ApiTokensManager (#221)', () => {
 
     expect(await screen.findByText('Request failed (HTTP 500).')).toBeInTheDocument();
   });
+
+  // #598 review: the button stays mounted (hidden) while the dialog is up,
+  // so the dialog can hand the focus back to it on close.
+  it('keeps the New token button mounted, hidden while the dialog is up', async () => {
+    const user = userEvent.setup();
+    renderManager();
+
+    const newToken = await screen.findByRole('button', { name: 'New token' });
+    await user.click(newToken);
+    // In the DOM but out of the accessibility tree: it must not stand as a
+    // second control while the dialog owns the screen.
+    expect(newToken).toHaveAttribute('hidden');
+    expect(screen.queryByRole('button', { name: 'New token' })).not.toBeInTheDocument();
+
+    // A typed name makes the close ask; discarding returns the focus to it.
+    await user.type(screen.getByLabelText('Name'), 'Agent');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(newToken).toBeVisible();
+    await waitFor(() => expect(newToken).toHaveFocus());
+  });
 });

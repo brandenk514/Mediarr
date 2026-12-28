@@ -297,6 +297,12 @@ function IndexerFormDialog({
     mutationKey: ['save-indexer'],
     mutationFn: (body: IndexerRequest) =>
       initial ? api.updateIndexer(initial.id, body) : api.createIndexer(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['indexers'] });
+    },
   });
 
   // A blank API key creates a public (keyless) indexer; on edit it keeps
@@ -328,12 +334,20 @@ function IndexerFormDialog({
     }
     saveMutation.mutate(request, {
       onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['indexers'] });
         dirtyRef.current = false;
         onSaved();
       },
       onError: (err) => setError(indexerErrorText(err)),
     });
+  }
+
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
   }
 
   return (
@@ -344,7 +358,7 @@ function IndexerFormDialog({
             ? t('settings.infrastructure.indexers.editTitle', { name: initial.name })
             : t('settings.infrastructure.indexers.addTitle')
         }
-        onClose={guard.requestClose}
+        onClose={requestClose}
         returnFocus={returnFocus}
       >
         <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
@@ -453,7 +467,7 @@ function IndexerFormDialog({
               label={t('settings.infrastructure.indexers.categories')}
               value={categoriesInput}
               onChange={(event) => setCategoriesInput(event.target.value)}
-              placeholder="e.g. 5000, 5030, 5040"
+              placeholder={t('settings.infrastructure.indexers.categoriesPlaceholder')}
               hint={t('settings.infrastructure.indexers.categoriesNote')}
             />
           )}
@@ -471,7 +485,7 @@ function IndexerFormDialog({
           {error && <ErrorMessage>{error}</ErrorMessage>}
 
           <div className="flex flex-wrap justify-end gap-2.5">
-            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
             <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
               {initial !== null ? t('settings.save') : t('settings.infrastructure.indexers.add')}
             </Button>

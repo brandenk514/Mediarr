@@ -65,7 +65,7 @@ export function SystemHealth() {
       {downServices.length > 0 ? (
         <ErrorMessage className="text-sm">
           {t('settings.general.systemHealth.downServices', {
-            services: downServices.join(' and '),
+            services: downServices.join(t('settings.general.systemHealth.servicesSeparator')),
             count: downServices.length,
           })}
         </ErrorMessage>

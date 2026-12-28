@@ -19,7 +19,6 @@ export function FlareSolverrSettings() {
   const query = useQuery({ queryKey: ['indexer-solver'], queryFn: api.indexerSolver });
   const [showForm, setShowForm] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
-  const queryClient = useQueryClient();
 
   if (query.isError) {
     return <ErrorMessage>{solverSettingsErrorText(query.error)}</ErrorMessage>;
@@ -61,10 +60,7 @@ export function FlareSolverrSettings() {
       {showForm && (
         <SolverFormDialog
           initialUrl={storedUrl ?? ''}
-          onSaved={() => {
-            setShowForm(false);
-            queryClient.invalidateQueries({ queryKey: ['indexer-solver'] });
-          }}
+          onSaved={() => setShowForm(false)}
           onClose={() => setShowForm(false)}
           returnFocus={editButtonRef}
         />
@@ -85,6 +81,7 @@ function SolverFormDialog({
   returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [url, setUrl] = useState(initialUrl);
   const [error, setError] = useState<string | null>(null);
   const dirtyRef = useRef(false);
@@ -92,6 +89,12 @@ function SolverFormDialog({
 
   const saveMutation = useMutation({
     mutationFn: (value: string | null) => api.updateIndexerSolver(value),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // row would keep the stale URL until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['indexer-solver'] });
+    },
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -107,11 +110,20 @@ function SolverFormDialog({
     });
   }
 
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
+  }
+
   return (
     <>
       <Dialog
         title={t('settings.infrastructure.solver.editTitle')}
-        onClose={guard.requestClose}
+        onClose={requestClose}
         returnFocus={returnFocus}
       >
         <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
@@ -139,7 +151,7 @@ function SolverFormDialog({
           {error && <ErrorMessage>{error}</ErrorMessage>}
 
           <div className="flex flex-wrap justify-end gap-2.5">
-            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
             <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
               {t('settings.save')}
             </Button>

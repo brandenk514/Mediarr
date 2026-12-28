@@ -5,7 +5,7 @@
 // The per-module API surface, query keys, quality vocabulary and wording
 // live in module-config.ts; the wire behavior — including the seeded
 // default's delete protection — is unchanged from the originals.
-import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { Fragment, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -13,7 +13,10 @@ import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
 import { Dialog } from '../../components/Dialog';
 import { Switch } from '../../components/Switch';
 import { TextField } from '../../components/fields';
-import type { ProfileFields, QualityProfilesConfig } from './module-config';
+import type {
+  ProfileFields,
+  QualityProfilesConfig,
+} from './module-config';
 import { ErrorMessage } from '../../components/Message';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { useDiscardGuard } from './DiscardChanges';
@@ -44,6 +47,7 @@ export function QualityProfilesManager<
   return (
     <SettingsSection
       title={t('settings.tabs.qualityProfiles.title')}
+      description={config.description}
       action={
         <Button
           ref={addButtonRef}
@@ -85,7 +89,7 @@ export function QualityProfilesManager<
               }
               meta={
                 <>
-                  {labels.join(', then ')}
+                  {labels.join(t('settings.tabs.qualityProfiles.listSeparator'))}
                   {` · ${
                     profile.upgradeAllowed
                       ? t('settings.tabs.qualityProfiles.upgradesAllowed')
@@ -173,6 +177,12 @@ function QualityProfileDialog<
     mutationKey: ['save', ...config.queryKey],
     mutationFn: (body: TRequest) =>
       initial ? config.update(initial.id, body) : config.create(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: config.queryKey });
+    },
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -182,13 +192,21 @@ function QualityProfileDialog<
       config.buildRequest(name, qualities, upgradeAllowed),
       {
         onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: config.queryKey });
           dirtyRef.current = false;
           onSaved();
         },
         onError: (err) => setError(config.errorText(err)),
       },
     );
+  }
+
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
   }
 
   const selected = new Set(qualities.map(config.qualityKey));
@@ -213,7 +231,7 @@ function QualityProfileDialog<
             ? t('settings.tabs.qualityProfiles.editTitle', { name: initial.name })
             : t('settings.tabs.qualityProfiles.addTitle')
         }
-        onClose={guard.requestClose}
+        onClose={requestClose}
         returnFocus={returnFocus}
       >
         <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
@@ -238,28 +256,48 @@ function QualityProfileDialog<
                 {qualities.map((quality, index) => {
                   const label = config.qualityLabel(quality) ?? '';
                   return (
+                    // On a phone the name takes the row and the buttons wrap
+                    // under it, instead of squeezing it over four lines.
                     <li
                       key={config.qualityKey(quality)}
-                      className="flex items-center justify-between gap-2 rounded-md bg-raised px-3 py-2"
+                      className="flex flex-col gap-2 rounded-md bg-raised px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2"
                     >
-                      <span className="text-sm text-ink">
+                      <span className="min-w-0 text-sm text-ink">
                         {index + 1}. {label}
                       </span>
                       <span className="flex gap-1.5">
                         <Button
                           disabled={index === 0}
-                          onClick={() => setQualities((list) => config.moveQuality(list, index, -1))}
+                          aria-label={t('settings.tabs.qualityProfiles.moveUpNamed', {
+                            item: label,
+                          })}
+                          onClick={() => {
+                            dirtyRef.current = true;
+                            setQualities((list) => config.moveQuality(list, index, -1));
+                          }}
                         >
                           {t('settings.tabs.qualityProfiles.moveUp')}
                         </Button>
                         <Button
                           disabled={index === qualities.length - 1}
-                          onClick={() => setQualities((list) => config.moveQuality(list, index, 1))}
+                          aria-label={t('settings.tabs.qualityProfiles.moveDownNamed', {
+                            item: label,
+                          })}
+                          onClick={() => {
+                            dirtyRef.current = true;
+                            setQualities((list) => config.moveQuality(list, index, 1));
+                          }}
                         >
                           {t('settings.tabs.qualityProfiles.moveDown')}
                         </Button>
                         <Button
-                          onClick={() => setQualities((list) => config.removeQuality(list, quality))}
+                          aria-label={t('settings.tabs.qualityProfiles.removeNamed', {
+                            item: label,
+                          })}
+                          onClick={() => {
+                            dirtyRef.current = true;
+                            setQualities((list) => config.removeQuality(list, quality));
+                          }}
                         >
                           {t('settings.tabs.qualityProfiles.remove')}
                         </Button>
@@ -269,23 +307,42 @@ function QualityProfileDialog<
                 })}
               </ol>
             )}
-            <div className="flex flex-wrap gap-1.5">
-              {available.map((quality) => (
-                <button
-                  key={config.qualityKey(quality)}
-                  type="button"
-                  className="rounded-full border border-line-control/60 px-2.5 py-1 text-xs text-ink-soft motion-safe:transition-colors hover:bg-raised"
-                  onClick={() => setQualities((list) => config.addQuality(list, quality))}
-                >
-                  + {config.qualityLabel(quality)}
-                </button>
-              ))}
-              {available.length === 0 && (
-                <span className="text-xs text-ink-muted">
-                  {t('settings.tabs.qualityProfiles.allAdded', { item: nounPlural })}
-                </span>
-              )}
-            </div>
+            {config.grid !== undefined && (
+              <QualityPickerGrid
+                config={config}
+                qualities={qualities}
+                onToggle={(quality) => {
+                  dirtyRef.current = true;
+                  setQualities((list) =>
+                    list.some((existing) => config.qualityKey(existing) === config.qualityKey(quality))
+                      ? config.removeQuality(list, quality)
+                      : config.addQuality(list, quality),
+                  );
+                }}
+              />
+            )}
+            {config.grid === undefined && (
+              <div className="flex flex-wrap gap-1.5">
+                {available.map((quality) => (
+                  <button
+                    key={config.qualityKey(quality)}
+                    type="button"
+                    className="rounded-full border border-line-control/60 px-2.5 py-1 text-xs text-ink-soft motion-safe:transition-colors hover:bg-raised"
+                    onClick={() => {
+                      dirtyRef.current = true;
+                      setQualities((list) => config.addQuality(list, quality));
+                    }}
+                  >
+                    + {config.qualityLabel(quality)}
+                  </button>
+                ))}
+                {available.length === 0 && (
+                  <span className="text-xs text-ink-muted">
+                    {t('settings.tabs.qualityProfiles.allAdded', { item: nounPlural })}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <Switch
@@ -300,7 +357,7 @@ function QualityProfileDialog<
           {error && <ErrorMessage>{error}</ErrorMessage>}
 
           <div className="flex flex-wrap justify-end gap-2.5">
-            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
             <Button
               type="submit"
               variant="accent"
@@ -313,5 +370,98 @@ function QualityProfileDialog<
       </Dialog>
       {guard.dialog}
     </>
+  );
+}
+
+/**
+ * The resolution-by-source picker from docs/design/settings-tv.webp: one cell
+ * per catalog pair. A click allows the pair and shows its rank in the ordered
+ * list below; a second click takes it back out. Format-based modules have no
+ * such vocabulary and keep the chip row instead.
+ */
+function QualityPickerGrid<
+  TProfile extends ProfileFields<TQuality>,
+  TQuality,
+  TRequest,
+>({
+  config,
+  qualities,
+  onToggle,
+}: {
+  config: QualityProfilesConfig<TProfile, TQuality, TRequest>;
+  qualities: TQuality[];
+  onToggle: (quality: TQuality) => void;
+}) {
+  const { t } = useTranslation();
+  const grid = config.grid;
+  if (grid === undefined) {
+    return null;
+  }
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-ink-muted">
+        {t('settings.tabs.qualityProfiles.gridHint')}
+      </p>
+      <div className="overflow-x-auto">
+        <div
+          className="grid min-w-[24rem] gap-1.5"
+          style={{
+            gridTemplateColumns: `auto repeat(${grid.columns.length}, minmax(3rem, 1fr))`,
+          }}
+        >
+          <span aria-hidden="true" />
+          {grid.columns.map((column) => (
+            <span key={column.key} className="pb-1 text-center text-[13px] text-ink-soft">
+              {column.label}
+            </span>
+          ))}
+          {grid.rows.map((row) => (
+            <Fragment key={row}>
+              <span className="self-center pr-2 text-right text-[13px] font-medium text-ink-soft">
+                {row}
+              </span>
+              {grid.columns.map((column) => {
+                const quality = grid.qualityAt(row, column.key);
+                const rank =
+                  quality === null
+                    ? -1
+                    : qualities.findIndex(
+                          (existing) =>
+                            config.qualityKey(existing) === config.qualityKey(quality),
+                        );
+                const label = quality === null ? '' : (config.qualityLabel(quality) ?? '');
+                return (
+                  <button
+                    key={column.key}
+                    type="button"
+                    disabled={quality === null}
+                    aria-label={
+                      rank >= 0
+                        ? t('settings.tabs.qualityProfiles.gridAllowed', {
+                            item: label,
+                            rank: rank + 1,
+                          })
+                        : t('settings.tabs.qualityProfiles.gridAllow', { item: label })
+                    }
+                    className={`min-h-10 rounded-md px-2 text-sm font-semibold motion-safe:transition-colors ${
+                      rank >= 0
+                        ? 'bg-accent text-on-accent'
+                        : 'bg-raised text-ink-soft not-disabled:hover:bg-control'
+                    }`}
+                    onClick={() => {
+                      if (quality !== null) {
+                        onToggle(quality);
+                      }
+                    }}
+                  >
+                    {rank >= 0 ? rank + 1 : '+'}
+                  </button>
+                );
+              })}
+            </Fragment>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

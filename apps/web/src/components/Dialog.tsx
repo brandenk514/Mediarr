@@ -122,7 +122,17 @@ export function Dialog({
       window.removeEventListener('keydown', listener);
       openDialogs.splice(openDialogs.indexOf(dialog), 1);
       dialog.close();
-      focusOnClose(opener);
+      // A dialog stacked on top of this one — the discard guard's
+      // confirmation — is still modal while this cleanup runs, and focus
+      // outside the topmost modal dialog is inert, so a synchronous focus
+      // there is dropped on the floor. Hand the focus return to a
+      // microtask, by which time every dialog of the closing commit has
+      // closed and the target can take the focus again.
+      if (document.querySelector('dialog[open]') !== null) {
+        queueMicrotask(() => focusOnClose(opener));
+      } else {
+        focusOnClose(opener);
+      }
     };
   }, []);
 

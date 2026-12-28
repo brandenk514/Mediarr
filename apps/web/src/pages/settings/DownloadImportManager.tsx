@@ -100,7 +100,7 @@ export function DownloadImportManager() {
                 setDraft({ ...current, fileMode: event.target.value });
                 setSaved(false);
               }}
-              placeholder="e.g. 0644"
+              placeholder={t('settings.infrastructure.downloadImport.fileModePlaceholder')}
               maxLength={4}
               hint={t('settings.infrastructure.downloadImport.fileModeNote')}
             />

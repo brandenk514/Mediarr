@@ -141,7 +141,9 @@ export function DownloadClientDefaults() {
                       label={t('settings.infrastructure.defaults.category')}
                       value={categoryValue}
                       onChange={(event) => setCategory(moduleId, event.target.value)}
-                      placeholder={`default: ${moduleId}`}
+                      placeholder={t('settings.infrastructure.defaults.categoryPlaceholder', {
+                        module: moduleId,
+                      })}
                       maxLength={100}
                     />
                   </div>

@@ -263,6 +263,12 @@ function RootFolderDialog({
     mutationKey: ['save-root-folder'],
     mutationFn: (body: RootFolderRequest) =>
       initial ? api.updateRootFolder(initial.id, body) : api.createRootFolder(body),
+    // The refresh lives here, not on mutate(): discarding the dialog while a
+    // save is in flight unmounts the form with its mutate() callbacks, and the
+    // list would keep the stale rows until a reload.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['root-folders'] });
+    },
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -270,12 +276,20 @@ function RootFolderDialog({
     setError(null);
     saveMutation.mutate({ moduleId, path }, {
       onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['root-folders'] });
         dirtyRef.current = false;
         onSaved();
       },
       onError: (err) => setError(rootFolderErrorText(err)),
     });
+  }
+
+  // A save in flight owns the dialog: closing mid-save would drop the
+  // callbacks that report its outcome, so nothing closes until it settles.
+  function requestClose() {
+    if (saveMutation.isPending) {
+      return;
+    }
+    guard.requestClose();
   }
 
   return (
@@ -286,7 +300,7 @@ function RootFolderDialog({
             ? t('settings.infrastructure.rootFolders.editTitle')
             : t('settings.infrastructure.rootFolders.addTitle')
         }
-        onClose={guard.requestClose}
+        onClose={requestClose}
         returnFocus={returnFocus}
       >
         <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
@@ -317,7 +331,7 @@ function RootFolderDialog({
           {error && <ErrorMessage>{error}</ErrorMessage>}
 
           <div className="flex flex-wrap justify-end gap-2.5">
-            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
             <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
               {t('settings.save')}
             </Button>
