@@ -1,12 +1,17 @@
 // Password rotation — moved verbatim from the old monolithic Settings.tsx
-// into the General tab (issue #206).
+// into the General tab (issue #206), relocated to the Users section by #598
+// until #599 designs the section, and restyled onto the new form components.
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
-import { inputClass, labelClass, userErrorText } from './helpers';
+import { Button } from '../../components/Button';
+import { TextField } from '../../components/fields';
+import { userErrorText } from './helpers';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
 
 export function ChangePasswordForm() {
+  const { t } = useTranslation();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -22,7 +27,7 @@ export function ChangePasswordForm() {
     setError(null);
     setSaved(false);
     if (newPassword !== confirmPassword) {
-      setError('The new passwords do not match.');
+      setError(t('settings.users.account.passwordMismatch'));
       return;
     }
     saveMutation.mutate(
@@ -40,55 +45,37 @@ export function ChangePasswordForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="max-w-md space-y-3">
-      <p className="text-sm text-zinc-400">
-        Rotating your password signs out every other device — you stay signed in here.
+    <form onSubmit={handleSubmit} className="max-w-md space-y-4">
+      <p className="text-sm text-ink-muted">
+        {t('settings.users.account.passwordNote')}
       </p>
-      <div>
-        <label htmlFor="current-password" className={labelClass}>
-          Current password
-        </label>
-        <input
-          id="current-password"
+      <TextField
+        label={t('settings.users.account.currentPassword')}
+        type="password"
+        value={currentPassword}
+        onChange={(event) => setCurrentPassword(event.target.value)}
+        required
+        autoComplete="current-password"
+      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField
+          label={t('settings.users.account.newPassword')}
           type="password"
-          value={currentPassword}
-          onChange={(event) => setCurrentPassword(event.target.value)}
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
           required
-          autoComplete="current-password"
-          className={inputClass}
+          minLength={8}
+          autoComplete="new-password"
         />
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="new-password" className={labelClass}>
-            New password
-          </label>
-          <input
-            id="new-password"
-            type="password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            required
-            minLength={8}
-            autoComplete="new-password"
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="confirm-password" className={labelClass}>
-            Confirm new password
-          </label>
-          <input
-            id="confirm-password"
-            type="password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            required
-            minLength={8}
-            autoComplete="new-password"
-            className={inputClass}
-          />
-        </div>
+        <TextField
+          label={t('settings.users.account.confirmPassword')}
+          type="password"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          required
+          minLength={8}
+          autoComplete="new-password"
+        />
       </div>
       {error && (
         <ErrorMessage>
@@ -97,17 +84,12 @@ export function ChangePasswordForm() {
       )}
       {saved && (
         <SuccessMessage>
-          Password changed — other devices have been signed out.
+          {t('settings.users.account.changed')}
         </SuccessMessage>
       )}
-      <button
-        type="submit"
-        disabled={saveMutation.isPending}
-        className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-      >
-        Change password
-      </button>
+      <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
+        {t('settings.users.account.change')}
+      </Button>
     </form>
   );
 }
-

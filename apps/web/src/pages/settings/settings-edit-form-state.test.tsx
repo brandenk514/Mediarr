@@ -36,6 +36,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
       updateMediaServer: vi.fn(),
       indexers: vi.fn(),
       indexerDefinitions: vi.fn(),
+      indexerSolver: vi.fn(),
       updateIndexer: vi.fn(),
       downloadClients: vi.fn(),
       downloadClientDefaults: vi.fn(),
@@ -51,7 +52,19 @@ vi.mock('../../lib/api', async (importOriginal) => {
   };
 });
 
-vi.mock('../../lib/auth', () => ({ useAuth: () => ({ user: null }) }));
+// The redesigned managers gate their rows and forms on an admin session,
+// so the mock has to carry one (vi.hoisted: the factory runs before this
+// module's own consts).
+const { ADMIN_USER } = vi.hoisted(() => ({
+  ADMIN_USER: {
+    id: 'u1',
+    username: 'admin',
+    role: 'admin' as const,
+    createdAt: '2026-12-18T00:00:00.000Z',
+  },
+}));
+
+vi.mock('../../lib/auth', () => ({ useAuth: () => ({ user: ADMIN_USER }) }));
 
 const TS = '2026-12-18T00:00:00.000Z';
 
@@ -184,11 +197,16 @@ function rowItem<T>(items: readonly T[], index: number): T {
   return item;
 }
 
-/** Clicks the Edit button of the row at `index` (rows render in list order). */
+/** Clicks the Edit button of the row at `index` (rows render in list order;
+ *  the Indexers section's FlareSolverr row sorts after the indexers, so its
+ *  Edit button never lands at an index these tests click). */
 async function clickRowEdit(user: UserEvent, index: number): Promise<void> {
-  const editButtons = await screen.findAllByRole('button', { name: 'Edit' });
-  expect(editButtons).toHaveLength(2);
-  await user.click(rowItem(editButtons, index));
+  // Wait for the media rows: the queries settle at different times, and
+  // counting Edit buttons before they land catches the solver row alone.
+  await waitFor(() =>
+    expect(screen.queryAllByRole('button', { name: 'Edit' }).length).toBeGreaterThanOrEqual(2),
+  );
+  await user.click(rowItem(screen.getAllByRole('button', { name: 'Edit' }), index));
 }
 
 beforeEach(() => {
@@ -196,6 +214,7 @@ beforeEach(() => {
   vi.mocked(api.updateMediaServer).mockReset();
   vi.mocked(api.indexers).mockReset();
   vi.mocked(api.indexerDefinitions).mockReset();
+  vi.mocked(api.indexerSolver).mockReset();
   vi.mocked(api.updateIndexer).mockReset();
   vi.mocked(api.downloadClients).mockReset();
   vi.mocked(api.downloadClientDefaults).mockReset();
@@ -207,6 +226,9 @@ beforeEach(() => {
   vi.mocked(api.updateQualityProfile).mockReset();
   vi.mocked(api.users).mockReset();
   vi.mocked(api.createUser).mockReset();
+  // The solver row is part of the Indexers section; render it disabled so its
+  // own Edit button is on the page like it is in the app.
+  vi.mocked(api.indexerSolver).mockResolvedValue({ url: null });
 });
 
 describe('settings manager edit forms (#279)', () => {
@@ -388,14 +410,14 @@ describe('settings manager edit forms (#279)', () => {
     await clickRowEdit(user, 1);
     expect(await screen.findByRole('heading', { name: 'Edit Beta UHD' })).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('Beta UHD');
-    // Beta disallows upgrades; the stale form would keep Alpha's checked box.
+    // Beta disallows upgrades; the stale form would keep Alpha's switch on.
     expect(
-      screen.getByRole('checkbox', { name: 'Allow automatic upgrades within the list' }),
+      screen.getByRole('switch', { name: 'Upgrade when a better version appears' }),
     ).not.toBeChecked();
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(
-      await screen.findByRole('button', { name: 'Add quality profile' }),
+      await screen.findByRole('button', { name: 'Add profile' }),
     ).toBeInTheDocument();
     expect(vi.mocked(api.updateQualityProfile)).toHaveBeenCalledWith('qp-b', {
       name: 'Beta UHD',
@@ -404,8 +426,10 @@ describe('settings manager edit forms (#279)', () => {
     });
   });
 
-  // A remount drops the callbacks passed to mutate(), so switching rows while
-  // a save is in flight would lose its error and its list refetch.
+  // A failed save keeps its error in the form that owns it. The dialog is
+  // modal, so another row cannot be opened while the save is in flight —
+  // there is no remount to drop the mutate() callbacks the way the old
+  // inline form allowed, so the error simply has to stay where it was raised.
   it.each([
     {
       name: 'media servers',
@@ -463,12 +487,10 @@ describe('settings manager edit forms (#279)', () => {
     await clickRowEdit(user, 0);
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
-    // The attempted switch must not unmount the form that owns the save.
-    await clickRowEdit(user, 1);
 
     failSave(new Error('save failed'));
     expect(await screen.findByText('Something went wrong.')).toBeInTheDocument();
-    // Settled: switching rows works again.
+    // Settled: the form is still up for a retry and the rows are usable.
     for (const button of screen.getAllByRole('button', { name: 'Edit' })) {
       expect(button).toBeEnabled();
     }
@@ -507,7 +529,7 @@ describe('settings manager focus (#392)', () => {
     {
       name: 'quality profiles',
       manager: <QualityProfilesManager config={TV_QUALITY_PROFILES} />,
-      add: TV_QUALITY_PROFILES.addLabel,
+      add: 'Add profile',
       field: 'Name',
     },
   ];

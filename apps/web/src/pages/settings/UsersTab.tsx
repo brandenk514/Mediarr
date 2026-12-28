@@ -1,23 +1,23 @@
-// Users tab (issue #206): admin-only user management.
-import { useAuth } from '../../lib/auth';
+// Users tab (issue #598): user management for admins and the account
+// self-service for everyone. #599 designs this section properly; #598 keeps
+// both parts working inside the new layout, with the password form moved
+// here from General ("Password and account are not here; see #599").
+import { useTranslation } from 'react-i18next';
+import { ChangePasswordForm } from './ChangePasswordForm';
 import { UsersManager } from './UsersManager';
+import { SettingsSection } from './SettingsSection';
 import { usePageTitle } from '../../lib/page-title';
 
 export default function UsersTab() {
-  usePageTitle('Users · Settings');
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const { t } = useTranslation();
+  usePageTitle(t('settings.pageTitles.users'));
 
   return (
-    <div className="space-y-8">
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
-        <h2 className="mb-2 text-lg font-semibold">Users</h2>
-        {isAdmin ? (
-          <UsersManager />
-        ) : (
-          <p className="text-sm text-zinc-400">Only admins can manage users.</p>
-        )}
-      </section>
-    </div>
+    <>
+      <UsersManager />
+      <SettingsSection title={t('settings.users.account.title')}>
+        <ChangePasswordForm />
+      </SettingsSection>
+    </>
   );
 }

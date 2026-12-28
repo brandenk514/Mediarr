@@ -3,17 +3,33 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IndexersManager } from './IndexersManager';
+import { AuthProvider } from '../../lib/auth';
 import { api } from '../../lib/api';
+import type { UserDto } from '@mediarr/shared';
 
 vi.mock('../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api')>();
   return {
     ...actual,
-    api: { indexers: vi.fn(), indexerDefinitions: vi.fn(), createIndexer: vi.fn() },
+    api: {
+      me: vi.fn(),
+      indexers: vi.fn(),
+      indexerDefinitions: vi.fn(),
+      createIndexer: vi.fn(),
+    },
   };
 });
 
+const ADMIN: UserDto = {
+  id: 'u1',
+  username: 'admin',
+  role: 'admin',
+  createdAt: '2026-12-18T00:00:00.000Z',
+};
+
 beforeEach(() => {
+  vi.mocked(api.me).mockReset();
+  vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.indexers).mockResolvedValue([]);
   vi.mocked(api.indexerDefinitions).mockResolvedValue([]);
 });
@@ -26,7 +42,9 @@ describe('IndexersManager (#303)', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <IndexersManager />
+        <AuthProvider>
+          <IndexersManager />
+        </AuthProvider>
       </QueryClientProvider>,
     );
 
@@ -35,7 +53,9 @@ describe('IndexersManager (#303)', () => {
     await user.type(screen.getByLabelText(/^Categories/), 'not a number');
     await user.selectOptions(screen.getByLabelText('Protocol'), 'rss');
     await user.type(screen.getByLabelText('Feed URL'), 'https://tracker.example.org/rss');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    // The dialog's submit for a new indexer carries the same name; the
+    // section's open button is unmounted while the dialog is up.
+    await user.click(screen.getByRole('button', { name: 'Add indexer' }));
 
     await waitFor(() =>
       expect(api.createIndexer).toHaveBeenCalledWith({

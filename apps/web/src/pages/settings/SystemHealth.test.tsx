@@ -38,15 +38,24 @@ beforeEach(() => {
   vi.mocked(api.health).mockReset();
 });
 
+/** The row's state word, read from the hairline row that carries its name. */
+function statusOf(name: string): string {
+  const row = screen.getByText(name).closest('.border-t');
+  expect(row).not.toBeNull();
+  return row!.textContent ?? '';
+}
+
 describe('System health', () => {
-  it('maps health checks to status pills', async () => {
+  it('maps health checks to row statuses', async () => {
     vi.mocked(api.health).mockResolvedValue(HEALTH);
     renderHealth();
 
-    expect(await screen.findByText('API: up')).toBeInTheDocument();
-    expect(screen.getByText('Database: up')).toBeInTheDocument();
-    expect(screen.getByText('Redis: down')).toBeInTheDocument();
-    expect(screen.getByText('v0.1.0 · uptime <1m')).toBeInTheDocument();
+    // The footer only renders once the check settles, so awaiting it also
+    // waits for the row statuses below to be final.
+    expect(await screen.findByText(/Version 0\.1\.0, up <1m\./)).toBeInTheDocument();
+    expect(statusOf('API')).toContain('Up');
+    expect(statusOf('Database')).toContain('Up');
+    expect(statusOf('Redis')).toContain('Down');
   });
 
   it('shows a reachability error when the health check fails', async () => {
@@ -67,10 +76,13 @@ describe('System health', () => {
     );
     renderHealth();
 
-    expect(await screen.findByText('API: up')).toBeInTheDocument();
-    expect(screen.getByText('Database: down')).toBeInTheDocument();
-    expect(screen.getByText('Redis: up')).toBeInTheDocument();
-    expect(screen.getByText('Database is down.')).toBeInTheDocument();
+    // The error message only renders once the failed check settles, so
+    // awaiting it also waits for the row statuses below to be final.
+    expect(await screen.findByText('Database is down.')).toBeInTheDocument();
+    expect(screen.getByText('API')).toBeInTheDocument();
+    expect(statusOf('API')).toContain('Up');
+    expect(statusOf('Database')).toContain('Down');
+    expect(statusOf('Redis')).toContain('Up');
   });
 
   it('names the down service when an earlier healthy response is still cached', async () => {
@@ -85,8 +97,9 @@ describe('System health', () => {
     renderHealth({ ...HEALTH, checks: { database: 'up', redis: 'up' } });
 
     expect(await screen.findByText('Database is down.')).toBeInTheDocument();
-    expect(screen.getByText('API: up')).toBeInTheDocument();
-    expect(screen.getByText('Database: down')).toBeInTheDocument();
+    expect(screen.getByText('API')).toBeInTheDocument();
+    expect(statusOf('API')).toContain('Up');
+    expect(statusOf('Database')).toContain('Down');
     expect(screen.queryByText('Could not reach the API.')).not.toBeInTheDocument();
   });
 
@@ -95,8 +108,8 @@ describe('System health', () => {
     renderHealth({ ...HEALTH, checks: { database: 'up', redis: 'up' } });
 
     expect(await screen.findByText('Could not reach the API.')).toBeInTheDocument();
-    expect(screen.getByText('API: down')).toBeInTheDocument();
-    expect(screen.getByText('Database: unknown')).toBeInTheDocument();
-    expect(screen.getByText('Redis: unknown')).toBeInTheDocument();
+    expect(statusOf('API')).toContain('Down');
+    expect(statusOf('Database')).toContain('—');
+    expect(statusOf('Redis')).toContain('—');
   });
 });

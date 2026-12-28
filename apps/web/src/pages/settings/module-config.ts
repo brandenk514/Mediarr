@@ -138,8 +138,6 @@ export type QualityProfilesConfig<
   description: string;
   /** 'quality' for resolution/source modules, 'format' for music/books. */
   itemNoun: 'quality' | 'format';
-  addLabel: string;
-  nameInputId: string;
 };
 
 /** The subset of every module's naming-preview DTO the editor renders. */
@@ -209,8 +207,6 @@ export const TV_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of qualities. Import grading compares each episode against the profile assigned to its series.',
   itemNoun: 'quality',
-  addLabel: 'Add quality profile',
-  nameInputId: 'profile-name',
 };
 
 export const MOVIES_QUALITY_PROFILES: QualityProfilesConfig<
@@ -234,8 +230,6 @@ export const MOVIES_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of qualities. Import grading compares each movie against the profile assigned to it.',
   itemNoun: 'quality',
-  addLabel: 'Add movie quality profile',
-  nameInputId: 'movie-profile-name',
 };
 
 export const MUSIC_QUALITY_PROFILES: QualityProfilesConfig<
@@ -259,8 +253,6 @@ export const MUSIC_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of formats. Import grading compares each track against the profile assigned to its artist.',
   itemNoun: 'format',
-  addLabel: 'Add music quality profile',
-  nameInputId: 'music-profile-name',
 };
 
 export const BOOKS_QUALITY_PROFILES: QualityProfilesConfig<
@@ -284,8 +276,6 @@ export const BOOKS_QUALITY_PROFILES: QualityProfilesConfig<
   description:
     'A profile is an ordered allow-list of formats. Import grading compares each edition against the profile assigned to its author.',
   itemNoun: 'format',
-  addLabel: 'Add book quality profile',
-  nameInputId: 'book-profile-name',
 };
 
 // ---------- Naming ----------

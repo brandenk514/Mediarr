@@ -1,10 +1,15 @@
-// TV filename→series attribution opt-in (issues #98/#120) — moved verbatim
-// from the old monolithic Settings.tsx into the TV tab (issue #206).
+// TV filename→series attribution opt-in (issues #98/#120) — moved from the
+// old monolithic Settings.tsx into the TV tab (issue #206), redesigned by
+// #598 (docs/design/settings-tv.webp): one section with the setting as a
+// switch.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { Switch } from '../../components/Switch';
 import { filenameAttributionErrorText } from './helpers';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
+import { SettingsSection } from './SettingsSection';
 
 /**
  * Filename→series attribution opt-in (issue #98, UI in #120): a single
@@ -13,6 +18,7 @@ import { ErrorMessage, SuccessMessage } from '../../components/Message';
  * import with no restart.
  */
 export function FilenameAttributionManager() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ['filename-attribution'],
@@ -26,10 +32,10 @@ export function FilenameAttributionManager() {
 
   const enabled = query.data?.enabled ?? false;
 
-  function handleToggle() {
+  function handleToggle(checked: boolean) {
     setError(null);
     setSaved(false);
-    saveMutation.mutate(!enabled, {
+    saveMutation.mutate(checked, {
       onSuccess: () => {
         setSaved(true);
         queryClient.invalidateQueries({ queryKey: ['filename-attribution'] });
@@ -39,52 +45,27 @@ export function FilenameAttributionManager() {
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-zinc-400">
-        Some libraries store episode files without a parent series folder.
-        When enabled, TV import recovers the series name from the filename —
-        the part before the episode token — for those items only. Your media
-        server&apos;s own series data always takes precedence, so a
-        well-organized library is unaffected. Changes apply on the next
-        import.
-      </p>
+    <SettingsSection
+      title={t('settings.tabs.tv.attributionTitle')}
+      description={t('settings.tabs.tv.attributionDescription')}
+    >
       {query.isError && (
         <ErrorMessage>
           {filenameAttributionErrorText(query.error)}
         </ErrorMessage>
       )}
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Use filename as series attribution fallback"
+      <div className="max-w-[75ch]">
+        <Switch
+          label={t('settings.tabs.tv.attributionSwitch')}
+          checked={enabled}
           disabled={query.isLoading || saveMutation.isPending}
-          onClick={handleToggle}
-          className={`relative h-6 w-11 rounded-full transition disabled:opacity-50 ${
-            enabled ? 'bg-indigo-600' : 'bg-zinc-700'
-          }`}
-        >
-          <span
-            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${
-              enabled ? 'left-[22px]' : 'left-0.5'
-            }`}
-          />
-        </button>
-        <span className="text-sm font-medium text-zinc-200">
-          {enabled ? 'Enabled — filenames are used as a fallback' : 'Disabled (default)'}
-        </span>
+          onChange={handleToggle}
+        />
       </div>
-      {error && (
-        <ErrorMessage>
-          {error}
-        </ErrorMessage>
-      )}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
       {saved && (
-        <SuccessMessage>
-          Setting saved.
-        </SuccessMessage>
+        <SuccessMessage>{t('settings.tabs.tv.attributionSaved')}</SuccessMessage>
       )}
-    </div>
+    </SettingsSection>
   );
 }

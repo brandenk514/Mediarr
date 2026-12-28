@@ -1,20 +1,29 @@
 // User management (issue #16 follow-ups) — moved verbatim from the old
-// monolithic Settings.tsx into the Users tab (issue #206).
-import { useState, type FormEvent } from 'react';
+// monolithic Settings.tsx into the Users tab (issue #206), redesigned by
+// #598: hairline rows and the create form in a dialog with an
+// unsaved-changes guard.
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
+import { Dialog } from '../../components/Dialog';
+import { CompactSelect, SelectField, TextField } from '../../components/fields';
 import { useAuth } from '../../lib/auth';
-import { inputClass, labelClass, secondaryButtonClass, userErrorText } from './helpers';
+import { userErrorText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
-import { useFormFocus } from '../../lib/form-focus';
+import { SettingsRow, SettingsSection } from './SettingsSection';
+import { useDiscardGuard } from './DiscardChanges';
 
 export function UsersManager() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { user: actingUser } = useAuth();
+  const isAdmin = actingUser?.role === 'admin';
   const users = useQuery({ queryKey: ['users'], queryFn: api.users });
   const [showForm, setShowForm] = useState(false);
-  const formFocus = useFormFocus(showForm ? 'new' : null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const roleMutation = useMutation({
@@ -33,113 +42,120 @@ export function UsersManager() {
   }
 
   return (
-    <div className="space-y-4">
-      {users.isError && <ErrorMessage>{userErrorText(users.error)}</ErrorMessage>}
-
-      <ul className="space-y-2">
-        {users.data?.map((user) => {
-          const isSelf = user.id === actingUser?.id;
-          return (
-            <li
-              key={user.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-zinc-100">{user.username}</span>
-                  <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                    {user.role}
-                  </span>
-                  {isSelf && (
-                    <span className="rounded-full bg-indigo-950 px-2 py-0.5 text-xs text-indigo-300">
-                      you
+    <SettingsSection
+      title={t('settings.users.title')}
+      action={
+        isAdmin ? (
+          <Button
+            ref={addButtonRef}
+            // Hidden, not unmounted, while the dialog is up: the button has to
+            // still exist to take the focus back on close (#392).
+            hidden={showForm}
+            onClick={() => {
+              setActionError(null);
+              setShowForm(true);
+            }}
+          >
+            {t('settings.users.add')}
+          </Button>
+        ) : undefined
+      }
+    >
+      {!isAdmin ? (
+        <p className="text-sm text-ink-muted">{t('settings.users.adminOnly')}</p>
+      ) : (
+        <>
+          {users.isError && <ErrorMessage>{userErrorText(users.error)}</ErrorMessage>}
+          <div>
+            {users.data?.map((user) => {
+              const isSelf = user.id === actingUser?.id;
+              return (
+                <SettingsRow
+                  key={user.id}
+                  title={
+                    <span className="flex flex-wrap items-center gap-2">
+                      {user.username}
+                      <span className="rounded-full bg-raised px-2 py-0.5 text-xs text-ink-soft">
+                        {user.role}
+                      </span>
+                      {isSelf && (
+                        <span className="rounded-full bg-accent-surface px-2 py-0.5 text-xs text-accent-ink">
+                          {t('settings.users.you')}
+                        </span>
+                      )}
                     </span>
-                  )}
-                </div>
-                <p className="text-xs text-zinc-500">
-                  Joined {new Date(user.createdAt).toLocaleDateString()}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label={`Role for ${user.username}`}
-                  value={user.role}
-                  disabled={roleMutation.isPending}
-                  className={secondaryButtonClass}
-                  onChange={(event) => {
-                    setActionError(null);
-                    roleMutation.mutate(
-                      { id: user.id, role: event.target.value as 'admin' | 'user' },
-                      {
-                        onSuccess: refresh,
-                        onError: (error) => setActionError(userErrorText(error)),
-                      },
-                    );
-                  }}
-                >
-                  <option value="admin">admin</option>
-                  <option value="user">user</option>
-                </select>
-                <ConfirmDeleteButton
-                  itemName={user.username}
-                  consequence="Their API tokens and active sessions will also be removed."
-                  disabled={deleteMutation.isPending || isSelf}
-                  title={isSelf ? 'You cannot delete your own account.' : undefined}
-                  onConfirm={() => {
-                    setActionError(null);
-                    deleteMutation.mutate(user.id, {
-                      onSuccess: refresh,
-                      onError: (error) => setActionError(userErrorText(error)),
-                    });
-                  }}
+                  }
+                  meta={t('settings.users.joined', {
+                    date: new Date(user.createdAt).toLocaleDateString(),
+                  })}
+                  actions={
+                    <>
+                      <CompactSelect
+                        label={t('settings.users.roleFor', { username: user.username })}
+                        value={user.role}
+                        disabled={roleMutation.isPending}
+                        onChange={(event) => {
+                          setActionError(null);
+                          roleMutation.mutate(
+                            { id: user.id, role: event.target.value as 'admin' | 'user' },
+                            {
+                              onSuccess: refresh,
+                              onError: (error) => setActionError(userErrorText(error)),
+                            },
+                          );
+                        }}
+                      >
+                        <option value="admin">admin</option>
+                        <option value="user">user</option>
+                      </CompactSelect>
+                      <ConfirmDeleteButton
+                        itemName={user.username}
+                        consequence={t('settings.users.deleteConsequence')}
+                        disabled={deleteMutation.isPending || isSelf}
+                        title={isSelf ? t('settings.users.cannotDeleteSelf') : undefined}
+                        onConfirm={() => {
+                          setActionError(null);
+                          deleteMutation.mutate(user.id, {
+                            onSuccess: refresh,
+                            onError: (error) => setActionError(userErrorText(error)),
+                          });
+                        }}
+                      />
+                    </>
+                  }
                 />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
-      {showForm ? (
-        <div ref={formFocus.formRef}>
-          <CreateUserForm
-            onSaved={() => {
-              refresh();
-              setShowForm(false);
-            }}
-            onCancel={() => setShowForm(false)}
-          />
-        </div>
-      ) : (
-        <button
-          ref={formFocus.addButtonRef}
-          type="button"
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
-          onClick={() => {
-            formFocus.openedFrom(null);
-            setActionError(null);
-            setShowForm(true);
-          }}
-        >
-          Add user
-        </button>
-      )}
-    </div>
+      {showForm && isAdmin && <CreateUserDialog onSaved={() => {
+        refresh();
+        setShowForm(false);
+      }} onClose={() => setShowForm(false)} returnFocus={addButtonRef} />}
+    </SettingsSection>
   );
 }
 
-function CreateUserForm({
+function CreateUserDialog({
   onSaved,
-  onCancel,
+  onClose,
+  returnFocus,
 }: {
   onSaved: () => void;
-  onCancel: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
+  const { t } = useTranslation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'admin' | 'user'>('user');
   const [error, setError] = useState<string | null>(null);
+  const dirtyRef = useRef(false);
+  const guard = useDiscardGuard(() => dirtyRef.current, onClose);
 
   const saveMutation = useMutation({
     mutationFn: api.createUser,
@@ -149,77 +165,54 @@ function CreateUserForm({
     event.preventDefault();
     setError(null);
     saveMutation.mutate({ username, password, role }, {
-      onSuccess: onSaved,
+      onSuccess: () => {
+        dirtyRef.current = false;
+        onSaved();
+      },
       onError: (err) => setError(userErrorText(err)),
     });
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
-    >
-      <h3 className="text-sm font-semibold text-zinc-200">Add user</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="new-username" className={labelClass}>
-            Username
-          </label>
-          <input
-            id="new-username"
+    <>
+      <Dialog title={t('settings.users.addTitle')} onClose={guard.requestClose} returnFocus={returnFocus}>
+        <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
+          <TextField
+            label={t('settings.users.usernameField')}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             required
             minLength={3}
             maxLength={64}
             autoComplete="off"
-            className={inputClass}
           />
-        </div>
-        <div>
-          <label htmlFor="new-user-role" className={labelClass}>
-            Role
-          </label>
-          <select
-            id="new-user-role"
+          <SelectField
+            label={t('settings.users.roleField')}
             value={role}
             onChange={(event) => setRole(event.target.value as 'admin' | 'user')}
-            className={inputClass}
           >
             <option value="user">user</option>
             <option value="admin">admin</option>
-          </select>
-        </div>
-      </div>
-      <div>
-        <label htmlFor="new-user-password" className={labelClass}>
-          Password
-        </label>
-        <input
-          id="new-user-password"
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          required
-          minLength={8}
-          autoComplete="new-password"
-          className={inputClass}
-        />
-      </div>
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-      <div className="flex gap-2 pt-1">
-        <button
-          type="submit"
-          disabled={saveMutation.isPending}
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-        >
-          Create user
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
+          </SelectField>
+          <TextField
+            label={t('settings.users.passwordField')}
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+            minLength={8}
+            autoComplete="new-password"
+          />
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button type="submit" variant="accent" disabled={saveMutation.isPending}>
+              {t('settings.users.create')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
-

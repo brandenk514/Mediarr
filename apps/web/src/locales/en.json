@@ -83,6 +83,12 @@
     "upgradesError": "Could not load the books with a better version.",
     "view": "Books view"
   },
+  "common": {
+    "cancel": "Cancel",
+    "copied": "Copied",
+    "copy": "Copy",
+    "dismiss": "Dismiss"
+  },
   "errors": {
     "clientRefused": "The download client didn’t accept this release. Check the client in Settings, under Infrastructure.",
     "gone": "This is no longer in your library.",
@@ -357,6 +363,297 @@
     "noFiles": "No episodes in your library yet",
     "seasons_one": "{{count}} season",
     "seasons_other": "{{count}} seasons"
+  },
+  "settings": {
+    "discardChanges": {
+      "body": "You have unsaved changes. Closing now loses them.",
+      "discard": "Discard changes",
+      "keep": "Keep editing",
+      "title": "Discard changes?"
+    },
+    "edit": "Edit",
+    "fields": {
+      "baseUrl": "Base URL",
+      "keepStoredSecret": "Leave blank to keep the stored one.",
+      "name": "Name",
+      "password": "Password",
+      "path": "Path",
+      "url": "URL",
+      "username": "Username"
+    },
+    "general": {
+      "apiTokens": {
+        "allUsers": "All users",
+        "create": "Create token",
+        "created": "created {{date}}",
+        "createdBody": "Copy it now — this is the only time the full token is shown; Mediarr stores a hash and cannot display it again.",
+        "createdTitle": "Token “{{name}}” created",
+        "createTitle": "New token",
+        "description": "Tokens let AI agents and scripts sign in to Mediarr as you — the MCP endpoint at",
+        "empty": "No tokens yet — create one to let an agent or script sign in.",
+        "guide": "permissions guide",
+        "lastUsed": "last used {{when}}",
+        "listing": "Token listing",
+        "mine": "Mine",
+        "nameField": "Name",
+        "nameHint": "Up to {{limit}} tokens per user. The full token is shown once, right after creation.",
+        "namePlaceholder": "e.g. Home assistant",
+        "neverUsed": "never used",
+        "new": "New token",
+        "permissions": "Each token acts with your permissions and can be revoked at any time.",
+        "revokeConsequence": "Agents and scripts signing in with this token lose access immediately.",
+        "title": "API tokens",
+        "unknownUser": "unknown user"
+      },
+      "modules": {
+        "adminOnly": "Only admins can manage module visibility.",
+        "description": "Hide a module from the navigation, Home and its settings tab. Hiding is presentational: direct URLs, module APIs and background jobs keep working.",
+        "loading": "Loading modules…",
+        "title": "Modules",
+        "visibleSwitch": "{{module}} visible"
+      },
+      "systemHealth": {
+        "api": "API",
+        "apiAt": "API at",
+        "database": "Database",
+        "down": "Down",
+        "downServices_one": "{{services}} is down.",
+        "downServices_other": "{{services}} are down.",
+        "footer": "Version {{version}}, up {{uptime}}.",
+        "redis": "Redis",
+        "title": "System health",
+        "unreachable": "Could not reach the API.",
+        "up": "Up"
+      }
+    },
+    "infrastructure": {
+      "banner": {
+        "testAgain": "Test again",
+        "title": "{{name}} isn’t responding"
+      },
+      "clients": {
+        "add": "Add download client",
+        "addMapping": "Add mapping",
+        "addTitle": "Add download client",
+        "adminOnly": "Only admins can manage download clients.",
+        "clientPathLabel": "Client path {{n}}",
+        "deleteConsequence": "Its grab history will also be removed.",
+        "editTitle": "Edit {{name}}",
+        "empty": "No download clients configured yet. Add a Transmission or qBittorrent client to enable grabbing.",
+        "errCredentialsPair": "A username and password are both required — or neither.",
+        "errMappingAbsolute": "Remote path mappings must be absolute paths — both starting with /.",
+        "errMappingDuplicate": "Two remote path mappings share the same client path.",
+        "errMappingPair": "Every remote path mapping needs both a client path and a server path.",
+        "errReauth": "Changing the URL or type requires entering the username and password again.",
+        "errSeedMinutes": "The idle-seeding limit must be a whole number of minutes greater than 0.",
+        "errSeedRatio": "The seed ratio limit must be a number greater than 0.",
+        "idlePart": "{{value}} min idle",
+        "mappings": "Remote path mappings",
+        "mappingsCount_one": "Remote path mappings: {{count}}",
+        "mappingsCount_other": "Remote path mappings: {{count}}",
+        "mappingsNote": "Translate the paths this download client reports into the paths the Mediarr server sees — for clients whose container mounts your downloads elsewhere. The longest matching client path wins. Leave empty when both see the same files at the same paths.",
+        "notChecked": "Not checked yet",
+        "ratioPart": "ratio {{value}}",
+        "removeMapping": "Remove",
+        "seedLimits": "Seed limits: {{limits}}",
+        "seedLimitsNote": "Optional seeding limits for torrents grabbed to this client — leave empty for no limit. The idle limit stops a torrent once nobody has downloaded from it for that long; qBittorrent before 4.6 counts its total seeding time instead.",
+        "seedMinutes": "Idle-seeding limit (minutes)",
+        "seedRatio": "Seed ratio limit",
+        "serverPathLabel": "Server path {{n}}",
+        "title": "Download clients",
+        "type": "Type"
+      },
+      "connected": "Connected",
+      "defaults": {
+        "adminOnly": "Only admins can manage the download-client defaults.",
+        "category": "Category",
+        "defaultClient": "Default client",
+        "description": "The client and category Mediarr uses for each media type. Each category must be different, so finished files land in the right place.",
+        "loading": "Loading defaults…",
+        "noDefault": "No default",
+        "save": "Save defaults",
+        "saved": "Defaults saved.",
+        "title": "Default download client"
+      },
+      "downloadImport": {
+        "adminOnly": "Only admins can manage import settings.",
+        "description": "A hardlink keeps seeding without using more space. If your downloads and library are on different disks, Mediarr copies the files instead. Leave permissions empty to keep files as they are.",
+        "errFileMode": "The file mode must be a 3-4 digit octal permission like 0644.",
+        "fileModeLabel": "File permissions",
+        "fileModeNote": "Octal permissions applied to imported files. Leave empty to leave them untouched.",
+        "modeHardlink": "Hardlink it and keep seeding",
+        "modeLabel": "When a download finishes",
+        "modeMove": "Move the files out of the client",
+        "modeNote": "Hardlinking keeps seeding going. If downloads and library are on different filesystems, files are copied instead and take up space in both places.",
+        "save": "Save import settings",
+        "saved": "Settings saved.",
+        "title": "Importing downloads"
+      },
+      "indexers": {
+        "add": "Add indexer",
+        "addTitle": "Add indexer",
+        "adminOnly": "Only admins can manage indexers.",
+        "apiKey": "API key",
+        "categories": "Categories",
+        "categoriesInvalid": "Category ids must be positive integers, separated by commas.",
+        "categoriesNote": "Torznab/Newznab category ids. Leave empty to search every category of each media type.",
+        "cloudflareProtected": "Cloudflare-protected",
+        "definition": "Site definition",
+        "definitionCategories": "Searches narrow by media type: {{mapping}}. Unmapped media types search every category.",
+        "definitionNote": "Built-in, curated definitions ship with Mediarr. The base URL starts at the definition’s default site — change it to point at a mirror.",
+        "deleteConsequence": "It will be removed from searches and RSS sync.",
+        "disabledNote": "Disabled — skipped by searches and health checks.",
+        "editTitle": "Edit {{name}}",
+        "empty": "No indexers configured yet. Add a Torznab, Newznab, RSS or scraper indexer to enable release searches.",
+        "enabledNote": "Enabled — used by searches and health checks.",
+        "feedNote": "The tracker’s public RSS feed. Query parameters (e.g. category feeds) are allowed; results are filtered client-side.",
+        "feedUrl": "Feed URL",
+        "needsSolverNote": "Cloudflare-protected site — when a solver is configured, this definition’s requests go through FlareSolverr.",
+        "noDefinition": "no definition",
+        "notChecked": "Not checked yet",
+        "off": "Off",
+        "pickDefinition": "Pick a site definition.",
+        "pickDefinitionOption": "Select a definition…",
+        "protocol": "Protocol",
+        "publicNote": "Optional — public indexers need none.",
+        "title": "Indexers"
+      },
+      "libraries": {
+        "adminOnly": "Only admins can view libraries.",
+        "title": "Libraries"
+      },
+      "mediaServers": {
+        "adminOnly": "Only admins can manage media servers.",
+        "title": "Media servers"
+      },
+      "notResponding": "Not responding",
+      "rootFolders": {
+        "add": "Add root folder",
+        "addTitle": "Add root folder",
+        "adminOnly": "Only admins can manage root folders.",
+        "deleteConsequence": "It will be removed from library management. Files on disk are not deleted.",
+        "editTitle": "Edit root folder",
+        "empty": "No root folders defined yet. A root folder says where a module’s content lives — e.g. /media/tv for TV shows.",
+        "module": "Module",
+        "noLibraries": "No libraries synced",
+        "noRootFolder": "No root folder defined.",
+        "notChecked": "Not checked",
+        "problem": "Problem",
+        "syncedLibraries_one": "{{count}} synced library",
+        "syncedLibraries_other": "{{count}} synced libraries",
+        "title": "Root folders",
+        "unmappedMany_one": "{{count}} module has synced libraries but no root folder.",
+        "unmappedMany_other": "{{count}} modules have synced libraries but no root folder.",
+        "unmappedNote": "Imported content would have nowhere to go until one is defined.",
+        "unmappedOne": "{{module}} has synced libraries but no root folder.",
+        "writable": "Writable"
+      },
+      "solver": {
+        "blankDisables": "Leave the URL blank to disable the solver.",
+        "configured": "Configured",
+        "currentlyConfigured": "Currently configured: {{url}}",
+        "currentlyDisabled": "Currently disabled — every indexer request goes direct.",
+        "description": "Gets past Cloudflare checks for your indexers",
+        "editTitle": "Edit solver",
+        "hintIntro": "Optional. A",
+        "hintOutro": " container solves Cloudflare challenges for protected indexers: challenged searches and health checks retry through it; everything else stays direct.",
+        "off": "Off",
+        "urlField": "Solver URL"
+      },
+      "test": "Test",
+      "testConnection": "Test connection"
+    },
+    "pageTitles": {
+      "books": "Books · Settings",
+      "general": "General · Settings",
+      "infrastructure": "Infrastructure · Settings",
+      "movies": "Movies · Settings",
+      "music": "Music · Settings",
+      "tv": "TV · Settings",
+      "users": "Users · Settings"
+    },
+    "save": "Save",
+    "sections": {
+      "general": "General",
+      "infrastructure": "Infrastructure",
+      "users": "Users"
+    },
+    "sectionsAria": "Settings sections",
+    "tabs": {
+      "adminOnly": "Only admins can change these settings.",
+      "books": {
+        "namingTitle": "Edition file names"
+      },
+      "movies": {
+        "namingTitle": "Movie file names"
+      },
+      "music": {
+        "namingTitle": "Track file names"
+      },
+      "naming": {
+        "format": "Format",
+        "invalidFormat": "That format is not valid.",
+        "previewLabel": "Preview:",
+        "rendering": "Rendering…",
+        "resetToDefault": "Reset to default",
+        "saved": "Format saved.",
+        "saveFormat": "Save format"
+      },
+      "qualityProfiles": {
+        "add": "Add profile",
+        "addTitle": "Add profile",
+        "allAdded": "Every catalog {{item}} is allowed.",
+        "allowedList": "Allowed {{item}} — best first",
+        "defaultBadge": "default",
+        "deleteConsequence": "Items using this profile will switch to the default profile.",
+        "editTitle": "Edit {{name}}",
+        "moveDown": "Down",
+        "moveUp": "Up",
+        "needOne": "Add at least one {{item}} — grading needs a non-empty allow-list.",
+        "noUpgrades": "No automatic upgrades",
+        "remove": "Remove",
+        "title": "Quality profiles",
+        "upgradeLabel": "Upgrade when a better version appears",
+        "upgradesAllowed": "Upgrades allowed",
+        "wordFormat": "format",
+        "wordFormatPlural": "formats",
+        "wordQuality": "quality",
+        "wordQualityPlural": "qualities"
+      },
+      "tv": {
+        "attributionDescription": "Some libraries store episode files without a parent series folder. When enabled, TV import recovers the series name from the filename — the part before the episode token — for those items only. Your media server’s own series data always takes precedence, so a well-organized library is unaffected. Changes apply on the next import.",
+        "attributionSaved": "Setting saved.",
+        "attributionSwitch": "Use file names as a fallback",
+        "attributionTitle": "Match episodes by file name",
+        "namingTitle": "Episode file names"
+      }
+    },
+    "title": "Settings",
+    "users": {
+      "account": {
+        "change": "Change password",
+        "changed": "Password changed.",
+        "confirmPassword": "Confirm new password",
+        "currentPassword": "Current password",
+        "newPassword": "New password",
+        "passwordMismatch": "The new passwords do not match.",
+        "passwordNote": "Rotating your password signs out every other device — you stay signed in here.",
+        "title": "Account"
+      },
+      "add": "Add user",
+      "addTitle": "Add user",
+      "adminOnly": "Only admins can manage users.",
+      "cannotDeleteSelf": "You cannot delete your own account.",
+      "create": "Create user",
+      "deleteConsequence": "Their API tokens and active sessions will also be removed.",
+      "joined": "Joined {{date}}",
+      "passwordField": "Password",
+      "roleField": "Role",
+      "roleFor": "Role for {{username}}",
+      "title": "Users",
+      "usernameField": "Username",
+      "you": "you"
+    }
   },
   "signIn": {
     "errors": {

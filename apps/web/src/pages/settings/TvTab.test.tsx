@@ -102,7 +102,7 @@ describe('TvTab', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole('switch', {
-        name: 'Use filename as series attribution fallback',
+        name: 'Use file names as a fallback',
         checked: false,
       }),
     ).toBeInTheDocument();
@@ -112,11 +112,9 @@ describe('TvTab', () => {
     vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
     renderTvTab();
 
-    expect(await screen.findByText('Only admins can manage quality profiles.')).toBeInTheDocument();
-    expect(screen.getByText('Only admins can configure episode naming.')).toBeInTheDocument();
     expect(
-      screen.getByText('Only admins can configure series attribution.'),
-    ).toBeInTheDocument();
+      await screen.findAllByText('Only admins can change these settings.'),
+    ).toHaveLength(3);
     expect(screen.queryByText('HD-1080p')).not.toBeInTheDocument();
   });
 

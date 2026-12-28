@@ -1,18 +1,31 @@
 // Shared naming-format manager (issue #206) — one parameterized component
 // replacing the four near-copies (episode #111/#112, movie #38, music #42,
-// books #46). The debounce, format-override and dirty-state mechanics are
+// books #46), redesigned by #598 (docs/design/settings-tv.webp): the format
+// field, its token chips, the live preview and the save/reset buttons in one
+// section. The debounce, format-override and dirty-state mechanics are
 // identical across modules (#112); only the vocabulary, the API surface and
 // the preview-entity resolution differ, and those live in module-config.ts.
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../../components/Button';
+import { TextField } from '../../components/fields';
 import type { NamingConfig, NamingPreview } from './module-config';
-import { inputClass, labelClass, secondaryButtonClass } from './helpers';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
+import { SettingsSection } from './SettingsSection';
 
 /** Naming-preview debounce (ms) — renders the in-progress format live (#112). */
 const NAMING_PREVIEW_DEBOUNCE_MS = 300;
 
-export function NamingManager<TLibrary>({ config }: { config: NamingConfig<TLibrary> }) {
+export function NamingManager<TLibrary>({
+  config,
+  title,
+}: {
+  config: NamingConfig<TLibrary>;
+  /** The section heading — module wording lives with the tab's locale keys. */
+  title: string;
+}) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const naming = useQuery({ queryKey: config.queryKey, queryFn: config.load });
   // The preview needs a tracked entity to render against; the module page's
@@ -24,7 +37,7 @@ export function NamingManager<TLibrary>({ config }: { config: NamingConfig<TLibr
   });
   const firstEntityId =
     library.data !== undefined ? config.previewSource.firstEntityId(library.data) : null;
-  // Music/books walk a detail chain (artist→album→track, author→book→
+  // Music/books walk a detail chain (artist→album→track, author→
   // edition) because their grids only carry the top level; TV/movies
   // preview the first library item directly.
   const resolve = config.previewSource.resolveEntity;
@@ -108,97 +121,84 @@ export function NamingManager<TLibrary>({ config }: { config: NamingConfig<TLibr
   const dirty = parsed.ok && parsed.format !== storedFormat;
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-zinc-400">{config.description}</p>
+    <SettingsSection title={title} description={config.description}>
       {naming.isError && (
         <ErrorMessage>{config.errorText(naming.error)}</ErrorMessage>
       )}
 
-      <div>
-        <label htmlFor={config.inputId} className={labelClass}>
-          Format
-        </label>
-        <input
-          id={config.inputId}
-          value={effectiveFormat}
-          onChange={(event) => updateFormat(event.target.value)}
-          maxLength={config.maxLength}
-          spellCheck={false}
-          className={`${inputClass} font-mono`}
-        />
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
+      <div className="max-w-[75ch] space-y-3">
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="min-w-0 flex-1 basis-64">
+            <TextField
+              label={t('settings.tabs.naming.format')}
+              value={effectiveFormat}
+              onChange={(event) => updateFormat(event.target.value)}
+              maxLength={config.maxLength}
+              spellCheck={false}
+            />
+          </div>
+          <Button
+            variant="accent"
+            disabled={!dirty || saveMutation.isPending}
+            onClick={handleSave}
+          >
+            {t('settings.tabs.naming.saveFormat')}
+          </Button>
+          <Button onClick={() => updateFormat(config.defaultFormat)}>
+            {t('settings.tabs.naming.resetToDefault')}
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
           {config.placeholders.map((token) => (
             <button
               key={token}
               type="button"
-              className="rounded-full border border-zinc-700 px-2 py-0.5 font-mono text-xs text-zinc-300 transition hover:bg-zinc-800"
+              className="rounded-full bg-raised px-2.5 py-1 font-mono text-xs text-ink-soft motion-safe:transition-colors hover:bg-line-control/50"
               onClick={() => updateFormat(`${effectiveFormat}${token}`)}
             >
               {token}
             </button>
           ))}
         </div>
+
         {editedFormat !== null && !parsed.ok && (
-          <p className="mt-1.5 text-sm text-amber-400">
-            {config.formatIssueText(parsed) ?? 'That format is not valid.'}
+          <p className="text-sm text-problem">
+            {config.formatIssueText(parsed) ?? t('settings.tabs.naming.invalidFormat')}
           </p>
         )}
-      </div>
 
-      <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-4 py-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-          Live preview
-        </p>
-        {previewEntityId === null ? (
-          <p className="text-sm text-zinc-500">
-            {previewLoading
-              ? config.previewSource.loadingText
-              : config.previewSource.emptyText}
-          </p>
-        ) : preview !== null ? (
-          <div className="space-y-1">
-            <p className="break-all font-mono text-sm text-zinc-200">
-              {preview.path ?? preview.fileName}
+        <div className="rounded-lg border border-line bg-surface px-4 py-3">
+          {previewEntityId === null ? (
+            <p className="text-sm text-ink-muted">
+              {previewLoading
+                ? config.previewSource.loadingText
+                : config.previewSource.emptyText}
             </p>
-            {preview.path === null && (
-              <p className="text-xs text-zinc-500">{config.previewSource.noFolderText}</p>
-            )}
-          </div>
-        ) : previewError !== null ? (
-          <ErrorMessage>{previewError}</ErrorMessage>
-        ) : (
-          <p className="text-sm text-zinc-500">Rendering…</p>
-        )}
+          ) : preview !== null ? (
+            <div className="space-y-1">
+              <p className="break-all text-sm text-ink">
+                <span className="font-semibold">
+                  {t('settings.tabs.naming.previewLabel')}
+                </span>{' '}
+                <span className="font-mono">{preview.path ?? preview.fileName}</span>
+              </p>
+              {preview.path === null && (
+                <p className="text-xs text-ink-muted">{config.previewSource.noFolderText}</p>
+              )}
+            </div>
+          ) : previewError !== null ? (
+            <ErrorMessage>{previewError}</ErrorMessage>
+          ) : (
+            <p className="text-sm text-ink-muted">{t('settings.tabs.naming.rendering')}</p>
+          )}
+        </div>
       </div>
 
-      {error && (
-        <ErrorMessage>
-          {error}
-        </ErrorMessage>
-      )}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
       {saved && (
-        <SuccessMessage>
-          Format saved.
-        </SuccessMessage>
+        <SuccessMessage>{t('settings.tabs.naming.saved')}</SuccessMessage>
       )}
-
-      <div className="flex gap-2">
-        <button
-          type="button"
-          disabled={!dirty || saveMutation.isPending}
-          onClick={handleSave}
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-        >
-          Save format
-        </button>
-        <button
-          type="button"
-          className={secondaryButtonClass}
-          onClick={() => updateFormat(config.defaultFormat)}
-        >
-          Reset to default
-        </button>
-      </div>
-    </div>
+    </SettingsSection>
   );
 }

@@ -113,7 +113,7 @@ describe('ApiTokensManager (#221)', () => {
     renderManager();
 
     await user.click(await screen.findByRole('button', { name: 'New token' }));
-    await user.type(screen.getByLabelText('Token name'), 'New agent');
+    await user.type(screen.getByLabelText('Name'), 'New agent');
     await user.click(screen.getByRole('button', { name: 'Create token' }));
 
     // React Query hands the mutation context to mutationFn as a second
@@ -138,7 +138,7 @@ describe('ApiTokensManager (#221)', () => {
     renderManager();
 
     await user.click(await screen.findByRole('button', { name: 'New token' }));
-    await user.type(screen.getByLabelText('Token name'), 'One too many');
+    await user.type(screen.getByLabelText('Name'), 'One too many');
     await user.click(screen.getByRole('button', { name: 'Create token' }));
 
     expect(await screen.findByText(/limit of 25 tokens per user/)).toBeInTheDocument();
@@ -156,7 +156,7 @@ describe('ApiTokensManager (#221)', () => {
     renderManager();
 
     await user.click(await screen.findByRole('button', { name: 'New token' }));
-    await user.type(screen.getByLabelText('Token name'), 'One too many');
+    await user.type(screen.getByLabelText('Name'), 'One too many');
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     expect(await screen.findByText(/limit of 25 tokens per user/)).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Delete' }));
@@ -167,7 +167,9 @@ describe('ApiTokensManager (#221)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     expect(await screen.findByText(/limit of 25 tokens per user/)).toBeInTheDocument();
+    // Cancelling with a filled name asks before discarding the form.
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(screen.queryByText(/limit of 25 tokens per user/)).not.toBeInTheDocument();
   });
 
@@ -179,7 +181,7 @@ describe('ApiTokensManager (#221)', () => {
     renderManager();
 
     await user.click(await screen.findByRole('button', { name: 'New token' }));
-    await user.type(screen.getByLabelText('Token name'), 'New agent');
+    await user.type(screen.getByLabelText('Name'), 'New agent');
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     expect(await screen.findByText(PLAINTEXT)).toBeInTheDocument();
 
@@ -230,7 +232,9 @@ describe('ApiTokensManager (#221)', () => {
     await user.click(await screen.findByRole('button', { name: 'All users' }));
 
     expect(await screen.findByText('Viewer token')).toBeInTheDocument();
-    expect(screen.getByText('viewer')).toBeInTheDocument();
+    // The username mapping lands with the admin-only users query, which
+    // resolves after the token row itself.
+    expect(await screen.findByText('viewer')).toBeInTheDocument();
     expect(vi.mocked(api.apiTokens)).toHaveBeenLastCalledWith('all');
   });
 

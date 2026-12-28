@@ -9,13 +9,15 @@ import type { ReactNode } from 'react';
 import { MediaServersManager } from './MediaServersManager';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { api } from '../../lib/api';
-import type { DownloadClientDto, MediaServerDto } from '@mediarr/shared';
+import { AuthProvider } from '../../lib/auth';
+import type { DownloadClientDto, MediaServerDto, UserDto } from '@mediarr/shared';
 
 vi.mock('../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api')>();
   return {
     ...actual,
     api: {
+      me: vi.fn(),
       mediaServers: vi.fn(),
       updateMediaServer: vi.fn(),
       testMediaServer: vi.fn(),
@@ -30,6 +32,12 @@ vi.mock('../../lib/api', async (importOriginal) => {
 });
 
 const TS = '2026-12-18T00:00:00.000Z';
+const ADMIN: UserDto = {
+  id: 'u1',
+  username: 'admin',
+  role: 'admin',
+  createdAt: TS,
+};
 const REENTER = 'Changing the URL or type requires entering the username and password again.';
 
 const CLIENT: DownloadClientDto = {
@@ -57,7 +65,11 @@ const HEALTHY = { ok: true, version: '5.0.2', checkedAt: TS };
 async function openEdit(manager: ReactNode) {
   const user = userEvent.setup();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={queryClient}>{manager}</QueryClientProvider>);
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>{manager}</AuthProvider>
+    </QueryClientProvider>,
+  );
   await user.click(await screen.findByRole('button', { name: 'Edit' }));
   return user;
 }
@@ -68,6 +80,7 @@ function testButton() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.downloadClients).mockResolvedValue([CLIENT]);
   vi.mocked(api.downloadClientDefaults).mockResolvedValue({
     defaultClients: { tv: null, movies: null, music: null, books: null },
@@ -174,7 +187,9 @@ describe.each([
       }),
     );
     const user = await openEdit(manager);
-    expect(screen.getByText('Alpha is unhealthy.', { exact: false })).toBeInTheDocument();
+    // The row's persisted health line is the unhealthy signal both the old
+    // and the redesigned manager render ("Unhealthy — …").
+    expect(screen.getByText(/Unhealthy/)).toBeInTheDocument();
 
     await user.click(testButton());
     await waitFor(() => expect(testButton()).toBeDisabled());
@@ -185,10 +200,8 @@ describe.each([
 
     healthyList();
     finish({ ok: true });
-    expect(await screen.findByText('Connected')).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByText('Alpha is unhealthy.', { exact: false })).not.toBeInTheDocument(),
-    );
+    expect(await screen.findByText(/Healthy/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/Unhealthy/)).not.toBeInTheDocument());
     expect(testButton()).toBeEnabled();
   });
 
@@ -206,9 +219,7 @@ describe.each([
 
     healthyList();
     finish({ ok: true });
-    await waitFor(() =>
-      expect(screen.queryByText('Alpha is unhealthy.', { exact: false })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText(/Unhealthy/)).not.toBeInTheDocument());
   });
 });
 

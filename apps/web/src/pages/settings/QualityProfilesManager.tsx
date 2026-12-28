@@ -1,32 +1,36 @@
 // Shared quality-profile manager (issue #206) — one parameterized component
 // replacing the four near-copies (TV #109/#112, movies #37/#38, music
-// #41/#42, books #45/#46). The per-module API surface, query keys, quality
-// vocabulary and wording live in module-config.ts; the wire behavior —
-// including the seeded default's delete protection — is unchanged from the
-// originals.
-import { useState, type FormEvent } from 'react';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+// #41/#42, books #45/#46), redesigned by #598: hairline rows and the editor
+// in a dialog with an unsaved-changes guard (docs/design/settings-tv.webp).
+// The per-module API surface, query keys, quality vocabulary and wording
+// live in module-config.ts; the wire behavior — including the seeded
+// default's delete protection — is unchanged from the originals.
+import { useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
+import { Dialog } from '../../components/Dialog';
+import { Switch } from '../../components/Switch';
+import { TextField } from '../../components/fields';
 import type { ProfileFields, QualityProfilesConfig } from './module-config';
-import { inputClass, labelClass, secondaryButtonClass } from './helpers';
 import { ErrorMessage } from '../../components/Message';
-import { useFormFocus } from '../../lib/form-focus';
+import { SettingsRow, SettingsSection } from './SettingsSection';
+import { useDiscardGuard } from './DiscardChanges';
+import { useSettingsFocus } from './settings-focus';
 
 export function QualityProfilesManager<
   TProfile extends ProfileFields<TQuality>,
   TQuality,
   TRequest,
 >({ config }: { config: QualityProfilesConfig<TProfile, TQuality, TRequest> }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const profiles = useQuery({ queryKey: config.queryKey, queryFn: config.list });
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<TProfile | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  // Switching rows remounts the form, which would drop the pending save's
-  // error and list refetch — so Edit waits for the save to settle.
-  const savePending = useIsMutating({ mutationKey: ['save', ...config.queryKey] }) > 0;
-  const formFocus = useFormFocus(editing?.id ?? (showForm ? 'new' : null), savePending);
+  const { addButtonRef, editButtonRef, returnFocus } = useSettingsFocus();
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => config.remove(id),
@@ -38,110 +42,108 @@ export function QualityProfilesManager<
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-zinc-400">{config.description}</p>
-      {profiles.isError && (
-        <ErrorMessage>{config.errorText(profiles.error)}</ErrorMessage>
-      )}
-
-      <ul className="space-y-2">
-        {profiles.data?.map((profile) => (
-          <li
-            key={profile.id}
-            className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-zinc-100">{profile.name}</span>
-                {profile.isDefault && (
-                  <span className="rounded-full bg-indigo-950 px-2 py-0.5 text-xs text-indigo-300">
-                    default
-                  </span>
-                )}
-                {profile.upgradeAllowed && (
-                  <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
-                    upgrades allowed
-                  </span>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={secondaryButtonClass}
-                  disabled={savePending}
-                  onClick={(event) => {
-                    formFocus.openedFrom(event.currentTarget);
-                    setActionError(null);
-                    setShowForm(false);
-                    setEditing(profile);
-                  }}
-                >
-                  Edit
-                </button>
-                {!profile.isDefault && (
-                  <ConfirmDeleteButton
-                    itemName={profile.name}
-                    consequence="Items using this profile will switch to the default profile."
-                    disabled={deleteMutation.isPending}
-                    onConfirm={() => {
-                      setActionError(null);
-                      deleteMutation.mutate(profile.id, {
-                        onSuccess: () =>
-                          queryClient.invalidateQueries({ queryKey: config.queryKey }),
-                        onError: (error) => setActionError(config.errorText(error)),
-                      });
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-            <ul className="mt-2 flex flex-wrap gap-1.5">
-              {profile.qualities.map((quality) => (
-                <li
-                  key={config.qualityKey(quality)}
-                  className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300"
-                >
-                  {config.qualityLabel(quality)}
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
-
-      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
-
-      {showForm || editing ? (
-        // Keyed by the edited row: the form seeds its state from `initial`
-        // once, so switching Edit targets must remount it (#279).
-        <div ref={formFocus.formRef}>
-          <QualityProfileForm
-            key={editing?.id ?? 'new'}
-            config={config}
-            initial={editing}
-            onSaved={closeForm}
-            onCancel={closeForm}
-          />
-        </div>
-      ) : (
-        <button
-          ref={formFocus.addButtonRef}
-          type="button"
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500"
+    <SettingsSection
+      title={t('settings.tabs.qualityProfiles.title')}
+      action={
+        <Button
+          ref={addButtonRef}
+          // Hidden, not unmounted, while the dialog is up: the button has to
+          // still exist to take the focus back on close (#392), but a hidden
+          // control is out of the accessibility tree, so it never doubles the
+          // dialog's same-named submit.
+          hidden={showForm}
           onClick={() => {
-            formFocus.openedFrom(null);
             setActionError(null);
             setShowForm(true);
           }}
         >
-          {config.addLabel}
-        </button>
+          {t('settings.tabs.qualityProfiles.add')}
+        </Button>
+      }
+    >
+      {profiles.isError && (
+        <ErrorMessage>{config.errorText(profiles.error)}</ErrorMessage>
       )}
-    </div>
+
+      <div>
+        {profiles.data?.map((profile) => {
+          const labels = profile.qualities
+            .map((quality) => config.qualityLabel(quality))
+            .filter((label): label is string => label !== null);
+          return (
+            <SettingsRow
+              key={profile.id}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  {profile.name}
+                  {profile.isDefault && (
+                    <span className="rounded-full bg-raised px-2 py-0.5 text-xs text-ink-soft">
+                      {t('settings.tabs.qualityProfiles.defaultBadge')}
+                    </span>
+                  )}
+                </span>
+              }
+              meta={
+                <>
+                  {labels.join(', then ')}
+                  {` · ${
+                    profile.upgradeAllowed
+                      ? t('settings.tabs.qualityProfiles.upgradesAllowed')
+                      : t('settings.tabs.qualityProfiles.noUpgrades')
+                  }`}
+                </>
+              }
+              actions={
+                <>
+                  <Button
+                    ref={profile.id === editing?.id ? editButtonRef : undefined}
+                    onClick={() => {
+                      setActionError(null);
+                      setShowForm(false);
+                      setEditing(profile);
+                    }}
+                  >
+                    {t('settings.edit')}
+                  </Button>
+                  {!profile.isDefault && (
+                    <ConfirmDeleteButton
+                      itemName={profile.name}
+                      consequence={t('settings.tabs.qualityProfiles.deleteConsequence')}
+                      disabled={deleteMutation.isPending}
+                      onConfirm={() => {
+                        setActionError(null);
+                        deleteMutation.mutate(profile.id, {
+                          onSuccess: () =>
+                            queryClient.invalidateQueries({ queryKey: config.queryKey }),
+                          onError: (error) => setActionError(config.errorText(error)),
+                        });
+                      }}
+                    />
+                  )}
+                </>
+              }
+            />
+          );
+        })}
+      </div>
+
+      {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
+
+      {(showForm || editing !== null) && (
+        <QualityProfileDialog
+          key={editing?.id ?? 'new'}
+          config={config}
+          initial={editing}
+          onSaved={closeForm}
+          onClose={closeForm}
+          returnFocus={returnFocus}
+        />
+      )}
+    </SettingsSection>
   );
 }
 
-function QualityProfileForm<
+function QualityProfileDialog<
   TProfile extends ProfileFields<TQuality>,
   TQuality,
   TRequest,
@@ -149,18 +151,23 @@ function QualityProfileForm<
   config,
   initial,
   onSaved,
-  onCancel,
+  onClose,
+  returnFocus,
 }: {
   config: QualityProfilesConfig<TProfile, TQuality, TRequest>;
   initial: TProfile | null;
   onSaved: () => void;
-  onCancel: () => void;
+  onClose: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [name, setName] = useState(initial?.name ?? '');
   const [qualities, setQualities] = useState<TQuality[]>(initial?.qualities ?? []);
   const [upgradeAllowed, setUpgradeAllowed] = useState(initial?.upgradeAllowed ?? true);
   const [error, setError] = useState<string | null>(null);
+  const dirtyRef = useRef(false);
+  const guard = useDiscardGuard(() => dirtyRef.current, onClose);
 
   const saveMutation = useMutation({
     mutationKey: ['save', ...config.queryKey],
@@ -176,6 +183,7 @@ function QualityProfileForm<
       {
         onSuccess: () => {
           queryClient.invalidateQueries({ queryKey: config.queryKey });
+          dirtyRef.current = false;
           onSaved();
         },
         onError: (err) => setError(config.errorText(err)),
@@ -187,122 +195,123 @@ function QualityProfileForm<
   const available = config.catalogQualities().filter(
     (quality) => !selected.has(config.qualityKey(quality)),
   );
+  // The module vocabulary as words for the sentences around it.
+  const noun =
+    config.itemNoun === 'quality'
+      ? t('settings.tabs.qualityProfiles.wordQuality')
+      : t('settings.tabs.qualityProfiles.wordFormat');
+  const nounPlural =
+    config.itemNoun === 'quality'
+      ? t('settings.tabs.qualityProfiles.wordQualityPlural')
+      : t('settings.tabs.qualityProfiles.wordFormatPlural');
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-4 rounded-lg border border-zinc-800 bg-zinc-900 p-4"
-    >
-      <h3 className="text-sm font-semibold text-zinc-200">
-        {initial ? `Edit ${initial.name}` : config.addLabel}
-      </h3>
+    <>
+      <Dialog
+        title={
+          initial !== null
+            ? t('settings.tabs.qualityProfiles.editTitle', { name: initial.name })
+            : t('settings.tabs.qualityProfiles.addTitle')
+        }
+        onClose={guard.requestClose}
+        returnFocus={returnFocus}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4" onInput={() => { dirtyRef.current = true; }}>
+          <TextField
+            label={t('settings.fields.name')}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength={100}
+          />
 
-      <div>
-        <label htmlFor={config.nameInputId} className={labelClass}>
-          Name
-        </label>
-        <input
-          id={config.nameInputId}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-          maxLength={100}
-          className={inputClass}
-        />
-      </div>
-
-      <div>
-        <span className={labelClass}>Allowed {config.itemNoun}s — best first</span>
-        {qualities.length === 0 ? (
-          <p className="text-sm text-amber-400">
-            Add at least one {config.itemNoun} — grading needs a non-empty allow-list.
-          </p>
-        ) : (
-          <ol className="space-y-1">
-            {qualities.map((quality, index) => {
-              const label = config.qualityLabel(quality) ?? '';
-              return (
-                <li
-                  key={config.qualityKey(quality)}
-                  className="flex items-center justify-between gap-2 rounded-md bg-zinc-800/60 px-3 py-1.5"
-                >
-                  <span className="text-sm text-zinc-200">{label}</span>
-                  <span className="flex gap-1">
-                    <button
-                      type="button"
-                      aria-label={`Move ${label} up`}
-                      disabled={index === 0}
-                      className={secondaryButtonClass}
-                      onClick={() => setQualities((list) => config.moveQuality(list, index, -1))}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Move ${label} down`}
-                      disabled={index === qualities.length - 1}
-                      className={secondaryButtonClass}
-                      onClick={() => setQualities((list) => config.moveQuality(list, index, 1))}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${label}`}
-                      className={secondaryButtonClass}
-                      onClick={() => setQualities((list) => config.removeQuality(list, quality))}
-                    >
-                      ✕
-                    </button>
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {available.map((quality) => (
-            <button
-              key={config.qualityKey(quality)}
-              type="button"
-              className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 transition hover:bg-zinc-800"
-              onClick={() => setQualities((list) => config.addQuality(list, quality))}
-            >
-              + {config.qualityLabel(quality)}
-            </button>
-          ))}
-          {available.length === 0 && (
-            <span className="text-xs text-zinc-500">
-              Every catalog {config.itemNoun} is allowed.
+          <div className="space-y-2">
+            <span className="block text-[15px] font-medium text-ink-soft">
+              {t('settings.tabs.qualityProfiles.allowedList', { item: nounPlural })}
             </span>
-          )}
-        </div>
-      </div>
+            {qualities.length === 0 ? (
+              <p className="text-sm text-problem">
+                {t('settings.tabs.qualityProfiles.needOne', { item: noun })}
+              </p>
+            ) : (
+              <ol className="space-y-1.5">
+                {qualities.map((quality, index) => {
+                  const label = config.qualityLabel(quality) ?? '';
+                  return (
+                    <li
+                      key={config.qualityKey(quality)}
+                      className="flex items-center justify-between gap-2 rounded-md bg-raised px-3 py-2"
+                    >
+                      <span className="text-sm text-ink">
+                        {index + 1}. {label}
+                      </span>
+                      <span className="flex gap-1.5">
+                        <Button
+                          disabled={index === 0}
+                          onClick={() => setQualities((list) => config.moveQuality(list, index, -1))}
+                        >
+                          {t('settings.tabs.qualityProfiles.moveUp')}
+                        </Button>
+                        <Button
+                          disabled={index === qualities.length - 1}
+                          onClick={() => setQualities((list) => config.moveQuality(list, index, 1))}
+                        >
+                          {t('settings.tabs.qualityProfiles.moveDown')}
+                        </Button>
+                        <Button
+                          onClick={() => setQualities((list) => config.removeQuality(list, quality))}
+                        >
+                          {t('settings.tabs.qualityProfiles.remove')}
+                        </Button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              {available.map((quality) => (
+                <button
+                  key={config.qualityKey(quality)}
+                  type="button"
+                  className="rounded-full border border-line-control/60 px-2.5 py-1 text-xs text-ink-soft motion-safe:transition-colors hover:bg-raised"
+                  onClick={() => setQualities((list) => config.addQuality(list, quality))}
+                >
+                  + {config.qualityLabel(quality)}
+                </button>
+              ))}
+              {available.length === 0 && (
+                <span className="text-xs text-ink-muted">
+                  {t('settings.tabs.qualityProfiles.allAdded', { item: nounPlural })}
+                </span>
+              )}
+            </div>
+          </div>
 
-      <label className="flex items-center gap-2 text-sm text-zinc-300">
-        <input
-          type="checkbox"
-          checked={upgradeAllowed}
-          onChange={(event) => setUpgradeAllowed(event.target.checked)}
-          className="size-4 accent-indigo-500"
-        />
-        Allow automatic upgrades within the list
-      </label>
+          <Switch
+            label={t('settings.tabs.qualityProfiles.upgradeLabel')}
+            checked={upgradeAllowed}
+            onChange={(checked) => {
+              setUpgradeAllowed(checked);
+              dirtyRef.current = true;
+            }}
+          />
 
-      {error && <ErrorMessage>{error}</ErrorMessage>}
+          {error && <ErrorMessage>{error}</ErrorMessage>}
 
-      <div className="flex gap-2 pt-1">
-        <button
-          type="submit"
-          disabled={saveMutation.isPending || qualities.length === 0}
-          className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
-        >
-          Save
-        </button>
-        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button onClick={guard.requestClose}>{t('common.cancel')}</Button>
+            <Button
+              type="submit"
+              variant="accent"
+              disabled={saveMutation.isPending || qualities.length === 0}
+            >
+              {initial !== null ? t('settings.save') : t('settings.tabs.qualityProfiles.addTitle')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
