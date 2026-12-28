@@ -1,6 +1,7 @@
 /** Real files over real HTTP, with the request log and the traffic figures in front. */
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readdir, readlink, realpath, rm, truncate, utimes, writeFile } from 'node:fs/promises';
+import { fstatSync } from 'node:fs';
+import { mkdtemp, readdir, realpath, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import { get as httpGet, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -161,12 +162,17 @@ function paused(url: string, cookie: string): Promise<IncomingMessage> {
   });
 }
 
-/** Whether this process has the film open. */
+/** Whether this process has the film open. By inode: macOS lists open files in /dev/fd without their paths. */
 async function isOpen(): Promise<boolean> {
-  for (const fd of await readdir('/proc/self/fd')) {
-    if ((await readlink(`/proc/self/fd/${fd}`).catch(() => '')) === film) return true;
-  }
-  return false;
+  const { dev, ino } = await stat(film);
+  return (await readdir('/dev/fd')).some((fd) => {
+    try {
+      const open = fstatSync(Number(fd));
+      return open.dev === dev && open.ino === ino;
+    } catch {
+      return false; // Closed since it was listed.
+    }
+  });
 }
 
 const closes = (res: IncomingMessage) =>
