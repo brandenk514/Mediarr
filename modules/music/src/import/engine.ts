@@ -458,7 +458,7 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
     if (albumContainer !== null) {
       if (!albumLinkAttempted.has(album.id)) {
         albumLinkAttempted.add(album.id);
-        if (await store.linkAlbumMediaItem(album.id, albumContainer.id)) {
+        if (await store.linkAlbumMediaItem(album.id, albumContainer.id, albumContainer.addedAt)) {
           albumsLinked += 1;
         }
       }

@@ -1,25 +1,32 @@
-import { and, desc, eq, exists, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { editionHasFile } from '@mediarr/module-books';
+import { movieHasFile } from '@mediarr/module-movies';
+import { albumHasFile } from '@mediarr/module-music';
+import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import { MOVIE_FILE_QUALITY, type HomeFeaturedDto, type HomeTitleDto } from '@mediarr/shared';
 import { createTitleStore, type VideoRow } from '../titles/store.js';
 
 /**
- * The titles added last, per module (#587).
+ * The titles added last, per module (#587, reworked by #638).
  *
- * "Added" is the media server's date of the newest thing in a title, so a new
- * episode brings its series to the front. A title the media server has not
- * picked up yet counts from when Mediarr first saw it, as in the statistics
- * (#510). Titles without a file are not in the library and are left out.
+ * "Added" is the media server's date of the newest thing in a title, copied
+ * onto the module's own rows at link time (#638), so a new episode brings its
+ * series to the front. A title the media server has not picked up yet counts
+ * from when Mediarr first saw it, as in the statistics (#510). Titles without
+ * a file are not in the library and are left out.
  *
  * Home is opened all the time, so none of this may read a whole library. The
- * dated titles come from walking the media server's items from the newest on,
- * which stops once the row is full; the rest are read from the few rows that
- * have no media-server item. Only then are the chosen titles looked up.
+ * dated titles come from walking the module's own added_at column from the
+ * newest on — a partial index backs every walk, and it stops once the row is
+ * full; the rest are the few rows that carry a file but no date yet, read
+ * with each module's has-file rule (#638). Only then are the chosen titles
+ * looked up.
  */
 
-const { mediaItems, mediaLibraries, mediaServers } = schema;
+const { mediaServers } = schema;
 const { tvSeries, tvSeasons, tvEpisodes, movies } = schema;
-const { musicAlbums, musicTracks, bookBooks, bookEditions } = schema;
+const { musicAlbums, bookBooks, bookEditions } = schema;
 
 /** One title of a row, with what the service needs to pick the featured one. */
 export interface HomeEntry {
@@ -38,10 +45,10 @@ export interface HomeStore {
   hasMediaServer(): Promise<boolean>;
 }
 
-/** An item of the media server, as the title it belongs to. */
+/** A title with the date it was added, as the row that carries it. */
 interface Added {
   titleId: string;
-  /** Null when the media server didn't give a date. */
+  /** Null when nothing dated the title; the entry falls back to created_at. */
   addedAt: Date | null;
 }
 
@@ -50,15 +57,15 @@ const FIRST_WALK = 200;
 const WALK_GROWTH = 10;
 
 /**
- * Of the titles with a file the media server doesn't have, only this many are
- * checked for others it does have. The limit also keeps Postgres from
- * checking every title in the library first.
+ * Of the titles that carry a file but no date yet, only this many are read.
+ * The limit also keeps Postgres from checking every title in the library
+ * first.
  */
 const UNLINKED_WALK = 1000;
 
 /**
- * The newest `count` titles of one library. A walk that ends in one long
- * season holds too few titles, so it is repeated further down the library.
+ * The newest `count` titles of one module. A walk that ends in one long
+ * season holds too few titles, so it is repeated further down the ordering.
  */
 export async function newestTitles(
   walk: (limit: number) => Promise<Added[]>,
@@ -90,6 +97,15 @@ export function mergeNewest(lists: Added[][], count: number): Added[] {
   return [...titles.values()].sort((a, b) => time(b.addedAt) - time(a.addedAt)).slice(0, count);
 }
 
+/**
+ * The order of the dated walks, spelled as the added_at indexes are built.
+ * A plain `desc` means nulls first: Postgres then sorts the whole table, even
+ * though the walks leave the nulls out.
+ */
+function newestFirst(addedAt: AnyColumn): SQL {
+  return sql`${addedAt} desc nulls last`;
+}
+
 /** Null for a title that can't be featured, for lack of a backdrop. */
 function featuredFrom<Kind extends 'series' | 'movie'>(
   row: VideoRow<Kind>,
@@ -104,24 +120,17 @@ export function createHomeStore(db: MediarrDb): HomeStore {
   const titles = createTitleStore(db);
 
   /**
-   * The newest titles of a module. `walk` lists one library's items from the
-   * newest on; `unlinked` lists the titles without a media-server item.
+   * The newest titles of a module (#638): `walk` lists the module's own rows
+   * that carry a date from the newest on; `undated` lists the titles that
+   * carry a file but no date yet.
    */
   async function newest(
-    moduleId: string,
     count: number,
-    walk: (libraryId: string, limit: number) => Promise<Added[]>,
-    unlinked: (limit: number) => Promise<Added[]>,
+    walk: (limit: number) => Promise<Added[]>,
+    undated: (limit: number) => Promise<Added[]>,
   ): Promise<Added[]> {
-    const libraries = await db
-      .select({ id: mediaLibraries.id })
-      .from(mediaLibraries)
-      .where(eq(mediaLibraries.moduleId, moduleId));
-    const lists = await Promise.all([
-      unlinked(count),
-      ...libraries.map(({ id }) => newestTitles((limit) => walk(id, limit), count)),
-    ]);
-    return mergeNewest(lists, count);
+    const [dated, rest] = await Promise.all([newestTitles(walk, count), undated(count)]);
+    return mergeNewest([dated, rest], count);
   }
 
   /** The chosen titles with their details, in the order they were chosen. */
@@ -139,10 +148,10 @@ export function createHomeStore(db: MediarrDb): HomeStore {
     });
   }
 
-  // Matches the index on (media_library_id, added_at), null dates included.
-  const newestItemFirst = sql`${mediaItems.addedAt} desc nulls last`;
-
-  /** Seasons with an episode to watch, per series; specials are no season. */
+  /**
+   * Seasons with an episode to watch — #638's has-file rule — per series;
+   * specials are no season.
+   */
   async function seasonCounts(seriesIds: string[]) {
     const rows = await db
       .select({
@@ -155,7 +164,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
         and(
           inArray(tvSeasons.seriesId, seriesIds),
           gt(tvSeasons.seasonNumber, 0),
-          or(isNotNull(tvEpisodes.filePath), isNotNull(tvEpisodes.mediaItemId)),
+          tvEpisodeHasFile(),
         ),
       )
       .groupBy(tvSeasons.seriesId);
@@ -165,16 +174,16 @@ export function createHomeStore(db: MediarrDb): HomeStore {
   return {
     async recentSeries(count) {
       const added = await newest(
-        'tv',
         count,
-        (libraryId, limit) =>
+        // The dated walk: the newest linked episodes on, along the partial
+        // index on added_at — a series counts from its newest episode's date.
+        (limit) =>
           db
-            .select({ titleId: tvSeasons.seriesId, addedAt: mediaItems.addedAt })
-            .from(mediaItems)
-            .innerJoin(tvEpisodes, eq(tvEpisodes.mediaItemId, mediaItems.id))
+            .select({ titleId: tvSeasons.seriesId, addedAt: tvEpisodes.addedAt })
+            .from(tvEpisodes)
             .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
-            .where(eq(mediaItems.mediaLibraryId, libraryId))
-            .orderBy(newestItemFirst)
+            .where(isNotNull(tvEpisodes.addedAt))
+            .orderBy(newestFirst(tvEpisodes.addedAt))
             .limit(limit),
         (limit) => {
           const withFile = db
@@ -182,17 +191,17 @@ export function createHomeStore(db: MediarrDb): HomeStore {
             .from(tvEpisodes)
             .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
             .innerJoin(tvSeries, eq(tvSeries.id, tvSeasons.seriesId))
-            .where(and(isNull(tvEpisodes.mediaItemId), isNotNull(tvEpisodes.filePath)))
+            .where(and(tvEpisodeHasFile(), isNull(tvEpisodes.addedAt)))
             .orderBy(desc(tvSeries.createdAt))
             .limit(UNLINKED_WALK)
             .as('with_file');
           return db
             .select({ titleId: withFile.titleId, addedAt: withFile.addedAt })
             .from(withFile)
-            // One linked episode is enough to date the whole series.
+            // One dated episode is enough to date the whole series.
             .where(sql`not exists (
               select 1 from tv_seasons s join tv_episodes e on e.season_id = s.id
-              where s.series_id = ${withFile.titleId} and e.media_item_id is not null
+              where s.series_id = ${withFile.titleId} and e.added_at is not null
             )`)
             .orderBy(desc(withFile.addedAt))
             .limit(limit);
@@ -208,21 +217,19 @@ export function createHomeStore(db: MediarrDb): HomeStore {
 
     async recentMovies(count) {
       const added = await newest(
-        'movies',
         count,
-        (libraryId, limit) =>
+        (limit) =>
           db
-            .select({ titleId: movies.id, addedAt: mediaItems.addedAt })
-            .from(mediaItems)
-            .innerJoin(movies, eq(movies.mediaItemId, mediaItems.id))
-            .where(eq(mediaItems.mediaLibraryId, libraryId))
-            .orderBy(newestItemFirst)
+            .select({ titleId: movies.id, addedAt: movies.addedAt })
+            .from(movies)
+            .where(isNotNull(movies.addedAt))
+            .orderBy(newestFirst(movies.addedAt))
             .limit(limit),
         (limit) =>
           db
             .select({ titleId: movies.id, addedAt: movies.createdAt })
             .from(movies)
-            .where(and(isNull(movies.mediaItemId), isNotNull(movies.filePath)))
+            .where(and(movieHasFile(), isNull(movies.addedAt)))
             .orderBy(desc(movies.createdAt))
             .limit(limit),
       );
@@ -238,36 +245,19 @@ export function createHomeStore(db: MediarrDb): HomeStore {
 
     async recentAlbums(count) {
       const added = await newest(
-        'music',
         count,
-        (libraryId, limit) =>
+        (limit) =>
           db
-            .select({ titleId: musicAlbums.id, addedAt: mediaItems.addedAt })
-            .from(mediaItems)
-            .innerJoin(musicAlbums, eq(musicAlbums.mediaItemId, mediaItems.id))
-            .where(eq(mediaItems.mediaLibraryId, libraryId))
-            .orderBy(newestItemFirst)
+            .select({ titleId: musicAlbums.id, addedAt: musicAlbums.addedAt })
+            .from(musicAlbums)
+            .where(isNotNull(musicAlbums.addedAt))
+            .orderBy(newestFirst(musicAlbums.addedAt))
             .limit(limit),
         (limit) =>
           db
             .select({ titleId: musicAlbums.id, addedAt: musicAlbums.createdAt })
             .from(musicAlbums)
-            .where(
-              and(
-                isNull(musicAlbums.mediaItemId),
-                exists(
-                  db
-                    .select({ id: musicTracks.id })
-                    .from(musicTracks)
-                    .where(
-                      and(
-                        eq(musicTracks.albumId, musicAlbums.id),
-                        or(isNotNull(musicTracks.filePath), isNotNull(musicTracks.mediaItemId)),
-                      ),
-                    ),
-                ),
-              ),
-            )
+            .where(and(albumHasFile(db), isNull(musicAlbums.addedAt)))
             .orderBy(desc(musicAlbums.createdAt))
             .limit(limit),
       );
@@ -276,31 +266,30 @@ export function createHomeStore(db: MediarrDb): HomeStore {
 
     async recentBooks(count) {
       const added = await newest(
-        'books',
         count,
-        (libraryId, limit) =>
+        (limit) =>
           db
-            .select({ titleId: bookEditions.bookId, addedAt: mediaItems.addedAt })
-            .from(mediaItems)
-            .innerJoin(bookEditions, eq(bookEditions.mediaItemId, mediaItems.id))
-            .where(eq(mediaItems.mediaLibraryId, libraryId))
-            .orderBy(newestItemFirst)
+            .select({ titleId: bookEditions.bookId, addedAt: bookEditions.addedAt })
+            .from(bookEditions)
+            .where(isNotNull(bookEditions.addedAt))
+            .orderBy(newestFirst(bookEditions.addedAt))
             .limit(limit),
         (limit) => {
           const withFile = db
             .selectDistinct({ titleId: bookBooks.id, addedAt: bookBooks.createdAt })
             .from(bookEditions)
             .innerJoin(bookBooks, eq(bookBooks.id, bookEditions.bookId))
-            .where(and(isNull(bookEditions.mediaItemId), isNotNull(bookEditions.filePath)))
+            .where(and(editionHasFile(), isNull(bookEditions.addedAt)))
             .orderBy(desc(bookBooks.createdAt))
             .limit(UNLINKED_WALK)
             .as('with_file');
           return db
             .select({ titleId: withFile.titleId, addedAt: withFile.addedAt })
             .from(withFile)
+            // One dated edition is enough to date the whole book.
             .where(sql`not exists (
               select 1 from book_editions ed
-              where ed.book_id = ${withFile.titleId} and ed.media_item_id is not null
+              where ed.book_id = ${withFile.titleId} and ed.added_at is not null
             )`)
             .orderBy(desc(withFile.addedAt))
             .limit(limit);

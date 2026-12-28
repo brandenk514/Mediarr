@@ -13,6 +13,8 @@ import { replaceSeriesTmdbId } from '../series/replace-tmdb-id.js';
 export interface TvImportItemRow {
   id: string;
   title: string;
+  /** The item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   /** Walker details (issue #86 contract); `details` is jsonb, so unknown. */
   details: Record<string, unknown> | null;
 }
@@ -47,6 +49,8 @@ export interface TvEpisodeWrite {
   /** Null when the item's title isn't this episode's own: a stored title is kept. */
   title: string | null;
   mediaItemId: string;
+  /** The linked item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   filePath: string;
   /** Graded filename quality (issue #110); null when no tokens parse. */
   quality: TvEpisodeQuality | null;
@@ -101,6 +105,7 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
         .select({
           id: schema.mediaItems.id,
           title: schema.mediaItems.title,
+          addedAt: schema.mediaItems.addedAt,
           details: schema.mediaItems.details,
         })
         .from(schema.mediaItems)
@@ -115,6 +120,7 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
       return rows.map((row) => ({
         id: row.id,
         title: row.title,
+        addedAt: row.addedAt,
         details: (row.details ?? null) as Record<string, unknown> | null,
       }));
     },
@@ -219,6 +225,9 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
           episodeNumber: row.episodeNumber,
           title: row.title,
           mediaItemId: row.mediaItemId,
+          // The link and its add date are the item's current facts — they
+          // always refresh (#638), like the path and the grade.
+          addedAt: row.addedAt,
           filePath: row.filePath,
           quality: row.quality,
         })
@@ -227,6 +236,7 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
           set: {
             ...(row.title === null ? {} : { title: row.title }),
             mediaItemId: row.mediaItemId,
+            addedAt: row.addedAt,
             filePath: row.filePath,
             quality: row.quality,
           },
@@ -251,7 +261,7 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
       for (let i = 0; i < episodeIds.length; i += CLEAR_BATCH_SIZE) {
         await db
           .update(schema.tvEpisodes)
-          .set({ mediaItemId: null, filePath: null, quality: null })
+          .set({ mediaItemId: null, addedAt: null, filePath: null, quality: null })
           .where(inArray(schema.tvEpisodes.id, episodeIds.slice(i, i + CLEAR_BATCH_SIZE)));
       }
     },

@@ -1,5 +1,6 @@
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { hasFile } from '../library/has-file.js';
 
 /**
  * Minimal persistence surface the movie metadata-refresh engine (issue
@@ -89,7 +90,7 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
           tmdbId: row.tmdbId as number,
           year: row.year,
           collectionId: row.collectionId,
-          hasFile: row.mediaItemId !== null || row.filePath !== null,
+          hasFile: hasFile(row),
         }));
     },
 

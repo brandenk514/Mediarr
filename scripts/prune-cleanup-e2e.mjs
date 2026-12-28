@@ -17,8 +17,9 @@
 // Path A asserts the linked rows lose file_path/quality and the media-item
 // link, that rows NOT linked to a pruned item keep their file state, and that
 // the real wanted/calendar stores — the ones the routes use — now include the
-// pruned rows. Paths B and C assert the rows lose only the link, keep their
-// file state in all four modules (C), and stay out of the wanted sweeps.
+// pruned rows. Paths B and C assert the rows lose only the link and its add
+// date (#638), keep their file state in all four modules (C), and stay out of
+// the wanted sweeps.
 // The container is torn down even on failure.
 //
 // Requires: a running docker daemon and built workspaces (`npm run build`).
@@ -233,6 +234,7 @@ const heatId = await seedMovie('Heat', {
   filePath: '/movies/Heat (1995)/Heat (1995).mkv',
   quality: gradedQuality,
   mediaItemId: itemHeat,
+  addedAt: new Date(now),
 });
 const goneId = await seedMovie('Gone', {
   filePath: '/movies/Gone (2000)/Gone (2000).mkv',
@@ -396,7 +398,7 @@ checkEqual('only the surviving item remains in the movies library', survivingIte
 
 step('path A — the wanted/calendar predicates pick the pruned rows up');
 const movieWanted = createMovieWantedStore(db);
-const wantedMovies = await movieWanted.listWanted(new Date(now), 40, new Set());
+const wantedMovies = await movieWanted.listWanted(new Date(now), new Date(now), 40, new Set());
 check(
   'the pruned movie is wanted again',
   wantedMovies.some((row) => row.movieId === goneId),
@@ -433,6 +435,7 @@ const libGoneId = await seedMovie('Lib Gone', {
   filePath: '/movies/Lib Gone (2020)/Lib Gone (2020).mkv',
   quality: gradedQuality,
   mediaItemId: itemB,
+  addedAt: new Date(now),
 });
 check('deleteLibrary reports the removal', await libraryStore.deleteLibrary(libB) === true);
 const libGone = await movieByTitle('Lib Gone');
@@ -443,7 +446,9 @@ checkEqual(
 );
 check('the movie keeps its quality', libGone?.quality !== null);
 checkEqual('the movie lost its media-item link', libGone?.mediaItemId, null);
-const wantedAfterB = await movieWanted.listWanted(new Date(now), 40, new Set());
+checkEqual('the movie lost its add date', libGone?.addedAt, null);
+check('a movie of another library keeps its add date', (await movieByTitle('Heat'))?.addedAt !== null);
+const wantedAfterB = await movieWanted.listWanted(new Date(now), new Date(now), 40, new Set());
 check(
   'the movie is not wanted after its library went away',
   !wantedAfterB.some((row) => row.movieId === libGoneId),
@@ -463,6 +468,7 @@ const srvGoneId = await seedMovie('Srv Gone', {
   filePath: '/movies/Srv Gone (2021)/Srv Gone (2021).mkv',
   quality: gradedQuality,
   mediaItemId: itemC,
+  addedAt: new Date(now),
 });
 const libShowsC = await seedLibrary(serverC, 'shows-c', 'show', 'tv');
 const libMusicC = await seedLibrary(serverC, 'music-c', 'artist', 'music');
@@ -473,6 +479,7 @@ const ownedAgain = async (table, id, libraryId, externalId, contentType, values)
   await db.update(table).set({ ...values, mediaItemId }).where(eq(table.id, id));
 };
 await ownedAgain(schema.tvEpisodes, episode.id, libShowsC, 'ep-c', 'episode', {
+  addedAt: new Date(now),
   filePath: '/tv/owned.mkv',
   quality: gradedQuality,
 });
@@ -481,9 +488,11 @@ await ownedAgain(schema.musicTracks, track.id, libMusicC, 'track-c', 'audio', {
   quality: { format: 'FLAC' },
 });
 await ownedAgain(schema.musicAlbums, album.id, libMusicC, 'album-c', 'musicalbum', {
+  addedAt: new Date(now),
   quality: { format: 'FLAC' },
 });
 await ownedAgain(schema.bookEditions, edition.id, libBooksC, 'ed-c', 'book', {
+  addedAt: new Date(now),
   filePath: '/books/owned.epub',
   quality: { format: 'epub' },
 });
@@ -497,6 +506,8 @@ checkEqual(
 );
 check('the movie keeps its quality', srvGone?.quality !== null);
 checkEqual('the movie lost its media-item link', srvGone?.mediaItemId, null);
+checkEqual('the movie lost its add date', srvGone?.addedAt, null);
+check('a movie of another server keeps its add date', (await movieByTitle('Heat'))?.addedAt !== null);
 for (const [label, table, id, filePath] of [
   ['episode', schema.tvEpisodes, episode.id, '/tv/owned.mkv'],
   ['track', schema.musicTracks, track.id, '/music/owned.flac'],
@@ -506,6 +517,8 @@ for (const [label, table, id, filePath] of [
   checkEqual(`the ${label} keeps its file path`, row?.filePath, filePath);
   check(`the ${label} keeps its quality`, row?.quality !== null);
   checkEqual(`the ${label} lost its media-item link`, row?.mediaItemId, null);
+  // Tracks have no date of their own: the album does.
+  if (label !== 'track') checkEqual(`the ${label} lost its add date`, row?.addedAt, null);
 }
 const [ownedAlbum] = await db
   .select()
@@ -514,7 +527,8 @@ const [ownedAlbum] = await db
   .limit(1);
 check('the album keeps its quality', ownedAlbum?.quality !== null);
 checkEqual('the album lost its media-item link', ownedAlbum?.mediaItemId, null);
-const wantedAfterC = await movieWanted.listWanted(new Date(now), 40, new Set());
+checkEqual('the album lost its add date', ownedAlbum?.addedAt, null);
+const wantedAfterC = await movieWanted.listWanted(new Date(now), new Date(now), 40, new Set());
 check(
   'the movie is not wanted after its server was removed',
   !wantedAfterC.some((row) => row.movieId === srvGoneId),

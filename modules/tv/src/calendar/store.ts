@@ -1,5 +1,6 @@
-import { and, asc, count, eq, gte, isNull, lte, lt, ne, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, gte, lte, lt, ne, not, type SQL } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { hasFile, tvEpisodeHasFile } from '../library/has-file.js';
 import {
   TV_EPISODE_QUALITY,
   type ListQuery,
@@ -48,7 +49,7 @@ export interface TvCalendarStore {
   listEpisodesInWindow(start: Date, end: Date): Promise<TvCalendarEpisodeRow[]>;
   /**
    * Sonarr's missing definition: monitored ∧ aired (airDate strictly before
-   * `now`) ∧ no file linked (mediaItemId and filePath both null). Unaired or
+   * `now`) ∧ no file linked — the has-file rule (#638) inverted. Unaired or
    * unmonitored episodes are never "missing"; episode air date drives this,
    * not the series-level monitored flag. Specials (season 0) are left out
    * like the wanted sweep leaves them out (#297): rows tracked before that
@@ -83,7 +84,7 @@ export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpiso
     airDate: row.airDate.toISOString(),
     stillUrl: row.stillUrl,
     monitored: row.monitored,
-    hasFile: row.mediaItemId !== null || row.filePath !== null,
+    hasFile: hasFile(row),
     quality: parseEpisodeQuality(row.quality),
   };
 }
@@ -120,7 +121,7 @@ export function tvTrackedEpisodes(now: Date): SQL {
 
 /**
  * Sonarr's missing definition (#510's TV rule): the tracked population with
- * no file linked — mediaItemId and filePath both null. Unaired or
+ * no file linked — the has-file rule (#638) inverted. Unaired or
  * unmonitored episodes are never "missing"; episode air date drives this,
  * not the series-level monitored flag. Specials (season 0) are left out
  * like the wanted sweep leaves them out (#297): rows tracked before that
@@ -131,11 +132,7 @@ export function tvTrackedEpisodes(now: Date): SQL {
  */
 export function tvMissingEpisodes(now: Date): SQL {
   // and() is typed undefined-only-when-empty; every condition is a literal.
-  return and(
-    tvTrackedEpisodes(now),
-    isNull(schema.tvEpisodes.mediaItemId),
-    isNull(schema.tvEpisodes.filePath),
-  ) as SQL;
+  return and(tvTrackedEpisodes(now), not(tvEpisodeHasFile())) as SQL;
 }
 
 export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {

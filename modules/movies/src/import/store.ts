@@ -14,6 +14,8 @@ export interface MovieImportItemRow {
   title: string;
   /** Server-reported production year; null when the server has none. */
   year: number | null;
+  /** The item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   /** Walker details (issue #86 contract); `details` is jsonb, so unknown. */
   details: Record<string, unknown> | null;
 }
@@ -32,6 +34,8 @@ export interface MovieRow {
 export interface MovieFileWrite {
   movieId: string;
   mediaItemId: string;
+  /** The linked item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   filePath: string;
   /** Graded filename quality (#144); null when no tokens parse. */
   quality: MovieFileQuality | null;
@@ -75,6 +79,7 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
           id: schema.mediaItems.id,
           title: schema.mediaItems.title,
           year: schema.mediaItems.year,
+          addedAt: schema.mediaItems.addedAt,
           details: schema.mediaItems.details,
         })
         .from(schema.mediaItems)
@@ -90,6 +95,7 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         id: row.id,
         title: row.title,
         year: row.year,
+        addedAt: row.addedAt,
         details: (row.details ?? null) as Record<string, unknown> | null,
       }));
     },
@@ -126,6 +132,9 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         .update(schema.movies)
         .set({
           mediaItemId: write.mediaItemId,
+          // The link and its add date are the item's current facts — they
+          // always refresh (#638), like the path and the grade.
+          addedAt: write.addedAt,
           filePath: write.filePath,
           quality: write.quality,
         })

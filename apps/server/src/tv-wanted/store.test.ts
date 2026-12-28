@@ -25,8 +25,9 @@ describe('tv wanted store — missingEpisodeIds', () => {
     const ids = await createTvWantedStore(db).missingEpisodeIds('series-1', 3, [1, 2]);
     expect(ids).toEqual(['ep-1', 'ep-2']);
     expect(queries).toHaveLength(1);
-    expect(queries[0]?.sql).toContain('"tv_episodes"."file_path" is null');
-    expect(queries[0]?.sql).toContain('"tv_episodes"."media_item_id" is null');
+    expect(queries[0]?.sql).toContain(
+      'not ("tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null)',
+    );
     // Episode numbers are stored as text.
     expect(queries[0]?.params).toEqual(['series-1', 3, '1', '2']);
   });

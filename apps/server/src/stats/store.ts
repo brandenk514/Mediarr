@@ -1,6 +1,9 @@
-import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, gte, inArray, lt, notExists, sql, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { tvMissingEpisodes, tvTrackedEpisodes } from '@mediarr/module-tv';
+import { editionHasFile } from '@mediarr/module-books';
+import { movieHasFile } from '@mediarr/module-movies';
+import { albumHasFile, trackHasFile } from '@mediarr/module-music';
+import { tvEpisodeHasFile, tvMissingEpisodes, tvTrackedEpisodes } from '@mediarr/module-tv';
 import type { RootFolderModule } from '@mediarr/shared';
 import { missingMovies, trackedMovies } from '../movie-wanted/store.js';
 import { missingAlbums, trackedAlbums } from '../music-wanted/store.js';
@@ -20,11 +23,15 @@ import { missingBooks, trackedBooks } from '../book-wanted/store.js';
  * stores export — the TV calendar store for TV, the wanted sweeps for movies,
  * music and books — so the statistics cannot drift from the pages and sweeps
  * the rules live in (#510: "reuse or extract the existing conditions"). The
- * remaining aggregates are SQL-template fragments over literal identifiers:
- * Postgres FILTER clauses and the correlated added-date subqueries have no
- * Drizzle-builder equivalent, and those predicates need table aliases the
- * builder cannot express. The simple row reads (libraries) stay on the
- * builder. Date bounds ride as ISO strings in the raw fragments: the
+ * titles, added-date and quality aggregates count with each module's has-file
+ * condition builder and its added_at column (#638) — the same builders the
+ * pages and sweeps use, so no spelling of "in the library" is left to drift;
+ * those queries join the tables unaliased because the builders reference the
+ * tables by their real names. Postgres FILTER clauses and the correlated
+ * added-date subqueries stay SQL-template fragments — they have no
+ * Drizzle-builder equivalent — but over the builders' conditions, not literal
+ * spellings. The simple row reads (libraries) stay on the builder. Date
+ * bounds ride as ISO strings in the raw fragments: the
  * postgres-js driver rejects Date objects, and raw fragments skip the column
  * mappers that serialize them in typed queries — the state query's air-date
  * bound goes through a builder column, whose mapper serializes it. Same test
@@ -306,18 +313,24 @@ async function sumPlaytimeMs(db: MediarrDb): Promise<number> {
 
 /**
  * Books with no file-bearing edition, monitored or not (#262): the
- * library predicate's negation at the book level. Unlike the shared
- * missing count, monitoring plays no part.
+ * has-file rule (#638) inverted at the book level — the same edition-level
+ * EXISTS the wanted sweep answers with, monitoring left out. Unlike the
+ * shared missing count, monitoring plays no part.
  */
 async function countBooksWithoutFiles(db: MediarrDb): Promise<number> {
+  const books = schema.bookBooks;
+  const editions = schema.bookEditions;
   const [row] = await db
     .select({ total: sql<number>`count(*)` })
-    .from(sql.raw('book_books b'))
-    .where(sql.raw(`not exists (
-      select 1 from book_editions ed2
-      where ed2.book_id = b.id
-        and (ed2.file_path is not null or ed2.media_item_id is not null)
-    )`));
+    .from(books)
+    .where(
+      notExists(
+        db
+          .select({ editionId: editions.id })
+          .from(editions)
+          .where(and(eq(editions.bookId, books.id), editionHasFile())),
+      ),
+    );
   return asNumber(row?.total);
 }
 
@@ -351,63 +364,72 @@ async function grabbedFigures(
   return { bytes: asNumber(row?.bytes), unknownSize: asNumber(row?.unknownSize) };
 }
 
-/** The added-per-month chart's source column, per module (#510's added-date rule). */
-function addedDateColumn(moduleId: StatsModuleId): string {
+/**
+ * The added-per-month chart's source column, per module. #638 copies the
+ * media item's add date onto the module's own rows at link time, so the
+ * rule reads the copied column — the earliest episode's or edition's date
+ * for the hierarchical modules, the row's own for movies and albums — and
+ * falls back to the row's created_at exactly as before (#510). The
+ * subqueries correlate over the real table names, unaliased like every
+ * stats query since #638.
+ */
+function addedDateColumn(moduleId: StatsModuleId): SQL {
   switch (moduleId) {
-    // A series is added when its earliest linked episode item was added to
-    // the media server, else when Mediarr first saw the series row.
+    // A series is added when its earliest episode's copied date is set,
+    // else when Mediarr first saw the series row.
     case 'tv':
-      return `coalesce((
-        select min(mi.added_at)
-        from tv_episodes e
-        join tv_seasons s on e.season_id = s.id
-        join media_items mi on e.media_item_id = mi.id
-        where s.series_id = sr.id
-      ), sr.created_at)`;
-    // A book likewise: its earliest linked edition item, else its own row.
+      return sql`coalesce((
+        select min(${schema.tvEpisodes.addedAt})
+        from ${schema.tvEpisodes}
+        inner join ${schema.tvSeasons} on ${eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id)}
+        where ${eq(schema.tvSeasons.seriesId, schema.tvSeries.id)}
+      ), ${schema.tvSeries.createdAt})`;
+    // A book likewise: its earliest edition's copied date, else its own row.
     case 'books':
-      return `coalesce((
-        select min(mi.added_at)
-        from book_editions ed
-        join media_items mi on ed.media_item_id = mi.id
-        where ed.book_id = b.id
-      ), b.created_at)`;
-    // Movies and albums carry their own media-server link.
+      return sql`coalesce((
+        select min(${schema.bookEditions.addedAt})
+        from ${schema.bookEditions}
+        where ${eq(schema.bookEditions.bookId, schema.bookBooks.id)}
+      ), ${schema.bookBooks.createdAt})`;
+    // Movies and albums carry their own copied date.
     case 'movies':
-      return `coalesce((
-        select mi.added_at from media_items mi where mi.id = m.media_item_id
-      ), m.created_at)`;
+      return sql`coalesce(${schema.movies.addedAt}, ${schema.movies.createdAt})`;
     case 'music':
-      return `coalesce((
-        select mi.added_at from media_items mi where mi.id = al.media_item_id
-      ), al.created_at)`;
+      return sql`coalesce(${schema.musicAlbums.addedAt}, ${schema.musicAlbums.createdAt})`;
   }
 }
 
-/** Titles-in-library ("at least one file or media-server item"), per module. */
-function inLibraryPredicate(moduleId: StatsModuleId): string {
+/**
+ * Titles-in-library ("at least one file or media-server item"), per
+ * module: the has-file rule (#638) at each module's library level, spelled
+ * by the module's own condition builder — the episode/edition/track-level
+ * EXISTS the wanted sweeps answer with — so the statistics count with the
+ * pages' rule and no spelling is left to drift. The db builds the
+ * subqueries; the movies and album forms need none.
+ */
+function inLibraryCondition(moduleId: StatsModuleId, db: MediarrDb): SQL {
   switch (moduleId) {
     case 'tv':
-      return `exists (
-        select 1 from tv_seasons s2
-        join tv_episodes e2 on e2.season_id = s2.id
-        where s2.series_id = sr.id
-          and (e2.file_path is not null or e2.media_item_id is not null)
-      )`;
+      return exists(
+        db
+          .select({ episodeId: schema.tvEpisodes.id })
+          .from(schema.tvEpisodes)
+          .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
+          .where(
+            and(eq(schema.tvSeasons.seriesId, schema.tvSeries.id), tvEpisodeHasFile()),
+          ),
+      );
     case 'books':
-      return `exists (
-        select 1 from book_editions ed2
-        where ed2.book_id = b.id
-          and (ed2.file_path is not null or ed2.media_item_id is not null)
-      )`;
+      return exists(
+        db
+          .select({ editionId: schema.bookEditions.id })
+          .from(schema.bookEditions)
+          .where(and(eq(schema.bookEditions.bookId, schema.bookBooks.id), editionHasFile())),
+      );
     case 'movies':
-      return `(m.file_path is not null or m.media_item_id is not null)`;
+      return movieHasFile();
     case 'music':
-      return `(al.media_item_id is not null or exists (
-        select 1 from music_tracks t
-        where t.album_id = al.id
-          and (t.file_path is not null or t.media_item_id is not null)
-      ))`;
+      return albumHasFile(db);
   }
 }
 
@@ -415,40 +437,32 @@ function inLibraryPredicate(moduleId: StatsModuleId): string {
 function releaseYearColumn(moduleId: StatsModuleId): string {
   switch (moduleId) {
     case 'tv':
-      return `extract(year from sr.first_aired_at at time zone 'UTC')`;
+      return `extract(year from tv_series.first_aired_at at time zone 'UTC')`;
     case 'movies':
-      return `m.year`;
+      return 'movies.year';
     case 'music':
-      return `al.year`;
+      return 'music_albums.year';
     case 'books':
-      return `b.year`;
+      return 'book_books.year';
   }
 }
 
-/** The file-state unit's quality-bearing table and its has-file predicate. */
-function qualitySource(moduleId: StatsModuleId): { from: string; where: string } {
+/**
+ * The file-state unit's quality-bearing table and its has-file predicate
+ * (#638): the quality chart counts the file-bearing rows of each unit with
+ * the module's own condition builder.
+ */
+function qualitySource(moduleId: StatsModuleId): { from: string; where: SQL } {
   switch (moduleId) {
     case 'tv':
-      return {
-        from: 'tv_episodes e',
-        where: '(e.file_path is not null or e.media_item_id is not null)',
-      };
+      return { from: 'tv_episodes', where: tvEpisodeHasFile() };
     case 'movies':
-      return {
-        from: 'movies m',
-        where: '(m.file_path is not null or m.media_item_id is not null)',
-      };
+      return { from: 'movies', where: movieHasFile() };
     // Music grades on tracks: albums never carry a grade (#510).
     case 'music':
-      return {
-        from: 'music_tracks t',
-        where: '(t.file_path is not null or t.media_item_id is not null)',
-      };
+      return { from: 'music_tracks', where: trackHasFile() };
     case 'books':
-      return {
-        from: 'book_editions ed',
-        where: '(ed.file_path is not null or ed.media_item_id is not null)',
-      };
+      return { from: 'book_editions', where: editionHasFile() };
   }
 }
 
@@ -461,8 +475,8 @@ function qualitySource(moduleId: StatsModuleId): { from: string; where: string }
  * existing conditions"; #519 adjusts the movie rule there and this query
  * follows). "Have" is the population minus the missing rows, which keeps
  * have + missing exactly the population and the percent at or below 100.
- * The builders reference the tables by their real names, so this query
- * joins them unaliased — the only stats query that does.
+ * The builders reference the tables by their real names, so this query —
+ * like every stats query since #638 — joins them unaliased.
  */
 function moduleStateQuery(moduleId: StatsModuleId, db: MediarrDb, now: Date) {
   switch (moduleId) {
@@ -520,19 +534,23 @@ const UNMATCHED_WHERE: Record<StatsModuleId, string> = {
   books: 'work_key is null',
 };
 
-/** The titles count's base table (the library unit itself). */
-const TITLES_BASE: Record<StatsModuleId, { from: string; alias: string }> = {
-  tv: { from: 'tv_series', alias: 'sr' },
-  movies: { from: 'movies', alias: 'm' },
-  music: { from: 'music_albums', alias: 'al' },
-  books: { from: 'book_books', alias: 'b' },
+/**
+ * The titles count's base table (the library unit itself). Unaliased, so
+ * the #638 condition builders — which reference the tables by their real
+ * names — apply to the titles, added-date and decade queries too.
+ */
+const TITLES_BASE: Record<StatsModuleId, string> = {
+  tv: 'tv_series',
+  movies: 'movies',
+  music: 'music_albums',
+  books: 'book_books',
 };
 
 export function createStatsStore(db: MediarrDb): StatsStore {
   return {
     async moduleStats(moduleId, now, windowStart, monthStart) {
       // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by a typed module id, never input
-      const base = TITLES_BASE[moduleId];
+      const titlesBase = TITLES_BASE[moduleId];
       const yearColumn = releaseYearColumn(moduleId);
 
       const [[stateRow], [monitoredRow], [titleRow]] = await Promise.all([
@@ -545,24 +563,24 @@ export function createStatsStore(db: MediarrDb): StatsStore {
           .where(sql.raw(MONITORED_FROM[moduleId].where)),
         db
           .select({
-            titles: sql<number>`count(*) filter (where ${sql.raw(inLibraryPredicate(moduleId))})`,
+            titles: sql<number>`count(*) filter (where ${inLibraryCondition(moduleId, db)})`,
             // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by a typed module id, never input
             unmatched: sql<number>`count(*) filter (where ${sql.raw(UNMATCHED_WHERE[moduleId])})`,
             // The year-less count is the decade chart's complement: titles
             // in the library that carry no release year (#628 review —
             // wanted titles without files stay out, as they do from the
             // chart itself).
-            titlesWithoutYear: sql<number>`count(*) filter (where ${sql.raw(`(${inLibraryPredicate(moduleId)}) and (${yearColumn} is null)`)})`,
+            titlesWithoutYear: sql<number>`count(*) filter (where (${inLibraryCondition(moduleId, db)}) and (${sql.raw(yearColumn)} is null))`,
           })
-          .from(sql.raw(`${base.from} ${base.alias}`)),
+          .from(sql.raw(titlesBase)),
       ]);
 
       // The added-date subquery, then the chart's two group-bys and the
       // pipeline's two — all independent, so they run together.
       const addedSubquery = db
-        .select({ added: sql<Date>`(${sql.raw(addedDateColumn(moduleId))})`.as('added') })
-        .from(sql.raw(`${base.from} ${base.alias}`))
-        .where(sql.raw(inLibraryPredicate(moduleId)))
+        .select({ added: sql<Date>`(${addedDateColumn(moduleId)})`.as('added') })
+        .from(sql.raw(titlesBase))
+        .where(inLibraryCondition(moduleId, db))
         .as('t');
       const quality = qualitySource(moduleId);
 
@@ -581,17 +599,19 @@ export function createStatsStore(db: MediarrDb): StatsStore {
             decade: sql<number>`cast(floor(${sql.raw(`${yearColumn} / 10`)}) as integer) * 10`,
             count: sql<number>`count(*)`,
           })
-          .from(sql.raw(`${base.from} ${base.alias}`))
+          .from(sql.raw(titlesBase))
           // The chart counts titles in the library, like the growth and
           // added-per-month charts — wanted titles without a file stay out
           // (#628 review: without the condition they inflated the decades).
-          .where(sql.raw(`(${inLibraryPredicate(moduleId)}) and (${yearColumn} is not null)`))
+          .where(
+            sql`(${inLibraryCondition(moduleId, db)}) and (${sql.raw(yearColumn)} is not null)`,
+          )
           .groupBy(sql`1`)
           .orderBy(sql`1`),
         db
           .select({ quality: sql<unknown>`quality`, count: sql<number>`count(*)` })
           .from(sql.raw(quality.from))
-          .where(sql.raw(quality.where))
+          .where(quality.where)
           .groupBy(sql`quality`),
         db
           .select({
@@ -754,7 +774,7 @@ export function createStatsStore(db: MediarrDb): StatsStore {
 
     async recordDailySnapshot(moduleId, now, dayStart, dayEnd) {
       // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by a typed module id, never input
-      const base = TITLES_BASE[moduleId];
+      const titlesBase = TITLES_BASE[moduleId];
       const dayStartIso = dayStart.toISOString();
       const dayEndIso = dayEnd.toISOString();
 
@@ -772,9 +792,9 @@ export function createStatsStore(db: MediarrDb): StatsStore {
           .where(sql.raw(MONITORED_FROM[moduleId].where)),
         db
           .select({
-            titles: sql<number>`count(*) filter (where ${sql.raw(inLibraryPredicate(moduleId))})`,
+            titles: sql<number>`count(*) filter (where ${inLibraryCondition(moduleId, db)})`,
           })
-          .from(sql.raw(`${base.from} ${base.alias}`)),
+          .from(sql.raw(titlesBase)),
       ]);
       // Only music carries playtime; the other modules record 0 (#260).
       // Awaited here rather than inside the Promise.all above: an async
@@ -783,14 +803,15 @@ export function createStatsStore(db: MediarrDb): StatsStore {
       const playtimeMs = moduleId === 'music' ? await sumPlaytimeMs(db) : 0;
 
       // The added-date subquery windowed to the day — the same added-date
-      // rule the added-per-month chart counts with (#510), but as of the
-      // run: #263 completes only the grabbed figures, so a title added
-      // after the day's run lands in no daily row and the rows can sum
-      // to less than the month's chart.
+      // rule the added-per-month chart counts with (#510, reading the item
+      // date #638 copies onto the rows), but as of the run: #263 completes
+      // only the grabbed figures, so a title added after the day's run
+      // lands in no daily row and the rows can sum to less than the
+      // month's chart.
       const addedSubquery = db
-        .select({ added: sql<Date>`(${sql.raw(addedDateColumn(moduleId))})`.as('added') })
-        .from(sql.raw(`${base.from} ${base.alias}`))
-        .where(sql.raw(inLibraryPredicate(moduleId)))
+        .select({ added: sql<Date>`(${addedDateColumn(moduleId)})`.as('added') })
+        .from(sql.raw(titlesBase))
+        .where(inLibraryCondition(moduleId, db))
         .as('t');
       const [grabbed, addedRows] = await Promise.all([
         grabbedFigures(db, moduleId, dayStartIso, dayEndIso),

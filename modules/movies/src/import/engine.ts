@@ -247,6 +247,7 @@ export async function runMovieImport(store: MovieImportStore): Promise<MovieImpo
     await store.updateMovieFile({
       movieId: movie.id,
       mediaItemId: item.id,
+      addedAt: item.addedAt,
       filePath,
       quality,
     });

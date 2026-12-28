@@ -184,7 +184,7 @@ function item(
   details: Record<string, unknown> | null,
   overrides: Partial<BooksImportItemRow> = {},
 ): BooksImportItemRow {
-  return { id, title: 'A Title', year: null, details, ...overrides };
+  return { id, title: 'A Title', year: null, addedAt: null, details, ...overrides };
 }
 
 const RIORDAN_PATH =
@@ -211,6 +211,7 @@ describe('runBooksImport — attribution', () => {
       {
         bookId: 'book-1',
         mediaItemId: 'mi-1',
+        addedAt: null,
         filePath: RIORDAN_PATH,
         format: 'epub',
         quality: { format: 'epub', gradedFrom: 'filename' },
@@ -507,6 +508,7 @@ describe('runBooksImport — provider ISBN', () => {
       {
         bookId: 'book-1',
         mediaItemId: 'mi-2',
+        addedAt: null,
         filePath: '/books/Rick Riordan/The Lost Hero (reissue)/Rick Riordan - The Lost Hero.epub',
         format: 'epub',
         quality: { format: 'epub', gradedFrom: 'filename' },

@@ -5,7 +5,6 @@ import {
   count,
   eq,
   inArray,
-  isNotNull,
   isNull,
   ne,
   notInArray,
@@ -26,6 +25,7 @@ import {
   seriesArtworkUrls,
   type TvMissingEpisodeRow,
 } from '../calendar/store.js';
+import { tvEpisodeHasFile } from '../library/has-file.js';
 import { isUpgrade, preferredQuality } from './grade.js';
 
 /**
@@ -134,7 +134,7 @@ export function createTvUpgradeStore(db: MediarrDb): TvUpgradeStore {
       eq(schema.tvSeries.monitored, true),
       eq(schema.tvEpisodes.monitored, true),
       ne(schema.tvSeasons.seasonNumber, 0),
-      or(isNotNull(schema.tvEpisodes.mediaItemId), isNotNull(schema.tvEpisodes.filePath)),
+      tvEpisodeHasFile(),
       // Anything else in the slot counts as not graded (parseEpisodeQuality).
       sql`${quality}->>'gradedFrom' = 'filename'`,
       or(...replaceable) ?? sql`false`,

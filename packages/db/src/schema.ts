@@ -155,9 +155,6 @@ export const mediaItems = pgTable(
   (table) => [
     unique().on(table.mediaLibraryId, table.externalId),
     index().on(table.mediaLibraryId, table.updatedAt),
-    // Home's "recently added" rows (#587) read a library from its newest
-    // item on and stop after a few, however large the library is.
-    index().on(table.mediaLibraryId, table.addedAt.desc().nullsLast()),
   ],
 );
 
@@ -375,7 +372,18 @@ export const tvEpisodes = pgTable(
     mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
       onDelete: 'set null',
     }),
+    // When the linked item was added to the media server (issue #638):
+    // copied from the item at link time, so stats and Home order and
+    // bucket episodes without walking media_items. Null until linked;
+    // #639 sets it when a file link arrives.
+    addedAt: timestamp('added_at', { withTimezone: true }),
     filePath: text('file_path'),
+    // The library_files row this episode's file is (issue #638); null
+    // until #639 links files. Not unique — one file can hold several
+    // episodes of a multi-episode row.
+    libraryFileId: uuid('library_file_id').references(() => libraryFiles.id, {
+      onDelete: 'set null',
+    }),
     // Quality placeholder (jsonb) until issue #27 defines its shape.
     quality: jsonb('quality'),
     // Wanted-episode auto-search (#29): when the sweep last searched this
@@ -389,11 +397,20 @@ export const tvEpisodes = pgTable(
     // Calendar queries (#26) scan by air date.
     index().on(table.airDate),
     index().on(table.mediaItemId),
-    // Files the media server has not picked up yet: a handful, among what
-    // can be a hundred thousand missing episodes. Home looks for them (#587).
+    // Home's dated walk (#638) reads the newest linked episodes on and
+    // stops after a few, however large the table is.
+    index()
+      .on(table.addedAt.desc())
+      .where(sql`${table.addedAt} is not null`),
+    // Files without a date yet: a handful, among what can be a hundred
+    // thousand missing episodes, that Home's undated walk reads per
+    // series (#638). #639 broadens the file rule; broaden this with it.
     index('tv_episodes_unlinked_file_index')
       .on(table.seasonId)
-      .where(sql`${table.filePath} is not null and ${table.mediaItemId} is null`),
+      .where(
+        sql`${table.addedAt} is null and (${table.filePath} is not null or ${table.mediaItemId} is not null)`,
+      ),
+    index().on(table.libraryFileId),
   ],
 );
 
@@ -453,7 +470,16 @@ export const movies = pgTable('movies', {
   mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
     onDelete: 'set null',
   }),
+  // When the linked item was added to the media server (issue #638):
+  // copied from the item at link time, null until linked. Movies keep
+  // their own created_at as the fallback date.
+  addedAt: timestamp('added_at', { withTimezone: true }),
   filePath: text('file_path'),
+  // The library_files row this movie's file is (issue #638); null until
+  // #639 links files.
+  libraryFileId: uuid('library_file_id').references(() => libraryFiles.id, {
+    onDelete: 'set null',
+  }),
   // Franchise this movie belongs to (issue #36); null for stand-alone
   // movies. Deleting a collection unlinks its members (set null).
   collectionId: uuid('collection_id').references(() => movieCollections.id, {
@@ -473,6 +499,11 @@ export const movies = pgTable('movies', {
   unique().on(table.tmdbId),
   index().on(table.mediaItemId),
   index().on(table.collectionId),
+  // Home's dated walk (#638) reads the newest linked movies on.
+  index()
+    .on(table.addedAt.desc())
+    .where(sql`${table.addedAt} is not null`),
+  index().on(table.libraryFileId),
 ]);
 
 // Music module library tables (M6, issue #40). Lidarr-parity hierarchy:
@@ -531,6 +562,11 @@ export const musicAlbums = pgTable(
     mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
       onDelete: 'set null',
     }),
+    // When the linked item was added to the media server (issue #638):
+    // copied from the item at link time, null until linked. Album files
+    // live on the tracks, so the album carries no library_file_id; albums
+    // keep their own created_at as the fallback date.
+    addedAt: timestamp('added_at', { withTimezone: true }),
     // Quality slot (jsonb) until music quality profiles (issue #41)
     // define its shape — music grades on format/bitrate, not resolution,
     // same convention as tv_episodes.quality / movies.quality.
@@ -548,6 +584,10 @@ export const musicAlbums = pgTable(
     index().on(table.artistId),
     index().on(table.releaseGroupId),
     index().on(table.mediaItemId),
+    // Home's dated walk (#638) reads the newest linked albums on.
+    index()
+      .on(table.addedAt.desc())
+      .where(sql`${table.addedAt} is not null`),
   ],
 );
 
@@ -573,6 +613,11 @@ export const musicTracks = pgTable(
       onDelete: 'set null',
     }),
     filePath: text('file_path'),
+    // The library_files row this track's file is (issue #638); null until
+    // #639 links files.
+    libraryFileId: uuid('library_file_id').references(() => libraryFiles.id, {
+      onDelete: 'set null',
+    }),
     // Quality slot — same convention as music_albums.quality (issue #41).
     quality: jsonb('quality'),
   },
@@ -580,6 +625,7 @@ export const musicTracks = pgTable(
     unique().on(table.albumId, table.discNumber, table.trackNumber),
     index().on(table.isrc),
     index().on(table.mediaItemId),
+    index().on(table.libraryFileId),
   ],
 );
 
@@ -660,7 +706,16 @@ export const bookEditions = pgTable(
     mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
       onDelete: 'set null',
     }),
+    // When the linked item was added to the media server (issue #638):
+    // copied from the item at link time, null until linked. Books keep
+    // their own created_at as the fallback date.
+    addedAt: timestamp('added_at', { withTimezone: true }),
     filePath: text('file_path'),
+    // The library_files row this edition's file is (issue #638); null
+    // until #639 links files.
+    libraryFileId: uuid('library_file_id').references(() => libraryFiles.id, {
+      onDelete: 'set null',
+    }),
     // Quality placeholder (jsonb) until issue #45 defines its shape —
     // books grade on format, not resolution, same convention as
     // tv_episodes.quality / movies.quality / music_tracks.quality.
@@ -672,6 +727,11 @@ export const bookEditions = pgTable(
     index().on(table.isbn10),
     index().on(table.isbn13),
     index().on(table.mediaItemId),
+    // Home's dated walk (#638) reads the newest linked editions on.
+    index()
+      .on(table.addedAt.desc())
+      .where(sql`${table.addedAt} is not null`),
+    index().on(table.libraryFileId),
   ],
 );
 
