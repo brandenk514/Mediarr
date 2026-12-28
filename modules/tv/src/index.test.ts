@@ -197,6 +197,7 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     monitored: true,
     mediaItemId: null,
     filePath: null,
+    libraryFileGone: false,
     quality: null,
     ...overrides,
   };
@@ -320,13 +321,15 @@ describe('TV calendar routes (issue #102)', () => {
   });
 
   it('answers /wanted with the page of candidates and the count of them all', async () => {
-    const { mediaItemId, filePath, ...row } = episodeRow({
+    // libraryFileGone rides the store row (#639 review) but not the DTO —
+    // the route answers it as hasFile alone.
+    const { mediaItemId, filePath, libraryFileGone, ...row } = episodeRow({
       quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
     });
     const listUpgradeCandidates = vi.fn().mockResolvedValue({
       rows: [
         {
-          ...row, mediaItemId, filePath, airDate: null, seriesPosterUrl: null, seriesBackdropPath: null,
+          ...row, mediaItemId, filePath, libraryFileGone, airDate: null, seriesPosterUrl: null, seriesBackdropPath: null,
           preferredQuality: { resolution: '1080p', source: 'web' },
         },
       ],

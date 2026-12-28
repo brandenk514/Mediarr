@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import { chmod, copyFile, link, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { storedModifiedAt } from '../media-files/file-time.js';
 
 /**
  * The filesystem boundary of the download import pipeline (#32). Tests run
@@ -12,10 +13,25 @@ export interface FsStat {
   isDirectory: boolean;
 }
 
+/**
+ * The identity facts of a file as the library scanner records them (#639).
+ * They are built exactly like the scanner's walk does — storedModifiedAt
+ * from a bigint stat, the inode and device as their strings — so a placed
+ * file is recognized by the next scan and not added a second time.
+ */
+export interface FsFileFacts {
+  size: number;
+  modifiedAt: Date;
+  inode: string;
+  device: string;
+}
+
 export interface FsOps {
   /** Creates the directory and any missing parents. */
   mkdir(path: string): Promise<void>;
   stat(path: string): Promise<FsStat | null>;
+  /** The scanner's facts of one file (#639); null for a missing path. */
+  facts(path: string): Promise<FsFileFacts | null>;
   link(from: string, to: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   /** Copies one file, overwriting `to`; works across filesystems. */
@@ -43,6 +59,28 @@ export function createFsOps(): FsOps {
       try {
         const stats = await stat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- the pipeline computes every path; dynamic by design
         return { size: stats.size, isDirectory: stats.isDirectory() };
+      } catch (error) {
+        if (errnoCode(error) === 'ENOENT') {
+          return null;
+        }
+        throw error;
+      }
+    },
+    async facts(path) {
+      try {
+        // bigint, like the scanner's walk (#639): the values must be the
+        // ones the scan would produce for the same file, or it records a
+        // change that never happened. A placed file is never a symlink, so
+        // stat reads what the walk's lstat-and-follow would.
+        const stats = await stat(path, {
+          bigint: true,
+        }); // eslint-disable-line security/detect-non-literal-fs-filename -- the pipeline computes every path; dynamic by design
+        return {
+          size: Number(stats.size),
+          modifiedAt: storedModifiedAt(stats),
+          inode: String(stats.ino),
+          device: String(stats.dev),
+        };
       } catch (error) {
         if (errnoCode(error) === 'ENOENT') {
           return null;

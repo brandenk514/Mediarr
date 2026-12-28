@@ -180,6 +180,7 @@ function calendarEpisode(
     monitored: true,
     mediaItemId: null,
     filePath: null,
+    libraryFileGone: false,
     quality: null,
     seriesPosterUrl: null,
     seriesBackdropPath: null,

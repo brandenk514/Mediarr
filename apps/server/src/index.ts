@@ -105,6 +105,7 @@ import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startFileReading } from './library-details/worker.js';
+import { createLibraryScanStore } from './library-scan/store.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createRootFolderMonitor } from './root-folders/monitor.js';
@@ -399,6 +400,18 @@ async function main(): Promise<void> {
     enqueueLibraryScan: (moduleIds) =>
       queue.add(JOB_NAMES.libraryScan, { moduleIds }, LIBRARY_SCAN_JOB_OPTS),
     grabStore: downloadGrabStore,
+    // #639: the rows placed files link to, the library_files recording of
+    // them, and the folder-scan trigger. The trigger belongs to
+    // libraryScans, built further down — the closure reads it at job time,
+    // long after startup.
+    linkStores: {
+      tv: createTvImportStore(db),
+      movies: createMovieImportStore(db),
+      music: createMusicImportStore(db),
+      books: createBooksImportStore(db),
+    },
+    libraryFiles: createLibraryScanStore(db),
+    scanFolder: (rootFolderId, folder) => libraryScans.trigger.scanFolder(rootFolderId, folder),
   };
   const downloadImportSweep = createDownloadImportSweep(downloadImportDeps, logger);
   const tvWantedSearchDeps: TvWantedSearchDeps = {

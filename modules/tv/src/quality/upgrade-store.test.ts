@@ -62,9 +62,12 @@ describe('listUpgradeCandidates', () => {
     expect(sql).toContain('"tv_series"."monitored" =');
     expect(sql).toContain('"tv_seasons"."season_number" <>');
     expect(sql).toContain('"tv_episodes"."monitored" =');
-    // The has-file rule (#638) — the module's builder, file_path first.
-    expect(sql).toMatch(
-      /"tv_episodes"\."file_path" is not null or "tv_episodes"\."media_item_id" is not null/,
+    // The has-file rule (#638) — the module's builder, with the gone mark
+    // of the row's library file on the file_path branch (#639 review).
+    expect(sql).toContain(
+      '("tv_episodes"."media_item_id" is not null or ("tv_episodes"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "tv_episodes"."library_file_id" ' +
+        'and lf.gone_at is not null))))',
     );
   });
 

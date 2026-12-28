@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runTvImport } from './engine.js';
-import type { TvEpisodeWrite, TvImportItemRow, TvImportStore } from './store.js';
+import type {
+  TvEpisodeFileLinkWrite,
+  TvEpisodeWrite,
+  TvImportItemRow,
+  TvImportStore,
+} from './store.js';
 
 /** A stored row: file links go null when the import clears them. */
 type FakeEpisode = Omit<TvEpisodeWrite, 'mediaItemId' | 'filePath'> & {
@@ -8,6 +13,8 @@ type FakeEpisode = Omit<TvEpisodeWrite, 'mediaItemId' | 'filePath'> & {
   filePath: string | null;
   /** Created by the metadata refresh, not the import (#131). */
   providerCreated?: boolean;
+  /** The library_files link an import wrote (#639); absent = the row has none. */
+  libraryFileId?: string | null;
 };
 
 interface FakeState {
@@ -17,10 +24,20 @@ interface FakeState {
   series: Array<{ id: string; title: string; tmdbId: number | null }>;
   seasons: Array<{ id: string; seriesId: string; seasonNumber: number }>;
   episodes: FakeEpisode[];
+  /** Import-time file links (#639); the engine never writes these. */
+  episodeLinks: TvEpisodeFileLinkWrite[];
 }
 
 function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: FakeState } {
-  const full: FakeState = { items: [], seriesItems: [], series: [], seasons: [], episodes: [], ...state };
+  const full: FakeState = {
+    items: [],
+    seriesItems: [],
+    series: [],
+    seasons: [],
+    episodes: [],
+    episodeLinks: [],
+    ...state,
+  };
   let nextId = 1;
   const store: TvImportStore & { state: FakeState } = {
     state: full,
@@ -35,6 +52,9 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
     findSeriesByTitle: vi.fn(async (title: string) => {
       return full.series.find((series) => series.title === title) ?? null;
     }),
+    listSeriesByTitle: vi.fn(async (title: string) =>
+      full.series.filter((series) => series.title === title),
+    ),
     createSeries: vi.fn(async (row: { title: string; tmdbId: number | null }) => {
       const created = { id: `series-${nextId++}`, ...row };
       full.series.push(created);
@@ -72,6 +92,14 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
       const existing = full.episodes.find((episode) => fakeEpisodeId(episode) === fakeEpisodeId(row));
       if (existing === undefined) {
         full.episodes.push({ ...row });
+      } else if (existing.libraryFileId != null) {
+        // The real store's guards (#639): a row an import linked keeps
+        // its file's path, grade and date — the sync moves the
+        // media-server link and the title, and nothing else.
+        Object.assign(existing, {
+          ...(row.title === null ? {} : { title: row.title }),
+          mediaItemId: row.mediaItemId,
+        });
       } else {
         Object.assign(existing, row, { title: row.title ?? existing.title });
       }
@@ -86,9 +114,26 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
     clearEpisodeFiles: vi.fn(async (ids: string[]) => {
       for (const episode of full.episodes) {
         if (ids.includes(fakeEpisodeId(episode))) {
-          Object.assign(episode, { mediaItemId: null, addedAt: null, filePath: null, quality: null });
+          if (episode.libraryFileId != null) {
+            // A row an import linked (#639): the file is the library's to
+            // keep — only the media-server link drops.
+            episode.mediaItemId = null;
+          } else {
+            Object.assign(episode, {
+              mediaItemId: null,
+              addedAt: null,
+              filePath: null,
+              quality: null,
+            });
+          }
         }
       }
+    }),
+    // The engine never links import files (#639); the stub exists so the
+    // fake stays a complete store double.
+    linkEpisodeFile: vi.fn(async (row: TvEpisodeFileLinkWrite) => {
+      full.episodeLinks.push(row);
+      return true;
     }),
   };
   return store;
@@ -800,5 +845,121 @@ describe('runTvImport — filename series attribution (issue #98, opt-in)', () =
     expect(store.state.seasons[0]?.seasonNumber).toBe(1);
     expect(store.state.episodes[0]?.episodeNumber).toBe('2');
     expect(summary.seriesAttributedFromFilename).toBe(1);
+  });
+});
+
+// #639 review: the sync undid the import's link — it wrote the server's
+// placed name (which carries no quality tokens) over the file's grade,
+// re-dated the row, and the stale pass cleared the file state of a row
+// whose item was merely pruned. The fake above keeps rows and carries the
+// store's guard semantics, so these run the real engine on rows the
+// import linked.
+describe('runTvImport — files an import linked (#639)', () => {
+  const LINKED_FILE = '/library/Show/Season 01/Show - S01E02.mkv';
+
+  it('keeps the file facts when the sync re-writes a linked episode', async () => {
+    const store = fakeStore({
+      items: [
+        item(
+          'mi-1',
+          {
+            // The placed name: no quality tokens in it (#639 review).
+            filePath: LINKED_FILE,
+            seasonNumber: 1,
+            episodeNumber: 2,
+            seriesTitle: 'Show',
+          },
+          'Second',
+        ),
+      ],
+      seriesItems: [item('mi-series-1', { providerIds: { Tmdb: 1396 } }, 'Show')],
+      series: [{ id: 'series-1', title: 'Show', tmdbId: 1396 }],
+      seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }],
+      episodes: [
+        {
+          seasonId: 'season-1',
+          episodeNumber: '2',
+          title: 'Second',
+          mediaItemId: null,
+          addedAt: new Date('2026-12-01T00:00:00Z'),
+          filePath: LINKED_FILE,
+          quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+          libraryFileId: 'lf-1',
+        },
+      ],
+    });
+
+    await runTvImport(store);
+
+    // The media-server link moved onto the row; the file's path, grade
+    // and date are the import's and stay (#639).
+    expect(store.state.episodes).toEqual([
+      {
+        seasonId: 'season-1',
+        episodeNumber: '2',
+        title: 'Second',
+        mediaItemId: 'mi-1',
+        addedAt: new Date('2026-12-01T00:00:00Z'),
+        filePath: LINKED_FILE,
+        quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+        libraryFileId: 'lf-1',
+      },
+    ]);
+  });
+
+  it("keeps a linked episode's file facts when a corrected range drops it", async () => {
+    // The engine's stale pass only fires for an item this run still sees
+    // (#285): a range the user corrected on the server no longer covers
+    // the episodes it wrote before. A row the import linked keeps its
+    // file through that clear (#639); one without a file clears whole.
+    const rangeItem = (end: number | null): TvImportItemRow =>
+      item(
+        'mi-range',
+        {
+          filePath: '/data/tv/Show S01E01-E03.mkv',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          ...(end === null ? {} : { episodeNumberEnd: end }),
+          seriesTitle: 'Show',
+        },
+        'Pilot',
+      );
+    const store = fakeStore({
+      items: [rangeItem(3)],
+      series: [{ id: 'series-1', title: 'Show', tmdbId: null }],
+      seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }],
+    });
+    await runTvImport(store);
+
+    // The import linked E02's placed file (#639); E03 carries no file.
+    const linked = store.state.episodes.find((row) => row.episodeNumber === '2');
+    if (linked === undefined) {
+      throw new Error('the first run must have written episode 2');
+    }
+    Object.assign(linked, {
+      addedAt: new Date('2026-12-01T00:00:00Z'),
+      filePath: LINKED_FILE,
+      quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+      libraryFileId: 'lf-1',
+    });
+
+    // The user corrects the item in the server; its id stays, the range shrinks.
+    store.state.items = [rangeItem(null)];
+    const summary = await runTvImport(store);
+
+    expect(summary.episodesUnlinked).toBe(2);
+    expect(store.state.episodes.find((row) => row.episodeNumber === '2')).toMatchObject({
+      mediaItemId: null,
+      addedAt: new Date('2026-12-01T00:00:00Z'),
+      filePath: LINKED_FILE,
+      quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
+      libraryFileId: 'lf-1',
+    });
+    expect(store.state.episodes.find((row) => row.episodeNumber === '3')).toMatchObject({
+      mediaItemId: null,
+      addedAt: null,
+      filePath: null,
+      quality: null,
+    });
   });
 });

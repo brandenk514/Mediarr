@@ -1,6 +1,6 @@
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { hasFile } from '../library/has-file.js';
+import { hasFile, libraryFileGone } from '../library/has-file.js';
 
 /**
  * Minimal persistence surface the movie metadata-refresh engine (issue
@@ -77,6 +77,9 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
           collectionId: schema.movies.collectionId,
           mediaItemId: schema.movies.mediaItemId,
           filePath: schema.movies.filePath,
+          // The gone mark of the row's library file (#639 review): the
+          // JS form of the rule answers it from the fetched row.
+          libraryFileGone: libraryFileGone(schema.movies.libraryFileId),
         })
         .from(schema.movies)
         .where(isNotNull(schema.movies.tmdbId))

@@ -60,6 +60,7 @@ export {
   type MusicArtistRow,
   type MusicImportItemRow,
   type MusicImportStore,
+  type MusicTrackFileLinkWrite,
   type MusicTrackWrite,
 } from './import/store.js';
 export {
@@ -72,6 +73,7 @@ export {
   type MusicPathOptions,
   type MusicPathParse,
 } from './import/filename.js';
+export { linkImportedMusicFile, type ImportedMusicFileLink } from './import/link.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runMusicRegrade, type MusicRegradeSummary } from './quality/regrade.js';
 export {

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm';
 import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
 import { matchPlacedName, type MusicFileQuality } from '@mediarr/shared';
 
@@ -71,6 +71,26 @@ export interface MusicTrackWrite {
   filePath: string;
 }
 
+/**
+ * The file slot of an imported download (#639): what the link step writes
+ * when a placed file resolves to a tracked album. mediaItemId stays the
+ * sync engine's; the track carries no date of its own — the album does.
+ */
+export interface MusicTrackFileLinkWrite {
+  albumId: string;
+  discNumber: number;
+  /** Null when the release name carries no position: no tuple to key on. */
+  trackNumber: number | null;
+  /** Null when the release name carries none: a stored title is kept. */
+  title: string | null;
+  /** Graded from the release name (#639); null when the extension doesn't parse. */
+  quality: MusicFileQuality | null;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+}
+
 export interface MusicImportStore {
   /** Every audio item under libraries mapped to the 'music' module. */
   listMusicAudioItems(): Promise<MusicImportItemRow[]>;
@@ -124,10 +144,29 @@ export interface MusicImportStore {
    *  refresh the file link instead of duplicating rows. */
   upsertTrack(write: MusicTrackWrite): Promise<void>;
   /**
+   * Links a file an import just placed (#639). A track number forms the
+   * tuple like upsertTrack — but for the file, never touching mediaItemId,
+   * and a row already pointing at this file is left alone, so a re-run
+   * changes nothing — unless the re-download changed the row's path or
+   * grade (#639 review): the same path lands on the same library_files
+   * row, and the file link alone cannot tell the two imports apart.
+   * Without one there is no tuple to key on: the file link is, and the
+   * row is inserted once, with the same path-or-grade rule. Resolves true
+   * when THIS call wrote a track row.
+   */
+  linkTrackFile(write: MusicTrackFileLinkWrite): Promise<boolean>;
+  /**
+   * Sets an album's add date when it carries none (#639): the first file
+   * link dates the album — albums carry the date, the tracks the files —
+   * and a later file never re-dates it. Resolves true when THIS call wrote.
+   */
+  setAlbumAddedDate(albumId: string, addedAt: Date): Promise<boolean>;
+  /**
    * Deletes the stale track rows of one media item (#293): rows linked to
    * the item whose (album, disc, track) tuple no longer matches the item's
    * current attribution. A moved or renumbered track upserts under its new
-   * tuple and would leave its old row behind — one file owns one row.
+   * tuple and would leave its old row behind — one file owns one row. A
+   * row an import linked (#639) is never deleted: it owns its file.
    * Returns the album of each deleted row, one entry per row.
    */
   deleteStaleTracksForItem(
@@ -404,7 +443,130 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
             mediaItemId: write.mediaItemId,
             filePath: write.filePath,
           },
+          // A row an import linked (#639): the sync refreshes the file slot
+          // only while the row carries no library file — the linked row's
+          // path and grade belong to the file. The statement below moves
+          // the media-server link of a linked row and nothing else.
+          setWhere: isNull(schema.musicTracks.libraryFileId),
         });
+      // The sync still owns the media-server link of a linked row (#639
+      // review); the file's path and grade stay the import's. Tracks carry
+      // no date of their own (#638).
+      await db
+        .update(schema.musicTracks)
+        .set({
+          title: write.title,
+          durationMs: write.durationMs,
+          mediaItemId: write.mediaItemId,
+        })
+        .where(
+          and(
+            eq(schema.musicTracks.albumId, write.albumId),
+            eq(schema.musicTracks.discNumber, write.discNumber),
+            eq(schema.musicTracks.trackNumber, write.trackNumber),
+            isNotNull(schema.musicTracks.libraryFileId),
+          ),
+        );
+    },
+
+    async linkTrackFile(write) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op.
+      const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
+      if (write.trackNumber === null) {
+        // No tuple to conflict on: the file link is the only key (#639),
+        // and a row that holds this file already is the link — unless the
+        // re-download changed its path or grade (#639 review): the same
+        // path lands on the same library_files row, and the file link
+        // alone cannot tell the two imports apart.
+        const [existing] = await db
+          .select({ id: schema.musicTracks.id })
+          .from(schema.musicTracks)
+          .where(eq(schema.musicTracks.libraryFileId, write.libraryFileId))
+          .limit(1);
+        if (existing !== undefined) {
+          const refreshed = await db
+            .update(schema.musicTracks)
+            .set({
+              quality: write.quality,
+              filePath: write.filePath,
+              // A title parsed from the release name refreshes the row; one
+              // the name doesn't carry keeps what is stored (the books
+              // store's fill-never-wipe rule).
+              ...(write.title === null ? {} : { title: write.title }),
+            })
+            .where(
+              and(
+                eq(schema.musicTracks.id, existing.id),
+                or(
+                  sql`${schema.musicTracks.filePath} is distinct from ${write.filePath}`,
+                  sql`${schema.musicTracks.quality} is distinct from ${qualityParam}`,
+                ),
+              ),
+            )
+            .returning({ id: schema.musicTracks.id });
+          return refreshed.length > 0;
+        }
+        await db.insert(schema.musicTracks).values({
+          albumId: write.albumId,
+          discNumber: write.discNumber,
+          trackNumber: null,
+          title: write.title,
+          quality: write.quality,
+          libraryFileId: write.libraryFileId,
+          filePath: write.filePath,
+        });
+        return true;
+      }
+      const written = await db
+        .insert(schema.musicTracks)
+        .values({
+          albumId: write.albumId,
+          discNumber: write.discNumber,
+          trackNumber: write.trackNumber,
+          title: write.title,
+          quality: write.quality,
+          libraryFileId: write.libraryFileId,
+          filePath: write.filePath,
+        })
+        .onConflictDoUpdate({
+          target: [
+            schema.musicTracks.albumId,
+            schema.musicTracks.discNumber,
+            schema.musicTracks.trackNumber,
+          ],
+          set: {
+            quality: write.quality,
+            libraryFileId: write.libraryFileId,
+            filePath: write.filePath,
+            // A title parsed from the release name refreshes the row; one
+            // the name doesn't carry keeps what is stored (the books
+            // store's fill-never-wipe rule).
+            ...(write.title === null ? {} : { title: write.title }),
+          },
+          // A re-run finds the row already pointing at this file — but a
+          // re-download of the same path lands on the same library_files
+          // row (#639 review), and the file link alone cannot tell the two
+          // imports apart: the write also fires while the row's path or
+          // grade differs, so the re-downloaded file's grade replaces the
+          // old one.
+          setWhere: or(
+            sql`${schema.musicTracks.libraryFileId} is distinct from ${write.libraryFileId}`,
+            sql`${schema.musicTracks.filePath} is distinct from ${write.filePath}`,
+            sql`${schema.musicTracks.quality} is distinct from ${qualityParam}`,
+          ),
+        })
+        .returning({ id: schema.musicTracks.id });
+      return written.length > 0;
+    },
+
+    async setAlbumAddedDate(albumId, addedAt) {
+      const updated = await db
+        .update(schema.musicAlbums)
+        .set({ addedAt })
+        .where(and(eq(schema.musicAlbums.id, albumId), isNull(schema.musicAlbums.addedAt)))
+        .returning({ id: schema.musicAlbums.id });
+      return updated.length > 0;
     },
 
     async deleteStaleTracksForItem(mediaItemId, albumId, discNumber, trackNumber) {
@@ -413,6 +575,11 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         .where(
           and(
             eq(schema.musicTracks.mediaItemId, mediaItemId),
+            // A row an import linked owns its file (#639): the sync never
+            // deletes it — a renumbered track upserts under its new tuple
+            // and leaves its old row behind, but a linked row's file is
+            // recorded, and deleting the row would undo the import.
+            isNull(schema.musicTracks.libraryFileId),
             or(
               ne(schema.musicTracks.albumId, albumId),
               ne(schema.musicTracks.discNumber, discNumber),

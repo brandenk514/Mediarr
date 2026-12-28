@@ -15,7 +15,7 @@ import type {
 } from '@mediarr/shared';
 import { backdropUrlsFor } from '@mediarr/shared';
 import { parseEpisodeQuality, tvMissingEpisodes } from '../calendar/store.js';
-import { hasFile } from '../library/has-file.js';
+import { hasFile, libraryFileGone } from '../library/has-file.js';
 import { qualityRank } from '../quality/grade.js';
 
 /**
@@ -62,6 +62,11 @@ export interface TvSeriesEpisodeStatRow {
   airDate: Date | null;
   mediaItemId: string | null;
   filePath: string | null;
+  /**
+   * Whether the episode's library-file link points at a file the scanner
+   * has marked gone (#639 review); the JS form of the rule reads it.
+   */
+  libraryFileGone: boolean;
   /** Raw jsonb quality slot; feeds pickBestQuality (#124). */
   quality: unknown;
   /** Counted by the missing list (tvMissingEpisodes). */
@@ -84,6 +89,11 @@ export interface TvSeriesDetailEpisodeRow {
   stillUrl: string | null;
   mediaItemId: string | null;
   filePath: string | null;
+  /**
+   * Whether the episode's library-file link points at a file the scanner
+   * has marked gone (#639 review); the JS form of the rule reads it.
+   */
+  libraryFileGone: boolean;
   /** Raw jsonb quality slot; parsed by toDetailEpisodeDto (parse-never-guess). */
   quality: unknown;
 }
@@ -404,6 +414,9 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         airDate: schema.tvEpisodes.airDate,
         mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
+        // The gone mark of the episode's library file (#639 review): the
+        // JS form of the rule answers it from the fetched row.
+        libraryFileGone: libraryFileGone(schema.tvEpisodes.libraryFileId),
         quality: schema.tvEpisodes.quality,
         missing: isMissing(now),
       })
@@ -487,6 +500,9 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
     stillUrl: schema.tvEpisodes.stillUrl,
     mediaItemId: schema.tvEpisodes.mediaItemId,
     filePath: schema.tvEpisodes.filePath,
+    // The gone mark of the episode's library file (#639 review): the
+    // JS form of the rule answers it from the fetched row.
+    libraryFileGone: libraryFileGone(schema.tvEpisodes.libraryFileId),
     quality: schema.tvEpisodes.quality,
   };
 
@@ -580,6 +596,9 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
           airDate: schema.tvEpisodes.airDate,
           mediaItemId: schema.tvEpisodes.mediaItemId,
           filePath: schema.tvEpisodes.filePath,
+          // The gone mark of the episode's library file (#639 review): the
+          // JS form of the rule answers it from the fetched row.
+          libraryFileGone: libraryFileGone(schema.tvEpisodes.libraryFileId),
           quality: schema.tvEpisodes.quality,
           missing: isMissing(now),
         })

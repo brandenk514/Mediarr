@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BookFileQuality } from '@mediarr/shared';
 import { runBooksImport } from './engine.js';
 import type {
+  BookEditionFileLinkWrite,
   BookEditionWrite,
   BooksImportItemRow,
   BooksImportStore,
@@ -29,6 +30,24 @@ interface FakeEdition {
   quality: BookFileQuality | null;
   isbn10: string | null;
   isbn13: string | null;
+  /** The import's file link (#639); set when the link step wrote the row. */
+  libraryFileId?: string | null;
+}
+
+/** The real store's fill-never-wipe server facts (issue #175 contract). */
+function fillServerFacts(
+  edition: Pick<FakeEdition, 'format' | 'isbn10' | 'isbn13'>,
+  write: BookEditionWrite,
+): void {
+  if (write.format !== null) {
+    edition.format = write.format;
+  }
+  if (write.isbn10 !== null) {
+    edition.isbn10 = write.isbn10;
+  }
+  if (write.isbn13 !== null) {
+    edition.isbn13 = write.isbn13;
+  }
 }
 
 interface FakeState {
@@ -37,6 +56,8 @@ interface FakeState {
   books: FakeBook[];
   editions: FakeEdition[];
   writes: BookEditionWrite[];
+  /** Import-time file links (#639); the engine never writes these. */
+  editionLinks: BookEditionFileLinkWrite[];
 }
 
 function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: FakeState } {
@@ -46,6 +67,7 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
     books: [],
     editions: [],
     writes: [],
+    editionLinks: [],
     ...state,
   };
   // Counters continue past any pre-seeded rows (authored as author-1,
@@ -111,25 +133,42 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
     upsertEdition: vi.fn(async (write: BookEditionWrite) => {
       full.writes.push(write);
       // Mirrors the real store's find-then-write: the link and path always
-      // refresh; format/ISBNs fill holes, never wipe.
+      // refresh; format/ISBNs fill holes, never wipe. A row the import
+      // linked (#639) keeps its file facts — the sync moves the link only.
       const existing = full.editions.find(
         (edition) => edition.mediaItemId === write.mediaItemId,
       );
       if (existing !== undefined) {
         existing.bookId = write.bookId;
+        if (existing.libraryFileId != null) {
+          // The file's path, grade and date belong to the library file —
+          // the sync's placed name (which carries no quality tokens) never
+          // writes over them.
+          fillServerFacts(existing, write);
+          return;
+        }
         existing.filePath = write.filePath;
         // The grade follows the file's current extension (#45) — always
         // refreshed, mirroring the real store and the music upsert (#41).
         existing.quality = write.quality;
-        if (write.format !== null) {
-          existing.format = write.format;
-        }
-        if (write.isbn10 !== null) {
-          existing.isbn10 = write.isbn10;
-        }
-        if (write.isbn13 !== null) {
-          existing.isbn13 = write.isbn13;
-        }
+        fillServerFacts(existing, write);
+        return;
+      }
+      // No edition carries this item — but one may already carry the FILE
+      // (#639 review): an import-linked edition whose item link is still
+      // to come is taken over instead of duplicated. A plain shell is not
+      // (#293): inserting beside it and letting the shells pass delete one
+      // is how a re-added item's old book gets pruned.
+      const fileOwner = full.editions.find(
+        (edition) =>
+          edition.filePath === write.filePath &&
+          edition.mediaItemId === null &&
+          edition.libraryFileId != null,
+      );
+      if (fileOwner !== undefined) {
+        fileOwner.bookId = write.bookId;
+        fileOwner.mediaItemId = write.mediaItemId;
+        fillServerFacts(fileOwner, write);
         return;
       }
       full.editions.push({
@@ -142,6 +181,12 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
         isbn10: write.isbn10,
         isbn13: write.isbn13,
       });
+    }),
+    // The engine never links import files (#639); the stub exists so the
+    // fake stays a complete store double.
+    linkEditionFile: vi.fn(async (write: BookEditionFileLinkWrite) => {
+      full.editionLinks.push(write);
+      return true;
     }),
     findEditionByMediaItem: vi.fn(async (mediaItemId: string) => {
       const match =
@@ -161,11 +206,13 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
     }),
     deleteSupersededEditionShells: vi.fn(async () => {
       // The real store also requires editionKey IS NULL; fake editions
-      // never carry a key.
+      // never carry a key. A row the import linked (#639) is no shell: it
+      // owns a recorded file, and deleting it would undo the import.
       const linked = full.editions.filter((edition) => edition.mediaItemId !== null);
       const doomed = full.editions.filter(
         (edition) =>
           edition.mediaItemId === null &&
+          edition.libraryFileId == null &&
           linked.some(
             (other) =>
               other.bookId === edition.bookId ||
@@ -1119,5 +1166,123 @@ describe('runBooksImport — stale-row reconciliation (#293)', () => {
     expect(summary.booksPruned).toBe(0);
     expect(summary.editionShellsRemoved).toBe(0);
     expect(store.state.books).toHaveLength(1);
+  });
+});
+
+describe('runBooksImport — files an import linked (#639)', () => {
+  it('takes over the edition that already carries the file instead of inserting a second one', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: RIORDAN_PATH }, { title: 'A Book' })],
+      authors: [{ id: 'author-1', name: 'Rick Riordan' }],
+      books: [{ id: 'book-1', authorId: 'author-1', title: 'A Book', year: null }],
+      editions: [
+        {
+          id: 'edition-1',
+          bookId: 'book-1',
+          // The import placed and linked the file (#639); the media-item
+          // link is what the sync still has to establish.
+          mediaItemId: null,
+          filePath: RIORDAN_PATH,
+          format: 'epub',
+          quality: { format: 'epub', gradedFrom: 'filename' },
+          isbn10: null,
+          isbn13: null,
+          libraryFileId: 'lf-1',
+        },
+      ],
+    });
+    const summary = await runBooksImport(store);
+
+    // One file owns one row: the sync takes the linked edition over. The
+    // second edition the old code inserted for the same file is what the
+    // shells pass used to delete — link and all.
+    expect(store.state.editions).toHaveLength(1);
+    expect(store.state.editions[0]).toEqual({
+      id: 'edition-1',
+      bookId: 'book-1',
+      mediaItemId: 'mi-1',
+      filePath: RIORDAN_PATH,
+      format: 'epub',
+      quality: { format: 'epub', gradedFrom: 'filename' },
+      isbn10: null,
+      isbn13: null,
+      libraryFileId: 'lf-1',
+    });
+    expect(summary.editionShellsRemoved).toBe(0);
+    expect(summary.booksPruned).toBe(0);
+  });
+
+  it('keeps a linked edition’s path and grade when the sync refreshes it', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: '/books/Some Author/A Book/Some Author - A Book.xyz' })],
+      authors: [{ id: 'author-1', name: 'Some Author' }],
+      books: [{ id: 'book-1', authorId: 'author-1', title: 'A Title', year: null }],
+      editions: [
+        {
+          id: 'edition-1',
+          bookId: 'book-1',
+          mediaItemId: 'mi-1',
+          // The placed file the import linked (#639): its path and grade
+          // are the library file's facts. The sync's placed name (.xyz —
+          // no grade) must not write over them.
+          filePath: '/library/books/Some Author/A Book/Some Author - A Title.epub',
+          format: 'epub',
+          quality: { format: 'epub', gradedFrom: 'filename' },
+          isbn10: null,
+          isbn13: null,
+          libraryFileId: 'lf-1',
+        },
+      ],
+    });
+    const summary = await runBooksImport(store);
+
+    expect(store.state.editions).toHaveLength(1);
+    expect(store.state.editions[0]).toEqual({
+      id: 'edition-1',
+      bookId: 'book-1',
+      mediaItemId: 'mi-1',
+      filePath: '/library/books/Some Author/A Book/Some Author - A Title.epub',
+      format: 'epub',
+      quality: { format: 'epub', gradedFrom: 'filename' },
+      isbn10: null,
+      isbn13: null,
+      libraryFileId: 'lf-1',
+    });
+    expect(summary.editionsGraded).toBe(0);
+  });
+
+  it('never removes an edition shell that carries a library file link', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: RIORDAN_PATH }, { title: 'A Book' })],
+      authors: [{ id: 'author-1', name: 'Rick Riordan' }],
+      books: [{ id: 'book-1', authorId: 'author-1', title: 'A Book', year: null }],
+      editions: [
+        {
+          id: 'edition-1',
+          bookId: 'book-1',
+          // The corpse of an item link the FK nulled — but the row still
+          // owns the import's file link (#639), so it is no shell.
+          mediaItemId: null,
+          filePath: '/data/media/books/Rick Riordan/Gone/Rick Riordan - Gone.epub',
+          format: 'epub',
+          quality: null,
+          isbn10: null,
+          isbn13: null,
+          libraryFileId: 'lf-1',
+        },
+      ],
+    });
+    const summary = await runBooksImport(store);
+
+    // The new item inserts its own edition (a different file); the shells
+    // pass would have deleted the linked row as a same-book shell.
+    expect(summary.editionShellsRemoved).toBe(0);
+    expect(store.state.editions).toHaveLength(2);
+    expect(store.state.editions[0]).toMatchObject({
+      id: 'edition-1',
+      mediaItemId: null,
+      libraryFileId: 'lf-1',
+    });
+    expect(store.state.editions[1]).toMatchObject({ mediaItemId: 'mi-1' });
   });
 });

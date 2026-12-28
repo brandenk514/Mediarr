@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { TvEpisodeQuality } from '@mediarr/shared';
 import { replaceSeriesTmdbId } from '../series/replace-tmdb-id.js';
@@ -56,6 +56,24 @@ export interface TvEpisodeWrite {
   quality: TvEpisodeQuality | null;
 }
 
+/**
+ * The file slot of an imported download (#639): what the link step writes
+ * when a placed file resolves to tracked episodes. The add date is the
+ * import moment, and it only lands while the row carries no date.
+ */
+export interface TvEpisodeFileLinkWrite {
+  seasonId: string;
+  /** Text episode number: multi-episode files write one row per number. */
+  episodeNumber: string;
+  /** The placed path inside the root folder. */
+  filePath: string;
+  /** Graded from the release name (#639); null when no tokens parse. */
+  quality: TvEpisodeQuality | null;
+  /** The library_files row of the placed file. */
+  libraryFileId: string;
+  addedAt: Date;
+}
+
 /** An episode row currently linked to a synced item. */
 export interface TvEpisodeLinkRow {
   id: string;
@@ -77,6 +95,13 @@ export interface TvImportStore {
   listSeriesRows(): Promise<TvSeriesIdRow[]>;
   findSeriesByTmdbId(tmdbId: number): Promise<TvSeriesRow | null>;
   findSeriesByTitle(title: string): Promise<TvSeriesRow | null>;
+  /**
+   * Every series row with this exact title (#639 review): the import link
+   * has to see whether a title is ambiguous — a file naming one of two
+   * series that share a title is not certain, and the link leaves it
+   * unidentified instead of guessing, the way movies and albums do.
+   */
+  listSeriesByTitle(title: string): Promise<TvSeriesRow[]>;
   createSeries(row: { title: string; tmdbId: number | null }): Promise<TvSeriesRow>;
   /**
    * Swaps a series row's wrong TMDB id for the series-level one (issue #278
@@ -89,9 +114,25 @@ export interface TvImportStore {
   createSeason(seriesId: string, seasonNumber: number): Promise<TvSeriesRow>;
   /** Insert-or-update by (seasonId, episodeNumber); re-imports refresh the file link. */
   upsertEpisode(row: TvEpisodeWrite): Promise<void>;
+  /**
+   * Links a file an import just placed (#639): insert-or-refresh the file
+   * slot by (seasonId, episodeNumber), like upsertEpisode — but for the
+   * file, never touching title or mediaItemId, which stay the sync
+   * engine's. The add date is set at the first link and never moved; a row
+   * already pointing at this file is left alone, so a re-run changes
+   * nothing — unless the re-download changed the row's path or grade
+   * (#639 review): the same path lands on the same library_files row, and
+   * the file link alone cannot tell the two imports apart. Resolves true
+   * when THIS call wrote the link.
+   */
+  linkEpisodeFile(row: TvEpisodeFileLinkWrite): Promise<boolean>;
   /** Every episode row linked to a synced item. */
   listEpisodeLinks(): Promise<TvEpisodeLinkRow[]>;
-  /** Drops the file state of rows whose item no longer covers them; empty input is a no-op. */
+  /**
+   * Drops the file state of rows whose item no longer covers them; empty
+   * input is a no-op. A row an import linked (#639) keeps its path, grade
+   * and date — only its media-server link drops.
+   */
   clearEpisodeFiles(episodeIds: string[]): Promise<void>;
 }
 
@@ -179,6 +220,13 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
       return row ?? null;
     },
 
+    async listSeriesByTitle(title) {
+      return db
+        .select({ id: schema.tvSeries.id })
+        .from(schema.tvSeries)
+        .where(eq(schema.tvSeries.title, title));
+    },
+
     async createSeries(row) {
       const [created] = await db.insert(schema.tvSeries).values(row).returning({ id: schema.tvSeries.id });
       if (!created) {
@@ -240,7 +288,68 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
             filePath: row.filePath,
             quality: row.quality,
           },
+          // A row an import linked (#639): the sync refreshes the file slot
+          // only while the row carries no library file — the linked row's
+          // path, grade and date belong to the file. The statement below
+          // moves the media-server link of a linked row and nothing else.
+          setWhere: isNull(schema.tvEpisodes.libraryFileId),
         });
+      // The sync still owns the media-server link of a linked row (#639
+      // review): an item that is replaced re-links, while the file's path,
+      // grade and date stay the import's.
+      await db
+        .update(schema.tvEpisodes)
+        .set({
+          ...(row.title === null ? {} : { title: row.title }),
+          mediaItemId: row.mediaItemId,
+        })
+        .where(
+          and(
+            eq(schema.tvEpisodes.seasonId, row.seasonId),
+            eq(schema.tvEpisodes.episodeNumber, row.episodeNumber),
+            isNotNull(schema.tvEpisodes.libraryFileId),
+          ),
+        );
+    },
+
+    async linkEpisodeFile(row) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op.
+      const qualityParam = row.quality === null ? null : JSON.stringify(row.quality);
+      const written = await db
+        .insert(schema.tvEpisodes)
+        .values({
+          seasonId: row.seasonId,
+          episodeNumber: row.episodeNumber,
+          addedAt: row.addedAt,
+          filePath: row.filePath,
+          quality: row.quality,
+          libraryFileId: row.libraryFileId,
+        })
+        .onConflictDoUpdate({
+          target: [schema.tvEpisodes.seasonId, schema.tvEpisodes.episodeNumber],
+          set: {
+            // The date is set at the first link and never moved (#639).
+            // The driver takes the bound date as an ISO string (postgres-js).
+            addedAt: sql`coalesce(${schema.tvEpisodes.addedAt}, ${row.addedAt.toISOString()}::timestamptz)`,
+            filePath: row.filePath,
+            quality: row.quality,
+            libraryFileId: row.libraryFileId,
+          },
+          // A re-run finds the row already pointing at this file — but a
+          // re-download of the same path lands on the same library_files
+          // row (#639 review), and the file link alone cannot tell the two
+          // imports apart: the write also fires while the row's path or
+          // grade differs, so the re-downloaded file's grade replaces the
+          // old one.
+          setWhere: or(
+            sql`${schema.tvEpisodes.libraryFileId} is distinct from ${row.libraryFileId}`,
+            sql`${schema.tvEpisodes.filePath} is distinct from ${row.filePath}`,
+            sql`${schema.tvEpisodes.quality} is distinct from ${qualityParam}`,
+          ),
+        })
+        .returning({ id: schema.tvEpisodes.id });
+      return written.length > 0;
     },
 
     async listEpisodeLinks() {
@@ -259,10 +368,23 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
 
     async clearEpisodeFiles(episodeIds) {
       for (let i = 0; i < episodeIds.length; i += CLEAR_BATCH_SIZE) {
+        const batch = episodeIds.slice(i, i + CLEAR_BATCH_SIZE);
+        // A row an import linked (#639): the stale item is the sync's to
+        // drop and the file is the library's to keep — the row loses its
+        // media-server link and keeps its path, grade and date, so the
+        // episode stays counted while its file is on disk.
+        await db
+          .update(schema.tvEpisodes)
+          .set({ mediaItemId: null })
+          .where(
+            and(inArray(schema.tvEpisodes.id, batch), isNotNull(schema.tvEpisodes.libraryFileId)),
+          );
         await db
           .update(schema.tvEpisodes)
           .set({ mediaItemId: null, addedAt: null, filePath: null, quality: null })
-          .where(inArray(schema.tvEpisodes.id, episodeIds.slice(i, i + CLEAR_BATCH_SIZE)));
+          .where(
+            and(inArray(schema.tvEpisodes.id, batch), isNull(schema.tvEpisodes.libraryFileId)),
+          );
       }
     },
   };

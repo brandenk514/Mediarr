@@ -46,6 +46,10 @@ describe('clearModuleFileState (#277)', () => {
       expect(query?.sql).toContain('"media_item_id" in (');
       // Tracks carry no date of their own — the album does (#638).
       if (clearsDate) expect(query?.sql).toContain('"added_at" = $');
+      // A row an import linked (#639) is not the prune's to clear: the
+      // file's path, grade and date belong to the library file, so the
+      // guard keeps them while the media-server link goes.
+      expect(query?.sql).toContain('"library_file_id" is null');
       // drizzle parameterizes the nulls too: the set values come first,
       // then the doomed item ids.
       expect(query?.params).toEqual([...Array<null>(nulls).fill(null), 'item-1', 'item-2']);
@@ -61,6 +65,9 @@ describe('clearModuleFileState (#277)', () => {
     expect(albumQuery?.sql).toContain('"added_at" = $');
     expect(albumQuery?.sql).toContain('"quality" = $');
     expect(albumQuery?.sql).not.toContain('"file_path"');
+    // Albums carry no library_file_id of their own — there is nothing to
+    // guard (#639); the tracks' guard above keeps their files.
+    expect(albumQuery?.sql).not.toContain('"library_file_id"');
     expect(albumQuery?.params).toEqual([null, null, 'item-1']);
   });
 

@@ -20,6 +20,7 @@ function row(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEpisodeRo
     monitored: true,
     mediaItemId: null,
     filePath: null,
+    libraryFileGone: false,
     quality: null,
     ...overrides,
   };

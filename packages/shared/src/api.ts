@@ -335,6 +335,12 @@ export type LibraryFileState = z.infer<typeof LIBRARY_FILE_STATE>;
 export const LIBRARY_FILE_REASON = z.enum([
   /** Its name, or that of a folder it is in, is not valid UTF-8, so it cannot be opened. */
   'name_not_utf8',
+  /**
+   * An import placed it, but nothing it named is tracked — the title is
+   * not in the library, or matches more than one row (#639). Identification
+   * from the file's name and tags (#640-#643) is what settles these.
+   */
+  'no_tracked_match',
 ]);
 export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
 
@@ -2001,6 +2007,10 @@ export const DOWNLOAD_IMPORT_REASON = z.enum([
   // magnet, so there was never a torrent to push. A release fault — the
   // guid enters the failed-grab cooldown and the sweeps try another.
   'link_unresolved',
+  // The files were placed, but this installation could not record or link
+  // them in the library (#639). A local fault: the re-run places nothing
+  // and re-links what is in place, so the next sweep tries again.
+  'link_failed',
 ]);
 export type DownloadImportReason = z.infer<typeof DOWNLOAD_IMPORT_REASON>;
 

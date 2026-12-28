@@ -48,5 +48,7 @@ export function grabFailureText(t: TFunction, reason: DownloadImportReason): str
       return t('grabs.failed.refused');
     case 'link_unresolved':
       return t('grabs.failed.link');
+    case 'link_failed':
+      return t('grabs.failed.libraryRecord');
   }
 }

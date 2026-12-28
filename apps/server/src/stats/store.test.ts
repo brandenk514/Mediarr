@@ -66,9 +66,12 @@ describe('stats store — module predicates (#510)', () => {
     expect(state).toContain('"tv_episodes"."air_date" <');
     expect(state).toContain('"tv_episodes"."monitored" =');
     expect(state).toContain('"tv_seasons"."season_number" <>');
-    // The has-file rule (#638) inverted — the calendar store's builder.
+    // The has-file rule (#638) inverted — the calendar store's builder,
+    // with the gone mark of the row's library file (#639 review).
     expect(state).toContain(
-      'not ("tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null)',
+      'not ("tv_episodes"."media_item_id" is not null or ("tv_episodes"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "tv_episodes"."library_file_id" ' +
+        'and lf.gone_at is not null))))',
     );
     expect(state).toContain('from "tv_episodes" inner join "tv_seasons"');
     // The air-date bound rides through the builder column's mapper as an
@@ -80,15 +83,20 @@ describe('stats store — module predicates (#510)', () => {
     const queries = await run('movies');
     const state = sqlOf(queries, 0);
     expect(state).toContain('"movies"."monitored" =');
-    // The has-file rule (#638) inverted — the movies module's builder.
+    // The has-file rule (#638) inverted — the movies module's builder,
+    // with the gone mark of the row's library file (#639 review).
     expect(state).toContain(
-      'not ("movies"."file_path" is not null or "movies"."media_item_id" is not null)',
+      'not ("movies"."media_item_id" is not null or ("movies"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "movies"."library_file_id" ' +
+        'and lf.gone_at is not null))))',
     );
     // "Have" is the population minus the missing rows, so the population
     // leaves out unreleased movies too, unless they already have a file —
     // the has-file builder (#638) or'd with the released rule (#519).
     expect(state).toContain(
-      '("movies"."file_path" is not null or "movies"."media_item_id" is not null) or ("movies"."digital_release_date" <=',
+      '("movies"."media_item_id" is not null or ("movies"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "movies"."library_file_id" ' +
+        'and lf.gone_at is not null)))) or ("movies"."digital_release_date" <=',
     );
     // The released rule (#519) rides through the movies module's builder —
     // the availability dates, the cinema+90 window and the year fallback,
@@ -119,8 +127,14 @@ describe('stats store — module predicates (#510)', () => {
     expect(state).toContain(
       'not exists (select "id" from "music_tracks" where "music_tracks"."album_id" = "music_albums"."id")',
     );
+    // The track-level has-file rule (#638) inverted — the music module's
+    // builder, with the gone mark of the track's library file (#639
+    // review): a track whose file the scanner marked gone leaves the
+    // album missing to the sweep again.
     expect(state).toContain(
-      '"music_tracks"."album_id" = "music_albums"."id" and "music_tracks"."file_path" is null',
+      '"music_tracks"."album_id" = "music_albums"."id" and not ("music_tracks"."media_item_id" ' +
+        'is not null or ("music_tracks"."file_path" is not null and not (exists (select 1 from ' +
+        'library_files lf where lf.id = "music_tracks"."library_file_id" and lf.gone_at is not null))))',
     );
     // The sweep's search cooldown is not part of the statistics (#510).
     expect(state).not.toContain('last_wanted_search_at');
@@ -135,7 +149,9 @@ describe('stats store — module predicates (#510)', () => {
     // One edition-level EXISTS with the has-file rule (#638) inside — the
     // two old slot-specific EXISTS collapsed into one.
     expect(state).toContain(
-      '"book_editions"."book_id" = "book_books"."id" and ("book_editions"."file_path" is not null or "book_editions"."media_item_id" is not null)',
+      '"book_editions"."book_id" = "book_books"."id" and ("book_editions"."media_item_id" is not null ' +
+        'or ("book_editions"."file_path" is not null and not (exists (select 1 from library_files lf ' +
+        'where lf.id = "book_editions"."library_file_id" and lf.gone_at is not null)))))',
     );
     expect(state).not.toContain('last_wanted_search_at');
   });
@@ -165,7 +181,9 @@ describe('stats store — module predicates (#510)', () => {
     // names, and the titles condition is the module's has-file builder.
     expect(titles).toContain('from tv_series');
     expect(titles).toContain(
-      '"tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null',
+      '"tv_episodes"."media_item_id" is not null or ("tv_episodes"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "tv_episodes"."library_file_id" ' +
+        'and lf.gone_at is not null)))',
     );
     expect(titles).toContain('tmdb_id is null');
     expect(titles).toContain(
@@ -223,14 +241,19 @@ describe('stats store — chart queries', () => {
     // titles on the owner's seeded library.
     // The has-file rule (#638) is the movies module's builder.
     expect(decades).toContain(
-      '("movies"."file_path" is not null or "movies"."media_item_id" is not null)',
+      '("movies"."media_item_id" is not null or ("movies"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "movies"."library_file_id" ' +
+        'and lf.gone_at is not null))))',
     );
     expect(decades).toContain('movies.year is not null');
     // titlesWithoutYear is the decade chart's complement and counts the
     // same population.
     const titles = sqlOf(movies, 2);
     expect(titles).toContain(
-      'count(*) filter (where (("movies"."file_path" is not null or "movies"."media_item_id" is not null)) and (movies.year is null))',
+      'count(*) filter (where (("movies"."media_item_id" is not null ' +
+        'or ("movies"."file_path" is not null and not (exists (select 1 from library_files lf ' +
+        'where lf.id = "movies"."library_file_id" and lf.gone_at is not null))))) ' +
+        'and (movies.year is null))',
     );
   });
 
@@ -239,14 +262,18 @@ describe('stats store — chart queries', () => {
     expect(sqlOf(queries, 5)).toContain('from tv_episodes');
     // The has-file rule (#638) is the module's builder, not a copy.
     expect(sqlOf(queries, 5)).toContain(
-      '"tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null',
+      '"tv_episodes"."media_item_id" is not null or ("tv_episodes"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "tv_episodes"."library_file_id" ' +
+        'and lf.gone_at is not null)))',
     );
     expect(sqlOf(queries, 5)).toContain('group by quality');
     const music = await run('music');
     // Music grades on tracks: albums never carry a grade (#510).
     expect(sqlOf(music, 5)).toContain('from music_tracks');
     expect(sqlOf(music, 5)).toContain(
-      '"music_tracks"."file_path" is not null or "music_tracks"."media_item_id" is not null',
+      '"music_tracks"."media_item_id" is not null or ("music_tracks"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "music_tracks"."library_file_id" ' +
+        'and lf.gone_at is not null)))',
     );
   });
 });
@@ -375,7 +402,9 @@ describe('stats store — module details (#262)', () => {
     expect(withoutFiles).toContain('not exists');
     // The has-file rule (#638) inverted — the sweep's edition-level EXISTS.
     expect(withoutFiles).toContain(
-      '"book_editions"."file_path" is not null or "book_editions"."media_item_id" is not null',
+      '"book_editions"."media_item_id" is not null or ("book_editions"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "book_editions"."library_file_id" ' +
+        'and lf.gone_at is not null)))',
     );
   });
 

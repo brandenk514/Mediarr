@@ -1,7 +1,10 @@
+import { schema, type MediarrDb } from '@mediarr/db';
+import { drizzle } from 'drizzle-orm/pg-proxy';
 import { describe, expect, it } from 'vitest';
 import { mediaItemArtworkPath } from '@mediarr/shared';
 import {
   bookCoverUrl,
+  createBooksLibraryStore,
   parseBookFileQualityOrNull,
   toBookAuthorDto,
   toBookDto,
@@ -17,7 +20,9 @@ import {
  * Pure mapper coverage for the books library store (#46) — the books
  * counterpart of the movies store test (#36). The library-view routes
  * validate and serialize DTO-shaped store results, so the never-guessed
- * quality-slot rule is pinned here, where the serialization lives.
+ * quality-slot rule is pinned here, where the serialization lives. The
+ * upgrade-candidate query's has-file rule (#639 review) is pinned here
+ * too, against a recording driver.
  */
 
 function editionRow(overrides: Partial<BookEditionCandidateRow> = {}): BookEditionCandidateRow {
@@ -193,5 +198,36 @@ describe('parseBookFileQualityOrNull', () => {
     });
     expect(parseBookFileQualityOrNull(null)).toBeNull();
     expect(parseBookFileQualityOrNull('garbage')).toBeNull();
+  });
+});
+
+/** A driver that records each query and answers with no rows. */
+function recordingDb() {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
+  const db = drizzle(
+    async (sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    },
+    { schema },
+  );
+  return { db: db as unknown as MediarrDb, queries };
+}
+
+describe('books library store — the edition has-file rule (#639 review)', () => {
+  it('offers upgrade candidates only for editions the rule says have a file', async () => {
+    const { db, queries } = recordingDb();
+    await createBooksLibraryStore(db).listUpgradeCandidateEditions();
+
+    expect(queries).toHaveLength(1);
+    // The candidate filter is the edition's has-file rule (#638) — with
+    // the gone mark of the edition's library file (#639 review). A bare
+    // "file_path is not null" would offer an edition whose file the
+    // scanner marked gone (#637) as upgradeable, with nothing on disk.
+    expect(queries[0]?.sql).toContain(
+      '"book_editions"."media_item_id" is not null or ("book_editions"."file_path" is not null ' +
+        'and not (exists (select 1 from library_files lf where lf.id = "book_editions"."library_file_id" ' +
+        'and lf.gone_at is not null)))',
+    );
   });
 });
