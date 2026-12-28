@@ -59,7 +59,7 @@ export interface FileDetailsStore {
   save(id: string, facts: FileFacts, result: ProbeResult, readAt: Date): Promise<void>;
 }
 
-const FILE_COLUMNS = {
+export const FILE_COLUMNS = {
   id: libraryFiles.id,
   rootPath: rootFolders.path,
   path: libraryFiles.path,

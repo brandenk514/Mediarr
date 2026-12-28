@@ -113,6 +113,33 @@ describe('createFsGate', () => {
     await expect(gate.run('/healthy', async () => 'fine', forImport)).rejects.toMatchObject(busy);
   });
 
+  it('runs what must happen in the end one by one, once the folder answers again', async () => {
+    const gate = gateOfTwo();
+    const dead = hanging();
+    const read = expect(gate.run('/dead', dead.task)).rejects.toMatchObject(unresponsive);
+    await vi.advanceTimersByTimeAsync(1000);
+    await read;
+
+    const closes = [hanging(), hanging()];
+    const closing = closes.map(({ task }) => gate.run('/dead', task, { mustRun: true }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(closes[0]!.task).not.toHaveBeenCalled();
+    await expect(gate.run('/healthy', async () => 'fine')).resolves.toBe('fine');
+
+    dead.finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(closes[0]!.task).toHaveBeenCalledOnce();
+    expect(closes[1]!.task).not.toHaveBeenCalled();
+    // One that hangs itself counts as overdue for everyone else.
+    await expect(gate.run('/dead', async () => 1)).rejects.toMatchObject(unresponsive);
+
+    closes[0]!.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    closes[1]!.finish();
+    await expect(Promise.all(closing)).resolves.toEqual(['done', 'done']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('runs what waited once a thread is free', async () => {
     const gate = gateOfTwo();
     const slow = [hanging(), hanging()];
