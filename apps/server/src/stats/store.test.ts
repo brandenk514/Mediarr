@@ -11,8 +11,11 @@ import { createStatsStore, type StatsModuleRows } from './store.js';
  * so the fake answers them one row-set at a time in that order.
  *
  * The have/missing state query counts with the condition builders the
- * canonical stores export (#510), so its SQL carries Drizzle's quoted
- * identifiers; the chart, pipeline and title queries stay raw fragments.
+ * canonical stores export (#510), and the titles, added-date, decade and
+ * quality queries count with each module's has-file condition builder and
+ * its added_at column (#638) — so their SQL carries Drizzle's quoted
+ * identifiers throughout and joins the tables unaliased; the pipeline
+ * queries stay raw fragments.
  */
 const EMPTY_ROWS: StatsModuleRows = {
   counts: { have: 0, missing: 0, monitored: 0, titles: 0, unmatched: 0, titlesWithoutYear: 0 },
@@ -63,8 +66,9 @@ describe('stats store — module predicates (#510)', () => {
     expect(state).toContain('"tv_episodes"."air_date" <');
     expect(state).toContain('"tv_episodes"."monitored" =');
     expect(state).toContain('"tv_seasons"."season_number" <>');
+    // The has-file rule (#638) inverted — the calendar store's builder.
     expect(state).toContain(
-      '"tv_episodes"."media_item_id" is null and "tv_episodes"."file_path" is null',
+      'not ("tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null)',
     );
     expect(state).toContain('from "tv_episodes" inner join "tv_seasons"');
     // The air-date bound rides through the builder column's mapper as an
@@ -76,11 +80,15 @@ describe('stats store — module predicates (#510)', () => {
     const queries = await run('movies');
     const state = sqlOf(queries, 0);
     expect(state).toContain('"movies"."monitored" =');
-    expect(state).toContain('"movies"."file_path" is null and "movies"."media_item_id" is null');
-    // "Have" is the population minus the missing rows, so the population
-    // leaves out unreleased movies too, unless they already have a file.
+    // The has-file rule (#638) inverted — the movies module's builder.
     expect(state).toContain(
-      '("movies"."file_path" is not null or "movies"."media_item_id" is not null or ("movies"."digital_release_date" <=',
+      'not ("movies"."file_path" is not null or "movies"."media_item_id" is not null)',
+    );
+    // "Have" is the population minus the missing rows, so the population
+    // leaves out unreleased movies too, unless they already have a file —
+    // the has-file builder (#638) or'd with the released rule (#519).
+    expect(state).toContain(
+      '("movies"."file_path" is not null or "movies"."media_item_id" is not null) or ("movies"."digital_release_date" <=',
     );
     // The released rule (#519) rides through the movies module's builder —
     // the availability dates, the cinema+90 window and the year fallback,
@@ -124,11 +132,10 @@ describe('stats store — module predicates (#510)', () => {
     expect(state).toContain('inner join "book_authors"');
     expect(state).toContain('"book_authors"."monitored" =');
     expect(state).toContain('"book_books"."monitored" =');
+    // One edition-level EXISTS with the has-file rule (#638) inside — the
+    // two old slot-specific EXISTS collapsed into one.
     expect(state).toContain(
-      '"book_editions"."book_id" = "book_books"."id" and "book_editions"."file_path" is not null',
-    );
-    expect(state).toContain(
-      '"book_editions"."book_id" = "book_books"."id" and "book_editions"."media_item_id" is not null',
+      '"book_editions"."book_id" = "book_books"."id" and ("book_editions"."file_path" is not null or "book_editions"."media_item_id" is not null)',
     );
     expect(state).not.toContain('last_wanted_search_at');
   });
@@ -154,12 +161,21 @@ describe('stats store — module predicates (#510)', () => {
   it('counts titles, unmatched rows and year-less titles on the library unit', async () => {
     const queries = await run('tv');
     const titles = sqlOf(queries, 2);
-    expect(titles).toContain('from tv_series sr');
-    expect(titles).toContain('e2.file_path is not null or e2.media_item_id is not null');
+    // Unaliased (#638): the builders reference the tables by their real
+    // names, and the titles condition is the module's has-file builder.
+    expect(titles).toContain('from tv_series');
+    expect(titles).toContain(
+      '"tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null',
+    );
     expect(titles).toContain('tmdb_id is null');
-    expect(titles).toContain("extract(year from sr.first_aired_at at time zone 'UTC') is null");
+    expect(titles).toContain(
+      "extract(year from tv_series.first_aired_at at time zone 'UTC') is null",
+    );
     const music = await run('music');
-    expect(sqlOf(music, 2)).toContain('al.year is null');
+    // The album-level has-file rule (#638): the album's own link or a
+    // track's file.
+    expect(sqlOf(music, 2)).toContain('"music_albums"."media_item_id" is not null');
+    expect(sqlOf(music, 2)).toContain('music_albums.year is null');
   });
 
   it('counts an album unmatched only when it carries neither MusicBrainz key (#628 review)', async () => {
@@ -175,14 +191,16 @@ describe('stats store — module predicates (#510)', () => {
 });
 
 describe('stats store — chart queries', () => {
-  it('buckets added titles by UTC month with the #510 added-date rule', async () => {
+  it('buckets added titles by UTC month with the #638 added-date rule', async () => {
     const queries = await run('tv');
     const months = sqlOf(queries, 3);
     expect(months).toContain('to_char(');
     expect(months).toContain("at time zone 'UTC', 'YYYY-MM'");
-    // Earliest linked episode item, else the row's own created_at.
-    expect(months).toContain('select min(mi.added_at)');
-    expect(months).toContain('sr.created_at');
+    // The earliest episode's date copied at link time (#638), else the
+    // row's own created_at — read off the module's own columns, not the
+    // media server's items.
+    expect(months).toContain('select min("tv_episodes"."added_at")');
+    expect(months).toContain('"tv_series"."created_at"');
     expect(months).toContain('"added" >=');
     expect(queries[3]?.params).toContain(MONTH_START.toISOString());
   });
@@ -192,9 +210,9 @@ describe('stats store — chart queries', () => {
     const decades = sqlOf(queries, 4);
     expect(decades).toContain('floor(');
     expect(decades).toContain('* 10');
-    expect(decades).toContain("extract(year from sr.first_aired_at at time zone 'UTC')");
+    expect(decades).toContain("extract(year from tv_series.first_aired_at at time zone 'UTC')");
     const movies = await run('movies');
-    expect(sqlOf(movies, 4)).toContain('floor(m.year / 10)');
+    expect(sqlOf(movies, 4)).toContain('floor(movies.year / 10)');
   });
 
   it('keeps the decade chart and the year-less count inside the library (#628 review)', async () => {
@@ -203,23 +221,33 @@ describe('stats store — chart queries', () => {
     // Wanted movies with no file are not titles in the library; counting
     // them made the decades add up past the library — 48 bars over 29
     // titles on the owner's seeded library.
-    expect(decades).toContain('(m.file_path is not null or m.media_item_id is not null)');
-    expect(decades).toContain('m.year is not null');
+    // The has-file rule (#638) is the movies module's builder.
+    expect(decades).toContain(
+      '("movies"."file_path" is not null or "movies"."media_item_id" is not null)',
+    );
+    expect(decades).toContain('movies.year is not null');
     // titlesWithoutYear is the decade chart's complement and counts the
     // same population.
     const titles = sqlOf(movies, 2);
     expect(titles).toContain(
-      'count(*) filter (where ((m.file_path is not null or m.media_item_id is not null)) and (m.year is null))',
+      'count(*) filter (where (("movies"."file_path" is not null or "movies"."media_item_id" is not null)) and (movies.year is null))',
     );
   });
 
   it('groups quality slots over the file-bearing rows of each unit', async () => {
     const queries = await run('tv');
-    expect(sqlOf(queries, 5)).toContain('from tv_episodes e');
+    expect(sqlOf(queries, 5)).toContain('from tv_episodes');
+    // The has-file rule (#638) is the module's builder, not a copy.
+    expect(sqlOf(queries, 5)).toContain(
+      '"tv_episodes"."file_path" is not null or "tv_episodes"."media_item_id" is not null',
+    );
     expect(sqlOf(queries, 5)).toContain('group by quality');
     const music = await run('music');
     // Music grades on tracks: albums never carry a grade (#510).
-    expect(sqlOf(music, 5)).toContain('from music_tracks t');
+    expect(sqlOf(music, 5)).toContain('from music_tracks');
+    expect(sqlOf(music, 5)).toContain(
+      '"music_tracks"."file_path" is not null or "music_tracks"."media_item_id" is not null',
+    );
   });
 });
 
@@ -345,7 +373,10 @@ describe('stats store — module details (#262)', () => {
     });
     const withoutFiles = sqlOf(queries, 3);
     expect(withoutFiles).toContain('not exists');
-    expect(withoutFiles).toContain('ed2.file_path is not null or ed2.media_item_id is not null');
+    // The has-file rule (#638) inverted — the sweep's edition-level EXISTS.
+    expect(withoutFiles).toContain(
+      '"book_editions"."file_path" is not null or "book_editions"."media_item_id" is not null',
+    );
   });
 
   it('normalizes count and sum strings at the boundary', async () => {
@@ -390,11 +421,11 @@ describe('stats store — daily snapshot (#263)', () => {
     expect(grabs).toContain('created_at <');
     expect(queries[3]?.params).toEqual(['tv', DAY_START.toISOString(), DAY_END.toISOString()]);
     // The titles-added figure counts the same added-date rule as the
-    // monthly chart — earliest linked item, else the row's own created_at
-    // — windowed to the day.
+    // monthly chart — the earliest episode's date copied at link time
+    // (#638), else the row's own created_at — windowed to the day.
     const added = sqlOf(queries, 4);
-    expect(added).toContain('select min(mi.added_at)');
-    expect(added).toContain('sr.created_at');
+    expect(added).toContain('select min("tv_episodes"."added_at")');
+    expect(added).toContain('"tv_series"."created_at"');
     expect(added).toContain('"added" >=');
     expect(added).toContain('"added" <');
     expect(queries[4]?.params).toEqual([DAY_START.toISOString(), DAY_END.toISOString()]);

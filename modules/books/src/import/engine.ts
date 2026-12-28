@@ -274,6 +274,7 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
     await store.upsertEdition({
       bookId: book.bookId,
       mediaItemId: item.id,
+      addedAt: item.addedAt,
       filePath,
       format,
       quality,

@@ -15,6 +15,7 @@ import type {
 } from '@mediarr/shared';
 import { backdropUrlsFor } from '@mediarr/shared';
 import { parseEpisodeQuality, tvMissingEpisodes } from '../calendar/store.js';
+import { hasFile } from '../library/has-file.js';
 import { qualityRank } from '../quality/grade.js';
 
 /**
@@ -138,9 +139,9 @@ function emptyStats(): TvSeriesStatsDto {
 /**
  * Aggregates episode stats per series from one flat query. The predicates
  * mirror the calendar/missing views exactly — aired = air date strictly
- * before `now`, withFile = linked to a media-server item or a file path —
- * and live in JS so the counts share one definition and are unit
- * testable without a database.
+ * before `now`, withFile = the has-file rule (#638) — and live in JS so
+ * the counts share one definition and are unit testable without a
+ * database.
  */
 export function aggregateEpisodeStatsBySeries(
   rows: readonly TvSeriesEpisodeStatRow[],
@@ -157,7 +158,7 @@ export function aggregateEpisodeStatsBySeries(
     if (row.airDate !== null && row.airDate.getTime() < now.getTime()) {
       stats.aired += 1;
     }
-    if (row.mediaItemId !== null || row.filePath !== null) {
+    if (hasFile(row)) {
       stats.withFile += 1;
     }
     if (row.missing) stats.missing += 1;
@@ -224,7 +225,7 @@ export function toDetailEpisodeDto(row: TvSeriesDetailEpisodeRow): TvSeriesDetai
     title: row.title,
     airDate: row.airDate?.toISOString() ?? null,
     stillUrl: row.stillUrl,
-    hasFile: row.mediaItemId !== null || row.filePath !== null,
+    hasFile: hasFile(row),
     quality: parseEpisodeQuality(row.quality),
   };
 }
@@ -294,7 +295,7 @@ export function pickNewestSeason(
 }
 
 function episodeState(row: TvSeasonEpisodeRow, now: Date): TvEpisodeState {
-  if (row.mediaItemId !== null || row.filePath !== null) return 'inLibrary';
+  if (hasFile(row)) return 'inLibrary';
   if (row.missing) return 'missing';
   return row.airDate !== null && row.airDate.getTime() < now.getTime() ? 'untracked' : 'notAired';
 }
@@ -512,7 +513,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         const bucket = slotsBySeries.get(row.seriesId);
         const input = {
           quality: row.quality,
-          hasFile: row.mediaItemId !== null || row.filePath !== null,
+          hasFile: hasFile(row),
         };
         if (bucket === undefined) {
           slotsBySeries.set(row.seriesId, [input]);
@@ -560,7 +561,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         bestQuality: pickBestQuality(
           episodes.map((row) => ({
             quality: row.quality,
-            hasFile: row.mediaItemId !== null || row.filePath !== null,
+            hasFile: hasFile(row),
           })),
         ),
         episodes,
@@ -592,7 +593,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
           bestQuality: pickBestQuality(
             episodes.map((row) => ({
               quality: row.quality,
-              hasFile: row.mediaItemId !== null || row.filePath !== null,
+              hasFile: hasFile(row),
             })),
           ),
         },

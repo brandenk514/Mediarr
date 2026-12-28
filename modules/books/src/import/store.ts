@@ -15,6 +15,8 @@ export interface BooksImportItemRow {
   title: string;
   /** Server-reported publication year; null when the server has none. */
   year: number | null;
+  /** The item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   /** Walker details (issue #86 contract); `details` is jsonb, so unknown. */
   details: Record<string, unknown> | null;
 }
@@ -41,6 +43,8 @@ export interface BookRefByIsbn {
 export interface BookEditionWrite {
   bookId: string;
   mediaItemId: string;
+  /** The linked item's add date (#638); null when the server reports none. */
+  addedAt: Date | null;
   filePath: string;
   /** Extension-derived format token; null when the extension doesn't parse. */
   format: string | null;
@@ -103,6 +107,7 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
           id: schema.mediaItems.id,
           title: schema.mediaItems.title,
           year: schema.mediaItems.year,
+          addedAt: schema.mediaItems.addedAt,
           details: schema.mediaItems.details,
         })
         .from(schema.mediaItems)
@@ -118,6 +123,7 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
         id: row.id,
         title: row.title,
         year: row.year,
+        addedAt: row.addedAt,
         details: (row.details ?? null) as Record<string, unknown> | null,
       }));
     },
@@ -225,8 +231,10 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
           .update(schema.bookEditions)
           .set({
             // The link and path are the item's current facts — they always
-            // refresh (an ISBN correction re-links the edition to its book).
+            // refresh (an ISBN correction re-links the edition to its book);
+            // the add date rides the link (#638).
             bookId: write.bookId,
+            addedAt: write.addedAt,
             filePath: write.filePath,
             // The grade follows the file's current extension (#45) — like
             // the music upsert (#41) it always refreshes: an unparseable
@@ -246,6 +254,7 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
       await db.insert(schema.bookEditions).values({
         bookId: write.bookId,
         mediaItemId: write.mediaItemId,
+        addedAt: write.addedAt,
         filePath: write.filePath,
         format: write.format,
         isbn10: write.isbn10,

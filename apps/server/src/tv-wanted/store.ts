@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, ne, not, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
 
 /**
@@ -79,11 +80,11 @@ export function createTvWantedStore(db: MediarrDb): TvWantedStore {
             // Specials (season 0) are never auto-searched (#297).
             ne(seasons.seasonNumber, 0),
             // The missing-episode definition the calendar uses (#26): aired
-            // and file-less. The comparison against a nullable air date
-            // already excludes unaired rows.
+            // and file-less — the has-file rule (#638) inverted. The
+            // comparison against a nullable air date already excludes
+            // unaired rows.
             lt(episodes.airDate, now),
-            isNull(episodes.filePath),
-            isNull(episodes.mediaItemId),
+            not(tvEpisodeHasFile()),
             sql`${episodes.episodeNumber} ~ '^[0-9]+$'`,
             dueForSearch(episodes, cooldownBefore, excludeIds),
           ),
@@ -106,8 +107,9 @@ export function createTvWantedStore(db: MediarrDb): TvWantedStore {
             eq(seasons.seriesId, seriesId),
             eq(seasons.seasonNumber, seasonNumber),
             inArray(episodes.episodeNumber, episodeNumbers.map(String)),
-            isNull(episodes.filePath),
-            isNull(episodes.mediaItemId),
+            // The has-file rule (#638) inverted: the season's file-less
+            // episodes among the ones the release names.
+            not(tvEpisodeHasFile()),
           ),
         );
       return rows.map((row) => row.episodeId);

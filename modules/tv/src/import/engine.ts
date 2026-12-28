@@ -315,6 +315,7 @@ export async function runTvImport(
         // theirs, or get it from the metadata refresh.
         title: index === 0 ? item.title : null,
         mediaItemId: item.id,
+        addedAt: item.addedAt,
         filePath,
         quality,
       });
