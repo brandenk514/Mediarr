@@ -1,3 +1,4 @@
+import { removeTitle } from '../management/remove.js';
 import { ManagementError, monitoredToggle } from '../management/service.js';
 import type { TvSeriesAdminStore } from './store.js';
 
@@ -36,6 +37,11 @@ export interface TvSeriesService {
     tmdbId: number,
     replace?: boolean,
   ): Promise<TvSeriesTmdbIdResult>;
+  /**
+   * Takes the series out of the library (#521). Refused with a static code
+   * while it has a file or a running download.
+   */
+  removeSeries(seriesId: string): Promise<void>;
 }
 
 export function createTvSeriesService(deps: TvSeriesServiceDeps): TvSeriesService {
@@ -43,6 +49,8 @@ export function createTvSeriesService(deps: TvSeriesServiceDeps): TvSeriesServic
     setSeriesMonitored: monitoredToggle('seriesId', 'series_not_found', (id, monitored) =>
       deps.store.setMonitored(id, monitored),
     ),
+
+    removeSeries: removeTitle('series_not_found', (id) => deps.store.remove(id)),
 
     async identifySeriesTmdbId(seriesId, tmdbId, replace = false) {
       const series = await deps.store.getSeries(seriesId);

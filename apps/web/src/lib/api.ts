@@ -506,6 +506,8 @@ export const api = {
       `/api/v1/tv/series/${encodeURIComponent(id)}/monitored`,
       { method: 'PUT', body: JSON.stringify({ monitored }) },
     ),
+  removeSeries: (id: string) =>
+    request<void>(`/api/v1/tv/series/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // The replace flag (issues #131/#132) opts an already-matched series into
   // a replacement; absent/false keeps the 409 already_matched default. The
   // response carries purged/retained episode counts from a replacement
@@ -563,6 +565,8 @@ export const api = {
       `/api/v1/movies/${encodeURIComponent(id)}/monitored`,
       { method: 'PUT', body: JSON.stringify({ monitored }) },
     ),
+  removeMovie: (id: string) =>
+    request<void>(`/api/v1/movies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   setMovieCollectionMonitored: (id: string, monitored: boolean) =>
     request<MovieCollectionSummaryDto>(
       `/api/v1/movies/collections/${encodeURIComponent(id)}/monitored`,

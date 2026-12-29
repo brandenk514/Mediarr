@@ -6,6 +6,7 @@ import { useGetAllButton } from '../components/GetButton';
 import { GrabHistory } from '../components/GrabHistory';
 import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
 import { ErrorMessage, SuccessMessage } from '../components/Message';
+import { RemoveTitleButton } from '../components/RemoveTitle';
 import { TmdbMatchButton, TmdbMatchPanel } from '../components/TmdbMatchPanel';
 import { api } from '../lib/api';
 import { manageErrorText } from '../lib/error-text';
@@ -98,6 +99,12 @@ export function TvSeriesManage({
           />
           <TmdbMatchButton match={match} />
           {missing > 0 && getAll.button}
+          <RemoveTitleButton
+            module="tv"
+            id={series.id}
+            name={series.title}
+            remove={api.removeSeries}
+          />
         </ControlRow>
       )}
       {missing > 0 && getAll.note}

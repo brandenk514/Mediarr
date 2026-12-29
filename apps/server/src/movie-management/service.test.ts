@@ -51,6 +51,9 @@ function fakeStore(): MovieAdminStore & { state: Map<string, FakeMovieRow> } {
     async getMovie(id) {
       return state.get(id) ?? null;
     },
+    async remove(id) {
+      return state.delete(id) ? 'removed' : 'not_found';
+    },
     async setMonitored(id, monitored) {
       const row = state.get(id);
       if (row === undefined) return false;

@@ -31,6 +31,7 @@ export default tseslint.config(
       'apps/web/src/components/PagedRows.tsx',
       'apps/web/src/components/Pager.tsx',
       'apps/web/src/components/PersonItem.tsx',
+      'apps/web/src/components/RemoveTitle.tsx',
       'apps/web/src/components/SearchForm.tsx',
       'apps/web/src/components/SeasonList.tsx',
       'apps/web/src/components/stats-charts.tsx',

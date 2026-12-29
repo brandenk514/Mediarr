@@ -20,6 +20,9 @@ function createFakeStore(
     async getMovie(id) {
       return state.get(id) ?? null;
     },
+    async remove(id) {
+      return state.delete(id) ? 'removed' : 'not_found';
+    },
     async setMonitored(id, monitored) {
       const row = state.get(id);
       if (row === undefined) return false;
@@ -203,5 +206,32 @@ describe('PUT /movies/:movieId/tmdb-id', () => {
     const res = await put(`${url}/movies/not-a-uuid/tmdb-id`, { tmdbId: 603 });
     expect(res.status).toBe(400);
     await expect(res.json()).resolves.toEqual({ error: 'invalid_request' });
+  });
+});
+
+describe('DELETE /movies/:id (#521)', () => {
+  const remove = (url: string, id: string) => fetch(`${url}/movies/${id}`, { method: 'DELETE' });
+
+  it('removes it', async () => {
+    const store = createFakeStore([{ id: MOVIE_ID, tmdbId: 603, monitored: true }]);
+    const res = await remove(await mount(store), MOVIE_ID);
+    expect(res.status).toBe(204);
+    expect(store.state.size).toBe(0);
+  });
+
+  it.each(['has_file', 'download_running'] as const)('answers 409 %s', async (reason) => {
+    const store = createFakeStore([{ id: MOVIE_ID, tmdbId: 603, monitored: true }]);
+    store.remove = async () => reason;
+    const res = await remove(await mount(store), MOVIE_ID);
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({ error: reason });
+  });
+
+  it('answers 404 for an unknown id and 400 for a malformed one', async () => {
+    const url = await mount(createFakeStore());
+    const unknown = await remove(url, MOVIE_ID);
+    expect(unknown.status).toBe(404);
+    await expect(unknown.json()).resolves.toEqual({ error: 'movie_not_found' });
+    expect((await remove(url, 'not-a-uuid')).status).toBe(400);
   });
 });
