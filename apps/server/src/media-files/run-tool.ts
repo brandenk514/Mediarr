@@ -5,7 +5,8 @@ import { constants, setPriority } from 'node:os';
  * The one way to run ffmpeg's programs on media files (issue #605). The files
  * are untrusted, so a program gets its arguments as a list and never through a
  * shell, no environment but PATH, which would hold the server's secrets, a time
- * limit, and a limit on what it may answer.
+ * limit, and a limit on what it may answer. `startTool` is for one that runs for
+ * as long as somebody watches.
  */
 
 /** How long a killed program may take to end. */
@@ -120,4 +121,52 @@ export function runTool({
       else settle(exitSignal === null ? 'exited' : 'crashed');
     });
   });
+}
+
+export interface LongToolRequest {
+  command: string;
+  args: readonly string[];
+  /** An open file; the program finds it as file descriptor 3. */
+  inputFd: number;
+  /** Where it writes what it makes, under names relative to it. */
+  cwd: string;
+}
+
+/** A program that runs for as long as someone needs it (issue #609). */
+export interface LongTool {
+  pause(): void;
+  resume(): void;
+  /** Also ends one that is paused. */
+  kill(): void;
+  /** Whether it says that all went well. Rejects when it could not be started. */
+  ended: Promise<boolean>;
+}
+
+/** Starts a program that writes files. The caller has to end it: there is no time limit. */
+export function startTool({ command, args, inputFd, cwd }: LongToolRequest): LongTool {
+  const child = spawn(command, args, {
+    cwd,
+    env: { PATH: process.env.PATH },
+    stdio: ['ignore', 'ignore', 'ignore', inputFd],
+  });
+  if (child.pid !== undefined) {
+    try {
+      // The server has to go on answering while it uses every core.
+      setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
+    } catch {
+      // It has ended already, or the system does not allow it.
+    }
+  }
+  return {
+    pause: () => void child.kill('SIGSTOP'),
+    resume: () => void child.kill('SIGCONT'),
+    kill: () => void child.kill('SIGKILL'),
+    ended: new Promise((resolve, reject) => {
+      child.on('error', (error: NodeJS.ErrnoException) => {
+        if (child.pid !== undefined) return;
+        reject(error.code === 'ENOENT' ? new ToolMissingError(command) : error);
+      });
+      child.on('exit', (code) => resolve(code === 0));
+    }),
+  };
 }

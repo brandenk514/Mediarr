@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PlaybackFormat } from '@mediarr/shared';
+import type { PlaybackFormat, PlaybackStartRequest } from '@mediarr/shared';
 import type { SessionData } from '../auth/sessions.js';
 import type { FileDetails } from '../library-details/details.js';
 import type { ProbeResult } from '../library-details/ffprobe.js';
 import { MediaFileError } from '../media-files/access.js';
 import { createPlaybackService } from './service.js';
+import type { Conversion, ConversionRequest } from './conversions.js';
 import { createPlaybackSessions, type PlaybackSource } from './sessions.js';
 import type { PlaybackFile } from './store.js';
 
@@ -45,6 +46,8 @@ function setup({
   allowed?: boolean;
 }) {
   const started: PlaybackSource[] = [];
+  const converted: ConversionRequest[] = [];
+  const conversion = { startMs: 4_000, stop: vi.fn() } as unknown as Conversion;
   const sessions = createPlaybackSessions();
   const read = vi.fn(async ({ id }: { id: string }) => new Map(Object.entries(details)).get(id)!);
   const service = createPlaybackService({
@@ -63,10 +66,19 @@ function setup({
         started.push(source);
         return sessions.start(source);
       },
+      end: sessions.end,
+    },
+    conversions: {
+      async start(request) {
+        converted.push(request);
+        return conversion;
+      },
     },
     mayOpenModule: async () => allowed,
   });
-  return { read, started, start: () => service.start({ title: TITLE, formats: FORMATS }, USER) };
+  const start = (more: Partial<PlaybackStartRequest> = {}) =>
+    service.start({ title: TITLE, formats: FORMATS, ...more }, USER);
+  return { conversion, converted, read, sessions, started, start };
 }
 
 describe('createPlaybackService', () => {
@@ -86,6 +98,35 @@ describe('createPlaybackService', () => {
     expect(started).toMatchObject([
       { userId: 'anna', moduleId: 'movies', path: '/movies/large.mp4', size: 10 },
     ]);
+  });
+
+  it('converts what the browser cannot play, from where the user is', async () => {
+    const { start, started, conversion, converted } = setup({
+      files: [row('film')],
+      details: { film: video('hevc', 1080) },
+    });
+    const segments = { video: [{ codec: 'h264', maxBitDepth: 8 }], audio: [] };
+    const session = await start({ segments, positionMs: 5_000 });
+    expect(session).toMatchObject({
+      contentType: 'application/vnd.apple.mpegurl',
+      streamUrl: `/api/v1/playback/sessions/${session.id}/hls/index.m3u8`,
+      conversion: { startMs: 4_000, picture: true, sound: false },
+      quality: { current: 1080 },
+    });
+    expect(converted).toMatchObject([
+      { path: '/movies/film.mp4', size: 10, positionMs: 5_000, plan: { picture: { height: 1080 } } },
+    ]);
+    expect(started).toMatchObject([{ conversion }]);
+  });
+
+  it('ends the session that it replaces, but not that of someone else', async () => {
+    const { start, sessions } = setup({ files: [row('a')], details: { a: video('h264', 480) } });
+    const { id } = await start();
+    const other = sessions.start({ userId: 'bert' } as PlaybackSource);
+    await start({ replaces: id });
+    await start({ replaces: other });
+    expect(sessions.keepAlive(id, 'anna')).toBe(false);
+    expect(sessions.keepAlive(other, 'bert')).toBe(true);
   });
 
   it('uses another version when one is damaged or out of reach', async () => {

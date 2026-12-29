@@ -228,6 +228,12 @@ describe('the controls', () => {
     await waitFor(() => expect(video().currentTime).toBe(300));
   });
 
+  it('have no quality button when there is only one', async () => {
+    openAt('/watch/movie/dune');
+    await start();
+    expect(screen.queryByRole('button', { name: 'Quality' })).toBeNull();
+  });
+
   it('change the speed, and Escape closes that menu first', async () => {
     const user = openAt('/watch/movie/dune');
     await start();
@@ -238,6 +244,25 @@ describe('the controls', () => {
     expect(screen.queryByRole('radio')).toBeNull();
     expect(address()).toBe('/watch/movie/dune');
     expect(screen.getByRole('button', { name: 'Speed' })).toHaveFocus();
+  });
+
+  it('offer the qualities that the server has', async () => {
+    const quality = { options: [null, 720, 480], current: null };
+    vi.mocked(api.startPlayback).mockImplementation(async ({ maxHeight }) => ({
+      ...sessionFixture('s1'),
+      quality: { ...quality, current: maxHeight ?? null },
+    }));
+    const user = openAt('/watch/movie/dune');
+    await start();
+    await user.click(screen.getByRole('button', { name: 'Quality' }));
+    expect(screen.getByRole('radio', { name: 'Original' })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: '720p' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: '720p' })).toBeChecked());
+    expect(vi.mocked(api.startPlayback).mock.lastCall?.[0].maxHeight).toBe(720);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveFocus();
+    expect(address()).toBe('/watch/movie/dune');
   });
 
   it('remember the volume on this device', async () => {
@@ -270,7 +295,7 @@ describe('a video that cannot be played', () => {
   });
 
   it.each([
-    ['format_not_supported', 409, /cannot play the format/, false],
+    ['format_not_supported', 409, /cannot play or convert the format/, false],
     ['no_file', 404, /has not found a file/, false],
     ['file_gone', 404, /no longer in your media folders/, true],
     ['file_unreachable', 503, /cannot be reached right now/, true],

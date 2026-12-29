@@ -143,6 +143,7 @@ beforeEach(async () => {
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     fsGate: {} as AppDeps['fsGate'],
+    conversions: {} as AppDeps['conversions'],
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as AppDeps['backupService'],
     backupStatus: {} as AppDeps['backupStatus'],

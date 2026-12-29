@@ -87,6 +87,7 @@ export default tseslint.config(
       'apps/web/src/pages/settings/BackupList.tsx',
       'apps/web/src/pages/settings/BackupSchedule.tsx',
       'apps/web/src/pages/settings/BackupsTab.tsx',
+      'apps/web/src/pages/settings/ConversionSettings.tsx',
       'apps/web/src/pages/book-tiles.ts',
       'apps/web/src/pages/music-tiles.ts',
     ],

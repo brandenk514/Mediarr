@@ -10,11 +10,16 @@ import type { SessionData } from '../auth/sessions.js';
 import type { FileDetails } from '../library-details/details.js';
 import type { FileReader } from '../library-details/reader.js';
 import { MediaFileError, type MediaFile, type MediaFileAccess } from '../media-files/access.js';
-import { canPlay, compareQuality, contentType, playbackContainer } from './formats.js';
+import type { Conversions } from './conversions.js';
+import { contentType, playbackContainer } from './formats.js';
+import { comparePlans, planPlayback } from './plan.js';
 import type { PlaybackSessions } from './sessions.js';
 import type { PlaybackFile, PlaybackStore } from './store.js';
 
 const KEEP_ALIVE_SECONDS = 60;
+/** Below `/playback/sessions/:id/hls`; the playlist names its files relative to it. */
+export const HLS_PLAYLIST = 'index.m3u8';
+export const HLS_TYPE = 'application/vnd.apple.mpegurl';
 
 const MODULES: Record<PlaybackTitleType, RootFolderModule> = {
   episode: 'tv',
@@ -45,12 +50,16 @@ export interface PlaybackServiceDeps {
   store: PlaybackStore;
   reader: FileReader;
   access: Pick<MediaFileAccess, 'resolve'>;
-  sessions: Pick<PlaybackSessions, 'start'>;
+  sessions: Pick<PlaybackSessions, 'start' | 'end'>;
+  conversions: Pick<Conversions, 'start'>;
   mayOpenModule: ModuleAccess;
 }
 
 export interface PlaybackService {
-  /** Throws PlaybackError, or MediaFileError when the file cannot be reached. */
+  /**
+   * Throws PlaybackError, MediaFileError when the file cannot be reached, or
+   * ConversionError when it would have to be converted, and that is not possible.
+   */
   start(request: PlaybackStartRequest, session: SessionData): Promise<PlaybackSessionDto>;
 }
 
@@ -97,7 +106,9 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
   }
 
   return {
-    async start({ title, formats }, session) {
+    async start({ title, positionMs, replaces, ...wishes }, session) {
+      // First of all: a conversion that ends makes room for the next one.
+      if (replaces != null) deps.sessions.end(replaces, session.userId);
       const moduleId = MODULES[title.type];
       if (!(await deps.mayOpenModule(session, moduleId))) throw new PlaybackError(404, 'not_found');
       const rows = await deps.store.files(title.type, title.id);
@@ -106,35 +117,50 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
       const present = rows.filter(({ gone }) => !gone);
       if (present.length === 0) throw new PlaybackError(404, 'file_gone');
 
-      // The best one that plays as it is. Once #609 converts, the best one always.
-      const ordered = (await candidates(present)).sort((a, b) =>
-        compareQuality(a.details, b.details),
-      );
-      for (const { storedPath, file, details, container } of ordered) {
-        if (container === null || !canPlay(details, container, formats)) continue;
-        const type = contentType(container, details);
-        const id = deps.sessions.start({
-          userId: session.userId,
-          moduleId,
-          path: storedPath,
-          size: file.size,
-          modifiedAt: file.modifiedAt,
-          contentType: type,
-        });
-        const { video, audio, subtitles } = details;
-        return {
-          id,
-          streamUrl: `${API_PREFIX}/playback/sessions/${id}/stream`,
-          contentType: type,
-          durationMs: details.durationMs,
-          keepAliveSeconds: KEEP_ALIVE_SECONDS,
-          container,
-          video,
-          audio,
-          subtitles,
-        };
-      }
-      throw new PlaybackError(409, 'format_not_supported');
+      const [best] = (await candidates(present))
+        .flatMap((candidate) => {
+          const plan = planPlayback(candidate.details, candidate.container, wishes);
+          return plan === null ? [] : [{ ...candidate, plan }];
+        })
+        .sort(comparePlans);
+      if (best === undefined) throw new PlaybackError(409, 'format_not_supported');
+
+      const { storedPath, file, details, container, plan } = best;
+      const version = { path: storedPath, size: file.size, modifiedAt: file.modifiedAt };
+      const conversion =
+        plan.conversion === null
+          ? undefined
+          : await deps.conversions.start({
+              ...version,
+              durationMs: details.durationMs,
+              plan: plan.conversion,
+              positionMs: positionMs ?? 0,
+            });
+      const type =
+        conversion !== undefined || container === null ? HLS_TYPE : contentType(container, details);
+      const source = { userId: session.userId, moduleId, ...version, contentType: type, conversion };
+      const id = deps.sessions.start(source);
+      const { video, audio, subtitles } = details;
+      return {
+        id,
+        streamUrl: `${API_PREFIX}/playback/sessions/${id}/${conversion === undefined ? 'stream' : `hls/${HLS_PLAYLIST}`}`,
+        contentType: type,
+        conversion:
+          conversion === undefined
+            ? null
+            : {
+                startMs: conversion.startMs,
+                picture: (plan.conversion?.picture?.height ?? null) !== null,
+                sound: plan.conversion?.sound?.convert ?? false,
+              },
+        quality: plan.quality,
+        durationMs: details.durationMs,
+        keepAliveSeconds: KEEP_ALIVE_SECONDS,
+        container,
+        video,
+        audio,
+        subtitles,
+      };
     },
   };
 }

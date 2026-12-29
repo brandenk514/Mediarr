@@ -125,3 +125,12 @@ export function CheckIcon() {
     </PlayerIcon>
   );
 }
+
+export function QualityIcon() {
+  return (
+    <PlayerIcon>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M7.5 9.2v5.6M11 9.2v5.6M7.5 12H11M13.6 9.2v5.6h.9a2.8 2.8 0 0 0 0-5.6z" />
+    </PlayerIcon>
+  );
+}

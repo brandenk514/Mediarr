@@ -4056,6 +4056,12 @@ export const PLAYBACK_FORMAT = z.object({
 });
 export type PlaybackFormat = z.infer<typeof PLAYBACK_FORMAT>;
 
+/** A picture height such as 1080, in the sense of "1080p". */
+const PLAYBACK_HEIGHT = z.number().int().min(1).max(10_000);
+
+/** The lower qualities to choose from (issue #609). */
+export const PLAYBACK_HEIGHTS = [1080, 720, 480] as const;
+
 export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track']);
 export type PlaybackTitleType = z.infer<typeof PLAYBACK_TITLE_TYPE>;
 
@@ -4064,6 +4070,17 @@ export const PLAYBACK_START_REQUEST = z.object({
   title: z.object({ type: PLAYBACK_TITLE_TYPE, id: z.string().uuid() }),
   /** What the browser can play as it is. */
   formats: z.array(PLAYBACK_FORMAT).max(PLAYBACK_CONTAINER.options.length),
+  /**
+   * What it can play of a stream in segments (HLS with MP4 segments, issue
+   * #609). Without it, a file that does not play as it is, is refused.
+   */
+  segments: PLAYBACK_FORMAT.omit({ container: true }).nullish(),
+  /** The highest picture wanted; without it, the best that makes sense. */
+  maxHeight: PLAYBACK_HEIGHT.nullish(),
+  /** Where to begin. Counts for a stream in segments; a file has every place. */
+  positionMs: z.number().int().min(0).max(2_147_483_647).nullish(),
+  /** The session that this one takes the place of. It ends first. */
+  replaces: z.string().uuid().nullish(),
 });
 export type PlaybackStartRequest = z.infer<typeof PLAYBACK_START_REQUEST>;
 
@@ -4080,13 +4097,33 @@ const PLAYBACK_TRACK = z.object({
 
 export const PLAYBACK_SESSION_DTO = z.object({
   id: z.string().uuid(),
-  /** For the `src` of a player. Answers range requests, while the session lives. */
+  /**
+   * For the `src` of a player, while the session lives: the file, which answers
+   * range requests, or an HLS playlist when `conversion` is not null.
+   */
   streamUrl: z.string(),
   contentType: z.string(),
+  /** Null when the file plays as it is. */
+  conversion: z
+    .object({
+      /** Where in the title the stream begins: at or shortly before `positionMs`. */
+      startMs: z.number().int().min(0),
+      /** What is converted, and not only packed anew. */
+      picture: z.boolean(),
+      sound: z.boolean(),
+    })
+    .nullable(),
+  quality: z.object({
+    /** For `maxHeight`, the best first. Null is the picture as it is in the file. */
+    options: z.array(PLAYBACK_HEIGHT.nullable()),
+    /** One of them. */
+    current: PLAYBACK_HEIGHT.nullable(),
+  }),
   durationMs: z.number().int().nullable(),
   /** How often to call keep-alive, also while paused; a session without it ends. */
   keepAliveSeconds: z.number().int(),
-  container: PLAYBACK_CONTAINER,
+  /** Of the file. Null for one that no browser plays, such as AVI. */
+  container: PLAYBACK_CONTAINER.nullable(),
   video: z
     .object({
       codec: z.string().nullable(),
@@ -4105,6 +4142,15 @@ export const PLAYBACK_SESSION_DTO = z.object({
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
 
+/** GET and PUT /playback/settings, for admins: limits on converting (issue #609). */
+export const PLAYBACK_SETTINGS = z.object({
+  /** How many videos may have their picture converted at once. */
+  maxVideos: z.number().int().min(1).max(50),
+  /** Temporary disk space for all conversions together. */
+  maxDiskGb: z.number().int().min(1).max(10_000),
+});
+export type PlaybackSettings = z.infer<typeof PLAYBACK_SETTINGS>;
+export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = { maxVideos: 2, maxDiskGb: 10 };
 
 /**
  * What a user has watched and read (M22, issue #607). Everything here is about

@@ -27,6 +27,9 @@ cd /tmp
 # This script is ffmpeg's standard input as well, so it must not read that.
 ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=1:s=320x240 -f lavfi -i sine=d=1 \
   -c:v libx264 -c:a aac -metadata:s:a language=eng video.mkv
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=3:s=1280x720 -f lavfi -i sine=d=3 \
+  -c:v libx265 -x265-params log-level=none -pix_fmt yuv420p10le -c:a eac3 \
+  -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc hdr.mkv
 ffmpeg -nostdin -loglevel error -f lavfi -i sine=d=1 -metadata title=Song -metadata track=3/12 song.flac
 printf '#EXTM3U\n#EXTINF:1,\nfile:///tmp/video.mkv\n#EXT-X-ENDLIST\n' > hls.mkv
 printf "ffconcat version 1.0\nfile 'video.mkv'\n" > concat.mkv
@@ -34,8 +37,9 @@ head -c 4096 /dev/urandom > damaged.mkv
 
 cat > check.mjs <<'JS'
 import assert from 'node:assert/strict';
-import { open } from 'node:fs/promises';
+import { mkdtemp, open, readFile, stat, writeFile } from 'node:fs/promises';
 import { createProbe } from '/app/apps/server/dist/library-details/ffprobe.js';
+import { createConversions } from '/app/apps/server/dist/playback/conversions.js';
 
 async function read(name) {
   const file = await open(name);
@@ -57,6 +61,45 @@ for (const name of ['hls.mkv', 'concat.mkv', 'damaged.mkv']) {
   assert.deepEqual(await read(name), { error: 'not_recognized' }, name);
 }
 console.log('Media files are read, and playlists are refused');
+
+// Converting while someone watches (#609): with the filters for HDR colors, and
+// the sound that browsers do not know.
+const { details: hdr } = await read('hdr.mkv');
+assert.equal(hdr.video.hdr, 'hdr10');
+const folder = await mkdtemp('/tmp/conversion-');
+const { size, mtime: modifiedAt } = await stat('hdr.mkv');
+const conversions = createConversions({
+  folder,
+  access: {
+    open: async () => {
+      const handle = await open('hdr.mkv');
+      return { handle, size, modifiedAt, close: () => handle.close() };
+    },
+  },
+  settings: { get: async () => ({ maxVideos: 1, maxDiskGb: 1 }) },
+  logger: { warn: console.error },
+});
+const conversion = await conversions.start({
+  path: 'hdr.mkv',
+  size,
+  modifiedAt,
+  durationMs: hdr.durationMs,
+  positionMs: 0,
+  plan: {
+    picture: { track: hdr.video, height: 480 },
+    sound: { track: hdr.audio[0], convert: true },
+  },
+});
+const playlist = await conversion.playlist(new AbortController().signal);
+assert.match(playlist, /^0\.m4s$/m);
+const parts = [conversion.file('init.mp4'), conversion.file('0.m4s')];
+await writeFile('converted.mp4', Buffer.concat(await Promise.all(parts.map((part) => readFile(part)))));
+const { details: converted } = await read('converted.mp4');
+assert.equal(converted.video.codec, 'h264');
+assert.equal(converted.video.hdr, null);
+assert.equal(converted.audio[0].codec, 'aac');
+conversions.stopAll();
+console.log('Video is converted, HDR as well');
 JS
 node check.mjs
 EOF

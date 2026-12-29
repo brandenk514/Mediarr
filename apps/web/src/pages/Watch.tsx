@@ -18,6 +18,7 @@ import {
   FullScreenIcon,
   PauseIcon,
   PlayingIcon,
+  QualityIcon,
   SkipBackIcon,
   SkipForwardIcon,
   SoundIcon,
@@ -338,16 +339,20 @@ function hasModifier(event: { ctrlKey: boolean; altKey: boolean; metaKey: boolea
   return event.ctrlKey || event.altKey || event.metaKey;
 }
 
-function SpeedMenu({
+/** A short list above its button. */
+function ChoiceMenu<Value extends string | number | null>({
   id,
-  speed,
+  title,
+  options,
+  value,
   onPick,
 }: {
   id: string;
-  speed: number;
-  onPick: (speed: number) => void;
+  title: string;
+  options: { value: Value; label: string }[];
+  value: Value;
+  onPick: (value: Value) => void;
 }) {
-  const { t, i18n } = useTranslation();
   const name = useId();
   return (
     <fieldset
@@ -355,27 +360,32 @@ function SpeedMenu({
       className="absolute right-0 bottom-full z-1 mb-3 max-h-[calc(100dvh-13rem)] w-56 overflow-y-auto rounded-[10px] bg-surface px-2.5 py-4 shadow-[0_18px_50px_rgba(0,0,0,.7)]"
     >
       <legend className="float-left w-full px-3 pb-2 text-[15px] font-semibold text-ink-soft">
-        {t('play.speed')}
+        {title}
       </legend>
-      {SPEEDS.map((option) => (
+      {options.map((option) => (
         <label
-          key={option}
+          key={option.value}
           className="flex min-h-11 w-full cursor-pointer items-center justify-between rounded-md px-3 has-checked:bg-control has-checked:font-semibold hover:bg-control has-focus-visible:outline-3 has-focus-visible:-outline-offset-3 has-focus-visible:outline-ink"
         >
           <input
             type="radio"
             name={name}
             className="sr-only"
-            checked={option === speed}
-            autoFocus={option === speed}
-            onChange={() => onPick(option)}
+            checked={option.value === value}
+            autoFocus={option.value === value}
+            onChange={() => onPick(option.value)}
           />
-          {t('play.speedOf', { speed: option.toLocaleString(i18n.language) })}
-          {option === speed && <CheckIcon />}
+          {option.label}
+          {option.value === value && <CheckIcon />}
         </label>
       ))}
     </fieldset>
   );
+}
+
+function qualityText(t: TFunction, height: number | null): string {
+  if (height === null) return t('play.qualityOriginal');
+  return height === 2160 ? t('play.quality4k') : t('play.qualityOf', { height });
 }
 
 /** In the middle of the picture: loading, waiting, or what went wrong. */
@@ -406,13 +416,15 @@ function Spinner({ children }: { children: ReactNode }) {
 
 /** The video player over the whole window (#608). */
 export default function Watch({ title }: { title: WatchedTitle }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const speedButtonRef = useRef<HTMLButtonElement>(null);
+  const qualityButtonRef = useRef<HTMLButtonElement>(null);
   const isMouse = useRef(true);
   const speedMenuId = useId();
+  const qualityMenuId = useId();
 
   const text = useTitleText(title);
   const name = text === undefined ? t('play.video') : [text.title, text.detail].filter(Boolean).join(', ');
@@ -423,26 +435,31 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const fullScreen = useFullScreen(frameRef, videoRef);
   const [speed, setSpeed] = useState(1);
   const [isFilled, setIsFilled] = useState(false);
-  const [isSpeedOpen, setIsSpeedOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'speed' | 'quality' | null>(null);
 
   const phase = state?.phase ?? 'loading';
   const isPlaying = state?.isPlaying ?? true;
+  const quality = state?.quality ?? null;
   const { isShown, wake, hide } = useControls(
-    phase !== 'ready' || !isPlaying || isSpeedOpen,
+    phase !== 'ready' || !isPlaying || openMenu !== null,
   );
 
   // The rest of a damaged file may play.
   const canSeekOn = state?.error instanceof UnplayableError && state.durationMs !== null;
 
   const closeWatch = useCloseWatch();
-  function closeSpeed(): void {
-    setIsSpeedOpen(false);
-    speedButtonRef.current?.focus();
+  function closeMenu(): void {
+    setOpenMenu(null);
+    (openMenu === 'speed' ? speedButtonRef : qualityButtonRef).current?.focus();
+  }
+  function toggleMenu(menu: 'speed' | 'quality'): void {
+    if (openMenu === menu) closeMenu();
+    else setOpenMenu(menu);
   }
   function onEscape(): void {
     // Some browsers leave full screen and still pass on the key.
     if (hasFullScreen()) fullScreen.toggle();
-    else if (isSpeedOpen) closeSpeed();
+    else if (openMenu !== null) closeMenu();
     else closeWatch();
   }
   const modal = useModalDialog(dialogRef, {
@@ -544,7 +561,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
           playsInline
           className={`absolute inset-0 size-full ${isFilled ? 'object-cover' : 'object-contain'}`}
           onClick={() => {
-            if (isSpeedOpen) setIsSpeedOpen(false);
+            if (openMenu !== null) setOpenMenu(null);
             // A finger first has to bring the controls back.
             else if (isMouse.current) player.current?.toggle();
             else if (isShown) hide();
@@ -576,7 +593,9 @@ export default function Watch({ title }: { title: WatchedTitle }) {
         )}
         {phase === 'reconnecting' && <Spinner>{t('play.reconnecting')}</Spinner>}
         {(phase === 'loading' || (phase === 'ready' && state?.isWaiting && isPlaying)) && (
-          <Spinner>{t('play.loading')}</Spinner>
+          <Spinner>
+            {phase === 'ready' && state?.isConverted ? t('play.converting') : t('play.loading')}
+          </Spinner>
         )}
 
         <div
@@ -644,17 +663,50 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                       />
                     )}
                   </div>
-                  <div className="relative flex items-center gap-0.5">
-                    {isSpeedOpen && (
-                      <SpeedMenu id={speedMenuId} speed={speed} onPick={setSpeed} />
+                  <div className="relative ml-auto flex items-center gap-0.5">
+                    {openMenu === 'speed' && (
+                      <ChoiceMenu
+                        id={speedMenuId}
+                        title={t('play.speed')}
+                        options={SPEEDS.map((option) => ({
+                          value: option,
+                          label: t('play.speedOf', { speed: option.toLocaleString(i18n.language) }),
+                        }))}
+                        value={speed}
+                        onPick={setSpeed}
+                      />
+                    )}
+                    {openMenu === 'quality' && quality !== null && (
+                      <ChoiceMenu
+                        id={qualityMenuId}
+                        title={t('play.quality')}
+                        options={quality.options.map((height) => ({
+                          value: height,
+                          label: qualityText(t, height),
+                        }))}
+                        value={quality.current}
+                        onPick={(height) => player.current?.setMaxHeight(height)}
+                      />
+                    )}
+                    {quality !== null && quality.options.length > 1 && (
+                      <IconButton
+                        ref={qualityButtonRef}
+                        label={t('play.quality')}
+                        aria-expanded={openMenu === 'quality'}
+                        aria-controls={qualityMenuId}
+                        onClick={() => toggleMenu('quality')}
+                        className={`${BAR_BUTTON} ${openMenu === 'quality' ? 'bg-white/25' : ''}`}
+                      >
+                        <QualityIcon />
+                      </IconButton>
                     )}
                     <IconButton
                       ref={speedButtonRef}
                       label={t('play.speed')}
-                      aria-expanded={isSpeedOpen}
+                      aria-expanded={openMenu === 'speed'}
                       aria-controls={speedMenuId}
-                      onClick={() => (isSpeedOpen ? closeSpeed() : setIsSpeedOpen(true))}
-                      className={`${BAR_BUTTON} ${isSpeedOpen ? 'bg-white/25' : ''}`}
+                      onClick={() => toggleMenu('speed')}
+                      className={`${BAR_BUTTON} ${openMenu === 'speed' ? 'bg-white/25' : ''}`}
                     >
                       <SpeedIcon />
                     </IconButton>
