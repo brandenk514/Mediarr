@@ -838,13 +838,17 @@ async function main(): Promise<void> {
   // Reading what is inside the media files (#605), on a queue of its own too.
   const fileReading = await startFileReading({ db, redis, connection, gate: fsGate, logger });
   // Identification of the files in the root folders (#640): the movie rules
-  // from the module, the NFO and name rules here, on a queue of its own.
+  // from the module, the NFO and name rules here, on a queue of its own. It
+  // rides the background transport (#687 review): a background job waits
+  // for its turn where a user's lookup is refused, and one refusal would
+  // end the run (#687 review point 10) — the foreground client would take
+  // places away from the Discover page and the module routes.
   const libraryIdentify = await startLibraryIdentify({
     db,
     redis,
     connection,
     gate: fsGate,
-    metadataProvider: movieTmdbProvider,
+    metadataProvider: refreshMovieProvider,
     logger,
   });
   // Scans of the media folders (#637) have a queue and worker of their own.

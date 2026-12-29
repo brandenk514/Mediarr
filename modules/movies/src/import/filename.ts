@@ -222,6 +222,30 @@ function stripQualityTokens(text: string): string {
 }
 
 /**
+ * The title fold tracked titles and scene names are matched under (#640,
+ * extended by #687's review): case, punctuation, accents and repeated
+ * spaces folded away — file names cannot hold every character a library
+ * title can ("Spider-Man: No Way Home" is a file's "Spider Man No Way
+ * Home"), and a fold that only lowercases matches none of them. Both
+ * sides fold the same way: the database's lower() folds none of it, so
+ * the store folds its rows with this same function.
+ *
+ * Punctuation becomes a space and runs of it collapse to one, so "Spider-
+ * Man", "Spider Man" and "Spider.Man" are one title; accents fold to
+ * their base letters ("Amélie" is "Amelie"); letters of every script and
+ * the digits survive. The result is trimmed — leading and trailing
+ * separators are layout noise.
+ */
+export function foldTitle(title: string): string {
+  return title
+    .normalize('NFD')
+    .replaceAll(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replaceAll(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/**
  * Release-name title extraction (#32 download import) — the movies-module
  * counterpart of the TV module's parseSeriesTitle (#98): base name,
  * extension stripped, cut at the release-year token, quality/release

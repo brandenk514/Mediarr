@@ -355,7 +355,7 @@ describe('a title that changes in the pop-up of the library', () => {
       page(title('Metropolis', { ...inLibrary, status: 'available' })),
     );
     vi.mocked(api.movieMetadataSearch).mockResolvedValue([
-      { tmdbId: 20, title: 'Metropolis Refound', overview: null, posterUrl: null, releaseDate: '2010-01-01' },
+      { tmdbId: 20, title: 'Metropolis Refound', originalTitle: null, overview: null, posterUrl: null, releaseDate: '2010-01-01' },
     ]);
     vi.mocked(api.identifyMovieTmdbId).mockImplementation(async () => {
       vi.mocked(api.movieLibraryDetail).mockResolvedValue({ ...LIBRARY_MOVIE, tmdbId: 20 });

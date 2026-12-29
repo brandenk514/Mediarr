@@ -66,6 +66,9 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
     findMovieForFile: vi.fn(async () => null),
     linkIdentifiedFile: vi.fn(async () => true),
     addMovieVersion: vi.fn(async () => undefined),
+    movieFileGone: vi.fn(async () => false),
+    findVersionToPromote: vi.fn(async () => null),
+    removeMovieVersion: vi.fn(async () => undefined),
     backfillMovieTmdbId: vi.fn(async (movieId: string, tmdbId: number) => {
       // Mirror the real store: skip when another row holds the id (UNIQUE),
       // and set-when-null so an existing id is never overwritten.

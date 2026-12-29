@@ -744,6 +744,13 @@ export type MovieDto = z.infer<typeof MOVIE_DTO>;
 export const MOVIE_METADATA_SEARCH_HIT = z.object({
   tmdbId: z.number(),
   title: z.string(),
+  /**
+   * The title in the movie's original language (#640: "titles in another
+   * language" is an acceptance point) — file identification compares it
+   * too, because a search answered in one language names a movie in
+   * another. Null when the provider reports none.
+   */
+  originalTitle: z.string().nullable(),
   overview: z.string().nullable(),
   posterUrl: z.string().nullable(),
   /** YYYY-MM-DD, or null when TMDB has no release date. */

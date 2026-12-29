@@ -5,9 +5,11 @@ import type { PendingFileRow } from './store.js';
 
 /**
  * The NFO reader (M25, issue #640): the file's own NFO first, the folder's
- * `movie.nfo` as the fallback; a file that cannot be read has no NFO, and a
- * file larger than the cap is not a tag file. The reads go through the
- * access, so the fake stands in for the gate and the root-folder checks.
+ * `movie.nfo` as the fallback — for the file it names, not for every file
+ * in a folder of several titles (#687 review); a file that cannot be read
+ * has no NFO, and a file larger than the cap is not a tag file. The reads
+ * go through the access, so the fake stands in for the gate and the
+ * root-folder checks.
  */
 
 const ROOT = '/media/movies';
@@ -45,6 +47,7 @@ function fakeFile(content: string, overrides: Partial<OpenMediaFile> = {}): Open
 
 const MATRIX_NFO = '<movie><title>The Matrix</title><year>1999</year><uniqueid type="tmdb">603</uniqueid></movie>';
 const DUNE_NFO = '<movie><title>Dune</title><year>2021</year></movie>';
+const HEAT_NFO = '<movie><title>Heat</title><year>1995</year></movie>';
 const EMPTY_NFO = '<movie></movie>';
 
 function fakeAccess(files: Map<string, OpenMediaFile | MediaFileError>): MediaFileAccess {
@@ -123,15 +126,62 @@ describe('createNfoReader', () => {
     expect(facts?.title).toBe('Dune');
   });
 
-  it.each(
-    ['file_not_found', 'file_not_readable', 'folder_unresponsive', 'folder_busy', 'file_io_error'] as const,
-  )('answers null when the file cannot be read (%s)', async (code) => {
+  it('lets the folder\'s movie.nfo speak for the file it names (#687 review)', async () => {
+    // A folder that holds several movies: the movie.nfo names the one it
+    // belongs to, and that file still gets the curated NFO.
+    const readNfo = createNfoReader({
+      access: fakeAccess(new Map([[`${ROOT}/Action/movie.nfo`, fakeFile(HEAT_NFO)]])),
+    });
+    const facts = await readNfo(fileIn('Action/Heat.1995.1080p.BluRay.mkv'));
+    expect(facts).toEqual({ tmdbId: null, imdbId: null, title: 'Heat', year: 1995 });
+  });
+
+  it('ignores the folder\'s movie.nfo for a file that names a different movie (#687 review)', async () => {
+    const readNfo = createNfoReader({
+      access: fakeAccess(new Map([[`${ROOT}/Action/movie.nfo`, fakeFile(HEAT_NFO)]])),
+    });
+    // One movie.nfo cannot speak for every file in a folder of several
+    // titles: Alien names its own movie, so it goes on without an NFO and
+    // identification reads the claims of its own name (#687 review).
+    expect(await readNfo(fileIn('Action/Alien.1979.1080p.BluRay.mkv'))).toBeNull();
+  });
+
+  it('still reads the folder\'s movie.nfo when the file names no title (#687 review)', async () => {
+    const readNfo = createNfoReader({
+      access: fakeAccess(new Map([[`${ROOT}/Action/movie.nfo`, fakeFile(HEAT_NFO)]])),
+    });
+    // '1080p.mkv' parses to no title — it claims nothing, so the folder's
+    // movie.nfo speaks for it.
+    const facts = await readNfo(fileIn('Action/1080p.mkv'));
+    expect(facts).toEqual({ tmdbId: null, imdbId: null, title: 'Heat', year: 1995 });
+  });
+
+  it.each(['file_not_found', 'file_not_readable'] as const)(
+    'answers null when the file simply has no NFO (%s)',
+    async (code) => {
       const readNfo = createNfoReader({
         access: fakeAccess(
           new Map([[`${ROOT}/Dune.2021.1080p.nfo`, new MediaFileError(code)]]),
         ),
       });
       expect(await readNfo(fileIn('Dune.2021.1080p.mkv'))).toBeNull();
+    },
+  );
+
+  it.each(['folder_unresponsive', 'folder_busy', 'file_io_error'] as const)(
+    'throws when the folder cannot answer right now (%s) — the file waits',
+    async (code) => {
+      // An NFO that cannot be read RIGHT NOW is not "no NFO" (#687
+      // review): the folder did not answer, is busy, or the read failed —
+      // all may succeed on the next run, and identifying the file by its
+      // name meanwhile would never be corrected. The read throws; the
+      // run's per-file handling leaves the file waiting.
+      const readNfo = createNfoReader({
+        access: fakeAccess(
+          new Map([[`${ROOT}/Dune.2021.1080p.nfo`, new MediaFileError(code)]]),
+        ),
+      });
+      await expect(readNfo(fileIn('Dune.2021.1080p.mkv'))).rejects.toThrow(MediaFileError);
     },
   );
 

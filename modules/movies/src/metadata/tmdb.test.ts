@@ -96,6 +96,7 @@ describe('createTmdbMovieClient — parsing', () => {
       {
         tmdbId: 603,
         title: 'The Matrix',
+        originalTitle: null,
         overview: 'A hacker discovers reality.',
         posterUrl: 'https://image.tmdb.org/t/p/w500/poster.jpg',
         releaseDate: '1999-03-31',
@@ -103,11 +104,36 @@ describe('createTmdbMovieClient — parsing', () => {
       {
         tmdbId: 1,
         title: 'Some Movie',
+        originalTitle: null,
         overview: null,
         posterUrl: null,
         releaseDate: null,
       },
     ]);
+  });
+
+  it('maps the original-language title of a search hit (#687 review)', async () => {
+    // A search answered in one language names a movie in another — the
+    // original title rides the hit so identification can compare it.
+    const { impl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          results: [
+            {
+              id: 1949,
+              title: 'Le Fabuleux Destin dAmélie Poulain',
+              original_title: 'Amélie',
+              overview: null,
+              poster_path: null,
+              release_date: '2001-04-25',
+            },
+          ],
+        },
+      },
+    ]);
+    const hits = await client({ fetchImpl: impl }).searchMovies('amelie');
+    expect(hits[0]).toMatchObject({ tmdbId: 1949, originalTitle: 'Amélie' });
   });
 
   it('maps movie details with runtime, genres and collection', async () => {
@@ -218,6 +244,42 @@ describe('createTmdbMovieClient — parsing', () => {
     const movie = await client({ fetchImpl: impl }).getMovie(603);
     // /c wins on vote_average; /a would win the path tie-break over /b.
     expect(movie?.backdropPath).toBe('/c.jpg');
+  });
+});
+
+describe('createTmdbMovieClient — the IMDb cross-reference (#687 review)', () => {
+  const FIND_BODY = {
+    movie_results: [{ id: 603, title: 'The Matrix', release_date: '1999-03-31' }],
+  };
+
+  it('asks /3/find/{external_id}?external_source=imdb_id — the id is a path segment', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: FIND_BODY }]);
+    const match = await client({ fetchImpl: impl }).findByImdbId('tt0133093');
+
+    // The query form — /3/find?external_id=…&external_source=imdb_id —
+    // answers 404, and the whole IMDb step of identification failed on
+    // every file (#687 review). The id is the path segment; only the
+    // source is a query parameter.
+    expect(urls[0]).toBe(
+      'https://api.themoviedb.org/3/find/tt0133093?external_source=imdb_id&api_key=test-key',
+    );
+    expect(match).toEqual({ tmdbId: 603, title: 'The Matrix', year: 1999 });
+  });
+
+  it('answers null when the cross-reference knows no movie', async () => {
+    const { impl } = fakeFetch([{ status: 200, body: { movie_results: [] } }]);
+    expect(await client({ fetchImpl: impl }).findByImdbId('tt0133093')).toBeNull();
+  });
+
+  it('rejects a malformed IMDb id before any request leaves', async () => {
+    // The same shape the names and NFO rules parse with — one pattern,
+    // three readers (#687 review): a shape this rejects is never sent.
+    const { impl, urls } = fakeFetch([]);
+    const provider = client({ fetchImpl: impl });
+
+    await expect(provider.findByImdbId('133093')).rejects.toThrow(TypeError);
+    await expect(provider.findByImdbId('tt')).rejects.toThrow(TypeError);
+    expect(urls).toHaveLength(0);
   });
 });
 

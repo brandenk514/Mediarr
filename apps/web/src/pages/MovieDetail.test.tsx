@@ -61,6 +61,7 @@ const PROFILE: MovieQualityProfileDto = {
 const HIT: MovieMetadataSearchHit = {
   tmdbId: 1234,
   title: 'The Matrix Reloaded',
+  originalTitle: null,
   overview: 'The icon returns.',
   posterUrl: null,
   releaseDate: '2003-05-21',

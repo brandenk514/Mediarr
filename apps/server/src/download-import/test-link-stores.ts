@@ -128,6 +128,9 @@ export function createLinkStoreDeps(
     findMovieForFile: () => unexpected('findMovieForFile'),
     linkIdentifiedFile: () => unexpected('linkIdentifiedFile'),
     addMovieVersion: () => unexpected('addMovieVersion'),
+    movieFileGone: () => unexpected('movieFileGone'),
+    findVersionToPromote: () => unexpected('findVersionToPromote'),
+    removeMovieVersion: () => unexpected('removeMovieVersion'),
     backfillMovieTmdbId: () => unexpected('backfillMovieTmdbId'),
   };
 

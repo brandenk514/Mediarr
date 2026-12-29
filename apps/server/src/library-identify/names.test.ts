@@ -9,8 +9,10 @@ describe('parseNameIds', () => {
   it.each([
     ['{tmdb-603}', 603],
     ['[tmdbid-603]', 603],
+    ['[tmdbid=603]', 603],
     ['{TMDB-603}', 603],
     ['[TmdbId-603]', 603],
+    ['[TmdbId=603]', 603],
     ['Dune (2021) {tmdb-43863} [1080p]', 43863],
   ])('reads the TMDB id in %s', (name, tmdbId) => {
     expect(parseNameIds([name])).toEqual({ tmdbId, imdbId: null });
@@ -19,6 +21,7 @@ describe('parseNameIds', () => {
   it.each([
     ['{imdb-tt0133093}', 'tt0133093'],
     ['[imdbid-tt0133093]', 'tt0133093'],
+    ['[imdbid=tt0133093]', 'tt0133093'],
     ['{IMDb-tt0133093}', 'tt0133093'],
     ['The Matrix {imdb-tt0133093} 1999', 'tt0133093'],
   ])('reads the IMDb id in %s', (name, imdbId) => {
@@ -33,9 +36,11 @@ describe('parseNameIds', () => {
   });
 
   it('takes the first tag of a kind within one name', () => {
-    expect(parseNameIds(['A {tmdb-1} B {tmdb-2} [imdbid-tt1] [imdbid-tt2]'])).toEqual({
+    expect(
+      parseNameIds(['A {tmdb-1} B {tmdb-2} [imdbid-tt0111111] [imdbid-tt0222222]']),
+    ).toEqual({
       tmdbId: 1,
-      imdbId: 'tt1',
+      imdbId: 'tt0111111',
     });
   });
 
@@ -49,6 +54,22 @@ describe('parseNameIds', () => {
     expect(parseNameIds(['{tmdb-0}'])).toEqual({ tmdbId: null, imdbId: null });
     expect(parseNameIds(['{tmdb-99999999999}'])).toEqual({ tmdbId: null, imdbId: null });
     expect(parseNameIds(['{imdb-133093}'])).toEqual({ tmdbId: null, imdbId: null });
+  });
+
+  it('rejects an IMDb shape the client would reject (#687 review)', () => {
+    // One pattern the names and the NFO read with and the TMDB client
+    // sends with: a tag the cross-reference would reject with a TypeError
+    // is noise, never an id — the run never sees a throw from it.
+    expect(parseNameIds(['[imdbid-tt]'])).toEqual({ tmdbId: null, imdbId: null });
+    expect(parseNameIds(['{imdb-tt1234567890123}'])).toEqual({ tmdbId: null, imdbId: null });
+  });
+
+  it('moves past a malformed IMDb tag to a well-formed one (#687 review)', () => {
+    // The first tag of a kind whose value the rule ACCEPTS wins — a value
+    // the rule rejects is noise, and the next form is tried.
+    expect(
+      parseNameIds(['{imdb-tt1234567890123}', '[imdbid-tt0133093]']),
+    ).toEqual({ tmdbId: null, imdbId: 'tt0133093' });
   });
 
   it('answers nulls for names that carry no tag, and skips missing ones', () => {

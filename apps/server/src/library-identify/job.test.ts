@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MediaFileError } from '../media-files/access.js';
 import type { MovieFileEvidence, MovieIdentifyOutcome } from '@mediarr/module-movies';
 import type { Logger } from '../lib/logger.js';
 import { runLibraryIdentify, type LibraryIdentifyDeps } from './job.js';
@@ -72,15 +73,24 @@ function depsFor(
     readNfo?: (file: PendingFileRow) => Promise<MovieFileEvidence['nfo']>;
     signal?: AbortSignal;
     info?: ReturnType<typeof vi.fn>;
+    warn?: ReturnType<typeof vi.fn>;
   } = {},
 ): LibraryIdentifyDeps {
   return {
     store,
-    movieIdentify: overrides.movieIdentify ?? (async () => ({ outcome: 'waiting' }) as MovieIdentifyOutcome),
+    movieIdentify:
+      overrides.movieIdentify ??
+      (async (): Promise<MovieIdentifyOutcome> => ({
+        outcome: 'waiting',
+        reason: 'invalid_response',
+      })),
     readNfo: overrides.readNfo ?? (async () => null),
     // The pino LogFn type only takes a bare vi.fn() under contextual typing;
     // the cast is the repo's pattern for a faked logger (mcp/tools.test.ts).
-    logger: { info: overrides.info ?? vi.fn() } as unknown as Pick<Logger, 'info'>,
+    logger: {
+      info: overrides.info ?? vi.fn(),
+      warn: overrides.warn ?? vi.fn(),
+    } as unknown as Pick<Logger, 'info' | 'warn'>,
     signal: overrides.signal ?? new AbortController().signal,
   };
 }
@@ -99,12 +109,15 @@ describe('runLibraryIdentify', () => {
       ['lf-a', { outcome: 'linked', movieId: 'movie-1', created: true }],
       ['lf-b', { outcome: 'version', movieId: 'movie-2' }],
       ['lf-c', { outcome: 'unidentified', reason: 'no_clear_match', candidates }],
-      ['lf-d', { outcome: 'waiting' }],
+      // A waiting answer that may be per-response: it does not end the
+      // run, and the file keeps its state (#687 review).
+      ['lf-d', { outcome: 'waiting', reason: 'invalid_response' }],
     ]);
     const summary = await runLibraryIdentify(
       depsFor(store, {
         info,
-        movieIdentify: async (evidence) => outcomes.get(evidence.fileId) ?? { outcome: 'waiting' },
+        movieIdentify: async (evidence) =>
+          outcomes.get(evidence.fileId) ?? { outcome: 'waiting', reason: 'invalid_response' },
       }),
     );
 
@@ -145,7 +158,7 @@ describe('runLibraryIdentify', () => {
       depsFor(store, {
         movieIdentify: async (evidence) => {
           seen.push(evidence);
-          return { outcome: 'waiting' };
+          return { outcome: 'waiting', reason: 'invalid_response' };
         },
         readNfo: async () => ({ tmdbId: null, imdbId: null, title: 'NFO Title', year: null }),
       }),
@@ -178,7 +191,7 @@ describe('runLibraryIdentify', () => {
       depsFor(store, {
         movieIdentify: async (evidence) => {
           seen.push(evidence.fileId);
-          return { outcome: 'waiting' };
+          return { outcome: 'waiting', reason: 'invalid_response' };
         },
       }),
     );
@@ -211,16 +224,128 @@ describe('runLibraryIdentify', () => {
     );
   });
 
-  it('lets an unexpected error end the run, to be logged as a failed job', async () => {
+  it('logs a file that throws with its static code and goes on (#687 review)', async () => {
+    const { store, states } = fakeStore([fileRow('lf-a', 'a.mkv'), fileRow('lf-b', 'b.mkv')]);
+    const warn = vi.fn();
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        warn,
+        movieIdentify: async (evidence) => {
+          if (evidence.fileId === 'lf-a') {
+            throw new TypeError('Cannot read properties of undefined');
+          }
+          return { outcome: 'linked', movieId: 'movie-1', created: false };
+        },
+      }),
+    );
+
+    // One bad file used to end the run there — and every run after it,
+    // leaving all later files `new`. It keeps its state, the failure is
+    // logged with its static code, and the run goes on (#687 review).
+    expect(summary).toEqual({
+      processed: 2,
+      linked: 1,
+      created: 0,
+      versions: 0,
+      unidentified: 0,
+      waiting: 0,
+    });
+    expect(states).toEqual([{ id: 'lf-b', state: 'identified', reason: null, candidates: null }]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ errorName: 'TypeError' }),
+      'Library identification skipped a file',
+    );
+  });
+
+  it('ends the run at the first answer that means the provider cannot be reached (#687 review)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'a.mkv'),
+      fileRow('lf-b', 'b.mkv'),
+      fileRow('lf-c', 'c.mkv'),
+    ]);
+    const info = vi.fn();
+    const seen: string[] = [];
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        info,
+        movieIdentify: async (evidence) => {
+          seen.push(evidence.fileId);
+          return evidence.fileId === 'lf-a'
+            ? { outcome: 'waiting', reason: 'unreachable' }
+            : { outcome: 'linked', movieId: 'movie-1', created: false };
+        },
+      }),
+    );
+
+    // While TMDB cannot be reached, every further file would fail the same
+    // way — 300 files made 300 failing calls. The run ends at the first
+    // such answer; the files left wait anyway, and the next one tries
+    // them (#687 review).
+    expect(seen).toEqual(['lf-a']);
+    expect(summary).toMatchObject({ processed: 1, waiting: 1 });
+    expect(states).toEqual([]);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ endedReason: 'unreachable' }),
+      'Library identification ended early — the provider could not be reached',
+    );
+  });
+
+  it('goes on past a waiting answer that may be per-response (#687 review)', async () => {
+    const { store, states } = fakeStore([fileRow('lf-a', 'a.mkv'), fileRow('lf-b', 'b.mkv')]);
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        movieIdentify: async (evidence) =>
+          evidence.fileId === 'lf-a'
+            ? { outcome: 'waiting', reason: 'invalid_response' }
+            : { outcome: 'linked', movieId: 'movie-1', created: false },
+      }),
+    );
+
+    // A malformed upstream body may be per-response: the file waits, and
+    // the run goes on — only the answers that mean the provider itself
+    // cannot be reached end it.
+    expect(summary).toEqual({
+      processed: 2,
+      linked: 1,
+      created: 0,
+      versions: 0,
+      unidentified: 0,
+      waiting: 1,
+    });
+    expect(states.map((write) => write.id)).toEqual(['lf-b']);
+  });
+
+  it('leaves the file waiting when its NFO cannot be read right now (#687 review)', async () => {
+    const { store, states } = fakeStore([fileRow('lf-a', 'a.mkv'), fileRow('lf-b', 'b.mkv')]);
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        readNfo: async (file) => {
+          if (file.path === 'a.mkv') {
+            throw new MediaFileError('folder_unresponsive');
+          }
+          return null;
+        },
+        movieIdentify: async () => ({ outcome: 'linked', movieId: 'movie-1', created: false }),
+      }),
+    );
+
+    // The folder did not answer: the NFO read error is not "no NFO" — the
+    // file waits for the next run, because a match by name now would never
+    // be corrected. The run goes on past it (#687 review).
+    expect(summary).toMatchObject({ processed: 2, linked: 1, waiting: 1 });
+    expect(states).toEqual([{ id: 'lf-b', state: 'identified', reason: null, candidates: null }]);
+  });
+
+  it('lets an unexpected store error end the run, to be logged as a failed job', async () => {
+    // The per-file handling covers the files; a store failure is the run's
+    // own infrastructure failing, and it ends the run to be logged.
     const { store } = fakeStore([fileRow('lf-a', 'a.mkv')]);
-    await expect(
-      runLibraryIdentify(
-        depsFor(store, {
-          movieIdentify: async () => {
-            throw new Error('database down');
-          },
-        }),
-      ),
-    ).rejects.toThrow('database down');
+    const failingStore: LibraryIdentifyStore = {
+      ...store,
+      pending: async () => {
+        throw new Error('database down');
+      },
+    };
+    await expect(runLibraryIdentify(depsFor(failingStore))).rejects.toThrow('database down');
   });
 });

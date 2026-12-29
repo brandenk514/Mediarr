@@ -51,6 +51,9 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
     findMovieForFile: vi.fn(() => never()),
     linkIdentifiedFile: vi.fn(() => never()),
     addMovieVersion: vi.fn(() => never()),
+    movieFileGone: vi.fn(() => never()),
+    findVersionToPromote: vi.fn(() => never()),
+    removeMovieVersion: vi.fn(() => never()),
     backfillMovieTmdbId: vi.fn(() => never()),
   };
   return store;

@@ -63,6 +63,10 @@ const searchResponseSchema = z.object({
     z.object({
       id: z.number(),
       title: z.string(),
+      // The original-language title (#640: "titles in another language"
+      // is an acceptance point): file identification compares it, because
+      // a search answered in one language names a movie in another.
+      original_title: nullableString,
       overview: nullableString,
       poster_path: nullableString,
       release_date: nullableString,
@@ -85,8 +89,13 @@ const findResponseSchema = z.object({
     .nullish(),
 });
 
-/** The IMDb id shape TMDB's cross-reference accepts (#640). */
-const IMDb_ID_PATTERN = /^tt\d{2,12}$/;
+/**
+ * The IMDb id shape TMDB's cross-reference accepts (#640). Exported so
+ * the identification code that reads ids out of names and NFOs applies
+ * the same rule the client enforces (#687 review): one pattern, three
+ * readers — never a copy per site.
+ */
+export const IMDb_ID_PATTERN = /^tt\d{2,12}$/;
 
 // The per-country release dates (#519): the body of
 // /movie/{id}/release_dates, which the movie lookup also receives nested
@@ -309,6 +318,7 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
       return body.results.slice(0, SEARCH_PAGE_SIZE).map((hit) => ({
         tmdbId: hit.id,
         title: hit.title,
+        originalTitle: hit.original_title,
         overview: hit.overview,
         posterUrl: toImageUrl(hit.poster_path),
         releaseDate: hit.release_date,
@@ -322,9 +332,12 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
       if (!IMDb_ID_PATTERN.test(imdbId)) {
         throw new TypeError('TMDB request rejected: invalid IMDb id');
       }
-      const body = await request(['find'], findResponseSchema, {
+      // The id is a path segment, not a query parameter (#687 review):
+      // /3/find/{external_id}?external_source=imdb_id — the query form
+      // answers 404, and the whole IMDb step of identification fails on
+      // every file.
+      const body = await request(['find', imdbId], findResponseSchema, {
         external_source: 'imdb_id',
-        external_id: imdbId,
       });
       const [first] = body.movie_results ?? [];
       if (first === undefined) {

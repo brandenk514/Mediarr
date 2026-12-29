@@ -1,7 +1,9 @@
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
 import { parseMovieFileQualityOrNull } from '../library/store.js';
+import { qualityRank } from '../quality/grade.js';
+import { foldTitle } from './filename.js';
 
 /**
  * Minimal persistence surface the movie import engine (issue #144) needs,
@@ -98,6 +100,19 @@ export interface MovieVersionWrite {
   quality: MovieFileQuality | null;
 }
 
+/**
+ * A version that can take over the movie's file slot (#687 review): the
+ * version row joined to its file, for the promotion identification makes
+ * when the file the movie points at is gone and a version is still there.
+ */
+export interface MovieVersionFile {
+  libraryFileId: string;
+  /** The version row's grade, parsed; null when no tokens parse. */
+  quality: MovieFileQuality | null;
+  /** The version file's path inside its root folder. */
+  filePath: string;
+}
+
 export interface MovieImportStore {
   /** Every movie item under libraries mapped to the 'movies' module. */
   listMovieItems(): Promise<MovieImportItemRow[]>;
@@ -105,20 +120,25 @@ export interface MovieImportStore {
   /** All exact-title matches — the engine breaks ties by year, never guesses. */
   findMoviesByTitle(title: string): Promise<MovieRow[]>;
   /**
-   * Title matches under the case fold (#640): scene names are not written
-   * the way libraries are ("the matrix" is "The Matrix"). The caller folds
-   * its side the same way and re-checks the fold — the database's lower()
-   * is the database's.
+   * Title matches under the title fold (#640, extended by #687's review):
+   * scene names are not written the way libraries are ("the matrix" is
+   * "The Matrix"), and the fold reaches punctuation, accents and repeated
+   * spaces — which the database's lower() folds none of. The rows are
+   * therefore folded here, with the same pure function the callers use,
+   * and the match is the fold's own.
    */
   findMoviesByFoldedTitle(folded: string): Promise<MovieTitleRow[]>;
   /**
    * The movie this file already belongs to (#640 step 1): one that points
-   * at the library_files row, or carries one of its paths — the absolute
-   * path a media server reports, or the relative one the import wrote.
+   * at the library_files row, or carries the file's ABSOLUTE path — the
+   * root folder + relative path a media server reports. A relative path
+   * alone identifies nothing (#687 review): the same relative path in two
+   * root folders is two files, and matching on it marked the second one
+   * identified without ever linking it.
    */
   findMovieForFile(query: {
     libraryFileId: string;
-    filePaths: readonly string[];
+    absolutePath: string;
   }): Promise<MovieRow | null>;
   createMovie(row: {
     title: string;
@@ -154,6 +174,29 @@ export interface MovieImportStore {
    * there and changes nothing.
    */
   addMovieVersion(write: MovieVersionWrite): Promise<void>;
+  /**
+   * Whether the library file the scanner has marked gone (#637) — the mark
+   * that makes a movie count as missing while its file is not on the disk
+   * (#639 review). Identification asks it before it lets an incoming file
+   * replace the one the movie points at (#687 review).
+   */
+  movieFileGone(libraryFileId: string): Promise<boolean>;
+  /**
+   * The version that can take over the movie's file slot when the file the
+   * movie points at is gone and a version is still there (#687 review): the
+   * best-graded version whose file is not gone. The best grade wins by the
+   * same ranking the file slot uses, an ungraded version loses to a graded
+   * one, and a tie falls to the file id so the pick is deterministic — the
+   * version table carries no date to order by. Null when no version is
+   * there to take over.
+   */
+  findVersionToPromote(movieId: string): Promise<MovieVersionFile | null>;
+  /**
+   * Drops a version row after its file has taken over the movie's file
+   * slot (#687 review) — the slot file is not a version of itself. A row
+   * that is not there is a no-op, so a re-run changes nothing.
+   */
+  removeMovieVersion(movieId: string, libraryFileId: string): Promise<void>;
   /**
    * Fills a TMDB id the row lacks (#357): set-when-null, so a refresh or
    * manual edit that set the id first is never overwritten. Returns false —
@@ -245,21 +288,33 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
     },
 
     async findMoviesByFoldedTitle(folded) {
-      const rows = await db
-        .select(MOVIE_TITLE_ROW)
-        .from(schema.movies)
-        .where(sql`lower(${schema.movies.title}) = ${folded}`);
-      return rows.map((row) => ({ ...toMovieRow(row), title: row.title }));
+      if (folded === '') return [];
+      // #687 review: the fold reaches punctuation, accents and repeated
+      // spaces, and no SQL spelling of the accent fold exists without a
+      // database extension — so the rows are folded here, with the same
+      // pure function every caller uses, and matched by the fold itself.
+      // The table is a library's worth of movies and the run is a
+      // background job; the scan is the honest cost of a fold both sides
+      // share.
+      const rows = await db.select(MOVIE_TITLE_ROW).from(schema.movies);
+      return rows
+        .map((row) => ({ ...toMovieRow(row), title: row.title }))
+        .filter((row) => foldTitle(row.title) === folded);
     },
 
-    async findMovieForFile({ libraryFileId, filePaths }) {
+    async findMovieForFile({ libraryFileId, absolutePath }) {
+      // The file's own row, or the ABSOLUTE path (#687 review): a relative
+      // path only identifies a file together with its root folder, and the
+      // same relative path in two folders is two files. The absolute path
+      // carries the root folder in itself, so it cannot cross folders; a
+      // movie the import linked still answers on its library_files link.
       const [row] = await db
         .select(MOVIE_ROW)
         .from(schema.movies)
         .where(
           or(
             eq(schema.movies.libraryFileId, libraryFileId),
-            filePaths.length === 0 ? undefined : inArray(schema.movies.filePath, filePaths),
+            eq(schema.movies.filePath, absolutePath),
           ),
         )
         .limit(1);
@@ -398,6 +453,66 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
           quality: write.quality,
         })
         .onConflictDoNothing();
+    },
+
+    async movieFileGone(libraryFileId) {
+      // The gone mark the scanner writes (#637) and the has-file rule reads
+      // (#638): a second scan missed the file, so the row still carries its
+      // path but the file is not on the disk.
+      const [row] = await db
+        .select({ id: schema.libraryFiles.id })
+        .from(schema.libraryFiles)
+        .where(and(eq(schema.libraryFiles.id, libraryFileId), isNotNull(schema.libraryFiles.goneAt)))
+        .limit(1);
+      return row !== undefined;
+    },
+
+    async findVersionToPromote(movieId) {
+      const rows = await db
+        .select({
+          libraryFileId: schema.movieVersions.libraryFileId,
+          quality: schema.movieVersions.quality,
+          filePath: schema.libraryFiles.path,
+        })
+        .from(schema.movieVersions)
+        .innerJoin(
+          schema.libraryFiles,
+          eq(schema.libraryFiles.id, schema.movieVersions.libraryFileId),
+        )
+        // A version whose file is gone too cannot take the slot over — it
+        // would recreate the very state the promotion fixes (#687 review).
+        .where(and(eq(schema.movieVersions.movieId, movieId), sql`${schema.libraryFiles.goneAt} is null`));
+      if (rows.length === 0) return null;
+      const rankOf = (quality: unknown): number | null => {
+        const parsed = parseMovieFileQualityOrNull(quality);
+        return parsed === null ? null : qualityRank(parsed);
+      };
+      let best = rows[0]!;
+      for (const row of rows.slice(1)) {
+        const candidate = rankOf(row.quality);
+        const current = rankOf(best.quality);
+        const better = candidate !== null && (current === null || candidate < current);
+        // A tie — both graded alike, or both ungraded — falls to the file
+        // id, so the pick never depends on the row order (#687 review).
+        const tieBreak = candidate === current && row.libraryFileId < best.libraryFileId;
+        if (better || tieBreak) best = row;
+      }
+      return {
+        libraryFileId: best.libraryFileId,
+        quality: parseMovieFileQualityOrNull(best.quality),
+        filePath: best.filePath,
+      };
+    },
+
+    async removeMovieVersion(movieId, libraryFileId) {
+      await db
+        .delete(schema.movieVersions)
+        .where(
+          and(
+            eq(schema.movieVersions.movieId, movieId),
+            eq(schema.movieVersions.libraryFileId, libraryFileId),
+          ),
+        );
     },
 
     async backfillMovieTmdbId(movieId, tmdbId) {

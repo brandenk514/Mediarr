@@ -66,6 +66,33 @@ describe('parseNfo', () => {
     expect(parseNfo('<movie><year>1799</year></movie>').year).toBeNull();
   });
 
+  it('reads the older, simpler id tags Jellyfin and Emby write (#687 review)', () => {
+    // <tmdbid> and <imdbid> are the older form KODI-family libraries
+    // write; they fill what the uniqueid scan left empty.
+    const facts = parseNfo(
+      '<movie><title>The Matrix</title><year>1999</year><tmdbid>603</tmdbid><imdbid>tt0133093</imdbid></movie>',
+    );
+    expect(facts).toEqual({ tmdbId: 603, imdbId: 'tt0133093', title: 'The Matrix', year: 1999 });
+  });
+
+  it('lets the uniqueid form outrank the legacy tags (#687 review)', () => {
+    const facts = parseNfo(
+      '<movie><uniqueid type="tmdb">43863</uniqueid><tmdbid>603</tmdbid><imdbid>tt0133093</imdbid></movie>',
+    );
+    expect(facts.tmdbId).toBe(43863);
+    expect(facts.imdbId).toBe('tt0133093');
+  });
+
+  it('applies the same value rules to legacy tags (#687 review)', () => {
+    // The client IMDb rule and the table id range govern the legacy tags
+    // exactly as they govern the uniqueid form — one rule, every reader.
+    expect(parseNfo('<movie><imdbid>133093</imdbid></movie>').imdbId).toBeNull();
+    expect(parseNfo('<movie><imdbid>tt</imdbid></movie>').imdbId).toBeNull();
+    expect(parseNfo('<movie><tmdbid>0</tmdbid></movie>').tmdbId).toBeNull();
+    expect(parseNfo('<movie><tmdbid>99999999999</tmdbid></movie>').tmdbId).toBeNull();
+    expect(parseNfo('<movie><tmdbid>abc</tmdbid></movie>').tmdbId).toBeNull();
+  });
+
   it('answers all-null for malformed markup and empty files, never throwing', () => {
     const empty = { tmdbId: null, imdbId: null, title: null, year: null };
     expect(parseNfo('')).toEqual(empty);
