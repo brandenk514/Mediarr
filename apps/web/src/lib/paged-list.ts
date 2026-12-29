@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ListQuery } from '@mediarr/shared';
-import { usePageParam, useSearchParam } from './list-params';
+import { usePageParam, useSearchParam, type PageParam } from './list-params';
 
 /** Fills the last row of a grid at 2, 3, 4, 5, 6 and 10 columns. */
 export const GRID_PAGE_SIZE = 60;
@@ -32,7 +32,7 @@ export function usePagedList<T>({
   queryKey: readonly string[];
   load: (query: ListQuery) => Promise<{ rows: T[]; total: number }>;
   pageSize: number;
-  pageParam?: string;
+  pageParam?: PageParam;
 }): PagedList<T> {
   const [q] = useSearchParam();
   const [page, setPage] = usePageParam(pageParam);

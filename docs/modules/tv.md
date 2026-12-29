@@ -111,7 +111,8 @@ attribution is by provider ids, paths, and filenames only.
 
 | Route | What it shows |
 |---|---|
-| `/tv` | Series grid, calendar, missing episodes |
+| `/tv` | Series grid, missing episodes, better versions |
+| `/calendar` | Releases of every media type in four weeks, missing episodes |
 | `/tv/series/:id` | Series in a pop-up: episodes by season with what is missing; monitored toggle, identify, release search, grabs |
 | `/settings/tv` | TV settings tab: quality profiles, episode naming, series attribution |
 

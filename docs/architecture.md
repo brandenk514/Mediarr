@@ -447,7 +447,7 @@ The server has to be able to read the client's download folder: see
 ## Web UI
 
 The SPA (React + TanStack Query) provides per-module library pages (grid +
-detail), the TV calendar and missing lists, wanted lists, release-search
+detail), the calendar of all media types, wanted lists, release-search
 panels, and the admin [settings area](#settings-architecture) — a tabbed
 shell (General, Infrastructure, Users, one tab per module) with deep-linkable
 sections. The UI ships with the server at the same version; it is not a

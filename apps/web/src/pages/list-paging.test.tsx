@@ -24,7 +24,6 @@ vi.mock('../lib/api', async (importOriginal) => {
       tvSeries: vi.fn(),
       tvMissing: vi.fn(),
       tvWanted: vi.fn(),
-      tvCalendar: vi.fn(),
       movieLibrary: vi.fn(),
       movieMissing: vi.fn(),
       movieWanted: vi.fn(),
@@ -69,7 +68,6 @@ beforeEach(() => {
   vi.mocked(api.tvSeries).mockResolvedValue({ series: [], total: 0 });
   vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
   vi.mocked(api.tvWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
-  vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
   vi.mocked(api.movieLibrary).mockImplementation(async ({ q = '', limit, offset = 0 }) => {
     const found = MOVIES.filter(({ title }) => title.includes(q));
     return { movies: found.slice(offset, offset + (limit ?? found.length)), total: found.length };

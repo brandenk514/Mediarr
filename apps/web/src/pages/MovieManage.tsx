@@ -44,6 +44,7 @@ export function MovieManage({
   function refreshMovies() {
     // The movie, and whichever page is showing below its pop-up.
     void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
     void queryClient.invalidateQueries({ queryKey: ['discover'] });
     return queryClient.invalidateQueries({ queryKey: ['movies'] });

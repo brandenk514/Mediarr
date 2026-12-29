@@ -11,11 +11,29 @@ export function dateTimeText(isoTime: string, language: string): string {
   return new Date(isoTime).toLocaleString(language, { dateStyle: 'long', timeStyle: 'short' });
 }
 
-/** The name of a day of the week, counted from 0 for Sunday: "Sunday". */
-export function weekdayText(day: number, language: string): string {
+/** A calendar day such as "2027-01-01" in words: "January 1", or as the options say. */
+export function dayText(
+  day: string,
+  language: string,
+  options: Pick<Intl.DateTimeFormatOptions, 'weekday' | 'month' | 'year'> = {},
+): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString(language, {
+    month: 'long',
+    day: 'numeric',
+    ...options,
+    timeZone: 'UTC',
+  });
+}
+
+/** The name of a day of the week, counted from 0 for Sunday: "Sunday", or "Sun" when short. */
+export function weekdayText(
+  day: number,
+  language: string,
+  weekday: 'long' | 'short' = 'long',
+): string {
   // January 4, 2026 was a Sunday.
   return new Date(Date.UTC(2026, 0, 4 + day)).toLocaleDateString(language, {
-    weekday: 'long',
+    weekday,
     timeZone: 'UTC',
   });
 }
