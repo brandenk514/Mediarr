@@ -75,6 +75,14 @@ export function scheduleToRepeat(
  * Re-applies the Redis scheduler from the settings (issue #647): enabled →
  * an upsert whose repeat option replaces any old pending slot; disabled
  * ('manual only') → a removal that takes the pending delayed job with it.
+ *
+ * One BullMQ job-scheduler behaviour to know: switching TO the interval
+ * schedule ('every12hours') runs a sweep immediately — the first job of a
+ * new interval scheduler is due at once — while the cron schedules ('daily',
+ * 'weekly') only ever register a future slot, and re-applying the same
+ * option changes nothing. The scans are idempotent and the queue's dedupe
+ * collapses a burst into one, so switching the frequency costs an early
+ * sweep, never a pile-up.
  */
 export async function syncLibraryScanSchedule(
   queue: LibraryScanSchedulerQueue,
