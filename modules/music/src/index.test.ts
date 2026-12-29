@@ -139,6 +139,7 @@ const ALBUM = {
   title: 'Some Album',
   disambiguation: null,
   firstReleaseYear: 1991,
+  firstReleaseDate: '1991-05-14',
   coverArtUrl: 'https://archive.example/front-500.jpg',
   releases: [],
 };

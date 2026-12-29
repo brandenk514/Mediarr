@@ -37,6 +37,16 @@ export type {
 export { BooksMetadataError } from './metadata/types.js';
 export type { BooksMetadataProvider } from './metadata/types.js';
 export {
+  runBooksMetadataRefresh,
+  type BooksMetadataRefreshSummary,
+} from './metadata/refresh.js';
+export {
+  createBooksRefreshStore,
+  type BooksRefreshRow,
+  type BooksRefreshStore,
+  type EditionPublishDateValues,
+} from './metadata/refresh-store.js';
+export {
   createBooksAddStore,
   type BooksAddStore,
   type BooksTrackedAuthorInsert,

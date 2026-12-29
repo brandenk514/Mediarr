@@ -10,6 +10,7 @@ import type { AppDeps } from './setup/context.js';
 import { setupAuth } from './setup/auth.js';
 import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
+import { setupCalendar } from './setup/calendar.js';
 import { setupDownloads } from './setup/downloads.js';
 import { setupErrors } from './setup/errors.js';
 import { setupHome } from './setup/home.js';
@@ -84,6 +85,7 @@ export function createApp(deps: AppDeps): Express {
   setupStats(routes, deps);
   setupHome(routes, deps);
   setupSearch(routes, deps);
+  setupCalendar(routes, deps);
 
   setupErrors(app, deps.logger);
   return app;

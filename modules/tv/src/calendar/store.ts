@@ -16,7 +16,7 @@ import {
  * TvImportStore in import/store.ts.
  */
 
-/** One episode joined to its series/season context. */
+/** One episode joined to its series/season context, with the series' artwork. */
 export interface TvCalendarEpisodeRow {
   episodeId: string;
   seriesId: string;
@@ -36,14 +36,23 @@ export interface TvCalendarEpisodeRow {
   libraryFileGone: boolean;
   /** Raw jsonb quality slot; parsed by toCalendarEpisodeDto (#112 badges). */
   quality: unknown;
-}
-
-/** A missing episode's row, with the artwork of its series (#593). */
-export interface TvMissingEpisodeRow extends TvCalendarEpisodeRow {
+  /**
+   * The series' stored artwork — every row the base() query builds carries
+   * it: the missing list (#593) shows it, and the cross-module calendar's
+   * TV entries (#596 review) fall back to the series' poster when an
+   * episode has no still of its own.
+   */
   seriesPosterUrl: string | null;
-  /** Bare TMDB backdrop path (#586). */
+  /** Bare TMDB backdrop path (#586, #593). */
   seriesBackdropPath: string | null;
 }
+
+/**
+ * A missing episode's row (#510/#593): the calendar row shape — the
+ * series' artwork rides every row the base() query builds, so the name
+ * says its consumers show that artwork, nothing more.
+ */
+export type TvMissingEpisodeRow = TvCalendarEpisodeRow;
 
 export interface TvCalendarStore {
   /**

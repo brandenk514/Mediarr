@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { toPlacedName } from '@mediarr/shared';
+import { toPlacedName, type DatePrecision } from '@mediarr/shared';
 import type { TrackedAlbum } from './album-seeds.js';
 
 /**
@@ -25,6 +25,15 @@ export interface MusicSeededAlbumInsert {
   artistId: string;
   title: string;
   releaseGroupId: string;
+  /**
+   * The group's first-release date, parsed to a calendar day (#596
+   * review): the calendar places the album the day it is added, without
+   * waiting for the next metadata refresh. Null when the ref carries no
+   * date or the date is unparseable.
+   */
+  firstReleaseDate: string | null;
+  /** The precision `firstReleaseDate` was reported at; null with it. */
+  firstReleasePrecision: DatePrecision | null;
 }
 
 export interface MusicAddStore {
@@ -55,10 +64,11 @@ export interface MusicAddStore {
    */
   listAlbums(artistId: string): Promise<TrackedAlbum[]>;
   /**
-   * Inserts a file-less, monitored album from a release-group ref. The year
-   * stays null — the ref carries none and the wanted-album sweep (#161)
-   * has no year rule — and a zero-track album IS the sweep's missing
-   * definition, so the seeded album enters auto-search immediately.
+   * Inserts a file-less, monitored album from a release-group ref, carrying
+   * the ref's first-release date for the calendar (#596 review). The year
+   * stays null — the wanted-album sweep (#161) has no year rule — and a
+   * zero-track album IS the sweep's missing definition, so the seeded
+   * album enters auto-search immediately.
    */
   insertSeededAlbum(row: MusicSeededAlbumInsert): Promise<void>;
 }
@@ -117,6 +127,11 @@ export function createMusicAddStore(db: MediarrDb): MusicAddStore {
         artistId: row.artistId,
         title: row.title,
         releaseGroupId: row.releaseGroupId,
+        // The group's first-release date, so the calendar (#596) places
+        // the album without waiting for the next metadata refresh
+        // (#596 review).
+        firstReleaseDate: row.firstReleaseDate,
+        firstReleasePrecision: row.firstReleasePrecision,
         monitored: true,
       });
     },

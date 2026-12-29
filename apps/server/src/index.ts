@@ -108,6 +108,7 @@ import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startFileReading } from './library-details/worker.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
+import { startMetadataRefresh } from './metadata-refresh/worker.js';
 import { createLibraryScanStore } from './library-scan/store.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
@@ -230,6 +231,11 @@ async function main(): Promise<void> {
   const refreshMovieProvider = tmdbTransport
     ? createTmdbMovieClient({ transport: tmdbTransport.background })
     : null;
+  // MusicBrainz and OpenLibrary are anonymous providers (#596): there is no
+  // key to configure, so the clients are built unconditionally and the
+  // music/books metadata refresh jobs ride them like the TMDB refreshes.
+  const musicMetadataProvider = createMusicBrainzClient();
+  const booksMetadataProvider = createOpenLibraryClient();
   const filenameAttributionStore = createFilenameAttributionStore(db);
   // One indexer store backs both the health sweep (worker) and the module
   // search capability (ModuleContext below); the admin API builds its own
@@ -851,6 +857,19 @@ async function main(): Promise<void> {
     metadataProvider: refreshMovieProvider,
     logger,
   });
+  // The music and books metadata refreshes (#596 review) get a queue and
+  // worker of their own: on the shared worker's two slots a large-library
+  // sweep ran for hours every day and held up every other job behind it.
+  // The process's provider instances ride along, so the throttle and cache
+  // stay shared with the module routes and the MCP tools.
+  const metadataRefresh = await startMetadataRefresh({
+    db,
+    redis,
+    connection,
+    musicMetadataProvider,
+    booksMetadataProvider,
+    logger,
+  });
   // Scans of the media folders (#637) have a queue and worker of their own.
   const libraryScans = await startLibraryScans({
     db,
@@ -891,12 +910,9 @@ async function main(): Promise<void> {
   const registry = createModuleRegistry();
   registry.register(createTvModule({ metadataProvider: tmdbProvider ?? undefined }));
   registry.register(createMoviesModule({ metadataProvider: movieTmdbProvider ?? undefined }));
-  // MusicBrainz and OpenLibrary are anonymous — no API key, so no config
-  // gating (#39/#43) — and allow about one request per second. The throttle
-  // lives in the client, so the module routes and the MCP tools (#217)
-  // share one instance of each.
-  const musicMetadataProvider = createMusicBrainzClient();
-  const booksMetadataProvider = createOpenLibraryClient();
+  // The anonymous providers (#596) are built with the other providers above;
+  // the throttle lives in the client, so the module routes and the MCP tools
+  // (#217) share one instance of each.
   registry.register(createMusicModule({ metadataProvider: musicMetadataProvider }));
   registry.register(createBooksModule({ metadataProvider: booksMetadataProvider }));
   registry.register(
@@ -949,7 +965,14 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queues: [queue, libraryScans.queue, fileReading.queue, libraryIdentify.queue, wantedGets.queue],
+    queues: [
+      queue,
+      libraryScans.queue,
+      fileReading.queue,
+      libraryIdentify.queue,
+      metadataRefresh.queue,
+      wantedGets.queue,
+    ],
     apiTraffic,
     importLock,
     rootFolderMonitor,
@@ -960,6 +983,10 @@ async function main(): Promise<void> {
     backupStatus,
     backupSchedule: backupScheduleStore,
     syncBackupSchedule: (schedule) => applyBackupSchedule(queue, schedule),
+    // The manual music/books refresh triggers ride the dedicated queue
+    // (#596 review), not the shared one — a manual sweep is as long as the
+    // scheduled one.
+    enqueueMetadataRefreshJob: metadataRefresh.enqueue,
     enqueueJob: async (jobName, data, opts) => {
       const job = await queue.add(jobName, data, opts);
       return String(job.id);
@@ -973,7 +1000,10 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down');
     server.close();
-    await Promise.all([worker.close(), libraryScans.close(), wantedGets.close()]);
+    // The metadata refresh aborts first (#596 review): its worker stops a
+    // running sweep between two titles instead of letting it hold the
+    // process through the whole run — Docker kills it after ten seconds.
+    await Promise.all([metadataRefresh.close(), worker.close(), libraryScans.close(), wantedGets.close()]);
     // After the scans, which start them when they end.
     await Promise.all([fileReading.close(), libraryIdentify.close()]);
     await queue.close();

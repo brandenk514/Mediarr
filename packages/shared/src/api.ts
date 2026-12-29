@@ -1046,6 +1046,93 @@ export const TV_CALENDAR_RESPONSE_DTO = z.object({
 });
 export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
 
+/**
+ * The media types the cross-module calendar lists (#596). Audiobooks and
+ * podcasts join when their modules land; games never belong here — a game
+ * has no release date a calendar places.
+ */
+export const CALENDAR_MEDIA_TYPE = z.enum(['tv', 'movie', 'music', 'book']);
+export type CalendarMediaType = z.infer<typeof CALENDAR_MEDIA_TYPE>;
+
+/**
+ * What a calendar entry has become (#596): the library holds it, the
+ * library wants it, its date has not arrived, or — for an aired TV special
+ * (#596 review) — the library is not looking for it at all: the wanted
+ * sweep leaves specials out (#297), while the TV calendar (#102) lists
+ * them, so the cross-module list keeps them with this status instead of
+ * dropping what the module's own calendar shows. `downloading` joins with
+ * #532; until then a title being fetched answers as one of these.
+ */
+export const CALENDAR_ITEM_STATUS = z.enum([
+  'in_library',
+  'missing',
+  'not_out_yet',
+  'untracked',
+]);
+export type CalendarItemStatus = z.infer<typeof CALENDAR_ITEM_STATUS>;
+
+/** Which of a movie's three release dates a calendar entry shows (#519). */
+export const CALENDAR_MOVIE_RELEASE_DATE_TYPE = z.enum(['theatrical', 'digital', 'physical']);
+export type CalendarMovieReleaseDateType = z.infer<typeof CALENDAR_MOVIE_RELEASE_DATE_TYPE>;
+
+/**
+ * One entry of the cross-module calendar (#596): a tracked title whose
+ * date falls in the requested window, with the state of the library's hold
+ * on it. The type-specific fields are null for the other media types;
+ * artwork is stored for TV and movies only — albums and books carry no
+ * cover column, so their entries answer null and the page falls back to a
+ * tile.
+ *
+ * A movie with several of its release dates in the window answers one
+ * entry per date (#596 review), each carrying its `releaseDateType` — the
+ * `id` repeats across those entries, so it identifies the title, never one
+ * entry.
+ */
+export const CALENDAR_ITEM_DTO = z.object({
+  mediaType: CALENDAR_MEDIA_TYPE,
+  /**
+   * tv: episode id; movie: movie id — repeated across a movie's one entry
+   * per release date in the window; music: album id; book: edition id — or
+   * the book's own id for a tracked book without any edition (#596 review).
+   */
+  id: z.string(),
+  /** The display title: an episode's own title when it has one. */
+  title: z.string(),
+  /** The calendar day (YYYY-MM-DD) the entry sits on. */
+  date: z.string(),
+  status: CALENDAR_ITEM_STATUS,
+  /** TV context (#102's episode shape, minus what the calendar does not show). */
+  seriesTitle: z.string().nullable(),
+  /** The series an episode belongs to (#596 review): the calendar page groups episodes by it, and two series may share a title. */
+  seriesId: z.string().nullable(),
+  seasonNumber: z.number().nullable(),
+  episodeNumber: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+  /** The series' artwork, as the missing list (#593) carries it — an episode without a still shows its series' poster. */
+  seriesPosterUrl: z.string().nullable(),
+  /** Wide backdrop at tile size (#593's shape); null when none is stored. */
+  seriesBackdropUrl: z.string().nullable(),
+  /** Movie context. */
+  posterUrl: z.string().nullable(),
+  /** Which of the three #519 release dates `date` is (#596). */
+  releaseDateType: CALENDAR_MOVIE_RELEASE_DATE_TYPE.nullable(),
+  /** Music context. */
+  artistName: z.string().nullable(),
+  /** Book context: the edition's book and its author, for linking. */
+  bookId: z.string().nullable(),
+  authorName: z.string().nullable(),
+});
+export type CalendarItemDto = z.infer<typeof CALENDAR_ITEM_DTO>;
+
+/** Cross-module calendar response: the window echo plus its entries. */
+export const CALENDAR_RESPONSE_DTO = z.object({
+  /** Echo of the normalized window bounds, ISO-8601. */
+  start: z.string(),
+  end: z.string(),
+  items: z.array(CALENDAR_ITEM_DTO),
+});
+export type CalendarResponse = z.infer<typeof CALENDAR_RESPONSE_DTO>;
+
 /** A missing episode, with the artwork of its series (issue #593). */
 export const TV_MISSING_EPISODE_DTO = TV_CALENDAR_EPISODE_DTO.extend({
   /** Wide backdrop at tile size; null when none is stored. */
@@ -2603,6 +2690,13 @@ export interface MusicReleaseGroupRef extends MusicMetadataReleaseRef {
   /** MB primary type ("Album", "Single", "EP", …); null when unset. */
   primaryType: string | null;
   firstReleaseYear: number | null;
+  /**
+   * The group's first-release date as MusicBrainz stores it ("1992-06-03"
+   * or "1992"); null when unknown. The add_artist flow (#219) stores it on
+   * the albums it seeds, so a new title does not wait for the next metadata
+   * refresh to get its calendar date (#596 review).
+   */
+  firstReleaseDate: string | null;
 }
 
 /**
@@ -2648,6 +2742,12 @@ export const MUSIC_ALBUM_METADATA = z.object({
   disambiguation: z.string().nullable(),
   /** Year of the group's primary release event; null when MB reports none. */
   firstReleaseYear: z.number().int().nullable(),
+  /**
+   * The group's first-release-date as MusicBrainz stores it ("1973-03-01"
+   * or "1973"); the metadata refresh parses it to a day-and-precision pair
+   * for the calendar (#596). Null when MB reports none.
+   */
+  firstReleaseDate: z.string().nullable(),
   coverArtUrl: z.string().nullable(),
   /** Editions (releases) of this group, in MB order. */
   releases: z.array(MUSIC_ALBUM_RELEASE_REF),
@@ -3055,6 +3155,15 @@ export const BOOK_WORK_METADATA = z.object({
   title: z.string(),
   /** Parsed from OpenLibrary's free-form first-publish date; null when absent. */
   firstPublishYear: z.number().int().nullable(),
+  /**
+   * OpenLibrary's first-publish date as stored ("January 1938", "2012") —
+   * the date of the work's earliest edition. Work metadata only: the data
+   * check (#596) found it empty for nearly every work, so the books
+   * metadata refresh picks the calendar dates of tracked books without
+   * editions from the work's editions instead; never normalized here, like
+   * the other free-form dates.
+   */
+  firstPublishDate: z.string().nullable(),
   coverImageUrl: z.string().nullable(),
   authors: z.array(z.object({ authorKey: z.string() })),
 });

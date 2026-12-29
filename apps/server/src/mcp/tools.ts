@@ -55,10 +55,10 @@ import {
   TV_METADATA_SEARCH_HIT,
   TV_QUALITY_PROFILE_DTO,
   TV_SERIES_DETAIL_DTO,
+  parseCalendarWindow,
   type IndexerRelease,
 } from '@mediarr/shared';
 import {
-  parseCalendarWindow,
   toCalendarEpisodeDto,
   toSeriesDetailDto,
   TvMetadataError,

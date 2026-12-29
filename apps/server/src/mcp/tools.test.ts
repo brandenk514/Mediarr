@@ -340,6 +340,8 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
       getAuthor: async () => null,
       getWork: async () => null,
       getEdition: async () => null,
+      getEditionByIsbn: async () => null,
+      getWorkEditions: async () => [],
     },
     /** Neutral add stub: the add-tool tests override what they assert on. */
     addRequest: {
@@ -824,6 +826,8 @@ describe('MCP read tools (issue #217)', () => {
           getAuthor: async () => null,
           getWork: async () => null,
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -869,6 +873,8 @@ describe('MCP read tools (issue #217)', () => {
           getAuthor: async () => null,
           getWork: async () => null,
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 

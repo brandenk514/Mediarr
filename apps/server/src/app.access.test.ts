@@ -34,6 +34,7 @@ const SIGNED_IN = [
   'GET /stats/:module',
   'GET /home',
   'GET /search',
+  'GET /calendar',
   'POST /playback/sessions',
   'POST /playback/sessions/:id/keep-alive',
   'DELETE /playback/sessions/:id',
@@ -106,6 +107,7 @@ beforeAll(async () => {
     backupSchedule: {} as AppDeps['backupSchedule'],
     syncBackupSchedule: {} as AppDeps['syncBackupSchedule'],
     enqueueJob: vi.fn(),
+    enqueueMetadataRefreshJob: vi.fn(),
   });
   for (const [path, ...handlers] of use.mock.calls as unknown[][]) {
     for (const handler of handlers) {
