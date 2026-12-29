@@ -1,10 +1,16 @@
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import {
   createTvRefreshStore,
   replaceSeriesTmdbId,
+  tvEpisodeHasFile,
   type TvTmdbReplaceOutcome,
 } from '@mediarr/module-tv';
+import {
+  forgetIdentification,
+  isDownloading,
+  type RemovalOutcome,
+} from '../management/remove.js';
 import { writeMonitored } from '../management/store.js';
 
 /**
@@ -39,6 +45,11 @@ export interface TvSeriesAdminStore {
     oldTmdbId: number,
     newTmdbId: number,
   ): Promise<TvTmdbReplaceOutcome>;
+  /**
+   * Removes a series without files or a running download, with its episodes
+   * and grab history (#521).
+   */
+  remove(id: string): Promise<RemovalOutcome>;
 }
 
 export function createTvSeriesAdminStore(db: MediarrDb): TvSeriesAdminStore {
@@ -95,5 +106,47 @@ export function createTvSeriesAdminStore(db: MediarrDb): TvSeriesAdminStore {
     replaceTmdbId(id, oldTmdbId, newTmdbId) {
       return replaceSeriesTmdbId(db, id, oldTmdbId, newTmdbId);
     },
+
+    remove: (id) =>
+      db.transaction(async (tx) => {
+        const { tvSeries, tvSeasons, tvEpisodes } = schema;
+        // The locks hold off a new grab, a new episode and a file being
+        // linked until this is done. What is read below is read after them.
+        const [series] = await tx
+          .select({ id: tvSeries.id })
+          .from(tvSeries)
+          .where(eq(tvSeries.id, id))
+          .for('update');
+        if (series === undefined) return 'not_found';
+        await tx
+          .select({ id: tvSeasons.id })
+          .from(tvSeasons)
+          .where(eq(tvSeasons.seriesId, id))
+          .orderBy(asc(tvSeasons.id))
+          .for('update');
+        const ofSeries = inArray(
+          tvEpisodes.seasonId,
+          tx.select({ id: tvSeasons.id }).from(tvSeasons).where(eq(tvSeasons.seriesId, id)),
+        );
+        const episodes = await tx
+          .select({ libraryFileId: tvEpisodes.libraryFileId })
+          .from(tvEpisodes)
+          .where(ofSeries)
+          .orderBy(asc(tvEpisodes.id))
+          .for('update');
+        const [withFile] = await tx
+          .select({ one: sql`1` })
+          .from(tvEpisodes)
+          .where(and(ofSeries, tvEpisodeHasFile()))
+          .limit(1);
+        if (withFile !== undefined) return 'has_file';
+        if (await isDownloading(tx, { seriesId: id })) return 'download_running';
+        await forgetIdentification(
+          tx,
+          episodes.map(({ libraryFileId }) => libraryFileId),
+        );
+        await tx.delete(tvSeries).where(eq(tvSeries.id, id));
+        return 'removed';
+      }),
   };
 }

@@ -30,6 +30,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       tvMetadataSearch: vi.fn(),
       tvReleasesSearch: vi.fn(),
       setSeriesMonitored: vi.fn(),
+      removeSeries: vi.fn(),
       identifySeriesTmdbId: vi.fn(),
       setSeriesQualityProfile: vi.fn(),
       qualityProfiles: vi.fn(),
@@ -448,6 +449,16 @@ describe('TV series management controls (issue #125)', () => {
     expect(api.setSeriesQualityProfile).toHaveBeenCalledWith('series-1', null);
   });
 
+  it('removes the series after a question, and says when it may not (#521)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.removeSeries).mockReset().mockRejectedValue(new ApiError(409, { error: 'has_file' }));
+    await renderManage(user);
+    await user.click(await screen.findByRole('button', { name: 'Remove from library' }));
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(api.removeSeries).toHaveBeenCalledWith('series-1');
+    expect(await screen.findByText(/still has files/)).toBeInTheDocument();
+  });
+
   it('hides the management controls from non-admin users', async () => {
     const user = userEvent.setup();
     vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
@@ -461,6 +472,7 @@ describe('TV series management controls (issue #125)', () => {
     expect(
       screen.queryByRole('button', { name: 'Identify' }),
     ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove from library' })).toBeNull();
   });
 });
 

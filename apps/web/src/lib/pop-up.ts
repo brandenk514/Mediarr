@@ -72,3 +72,10 @@ export function useClosePopUp(): () => void {
  */
 export const CoveredContext = createContext(false);
 export const useIsCovered = () => useContext(CoveredContext);
+
+/**
+ * Whether a link led to the current address, and not Back, Forward or a reload.
+ * Pages can't ask the router: inside `<Routes location>` it always says "POP".
+ */
+export const NewEntryContext = createContext(false);
+export const useIsNewEntry = () => useContext(NewEntryContext);

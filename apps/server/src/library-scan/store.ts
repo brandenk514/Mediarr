@@ -56,7 +56,11 @@ export interface LibraryFileFacts {
   reason: LibraryFileReason | null;
 }
 
-export type LibraryFileUpdate = LibraryFileFacts & { id: string };
+export type LibraryFileUpdate = LibraryFileFacts & {
+  id: string;
+  /** The state the new one was decided from. */
+  readState: LibraryFileState;
+};
 
 /** A row whose file may have been moved, with the folder it was in. */
 export interface MoveCandidate extends LibraryFileRow {
@@ -103,7 +107,12 @@ export interface LibraryScanStore {
   }): Promise<MoveCandidate[]>;
   /** Leaves out paths that have a row by now, such as a download just imported. */
   insert(files: LibraryFileFacts[], seenAt: Date): Promise<number>;
-  /** Also clears the missing marks. */
+  /**
+   * Also clears the missing marks. A row whose state is no longer `readState`
+   * keeps its state and reason: a scan can hold an update back for minutes, and
+   * what identified, ignored or released the file meanwhile knows better.
+   * Unless the file changes its module, which only an ignored one outlasts.
+   */
   update(files: LibraryFileUpdate[], seenAt: Date): Promise<void>;
   /**
    * Records a file an import just placed (#639), with the facts of its own
@@ -300,8 +309,11 @@ export function createLibraryScanStore(db: MediarrDb): LibraryScanStore {
           device: file.device,
           state: file.state,
           reason: file.reason,
+          read_state: file.readState,
         })),
       );
+      const takesNew = sql`(f.state = n.read_state
+        or (f.module <> n.module and f.state <> 'ignored'))`;
       // One statement for all: when a disk is mounted anew its device number
       // may differ, and that changes every row. A path that got a row of its
       // own in the meantime wins over the move.
@@ -309,11 +321,14 @@ export function createLibraryScanStore(db: MediarrDb): LibraryScanStore {
         update library_files f
         set root_folder_id = n.root_folder_id, module = n.module, path = n.path,
           size = n.size, modified_at = n.modified_at, inode = n.inode, device = n.device,
-          state = n.state, reason = n.reason, last_seen_at = ${seenAt.toISOString()}::timestamptz,
+          state = case when ${takesNew} then n.state else f.state end,
+          reason = case when ${takesNew} then n.reason else f.reason end,
+          last_seen_at = ${seenAt.toISOString()}::timestamptz,
           missing_since = null, gone_at = null
         from json_to_recordset(${rows}::text::json) as n(
           id uuid, root_folder_id uuid, module root_folder_module, path text, size bigint,
-          modified_at timestamptz, inode text, device text, state library_file_state, reason text
+          modified_at timestamptz, inode text, device text, state library_file_state, reason text,
+          read_state library_file_state
         )
         where f.id = n.id and not exists (
           select 1 from library_files o

@@ -102,8 +102,27 @@ function providerTmdbId(details: Record<string, unknown>): number | null {
 interface ResolvedItem {
   item: TvImportItemRow;
   filePath: string;
+  seriesId: string;
   seasonId: string;
   episodes: number[];
+}
+
+/**
+ * Runs a write for a series, and answers null when it failed because an admin
+ * removed the series meanwhile (#521). The next sync starts that series anew;
+ * this one goes on with the others.
+ */
+async function unlessRemoved<T>(
+  store: TvImportStore,
+  seriesId: string,
+  write: () => Promise<T>,
+): Promise<{ value: T } | null> {
+  try {
+    return { value: await write() };
+  } catch (error) {
+    if ((await store.listSeriesRows()).some(({ id }) => id === seriesId)) throw error;
+    return null;
+  }
 }
 
 function episodeKey(seasonId: string, episode: number | string): string {
@@ -262,11 +281,12 @@ export async function runTvImport(
     // Season: find-or-create, cached per series+season.
     const seasonKey = `${seriesId}:${seasonNumber}`;
     if (!seasonCache.has(seasonKey)) {
-      const existing = await store.findSeason(seriesId, seasonNumber);
-      seasonCache.set(
-        seasonKey,
-        existing !== null ? existing.id : (await store.createSeason(seriesId, seasonNumber)).id,
-      );
+      const ofSeries = seriesId;
+      const season =
+        (await store.findSeason(ofSeries, seasonNumber)) ??
+        (await unlessRemoved(store, ofSeries, () => store.createSeason(ofSeries, seasonNumber)))
+          ?.value;
+      seasonCache.set(seasonKey, season?.id ?? null);
     }
     const seasonId = seasonCache.get(seasonKey) ?? null;
     if (seasonId === null) {
@@ -274,7 +294,7 @@ export async function runTvImport(
       continue;
     }
 
-    resolved.push({ item, filePath, seasonId, episodes });
+    resolved.push({ item, filePath, seriesId, seasonId, episodes });
     attributed += 1;
     if (attributedFromFilename) {
       seriesAttributedFromFilename += 1;
@@ -292,7 +312,7 @@ export async function runTvImport(
   }
 
   const coveredByItem = new Map<string, Set<string>>();
-  for (const { item, filePath, seasonId, episodes } of resolved) {
+  for (const { item, filePath, seriesId, seasonId, episodes } of resolved) {
     const covered = new Set<string>();
     coveredByItem.set(item.id, covered);
 
@@ -308,17 +328,20 @@ export async function runTvImport(
         continue;
       }
       covered.add(key);
-      await store.upsertEpisode({
-        seasonId,
-        episodeNumber: String(episode),
-        // The item has one title, the first episode's; the others keep
-        // theirs, or get it from the metadata refresh.
-        title: index === 0 ? item.title : null,
-        mediaItemId: item.id,
-        addedAt: item.addedAt,
-        filePath,
-        quality,
-      });
+      const written = await unlessRemoved(store, seriesId, () =>
+        store.upsertEpisode({
+          seasonId,
+          episodeNumber: String(episode),
+          // The item has one title, the first episode's; the others keep
+          // theirs, or get it from the metadata refresh.
+          title: index === 0 ? item.title : null,
+          mediaItemId: item.id,
+          addedAt: item.addedAt,
+          filePath,
+          quality,
+        }),
+      );
+      if (written === null) break;
       episodesWritten += 1;
       if (quality !== null) {
         episodesGraded += 1;

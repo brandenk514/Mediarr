@@ -1,23 +1,39 @@
 import { z } from 'zod';
-import type { TmdbTransport } from '@mediarr/tmdb';
+import { TmdbError, type TmdbTransport } from '@mediarr/tmdb';
 import {
   backdropUrlsFor,
   DISCOVER_MAX_PAGE,
   tmdbImageUrlAt,
+  type DiscoverCastDto,
+  type DiscoverCollectionDto,
+  type DiscoverCreditsDto,
+  type DiscoverEpisodesDto,
+  type DiscoverFoundPersonDto,
   type DiscoverGenreDto,
   type DiscoverPageDto,
+  type DiscoverPersonDetailDto,
   type DiscoverTitleDetailDto,
   type DiscoverTitleDto,
   type DiscoverTitleType,
+  type TitleIdSearch,
 } from '@mediarr/shared';
 
 /** A title as TMDB knows it, before the library status is added. */
 export type TmdbTitle = Omit<DiscoverTitleDto, 'status' | 'libraryId'>;
 export type TmdbPage = Omit<DiscoverPageDto, 'titles'> & { titles: TmdbTitle[] };
 export type TmdbTitleDetail = TmdbTitle &
-  Omit<DiscoverTitleDetailDto, keyof DiscoverTitleDto | 'recommendations'> & {
+  Omit<DiscoverTitleDetailDto, keyof DiscoverTitleDto | 'recommendations' | 'similar'> & {
     recommendations: TmdbTitle[];
+    similar: TmdbTitle[];
   };
+export type TmdbSearch = TmdbPage & { people: DiscoverFoundPersonDto[] };
+export type TmdbCredits = Omit<DiscoverCreditsDto, 'title'> & { title: TmdbTitle };
+export type TmdbCredit = TmdbTitle & { role: string | null };
+export type TmdbPersonDetail = Omit<DiscoverPersonDetailDto, 'acting' | 'crew'> & {
+  acting: TmdbCredit[];
+  crew: TmdbCredit[];
+};
+export type TmdbCollection = Omit<DiscoverCollectionDto, 'titles'> & { titles: TmdbTitle[] };
 
 /**
  * What Discover reads from TMDB (#341). Failures are the transport's
@@ -30,17 +46,33 @@ export interface DiscoverProvider {
   upcoming(type: DiscoverTitleType, from: string, to: string, page: number): Promise<TmdbPage>;
   /** The most popular titles, of one genre or of all. */
   browse(type: DiscoverTitleType, genreId: number | null, page: number): Promise<TmdbPage>;
-  /** Titles by name; without a type, movies and series together. */
-  search(type: DiscoverTitleType | null, query: string, page: number): Promise<TmdbPage>;
+  /** Titles and people by name; without a type, movies and series together. */
+  search(type: DiscoverTitleType | null, query: string, page: number): Promise<TmdbSearch>;
+  /** The titles of these types with this id: TMDB numbers movies and series separately. */
+  findById(types: DiscoverTitleType[], search: TitleIdSearch): Promise<TmdbTitle[]>;
   genres(type: DiscoverTitleType): Promise<DiscoverGenreDto[]>;
   /** Null when TMDB has no such title, or it is an adult one. */
   title(type: DiscoverTitleType, tmdbId: number): Promise<TmdbTitleDetail | null>;
+  /** Everyone who worked on a title; null as for `title`. */
+  credits(type: DiscoverTitleType, tmdbId: number): Promise<TmdbCredits | null>;
+  /** The episodes of one season; null as for `title`. */
+  season(tmdbId: number, seasonNumber: number): Promise<DiscoverEpisodesDto | null>;
+  person(tmdbId: number): Promise<TmdbPersonDetail>;
+  collection(tmdbId: number): Promise<TmdbCollection>;
 }
+
+export const MAX_TMDB_ID = 2_147_483_647;
 
 const POSTER_WIDTH = 500;
 const PHOTO_WIDTH = 185;
+/** For someone's own page. TMDB names this size by its height. */
+const LARGE_PHOTO_BASE = 'https://image.tmdb.org/t/p/h632';
 const MAX_CAST = 12;
 const MAX_RECOMMENDATIONS = 12;
+/** Some actors voice dozens of characters in one series. */
+const MAX_ROLES = 3;
+/** The departments that come first in a list of the crew. */
+const FIRST_DEPARTMENTS = ['Directing', 'Writing', 'Production'];
 
 // TMDB mixes null, "" and absent for unknown values.
 const text = z
@@ -89,15 +121,28 @@ const pageSchema = z.object({
 const genreSchema = z.object({ id: z.number().int(), name: z.string() });
 const personSchema = z.object({ id: z.number().int(), name: z.string(), profile_path: text });
 
+const foundPersonSchema = personSchema.extend({
+  known_for_department: text,
+  adult: z.boolean().nullish(),
+});
+
+const searchSchema = z.object({
+  page: z.number().int(),
+  total_pages: z.number().int(),
+  results: z.array(z.unknown()),
+});
+
 const detailSchema = titleSchema.extend({
   genres: listOf(genreSchema).nullish(),
   runtime: number,
   number_of_seasons: number,
+  seasons: listOf(z.object({ season_number: z.number().int(), episode_count: number })).nullish(),
+  belongs_to_collection: z.object({ id: z.number().int(), name: z.string() }).nullish().catch(null),
   created_by: listOf(personSchema).nullish(),
   credits: z
     .object({
       cast: listOf(personSchema.extend({ character: text })).nullish(),
-      crew: listOf(personSchema.extend({ job: text })).nullish(),
+      crew: listOf(personSchema.extend({ job: text, department: text })).nullish(),
     })
     .nullish(),
   // Counts every season of a series, where `credits` has the latest one only.
@@ -105,6 +150,12 @@ const detailSchema = titleSchema.extend({
     .object({
       cast: listOf(
         personSchema.extend({ roles: listOf(z.object({ character: text })).nullish() }),
+      ).nullish(),
+      crew: listOf(
+        personSchema.extend({
+          department: text,
+          jobs: listOf(z.object({ job: text })).nullish(),
+        }),
       ).nullish(),
     })
     .nullish(),
@@ -116,14 +167,49 @@ const detailSchema = titleSchema.extend({
     })
     .nullish(),
   recommendations: z.object({ results: listOf(titleSchema).nullish() }).nullish(),
+  similar: z.object({ results: listOf(titleSchema).nullish() }).nullish(),
 });
 type RawDetail = z.infer<typeof detailSchema>;
+
+const seasonSchema = z.object({
+  episodes: listOf(
+    z.object({ episode_number: z.number().int(), name: text, air_date: text }),
+  ).nullish(),
+});
+
+const personDetailSchema = foundPersonSchema.extend({
+  biography: text,
+  birthday: text,
+  deathday: text,
+  combined_credits: z
+    .object({
+      cast: listOf(titleSchema.extend({ character: text })).nullish(),
+      crew: listOf(titleSchema.extend({ job: text })).nullish(),
+    })
+    .nullish(),
+});
+
+const collectionSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  overview: text,
+  parts: listOf(titleSchema).nullish(),
+});
+
+const findSchema = z.object({
+  movie_results: listOf(titleSchema).nullish(),
+  tv_results: listOf(titleSchema).nullish(),
+});
 
 const tmdbType = (type: DiscoverTitleType) => (type === 'movie' ? 'movie' : 'tv');
 
 function typeOf(raw: RawTitle): DiscoverTitleType | null {
   if (raw.media_type === 'movie') return 'movie';
   return raw.media_type === 'tv' ? 'series' : null;
+}
+
+function toDate(value: string | null): string | null {
+  return value !== null && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
 
 /** Null for what Discover leaves out: people, adult titles, and entries without a name. */
@@ -138,7 +224,7 @@ function toTitle(raw: RawTitle, type: DiscoverTitleType | null): TmdbTitle | nul
     overview: raw.overview,
     posterUrl: raw.poster_path && tmdbImageUrlAt(POSTER_WIDTH, raw.poster_path),
     ...backdropUrlsFor({ backdropPath: raw.backdrop_path }),
-    releaseDate: date !== null && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+    releaseDate: toDate(date),
     // Without votes TMDB says 0, which would read as a terrible title.
     score: raw.vote_count ? raw.vote_average : null,
   };
@@ -156,6 +242,46 @@ function toPerson(raw: z.infer<typeof personSchema>) {
   };
 }
 
+function toFoundPerson(raw: z.infer<typeof foundPersonSchema>): DiscoverFoundPersonDto {
+  return { ...toPerson(raw), knownFor: raw.known_for_department };
+}
+
+/**
+ * TMDB lists someone again for each character and each job. This keeps the
+ * first entry for each key, with the distinct words of all of them.
+ */
+function merged<T>(
+  entries: T[],
+  keyOf: (entry: T) => string | number,
+  wordsOf: (entry: T) => (string | null)[],
+): { entry: T; words: string[] }[] {
+  const byKey = new Map<string | number, { entry: T; words: Set<string> }>();
+  for (const entry of entries) {
+    const key = keyOf(entry);
+    const known = byKey.get(key) ?? { entry, words: new Set<string>() };
+    byKey.set(key, known);
+    for (const word of wordsOf(entry)) if (word !== null) known.words.add(word);
+  }
+  return [...byKey.values()].map(({ entry, words }) => ({ entry, words: [...words] }));
+}
+
+function rolesText(words: string[]): string | null {
+  return words.slice(0, MAX_ROLES).join(', ') || null;
+}
+
+/** Newest first, and the ones without a date last. */
+function toCredits<T extends RawTitle>(
+  entries: T[] | null | undefined,
+  wordOf: (entry: T) => string | null,
+): TmdbCredit[] {
+  return merged(entries ?? [], (raw) => `${raw.media_type} ${raw.id}`, (raw) => [wordOf(raw)])
+    .flatMap(({ entry, words }) => {
+      const title = toTitle(entry, typeOf(entry));
+      return title === null ? [] : [{ ...title, role: rolesText(words) }];
+    })
+    .sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''));
+}
+
 /** An official trailer on YouTube before any other one. The key ends up in a link. */
 function trailerUrl(videos: RawDetail['videos']): string | null {
   const trailers = (videos?.results ?? []).filter(
@@ -166,17 +292,53 @@ function trailerUrl(videos: RawDetail['videos']): string | null {
   return trailer ? `https://www.youtube.com/watch?v=${trailer.key}` : null;
 }
 
-function castOf(raw: RawDetail, type: DiscoverTitleType): TmdbTitleDetail['cast'] {
+function castOf(raw: RawDetail, type: DiscoverTitleType): DiscoverCastDto[] {
   const cast =
     type === 'movie'
-      ? (raw.credits?.cast ?? [])
-      : (raw.aggregate_credits?.cast ?? []).map((person) => ({
-          ...person,
-          character: person.roles?.find(({ character }) => character !== null)?.character ?? null,
-        }));
-  return cast
-    .slice(0, MAX_CAST)
-    .map((person) => ({ ...toPerson(person), character: person.character }));
+      ? (raw.credits?.cast ?? []).map((person) => ({ ...person, roles: [person] }))
+      : (raw.aggregate_credits?.cast ?? []);
+  return merged(
+    cast,
+    ({ id }) => id,
+    ({ roles }) => (roles ?? []).map(({ character }) => character),
+  ).map(({ entry, words }) => ({ ...toPerson(entry), character: rolesText(words) }));
+}
+
+function crewOf(raw: RawDetail, type: DiscoverTitleType): DiscoverCreditsDto['crew'] {
+  const crew =
+    type === 'movie'
+      ? (raw.credits?.crew ?? []).map((person) => ({ ...person, jobs: [person] }))
+      : (raw.aggregate_credits?.crew ?? []);
+  const named = crew.flatMap(({ department, ...person }) =>
+    department === null ? [] : [{ ...person, department }],
+  );
+  const departments = [...new Set(named.map(({ department }) => department))];
+  const place = (department: string) => {
+    const index = FIRST_DEPARTMENTS.indexOf(department);
+    return index === -1 ? FIRST_DEPARTMENTS.length : index;
+  };
+  return departments
+    .sort((a, b) => place(a) - place(b))
+    .map((department) => ({
+      department,
+      people: merged(
+        named.filter((person) => person.department === department),
+        ({ id }) => id,
+        ({ jobs }) => (jobs ?? []).map(({ job }) => job),
+      ).map(({ entry, words }) => ({ ...toPerson(entry), jobs: words })),
+    }));
+}
+
+/** The specials come last, as in the library. */
+function seasonsOf(raw: RawDetail): TmdbTitleDetail['seasons'] {
+  const seasons = (raw.seasons ?? []).map(({ season_number, episode_count }) => ({
+    seasonNumber: season_number,
+    episodeCount: episode_count,
+  }));
+  return [
+    ...seasons.filter(({ seasonNumber }) => seasonNumber > 0),
+    ...seasons.filter(({ seasonNumber }) => seasonNumber === 0),
+  ];
 }
 
 export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvider {
@@ -192,6 +354,31 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
       titles: toTitles(body.results, type),
     };
   }
+
+  /** The same request for the pop-up and for the credits, so that the transport's cache has it. */
+  async function detail(type: DiscoverTitleType, tmdbId: number) {
+    const credits = type === 'movie' ? 'credits' : 'aggregate_credits';
+    const raw = await transport.getJson([tmdbType(type), tmdbId], detailSchema, {
+      append_to_response: `${credits},videos,recommendations,similar`,
+    });
+    const title = toTitle(raw, type);
+    return title && { raw, title };
+  }
+
+  async function searchPage(kind: string, query: string, page: number) {
+    const body = await transport.getJson(['search', kind], searchSchema, {
+      query,
+      include_adult: 'false',
+      page,
+    });
+    return { ...body, totalPages: Math.min(body.total_pages, DISCOVER_MAX_PAGE) };
+  }
+
+  const people = (results: unknown[]) =>
+    listOf(foundPersonSchema)
+      .parse(results)
+      .filter(({ adult }) => adult !== true)
+      .map(toFoundPerson);
 
   return {
     trending: (type, page) =>
@@ -218,12 +405,58 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
         page,
       }),
 
-    search: (type, query, page) =>
-      list(['search', type ? tmdbType(type) : 'multi'], type, {
-        query,
-        include_adult: 'false',
-        page,
-      }),
+    async search(type, query, page) {
+      if (type !== null) {
+        // Only the search of everything mixes titles with people.
+        const [titles, found] = await Promise.all([
+          searchPage(tmdbType(type), query, page),
+          // The titles are what was searched for: they don't fail along with the people.
+          searchPage('person', query, page).catch((error: unknown) => {
+            if (error instanceof TmdbError) return null;
+            throw error;
+          }),
+        ]);
+        return {
+          page: titles.page,
+          totalPages: titles.totalPages,
+          titles: toTitles(listOf(titleSchema).parse(titles.results), type),
+          people: people(found?.results ?? []),
+        };
+      }
+      const found = await searchPage('multi', query, page);
+      const isPerson = (entry: unknown) =>
+        (entry as { media_type?: unknown } | null)?.media_type === 'person';
+      return {
+        page: found.page,
+        totalPages: found.totalPages,
+        titles: toTitles(listOf(titleSchema).parse(found.results), null),
+        people: people(found.results.filter(isPerson)),
+      };
+    },
+
+    async findById(types, { source, id }) {
+      if (source === 'tmdb') {
+        const tmdbId = Number(id);
+        if (tmdbId < 1 || tmdbId > MAX_TMDB_ID) return [];
+        const found = await Promise.all(
+          types.map((type) =>
+            detail(type, tmdbId).catch((error: unknown) => {
+              if (error instanceof TmdbError && error.reason === 'not_found') return null;
+              throw error;
+            }),
+          ),
+        );
+        return found.flatMap((one) => (one ? [one.title] : []));
+      }
+      // IMDb fills its numbers up to seven digits.
+      const externalId = source === 'imdb' ? `tt${id.padStart(7, '0')}` : id;
+      const body = await transport.getJson(['find', externalId], findSchema, {
+        external_source: `${source}_id`,
+      });
+      return types.flatMap((type) =>
+        toTitles((type === 'movie' ? body.movie_results : body.tv_results) ?? [], type),
+      );
+    },
 
     async genres(type) {
       const body = await transport.getJson(
@@ -234,16 +467,18 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
     },
 
     async title(type, tmdbId) {
-      const credits = type === 'movie' ? 'credits' : 'aggregate_credits';
-      const raw = await transport.getJson([tmdbType(type), tmdbId], detailSchema, {
-        append_to_response: `${credits},videos,recommendations`,
-      });
-      const title = toTitle(raw, type);
-      if (title === null) return null;
+      const found = await detail(type, tmdbId);
+      if (found === null) return null;
+      const { raw, title } = found;
       const makers =
         type === 'movie'
           ? (raw.credits?.crew ?? []).filter(({ job }) => job === 'Director')
           : (raw.created_by ?? []);
+      const recommendations = toTitles(raw.recommendations?.results ?? [], type).slice(
+        0,
+        MAX_RECOMMENDATIONS,
+      );
+      const recommended = new Set(recommendations.map((other) => other.tmdbId));
       return {
         ...title,
         genres: raw.genres ?? [],
@@ -251,11 +486,68 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
         runtimeMinutes: type === 'movie' ? raw.runtime || null : null,
         seasonCount: type === 'series' ? raw.number_of_seasons : null,
         makers: makers.map(toPerson),
-        cast: castOf(raw, type),
+        cast: castOf(raw, type).slice(0, MAX_CAST),
         trailerUrl: trailerUrl(raw.videos),
-        recommendations: toTitles(raw.recommendations?.results ?? [], type).slice(
-          0,
-          MAX_RECOMMENDATIONS,
+        collection:
+          type === 'movie' && raw.belongs_to_collection
+            ? { tmdbId: raw.belongs_to_collection.id, name: raw.belongs_to_collection.name }
+            : null,
+        seasons: type === 'series' ? seasonsOf(raw) : [],
+        recommendations,
+        similar: toTitles(raw.similar?.results ?? [], type)
+          .filter((other) => !recommended.has(other.tmdbId))
+          .slice(0, MAX_RECOMMENDATIONS),
+      };
+    },
+
+    async credits(type, tmdbId) {
+      const found = await detail(type, tmdbId);
+      return (
+        found && {
+          title: found.title,
+          creators: type === 'series' ? (found.raw.created_by ?? []).map(toPerson) : [],
+          cast: castOf(found.raw, type),
+          crew: crewOf(found.raw, type),
+        }
+      );
+    },
+
+    async season(tmdbId, seasonNumber) {
+      // A season doesn't say whether its series is an adult one.
+      if ((await detail('series', tmdbId)) === null) return null;
+      const body = await transport.getJson(['tv', tmdbId, 'season', seasonNumber], seasonSchema);
+      return {
+        episodes: (body.episodes ?? []).map(({ episode_number, name, air_date }) => ({
+          episodeNumber: episode_number,
+          title: name,
+          airDate: toDate(air_date),
+        })),
+      };
+    },
+
+    async person(tmdbId) {
+      const raw = await transport.getJson(['person', tmdbId], personDetailSchema, {
+        append_to_response: 'combined_credits',
+      });
+      return {
+        ...toFoundPerson(raw),
+        photoUrl: raw.profile_path && `${LARGE_PHOTO_BASE}${raw.profile_path}`,
+        biography: raw.biography,
+        birthday: toDate(raw.birthday),
+        deathday: toDate(raw.deathday),
+        acting: toCredits(raw.combined_credits?.cast, ({ character }) => character),
+        crew: toCredits(raw.combined_credits?.crew, ({ job }) => job),
+      };
+    },
+
+    async collection(tmdbId) {
+      const raw = await transport.getJson(['collection', tmdbId], collectionSchema);
+      return {
+        tmdbId: raw.id,
+        name: raw.name,
+        overview: raw.overview,
+        titles: toTitles(raw.parts ?? [], 'movie').sort((a, b) =>
+          (a.releaseDate ?? '9').localeCompare(b.releaseDate ?? '9'),
         ),
       };
     },

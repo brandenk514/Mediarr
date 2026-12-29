@@ -21,8 +21,14 @@ import {
   parseMovieTitle,
   parseMovieYear,
 } from './filename.js';
-import { resolveByTitle } from './link.js';
-import type { MovieImportStore, MovieRow, MovieTitleRow, MovieVersionFile } from './store.js';
+import { isLinkedToMovie, resolveByTitle } from './link.js';
+import type {
+  IdentifiedFileLinkWrite,
+  MovieImportStore,
+  MovieRow,
+  MovieTitleRow,
+  MovieVersionFile,
+} from './store.js';
 
 /**
  * Movie file identification (M25, issue #640): what a file in a root folder
@@ -312,6 +318,16 @@ async function promoteVersion(
   await store.removeMovieVersion(movie.id, version.libraryFileId);
 }
 
+/**
+ * Gives the movie the file. Throws when an admin removed the movie meanwhile
+ * (#521): the file then keeps its state, and the next run identifies it again.
+ */
+async function linkFile(store: MovieImportStore, write: IdentifiedFileLinkWrite): Promise<void> {
+  if (!(await store.linkIdentifiedFile(write)) && !(await isLinkedToMovie(store, write))) {
+    throw new Error('The movie was removed while its file was being linked');
+  }
+}
+
 function currentFile(
   movie: MovieRow,
 ): { libraryFileId: string; quality: MovieFileQuality | null } | null {
@@ -391,7 +407,7 @@ async function settleLink(
   } else if (!isBetter(quality, movie.quality)) {
     return keepAsVersion();
   }
-  await store.linkIdentifiedFile({
+  await linkFile(store, {
     movieId: movie.id,
     libraryFileId: evidence.fileId,
     filePath: evidence.absolutePath,
@@ -519,7 +535,7 @@ export async function identifyMovieFile(
   });
   if (existing !== null) {
     if (existing.libraryFileId === null) {
-      await store.linkIdentifiedFile({
+      await linkFile(store, {
         movieId: existing.id,
         libraryFileId: evidence.fileId,
         filePath: evidence.absolutePath,

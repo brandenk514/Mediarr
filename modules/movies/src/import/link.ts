@@ -62,18 +62,31 @@ export function resolveByTitle(candidates: MovieRow[], year: number | null): str
   return null;
 }
 
+/**
+ * Whether a movie has the file, after a link that wrote nothing. That is so
+ * when the movie had it already, and when an admin removed the movie meanwhile
+ * (#521). Only the first may settle the file: nothing looks again at a file
+ * that counts as identified.
+ */
+export async function isLinkedToMovie(
+  store: Pick<MovieImportStore, 'findMovieForFile'>,
+  { libraryFileId, filePath }: { libraryFileId: string; filePath: string },
+): Promise<boolean> {
+  return (await store.findMovieForFile({ libraryFileId, absolutePath: filePath })) !== null;
+}
+
 export async function linkImportedMovieFile(
   store: MovieImportStore,
   link: ImportedMovieFileLink,
 ): Promise<boolean> {
   // The grab's movie outranks the title parse: it was recorded when the
-  // download was pushed, and its row exists (the link is set-null).
+  // download was pushed. Its row can be gone by now: copying takes a while.
   const movieId =
     link.movieId ?? resolveByTitle(await store.findMoviesByTitle(link.title), link.year);
   if (movieId === null) {
     return false;
   }
-  await store.linkImportedFile({
+  const written = await store.linkImportedFile({
     movieId,
     libraryFileId: link.libraryFileId,
     filePath: link.filePath,
@@ -81,5 +94,5 @@ export async function linkImportedMovieFile(
       parseMovieQuality(link.releasePath) ?? parseMovieQuality(link.releaseTitle ?? ''),
     addedAt: new Date(),
   });
-  return true;
+  return written || isLinkedToMovie(store, link);
 }

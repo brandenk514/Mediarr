@@ -93,6 +93,10 @@ const ROUTES = [
   '/search?q=matrix',
   '/genres',
   '/titles/movie/603',
+  '/titles/movie/603/credits',
+  '/titles/series/1396/seasons/1',
+  '/people/6384',
+  '/collections/2344',
 ];
 
 describe('failures', () => {
@@ -128,6 +132,13 @@ describe('failures', () => {
     '/titles/person/1',
     '/titles/movie/abc',
     '/titles/movie/0',
+    '/titles/person/1/credits',
+    '/titles/series/1396/seasons/x',
+    '/titles/series/1396/seasons/-1',
+    '/titles/series/1396/seasons/%20',
+    '/people/abc',
+    '/people/0',
+    '/collections/2147483648',
   ])('refuses %s without asking TMDB', async (route) => {
     const { get, requests } = await start({});
     expect(await get(route)).toEqual({ status: 400, body: { error: 'invalid_query' } });
@@ -260,6 +271,7 @@ describe('hidden modules', () => {
     'trending/movie/week': pageWith(MOVIE),
     'discover/movie': pageWith(MOVIE),
     'search/movie': pageWith(MOVIE),
+    'search/person': pageWith({ id: 6384, name: 'Keanu Reeves' }),
     'genre/movie/list': { genres: [{ id: 12, name: 'Adventure' }] },
   };
 
@@ -276,21 +288,367 @@ describe('hidden modules', () => {
       '/3/trending/movie/week',
       '/3/discover/movie',
       '/3/search/movie',
+      '/3/search/person',
       '/3/genre/movie/list',
     ]);
+  });
+
+  it.each([500, 429])('still finds titles when the search for people answers %s', async (status) => {
+    const { get } = await start(
+      { ...ANSWERS, 'search/person': status },
+      { hiddenModules: async () => ['tv'] },
+    );
+    expect(await get('/search?q=a')).toMatchObject({
+      status: 200,
+      body: { titles: [{ type: 'movie', tmdbId: 603 }], people: [] },
+    });
+  });
+
+  it('reports a failed search for titles, even when people are found', async () => {
+    const { get } = await start(
+      { ...ANSWERS, 'search/movie': 500 },
+      { hiddenModules: async () => ['tv'] },
+    );
+    expect((await get('/search?q=a')).status).toBe(502);
   });
 
   it('answers empty lists, and no title, for a hidden type', async () => {
     const { get, requests } = await start({}, { hiddenModules: async () => ['tv', 'movies'] });
     for (const route of ['/trending', '/upcoming', '/browse?type=movie', '/search?q=a']) {
-      expect((await get(route)).body).toEqual({ page: 1, totalPages: 0, titles: [] });
+      expect((await get(route)).body).toMatchObject({ page: 1, totalPages: 0, titles: [] });
     }
-    expect((await get('/titles/series/1396')).status).toBe(404);
+    for (const route of [
+      '/titles/series/1396',
+      '/titles/movie/603/credits',
+      '/titles/series/1396/seasons/1',
+      '/people/6384',
+      '/collections/2344',
+    ]) {
+      expect((await get(route)).status).toBe(404);
+    }
+    expect((await get('/search?q=tmdb:603')).body.titles).toEqual([]);
     expect(requests).toHaveLength(0);
   });
 });
 
+describe('people', () => {
+  const CREDITS = {
+    cast: [
+      { ...MOVIE, media_type: 'movie', character: 'Neo' },
+      { ...MOVIE, media_type: 'movie', character: 'Thomas' },
+      { ...MOVIE, id: 9, media_type: 'movie', title: 'Someday', release_date: '', character: '' },
+      // The same number is another title in the other type.
+      { ...SERIES, id: 603, media_type: 'tv', character: 'Himself' },
+      { ...MOVIE, id: 2, media_type: 'movie', adult: true },
+    ],
+    crew: [
+      { ...MOVIE, media_type: 'movie', job: 'Director' },
+      { ...MOVIE, media_type: 'movie', job: 'Writer' },
+      { ...MOVIE, media_type: 'movie', job: 'Writer' },
+      { ...MOVIE, id: 3, media_type: 'movie', adult: true, job: 'Producer' },
+    ],
+  };
+  const PERSON = {
+    id: 6384,
+    name: 'Keanu Reeves',
+    biography: 'Born in Beirut.',
+    birthday: '1964-09-02',
+    deathday: null,
+    known_for_department: 'Acting',
+    profile_path: '/k.jpg',
+    combined_credits: CREDITS,
+  };
+
+  it('lists a title once for acting and once for the other work, newest first', async () => {
+    const statuses = vi.fn<LibraryStatusStore['statuses']>(async (type) =>
+      type === 'movie' ? new Map([[603, { libraryId: 'm1', status: 'available' }]]) : new Map(),
+    );
+    const { get, requests } = await start({ 'person/6384': PERSON }, { statusStore: { statuses } });
+    const { body } = await get('/people/6384');
+    expect(body).toMatchObject({
+      name: 'Keanu Reeves',
+      photoUrl: 'https://image.tmdb.org/t/p/h632/k.jpg',
+      biography: 'Born in Beirut.',
+      knownFor: 'Acting',
+      birthday: '1964-09-02',
+      deathday: null,
+      acting: [
+        { type: 'series', tmdbId: 603, role: 'Himself', status: 'not_in_library' },
+        { type: 'movie', tmdbId: 603, role: 'Neo, Thomas', status: 'available', libraryId: 'm1' },
+        { type: 'movie', tmdbId: 9, role: null },
+      ],
+      crew: [{ type: 'movie', tmdbId: 603, role: 'Director, Writer', status: 'available' }],
+    });
+    // One lookup for each type, for both lists together.
+    expect(statuses.mock.calls).toEqual([
+      ['movie', [603, 9], NOW],
+      ['series', [603], NOW],
+    ]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('serves someone without a photo, a biography or titles', async () => {
+    const { get } = await start({
+      'person/7': { id: 7, name: 'Nobody', biography: '', birthday: '1901', profile_path: null },
+    });
+    expect(await get('/people/7')).toEqual({
+      status: 200,
+      body: {
+        tmdbId: 7, name: 'Nobody', photoUrl: null, knownFor: null, biography: null,
+        birthday: null, deathday: null, acting: [], crew: [],
+      },
+    });
+  });
+
+  it('answers 404 for an unknown id', async () => {
+    const { get } = await start({});
+    expect(await get('/people/8')).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+
+  it('leaves out the titles of a hidden module', async () => {
+    const { get } = await start({ 'person/6384': PERSON }, { hiddenModules: async () => ['movies'] });
+    expect((await get('/people/6384')).body).toMatchObject({
+      acting: [{ type: 'series', tmdbId: 603 }],
+      crew: [],
+    });
+  });
+
+  it('are found by a search, without adult ones', async () => {
+    const { get } = await start({
+      'search/multi': pageWith(
+        { id: 6384, name: 'Keanu Reeves', media_type: 'person', known_for_department: 'Acting' },
+        { id: 5, name: 'Someone', media_type: 'person', adult: true },
+        { ...MOVIE, media_type: 'movie' },
+        { ...SERIES, media_type: 'tv' },
+      ),
+    });
+    const { body } = await get('/search?q=a');
+    expect(body).toMatchObject({
+      titles: [{ tmdbId: 603 }, { tmdbId: 1396 }],
+      people: [{ tmdbId: 6384, name: 'Keanu Reeves', photoUrl: null, knownFor: 'Acting' }],
+    });
+    expect((body as unknown as { people: unknown[] }).people).toHaveLength(1);
+  });
+});
+
+describe('a search by id', () => {
+  it('finds the movie and the series with a TMDB id', async () => {
+    const { get } = await start({ 'movie/603': MOVIE, 'tv/603': { ...SERIES, id: 603 } });
+    expect((await get('/search?q=TMDB:%20603')).body).toMatchObject({
+      totalPages: 1,
+      titles: [{ type: 'movie', tmdbId: 603 }, { type: 'series', tmdbId: 603 }],
+      people: [],
+    });
+  });
+
+  it('finds nothing for an id that TMDB does not have, or cannot have', async () => {
+    const { get, requests } = await start({});
+    expect(await get('/search?q=tmdb:5')).toMatchObject({ status: 200, body: { titles: [] } });
+    expect(requests).toHaveLength(2);
+    for (const id of ['0', '9999999999']) {
+      expect(await get(`/search?q=tmdb:${id}`)).toMatchObject({ status: 200, body: { titles: [] } });
+    }
+    expect(requests).toHaveLength(2);
+  });
+
+  it('reports a failure of TMDB', async () => {
+    const { get } = await start({ 'movie/5': 500 });
+    expect((await get('/search?q=tmdb:5')).status).toBe(502);
+  });
+
+  it.each([
+    ['imdb:tt0133093', 'tt0133093', 'imdb_id'],
+    ['imdb:133093', 'tt0133093', 'imdb_id'],
+    ['tvdb:81189', '81189', 'tvdb_id'],
+  ])('looks %s up at TMDB', async (q, id, source) => {
+    const { get, requests } = await start({
+      [`find/${id}`]: {
+        movie_results: [{ ...MOVIE, media_type: 'movie' }, { ...MOVIE, id: 2, adult: true }],
+        tv_results: [{ ...SERIES, media_type: 'tv' }],
+        person_results: [{ id: 1, name: 'Someone' }],
+      },
+    });
+    expect((await get(`/search?q=${q}`)).body.titles).toMatchObject([
+      { type: 'movie', tmdbId: 603 },
+      { type: 'series', tmdbId: 1396 },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.searchParams.get('external_source')).toBe(source);
+  });
+
+  it('keeps anything else a search by name', async () => {
+    const { get, requests } = await start({ 'search/multi': pageWith() });
+    await get('/search?q=imdb:../movie/5');
+    expect(requests[0]!.pathname).toBe('/3/search/multi');
+  });
+});
+
+describe('collections', () => {
+  it('serves every movie, oldest first, with its status', async () => {
+    const { get } = await start(
+      {
+        'collection/2344': {
+          id: 2344,
+          name: 'The Matrix Collection',
+          overview: '',
+          parts: [
+            { ...MOVIE, id: 9, title: 'Untitled', release_date: '' },
+            { ...MOVIE, id: 604, release_date: '2003-05-15' },
+            MOVIE,
+            { ...MOVIE, id: 2, adult: true },
+          ],
+        },
+      },
+      {
+        statusStore: {
+          statuses: async (type) =>
+            new Map(type === 'movie' ? [[604, { libraryId: 'm2', status: 'missing' }]] : []),
+        },
+      },
+    );
+    const { body } = await get('/collections/2344');
+    expect(body).toMatchObject({ tmdbId: 2344, name: 'The Matrix Collection', overview: null });
+    expect(body.titles.map((t) => [t.tmdbId, t.status])).toEqual([
+      [603, 'not_in_library'],
+      [604, 'missing'],
+      [9, 'not_in_library'],
+    ]);
+  });
+
+  it('answers 404 for an unknown id, and when movies are hidden', async () => {
+    const { get } = await start({});
+    expect((await get('/collections/1')).status).toBe(404);
+    const hidden = await start({ 'collection/1': { id: 1, name: 'A' } }, { hiddenModules: async () => ['movies'] });
+    expect((await hidden.get('/collections/1')).status).toBe(404);
+    expect(hidden.requests).toHaveLength(0);
+  });
+});
+
+describe('the credits of a title', () => {
+  it('lists everyone once in the cast and once in each department', async () => {
+    const lana = { id: 9340, name: 'Lana Wachowski' };
+    const { get, requests } = await start({
+      'movie/603': {
+        ...MOVIE,
+        credits: {
+          cast: [
+            { ...lana, character: 'Window Cleaner' },
+            { id: 1, name: 'Someone', character: 'A' },
+            { id: 1, name: 'Someone', character: 'B' },
+          ],
+          crew: [
+            { id: 4, name: 'Bill Pope', department: 'Camera', job: 'Director of Photography' },
+            { ...lana, department: 'Writing', job: 'Writer' },
+            { ...lana, department: 'Directing', job: 'Director' },
+            { ...lana, department: 'Writing', job: 'Characters' },
+          ],
+        },
+      },
+    });
+    expect((await get('/titles/movie/603/credits')).body).toMatchObject({
+      title: { tmdbId: 603, status: 'not_in_library' },
+      creators: [],
+      cast: [{ tmdbId: 9340, character: 'Window Cleaner' }, { tmdbId: 1, character: 'A, B' }],
+      crew: [
+        { department: 'Directing', people: [{ tmdbId: 9340, jobs: ['Director'] }] },
+        { department: 'Writing', people: [{ tmdbId: 9340, jobs: ['Writer', 'Characters'] }] },
+        { department: 'Camera', people: [{ tmdbId: 4 }] },
+      ],
+    });
+    // The pop-up asks for the same, so TMDB is asked once.
+    await get('/titles/movie/603');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('has the creators and the jobs of all seasons of a series', async () => {
+    const { get } = await start({
+      'tv/1396': {
+        ...SERIES,
+        created_by: [{ id: 66633, name: 'Vince Gilligan' }],
+        aggregate_credits: {
+          cast: [],
+          crew: [
+            { id: 5, name: 'Michelle MacLaren', department: 'Directing', jobs: [{ job: 'Director' }] },
+          ],
+        },
+      },
+    });
+    expect((await get('/titles/series/1396/credits')).body).toMatchObject({
+      creators: [{ name: 'Vince Gilligan' }],
+      crew: [{ department: 'Directing', people: [{ name: 'Michelle MacLaren', jobs: ['Director'] }] }],
+    });
+  });
+});
+
+describe('the episodes of a season', () => {
+  const EPISODES = {
+    episodes: [
+      { episode_number: 1, name: 'Pilot', air_date: '2008-01-20' },
+      { episode_number: 2, name: '', air_date: null },
+      { name: 'Broken' },
+    ],
+  };
+
+  it('come with their names and air dates', async () => {
+    const { get } = await start({ 'tv/1396': SERIES, 'tv/1396/season/0': EPISODES });
+    expect((await get('/titles/series/1396/seasons/0')).body).toEqual({
+      episodes: [
+        { episodeNumber: 1, title: 'Pilot', airDate: '2008-01-20' },
+        { episodeNumber: 2, title: null, airDate: null },
+      ],
+    });
+    expect((await get('/titles/series/1396/seasons/7')).status).toBe(404);
+  });
+
+  it('stay out for an adult series', async () => {
+    const { get } = await start({ 'tv/1': { ...SERIES, adult: true }, 'tv/1/season/1': EPISODES });
+    expect((await get('/titles/series/1/seasons/1')).status).toBe(404);
+  });
+});
+
 describe('title details', () => {
+  it('has the collection, the seasons and similar titles that are not recommended already', async () => {
+    const { get } = await start(
+      {
+        'movie/603': {
+          ...MOVIE,
+          belongs_to_collection: { id: 2344, name: 'The Matrix Collection' },
+          recommendations: pageWith({ ...MOVIE, id: 604 }),
+          similar: pageWith({ ...MOVIE, id: 604 }, { ...MOVIE, id: 605 }),
+        },
+        'tv/1396': {
+          ...SERIES,
+          seasons: [
+            { season_number: 0, episode_count: 9 },
+            { season_number: 1, episode_count: 7 },
+          ],
+        },
+      },
+      {
+        statusStore: {
+          statuses: async (type) =>
+            new Map(type === 'movie' ? [[605, { libraryId: 'm5', status: 'available' }]] : []),
+        },
+      },
+    );
+    const movie = (await get('/titles/movie/603')).body as unknown as { similar: unknown[] };
+    expect(movie).toMatchObject({
+      collection: { tmdbId: 2344, name: 'The Matrix Collection' },
+      seasons: [],
+      recommendations: [{ tmdbId: 604, status: 'not_in_library' }],
+      similar: [{ tmdbId: 605, status: 'available', libraryId: 'm5' }],
+    });
+    expect(movie.similar).toHaveLength(1);
+    expect((await get('/titles/series/1396')).body).toMatchObject({
+      collection: null,
+      seasons: [
+        { seasonNumber: 1, episodeCount: 7 },
+        { seasonNumber: 0, episodeCount: 9 },
+      ],
+      similar: [],
+    });
+  });
+
   it('serves a movie with its director, cast, trailer and recommendations', async () => {
     const { get, requests } = await start(
       {

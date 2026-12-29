@@ -21,8 +21,13 @@ import type {
   CreateApiTokenRequest,
   CreateApiTokenResponse,
   CreateUserRequest,
+  DiscoverCollectionDto,
+  DiscoverCreditsDto,
+  DiscoverEpisodesDto,
   DiscoverGenresDto,
   DiscoverPageDto,
+  DiscoverPersonDetailDto,
+  DiscoverSearchDto,
   DiscoverTitleDetailDto,
   DiscoverTitleType,
   DownloadAcquisitionDefaults,
@@ -214,12 +219,25 @@ export const api = {
   discoverBrowse: (type: DiscoverTitleType, genre?: number, page = 1) =>
     request<DiscoverPageDto>(discoverPath('browse', { type, genre, page })),
   discoverSearch: (q: string, signal?: AbortSignal) =>
-    request<DiscoverPageDto>(discoverPath('search', { q }), { signal }),
+    request<DiscoverSearchDto>(discoverPath('search', { q }), { signal }),
   discoverGenres: () => request<DiscoverGenresDto>(discoverPath('genres')),
   discoverTitle: (type: DiscoverTitleType, tmdbId: string) =>
     request<DiscoverTitleDetailDto>(
       discoverPath(`titles/${type}/${encodeURIComponent(tmdbId)}`),
     ),
+  /** Everyone who worked on a title (#524). */
+  discoverCredits: (type: DiscoverTitleType, tmdbId: string) =>
+    request<DiscoverCreditsDto>(
+      discoverPath(`titles/${type}/${encodeURIComponent(tmdbId)}/credits`),
+    ),
+  discoverSeason: (tmdbId: number, seasonNumber: number) =>
+    request<DiscoverEpisodesDto>(
+      discoverPath(`titles/series/${tmdbId}/seasons/${seasonNumber}`),
+    ),
+  discoverPerson: (tmdbId: string) =>
+    request<DiscoverPersonDetailDto>(discoverPath(`people/${encodeURIComponent(tmdbId)}`)),
+  discoverCollection: (tmdbId: string) =>
+    request<DiscoverCollectionDto>(discoverPath(`collections/${encodeURIComponent(tmdbId)}`)),
   me: () => request<{ user: UserDto }>(ME_PATH),
   login: (body: LoginRequest) =>
     request<{ user: UserDto }>('/api/v1/auth/login', {
@@ -488,6 +506,8 @@ export const api = {
       `/api/v1/tv/series/${encodeURIComponent(id)}/monitored`,
       { method: 'PUT', body: JSON.stringify({ monitored }) },
     ),
+  removeSeries: (id: string) =>
+    request<void>(`/api/v1/tv/series/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // The replace flag (issues #131/#132) opts an already-matched series into
   // a replacement; absent/false keeps the 409 already_matched default. The
   // response carries purged/retained episode counts from a replacement
@@ -545,6 +565,8 @@ export const api = {
       `/api/v1/movies/${encodeURIComponent(id)}/monitored`,
       { method: 'PUT', body: JSON.stringify({ monitored }) },
     ),
+  removeMovie: (id: string) =>
+    request<void>(`/api/v1/movies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   setMovieCollectionMonitored: (id: string, monitored: boolean) =>
     request<MovieCollectionSummaryDto>(
       `/api/v1/movies/collections/${encodeURIComponent(id)}/monitored`,
