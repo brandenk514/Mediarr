@@ -68,6 +68,7 @@ function fakeGrab(): GrabService & { grabbed: unknown[] } {
   const grabbed: unknown[] = [];
   return {
     grabbed,
+    checkClient: async () => {},
     async grab(request) {
       grabbed.push(request);
       return grabRow();

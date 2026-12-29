@@ -1,7 +1,13 @@
-import { and, asc, eq, inArray, not, or, type SQL } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { and, asc, eq, inArray, not, or, sql, type SQL } from 'drizzle-orm';
+import { containsText, schema, type MediarrDb } from '@mediarr/db';
 import { movieHasFile, movieReleased } from '@mediarr/module-movies';
-import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
+import {
+  ASKED_AT,
+  askedFor,
+  dueForSearch,
+  longestWaitingFirst,
+  type WantedGetStore,
+} from '../wanted-search/queue.js';
 
 /**
  * The tracked-movie population (#510): monitored movies that are released
@@ -54,7 +60,7 @@ export interface MovieWantedRow {
   lastWantedSearchAt: Date | null;
 }
 
-export interface MovieWantedStore {
+export interface MovieWantedStore extends WantedGetStore<MovieWantedRow> {
   /**
    * Missing movies eligible for a search: monitored, no file on disk and
    * no synced media-server item — the same missing definition the TV
@@ -78,17 +84,18 @@ export interface MovieWantedStore {
 
 export function createMovieWantedStore(db: MediarrDb): MovieWantedStore {
   const movies = schema.movies;
+  const columns = {
+    movieId: movies.id,
+    title: movies.title,
+    year: movies.year,
+    qualityProfileId: movies.qualityProfileId,
+    lastWantedSearchAt: movies.lastWantedSearchAt,
+  };
 
   return {
     async listWanted(now, cooldownBefore, limit, excludeIds) {
       return db
-        .select({
-          movieId: movies.id,
-          title: movies.title,
-          year: movies.year,
-          qualityProfileId: movies.qualityProfileId,
-          lastWantedSearchAt: movies.lastWantedSearchAt,
-        })
+        .select(columns)
         .from(movies)
         .where(
           and(
@@ -98,6 +105,46 @@ export function createMovieWantedStore(db: MediarrDb): MovieWantedStore {
         )
         .orderBy(longestWaitingFirst(movies), asc(movies.createdAt))
         .limit(limit);
+    },
+
+    async getTarget(id) {
+      const [found] = await db
+        .select({
+          row: columns,
+          lacksFile: sql<boolean>`${not(movieHasFile())}`,
+          quality: movies.quality,
+        })
+        .from(movies)
+        .where(eq(movies.id, id))
+        .limit(1);
+      if (found === undefined) {
+        return null;
+      }
+      const { row, lacksFile, quality } = found;
+      return { row, lacksFile, qualities: lacksFile ? [] : [quality] };
+    },
+
+    async ask({ q }, now, searchedBefore, excludeIds) {
+      const asked = await db
+        .update(movies)
+        .set({ lastWantedSearchAt: ASKED_AT })
+        .where(
+          and(
+            missingMovies(now),
+            containsText(q, movies.title),
+            dueForSearch(movies, searchedBefore, excludeIds),
+          ),
+        )
+        .returning({ id: movies.id });
+      return asked.length;
+    },
+
+    async askedIds(now) {
+      const rows = await db
+        .select({ id: movies.id })
+        .from(movies)
+        .where(and(missingMovies(now), askedFor(movies)));
+      return rows.map(({ id }) => id);
     },
 
     async markSearched(movieIds, at) {

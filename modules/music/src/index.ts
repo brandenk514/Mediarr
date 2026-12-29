@@ -82,7 +82,7 @@ export {
   type MusicRegradeStore,
 } from './quality/regrade-store.js';
 export { selectMusicUpgradeCandidates } from './quality/wanted.js';
-export { missingAlbums, trackedAlbums } from './library/missing.js';
+export { albumLacksFiles, missingAlbums, trackedAlbums } from './library/missing.js';
 export {
   createMusicLibraryStore,
   parseMusicFileQualityOrNull,

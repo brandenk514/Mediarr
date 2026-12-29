@@ -7,6 +7,8 @@ import type {
   MusicGrabRequest,
   TvGrabRequest,
 } from '@mediarr/shared';
+import { createGetTracker } from '../wanted-search/get-tracker.js';
+import { createGrabLock } from '../wanted-search/grab-lock.js';
 import type { DownloadGrabRowWithClient, GrabVerdict } from '../grabs/store.js';
 import type { IndexerRow } from '../indexers/store.js';
 import type { QualityProfileRow } from '../quality-profiles/store.js';
@@ -170,12 +172,17 @@ function createHarness(options: HarnessOptions = {}) {
   const profileGetCalls: string[] = [];
 
   const deps: MovieWantedSearchDeps = {
+    grabLock: createGrabLock(),
+    getTracker: createGetTracker(),
     wantedStore: {
       async listWanted(_now, _cooldownBefore, limit, excludeIds) {
         listWantedLimits.push(limit);
         // Like the store: excluded first, then limited.
         return (options.wanted ?? []).filter((row) => !excludeIds.has(row.movieId)).slice(0, limit);
       },
+      getTarget: async () => null,
+      ask: async () => 0,
+      askedIds: async () => [],
       async markSearched(movieIds) {
         markSearchedCalls.push([...movieIds]);
       },

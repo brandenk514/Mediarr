@@ -203,7 +203,9 @@ queue and worker of their own (`mediarr-library-scan`) that runs one at a time.
 A scan that a restart cuts off starts again with the server, with the folder or
 the confirmed number it was asked for. Reading what is inside the files
 (`media-file.read`) takes longer still, and has a third queue
-(`mediarr-media-files`), also one at a time.
+(`mediarr-media-files`), also one at a time. Titles that an admin gets by hand
+(`wanted.get`) go through a fourth (`mediarr-wanted-get`), so that they do not
+wait behind the other jobs.
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
@@ -373,6 +375,16 @@ missing, monitored items per run and waits at least six hours before it
 searches for the same item again. It only takes releases that match the item
 and its quality profile. It never replaces a file you already have.
 
+**Get** and **Upgrade** search for one title right away, whenever it was last
+searched for. Get also finds a movie that is not released yet. Upgrade takes a
+release only when it is better than the file you have by the title's quality
+profile. The better file is imported next to the old one, with its quality at
+the end of its name, and the library uses the new one. Mediarr never deletes
+the old file. An album keeps the tracks it already has in the release's format
+and gets the others. **Get all** puts every missing title of a list at the
+front of auto-search and starts it at once, though not more than once in 15
+minutes per module, so that indexers don't block it. Each run takes 10 titles.
+
 **Torrents you add yourself** are imported too, if their category in the
 client names a module: `tv`, `movies`, `music` or `books`, or the matching
 `sonarr`, `radarr`, `lidarr` or `readarr`.
@@ -401,7 +413,8 @@ The roadmap (see the milestone table in the README) puts these further out:
 
 - **Renaming existing files** — naming formats apply to files that download
   import places; files already in the library keep their names.
-- **Automatic upgrades** — auto-search looks for missing items only.
+- **Automatic upgrades** — auto-search looks for missing items only; a better
+  file is one press on Upgrade away.
 - **Games module** — M8 was the research spike; the build is M15 (the nav
   shows a placeholder).
 - **Audiobooks, podcasts, subtitles** — M11–M13.

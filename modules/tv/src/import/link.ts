@@ -25,6 +25,8 @@ export interface ImportedEpisodeFileLink {
   filePath: string;
   /** The client-reported release path — attribution and quality source. */
   releasePath: string;
+  /** The grabbed release's title: grades the file when its own name doesn't (#595). */
+  releaseTitle?: string | null;
   /** The series title attribution parsed from the release name (#32). */
   seriesTitle: string;
   seasonNumber: number;
@@ -58,7 +60,7 @@ export async function linkImportedEpisodeFile(
   const season =
     (await store.findSeason(seriesId, link.seasonNumber)) ??
     (await store.createSeason(seriesId, link.seasonNumber));
-  const quality = parseQuality(link.releasePath);
+  const quality = parseQuality(link.releasePath) ?? parseQuality(link.releaseTitle ?? '');
   for (const episode of link.episodes) {
     await store.linkEpisodeFile({
       seasonId: season.id,

@@ -30,11 +30,15 @@ export function trackedAlbums(): SQL {
  * the rule needs.
  */
 export function missingAlbums(db: MediarrDb): SQL {
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(trackedAlbums(), albumLacksFiles(db)) as SQL;
+}
+
+/** The same rule for an album that nobody monitors, which can be asked for by hand (#595). */
+export function albumLacksFiles(db: MediarrDb): SQL {
   const albums = schema.musicAlbums;
   const tracks = schema.musicTracks;
-  // and() is typed undefined-only-when-empty; every condition is a literal.
   return and(
-    trackedAlbums(),
     isNull(albums.mediaItemId),
     or(
       notExists(

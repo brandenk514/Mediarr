@@ -5,11 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { MusicAlbumDetailDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
+import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { titleAddress } from '../lib/titles';
+import { useFollowGets } from '../lib/wanted-gets';
 import { AlbumManage } from './AlbumManage';
 import { AlbumTracks } from './AlbumTracks';
 
@@ -87,6 +89,10 @@ export default function AlbumDetail({ onUnknown }: { onUnknown: () => void }) {
     queryFn: () => api.musicAlbumDetail(id),
   });
   const detail = query.data;
+  useFollowGets('music');
+  const get = useGetButton({ module: 'music', id, name: detail?.album.title ?? '' }, 'accent');
+  const isMissing =
+    detail?.album.mediaItemId === null && withFile(detail) < Math.max(1, detail.tracks.length);
 
   return (
     <TitlePopUp
@@ -97,6 +103,8 @@ export default function AlbumDetail({ onUnknown }: { onUnknown: () => void }) {
           title: detail.album.title,
           cover: detail.album.artworkUrl,
           shape: 'square',
+          action: isMissing && get.button,
+          actionNote: isMissing && get.note,
           status: statusText(t, detail),
           overview: null,
           facts: [

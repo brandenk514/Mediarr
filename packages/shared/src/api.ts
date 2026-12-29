@@ -3022,6 +3022,73 @@ export const BOOK_EDITION_METADATA = z.object({
 });
 export type BookEditionMetadata = z.infer<typeof BOOK_EDITION_METADATA>;
 
+/** Kinds of media that Mediarr can search indexers for by itself. */
+export const WANTED_MODULE = z.enum(['tv', 'movies', 'music', 'books']);
+export type WantedModule = z.infer<typeof WANTED_MODULE>;
+
+/** Why a Get or an Upgrade (issue #595) found or grabbed nothing. */
+export const WANTED_GET_REASON = z.enum([
+  'nothing_found',
+  /** Nothing suitable, but not every indexer answered. */
+  'some_indexers_failed',
+  'indexers_failed',
+  'no_indexer',
+  'credential_key_required',
+  'no_default_client',
+  'client_failed',
+  /** The client answered, but turned this release down. */
+  'release_refused',
+  'link_unresolved',
+  'solver_unreachable',
+  'indexer_unavailable',
+  'no_profile',
+  /** An episode row that covers several episodes; no single search names it. */
+  'several_episodes',
+  'has_file',
+  'nothing_better_wanted',
+  /** Its download arrived, but this server could not import it. */
+  'import_failed',
+  'gone',
+  'internal_error',
+]);
+export type WantedGetReason = z.infer<typeof WANTED_GET_REASON>;
+
+/**
+ * Where the search for one episode, movie, album or book stands (issue #595).
+ * `queued` waits for the automatic search, which takes a few titles at a time.
+ */
+export const WANTED_GET_DTO = z.object({
+  id: z.string(),
+  state: z.enum(['queued', 'searching', 'grabbed', 'failed']),
+  /** Only with `failed`. */
+  reason: WANTED_GET_REASON.nullable(),
+});
+export type WantedGetDto = z.infer<typeof WANTED_GET_DTO>;
+
+/** Every title of a module that is being looked for, was grabbed, or failed lately. */
+export const WANTED_GET_LIST_RESPONSE = z.object({ items: z.array(WANTED_GET_DTO) });
+export type WantedGetListResponse = z.infer<typeof WANTED_GET_LIST_RESPONSE>;
+
+export const WANTED_GET_REQUEST = z.object({
+  /** Look for a better file instead of a missing one. */
+  upgrade: z.boolean().default(false),
+});
+export type WantedGetRequest = z.input<typeof WANTED_GET_REQUEST>;
+
+/** Everything missing that a search of the Wanted page finds, or of one series. */
+export const WANTED_GET_ALL_REQUEST = z.object({
+  q: LIST_QUERY.shape.q,
+  /** TV only. */
+  seriesId: z.string().uuid().optional(),
+});
+export type WantedGetAllRequest = z.input<typeof WANTED_GET_ALL_REQUEST>;
+
+export const WANTED_GET_ALL_RESPONSE = z.object({
+  /** How many titles wait for the automatic search now. */
+  queued: z.number().int().nonnegative(),
+});
+export type WantedGetAllResponse = z.infer<typeof WANTED_GET_ALL_RESPONSE>;
+
 export const ERROR_RESPONSE = z.object({
   error: z.string(),
   message: z.string().optional(),

@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { ArtworkImage } from './ArtworkImage';
+import { useGetButton, type Gettable } from './GetButton';
 import { ListRow, ROW_LINK_CLASS, RowList } from './ListRow';
 import { PagedRows } from './PagedRows';
 import { INITIAL_CLASS, PosterInWideTile, SMALL_INITIAL_CLASS } from './PosterTile';
@@ -8,17 +9,24 @@ import { TitleLink } from './TitleLink';
 /** One list on a Wanted view (#593), such as Missing, with paging of its own. */
 export function WantedList<T>({
   title,
+  getAll,
   children,
   ...rows
 }: Omit<ComponentProps<typeof PagedRows<T>>, 'children'> & {
   /** With the number of rows, once that is known. */
   title: string;
+  /** What `useGetAllButton` returns, where that makes sense. */
+  getAll?: { button: ReactNode; note: ReactNode };
   /** One `WantedRow`, with a key. */
   children: (row: T) => ReactNode;
 }) {
   return (
     <section className="space-y-4">
-      <h2 className="text-[22px] leading-tight font-bold tracking-[-0.015em]">{title}</h2>
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="text-[22px] leading-tight font-bold tracking-[-0.015em]">{title}</h2>
+        {getAll?.button}
+      </div>
+      {getAll?.note}
       <PagedRows {...rows}>{(page) => <RowList>{page.map(children)}</RowList>}</PagedRows>
     </section>
   );
@@ -39,6 +47,7 @@ export function WantedRow({
   artwork,
   poster = null,
   artworkName,
+  get,
 }: {
   title: string;
   detail?: string;
@@ -49,7 +58,9 @@ export function WantedRow({
   poster?: string | null;
   /** Whose artwork it is: its first letter shows when there is none. */
   artworkName: string;
+  get: Omit<Gettable, 'name'>;
 }) {
+  const { button, note } = useGetButton({ ...get, name: title });
   return (
     <ListRow
       media={
@@ -71,7 +82,13 @@ export function WantedRow({
           {title}
         </TitleLink>
       }
-      detail={detail}
+      detail={
+        <>
+          {detail}
+          {note}
+        </>
+      }
+      actions={button}
     />
   );
 }

@@ -77,6 +77,7 @@ export {
 } from './naming/format.js';
 export {
   createTvCalendarStore,
+  parseEpisodeQuality,
   toCalendarEpisodeDto,
   tvMissingEpisodes,
   tvTrackedEpisodes,

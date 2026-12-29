@@ -13,6 +13,7 @@ import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
 import type { FsGate } from '../media-files/fs-gate.js';
+import type { WantedGets } from '../wanted-search/get.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { BackupScheduleStore } from '../backups/settings.js';
@@ -63,6 +64,8 @@ export interface AppDeps {
    * again.
    */
   fsGate: FsGate;
+  /** Get, Upgrade and Get all (#595); shares its lock and state with the sweeps. */
+  wantedGets: WantedGets;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
   backupService: BackupService;
   /** The stored outcome of the last backup attempt (#568): /status returns it. */

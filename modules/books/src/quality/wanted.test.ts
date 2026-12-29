@@ -53,6 +53,14 @@ describe('selectBookUpgradeCandidates', () => {
     expect(selectBookUpgradeCandidates([atCutoff, aboveCutoff], [profile()])).toEqual([]);
   });
 
+  it('leaves out a book that has a good enough edition next to the old one (#595)', () => {
+    const old = edition();
+    const upgraded = edition({ id: 'edition-2', format: 'epub', quality: quality('epub') });
+    const other = edition({ id: 'edition-3', bookId: 'book-2' });
+    const selected = selectBookUpgradeCandidates([old, upgraded, other], [profile()]);
+    expect(selected.map((row) => row.id)).toEqual(['edition-3']);
+  });
+
   it('excludes ungraded and corruptly graded editions — never guessed', () => {
     const ungraded = edition({ quality: null });
     const corrupt = edition({ id: 'edition-2', quality: { bogus: true } });

@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { MovieLibraryItemDto, MovieUpgradeCandidateDto } from '@mediarr/shared';
+import { useGetAllButton } from '../components/GetButton';
 import { LibraryHeader } from '../components/LibraryHeader';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
@@ -14,6 +15,7 @@ import { qualityBadgeText } from '../lib/media-helpers';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 import { identifyAddress, titleAddress } from '../lib/titles';
+import { useFollowGets } from '../lib/wanted-gets';
 
 function tileCaption(t: TFunction, movie: MovieLibraryItemDto, hasFile: boolean): string {
   const parts = [movie.year?.toString() ?? null, qualityBadgeText(movie.quality)];
@@ -102,6 +104,12 @@ function Wanted() {
     pageSize: ROWS_PAGE_SIZE,
     pageParam: 'upgradePage',
   });
+  useFollowGets('movies');
+  const getAll = useGetAllButton(
+    'movies',
+    { q: missing.q },
+    t('get.all', { total: missing.total ?? 0 }),
+  );
   return (
     <>
       <ListSearch label={t('wanted.search')} />
@@ -110,6 +118,7 @@ function Wanted() {
           title={
             missing.total ? t('wanted.missingCount', { total: missing.total }) : t('wanted.missing')
           }
+          getAll={(missing.total ?? 0) > 1 ? getAll : undefined}
           list={missing}
           pagerLabel={t('wanted.missingPages')}
           error={t('movies.missingError')}
@@ -125,6 +134,7 @@ function Wanted() {
               artwork={movie.backdropUrl}
               poster={movie.posterUrl}
               artworkName={movie.title}
+              get={{ module: 'movies', id: movie.id }}
             />
           )}
         </WantedList>
@@ -149,6 +159,7 @@ function Wanted() {
               artwork={movie.backdropUrl}
               poster={movie.posterUrl}
               artworkName={movie.title}
+              get={{ module: 'movies', id: movie.id, upgrade: true }}
             />
           )}
         </WantedList>

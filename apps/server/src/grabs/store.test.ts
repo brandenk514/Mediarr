@@ -57,6 +57,35 @@ describe('download grab store — the #294 shield', () => {
   });
 });
 
+describe('download grab store — a failure that a later import made up for (#595)', () => {
+  it.each([
+    ['inFlightMovieIds', '"later_grabs"."movie_id" = "download_grabs"."movie_id"'],
+    ['inFlightAlbumIds', '"later_grabs"."album_id" = "download_grabs"."album_id"'],
+    ['inFlightBookIds', '"later_grabs"."book_id" = "download_grabs"."book_id"'],
+    [
+      'inFlightEpisodeIds',
+      '"later_grab_episodes"."episode_id" = "download_grab_episodes"."episode_id"',
+    ],
+  ] as const)('%s leaves it out', async (method, sameItem) => {
+    const { db, queries } = recordingDb();
+    // eslint-disable-next-line security/detect-object-injection -- fixed method names from the table above
+    await createDownloadGrabStore(db)[method]();
+    const sql = queries[0]?.sql ?? '';
+    expect(sql).toContain('not exists (select');
+    expect(sql).toContain('"later_grabs"."created_at" > "download_grabs"."created_at"');
+    expect(sql).toContain(sameItem);
+  });
+
+  it.each([
+    ['tv', '"later_grab_episodes"'],
+    ['movies', '"later_grabs"."movie_id"'],
+  ] as const)('openGrabs leaves it out for %s', async (module, table) => {
+    const { db, queries } = recordingDb();
+    await createDownloadGrabStore(db).openGrabs(module);
+    expect(queries[0]?.sql).toContain(table);
+  });
+});
+
 describe('TV wanted store — multi-episode rows (#389)', () => {
   it('leaves them out before the limit applies (#389)', async () => {
     const { db, queries } = recordingDb();

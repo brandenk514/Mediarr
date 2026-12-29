@@ -140,6 +140,7 @@ function createFakeService(options: FakeServiceOptions = {}): GrabService & {
     listMovieCalls,
     listAlbumCalls,
     listBookCalls,
+    checkClient: async () => {},
     async grab(request, grabOptions) {
       grabCalls.push({ request, episodeIds: grabOptions?.episodeIds });
       if (options.grabError) {

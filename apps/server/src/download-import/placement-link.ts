@@ -97,6 +97,11 @@ export interface PlacedFileContext {
   movieId: string | null;
   albumId: string | null;
   bookId: string | null;
+  /**
+   * The title of the grabbed release, when the download is one video: it says
+   * the quality that the file's own name may lack (#595).
+   */
+  releaseTitle: string | null;
 }
 
 /**
@@ -216,6 +221,7 @@ async function linkToModuleRow(
         libraryFileId,
         filePath: file.placedPath,
         releasePath: file.releasePath,
+        releaseTitle: context.releaseTitle,
         seriesTitle: attribution.seriesTitle,
         seasonNumber: attribution.seasonNumber,
         episodes: attribution.episodes,
@@ -231,6 +237,7 @@ async function linkToModuleRow(
         libraryFileId,
         filePath: file.placedPath,
         releasePath: file.releasePath,
+        releaseTitle: context.releaseTitle,
         title: attribution.title,
         year: attribution.year,
         movieId: context.movieId,

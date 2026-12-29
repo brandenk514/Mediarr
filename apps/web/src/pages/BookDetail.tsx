@@ -5,11 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { BookBookDetailDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
+import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { titleAddress } from '../lib/titles';
+import { useFollowGets } from '../lib/wanted-gets';
 import { BookManage } from './BookManage';
 import { BookEditions } from './BookEditions';
 
@@ -85,6 +87,10 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
     queryFn: () => api.bookDetail(id),
   });
   const detail = query.data;
+  useFollowGets('books');
+  const get = useGetButton({ module: 'books', id, name: detail?.book.title ?? '' }, 'accent');
+  const isMissing =
+    detail !== undefined && withFile(detail) === 0 && detail.editions.every(({ mediaItemId }) => mediaItemId === null);
 
   return (
     <TitlePopUp
@@ -95,6 +101,8 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
           title: detail.book.title,
           cover: detail.coverUrl,
           shape: 'book',
+          action: isMissing && get.button,
+          actionNote: isMissing && get.note,
           status: statusText(t, detail),
           overview: null,
           facts: [

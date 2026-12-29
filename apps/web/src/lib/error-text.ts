@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import { WANTED_GET_REASON, type WantedGetReason } from '@mediarr/shared';
 import { ApiError } from './api';
 
 /** What the server's static reason codes mean, for the controls of a title. */
@@ -65,6 +66,57 @@ export function grabErrorText(t: TFunction, error: unknown): string {
         return t('errors.indexerUnavailable');
     }
     if (error.status === 502) return t('errors.clientRefused');
+  }
+  return otherErrorText(t, error);
+}
+
+/** Why Get or Upgrade ended without a download (#595). */
+export function wantedReasonText(t: TFunction, reason: WantedGetReason): string {
+  switch (reason) {
+    case 'nothing_found':
+      return t('get.failed.nothingFound');
+    case 'some_indexers_failed':
+      return t('get.failed.someIndexers');
+    case 'indexers_failed':
+      return t('get.failed.allIndexers');
+    case 'no_indexer':
+      return t('errors.noIndexers');
+    case 'credential_key_required':
+      return t('get.failed.credentialKey');
+    case 'no_default_client':
+      return t('errors.noDefaultClient');
+    case 'client_failed':
+      return t('get.failed.client');
+    case 'release_refused':
+      return t('errors.clientRefused');
+    case 'link_unresolved':
+      return t('errors.linkUnresolved');
+    case 'solver_unreachable':
+      return t('errors.solverUnreachable');
+    case 'indexer_unavailable':
+      return t('errors.indexerUnavailable');
+    case 'no_profile':
+      return t('get.failed.profile');
+    case 'several_episodes':
+      return t('get.failed.severalEpisodes');
+    case 'has_file':
+      return t('get.failed.hasFile');
+    case 'nothing_better_wanted':
+      return t('get.failed.goodEnough');
+    case 'import_failed':
+      return t('get.failed.import');
+    case 'gone':
+      return t('errors.gone');
+    case 'internal_error':
+      return t('errors.unknown');
+  }
+}
+
+/** Why Get, Upgrade or Get all could not start. */
+export function wantedErrorText(t: TFunction, error: unknown): string {
+  if (error instanceof ApiError) {
+    const reason = WANTED_GET_REASON.safeParse(errorCode(error));
+    if (reason.success) return wantedReasonText(t, reason.data);
   }
   return otherErrorText(t, error);
 }

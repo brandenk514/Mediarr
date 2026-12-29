@@ -27,6 +27,8 @@ export type PopUpTitle = (WideArtwork | Cover) & {
   title: string;
   /** The one main action, such as Play or Get. */
   action?: ReactNode;
+  /** What became of the action, below it. */
+  actionNote?: ReactNode;
   /** Whether it can be watched and what is wrong, if anything. */
   status: string;
   overview: string | null;
@@ -153,9 +155,12 @@ export function TitlePopUp({
       {title ? (
         <div className="space-y-8 pt-5">
           <div className="space-y-5">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-              {title.action}
-              <p className="font-semibold">{title.status}</p>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                {title.action}
+                <p className="font-semibold">{title.status}</p>
+              </div>
+              {title.actionNote}
             </div>
             <div
               className={`grid gap-x-10 gap-y-4 ${

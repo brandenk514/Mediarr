@@ -1,14 +1,23 @@
-import { QUALITY } from '@mediarr/shared';
-import { meetsProfile, parseEpisodePath, parseQuality, parseSeriesTitle } from '@mediarr/module-tv';
+import { QUALITY, type TvQuality } from '@mediarr/shared';
+import {
+  isUpgrade,
+  meetsProfile,
+  parseEpisodePath,
+  parseEpisodeQuality,
+  parseQuality,
+  parseSeriesTitle,
+  qualityRank,
+} from '@mediarr/module-tv';
 import { titlesMatch } from '../grabs/release-selection.js';
 import type { DownloadGrabStore } from '../grabs/store.js';
 import type { Logger } from '../lib/logger.js';
 import {
   runWantedSweep,
   type WantedSearchSummary,
+  type WantedSweep,
   type WantedSweepDeps,
 } from '../wanted-search/sweep.js';
-import type { TvWantedStore } from './store.js';
+import type { TvWantedEpisodeRow, TvWantedStore } from './store.js';
 
 export {
   FAILED_GRAB_COOLDOWN_MS as TV_FAILED_GRAB_COOLDOWN_MS,
@@ -34,59 +43,83 @@ function pad2(value: number): string {
  * the episodes it covers as its in-flight scope, because a pack fills more
  * than the one searched for.
  */
+export function tvWantedSweep({
+  wantedStore,
+  grabStore,
+  grabService,
+}: Pick<TvWantedSearchDeps, 'wantedStore' | 'grabStore' | 'grabService'>): WantedSweep<
+  TvWantedEpisodeRow,
+  TvQuality
+> {
+  return {
+    module: 'tv',
+    label: 'TV',
+    item: 'an episode',
+    inFlightIds: () => grabStore.inFlightEpisodeIds(),
+    recentlyImportedIds: (since) => grabStore.recentlyImportedEpisodeIds(since),
+    listWanted: (now, cooldownBefore, limit, excludeIds) =>
+      wantedStore.listWanted(now, cooldownBefore, limit, excludeIds),
+    id: (episode) => episode.episodeId,
+    profileId: (episode) => episode.qualityProfileId,
+    logIds: ({ episodeId }) => ({ episodeId }),
+    profileLogIds: ({ seriesId }) => ({ seriesId }),
+    // The store lists single-episode rows only, so the number is safe.
+    query: (episode) =>
+      `${episode.seriesTitle} S${pad2(episode.seasonNumber)}E${pad2(Number(episode.episodeNumber))}`,
+    matches: (title, episode) => {
+      const parsed = parseEpisodePath(title);
+      return (
+        parsed.kind === 'parsed' &&
+        parsed.seasonNumber === episode.seasonNumber &&
+        parsed.episodes.includes(Number(episode.episodeNumber)) &&
+        titlesMatch(parseSeriesTitle(title), episode.seriesTitle)
+      );
+    },
+    quality: QUALITY,
+    complies: (title, qualities) => meetsProfile(parseQuality(title), qualities),
+    grab: async (release, episode) => {
+      const episodeIds = new Set([episode.episodeId]);
+      const parsed = parseEpisodePath(release.title);
+      if (parsed.kind === 'parsed' && parsed.episodes.length > 1) {
+        const missing = await wantedStore.missingEpisodeIds(
+          episode.seriesId,
+          episode.seasonNumber,
+          parsed.episodes,
+        );
+        for (const id of missing) {
+          episodeIds.add(id);
+        }
+      }
+      await grabService.grab(
+        { ...release, seriesId: episode.seriesId },
+        { episodeIds: [...episodeIds] },
+      );
+      return episodeIds;
+    },
+    byHand: {
+      getTarget: (id) => wantedStore.getTarget(id),
+      isSearchable: ({ episodeNumber }) => /^\d+$/.test(episodeNumber),
+      isUpgrade: (stored, qualities, allowed) =>
+        isUpgrade(parseEpisodeQuality(stored), qualities, allowed),
+      fileRank: (stored) => {
+        const quality = parseEpisodeQuality(stored);
+        return quality && qualityRank(quality);
+      },
+      releaseRank: (title) => {
+        const quality = parseQuality(title);
+        return quality && qualityRank(quality);
+      },
+      fillsOnlyThis: (title) => {
+        const parsed = parseEpisodePath(title);
+        return parsed.kind === 'parsed' && parsed.episodes.length === 1;
+      },
+    },
+  };
+}
+
 export function runTvWantedSearch(
   deps: TvWantedSearchDeps,
   logger: Pick<Logger, 'warn'>,
 ): Promise<WantedSearchSummary> {
-  const { wantedStore, grabStore, grabService } = deps;
-  return runWantedSweep(
-    {
-      module: 'tv',
-      label: 'TV',
-      item: 'an episode',
-      inFlightIds: () => grabStore.inFlightEpisodeIds(),
-      recentlyImportedIds: (since) => grabStore.recentlyImportedEpisodeIds(since),
-      listWanted: (now, cooldownBefore, limit, excludeIds) =>
-        wantedStore.listWanted(now, cooldownBefore, limit, excludeIds),
-      id: (episode) => episode.episodeId,
-      profileId: (episode) => episode.qualityProfileId,
-      logIds: ({ episodeId }) => ({ episodeId }),
-      profileLogIds: ({ seriesId }) => ({ seriesId }),
-      // The store lists single-episode rows only, so the number is safe.
-      query: (episode) =>
-        `${episode.seriesTitle} S${pad2(episode.seasonNumber)}E${pad2(Number(episode.episodeNumber))}`,
-      matches: (title, episode) => {
-        const parsed = parseEpisodePath(title);
-        return (
-          parsed.kind === 'parsed' &&
-          parsed.seasonNumber === episode.seasonNumber &&
-          parsed.episodes.includes(Number(episode.episodeNumber)) &&
-          titlesMatch(parseSeriesTitle(title), episode.seriesTitle)
-        );
-      },
-      quality: QUALITY,
-      complies: (title, qualities) => meetsProfile(parseQuality(title), qualities),
-      grab: async (release, episode) => {
-        const episodeIds = new Set([episode.episodeId]);
-        const parsed = parseEpisodePath(release.title);
-        if (parsed.kind === 'parsed' && parsed.episodes.length > 1) {
-          const missing = await wantedStore.missingEpisodeIds(
-            episode.seriesId,
-            episode.seasonNumber,
-            parsed.episodes,
-          );
-          for (const id of missing) {
-            episodeIds.add(id);
-          }
-        }
-        await grabService.grab(
-          { ...release, seriesId: episode.seriesId },
-          { episodeIds: [...episodeIds] },
-        );
-        return episodeIds;
-      },
-    },
-    deps,
-    logger,
-  );
+  return runWantedSweep(tvWantedSweep(deps), deps, logger);
 }

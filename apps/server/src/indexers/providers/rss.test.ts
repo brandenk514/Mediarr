@@ -331,6 +331,7 @@ describe('rss release grabs end-to-end (#243)', () => {
       async recentlyImportedAlbumIds() {
         return new Set<string>();
       },
+      openGrabs: async () => new Map(),
       async recentlyImportedBookIds() {
         return new Set<string>();
       },

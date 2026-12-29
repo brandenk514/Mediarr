@@ -21,6 +21,9 @@ vi.mock('../lib/api', async (importOriginal) => {
     ...actual,
     api: {
       me: vi.fn(),
+      wantedGets: vi.fn(),
+      getWanted: vi.fn(),
+      getAllWanted: vi.fn(),
       tvSeriesSummary: vi.fn(),
       tvSeriesSeason: vi.fn(),
       tvSeriesGrabs: vi.fn(),
@@ -179,6 +182,9 @@ beforeEach(() => {
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture());
   vi.mocked(api.tvSeriesSeason).mockResolvedValue(season(1, [episode('1'), episode('2')]));
+  vi.mocked(api.wantedGets).mockReset().mockResolvedValue({ items: [] });
+  vi.mocked(api.getWanted).mockReset();
+  vi.mocked(api.getAllWanted).mockReset();
   vi.mocked(api.tvSeriesGrabs).mockResolvedValue({ grabs: [] });
   vi.mocked(api.tvMetadataSearch).mockResolvedValue([]);
   vi.mocked(api.tvReleasesSearch).mockResolvedValue({ results: [], errors: [] });
@@ -350,6 +356,57 @@ describe('the Episodes tab (#590)', () => {
     expect(await screen.findByText(/^No episodes yet\./)).toBeInTheDocument();
     expect(screen.getByText('No episodes in your library yet')).toBeInTheDocument();
     expect(api.tvSeriesSeason).not.toHaveBeenCalled();
+  });
+});
+
+describe('getting missing episodes (#595)', () => {
+  beforeEach(() => {
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(
+      detailFixture({ seasons: [{ seasonNumber: 1, episodes: 3, missing: 2 }] }),
+    );
+    vi.mocked(api.tvSeriesSeason).mockResolvedValue(
+      season(1, [
+        episode('1'),
+        episode('2', { state: 'missing', hasFile: false }),
+        episode('3', { state: 'missing', hasFile: false }),
+      ]),
+    );
+  });
+
+  it('gets one episode, and says what became of another', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.wantedGets).mockResolvedValue({
+      items: [{ id: 'ep-3', state: 'failed', reason: 'nothing_found' }],
+    });
+    vi.mocked(api.getWanted).mockResolvedValue({ id: 'ep-2', state: 'searching', reason: null });
+    renderDetail();
+    expect(await screen.findByText('Nothing suitable found.')).toBeInTheDocument();
+    // Not for the one that has a file.
+    const buttons = screen.getAllByRole('button', { name: /^Get / });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[0]!);
+    expect(api.getWanted).toHaveBeenCalledWith('tv', 'ep-2', { upgrade: false });
+    expect(await screen.findByRole('button', { name: /^Looking for a release/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('gets all that are missing in the series', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getAllWanted).mockResolvedValue({ queued: 2 });
+    renderDetail();
+    await user.click(await screen.findByRole('tab', { name: 'Manage' }));
+    await user.click(await screen.findByRole('button', { name: 'Get 2 missing' }));
+    expect(api.getAllWanted).toHaveBeenCalledWith('tv', { seriesId: 'series-1' });
+    expect(await screen.findByText(/^Mediarr is looking for 2 titles\./)).toBeInTheDocument();
+  });
+
+  it('is for admins only', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
+    renderDetail();
+    expect(await screen.findAllByText(/^Missing\. Aired/)).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /^Get / })).not.toBeInTheDocument();
   });
 });
 

@@ -1,7 +1,13 @@
 import { and, asc, eq, inArray, lt, ne, not, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { containsText, schema, type MediarrDb } from '@mediarr/db';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
-import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
+import {
+  ASKED_AT,
+  askedFor,
+  dueForSearch,
+  longestWaitingFirst,
+  type WantedGetStore,
+} from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-episode sweep (#29): which episodes
@@ -21,7 +27,7 @@ export interface TvWantedEpisodeRow {
   lastWantedSearchAt: Date | null;
 }
 
-export interface TvWantedStore {
+export interface TvWantedStore extends WantedGetStore<TvWantedEpisodeRow> {
   /**
    * Missing episodes eligible for a search: aired, monitored (series AND
    * episode — an unmonitored series is never auto-searched, a stricter
@@ -57,38 +63,39 @@ export function createTvWantedStore(db: MediarrDb): TvWantedStore {
   const episodes = schema.tvEpisodes;
   const seasons = schema.tvSeasons;
   const series = schema.tvSeries;
+  const columns = {
+    episodeId: episodes.id,
+    episodeNumber: episodes.episodeNumber,
+    seasonNumber: seasons.seasonNumber,
+    seriesId: series.id,
+    seriesTitle: series.title,
+    qualityProfileId: series.qualityProfileId,
+    lastWantedSearchAt: episodes.lastWantedSearchAt,
+  };
+  /** The sweep's rule, without its cooldown. */
+  const isWanted = (now: Date) =>
+    and(
+      eq(series.monitored, true),
+      eq(episodes.monitored, true),
+      // Specials (season 0) are never auto-searched (#297).
+      ne(seasons.seasonNumber, 0),
+      // The missing-episode definition the calendar uses (#26): aired
+      // and file-less — the has-file rule (#638) inverted. The
+      // comparison against a nullable air date already excludes
+      // unaired rows.
+      lt(episodes.airDate, now),
+      not(tvEpisodeHasFile()),
+      sql`${episodes.episodeNumber} ~ '^[0-9]+$'`,
+    );
 
   return {
     async listWanted(now, cooldownBefore, limit, excludeIds) {
       const rows = await db
-        .select({
-          episodeId: episodes.id,
-          episodeNumber: episodes.episodeNumber,
-          seasonNumber: seasons.seasonNumber,
-          seriesId: series.id,
-          seriesTitle: series.title,
-          qualityProfileId: series.qualityProfileId,
-          lastWantedSearchAt: episodes.lastWantedSearchAt,
-        })
+        .select(columns)
         .from(episodes)
         .innerJoin(seasons, eq(episodes.seasonId, seasons.id))
         .innerJoin(series, eq(seasons.seriesId, series.id))
-        .where(
-          and(
-            eq(series.monitored, true),
-            eq(episodes.monitored, true),
-            // Specials (season 0) are never auto-searched (#297).
-            ne(seasons.seasonNumber, 0),
-            // The missing-episode definition the calendar uses (#26): aired
-            // and file-less — the has-file rule (#638) inverted. The
-            // comparison against a nullable air date already excludes
-            // unaired rows.
-            lt(episodes.airDate, now),
-            not(tvEpisodeHasFile()),
-            sql`${episodes.episodeNumber} ~ '^[0-9]+$'`,
-            dueForSearch(episodes, cooldownBefore, excludeIds),
-          ),
-        )
+        .where(and(isWanted(now), dueForSearch(episodes, cooldownBefore, excludeIds)))
         .orderBy(longestWaitingFirst(episodes), asc(episodes.airDate))
         .limit(limit);
       return rows;
@@ -113,6 +120,61 @@ export function createTvWantedStore(db: MediarrDb): TvWantedStore {
           ),
         );
       return rows.map((row) => row.episodeId);
+    },
+
+    async getTarget(id) {
+      const [found] = await db
+        .select({
+          row: columns,
+          lacksFile: sql<boolean>`${not(tvEpisodeHasFile())}`,
+          quality: episodes.quality,
+        })
+        .from(episodes)
+        .innerJoin(seasons, eq(episodes.seasonId, seasons.id))
+        .innerJoin(series, eq(seasons.seriesId, series.id))
+        .where(eq(episodes.id, id))
+        .limit(1);
+      if (found === undefined) {
+        return null;
+      }
+      const { row, lacksFile, quality } = found;
+      return { row, lacksFile, qualities: lacksFile ? [] : [quality] };
+    },
+
+    async ask({ q, seriesId }, now, searchedBefore, excludeIds) {
+      const asked = await db
+        .update(episodes)
+        .set({ lastWantedSearchAt: ASKED_AT })
+        .where(
+          inArray(
+            episodes.id,
+            db
+              .select({ id: episodes.id })
+              .from(episodes)
+              .innerJoin(seasons, eq(episodes.seasonId, seasons.id))
+              .innerJoin(series, eq(seasons.seriesId, series.id))
+              .where(
+                and(
+                  isWanted(now),
+                  containsText(q, series.title, episodes.title),
+                  seriesId === undefined ? undefined : eq(series.id, seriesId),
+                  dueForSearch(episodes, searchedBefore, excludeIds),
+                ),
+              ),
+          ),
+        )
+        .returning({ id: episodes.id });
+      return asked.length;
+    },
+
+    async askedIds(now) {
+      const rows = await db
+        .select({ id: episodes.id })
+        .from(episodes)
+        .innerJoin(seasons, eq(episodes.seasonId, seasons.id))
+        .innerJoin(series, eq(seasons.seriesId, series.id))
+        .where(and(isWanted(now), askedFor(episodes)));
+      return rows.map(({ id }) => id);
     },
 
     async markSearched(episodeIds, at) {

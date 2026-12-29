@@ -195,6 +195,16 @@ describe('linkImportedEpisodeFile — files', () => {
     expect(store.state.links[0]?.addedAt).toBeInstanceOf(Date);
   });
 
+  it('goes by the grabbed release when the file does not say its quality (#595)', async () => {
+    const store = fakeStore({
+      series: [{ id: 'series-1', title: 'Show' } as TvSeriesRow],
+      seasons: [{ id: 'season-1', seriesId: 'series-1', seasonNumber: 1 }],
+    });
+    const releaseTitle = 'Show.S01E02.720p.WEB-DL.x264-GRP';
+    await linkImportedEpisodeFile(store, linkInput({ releasePath: '/dl/a.mkv', releaseTitle }));
+    expect(store.state.links[0]).toMatchObject({ quality: { resolution: '720p' } });
+  });
+
   it('grades nothing from a release name without the tokens', async () => {
     const store = fakeStore({
       series: [{ id: 'series-1', title: 'Show' } as TvSeriesRow],

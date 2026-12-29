@@ -12,6 +12,7 @@ import { useAuth } from '../lib/auth';
 import { dateText } from '../lib/dates';
 import { qualityBadgeText } from '../lib/media-helpers';
 import { IDENTIFY_PARAM, SEASON_PARAM, kindText } from '../lib/titles';
+import { useFollowGets } from '../lib/wanted-gets';
 import { TvEpisodes } from './TvEpisodes';
 import { TvSeriesManage } from './TvSeriesManage';
 
@@ -116,6 +117,7 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
     queryFn: () => api.tvSeriesSummary(id),
   });
   const series = detail.data;
+  useFollowGets('tv');
 
   return (
     <TitlePopUp
