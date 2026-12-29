@@ -17,7 +17,9 @@ export type MediaKind =
   | 'audiobook'
   | 'podcast'
   | 'artist'
-  | 'author';
+  | 'author'
+  /** Someone on TMDB: an actor, a director or anyone else who worked on a title. */
+  | 'person';
 
 export const KIND_SHAPE: Record<TitleKind, TileShape> = {
   series: 'wide',
@@ -81,5 +83,7 @@ export function kindText(t: TFunction, kind: MediaKind, year: number | null): st
       return t('kinds.audiobook');
     case 'podcast':
       return t('kinds.podcast');
+    case 'person':
+      return t('kinds.person');
   }
 }

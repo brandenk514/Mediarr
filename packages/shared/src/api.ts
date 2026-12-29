@@ -4053,6 +4053,49 @@ export const DISCOVER_PERSON_DTO = z.object({
 });
 export type DiscoverPersonDto = z.infer<typeof DISCOVER_PERSON_DTO>;
 
+/** `character` has several names when someone plays more than one. */
+export const DISCOVER_CAST_DTO = DISCOVER_PERSON_DTO.extend({ character: z.string().nullable() });
+export type DiscoverCastDto = z.infer<typeof DISCOVER_CAST_DTO>;
+
+/** `knownFor` is TMDB's name of a department, such as "Acting" or "Directing". */
+export const DISCOVER_FOUND_PERSON_DTO = DISCOVER_PERSON_DTO.extend({
+  knownFor: z.string().nullable(),
+});
+export type DiscoverFoundPersonDto = z.infer<typeof DISCOVER_FOUND_PERSON_DTO>;
+
+/** What a search finds (#524): titles, and the people with that name. */
+export const DISCOVER_SEARCH_DTO = DISCOVER_PAGE_DTO.extend({
+  people: z.array(DISCOVER_FOUND_PERSON_DTO),
+});
+export type DiscoverSearchDto = z.infer<typeof DISCOVER_SEARCH_DTO>;
+
+/** The longest search that Discover takes. */
+export const DISCOVER_SEARCH_MAX_LENGTH = 100;
+
+export interface TitleIdSearch {
+  source: 'tmdb' | 'imdb' | 'tvdb';
+  /** Digits only; an IMDb id without its "tt". */
+  id: string;
+}
+
+/** A search for one title by its id (#524), as in Seerr: "tmdb:603", "imdb:tt0133093" or "tvdb:81189". */
+export function parseTitleIdSearch(search: string): TitleIdSearch | null {
+  const match = /^(?:(tmdb|tvdb):\s*|(imdb):\s*(?:tt)?)(\d{1,10})$/i.exec(search.trim());
+  if (!match) return null;
+  return {
+    source: (match[1] ?? match[2])!.toLowerCase() as TitleIdSearch['source'],
+    id: match[3]!,
+  };
+}
+
+export const DISCOVER_SEASON_DTO = z.object({
+  /** 0 for the specials. */
+  seasonNumber: z.number().int(),
+  /** Null when TMDB lists the season without its episodes. */
+  episodeCount: z.number().int().nullable(),
+});
+export type DiscoverSeasonDto = z.infer<typeof DISCOVER_SEASON_DTO>;
+
 export const DISCOVER_TITLE_DETAIL_DTO = DISCOVER_TITLE_DTO.extend({
   genres: z.array(DISCOVER_GENRE_DTO),
   /** Null for a series, and when unknown. */
@@ -4062,9 +4105,68 @@ export const DISCOVER_TITLE_DETAIL_DTO = DISCOVER_TITLE_DTO.extend({
   /** The directors of a movie, or who created a series. */
   makers: z.array(DISCOVER_PERSON_DTO),
   /** The leading roles, most important first. */
-  cast: z.array(DISCOVER_PERSON_DTO.extend({ character: z.string().nullable() })),
+  cast: z.array(DISCOVER_CAST_DTO),
   /** On YouTube. */
   trailerUrl: z.string().nullable(),
+  /** The film series that a movie belongs to (#524). */
+  collection: z.object({ tmdbId: z.number().int(), name: z.string() }).nullable(),
+  /** The seasons of a series, specials last; empty for a movie. */
+  seasons: z.array(DISCOVER_SEASON_DTO),
   recommendations: z.array(DISCOVER_TITLE_DTO),
+  /** Alike by genre and subject. None of them is among the recommendations. */
+  similar: z.array(DISCOVER_TITLE_DTO),
 });
 export type DiscoverTitleDetailDto = z.infer<typeof DISCOVER_TITLE_DETAIL_DTO>;
+
+/** Everyone who worked on a title (#524). Nobody is twice in the cast, or twice in one department. */
+export const DISCOVER_CREDITS_DTO = z.object({
+  title: DISCOVER_TITLE_DTO,
+  /** Who created a series; empty for a movie. */
+  creators: z.array(DISCOVER_PERSON_DTO),
+  cast: z.array(DISCOVER_CAST_DTO),
+  /** Departments and jobs are in TMDB's words. */
+  crew: z.array(
+    z.object({
+      department: z.string(),
+      people: z.array(DISCOVER_PERSON_DTO.extend({ jobs: z.array(z.string()) })),
+    }),
+  ),
+});
+export type DiscoverCreditsDto = z.infer<typeof DISCOVER_CREDITS_DTO>;
+
+/** One season of a series on TMDB (#524). */
+export const DISCOVER_EPISODES_DTO = z.object({
+  episodes: z.array(
+    z.object({
+      episodeNumber: z.number().int(),
+      title: z.string().nullable(),
+      /** As YYYY-MM-DD; null when unknown. */
+      airDate: z.string().nullable(),
+    }),
+  ),
+});
+export type DiscoverEpisodesDto = z.infer<typeof DISCOVER_EPISODES_DTO>;
+
+/** A title that someone worked on. `role` has their characters or their jobs. */
+export const DISCOVER_CREDIT_DTO = DISCOVER_TITLE_DTO.extend({ role: z.string().nullable() });
+export type DiscoverCreditDto = z.infer<typeof DISCOVER_CREDIT_DTO>;
+
+/** Someone's page (#524). A title is once in each list, newest first. */
+export const DISCOVER_PERSON_DETAIL_DTO = DISCOVER_FOUND_PERSON_DTO.extend({
+  biography: z.string().nullable(),
+  /** As YYYY-MM-DD; null when unknown. */
+  birthday: z.string().nullable(),
+  deathday: z.string().nullable(),
+  acting: z.array(DISCOVER_CREDIT_DTO),
+  crew: z.array(DISCOVER_CREDIT_DTO),
+});
+export type DiscoverPersonDetailDto = z.infer<typeof DISCOVER_PERSON_DETAIL_DTO>;
+
+/** A film series with all of its movies (#524), oldest first and undated ones last. */
+export const DISCOVER_COLLECTION_DTO = z.object({
+  tmdbId: z.number().int(),
+  name: z.string(),
+  overview: z.string().nullable(),
+  titles: z.array(DISCOVER_TITLE_DTO),
+});
+export type DiscoverCollectionDto = z.infer<typeof DISCOVER_COLLECTION_DTO>;
