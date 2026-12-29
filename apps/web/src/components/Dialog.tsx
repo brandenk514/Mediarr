@@ -1,25 +1,7 @@
-import {
-  useEffectEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useModalDialog } from '../lib/modal-dialog';
 import { IconButton } from './Button';
 import { CloseIcon } from './icons';
-
-const FOCUSABLE =
-  'a[href], button, input, select, textarea, summary, [tabindex], audio[controls], video[controls]';
-
-function focusable(dialog: HTMLElement): HTMLElement[] {
-  return [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.tabIndex >= 0 && !el.matches(':disabled') && (el.checkVisibility?.() ?? true),
-  );
-}
-
-/** Open dialogs, the one on top last. Only that one answers the keyboard. */
-const openDialogs: HTMLDialogElement[] = [];
 
 interface DialogProps {
   /** Its name for screen readers, and its heading unless there is a `banner`. */
@@ -68,73 +50,19 @@ export function Dialog({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pressedOutside = useRef(false);
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const dialog = dialogRef.current;
-    if (!dialog || event.defaultPrevented || openDialogs.at(-1) !== dialog) return;
-    // Escape while composing text cancels the composition.
-    if (event.key === 'Escape' && !event.isComposing) {
-      event.preventDefault();
-      onClose();
-    }
-    if (event.key !== 'Tab') return;
-    // Wrap at either end. Focus can also sit outside the dialog (clicking its
-    // text moves focus to the body), so Tab brings it back in.
-    const controls = focusable(dialog);
-    const first = controls[0];
-    const last = controls.at(-1);
-    const active = document.activeElement;
-    const outside = !dialog.contains(active) || active === dialog;
-    if (event.shiftKey && (outside || active === first)) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && (outside || active === last)) {
-      event.preventDefault();
-      first?.focus();
-    }
+  const modal = useModalDialog(dialogRef, {
+    onClose,
+    returnFocus,
+    focusOnOpen(controls) {
+      // The Close button is chrome, not somewhere to start: open on the first
+      // content control, so a form dialog lands on its first field.
+      const target =
+        initialFocus?.current ??
+        controls.find((el) => el !== closeButtonRef.current) ??
+        controls[0];
+      target?.focus();
+    },
   });
-
-  const focusOnOpen = useEffectEvent((dialog: HTMLElement) => {
-    // The Close button is chrome, not somewhere to start: open on the first
-    // content control, so a form dialog lands on its first field.
-    const controls = focusable(dialog);
-    const target =
-      initialFocus?.current ??
-      controls.find((el) => el !== closeButtonRef.current) ??
-      controls[0];
-    target?.focus();
-  });
-  const focusOnClose = useEffectEvent((opener: Element | null) => {
-    const target = returnFocus?.current ?? opener;
-    if (target instanceof HTMLElement) target.focus();
-  });
-
-  // A layout effect, so that closing runs while the dialog is still in the page.
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const opener = document.activeElement;
-    dialog.showModal();
-    openDialogs.push(dialog);
-    focusOnOpen(dialog);
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener('keydown', listener);
-    return () => {
-      window.removeEventListener('keydown', listener);
-      openDialogs.splice(openDialogs.indexOf(dialog), 1);
-      dialog.close();
-      // A dialog stacked on top of this one — the discard guard's
-      // confirmation — is still modal while this cleanup runs, and focus
-      // outside the topmost modal dialog is inert, so a synchronous focus
-      // there is dropped on the floor. Hand the focus return to a
-      // microtask, by which time every dialog of the closing commit has
-      // closed and the target can take the focus again.
-      if (document.querySelector('dialog[open]') !== null) {
-        queueMicrotask(() => focusOnClose(opener));
-      } else {
-        focusOnClose(opener);
-      }
-    };
-  }, []);
 
   const closeButton = role === 'dialog' && (
     <IconButton
@@ -156,19 +84,7 @@ export function Dialog({
       aria-labelledby={banner ? undefined : titleId}
       aria-describedby={describedBy}
       className="fixed inset-0 size-full max-h-none max-w-none overflow-y-auto overscroll-contain bg-transparent text-left text-base font-normal text-ink backdrop:bg-black/80"
-      onCancel={(event) => {
-        // The back gesture on a phone. File inputs send a cancel event too.
-        if (event.target !== event.currentTarget) return;
-        event.preventDefault();
-        onClose();
-      }}
-      onClose={(event) => {
-        // The browser may close it without asking. Our own close() in
-        // StrictMode's second run is followed by opening again.
-        // The event comes late: a dialog that is gone was closed by our caller.
-        const { currentTarget: dialog } = event;
-        if (event.target === dialog && dialog.isConnected && !dialog.open) onClose();
-      }}
+      {...modal}
       onMouseDown={(event) => {
         pressedOutside.current = event.target === event.currentTarget;
       }}

@@ -21,6 +21,13 @@ on top, and tells you what aired, what is missing, and what to look for.
 - Episodes track their file state from the synced media-server items; an
   episode whose file disappears in Jellyfin/Plex stops counting as present.
 
+## Watching
+
+**Play** next to an episode opens the video player, and **Resume** goes on where
+you stopped. At the top of a series, the button starts the episode you are at.
+The keys and the formats that play are those of
+[movies](/modules/movies#watching).
+
 ## Calendar and missing
 
 - **Calendar** — episodes that aired (or will air) in a window, up to 366
@@ -111,7 +118,8 @@ attribution is by provider ids, paths, and filenames only.
 
 | Route | What it shows |
 |---|---|
-| `/tv` | Series grid, calendar, missing episodes |
+| `/tv` | Series grid, missing episodes, better versions |
+| `/calendar` | Releases of every media type in four weeks, missing episodes |
 | `/tv/series/:id` | Series in a pop-up: episodes by season with what is missing; monitored toggle, identify, release search, grabs |
 | `/settings/tv` | TV settings tab: quality profiles, episode naming, series attribution |
 

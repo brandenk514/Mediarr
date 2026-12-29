@@ -16,6 +16,7 @@ import type {
   BookQualityProfileRequest,
   BookWantedResponse,
   ChangePasswordRequest,
+  CalendarResponse,
   ChangeRoleRequest,
   ClientDownloadDto,
   CreateApiTokenRequest,
@@ -83,6 +84,12 @@ import type {
   MovieNamingPreviewDto,
   MovieQualityProfileDto,
   MovieWantedResponse,
+  PlaybackSessionDto,
+  PlaybackStartRequest,
+  ProgressReportRequest,
+  ProgressReportResponseDto,
+  ProgressSeriesDto,
+  ProgressTitleDto,
   QualityProfileRequest,
   RootFolderDto,
   RootFolderModule,
@@ -93,7 +100,6 @@ import type {
   StatsModuleStatsDto,
   StatsOverviewResponseDto,
   SyncJobDto,
-  TvCalendarResponse,
   TvFilenameAttributionDto,
   TvGrabDto,
   TvGrabListResponse,
@@ -113,6 +119,7 @@ import type {
   WantedGetRequest,
   WantedModule,
 } from '@mediarr/shared';
+import { noteServerDate } from './server-clock';
 
 export class ApiError extends Error {
   constructor(
@@ -168,6 +175,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...init?.headers },
     ...init,
   });
+  noteServerDate(res.headers?.get('Date'));
   if (!res.ok) {
     const error = new ApiError(
       res.status,
@@ -456,10 +464,10 @@ export const api = {
     request<SyncJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
   triggerMediaServerSync: (id: string) =>
     request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
-  // TV calendar + missing episodes (issue #102/#104); bounds are YYYY-MM-DD.
-  tvCalendar: (start: string, end: string) =>
-    request<TvCalendarResponse>(
-      `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+  // What comes out when, of every media type (#596); both days are YYYY-MM-DD and included.
+  calendar: (start: string, end: string) =>
+    request<CalendarResponse>(
+      `/api/v1/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
     ),
   tvMissing: (query: ListQuery) =>
     request<TvMissingResponse>(`/api/v1/modules/tv/missing${listParams(query)}`),
@@ -823,4 +831,26 @@ export const api = {
     const suffix = params.size === 0 ? '' : `?${params}`;
     return request<StatsHistoryResponseDto>(`/api/v1/stats/history${suffix}`);
   },
+  /** Playing a title (#606). A session ends by itself without a keep-alive. */
+  startPlayback: (body: PlaybackStartRequest) =>
+    request<PlaybackSessionDto>('/api/v1/playback/sessions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  keepPlaybackAlive: (id: string) =>
+    request<void>(`/api/v1/playback/sessions/${id}/keep-alive`, { method: 'POST' }),
+  /** Also arrives when the page is closing, like `reportProgress`. */
+  endPlayback: (id: string) =>
+    request<void>(`/api/v1/playback/sessions/${id}`, { method: 'DELETE', keepalive: true }),
+  /** How far the signed-in user is in a title (#607). */
+  titleProgress: (type: 'movie' | 'episode', id: string) =>
+    request<ProgressTitleDto>(`/api/v1/progress/${type}/${encodeURIComponent(id)}`),
+  seriesProgress: (id: string) =>
+    request<ProgressSeriesDto>(`/api/v1/progress/series/${encodeURIComponent(id)}`),
+  reportProgress: (body: ProgressReportRequest) =>
+    request<ProgressReportResponseDto>('/api/v1/progress', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      keepalive: true,
+    }),
 };

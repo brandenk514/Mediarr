@@ -28,6 +28,14 @@ and tells you what is missing and what is worth upgrading.
   bring it back and Mediarr deletes no media, and not while a download for it
   is running.
 
+## Watching
+
+**Play** in a movie's pop-up opens the video player, and **Resume** goes on
+where you stopped, on any device. Space plays and pauses, the left and right
+arrow keys skip 10 seconds, up and down change the volume, and Escape goes back.
+Mediarr plays the file from your media folders as it is, so the browser has to
+know its format: MP4 with H.264 and AAC plays everywhere, HEVC or DTS mostly not.
+
 ## Missing and wanted
 
 - **Missing** — monitored movies with no file.

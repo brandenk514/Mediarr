@@ -2,10 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type {
   TvCalendarEpisodeDto,
-  TvCalendarResponse,
   TvSeriesListItemDto,
   UserDto,
 } from '@mediarr/shared';
@@ -13,13 +12,13 @@ import Tv from './Tv';
 import { api } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 
-/** The series library, its Wanted view (issue #593) and the calendar (#104). */
+/** The series library, and its Wanted view (issue #593). */
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { me: vi.fn(), tvCalendar: vi.fn(), tvMissing: vi.fn(), tvSeries: vi.fn(), tvWanted: vi.fn() },
+    api: { me: vi.fn(), tvMissing: vi.fn(), tvSeries: vi.fn(), tvWanted: vi.fn() },
   };
 });
 
@@ -60,12 +59,6 @@ function seriesItem(overrides: Partial<TvSeriesListItemDto> = {}): TvSeriesListI
   };
 }
 
-const CALENDAR: TvCalendarResponse = {
-  start: '2026-12-12T00:00:00.000Z',
-  end: '2027-01-10T23:59:59.999Z',
-  episodes: [episode()],
-};
-
 function renderTv(role: UserDto['role'] = 'user', url = '/') {
   vi.mocked(api.me).mockResolvedValue({
     user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
@@ -74,16 +67,15 @@ function renderTv(role: UserDto['role'] = 'user', url = '/') {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
         <MemoryRouter initialEntries={[url]}>
-          <Tv />
+          <Routes>
+            <Route path="/calendar" element={<p>The calendar</p>} />
+            <Route path="*" element={<Tv />} />
+          </Routes>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   );
   return userEvent.setup();
-}
-
-async function openCalendarView(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: 'Calendar' }));
 }
 
 const showLibrary = (...series: TvSeriesListItemDto[]) =>
@@ -92,7 +84,6 @@ const showLibrary = (...series: TvSeriesListItemDto[]) =>
 beforeEach(() => {
   vi.resetAllMocks();
   showLibrary();
-  vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
   vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
   vi.mocked(api.tvWanted).mockResolvedValue({ upgradeCandidates: [], upgradeCandidatesTotal: 0 });
 });
@@ -180,72 +171,7 @@ describe('wanted episodes', () => {
   });
 });
 
-describe('TV calendar page', () => {
-  it('renders the calendar window with episodes grouped by air date', async () => {
-    vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    const user = renderTv();
-    await openCalendarView(user);
-
-    expect(await screen.findByText('Game On')).toBeInTheDocument();
-    expect(screen.getByText('S02E07')).toBeInTheDocument();
-    expect(screen.getByText('Dexter: Resurrection')).toBeInTheDocument();
-    // The window label shows the date-only bounds the API was called with.
-    expect(screen.getByText(/→/)).toBeInTheDocument();
-  });
-
-  it('shows the empty-calendar state', async () => {
-    vi.mocked(api.tvCalendar).mockResolvedValue({ start: '', end: '', episodes: [] });
-    const user = renderTv();
-    await openCalendarView(user);
-
-    expect(await screen.findByText('Nothing airing in this window.')).toBeInTheDocument();
-  });
-
-  it('shifts the window forward and back with the navigation buttons', async () => {
-    vi.mocked(api.tvCalendar).mockResolvedValue(CALENDAR);
-    const user = renderTv();
-    await openCalendarView(user);
-    await screen.findByText('Game On');
-    expect(api.tvCalendar).toHaveBeenCalledTimes(1);
-    const firstCall = vi.mocked(api.tvCalendar).mock.calls[0] ?? ['', ''];
-
-    await user.click(screen.getByRole('button', { name: 'Next window' }));
-    expect(await screen.findByText('Game On')).toBeInTheDocument();
-    expect(api.tvCalendar).toHaveBeenCalledTimes(2);
-    const nextCall = vi.mocked(api.tvCalendar).mock.calls[1] ?? ['', ''];
-    // The next window starts the day after the current one ends.
-    expect(nextCall[0]).not.toBe(firstCall[0]);
-    expect(nextCall[0] > firstCall[0]).toBe(true);
-
-    await user.click(screen.getByRole('button', { name: 'Previous window' }));
-    expect(api.tvCalendar).toHaveBeenCalledTimes(3);
-    const backCall = vi.mocked(api.tvCalendar).mock.calls[2] ?? ['', ''];
-    expect(backCall[0]).toBe(firstCall[0]);
-  });
-
-  it('reports a calendar load failure', async () => {
-    vi.mocked(api.tvCalendar).mockRejectedValue(new Error('network down'));
-    const user = renderTv();
-    await openCalendarView(user);
-
-    expect(await screen.findByText('Could not load the calendar.')).toBeInTheDocument();
-  });
-
-  it('shows quality badges on graded rows and none on ungraded ones (issue #112)', async () => {
-    vi.mocked(api.tvCalendar).mockResolvedValue({
-      start: '',
-      end: '',
-      episodes: [
-        episode({ quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' } }),
-        episode({ episodeId: 'ep-2', episodeNumber: '8', title: 'Slow Day' }),
-      ],
-    });
-    const user = renderTv();
-    await openCalendarView(user);
-
-    expect(await screen.findByText('Game On')).toBeInTheDocument();
-    expect(screen.getAllByText('1080p · web')).toHaveLength(1);
-    // The ungraded calendar row renders no badge of its own.
-    expect(screen.queryAllByText(/·/)).toHaveLength(1);
-  });
+it('leads old links to the calendar to its own page (#597)', async () => {
+  renderTv('user', '/tv?view=calendar');
+  expect(await screen.findByText('The calendar')).toBeInTheDocument();
 });

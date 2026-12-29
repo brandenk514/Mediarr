@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams, useSearchParams } from 'react-router-dom';
-import type { TvSeriesSummaryDto } from '@mediarr/shared';
+import type { ProgressSeriesDto, TvSeriesSummaryDto } from '@mediarr/shared';
+import { PlayLink } from '../components/PlayLink';
 import { Tabs } from '../components/Tabs';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitleExtras } from '../components/TitleExtras';
@@ -12,15 +13,32 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dateText } from '../lib/dates';
 import { qualityBadgeText } from '../lib/media-helpers';
+import { timeLeftText } from '../lib/play-time';
 import { useTitleExtras } from '../lib/discover';
 import { IDENTIFY_PARAM, SEASON_PARAM, kindText } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
-import { TvEpisodes } from './TvEpisodes';
+import { isStarted, TvEpisodes, useSeriesProgress } from './TvEpisodes';
 import { TvSeriesManage } from './TvSeriesManage';
 
-function statusText(t: TFunction, series: TvSeriesSummaryDto): string {
+/** The episode that Play starts, and how much of it is left. */
+function currentText(t: TFunction, progress: ProgressSeriesDto | undefined): string | null {
+  if (!progress?.current) return null;
+  const { id, seasonNumber: season, episodeNumber: episode } = progress.current;
+  const state = progress.episodes.find(({ episodeId }) => episodeId === id);
+  return [t('play.episode', { season, episode }), timeLeftText(t, state)]
+    .filter((part) => part !== null)
+    .join(', ');
+}
+
+function statusText(
+  t: TFunction,
+  series: TvSeriesSummaryDto,
+  progress: ProgressSeriesDto | undefined,
+): string {
   const missing = series.seasons.reduce((sum, season) => sum + season.missing, 0);
   const parts = [series.stats.withFile === 0 ? t('series.noFiles') : t('title.inLibrary')];
+  const current = currentText(t, progress);
+  if (current !== null) parts.unshift(current);
   if (missing > 0) parts.push(t('series.missing', { count: missing }));
   if (series.tmdbId === null) parts.push(t('title.needsIdentify'));
   if (!series.monitored) parts.push(t('title.notMonitored'));
@@ -121,6 +139,9 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
   const series = detail.data;
   useFollowGets('tv');
 
+  const progress = useSeriesProgress(id);
+  const current = progress?.current;
+
   const extras = useTitleExtras('series', series?.tmdbId);
 
   return (
@@ -133,7 +154,20 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
           artwork: series.backdropUrlLarge,
           poster: series.posterUrl,
           trailerUrl: extras?.trailerUrl,
-          status: statusText(t, series),
+          action: current && (
+            <PlayLink
+              title={{
+                type: 'episode',
+                id: current.id,
+                seriesId: id,
+                seasonNumber: current.seasonNumber,
+              }}
+              name={series.title}
+              isStarted={isStarted(progress, current.id)}
+              isMain
+            />
+          ),
+          status: statusText(t, series, progress),
           overview: series.overview,
           facts: [
             kindText(
