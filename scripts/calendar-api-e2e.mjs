@@ -8,19 +8,24 @@
 // runs and asserts, over a seeded library that carries one row per case:
 //   - an empty library answers an empty list,
 //   - TV entries are the TV module's own calendar population, in its own
-//     order (#102 parity: the same store call the TV route makes),
+//     order (#102 parity: the same store call the TV route makes) — an
+//     aired special stays in the list as untracked (#596 review),
 //   - year- and month-precision release dates stay out of the calendar
 //     (#596: imprecise dates are left out, not placed on the first),
 //   - the status rule answers in_library / missing / not_out_yet from the
 //     modules' own has-file and missing rules (#638, #510), and leaves out
-//     what the rule leaves out — TV specials, movies inside the released
-//     rule's availability window, editions whose book sits in the library
-//     on another edition,
-//   - a movie sits on its earliest #519 date and reports which one,
+//     what the rule leaves out — movies inside the released rule's
+//     availability window, editions whose book sits in the library on
+//     another edition,
+//   - a movie answers one entry per release date in the window, each with
+//     its #519 type (#596 review),
 //   - hidden modules drop out of the cross-module answer (#166),
 //   - the music and books metadata refreshes write the new date columns
-//     through their real stores — moved dates move, failed lookups keep
-//     what is stored, a second run changes nothing,
+//     through their real stores over the shapes the import and add_book
+//     write (#596 review) — the same-ISBN collision ends no run and leaves
+//     the date with both files, the work-matched book takes its date from
+//     the work's editions, moved dates move, failed lookups keep what is
+//     stored, a second run changes nothing,
 //   - the composed list parses as the shared response DTO.
 //
 // The providers are the only stub: anonymous metadata endpoints are the
@@ -107,7 +112,7 @@ pass('docker reachable, workspaces built, previous run cleaned');
 // Loaded only after the artifact check above, so an unbuilt workspace fails
 // with the friendly message instead of a module-resolution stack trace.
 const { createDb, runMigrations, schema } = await import('@mediarr/db');
-const { eq } = await import('drizzle-orm');
+const { eq, inArray } = await import('drizzle-orm');
 const { CALENDAR_RESPONSE_DTO } = await import('@mediarr/shared');
 const { createTvCalendarStore } = await import('@mediarr/module-tv');
 const { MusicMetadataError, createMusicRefreshStore, runMusicMetadataRefresh } = await import(
@@ -335,10 +340,15 @@ checkEqual(
     `${dayOffset(-25)}|book|in_library|${editionOwned}`,
     `${dayOffset(-20)}|movie|missing|${movieMissing.id}`,
     `${dayOffset(-10)}|tv|in_library|${epOwned.id}`,
+    // The movie's two dates answer two entries under the one id (#596
+    // review), in date order; the aired special stays as untracked instead
+    // of being dropped (#596 review).
+    `${dayOffset(-10)}|movie|missing|${movieMissing.id}`,
     `${dayOffset(-10)}|movie|in_library|${movieOwned.id}`,
     `${dayOffset(-9)}|music|missing|${albumMissing}`,
     `${dayOffset(-9)}|music|in_library|${albumOwned}`,
     `${dayOffset(-5)}|tv|missing|${epMissing.id}`,
+    `${dayOffset(-1)}|tv|untracked|${epSpecial.id}`,
     `${dayOffset(5)}|tv|not_out_yet|${epUnaired.id}`,
     `${dayOffset(10)}|music|not_out_yet|${albumFuture}`,
     `${dayOffset(20)}|movie|not_out_yet|${movieFuture.id}`,
@@ -346,14 +356,19 @@ checkEqual(
   ],
 );
 check('year- and month-precision dates stay out of the calendar', !items.some((item) => [albumYear, albumMonth, editionYear].includes(item.id)));
-check('the special is out — specials are never missing (#510)', !items.some((item) => item.id === epSpecial.id));
+const specialItem = items.find((item) => item.id === epSpecial.id);
+checkEqual(
+  'the aired special stays as untracked instead of being dropped (#596 review)',
+  { date: specialItem?.date, status: specialItem?.status },
+  { date: dayOffset(-1), status: 'untracked' },
+);
 check('the movie inside the availability window is out (#519)', !items.some((item) => item.id === movieInWindow.id));
 check('the edition whose book sits in the library elsewhere is out', !items.some((item) => item.id === editionCovered.id));
-const movieItem = items.find((item) => item.id === movieMissing.id);
+const movieItems = items.filter((item) => item.id === movieMissing.id);
 checkEqual(
-  'the movie sits on its earliest date and reports which one (#519)',
-  { date: movieItem?.date, type: movieItem?.releaseDateType },
-  { date: dayOffset(-20), type: 'theatrical' },
+  'the movie answers one entry per release date in the window, each with its type (#596 review)',
+  movieItems.map((item) => `${item.date}|${item.releaseDateType}|${item.status}`),
+  [`${dayOffset(-20)}|theatrical|missing`, `${dayOffset(-10)}|digital|missing`],
 );
 checkEqual(
   'the composed list parses as the shared response DTO (#596)',
@@ -371,11 +386,11 @@ const tvRows = await tvStore.listEpisodesInWindow(WINDOW.start, WINDOW.end);
 const calendarTvIds = items.filter((item) => item.mediaType === 'tv').map((item) => item.id);
 const storeTvIds = tvRows.map((row) => row.episodeId);
 checkEqual(
-  'the TV entries are the store\'s rows minus the status rule\'s exclusions, in its order',
+  'the TV entries are the store\'s rows in its order — specials included (#596 review)',
   calendarTvIds,
-  storeTvIds.filter((id) => id !== epSpecial.id),
+  storeTvIds,
 );
-check('the special is in the store\'s population — the exclusion is the status rule, not the query', storeTvIds.includes(epSpecial.id));
+check('the special is in the store\'s population — the calendar keeps it as untracked, not the query that drops it', storeTvIds.includes(epSpecial.id));
 
 step('a narrowed media type answers only that type');
 const musicOnly = await buildItems('music');
@@ -384,11 +399,16 @@ checkEqual('music-only lists only albums', musicOnly.map((item) => item.id), [
   albumOwned,
   albumFuture,
 ]);
-checkEqual('movie-only lists only movies', (await buildItems('movie')).map((item) => item.id), [
-  movieMissing.id,
-  movieOwned.id,
-  movieFuture.id,
-]);
+checkEqual(
+  'movie-only lists one entry per release date of every movie (#596 review)',
+  (await buildItems('movie')).map((item) => `${item.id}|${item.date}`),
+  [
+    `${movieMissing.id}|${dayOffset(-20)}`,
+    `${movieMissing.id}|${dayOffset(-10)}`,
+    `${movieOwned.id}|${dayOffset(-10)}`,
+    `${movieFuture.id}|${dayOffset(20)}`,
+  ],
+);
 
 // ---------------------------------------------------------- hidden modules
 step('hidden modules drop out of the cross-module answer (#166)');
@@ -398,7 +418,7 @@ const withHidden = await buildItems();
 checkEqual(
   'the hidden types leave the list',
   withHidden.map((item) => item.mediaType),
-  ['movie', 'tv', 'movie', 'tv', 'tv', 'movie'],
+  ['movie', 'tv', 'movie', 'movie', 'tv', 'tv', 'tv', 'movie'],
 );
 checkEqual('a narrowed query for a hidden type answers empty', await buildItems('music'), []);
 await visibility.setHidden([]);
@@ -419,6 +439,12 @@ async function insertRefreshAlbum(title, releaseGroupId) {
 }
 const albumRefresh = await insertRefreshAlbum('E2E Album Refresh', 'group-r1');
 const albumRefreshFailed = await insertRefreshAlbum('E2E Album Refresh Failed', 'group-r2');
+// Books: the shapes the import and `add_book` write (#596 review) — the
+// import's editions carry an ISBN and NO edition_key (nothing writes the
+// key column at import), and `add_book` creates a tracked book with a
+// work key and no editions at all. An older version of this script seeded
+// keyed editions no writer produces, which hid the review's points 1 and
+// 2 here; the real shapes show them.
 const refreshAuthor = await db
   .insert(schema.bookAuthors)
   .values({ name: 'E2E Refresh Author' })
@@ -427,15 +453,33 @@ const [refreshBook] = await db
   .insert(schema.bookBooks)
   .values({ authorId: refreshAuthor[0].id, title: 'E2E Refresh Book' })
   .returning({ id: schema.bookBooks.id });
-const [editionRefreshYear] = await db
+// The import's collision case (#596 review's point 1): the book's epub
+// and pdf go by the SAME ISBN — reprints repeat ISBNs — so both ISBN
+// lookups find the same edition key, and book_editions.edition_key is
+// unique. The run used to end at the second write, every day.
+const [editionRefreshEpub] = await db
   .insert(schema.bookEditions)
-  .values({ bookId: refreshBook.id, editionKey: 'OL-R1', publishDate: null })
+  .values({ bookId: refreshBook.id, isbn13: '9782222222221', format: 'epub' })
+  .returning({ id: schema.bookEditions.id });
+const [editionRefreshPdf] = await db
+  .insert(schema.bookEditions)
+  .values({ bookId: refreshBook.id, isbn13: '9782222222221', format: 'pdf' })
   .returning({ id: schema.bookEditions.id });
 // The edition the books provider fails on: seeded with no date, and the
-// failed lookup must leave it that way.
-await db
+// failed lookup must leave it that way — one title's failure never ends
+// the run.
+const [editionRefreshFailed] = await db
   .insert(schema.bookEditions)
-  .values({ bookId: refreshBook.id, editionKey: 'OL-R2', publishDate: null });
+  .values({ bookId: refreshBook.id, isbn13: '9782222222222', format: 'epub' })
+  .returning({ id: schema.bookEditions.id });
+// The `add_book` shape (#596 review's point 2): a tracked book with a
+// work key and no editions — its date comes from the work's editions,
+// because the work's own first_publish_date is empty for nearly every
+// work.
+const [refreshWorkBook] = await db
+  .insert(schema.bookBooks)
+  .values({ authorId: refreshAuthor[0].id, title: 'E2E Refresh Work Book', workKey: 'OL-R3' })
+  .returning({ id: schema.bookBooks.id });
 
 let musicMoveDay = dayOffset(10);
 const musicProvider = {
@@ -462,14 +506,58 @@ const booksProvider = {
   searchBooks: async () => [],
   getAuthor: async () => null,
   getWork: async () => null,
+  // The work's editions (#596 review's point 2): the owner's scenario —
+  // the work's only edition comes out in six days, and the book must land
+  // in the calendar on that date instead of staying dateless.
+  getWorkEditions: async (workKey) => {
+    if (workKey !== 'OL-R3') {
+      return [];
+    }
+    return [
+      {
+        editionKey: 'OL-R4M',
+        title: 'E2E Refresh Work Book',
+        publishDate: dayOffset(6),
+        publishers: [],
+        isbn10: [],
+        isbn13: [],
+        coverImageUrl: null,
+        workKey,
+        authors: [],
+      },
+    ];
+  },
+  // The keyed path: what the ISBN lookup stores, a later run fetches by.
   getEdition: async (editionKey) => {
-    if (editionKey === 'OL-R2') {
-      throw new BooksMetadataError('upstream');
+    if (editionKey !== 'OL-R1') {
+      return null;
     }
     return {
       editionKey,
-      title: 'E2E Refresh Year',
-      publishDate: '2012',
+      title: 'E2E Refresh Book',
+      publishDate: '2012-06-15',
+      publishers: [],
+      isbn10: [],
+      isbn13: [],
+      coverImageUrl: null,
+      workKey: null,
+      authors: [],
+    };
+  },
+  // The ISBN path (#175's import shape): both colliding editions find the
+  // SAME key — the review's point 1. The third edition's lookup fails:
+  // one title's failure never ends the run.
+  getEditionByIsbn: async (isbn) => {
+    if (isbn === '9782222222222') {
+      throw new BooksMetadataError('upstream');
+    }
+    if (isbn !== '9782222222221') {
+      return null;
+    }
+    return {
+      editionKey: 'OL-R1',
+      title: 'E2E Refresh Book',
+      publishDate: '2012-06-15',
       publishers: [],
       isbn10: [],
       isbn13: [],
@@ -488,9 +576,18 @@ checkEqual(
 );
 const booksSummary = await runBooksMetadataRefresh(createBooksRefreshStore(db), booksProvider);
 checkEqual(
-  'the books sweep scans both matched editions',
+  'the books sweep scans both editions and the work-matched book, and isolates the failed lookup',
   { ...booksSummary },
-  { editionsScanned: 2, editionsRefreshed: 1, editionsFailed: 1, editionsUpdated: 1 },
+  {
+    editionsScanned: 3,
+    editionsRefreshed: 2,
+    editionsFailed: 1,
+    editionsUpdated: 2,
+    booksScanned: 1,
+    booksRefreshed: 1,
+    booksFailed: 0,
+    booksUpdated: 1,
+  },
 );
 
 const storedAlbum = await db
@@ -509,24 +606,73 @@ const storedFailed = await db
   .from(schema.musicAlbums)
   .where(eq(schema.musicAlbums.id, albumRefreshFailed));
 checkEqual('the failed album kept no date', storedFailed[0].date, null);
-const storedYear = await db
+// Point 1 end-to-end (#596 review): the run did not end at the collision —
+// both colliding editions carry the date, and exactly ONE holds the key;
+// the other keeps its null. The failed edition kept nothing.
+const collisionRows = await db
   .select({
-    date: schema.bookEditions.publishDate,
-    precision: schema.bookEditions.publishPrecision,
+    id: schema.bookEditions.id,
+    editionKey: schema.bookEditions.editionKey,
+    publishDate: schema.bookEditions.publishDate,
+    publishPrecision: schema.bookEditions.publishPrecision,
   })
   .from(schema.bookEditions)
-  .where(eq(schema.bookEditions.id, editionRefreshYear.id));
-checkEqual('the year-only publish date kept its precision', storedYear[0], {
-  date: '2012-01-01',
-  precision: 'year',
+  .where(
+    inArray(schema.bookEditions.id, [
+      editionRefreshEpub.id,
+      editionRefreshPdf.id,
+      editionRefreshFailed.id,
+    ]),
+  );
+const epubRow = collisionRows.find((row) => row.id === editionRefreshEpub.id);
+const pdfRow = collisionRows.find((row) => row.id === editionRefreshPdf.id);
+const failedRow = collisionRows.find((row) => row.id === editionRefreshFailed.id);
+check(
+  'the colliding editions both carry the date, and only one holds the key (#596 review)',
+  [epubRow, pdfRow].every(
+    (row) => row.publishDate === '2012-06-15' && row.publishPrecision === 'day',
+  ) && [epubRow, pdfRow].filter((row) => row.editionKey !== null).length === 1,
+);
+checkEqual(
+  'the failed edition kept no date and no key',
+  { editionKey: failedRow.editionKey, publishDate: failedRow.publishDate },
+  { editionKey: null, publishDate: null },
+);
+// Point 2 end-to-end (#596 review): the add_book book carries its work's
+// date at its precision — the date the calendar can place.
+const [storedWorkBook] = await db
+  .select({
+    publishDate: schema.bookBooks.publishDate,
+    publishPrecision: schema.bookBooks.publishPrecision,
+  })
+  .from(schema.bookBooks)
+  .where(eq(schema.bookBooks.id, refreshWorkBook.id));
+checkEqual("the work-matched book stored its work's date", storedWorkBook, {
+  publishDate: dayOffset(6),
+  publishPrecision: 'day',
 });
 
-step('the calendar places what the refresh stored, and leaves the year out');
+step('the calendar places what the refresh stored, and leaves the rest out');
 const refreshedItems = (await buildItems()).filter((item) =>
-  [albumRefresh, editionRefreshYear].includes(item.id),
+  [albumRefresh, refreshWorkBook.id, editionRefreshEpub.id, editionRefreshPdf.id].includes(
+    item.id,
+  ),
 );
-checkEqual('only the day-precision refresh row appears', refreshedItems.map((item) => item.id), [albumRefresh]);
-checkEqual('and it sits on the stored date', refreshedItems[0].date, musicMoveDay);
+checkEqual(
+  "only the rows whose stored date falls in the window appear — the keyed edition's 2012 date does not",
+  refreshedItems.map((item) => item.id),
+  [refreshWorkBook.id, albumRefresh],
+);
+checkEqual(
+  'the add_book book now sits in the calendar on its work date (#596 review)',
+  {
+    date: refreshedItems[0].date,
+    status: refreshedItems[0].status,
+    mediaType: refreshedItems[0].mediaType,
+  },
+  { date: dayOffset(6), status: 'not_out_yet', mediaType: 'book' },
+);
+checkEqual('the refreshed album sits on its stored date', refreshedItems[1].date, musicMoveDay);
 
 step('a moved release date moves with it (#596 acceptance)');
 musicMoveDay = dayOffset(15);
@@ -550,9 +696,60 @@ checkEqual(
   (await buildItems()).filter((item) => item.id === albumRefresh).map((item) => item.date),
   [musicMoveDay],
 );
+// The books' second run (#596 review's point 1): it does not end at the
+// collision — the keyed edition is fetched by its key, the other colliding
+// edition still goes by the ISBN and takes the date alone, and the run
+// ends nowhere.
+const booksSummarySecond = await runBooksMetadataRefresh(createBooksRefreshStore(db), booksProvider);
+checkEqual(
+  'the books summary counts the same rows again',
+  { ...booksSummarySecond },
+  {
+    editionsScanned: 3,
+    editionsRefreshed: 2,
+    editionsFailed: 1,
+    editionsUpdated: 2,
+    booksScanned: 1,
+    booksRefreshed: 1,
+    booksFailed: 0,
+    booksUpdated: 1,
+  },
+);
+const collisionAfter = await db
+  .select({
+    id: schema.bookEditions.id,
+    editionKey: schema.bookEditions.editionKey,
+    publishDate: schema.bookEditions.publishDate,
+  })
+  .from(schema.bookEditions)
+  .where(
+    inArray(schema.bookEditions.id, [
+      editionRefreshEpub.id,
+      editionRefreshPdf.id,
+      editionRefreshFailed.id,
+    ]),
+  );
+check(
+  'the key holder did not move, and both colliding editions still carry the date',
+  collisionAfter.filter((row) => row.editionKey === 'OL-R1').length === 1 &&
+    collisionAfter
+      .filter((row) => row.id !== editionRefreshFailed.id)
+      .every((row) => row.publishDate === '2012-06-15'),
+);
+const [storedWorkBookAfter] = await db
+  .select({
+    publishDate: schema.bookBooks.publishDate,
+    publishPrecision: schema.bookBooks.publishPrecision,
+  })
+  .from(schema.bookBooks)
+  .where(eq(schema.bookBooks.id, refreshWorkBook.id));
+checkEqual('the work-matched book kept its date', storedWorkBookAfter, {
+  publishDate: dayOffset(6),
+  publishPrecision: 'day',
+});
 
 cleanup();
 console.log(
-  '\nverify:calendar-api: PASSED — the #596 cross-module calendar verified against a real Postgres 18: TV parity with the module\'s own calendar store, precision exclusion, the status rule\'s exclusions, hidden modules, and the music/books refreshes filling the new columns (moved dates, failed lookups, second run).',
+  '\nverify:calendar-api: PASSED — the #596 cross-module calendar verified against a real Postgres 18: TV parity with the module\'s own calendar store (specials as untracked), one movie entry per release date, precision exclusion, the status rule\'s exclusions, hidden modules, and the music/books refreshes filling the new columns over the import\'s and add_book\'s own shapes (the same-ISBN collision, the work editions\' date, moved dates, failed lookups, second runs).',
 );
 process.exit(0);

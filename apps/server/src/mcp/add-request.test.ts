@@ -679,6 +679,7 @@ function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
       getWork: async () => bookWorkMeta(),
       getEdition: async () => null,
       getEditionByIsbn: async () => null,
+      getWorkEditions: async () => [],
     },
     musicAddStore: musicAdd.store,
     musicImportStore: musicImport.store,
@@ -1549,6 +1550,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1593,6 +1595,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.authors.set(AUTHOR_KEY, { id: 'author-9', name: 'Ursula K. Le Guin' });
@@ -1621,6 +1624,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.authors.set(AUTHOR_KEY, { id: 'author-9', name: 'Ursula K. Le Guin' });
@@ -1781,6 +1785,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => null,
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1802,6 +1807,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta({ authors }),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1821,6 +1827,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1854,6 +1861,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.authors.set(AUTHOR_KEY, { id: 'author-9', name: 'Ursula K. Le Guin' });
@@ -1873,6 +1881,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1895,6 +1904,7 @@ describe('add-request service — music and books (issue #219)', () => {
           getWork,
           getEdition: async () => null,
           getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.books.set(WORK_KEY, { id: 'book-9', authorId: 'author-9' });

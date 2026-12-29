@@ -65,9 +65,11 @@ export interface MusicMetadataRefreshOptions {
   /**
    * The daily scope (#596 review): a YYYY-MM-DD cutoff — only the albums
    * worth a daily look are asked for: the ones with no release date, or
-   * with one on or after the cutoff (a future or recent date can still be
-   * corrected). The albums with an older date wait for the full sweep.
-   * Absent: the full sweep asks for every matched album.
+   * with one whose period reaches the cutoff (a future or recent date can
+   * still be corrected; a month- or year-precision date counts as its
+   * period's last day, so an album announced for "2027" stays in scope
+   * until the year is over). The albums with an older date wait for the
+   * full sweep. Absent: the full sweep asks for every matched album.
    */
   cutoffDay?: string;
 }

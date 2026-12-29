@@ -284,6 +284,67 @@ describe('createOpenLibraryClient — parsing', () => {
     });
   });
 
+  it('reads a work\'s edition list, walking every page by offset', async () => {
+    // The endpoint pages the list (#596 review): a full page means another
+    // follows, and the walk ends on the first short one — the earliest
+    // date the refresh picks sits on the oldest edition, so no page may
+    // be skipped.
+    const page = (count: number, base: number) => ({
+      size: count,
+      entries: Array.from({ length: count }, (_, index) => ({
+        key: `/books/OL${base + index + 1}M`,
+        title: 'The Hobbit',
+        publish_date: index === 0 ? '1937-10-21' : null,
+      })),
+    });
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: page(500, 0) },
+      { status: 200, body: page(2, 500) },
+    ]);
+    const editions = await client({ fetchImpl: impl }).getWorkEditions('OL27482W');
+
+    expect(urls[0]).toBe('https://openlibrary.org/works/OL27482W/editions.json?limit=500&offset=0');
+    expect(urls[1]).toBe('https://openlibrary.org/works/OL27482W/editions.json?limit=500&offset=500');
+    expect(urls).toHaveLength(2);
+    expect(editions).toHaveLength(502);
+    expect(editions[0]).toMatchObject({
+      editionKey: 'OL1M',
+      title: 'The Hobbit',
+      publishDate: '1937-10-21',
+      workKey: null,
+    });
+  });
+
+  it('stops after one page when the list is short, and drops entries it cannot name', async () => {
+    const { impl, urls } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          size: 3,
+          entries: [
+            EDITION_BODY,
+            // A work reference among the editions is not an edition this
+            // client can name — dropped, never guessed.
+            { ...EDITION_BODY, key: '/works/OL27482W' },
+            { key: '/books/OL9M', title: 'No Date Here' },
+          ],
+        },
+      },
+    ]);
+    const editions = await client({ fetchImpl: impl }).getWorkEditions('OL27482W');
+
+    expect(urls).toHaveLength(1);
+    expect(editions.map((edition) => edition.editionKey)).toEqual(['OL33891995M', 'OL9M']);
+    // The free-form date passes through as stored — the refresh parses it.
+    expect(editions[0]?.publishDate).toBe('2012');
+    expect(editions[1]?.publishDate).toBeNull();
+  });
+
+  it('answers an empty list when the work carries no editions', async () => {
+    const { impl } = fakeFetch([{ status: 200, body: { size: 0 } }]);
+    await expect(client({ fetchImpl: impl }).getWorkEditions('OL27482W')).resolves.toEqual([]);
+  });
+
   it('rejects a wrong-type OLID before any request leaves', async () => {
     const { impl, urls } = fakeFetch([{ status: 200, body: {} }]);
     const provider = client({ fetchImpl: impl });
@@ -291,6 +352,7 @@ describe('createOpenLibraryClient — parsing', () => {
     await expect(provider.getAuthor('OL27482W')).rejects.toThrow(TypeError);
     await expect(provider.getWork('OL26320A')).rejects.toThrow(TypeError);
     await expect(provider.getEdition('OL26320A')).rejects.toThrow(TypeError);
+    await expect(provider.getWorkEditions('OL26320A')).rejects.toThrow(TypeError);
     await expect(provider.getAuthor('ol26320a')).rejects.toThrow(TypeError);
     expect(urls).toHaveLength(0);
   });

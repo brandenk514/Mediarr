@@ -57,6 +57,14 @@ const DEFAULT_USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const SEARCH_PAGE_SIZE = 20;
 /** First page of an author's bibliography; pagination is a later slice's concern. */
 const AUTHOR_WORKS_PAGE_SIZE = 100;
+/**
+ * One page of a work's edition list (#596 review). The endpoint pages
+ * 50 at a time by default and honours `limit` up to a bound (live-verified
+ * 2026-12-29: 600 answered, 2000 refused with 422); the refresh walks
+ * every page, because the earliest date — the one it picks — sits on the
+ * oldest edition, and OL does not order the list by date.
+ */
+const WORK_EDITIONS_PAGE_SIZE = 500;
 
 export interface OpenLibraryClientOptions {
   /** Injectable for tests; defaults to global fetch. */
@@ -152,6 +160,15 @@ const editionSchema = z.object({
   covers: z.array(looseField).nullish(),
   works: z.array(z.object({ key: looseField })).nullish(),
   authors: z.array(z.object({ key: looseField })).nullish(),
+});
+
+// The work's edition list (#596 review) answers with the same { size,
+// entries } shape as the author bibliography — live-verified 2026-12-29:
+// every entry is an edition record (key, title, publish_date, …), paged
+// 50 at a time, and `limit` is honoured up to a bound (600 answered the
+// whole list of a 484-edition work; 2000 answered 422).
+const workEditionsSchema = z.object({
+  entries: z.array(editionSchema).nullish(),
 });
 
 function toNullableString(value: unknown): string | null {
@@ -501,13 +518,44 @@ export function createOpenLibraryClient(
         workKey: key,
         title: toNullableString(body.title) ?? '',
         firstPublishYear: toYear(body.first_publish_date),
-        // The full date as stored (#596 review): the refresh of a book
-        // without editions parses it to a day-and-precision pair for the
-        // calendar, instead of waiting for an edition that may never come.
+        // The full date as stored (#596 review): work metadata only —
+        // the data check found it empty for nearly every work, so the
+        // refresh of a book without editions picks the calendar date from
+        // the work's editions instead (getWorkEditions), not from here.
         firstPublishDate: toNullableString(body.first_publish_date),
         coverImageUrl: firstCoverImageUrl(body.covers),
         authors,
       };
+    },
+
+    async getWorkEditions(workKey: string): Promise<BookEditionMetadata[]> {
+      const key = toPathKey(workKey, 'work');
+      // Every page of the list, walked by offset: the earliest publish
+      // date — the one the refresh of a book without editions picks —
+      // sits on the oldest edition, and OL pages the list 50 at a time
+      // without ordering it by date. A full page means another follows;
+      // the walk ends on the first short one, so the loop is bounded by
+      // the work's own edition count.
+      const editions: BookEditionMetadata[] = [];
+      for (let offset = 0; ; offset += WORK_EDITIONS_PAGE_SIZE) {
+        const body = await request(
+          buildOlUrl(['works', key, 'editions.json'], {
+            limit: String(WORK_EDITIONS_PAGE_SIZE),
+            offset: String(offset),
+          }),
+          workEditionsSchema,
+        );
+        const entries = body.entries ?? [];
+        for (const entry of entries) {
+          const entryKey = toBareKey(entry.key, '/books', 'edition');
+          // An entry this client cannot name is not navigable and is
+          // dropped, never guessed — the same posture as a search doc.
+          if (entryKey === null) continue;
+          editions.push(toEditionMetadata(entry, entryKey));
+        }
+        if (entries.length < WORK_EDITIONS_PAGE_SIZE) break;
+      }
+      return editions;
     },
 
     async getEdition(editionKey: string): Promise<BookEditionMetadata | null> {

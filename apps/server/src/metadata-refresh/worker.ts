@@ -15,6 +15,7 @@ import {
   attachJobOutcomeRecording,
   createQueue,
   createWorker,
+  describeJobFailure,
   JOB_NAMES,
   METADATA_REFRESH_QUEUE_NAME,
   type connectionOptionsFromUrl,
@@ -33,12 +34,25 @@ import type { Logger } from '../lib/logger.js';
  * for the titles worth a daily look — the ones with no date, or with one in
  * the future or recent — while the manual trigger asks for everything. The
  * shutdown signal stops a running sweep between two titles instead of letting
- * it hold the process through the whole run (#596 review).
+ * it hold the process through the whole run (#596 review). A run that ended
+ * early because the provider did not answer gets one more attempt ten
+ * minutes later instead of waiting for the next day (#596 review, the
+ * identify job's #687 rule).
  */
 
 /** How often the background sweeps refresh music and books metadata (#596). */
 const MUSIC_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const BOOKS_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a run that ended early because the provider did not answer is tried
+ * again (#596 review): three provider-down answers in a row end the run —
+ * while MusicBrainz or OpenLibrary is down, every further title would fail
+ * the same way — and the data check met many 503 answers, so ending until
+ * the next day would leave the library dateless for hours. Ten minutes, as
+ * the identify job waits after its own early end (#687).
+ */
+const RETRY_MS = 10 * 60 * 1000;
 
 /**
  * The "recent" window the daily scope asks from (#596 review): a title
@@ -109,10 +123,43 @@ export async function startMetadataRefresh({
 }): Promise<MetadataRefresh> {
   const queue = createQueue(connection, METADATA_REFRESH_QUEUE_NAME);
   const shutdown = new AbortController();
+  // One retry timer per job name: a run that ended early because the
+  // provider did not answer gets one more attempt RETRY_MS later (#596
+  // review). A run starting for that job supersedes its pending retry —
+  // the identify job's rule (#687), the metadata-refresh form of it.
+  const retryTimers = new Map<JobName, NodeJS.Timeout>();
+
+  function cancelRetry(jobName: JobName): void {
+    const pending = retryTimers.get(jobName);
+    if (pending !== undefined) {
+      clearTimeout(pending);
+      retryTimers.delete(jobName);
+    }
+  }
+
+  function scheduleRetry(jobName: JobName, data: unknown): void {
+    cancelRetry(jobName);
+    retryTimers.set(
+      jobName,
+      setTimeout(() => {
+        retryTimers.delete(jobName);
+        void queue
+          .add(jobName, data, { removeOnComplete: true, removeOnFail: true })
+          .catch((error) => {
+            logger.warn(
+              describeJobFailure(undefined, error),
+              'Metadata refresh retry did not start',
+            );
+          });
+      }, RETRY_MS),
+    );
+  }
+
   const worker = createWorker(
     connection,
     {
       [JOB_NAMES.musicMetadataRefresh]: async (job) => {
+        cancelRetry(JOB_NAMES.musicMetadataRefresh);
         const summary = await runMusicMetadataRefresh(
           createMusicRefreshStore(db),
           musicMetadataProvider,
@@ -121,8 +168,15 @@ export async function startMetadataRefresh({
           { signal: shutdown.signal, cutoffDay: refreshCutoffDay(job) },
         );
         logger.info(summary, 'Music metadata refresh completed');
+        // A provider-down early end waits ten minutes, not a day (#596
+        // review) — except during a shutdown, which the next boot's
+        // scheduler picks up from.
+        if (summary.endedReason !== undefined && !shutdown.signal.aborted) {
+          scheduleRetry(JOB_NAMES.musicMetadataRefresh, job.data);
+        }
       },
       [JOB_NAMES.booksMetadataRefresh]: async (job) => {
+        cancelRetry(JOB_NAMES.booksMetadataRefresh);
         const summary = await runBooksMetadataRefresh(
           createBooksRefreshStore(db),
           booksMetadataProvider,
@@ -130,6 +184,9 @@ export async function startMetadataRefresh({
           { signal: shutdown.signal, cutoffDay: refreshCutoffDay(job) },
         );
         logger.info(summary, 'Books metadata refresh completed');
+        if (summary.endedReason !== undefined && !shutdown.signal.aborted) {
+          scheduleRetry(JOB_NAMES.booksMetadataRefresh, job.data);
+        }
       },
     },
     // One at a time: each sweep is provider-paced and can run for hours, and
@@ -178,6 +235,12 @@ export async function startMetadataRefresh({
       // Abort first: a running sweep checks the signal between two titles and
       // returns its partial summary, so the shutdown does not wait it out.
       shutdown.abort();
+      // A pending provider-down retry dies with the process: the next boot's
+      // scheduler starts a run right away and picks the titles up (#596).
+      for (const timer of retryTimers.values()) {
+        clearTimeout(timer);
+      }
+      retryTimers.clear();
       await worker.close();
       await queue.close();
     },

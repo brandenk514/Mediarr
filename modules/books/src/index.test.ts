@@ -36,6 +36,7 @@ function fakeProvider(overrides: Partial<BooksMetadataProvider> = {}): BooksMeta
     getWork: vi.fn().mockResolvedValue(null),
     getEdition: vi.fn().mockResolvedValue(null),
     getEditionByIsbn: vi.fn().mockResolvedValue(null),
+    getWorkEditions: vi.fn().mockResolvedValue([]),
     ...overrides,
   };
 }

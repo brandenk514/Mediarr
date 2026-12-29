@@ -1,4 +1,16 @@
-import { and, eq, gte, isNotNull, isNull, notExists, or, type SQL } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  exists,
+  gte,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { DatePrecision } from '@mediarr/shared';
 
@@ -50,7 +62,9 @@ export interface EditionPublishDateValues {
 
 /**
  * What the ISBN lookup writes (#596 review): the edition's key with its
- * date — the key is what later runs fetch the edition by.
+ * date — the key is what later runs fetch the edition by, unless another
+ * edition already holds it (reprints repeat ISBNs), when the date alone
+ * is written (#596 review).
  */
 export interface EditionIsbnMatchValues extends EditionPublishDateValues {
   editionKey: string;
@@ -59,9 +73,12 @@ export interface EditionIsbnMatchValues extends EditionPublishDateValues {
 /**
  * The daily scope (#596 review) every list takes: a YYYY-MM-DD cutoff —
  * only the titles worth a daily look are asked for: the ones with no
- * publish date, or with one on or after the cutoff (a future or recent
- * date can still be corrected). The titles with an older date wait for
- * the full sweep. Absent: the full sweep asks for everything.
+ * publish date, or with one whose period reaches the cutoff (a future or
+ * recent date can still be corrected, and a month- or year-precision date
+ * counts as its period's last day, so a date known as "2027" stays in the
+ * daily scope until that year is over — #596 review). The titles with an
+ * older date wait for the full sweep. Absent: the full sweep asks for
+ * everything.
  */
 type CutoffDay = string | undefined;
 
@@ -90,9 +107,12 @@ export interface BooksRefreshStore {
     values: EditionPublishDateValues,
   ): Promise<boolean>;
   /**
-   * Writes the key and date the ISBN lookup found (#596 review). False —
-   * without writing — when the edition no longer carries that ISBN: the
-   * same re-match guard, on the identifier the lookup went by.
+   * Writes the key and date the ISBN lookup found (#596 review) — but
+   * only the date when another edition already holds that key: reprints
+   * repeat ISBNs, so an epub and a pdf of one book go by the same ISBN and
+   * the same edition key, and the key column is unique (#596 review).
+   * False — without writing — when the edition no longer carries that
+   * ISBN: the same re-match guard, on the identifier the lookup went by.
    */
   updateEditionByIsbnMatch(
     editionId: string,
@@ -113,11 +133,15 @@ export interface BooksRefreshStore {
 
 /**
  * The daily-scope condition shared by the three lists (#596 review). The
- * column is the editions' or the books' publish date — the two date columns
- * the scope bounds, both `data: string`, so isNull()/gte() bind either.
+ * columns are the editions' or the books' publish date and its precision —
+ * the two date columns the scope bounds, both `data: string`, so
+ * isNull()/gte() bind either.
  */
 function dailyScope(
   column: typeof schema.bookEditions.publishDate | typeof schema.bookBooks.publishDate,
+  precision:
+    | typeof schema.bookEditions.publishPrecision
+    | typeof schema.bookBooks.publishPrecision,
   cutoffDay: CutoffDay,
 ): SQL {
   if (cutoffDay === undefined) {
@@ -125,9 +149,20 @@ function dailyScope(
     // guarantees at least one other condition.
     return and() as SQL;
   }
-  // YYYY-MM-DD strings sort chronologically, so the bound compares
-  // directly; the dateless titles are always in scope.
-  return or(isNull(column), gte(column, cutoffDay)) as SQL;
+  // A month- or year-precision date is stored as the first day of its
+  // period (#596 review): a date known as "2027" sits as 2027-01-01 and
+  // would leave the daily scope on January 15 — the full date would never
+  // be fetched when it is announced, and nothing starts the full refresh
+  // by itself. The cutoff therefore compares with the END of the period
+  // the precision names — the year's or the month's last day — not the
+  // stored first day. A day-precision date, or any other precision value,
+  // compares as the day itself; the dateless titles are always in scope.
+  const periodEnd = sql`case
+    when ${precision} = 'year' then (date_trunc('year', ${column}) + interval '1 year' - interval '1 day')::date
+    when ${precision} = 'month' then (date_trunc('month', ${column}) + interval '1 month' - interval '1 day')::date
+    else ${column}
+  end`;
+  return or(isNull(column), gte(periodEnd, cutoffDay)) as SQL;
 }
 
 export function createBooksRefreshStore(db: MediarrDb): BooksRefreshStore {
@@ -146,7 +181,7 @@ export function createBooksRefreshStore(db: MediarrDb): BooksRefreshStore {
         .where(
           and(
             isNotNull(editions.editionKey),
-            dailyScope(editions.publishDate, cutoffDay),
+            dailyScope(editions.publishDate, editions.publishPrecision, cutoffDay),
           ) as SQL,
         )
         .orderBy(books.title);
@@ -170,7 +205,7 @@ export function createBooksRefreshStore(db: MediarrDb): BooksRefreshStore {
           and(
             isNull(editions.editionKey),
             or(isNotNull(editions.isbn10), isNotNull(editions.isbn13)),
-            dailyScope(editions.publishDate, cutoffDay),
+            dailyScope(editions.publishDate, editions.publishPrecision, cutoffDay),
           ) as SQL,
         )
         .orderBy(books.title);
@@ -198,7 +233,7 @@ export function createBooksRefreshStore(db: MediarrDb): BooksRefreshStore {
                 .from(editions)
                 .where(eq(editions.bookId, books.id)),
             ),
-            dailyScope(books.publishDate, cutoffDay),
+            dailyScope(books.publishDate, books.publishPrecision, cutoffDay),
           ) as SQL,
         )
         .orderBy(books.title);
@@ -219,9 +254,30 @@ export function createBooksRefreshStore(db: MediarrDb): BooksRefreshStore {
     },
 
     async updateEditionByIsbnMatch(editionId, isbn, values) {
+      // Reprints repeat ISBNs (#596 review): an epub and a pdf of one book
+      // go by the same ISBN, so both lookups find the same edition key —
+      // and the key column is unique. A second edition taking a key another
+      // edition holds is not a provider error, and the violated constraint
+      // used to end the whole run there, every day, leaving every book
+      // after it dateless. The key is therefore written only while no
+      // other edition holds it; when one does, the date alone is written
+      // and the key stays with the first holder. One statement, so the
+      // check and the write cannot interleave.
+      const keyHeldElsewhere = exists(
+        db
+          .select({ id: editions.id })
+          .from(editions)
+          .where(and(eq(editions.editionKey, values.editionKey), ne(editions.id, editionId))),
+      );
       const [updated] = await db
         .update(editions)
-        .set(values)
+        .set({
+          // Inside an UPDATE, the bare column reference is the row's
+          // current value — kept when the key is held elsewhere.
+          editionKey: sql`case when ${keyHeldElsewhere} then ${editions.editionKey} else ${values.editionKey} end`,
+          publishDate: values.publishDate,
+          publishPrecision: values.publishPrecision,
+        })
         .where(
           and(
             eq(editions.id, editionId),

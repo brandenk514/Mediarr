@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { BookEditionMetadata, BookWorkMetadata } from '@mediarr/shared';
+import type { BookEditionMetadata } from '@mediarr/shared';
 import { runBooksMetadataRefresh } from './refresh.js';
 import { BooksMetadataError, type BooksMetadataProvider } from './types.js';
 import type {
@@ -27,20 +27,15 @@ function meta(overrides: Partial<BookEditionMetadata> = {}): BookEditionMetadata
 }
 
 /**
- * The work-level answer `getWork` gives (#596 review): the date of the
- * work's earliest edition, the free-form string OpenLibrary stores and the
- * refresh parses.
+ * The edition list `getWorkEditions` answers with (#596 review): the work's
+ * editions as the /works/{key}/editions.json endpoint carries them — the
+ * free-form publish dates OpenLibrary stores, which the refresh parses and
+ * picks among.
  */
-function workMeta(overrides: Partial<BookWorkMetadata> = {}): BookWorkMetadata {
-  return {
-    workKey: 'OL62426553W',
-    title: 'Moby-Dick',
-    firstPublishYear: 1851,
-    firstPublishDate: '1851-10-18',
-    coverImageUrl: null,
-    authors: [{ authorKey: 'OL23919A' }],
-    ...overrides,
-  };
+function workEditions(...publishDates: Array<string | null>): BookEditionMetadata[] {
+  return publishDates.map((publishDate, index) =>
+    meta({ editionKey: `OL${index + 1}M`, publishDate }),
+  );
 }
 
 interface FakeState {
@@ -111,12 +106,15 @@ function workRow(overrides: Partial<BooksWorkRefreshRow> = {}): BooksWorkRefresh
 
 function fakeProvider(
   getEdition: BooksMetadataProvider['getEdition'],
-  overrides: Partial<Pick<BooksMetadataProvider, 'getEditionByIsbn' | 'getWork'>> = {},
+  overrides: Partial<
+    Pick<BooksMetadataProvider, 'getEditionByIsbn' | 'getWorkEditions'>
+  > = {},
 ): BooksMetadataProvider {
   return {
     searchBooks: vi.fn().mockResolvedValue([]),
     getAuthor: vi.fn().mockResolvedValue(null),
     getWork: vi.fn().mockResolvedValue(null),
+    getWorkEditions: vi.fn().mockResolvedValue([]),
     getEdition,
     getEditionByIsbn: vi.fn().mockResolvedValue(null),
     ...overrides,
@@ -305,17 +303,20 @@ describe("runBooksMetadataRefresh — the review's two dateless cases (#596)", (
     expect(store.state.isbnUpdates).toEqual([]);
   });
 
-  it('takes a tracked book without editions its date from its work', async () => {
+  it('takes a tracked book without editions its date from its work\'s editions', async () => {
     // `add_book` writes a work key and no edition rows — the usual case for
-    // a not-out-yet book. The date is the work's first-publish date.
+    // a not-out-yet book. The work's own first_publish_date is empty for
+    // nearly every work (#596 data check), so the date comes from the
+    // work's editions (#596 review): the owner's run found the book's only
+    // edition coming out in six days.
     const store = fakeStore({ workBooks: [workRow()] });
-    const getWork = vi.fn(async () => workMeta({ firstPublishDate: '2027-06-01' }));
+    const getWorkEditions = vi.fn(async () => workEditions('2027-06-01'));
     const summary = await runBooksMetadataRefresh(
       store,
-      fakeProvider(async () => null, { getWork }),
+      fakeProvider(async () => null, { getWorkEditions }),
     );
 
-    expect(getWork).toHaveBeenCalledWith('OL62426553W');
+    expect(getWorkEditions).toHaveBeenCalledWith('OL62426553W');
     expect(store.state.bookUpdates).toEqual([
       {
         bookId: 'book-1',
@@ -327,10 +328,17 @@ describe("runBooksMetadataRefresh — the review's two dateless cases (#596)", (
   });
 
   it('counts a work the provider no longer knows as a failed book, never writes it', async () => {
+    // The editions endpoint answers a work OpenLibrary dropped with
+    // not_found — a provider failure like any other, and the stored date
+    // stays.
     const store = fakeStore({ workBooks: [workRow()] });
     const summary = await runBooksMetadataRefresh(
       store,
-      fakeProvider(async () => null, { getWork: vi.fn(async () => null) }),
+      fakeProvider(async () => null, {
+        getWorkEditions: vi.fn(async () => {
+          throw new BooksMetadataError('not_found');
+        }),
+      }),
     );
 
     expect(summary.booksFailed).toBe(1);
@@ -351,7 +359,7 @@ describe("runBooksMetadataRefresh — the review's two dateless cases (#596)", (
         getEditionByIsbn: vi.fn(
           async () => meta({ editionKey: 'OL7M', publishDate: '2016-03-15' }),
         ),
-        getWork: vi.fn(async () => workMeta({ firstPublishDate: '1851-10-18' })),
+        getWorkEditions: vi.fn(async () => workEditions('1851-10-18')),
       }),
     );
 
@@ -365,6 +373,84 @@ describe("runBooksMetadataRefresh — the review's two dateless cases (#596)", (
       editionsUpdated: 2,
       booksScanned: 1,
       booksUpdated: 1,
+    });
+  });
+});
+
+describe("runBooksMetadataRefresh — the work-editions date rule (#596 review)", () => {
+  // The review's pick for a book without editions: the earliest FULL date
+  // among the work's editions — but a year- or month-precision edition
+  // earlier than that one means the book came out before, so that one is
+  // stored with its precision, and a reprint of an old book is not shown
+  // as new.
+  /** Runs one tracked book and answers the date values the run wrote. */
+  async function trackedBookDate(publishDates: Array<string | null>) {
+    const store = fakeStore({ workBooks: [workRow()] });
+    await runBooksMetadataRefresh(
+      store,
+      fakeProvider(async () => null, {
+        getWorkEditions: vi.fn(async () => workEditions(...publishDates)),
+      }),
+    );
+    return store.state.bookUpdates[0]?.values;
+  }
+
+  it('takes the earliest full date among the work\'s editions', async () => {
+    await expect(trackedBookDate(['2016-05-01', '1998-03-02', '2020-01-01'])).resolves.toEqual({
+      publishDate: '1998-03-02',
+      publishPrecision: 'day',
+    });
+  });
+
+  it('stores an earlier year-or-month date with its precision — a reprint of an old book is not shown as new', async () => {
+    // The earliest full date says the book came out then; a partial
+    // earlier than that says it came out BEFORE — the full date is a
+    // reprint's, and the partial is the honest one.
+    await expect(trackedBookDate(['2027-06-01', '1998'])).resolves.toEqual({
+      publishDate: '1998-01-01',
+      publishPrecision: 'year',
+    });
+    await expect(trackedBookDate(['2027-06-01', 'March 1998'])).resolves.toEqual({
+      publishDate: '1998-03-01',
+      publishPrecision: 'month',
+    });
+  });
+
+  it('keeps the full date when the partial is not earlier than it', async () => {
+    await expect(trackedBookDate(['1998-05-05', '2010'])).resolves.toEqual({
+      publishDate: '1998-05-05',
+      publishPrecision: 'day',
+    });
+  });
+
+  it('does not let a partial that only ties the full date replace it', async () => {
+    // "1851" stores as 1851-01-01 — not EARLIER than the full 1851-01-01;
+    // the full, more precise date wins.
+    await expect(trackedBookDate(['1851-01-01', '1851'])).resolves.toEqual({
+      publishDate: '1851-01-01',
+      publishPrecision: 'day',
+    });
+  });
+
+  it('keeps the earliest partial when the work lists no full date', async () => {
+    await expect(trackedBookDate(['2027', 'June 1963'])).resolves.toEqual({
+      publishDate: '1963-06-01',
+      publishPrecision: 'month',
+    });
+  });
+
+  it('writes the null pair when no edition carries a parseable date', async () => {
+    // Null is an answer, not a failure: a successful run writes it, and
+    // the dateless book stays out of the calendar rather than landing on
+    // a guessed day.
+    await expect(trackedBookDate([null, 'not a date'])).resolves.toEqual({
+      publishDate: null,
+      publishPrecision: null,
+    });
+    // An empty edition list is an answer too.
+    await expect(trackedBookDate([])).resolves.toEqual({
+      publishDate: null,
+      publishPrecision: null,
     });
   });
 });

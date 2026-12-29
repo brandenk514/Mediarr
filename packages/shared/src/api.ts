@@ -3157,9 +3157,11 @@ export const BOOK_WORK_METADATA = z.object({
   firstPublishYear: z.number().int().nullable(),
   /**
    * OpenLibrary's first-publish date as stored ("January 1938", "2012") —
-   * the date of the work's earliest edition. The books metadata refresh
-   * parses it for the calendar dates of tracked books without editions
-   * (#596 review); never normalized here, like the other free-form dates.
+   * the date of the work's earliest edition. Work metadata only: the data
+   * check (#596) found it empty for nearly every work, so the books
+   * metadata refresh picks the calendar dates of tracked books without
+   * editions from the work's editions instead; never normalized here, like
+   * the other free-form dates.
    */
   firstPublishDate: z.string().nullable(),
   coverImageUrl: z.string().nullable(),

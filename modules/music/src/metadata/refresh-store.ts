@@ -1,4 +1,4 @@
-import { and, eq, gte, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { DatePrecision } from '@mediarr/shared';
 
@@ -28,9 +28,12 @@ export interface MusicRefreshStore {
   /**
    * Every album with a MusicBrainz release-group id, in title order. With
    * `cutoffDay` (YYYY-MM-DD, #596 review's daily scope) only the albums
-   * worth a daily look: the ones with no release date, or with one on or
-   * after the cutoff — a date in the future or a recent one can still be
-   * corrected. The albums with an older date wait for the full sweep.
+   * worth a daily look: the ones with no release date, or with one whose
+   * period reaches the cutoff — a date in the future or a recent one can
+   * still be corrected, and a month- or year-precision date counts as its
+   * period's last day, so an album announced for "2027" stays in the
+   * daily scope until that year is over (#596 review). The albums with an
+   * older date wait for the full sweep.
    */
   listAlbumsWithReleaseGroup(cutoffDay?: string): Promise<MusicRefreshRow[]>;
   /**
@@ -53,10 +56,22 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
       // carries that: and() drops the undefined when there is no cutoff.
       const conditions: Array<SQL | undefined> = [isNotNull(schema.musicAlbums.releaseGroupId)];
       if (cutoffDay !== undefined) {
-        // YYYY-MM-DD strings sort chronologically, so the bound compares
-        // directly; the dateless albums are always in scope.
+        // A month- or year-precision date is stored as the first day of
+        // its period (#596 review): an album announced for "2027" sits as
+        // 2027-01-01 and would leave the daily scope on January 15 — the
+        // full date would never be fetched when it is announced, and
+        // nothing starts the full refresh by itself. The cutoff therefore
+        // compares with the END of the period the precision names — the
+        // year's or the month's last day — not the stored first day. A
+        // day-precision date, or any other precision value, compares as
+        // the day itself; the dateless albums are always in scope.
+        const periodEnd = sql`case
+          when ${schema.musicAlbums.firstReleasePrecision} = 'year' then (date_trunc('year', ${schema.musicAlbums.firstReleaseDate}) + interval '1 year' - interval '1 day')::date
+          when ${schema.musicAlbums.firstReleasePrecision} = 'month' then (date_trunc('month', ${schema.musicAlbums.firstReleaseDate}) + interval '1 month' - interval '1 day')::date
+          else ${schema.musicAlbums.firstReleaseDate}
+        end`;
         conditions.push(
-          or(isNull(schema.musicAlbums.firstReleaseDate), gte(schema.musicAlbums.firstReleaseDate, cutoffDay)),
+          or(isNull(schema.musicAlbums.firstReleaseDate), gte(periodEnd, cutoffDay)),
         );
       }
       const rows = await db

@@ -1,4 +1,4 @@
-import { parsePreciseDate } from '@mediarr/shared';
+import { parsePreciseDate, type PreciseDate } from '@mediarr/shared';
 import {
   BooksMetadataError,
   type BooksMetadataErrorReason,
@@ -32,8 +32,12 @@ const MAX_FAILURES_IN_A_ROW = 3;
  *
  *  - editions with an OpenLibrary key are fetched by it;
  *  - editions the library knows only by ISBN are fetched by the ISBN, and
- *    the key the lookup finds is stored with the date;
- *  - books without edition rows take their date from their work.
+ *    the key the lookup finds is stored with the date — but reprints
+ *    repeat ISBNs, so an edition whose key another edition already holds
+ *    takes the date alone (#596 review);
+ *  - books without edition rows take their date from their work's
+ *    editions (#596 review): the work's own first_publish_date is empty
+ *    for nearly every work, the editions' are not.
  *
  * Scope: every edition and work-matched book — NOT gated on monitored, like
  * the music refresh and the movie refresh (#36). One lookup per title; the
@@ -74,8 +78,10 @@ export interface BooksMetadataRefreshOptions {
   /**
    * The daily scope (#596 review): a YYYY-MM-DD cutoff — only the titles
    * worth a daily look are asked for: the ones with no publish date, or
-   * with one on or after the cutoff (a future or recent date can still be
-   * corrected). The titles with an older date wait for the full sweep.
+   * with one whose period reaches the cutoff (a future or recent date can
+   * still be corrected; a month- or year-precision date counts as its
+   * period's last day, so a date known as "2027" stays in scope until the
+   * year is over). The titles with an older date wait for the full sweep.
    * Absent: the full sweep asks for every title.
    */
   cutoffDay?: string;
@@ -99,6 +105,45 @@ interface TaskOutcome {
   refreshed: boolean;
   /** The row received a written value. */
   updated: boolean;
+}
+
+/**
+ * The publish date of a book without editions (#596 review): the earliest
+ * FULL date among the work's editions — but an edition with only a year or
+ * a month earlier than that one means the book came out before, so that
+ * one is returned with its precision instead, and a reprint of an old book
+ * is not shown as new. Only partial dates among them: the earliest, at its
+ * precision. Nothing parseable: null — a successful run writes the null
+ * pair, and the dateless book stays out of the calendar rather than
+ * landing on a guessed day.
+ *
+ * Stored dates are the first day of their period (year → 01-01, month →
+ * -01), so comparing them as YYYY-MM-DD strings compares the periods'
+ * starts; a partial that ties the earliest full date is not earlier than
+ * it, and the full — the more precise — date wins.
+ */
+function pickEarliestPublishDate(rawDates: readonly unknown[]): PreciseDate | null {
+  let earliestFull: PreciseDate | null = null;
+  let earliestPartial: PreciseDate | null = null;
+  for (const raw of rawDates) {
+    const precise = parsePreciseDate(raw);
+    if (precise === null) continue;
+    const current = precise.precision === 'day' ? earliestFull : earliestPartial;
+    if (current === null || precise.date < current.date) {
+      if (precise.precision === 'day') {
+        earliestFull = precise;
+      } else {
+        earliestPartial = precise;
+      }
+    }
+  }
+  if (earliestFull === null) {
+    return earliestPartial;
+  }
+  if (earliestPartial !== null && earliestPartial.date < earliestFull.date) {
+    return earliestPartial;
+  }
+  return earliestFull;
 }
 
 async function refreshTask(
@@ -137,11 +182,13 @@ async function refreshTask(
       return { edition: true, refreshed: true, updated };
     }
     case 'bookWork': {
-      const meta = await provider.getWork(task.workKey);
-      if (meta === null) {
-        return { edition: false, refreshed: false, updated: false };
-      }
-      const precise = parsePreciseDate(meta.firstPublishDate);
+      // The work's own first_publish_date is empty for nearly every work
+      // (the #596 data check: a full date for 0 of 12), so the date comes
+      // from the work's editions (#596 review) — and a work OpenLibrary
+      // no longer knows answers not_found, which counts as this book's
+      // failure like any other provider error.
+      const editions = await provider.getWorkEditions(task.workKey);
+      const precise = pickEarliestPublishDate(editions.map((edition) => edition.publishDate));
       const updated = await store.updateBookPublishDate(task.id, task.workKey, {
         publishDate: precise?.date ?? null,
         publishPrecision: precise?.precision ?? null,
