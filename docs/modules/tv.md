@@ -21,6 +21,13 @@ on top, and tells you what aired, what is missing, and what to look for.
 - Episodes track their file state from the synced media-server items; an
   episode whose file disappears in Jellyfin/Plex stops counting as present.
 
+## Watching
+
+**Play** next to an episode opens the video player, and **Resume** goes on where
+you stopped. At the top of a series, the button starts the episode you are at.
+The keys and the formats that play are those of
+[movies](/modules/movies#watching).
+
 ## Calendar and missing
 
 - **Calendar** — episodes that aired (or will air) in a window, up to 366

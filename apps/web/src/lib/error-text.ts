@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { WANTED_GET_REASON, type WantedGetReason } from '@mediarr/shared';
 import { ApiError } from './api';
+import { UnplayableError } from './unplayable-error';
 
 /** What the server's static reason codes mean, for the controls of a title. */
 
@@ -34,6 +35,49 @@ export function manageErrorText(t: TFunction, error: unknown): string {
     if (error.status === 404) return t('errors.gone');
   }
   return otherErrorText(t, error);
+}
+
+/** Why a video does not play (#608). */
+export function playbackErrorText(t: TFunction, error: unknown): string {
+  if (error instanceof UnplayableError) return t('play.failed.browser');
+  if (error instanceof ApiError) {
+    switch (errorCode(error)) {
+      case 'not_found':
+        return t('errors.gone');
+      case 'no_file':
+        return t('play.failed.noFile');
+      case 'file_gone':
+        return t('play.failed.fileGone');
+      case 'file_unreadable':
+        return t('play.failed.damaged');
+      case 'format_not_supported':
+        return t('play.failed.format');
+      case 'tool_missing':
+        return t('play.failed.toolMissing');
+      case 'file_unreachable':
+        return t('play.failed.unreachable');
+      // From here on, only admins are told.
+      case 'file_outside_root_folder':
+        return t('play.failed.outsideFolders');
+      case 'file_not_found':
+      case 'not_a_file':
+        return t('play.failed.notThere');
+      case 'file_not_readable':
+        return t('play.failed.noPermission');
+      case 'folder_unresponsive':
+      case 'folder_busy':
+        return t('play.failed.folderSilent');
+      case 'file_io_error':
+        return t('play.failed.disk');
+    }
+  }
+  return otherErrorText(t, error);
+}
+
+/** False when the same thing would happen again. */
+export function isWorthRetrying(error: unknown): boolean {
+  const code = error instanceof ApiError ? errorCode(error) : null;
+  return code === null || !['not_found', 'no_file', 'format_not_supported'].includes(code);
 }
 
 /** Why a title could not be removed from the library (#521). */
