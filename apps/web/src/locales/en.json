@@ -89,6 +89,85 @@
     "copy": "Copy",
     "dismiss": "Dismiss"
   },
+  "discover": {
+    "browse": {
+      "anyGenre": "Any genre",
+      "back": "Back to Discover",
+      "error": "Could not load these titles.",
+      "genre": "Genre",
+      "genreMovies": "{{genre}} movies",
+      "genreSeries": "{{genre}} series",
+      "loadingMore": "Loading more…",
+      "moreError": "Could not load more titles.",
+      "movies": "Movies",
+      "series": "Series",
+      "showMore": "Show more",
+      "trendingMovies": "Trending movies",
+      "trendingSeries": "Trending series",
+      "type": "Movies or series"
+    },
+    "caption": {
+      "newMovie": "New movie, out {{date}}",
+      "newSeries": "New series, starts {{date}}",
+      "scored": "{{kind}}, scored {{score}}"
+    },
+    "detail": {
+      "cast": "Cast",
+      "creator": "Creator",
+      "director": "Director",
+      "error": "Could not load this title.",
+      "hours": "{{hours}} h",
+      "hoursMinutes": "{{hours}} h {{minutes}} min",
+      "loading": "Loading title…",
+      "minutes": "{{minutes}} min",
+      "out": "Out {{date}}",
+      "scored": "Scored {{score}} by TMDB users",
+      "starts": "Starts {{date}}"
+    },
+    "empty": "There is nothing to show here right now.",
+    "everything": "Everything",
+    "genres": {
+      "error": "Could not load the genres.",
+      "title": "Browse by genre"
+    },
+    "loading": "Loading titles…",
+    "more": "Discover more",
+    "movies": "Movies",
+    "noKey": "Discover shows titles from TMDB, and TMDB is not set up on this server. Whoever runs the server can add a TMDB key.",
+    "noKeyAdmin": "Discover shows titles from TMDB, which needs a free API key. Set TMDB_API_KEY on the server and restart it.",
+    "notInLibrary": "Not in your library yet",
+    "popularMovies": {
+      "error": "Could not load the popular movies.",
+      "title": "Popular movies"
+    },
+    "popularSeries": {
+      "error": "Could not load the popular series.",
+      "title": "Popular series"
+    },
+    "searchError": "Could not search TMDB for more titles.",
+    "seeAll": "See all",
+    "seeAllOf": "See all: {{row}}",
+    "series": "TV",
+    "status": {
+      "available": "In your library",
+      "missing": "In your library, no file yet",
+      "new": "Not in your library yet",
+      "notReleased": "In your library, not released yet",
+      "partly": "Partly in your library"
+    },
+    "title": "Discover",
+    "tmdb": "Titles, pictures and scores come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
+    "trending": {
+      "error": "Could not load the trending titles.",
+      "featured": "Trending this week. {{facts}}",
+      "title": "Trending this week"
+    },
+    "upcoming": {
+      "error": "Could not load the titles that are coming soon.",
+      "title": "Coming soon"
+    },
+    "view": "Discover view"
+  },
   "errors": {
     "clientRefused": "The download client didn’t accept this release. Check the client in Settings, under Infrastructure.",
     "gone": "This is no longer in your library.",
@@ -192,6 +271,10 @@
     "recentSeries": {
       "error": "Could not load the recently added series.",
       "title": "Recently added series"
+    },
+    "somethingNew": {
+      "error": "Could not load the trending titles.",
+      "title": "Discover something new"
     },
     "title": "Home"
   },
@@ -971,6 +1054,7 @@
     "youHave": "You have {{have}} of {{total}} monitored {{unit}}"
   },
   "title": {
+    "castAndCrew": "Cast and crew",
     "details": {
       "defaultProfile": "Default profile",
       "folder": "Folder",
@@ -982,8 +1066,11 @@
     "goTo": "Go to {{name}}",
     "inLibrary": "In your library",
     "manage": "Manage",
+    "moreLikeThis": "More like this",
     "needsIdentify": "Needs identify",
-    "notMonitored": "Not monitored"
+    "newTab": "(opens in a new tab)",
+    "notMonitored": "Not monitored",
+    "watchTrailer": "Watch trailer"
   },
   "tv": {
     "calendar": "Calendar",

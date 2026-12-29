@@ -8,6 +8,7 @@ import { PagedRows } from '../components/PagedRows';
 import { PosterTile } from '../components/PosterTile';
 import { TileGrid } from '../components/TileGrid';
 import { WantedList, WantedRow } from '../components/WantedList';
+import { NewTitles } from '../components/DiscoverRow';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useViewParam } from '../lib/list-params';
@@ -73,6 +74,7 @@ function Library() {
           </TileGrid>
         )}
       </PagedRows>
+      {library.q === '' && <NewTitles type="movie" />}
     </>
   );
 }

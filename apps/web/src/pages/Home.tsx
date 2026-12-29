@@ -11,11 +11,13 @@ import type {
 import { buttonClass } from '../components/Button';
 import { InfoIcon } from '../components/icons';
 import { PosterTile, type TileShape } from '../components/PosterTile';
+import { DiscoverRow } from '../components/DiscoverRow';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TileRow } from '../components/TileRow';
 import { TitleLink } from '../components/TitleLink';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { DISCOVER_PATH, isNew, useTrending } from '../lib/discover';
 import { usePageTitle } from '../lib/page-title';
 import { kindText, titleAddress } from '../lib/titles';
 
@@ -132,6 +134,21 @@ function Row({
   );
 }
 
+/** Trending titles that are not in the library, with the way to the rest of Discover. */
+function SomethingNew() {
+  const { t } = useTranslation();
+  const trending = useTrending();
+  return (
+    <DiscoverRow
+      title={t('home.somethingNew.title')}
+      more={{ to: DISCOVER_PATH, text: t('discover.more') }}
+      query={trending}
+      error={t('home.somethingNew.error')}
+      show={isNew}
+    />
+  );
+}
+
 /** Before there is anything to show: what an admin can do about it, if anything. */
 function EmptyLibrary({ needsMediaServer }: { needsMediaServer: boolean }) {
   const { t } = useTranslation();
@@ -185,18 +202,23 @@ export default function Home() {
       </div>
     );
   }
+  const row = (row: HomeResponseDto['rows'][number]) => (
+    <Row
+      key={row.id}
+      row={row}
+      onRetry={() => void home.refetch()}
+      isRetrying={home.isFetching}
+    />
+  );
+  // What is new goes after the series and movies, which it is about.
+  const isVideo = ({ id }: { id: HomeRowId }) => id === 'recent-series' || id === 'recent-movies';
   return (
     // The rows and the picture run to both edges of the page.
     <div className="-mx-gutter space-y-9">
       {featured ? <Featured title={featured} /> : <h1 className="sr-only">{t('home.title')}</h1>}
-      {rows.map((row) => (
-        <Row
-          key={row.id}
-          row={row}
-          onRetry={() => void home.refetch()}
-          isRetrying={home.isFetching}
-        />
-      ))}
+      {rows.filter(isVideo).map(row)}
+      <SomethingNew />
+      {rows.filter((other) => !isVideo(other)).map(row)}
     </div>
   );
 }

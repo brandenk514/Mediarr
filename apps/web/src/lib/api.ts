@@ -21,6 +21,10 @@ import type {
   CreateApiTokenRequest,
   CreateApiTokenResponse,
   CreateUserRequest,
+  DiscoverGenresDto,
+  DiscoverPageDto,
+  DiscoverTitleDetailDto,
+  DiscoverTitleType,
   DownloadAcquisitionDefaults,
   DownloadAcquisitionDefaultsRequest,
   DownloadClientDto,
@@ -183,6 +187,18 @@ function listParams({ q, limit, offset }: ListQuery): string {
   return params.size === 0 ? '' : `?${params}`;
 }
 
+function discoverPath(
+  path: string,
+  query: Record<string, string | number | undefined> = {},
+): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(name, String(value));
+  }
+  const search = params.toString();
+  return `/api/v1/modules/discover/${path}${search && `?${search}`}`;
+}
+
 export const api = {
   health: () => request<HealthResponse>('/api/v1/health'),
   /** Everything on Home (#587). */
@@ -190,6 +206,20 @@ export const api = {
   /** The titles in the library that match, of every kind (#588). */
   search: (q: string, signal?: AbortSignal) =>
     request<SearchResponseDto>(`/api/v1/search?${new URLSearchParams({ q })}`, { signal }),
+  /** Titles from TMDB, in the library or not (#341). Without a type, movies and series. */
+  discoverTrending: (type?: DiscoverTitleType, page = 1) =>
+    request<DiscoverPageDto>(discoverPath('trending', { type, page })),
+  discoverUpcoming: (type?: DiscoverTitleType) =>
+    request<DiscoverPageDto>(discoverPath('upcoming', { type })),
+  discoverBrowse: (type: DiscoverTitleType, genre?: number, page = 1) =>
+    request<DiscoverPageDto>(discoverPath('browse', { type, genre, page })),
+  discoverSearch: (q: string, signal?: AbortSignal) =>
+    request<DiscoverPageDto>(discoverPath('search', { q }), { signal }),
+  discoverGenres: () => request<DiscoverGenresDto>(discoverPath('genres')),
+  discoverTitle: (type: DiscoverTitleType, tmdbId: string) =>
+    request<DiscoverTitleDetailDto>(
+      discoverPath(`titles/${type}/${encodeURIComponent(tmdbId)}`),
+    ),
   me: () => request<{ user: UserDto }>(ME_PATH),
   login: (body: LoginRequest) =>
     request<{ user: UserDto }>('/api/v1/auth/login', {

@@ -27,6 +27,8 @@ export type PopUpTitle = (WideArtwork | Cover) & {
   title: string;
   /** The one main action, such as Play or Get. */
   action?: ReactNode;
+  /** On another site; opens in a new tab. */
+  trailerUrl?: string | null;
   /** What became of the action, below it. */
   actionNote?: ReactNode;
   /** Whether it can be watched and what is wrong, if anything. */
@@ -130,6 +132,7 @@ export function TitlePopUp({
   onUnknown: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const close = useClosePopUp();
   const name = title?.title ?? kind;
   usePageTitle(name);
@@ -159,6 +162,17 @@ export function TitlePopUp({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                 {title.action}
                 <p className="font-semibold">{title.status}</p>
+                {title.trailerUrl && (
+                  <a
+                    href={title.trailerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`${buttonClass()} sm:ml-auto`}
+                  >
+                    {t('title.watchTrailer')}
+                    <span className="sr-only">{t('title.newTab')}</span>
+                  </a>
+                )}
               </div>
               {title.actionNote}
             </div>

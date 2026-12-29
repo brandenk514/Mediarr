@@ -98,6 +98,7 @@ describe('Shell top bar', () => {
       'Skip to content',
       'Mediarr home',
       'Home',
+      'Discover',
       'TV',
       'Movies',
       'Music',
@@ -117,6 +118,7 @@ describe('Shell top bar', () => {
   });
 
   it.each([
+    ['Discover', '/discover'],
     ['TV', '/tv'],
     ['Movies', '/movies'],
     ['Music', '/music'],
