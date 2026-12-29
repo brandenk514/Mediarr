@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import type { MovieLibraryDetailDto } from '@mediarr/shared';
+import type { MovieLibraryDetailDto, ProgressTitleDto } from '@mediarr/shared';
 import { Button } from '../components/Button';
 import { ErrorMessage } from '../components/Message';
 import { Tabs } from '../components/Tabs';
 import { useGetButton } from '../components/GetButton';
+import { PlayLink } from '../components/PlayLink';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitleExtras } from '../components/TitleExtras';
 import { TitlePopUp } from '../components/TitlePopUp';
@@ -14,13 +15,20 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { manageErrorText } from '../lib/error-text';
 import { qualityBadgeText } from '../lib/media-helpers';
+import { timeLeftText } from '../lib/play-time';
 import { useTitleExtras } from '../lib/discover';
 import { kindText } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { MovieManage } from './MovieManage';
 
-function statusText(t: TFunction, movie: MovieLibraryDetailDto): string {
+function statusText(
+  t: TFunction,
+  movie: MovieLibraryDetailDto,
+  progress: ProgressTitleDto | undefined,
+): string {
   const parts = [movie.filePath === null ? t('movie.noFile') : t('title.inLibrary')];
+  const timeLeft = timeLeftText(t, progress);
+  if (timeLeft !== null) parts.unshift(timeLeft);
   if (movie.tmdbId === null) parts.push(t('title.needsIdentify'));
   if (!movie.monitored) parts.push(t('title.notMonitored'));
   return parts.join(' · ');
@@ -121,6 +129,22 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
   const isMissing =
     movie?.filePath === null && movie.mediaItemId === null;
 
+  const hasFile = movie !== undefined && movie.filePath !== null;
+  const progress = useQuery({
+    queryKey: ['progress', 'movie', id],
+    queryFn: () => api.titleProgress('movie', id),
+    enabled: hasFile,
+  });
+  // Not before it is known which of the two it says.
+  const play = hasFile && !progress.isPending && (
+    <PlayLink
+      title={{ type: 'movie', id }}
+      name={movie.title}
+      isStarted={(progress.data?.positionMs ?? null) !== null}
+      isMain
+    />
+  );
+
   const extras = useTitleExtras('movie', movie?.tmdbId);
 
   return (
@@ -132,10 +156,10 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
           title: movie.title,
           artwork: movie.backdropUrlLarge,
           poster: movie.posterUrl,
-          action: isMissing && get.button,
+          action: isMissing ? get.button : play,
           actionNote: isMissing && get.note,
           trailerUrl: extras?.trailerUrl,
-          status: statusText(t, movie),
+          status: statusText(t, movie, progress.data),
           overview: movie.overview,
           facts: [
             kindText(t, 'movie', movie.year),

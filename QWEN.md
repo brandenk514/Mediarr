@@ -91,6 +91,11 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   belongs.
   Read media files with the `read()` of `MediaFileAccess.open()`, and close them
   with its `close()`: both take their turn at the `FsGate`.
+- **Video player (#608)**: `apps/web/src/pages/Watch.tsx` is the player,
+  at `/watch/…` over the page it was opened from (`lib/watch.ts`), and
+  `lib/video-player.ts` does the work: session, position, and starting over
+  after a lost connection. Link to it with `PlayLink`. Every player calls
+  `takeOver` of `lib/now-playing.ts` when it starts, so that only one plays.
 - **Progress (#607)**: `apps/server/src/progress/` holds what each user watched
   and read, under `/api/v1/progress`. The rules for one title are in `rules.ts`;
   what to continue is SQL in `store.ts`. A row belongs to a title, never to a

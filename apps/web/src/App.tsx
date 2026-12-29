@@ -12,6 +12,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
 import { CoveredContext, NewEntryContext, popUpAt } from './lib/pop-up';
+import { watchAt } from './lib/watch';
 import Shell from './pages/Shell';
 import Home from './pages/Home';
 import Discover from './pages/Discover';
@@ -44,6 +45,7 @@ import BookDetail from './pages/BookDetail';
 import Search from './pages/Search';
 import Statistics from './pages/Statistics';
 import NotFound from './pages/NotFound';
+import Watch from './pages/Watch';
 import SignIn from './pages/SignIn';
 
 const queryClient = new QueryClient({
@@ -62,17 +64,23 @@ const queryClient = new QueryClient({
 // module. The stub mechanism stays for future roadmap modules.
 const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
 
-/** The page for the address, with a title's pop-up over it (`lib/pop-up.ts`). */
+/**
+ * The page for the address, with a title's pop-up over it (`lib/pop-up.ts`),
+ * and the video player over both (`lib/watch.ts`).
+ */
 function Pages() {
-  const location = useLocation();
-  const isNewEntry = useNavigationType() !== 'POP';
+  const current = useLocation();
+  const watch = watchAt(current);
+  // Below the player, everything stays as it was.
+  const location = watch?.below ?? current;
+  const isNewEntry = useNavigationType() !== 'POP' && watch === null;
   // The history entry whose title turned out not to exist.
   const [unknown, setUnknown] = useState<string>();
   const popUp = location.key === unknown ? null : popUpAt(location);
   const onUnknown = () => setUnknown(location.key);
   return (
     <NewEntryContext value={isNewEntry}>
-      <CoveredContext value={popUp !== null}>
+      <CoveredContext value={popUp !== null || watch !== null}>
         {/* Always with a location: adding one later would reset the page. An
             unknown title has no route here, so it shows "not found". */}
         <Routes location={popUp?.page ?? location}>
@@ -121,16 +129,19 @@ function Pages() {
           </Route>
         </Routes>
       </CoveredContext>
-      {popUp && (
-        <Routes>
-          <Route path="discover/movie/:id" element={<DiscoverTitle type="movie" onUnknown={onUnknown} />} />
-          <Route path="discover/series/:id" element={<DiscoverTitle type="series" onUnknown={onUnknown} />} />
-          <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
-          <Route path="tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
-          <Route path="music/albums/:id" element={<AlbumDetail onUnknown={onUnknown} />} />
-          <Route path="books/books/:id" element={<BookDetail onUnknown={onUnknown} />} />
-        </Routes>
-      )}
+      <CoveredContext value={watch !== null}>
+        {popUp && (
+          <Routes location={location}>
+            <Route path="discover/movie/:id" element={<DiscoverTitle type="movie" onUnknown={onUnknown} />} />
+            <Route path="discover/series/:id" element={<DiscoverTitle type="series" onUnknown={onUnknown} />} />
+            <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
+            <Route path="tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
+            <Route path="music/albums/:id" element={<AlbumDetail onUnknown={onUnknown} />} />
+            <Route path="books/books/:id" element={<BookDetail onUnknown={onUnknown} />} />
+          </Routes>
+        )}
+      </CoveredContext>
+      {watch && <Watch key={watch.title.id} title={watch.title} />}
     </NewEntryContext>
   );
 }

@@ -56,6 +56,11 @@
   overflow: hidden;
 }
 
+/* The video player covers the space of the scroll bar as well. */
+:root:has(dialog[data-fills-window]:modal) {
+  scrollbar-gutter: auto;
+}
+
 @layer base {
   :focus-visible {
     outline: 3px solid var(--color-ink);

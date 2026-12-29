@@ -2,11 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { TvSeriesSeasonEpisodeDto, TvSeriesSummaryDto } from '@mediarr/shared';
+import type {
+  ProgressSeriesDto,
+  TvSeriesSeasonEpisodeDto,
+  TvSeriesSummaryDto,
+} from '@mediarr/shared';
 import { ArtworkImage } from '../components/ArtworkImage';
 import { Button } from '../components/Button';
 import { CompactSelect } from '../components/fields';
 import { useGetButton } from '../components/GetButton';
+import { PlayLink } from '../components/PlayLink';
 import { INITIAL_CLASS } from '../components/PosterTile';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { api } from '../lib/api';
@@ -16,6 +21,20 @@ import { qualityBadgeText } from '../lib/media-helpers';
 /** How many episodes show at first, and how many more are not worth a button. */
 const FIRST_EPISODES = 10;
 const FEW_MORE = 3;
+
+/** What the user watched of a series; undefined until it is known. */
+export function useSeriesProgress(seriesId: string): ProgressSeriesDto | undefined {
+  return useQuery({
+    queryKey: ['progress', 'series', seriesId],
+    queryFn: () => api.seriesProgress(seriesId),
+  }).data;
+}
+
+/** Whether the user is in the middle of an episode. */
+export function isStarted(progress: ProgressSeriesDto | undefined, episodeId: string): boolean {
+  const state = progress?.episodes.find((episode) => episode.episodeId === episodeId);
+  return state !== undefined && state.positionMs !== null;
+}
 
 function seasonName(t: TFunction, number: number): string {
   return number === 0 ? t('series.episodes.specials') : t('series.episodes.season', { number });
@@ -57,6 +76,7 @@ function EpisodeRow({
     { module: 'tv', id: episode.episodeId, name: title ?? numbered },
     'accent',
   );
+  const progress = useSeriesProgress(series.id);
   return (
     <li tabIndex={-1} className="flex items-center gap-3 py-3 sm:gap-4">
       <span aria-hidden="true" className="w-7 shrink-0 text-center text-lg text-ink-soft">
@@ -98,6 +118,18 @@ function EpisodeRow({
         {state === 'missing' && get.note}
       </div>
       {state === 'missing' && get.button}
+      {state === 'inLibrary' && (
+        <PlayLink
+          title={{
+            type: 'episode',
+            id: episode.episodeId,
+            seriesId: series.id,
+            seasonNumber: episode.seasonNumber,
+          }}
+          name={title ?? numbered}
+          isStarted={isStarted(progress, episode.episodeId)}
+        />
+      )}
     </li>
   );
 }
