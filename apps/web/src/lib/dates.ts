@@ -10,3 +10,15 @@ export function dateText(isoDate: string, language: string): string {
 export function dateTimeText(isoTime: string, language: string): string {
   return new Date(isoTime).toLocaleString(language, { dateStyle: 'long', timeStyle: 'short' });
 }
+
+/**
+ * A UTC calendar month in short words: "Jul". The statistics charts key
+ * their months as "YYYY-MM" (#260), so the first instant of the month is
+ * the only day the label needs.
+ */
+export function monthText(month: string, language: string): string {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString(language, {
+    month: 'short',
+    timeZone: 'UTC',
+  });
+}
