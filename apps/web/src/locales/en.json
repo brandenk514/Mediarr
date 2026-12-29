@@ -484,6 +484,81 @@
         "title": "Library jobs"
       }
     },
+    "backups": {
+      "confirm": {
+        "text": "This can’t be undone. Your library isn’t affected.",
+        "title": "Delete the backup of {{date}}?"
+      },
+      "create": "Back up now",
+      "delete": "Delete",
+      "deleted": "Deleted the backup of {{date}}.",
+      "deleteNamed": "Delete the backup of {{date}}",
+      "description": "A backup is a copy of everything Mediarr keeps in its database: your library, users and settings. Your media files are not in it.",
+      "download": "Download",
+      "downloadNamed": "Download the backup of {{date}}",
+      "empty": "There are no backups yet.",
+      "error": "Could not load your backups.",
+      "facts": {
+        "manual": "made by hand",
+        "noVersion": "version unknown",
+        "scheduled": "made by the schedule",
+        "version": "Mediarr {{version}}"
+      },
+      "failure": {
+        "busy": "Another backup was already running.",
+        "diskFull": "The disk is full.",
+        "dump": "The database could not be copied. The server log says more.",
+        "missing": "The pg_dump program is missing on the server.",
+        "other": "The server log says more.",
+        "storage": "Mediarr can’t write to the backup folder. Check the backups volume in compose.yml.",
+        "version": "The database server is newer than Mediarr’s backup tool. Update Mediarr."
+      },
+      "gone": "The backup of {{date}} no longer exists.",
+      "key": {
+        "text": "It’s in the .env file, not in a backup. Without it, a restored backup can’t use the passwords and API keys you saved in Mediarr.",
+        "title": "Keep your CREDENTIAL_KEY somewhere else."
+      },
+      "last": {
+        "failed": "The backup of {{date}} failed.",
+        "failedScheduled": "The scheduled backup of {{date}} failed.",
+        "ok": "The last backup was made on {{date}}."
+      },
+      "loading": "Loading your backups…",
+      "more": "Show {{total}} more",
+      "newer": "Made by a newer Mediarr. Update this one before you restore it.",
+      "newerCompatible": "Made by a newer Mediarr. You can restore it without an update.",
+      "notMounted": "The backup folder isn’t on a volume of its own, so an update of the Mediarr container deletes your backups. Add the backups volume to compose.yml.",
+      "older": "Made by an older Mediarr. It’s brought up to date when you restore it.",
+      "queued": "The backup starts as soon as another job is done. You can leave this page.",
+      "running": "Mediarr is making a backup. You can leave this page.",
+      "safe": {
+        "contents": "A backup holds password hashes and encrypted passwords and API keys. Keep downloaded ones where only you can get to them.",
+        "disk": "If the backups are on the same disk as the database, one broken disk takes both. Download one now and then and keep it on another device.",
+        "restore": "You restore a backup on the server, with a command.",
+        "steps": "Read the steps",
+        "title": "Storing and restoring"
+      },
+      "schedule": {
+        "daily": "Every day",
+        "day": "Day",
+        "description": "Mediarr can make backups by itself.",
+        "error": "Could not load the schedule.",
+        "keep": "How many to keep",
+        "keepError": "Enter a whole number of 1 or more.",
+        "keepHint": "Older scheduled backups are deleted after the next one succeeds. Those made by hand always stay.",
+        "loading": "Loading the schedule…",
+        "off": "Off",
+        "save": "Save schedule",
+        "saved": "The schedule is saved.",
+        "time": "Time",
+        "timeError": "Enter a time.",
+        "timeHint": "On the server’s clock, which is set to {{timeZone}}.",
+        "title": "Schedule",
+        "weekly": "Every week",
+        "when": "Automatic backups"
+      },
+      "title": "Backups"
+    },
     "discardChanges": {
       "body": "You have unsaved changes. Closing now loses them.",
       "discard": "Discard changes",
@@ -692,6 +767,7 @@
     "pageTitles": {
       "account": "Account · Settings",
       "activity": "Activity · Settings",
+      "backups": "Backups · Settings",
       "books": "Books · Settings",
       "general": "General · Settings",
       "infrastructure": "Infrastructure · Settings",
@@ -704,6 +780,7 @@
     "sections": {
       "account": "Account",
       "activity": "Activity",
+      "backups": "Backups",
       "general": "General",
       "infrastructure": "Infrastructure",
       "users": "Users"

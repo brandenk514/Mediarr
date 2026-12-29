@@ -3673,6 +3673,24 @@ export const BACKUP_DTO = z.object({
 export type BackupDto = z.infer<typeof BACKUP_DTO>;
 
 /**
+ * A backup's version next to the running one (#571); unknown without a
+ * manifest. The restore command refuses only 'newer', which has a newer
+ * database schema; 'newer_compatible' is a newer release with the same schema.
+ */
+export const BACKUP_VERSION_MATCH = z.enum([
+  'same',
+  'older',
+  'newer',
+  'newer_compatible',
+  'unknown',
+]);
+export type BackupVersionMatch = z.infer<typeof BACKUP_VERSION_MATCH>;
+
+/** One backup in the list of the admin API. */
+export const BACKUP_LIST_ITEM_DTO = BACKUP_DTO.extend({ versionMatch: BACKUP_VERSION_MATCH });
+export type BackupListItemDto = z.infer<typeof BACKUP_LIST_ITEM_DTO>;
+
+/**
  * What a backup contains — and the one thing it cannot (#568): the dump
  * carries password hashes and CREDENTIAL_KEY-encrypted credentials, but
  * never the key itself. The API states this so the settings section
@@ -3710,10 +3728,14 @@ export type BackupLastResultDto = z.infer<typeof BACKUP_LAST_RESULT_DTO>;
  */
 export const BACKUP_STATUS_DTO = z.object({
   running: z.boolean(),
+  /** One was asked for and has not ended: it waits for a free worker, or runs. */
+  queued: z.boolean(),
   /** The last finished attempt; null when none ran or its record is unreadable. */
   lastResult: BACKUP_LAST_RESULT_DTO.nullable(),
   /** Static warning codes, e.g. backup_dir_not_mounted. */
   warnings: z.array(z.string()),
+  /** The time zone that the schedule's time is in, e.g. 'UTC'. */
+  timeZone: z.string(),
 });
 export type BackupStatusDto = z.infer<typeof BACKUP_STATUS_DTO>;
 

@@ -118,7 +118,6 @@ export function createBackupJob(
     const origin: BackupOrigin = job?.data?.origin === 'scheduled' ? 'scheduled' : 'manual';
     try {
       await deps.service.create(origin);
-      await record(true, null, origin);
       if (origin === 'scheduled') {
         // The slot is spent even if the dump itself was slow: the catch-up
         // must not re-run it at the next boot.
@@ -136,6 +135,9 @@ export function createBackupJob(
           );
         }
       }
+      // Last: the settings page reads the list again when this result changes
+      // (#571), and must not get backups that retention is about to remove.
+      await record(true, null, origin);
     } catch (error) {
       if (error instanceof BackupError && error.code === 'backup_in_progress') {
         if (origin === 'scheduled') {

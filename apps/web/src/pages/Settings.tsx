@@ -2,9 +2,8 @@
 // the side — a wrapping row of chips on phones — with the section's content at
 // the right. The routes and their addresses are unchanged; the module tabs
 // derive from the server module registry minus the hidden modules (#166), and
-// the list is derived, so later slices (#269 System, #571
-// Backups) add sections without touching this
-// layout. Non-admins see General and their account only: the admin sections
+// the list is derived, so later slices (#269 System) add sections without
+// touching this layout. Non-admins see General and their account only: the admin sections
 // stay reachable by address, where their own gates answer.
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -33,6 +32,7 @@ export default function Settings() {
     { path: 'general', label: t('settings.sections.general'), adminOnly: false },
     { path: 'infrastructure', label: t('settings.sections.infrastructure'), adminOnly: true },
     { path: 'activity', label: t('settings.sections.activity'), adminOnly: true },
+    { path: 'backups', label: t('settings.sections.backups'), adminOnly: true },
     {
       path: 'users',
       label: isAdmin ? t('settings.sections.users') : t('settings.sections.account'),

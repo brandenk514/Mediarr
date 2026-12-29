@@ -92,6 +92,7 @@ across module pages:
 | **General** | module visibility (#166), API tokens, system health with the version and API prefix |
 | **Infrastructure** | media servers, libraries, root folders, indexers, download clients, download import |
 | **Activity** | what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
+| **Backups** | the backups with download and delete, their schedule, and what to know before a restore (#571) |
 | **Users** | every user with their role and password (#599); for anyone but an admin it is called **Account** and shows only themselves |
 | **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
 

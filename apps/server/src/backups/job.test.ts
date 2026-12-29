@@ -229,6 +229,10 @@ describe('createBackupJob schedule behaviors (#570)', () => {
       'backup-20261222T160000Z.dump',
       'backup-20261221T160000Z.dump',
     ]);
+    // The settings page reads the list again once the result is there (#571).
+    expect(f.set.mock.invocationCallOrder[0]).toBeGreaterThan(
+      f.remove.mock.invocationCallOrder.at(-1) ?? Infinity,
+    );
   });
 
   it('takes a lowered keep count at the next good backup, not before', async () => {
