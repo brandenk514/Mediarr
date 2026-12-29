@@ -6,11 +6,13 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import type { TvSeriesSummaryDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
 import { TitleDetails } from '../components/TitleDetails';
+import { TitleExtras } from '../components/TitleExtras';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dateText } from '../lib/dates';
 import { qualityBadgeText } from '../lib/media-helpers';
+import { useTitleExtras } from '../lib/discover';
 import { IDENTIFY_PARAM, SEASON_PARAM, kindText } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { TvEpisodes } from './TvEpisodes';
@@ -119,6 +121,8 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
   const series = detail.data;
   useFollowGets('tv');
 
+  const extras = useTitleExtras('series', series?.tmdbId);
+
   return (
     <TitlePopUp
       key={id}
@@ -128,6 +132,7 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
           title: series.title,
           artwork: series.backdropUrlLarge,
           poster: series.posterUrl,
+          trailerUrl: extras?.trailerUrl,
           status: statusText(t, series),
           overview: series.overview,
           facts: [
@@ -148,6 +153,7 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
       onUnknown={onUnknown}
     >
       {series && <SeriesTabs series={series} />}
+      {extras && <TitleExtras title={extras} />}
     </TitlePopUp>
   );
 }

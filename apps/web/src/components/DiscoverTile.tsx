@@ -1,0 +1,31 @@
+import { useTranslation } from 'react-i18next';
+import type { DiscoverTitleDto } from '@mediarr/shared';
+import { captionText, discoverAddress, isNew, statusText } from '../lib/discover';
+import { PosterTile } from './PosterTile';
+
+/** A title from TMDB (#342). Says below it when the library has it already. */
+export function DiscoverTile({ title }: { title: DiscoverTitleDto }) {
+  const { t, i18n } = useTranslation();
+  const { status } = title;
+  const hasFiles = status === 'available' || status === 'partly_available';
+  return (
+    <PosterTile
+      kind={title.type}
+      shape="wide"
+      title={title.title}
+      artwork={title.backdropUrl}
+      poster={title.posterUrl}
+      to={discoverAddress(title)}
+      caption={captionText(t, i18n.language, title)}
+      captionHasKind
+      dimmed={!isNew(title) && !hasFiles}
+      action={
+        !isNew(title) && (
+          <p className={`px-0.5 text-sm font-semibold ${hasFiles ? 'text-good' : 'text-ink-soft'}`}>
+            {statusText(t, status)}
+          </p>
+        )
+      }
+    />
+  );
+}

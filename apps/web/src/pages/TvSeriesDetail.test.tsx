@@ -33,6 +33,8 @@ vi.mock('../lib/api', async (importOriginal) => {
       identifySeriesTmdbId: vi.fn(),
       setSeriesQualityProfile: vi.fn(),
       qualityProfiles: vi.fn(),
+      moduleVisibility: vi.fn(),
+      discoverTitle: vi.fn(),
     },
   };
 });
@@ -179,6 +181,8 @@ beforeEach(() => {
   vi.mocked(api.setSeriesQualityProfile).mockReset();
   vi.mocked(api.qualityProfiles).mockReset();
   // Defaults: signed-in admin, a loaded detail, empty profile list and hits.
+  vi.mocked(api.moduleVisibility).mockReset().mockResolvedValue({ hidden: [] });
+  vi.mocked(api.discoverTitle).mockReset().mockRejectedValue(new ApiError(404, { error: 'not_found' }));
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture());
   vi.mocked(api.tvSeriesSeason).mockResolvedValue(season(1, [episode('1'), episode('2')]));
@@ -645,6 +649,8 @@ describe('TV series replace-match flow (issue #132)', () => {
         'Match saved. New details arrive with the next metadata refresh. Removed 2 episodes from the old match. Kept 1 episode with files.',
       ),
     ).toBeInTheDocument();
+    // Discover shows whether the library has a title, by its match.
+    await waitFor(() => expect(api.discoverTitle).toHaveBeenCalledTimes(2));
   });
 
   it('canceling the confirmation fires no mutation', async () => {

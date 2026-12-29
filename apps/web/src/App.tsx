@@ -7,6 +7,9 @@ import { AuthProvider, RequireAuth } from './lib/auth';
 import { CoveredContext, popUpAt } from './lib/pop-up';
 import Shell from './pages/Shell';
 import Home from './pages/Home';
+import Discover from './pages/Discover';
+import DiscoverBrowse from './pages/DiscoverBrowse';
+import DiscoverTitle from './pages/DiscoverTitle';
 import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
 import BooksTab from './pages/settings/BooksTab';
@@ -65,6 +68,8 @@ function Pages() {
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="search" element={<Search />} />
+            <Route path="discover" element={<Discover />} />
+            <Route path="discover/browse" element={<DiscoverBrowse />} />
             <Route path="tv" element={<Tv />} />
             <Route path="movies" element={<Movies />} />
             <Route path="music" element={<Music />} />
@@ -103,6 +108,8 @@ function Pages() {
       </CoveredContext>
       {popUp && (
         <Routes>
+          <Route path="discover/movie/:id" element={<DiscoverTitle type="movie" onUnknown={onUnknown} />} />
+          <Route path="discover/series/:id" element={<DiscoverTitle type="series" onUnknown={onUnknown} />} />
           <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
           <Route path="tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
           <Route path="music/albums/:id" element={<AlbumDetail onUnknown={onUnknown} />} />

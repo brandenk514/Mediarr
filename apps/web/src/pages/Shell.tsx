@@ -7,12 +7,14 @@ import { buttonClass } from '../components/Button';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { useLibrarySearch } from '../lib/library-search';
+import { DISCOVER_PATH, useShownTypes } from '../lib/discover';
 import { SEARCH_MAX_LENGTH } from '../lib/list-params';
 
 // No games entry until M15 lands the real module — the stub was removed
 // with #213, not hidden behind the visibility setting (#166).
 const NAV_ITEMS: (NavItem & { moduleId?: string })[] = [
   { to: '/', label: 'Home', end: true },
+  { to: DISCOVER_PATH, label: 'Discover' },
   { to: '/tv', label: 'TV', moduleId: 'tv' },
   { to: '/movies', label: 'Movies', moduleId: 'movies' },
   { to: '/music', label: 'Music', moduleId: 'music' },
@@ -33,8 +35,12 @@ export default function Shell() {
   // loads every entry shows, so the bar never flashes empty.
   const visibility = useQuery({ queryKey: ['module-visibility'], queryFn: api.moduleVisibility });
   const hidden = visibility.data?.hidden ?? [];
+  // Without movies and series, Discover has nothing to show either.
+  const hasDiscover = useShownTypes()?.length !== 0;
   const items = NAV_ITEMS.filter(
-    (item) => item.moduleId === undefined || !hidden.includes(item.moduleId),
+    (item) =>
+      (item.to !== DISCOVER_PATH || hasDiscover) &&
+      (item.moduleId === undefined || !hidden.includes(item.moduleId)),
   );
   const mainRef = useRef<HTMLElement>(null);
   const search = useLibrarySearch();

@@ -8,11 +8,13 @@ import { ErrorMessage } from '../components/Message';
 import { Tabs } from '../components/Tabs';
 import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
+import { TitleExtras } from '../components/TitleExtras';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { manageErrorText } from '../lib/error-text';
 import { qualityBadgeText } from '../lib/media-helpers';
+import { useTitleExtras } from '../lib/discover';
 import { kindText } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { MovieManage } from './MovieManage';
@@ -119,6 +121,8 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
   const isMissing =
     movie?.filePath === null && movie.mediaItemId === null;
 
+  const extras = useTitleExtras('movie', movie?.tmdbId);
+
   return (
     <TitlePopUp
       key={id}
@@ -130,6 +134,7 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
           poster: movie.posterUrl,
           action: isMissing && get.button,
           actionNote: isMissing && get.note,
+          trailerUrl: extras?.trailerUrl,
           status: statusText(t, movie),
           overview: movie.overview,
           facts: [
@@ -145,6 +150,7 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
       onUnknown={onUnknown}
     >
       {movie && <MovieTabs movie={movie} />}
+      {extras && <TitleExtras title={extras} />}
     </TitlePopUp>
   );
 }

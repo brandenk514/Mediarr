@@ -44,6 +44,7 @@ export function useFollowGets(module: WantedModule): void {
     before.current = grabbed;
     if (last === undefined || last === grabbed) return;
     void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['discover'] });
     void queryClient.invalidateQueries({ queryKey: [module] });
   }, [grabbed, module, queryClient]);
 }
