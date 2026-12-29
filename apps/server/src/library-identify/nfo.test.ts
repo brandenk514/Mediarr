@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasNfoFacts, MAX_NFO_BYTES, parseNfo } from './nfo.js';
+import { hasNfoFacts, MAX_NFO_BYTES, parseNfo, parseSeriesNfo } from './nfo.js';
 
 /**
  * The sidecar NFO parse (M25, issue #640): a textual scan with no DTD
@@ -119,5 +119,26 @@ describe('parseNfo', () => {
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(parseNfo(`<title/><year>1999</year>${'<thumb>x</thumb>'.repeat(9_000)}<tmdbid>603</tmdbid>`))
       .toEqual({ tmdbId: 603, imdbId: null, title: null, year: 1999 });
+  });
+});
+
+describe('parseSeriesNfo (#641)', () => {
+  it('reads the id of TheTVDB and the year of the first episode', () => {
+    expect(
+      parseSeriesNfo(`<tvshow>
+  <title>Doctor Who</title>
+  <originaltitle>Other</originaltitle>
+  <uniqueid type="tvdb" default="true">78804</uniqueid>
+  <uniqueid type="tmdb">57243</uniqueid>
+  <premiered>2005-03-26</premiered>
+</tvshow>`),
+    ).toEqual({ tmdbId: 57243, imdbId: null, tvdbId: '78804', title: 'Doctor Who', year: 2005 });
+  });
+
+  it('reads the older tags, and no id that is none', () => {
+    expect(parseSeriesNfo('<tvshow><tvdbid>78804</tvdbid><year>2005</year></tvshow>')).toMatchObject(
+      { tvdbId: '78804', year: 2005 },
+    );
+    expect(parseSeriesNfo('<tvshow><tvdbid>../x</tvdbid></tvshow>').tvdbId).toBeNull();
   });
 });

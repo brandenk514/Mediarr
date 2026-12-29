@@ -44,6 +44,7 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
         .filter((row) => row.title === title)
         .map((row): TvSeriesRow => ({ id: row.id })),
     ),
+    findSeriesByFiles: vi.fn(() => never()),
     createSeries: vi.fn(() => never()),
     repairSeriesTmdbId: vi.fn(() => never()),
     findSeason: vi.fn(async (seriesId: string, seasonNumber: number) => {
@@ -64,6 +65,7 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
     }),
     listEpisodeLinks: vi.fn(() => never()),
     clearEpisodeFiles: vi.fn(() => never()),
+    moveEpisodeFile: vi.fn(() => never()),
   };
   return store;
 }

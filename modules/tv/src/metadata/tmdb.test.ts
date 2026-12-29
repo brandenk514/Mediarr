@@ -384,3 +384,44 @@ describe('createTmdbClient — caching + throttling', () => {
     expect(slept).toEqual([250]);
   });
 });
+
+describe('createTmdbClient — identifying files (#641)', () => {
+  const HIT = {
+    id: 2316,
+    name: 'The Office',
+    original_name: 'The Office',
+    first_air_date: '2005-03-24',
+    origin_country: ['US'],
+  };
+  const MATCH = {
+    tmdbId: 2316,
+    title: 'The Office',
+    originalTitle: 'The Office',
+    firstAiredAt: '2005-03-24',
+    originCountries: ['US'],
+  };
+
+  it('searches by the year of the first episode', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: { results: [HIT] } }]);
+    await expect(client({ fetchImpl: impl }).findSeriesByName('The Office', 2005)).resolves.toEqual([
+      MATCH,
+    ]);
+    const url = new URL(urls[0]!);
+    expect(url.pathname).toBe('/3/search/tv');
+    expect(url.searchParams.get('first_air_date_year')).toBe('2005');
+  });
+
+  it('looks an external id up in the path, and ignores what is no series', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: { movie_results: [], tv_results: [HIT] } },
+      { status: 200, body: { movie_results: [{ id: 1 }], tv_results: [] } },
+    ]);
+    const provider = client({ fetchImpl: impl });
+    await expect(provider.findSeriesByExternalId('tvdb', '73244')).resolves.toEqual(MATCH);
+    await expect(provider.findSeriesByExternalId('imdb', 'tt0386676')).resolves.toBeNull();
+    const [tvdb, imdb] = urls.map((url) => new URL(url));
+    expect(tvdb!.pathname).toBe('/3/find/73244');
+    expect(tvdb!.searchParams.get('external_source')).toBe('tvdb_id');
+    expect(imdb!.searchParams.get('external_source')).toBe('imdb_id');
+  });
+});

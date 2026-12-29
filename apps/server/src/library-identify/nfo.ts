@@ -18,6 +18,7 @@
  */
 
 import { IMDb_ID_PATTERN } from '@mediarr/module-movies';
+import { TVDB_ID_PATTERN } from './names.js';
 
 /** The reader's size cap. Kodi lists the whole cast and every picture: 100 KB is not rare. */
 export const MAX_NFO_BYTES = 1024 * 1024;
@@ -36,7 +37,7 @@ const YEAR_PATTERN = /^(?:18|19|20)\d{2}$/;
 // `tmdbid` and `imdbid` are the older, simpler tags Jellyfin and Emby write
 // (#687 review): the uniqueid form outranks them, and they fill what it left
 // empty.
-const TAG_PATTERN = /<(\/?)(title|year|uniqueid|tmdbid|imdbid)\b([^<>]*)>/gi;
+const TAG_PATTERN = /<(\/?)(title|year|premiered|uniqueid|tmdbid|imdbid|tvdbid)\b([^<>]*)>/gi;
 const TYPE_ATTRIBUTE = /\btype\s*=\s*["']([^"']+)["']/i;
 const CDATA_OPEN = '<![CDATA[';
 const CDATA_CLOSE = ']]>';
@@ -156,5 +157,24 @@ export function parseNfo(text: string): NfoFacts {
     imdbId,
     title: title === '' ? null : title,
     year: YEAR_PATTERN.test(yearText) ? Number(yearText) : null,
+  };
+}
+
+/** Reads a series' `tvshow.nfo` (#641). Kodi writes `premiered` where it used to write `year`. */
+export function parseSeriesNfo(text: string): NfoFacts & { tvdbId: string | null } {
+  const facts = parseNfo(text);
+  const elements = readElements(text);
+  const premiered = elements.find(({ name }) => name === 'premiered')?.text.slice(0, 4) ?? '';
+  const tvdbIds = [
+    ...elements.filter(
+      ({ name, attributes }) =>
+        name === 'uniqueid' && TYPE_ATTRIBUTE.exec(attributes)?.[1]?.toLowerCase() === 'tvdb',
+    ),
+    ...elements.filter(({ name }) => name === 'tvdbid'),
+  ];
+  return {
+    ...facts,
+    year: facts.year ?? (YEAR_PATTERN.test(premiered) ? Number(premiered) : null),
+    tvdbId: tvdbIds.find((element) => TVDB_ID_PATTERN.test(element.text))?.text ?? null,
   };
 }
