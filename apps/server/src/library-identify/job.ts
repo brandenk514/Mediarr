@@ -1,0 +1,210 @@
+import { describeJobFailure } from '@mediarr/queue';
+import type {
+  MovieFileEvidence,
+  MovieIdentifyOutcome,
+  MovieMetadataErrorReason,
+} from '@mediarr/module-movies';
+import type { RootFolderModule } from '@mediarr/shared';
+import { MediaFileError } from '../media-files/access.js';
+import type { Logger } from '../lib/logger.js';
+import { parseNameIds, titleFolderOf } from './names.js';
+import type { ReadNfo } from './nfo-reader.js';
+import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
+
+/** The modules whose files identification knows how to settle (#640). TV joins the same run with #641. */
+const RULED_MODULES: readonly RootFolderModule[] = ['movies'];
+
+const PAGE_SIZE = 100;
+
+/**
+ * The provider answers that end the run when they come several times in a
+ * row (#687 review): while TMDB cannot be reached, times out, is
+ * rate-limiting or rejects the key, every further file would fail the same
+ * way — 300 files made 300 failing calls, and with the client's timeout a
+ * large library kept the job busy for hours. The files wait anyway, and the
+ * next run picks them up. One such answer alone says nothing about the next
+ * file: a single slow lookup must not hold up the whole library. The other reasons — a malformed upstream
+ * body, an unparseable answer — may be per-response, and the run goes on
+ * past them.
+ */
+const RUN_ENDING_REASONS: ReadonlySet<MovieMetadataErrorReason> = new Set([
+  'unreachable',
+  'timeout',
+  'rate_limited',
+  'unauthorized',
+]);
+const MAX_FAILURES_IN_A_ROW = 3;
+
+export interface LibraryIdentifySummary {
+  /** Files the run settled, or tried and left waiting. */
+  processed: number;
+  /** Files the movie now points at — the versions are counted apart. */
+  linked: number;
+  /** Of those, the movies born here: a clear match, or a file's own name (#640). */
+  created: number;
+  /** Files kept beside a better one (#640's movie_versions). */
+  versions: number;
+  /** Files that settled with nothing clear: the candidates ride for #645. */
+  unidentified: number;
+  /** The provider could not be reached, or an NFO could not be read: those files wait for the next run (#640, #687 review). */
+  waiting: number;
+  /** Why the run ended before it had tried every file; absent when it did not. */
+  endedReason?: MovieMetadataErrorReason;
+}
+
+export interface LibraryIdentifyDeps {
+  store: LibraryIdentifyStore;
+  /** The movie rules (#640); the same evidence shape serves every module. */
+  movieIdentify: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
+  /** Gives movies that lost their file another version that is still there. */
+  promoteVersions: () => Promise<number>;
+  readNfo: ReadNfo;
+  logger: Pick<Logger, 'info' | 'warn'>;
+  signal: AbortSignal;
+}
+
+/**
+ * Identifies the files waiting in the root folders (M25, issue #640): what
+ * the module rules settle, it writes; what they cannot, it records for #645.
+ * The table knows which files are left, so a run that is cut off needs no
+ * other memory — the next one picks up where this left off. A file whose
+ * provider could not be reached keeps its state and waits for the next run,
+ * never recorded as unknown.
+ *
+ * Every file is settled or skipped by itself (#687 review): one file that
+ * throws — a bad id, a broken row — used to end the run there, and so did
+ * every later run, leaving all files after it `new`. A file that throws
+ * keeps its state, the failure is logged with its static code, and the run
+ * goes on. The run itself ends early when several files in a row get an
+ * answer that means the provider cannot be reached at all (#687 review) —
+ * the files left wait anyway, and the next one tries them.
+ */
+export async function runLibraryIdentify({
+  store,
+  movieIdentify,
+  promoteVersions,
+  readNfo,
+  logger,
+  signal,
+}: LibraryIdentifyDeps): Promise<LibraryIdentifySummary> {
+  const summary: LibraryIdentifySummary = {
+    processed: 0,
+    linked: 0,
+    created: 0,
+    versions: 0,
+    unidentified: 0,
+    waiting: 0,
+  };
+
+  /**
+   * Settles or skips one file by itself (#687 review). Resolves the reason
+   * when the provider's answer means that it cannot be reached at all, and
+   * null otherwise.
+   */
+  async function identifyOne(file: PendingFileRow): Promise<MovieMetadataErrorReason | null> {
+    try {
+      const fileName = file.path.slice(file.path.lastIndexOf('/') + 1);
+      // A file in the root folder itself has no folder name — the root
+      // folder's own path is not part of the file's claim.
+      const titleFolder = titleFolderOf(file.path);
+      const folderName =
+        titleFolder === '' ? null : titleFolder.slice(titleFolder.lastIndexOf('/') + 1);
+      const evidence: MovieFileEvidence = {
+        fileId: file.id,
+        filePath: file.path,
+        absolutePath: `${file.rootPath}/${file.path}`,
+        folderName,
+        fileName,
+        nameIds: parseNameIds([folderName, fileName]),
+        nfo: await readNfo(file),
+      };
+      const outcome: MovieIdentifyOutcome = await movieIdentify(evidence);
+      summary.processed += 1;
+      switch (outcome.outcome) {
+        case 'linked':
+          summary.linked += 1;
+          if (outcome.created) summary.created += 1;
+          await store.setFileState(file.id, 'identified', null, null);
+          break;
+        case 'version':
+          summary.versions += 1;
+          await store.setFileState(file.id, 'identified', null, null);
+          break;
+        case 'unidentified':
+          summary.unidentified += 1;
+          await store.setFileState(file.id, 'unidentified', outcome.reason, outcome.candidates);
+          break;
+        case 'waiting':
+          // The provider could not be reached: the file keeps its state for
+          // the next run (#640).
+          summary.waiting += 1;
+          return RUN_ENDING_REASONS.has(outcome.reason) ? outcome.reason : null;
+      }
+      return null;
+    } catch (error) {
+      summary.processed += 1;
+      if (error instanceof MediaFileError) {
+        // #687 review: the NFO could not be read right now — the folder did
+        // not answer, is busy, or an I/O error — which is not "no NFO": the
+        // file waits for the next run, because a match by name now would
+        // never be corrected.
+        summary.waiting += 1;
+        return null;
+      }
+      // One bad file must not end the run after it (#687 review): log the
+      // failure with its static code and go on; the file keeps its state
+      // for the next one.
+      logger.warn(describeJobFailure(undefined, error), 'Library identification skipped a file');
+      return null;
+    }
+  }
+
+  try {
+    try {
+      await promoteVersions();
+    } catch (error) {
+      // The files to identify do not depend on it, and the next run tries again.
+      logger.warn(describeJobFailure(undefined, error), 'Promoting movie versions failed');
+    }
+    let endedReason: MovieMetadataErrorReason | null = null;
+    let failuresInARow = 0;
+    for (const module of RULED_MODULES) {
+      let after: { rootFolderId: string; path: string } | null = null;
+      for (;;) {
+        signal.throwIfAborted();
+        const files = await store.pending({ module, after, limit: PAGE_SIZE });
+        for (const file of files) {
+          signal.throwIfAborted();
+          const failure = await identifyOne(file);
+          failuresInARow = failure === null ? 0 : failuresInARow + 1;
+          if (failuresInARow === MAX_FAILURES_IN_A_ROW) {
+            endedReason = failure;
+            break;
+          }
+        }
+        if (endedReason !== null || files.length < PAGE_SIZE) break;
+        const last = files.at(-1)!;
+        after = { rootFolderId: last.rootFolderId, path: last.path };
+      }
+      if (endedReason !== null) break;
+    }
+    if (endedReason === null) {
+      logger.info(summary, 'Library identification completed');
+    } else {
+      // The files left keep their state; the next run picks them up (#640).
+      summary.endedReason = endedReason;
+      logger.info(
+        summary,
+        'Library identification ended early — the provider could not be reached',
+      );
+    }
+  } catch (error) {
+    if (signal.aborted) {
+      // The files not settled keep their state; the next run picks them up.
+      logger.info(summary, 'Library identification interrupted by the shutdown');
+    } else {
+      throw error;
+    }
+  }
+  return summary;
+}

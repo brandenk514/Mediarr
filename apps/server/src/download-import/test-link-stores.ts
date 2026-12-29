@@ -107,7 +107,16 @@ export function createLinkStoreDeps(
     findMoviesByTitle: async (title: string) =>
       (seed.movies ?? [])
         .filter((movie) => movie.title === title)
-        .map(({ id, year }): MovieRow => ({ id, tmdbId: null, year, mediaItemId: null })),
+        .map(
+          ({ id, year }): MovieRow => ({
+            id,
+            tmdbId: null,
+            year,
+            mediaItemId: null,
+            libraryFileId: null,
+            quality: null,
+          }),
+        ),
     createMovie: () => unexpected('createMovie'),
     updateMovieFile: () => unexpected('updateMovieFile'),
     linkImportedFile: async (write: MovieFileLinkWrite) => {
@@ -115,6 +124,14 @@ export function createLinkStoreDeps(
       state.movieLinks.push(write);
       return true;
     },
+    findMoviesByFoldedTitle: () => unexpected('findMoviesByFoldedTitle'),
+    findMovieForFile: () => unexpected('findMovieForFile'),
+    linkIdentifiedFile: () => unexpected('linkIdentifiedFile'),
+    addMovieVersion: () => unexpected('addMovieVersion'),
+    movieFileGone: () => unexpected('movieFileGone'),
+    findVersionToPromote: () => unexpected('findVersionToPromote'),
+    findMoviesToPromote: () => unexpected('findMoviesToPromote'),
+    removeMovieVersion: () => unexpected('removeMovieVersion'),
     backfillMovieTmdbId: () => unexpected('backfillMovieTmdbId'),
   };
 

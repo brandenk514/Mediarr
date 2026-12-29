@@ -24,8 +24,29 @@ export interface MovieMetadataOptions {
   releaseDateCountry?: string;
 }
 
+/** What a search may narrow itself with, beyond the query (#640). */
+export interface MovieMetadataSearchOptions {
+  /**
+   * The release year to search within (#640 identification): a file's name
+   * carries the year, and the search that knows it finds the movie instead
+   * of the franchise. Providers that ignore it answer as before.
+   */
+  year?: number;
+}
+
+/**
+ * The movie an external id points at (#640): what an IMDb id in a file or
+ * folder name resolves to through the provider's cross-reference. The year
+ * comes from the provider's release date, and is null when it has none.
+ */
+export interface MovieExternalMatch {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+}
+
 export interface MovieMetadataProvider {
-  searchMovies(query: string): Promise<MovieMetadataSearchHit[]>;
+  searchMovies(query: string, options?: MovieMetadataSearchOptions): Promise<MovieMetadataSearchHit[]>;
   /**
    * Null when TMDB has no movie with that id. With
    * `options.releaseDateCountry` set, the returned metadata carries that
@@ -34,6 +55,12 @@ export interface MovieMetadataProvider {
    * undefined.
    */
   getMovie(tmdbId: number, options?: MovieMetadataOptions): Promise<MovieMetadata | null>;
+  /**
+   * The movie an IMDb id names (#640): what `{imdb-tt0133093}` in a file or
+   * folder name resolves to. Null when the provider does not know the id —
+   * identification then falls through to the title rules, never guesses.
+   */
+  findByImdbId(imdbId: string): Promise<MovieExternalMatch | null>;
 }
 
 export type MovieMetadataErrorReason =

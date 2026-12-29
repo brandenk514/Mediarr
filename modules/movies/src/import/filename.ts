@@ -96,6 +96,24 @@ function firstSource(text: string): MovieFileQuality['source'] | null {
   return source;
 }
 
+/**
+ * The base name with a media extension off — the last-resort name when
+ * nothing parses (#640): an id-tagged file whose name is all release tokens
+ * still gets a row nameable by what the file is called.
+ */
+export function baseStem(path: string): string {
+  return stripExtension(baseName(path));
+}
+
+/**
+ * Whether the name is a DVD's or a Blu-ray's own ("VTS_01_1.VOB",
+ * "00001.m2ts"): every disc has the same ones, so it says nothing about the
+ * movie — the folder that holds the disc does.
+ */
+export function isDiscFileName(path: string): boolean {
+  return /^(?:(?:video_ts|vts_\d{2}_\d)\.vob|\d{5}\.(?:m2ts|mts))$/i.test(baseName(path));
+}
+
 export function parseMovieQuality(path: string): MovieFileQuality | null {
   const text = normalize(baseName(path));
   const resolution = firstResolution(text);
@@ -161,8 +179,16 @@ function findReleaseYear(text: string): { year: number; index: number } | null {
   return chosen;
 }
 
+/** The id tags of Plex, Jellyfin and Emby (#640): never a title or a year. */
+const ID_TAG_PATTERN = /[{[](?:tmdb|imdb)(?:id)?[-=][^{}[\]]*[}\]]/gi;
+
+/** The base name as the title and year rules read it: no extension, no id tags. */
+function releaseName(path: string): string {
+  return stripExtension(baseName(path)).replaceAll(ID_TAG_PATTERN, ' ');
+}
+
 export function parseMovieYear(path: string): number | null {
-  return findReleaseYear(stripExtension(baseName(path)))?.year ?? null;
+  return findReleaseYear(releaseName(path))?.year ?? null;
 }
 
 /**
@@ -213,6 +239,34 @@ function stripQualityTokens(text: string): string {
 }
 
 /**
+ * The title fold tracked titles and scene names are matched under (#640,
+ * extended by #687's review): case, punctuation, accents and repeated
+ * spaces folded away — file names cannot hold every character a library
+ * title can ("Spider-Man: No Way Home" is a file's "Spider Man No Way
+ * Home"), and a fold that only lowercases matches none of them. Both
+ * sides fold the same way: the database's lower() folds none of it, so
+ * the store folds its rows with this same function.
+ *
+ * Punctuation becomes a space and runs of it collapse to one, so "Spider-
+ * Man", "Spider Man" and "Spider.Man" are one title. Apostrophes go
+ * without a space, the way release names drop them ("Schindler's List" is
+ * "Schindlers.List"). Latin, Greek and Cyrillic accents fold to their base
+ * letters ("Amélie" is "Amelie"); in every other script the marks are
+ * vowels or voicing and tell titles apart, so they stay. The result is
+ * trimmed — leading and trailing separators are layout noise.
+ */
+export function foldTitle(title: string): string {
+  return title
+    .normalize('NFD')
+    .replaceAll(/([\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu, '$1')
+    .replaceAll(/['’‘ʼ`´]/g, '')
+    .toLowerCase()
+    // A mark behind a symbol, such as an emoji's variation selector, goes with it.
+    .replaceAll(/[^\p{L}\p{M}\p{N}][^\p{L}\p{N}]*/gu, ' ')
+    .trim();
+}
+
+/**
  * Release-name title extraction (#32 download import) — the movies-module
  * counterpart of the TV module's parseSeriesTitle (#98): base name,
  * extension stripped, cut at the release-year token, quality/release
@@ -232,7 +286,7 @@ function stripQualityTokens(text: string): string {
  * reason they stay out of year tokens.
  */
 export function parseMovieTitle(path: string): string | null {
-  const raw = stripExtension(baseName(path));
+  const raw = releaseName(path);
 
   // Cut at the release-year token; the digit/letter boundary guards keep
   // quality tokens and pixel counts from posing as years, and a year inside

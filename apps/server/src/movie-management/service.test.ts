@@ -18,7 +18,9 @@ function serviceOver(store: MovieAdminStore, getMovie?: MovieMetadataProvider['g
   return createMovieManagementService({
     store,
     metadataProvider:
-      getMovie === undefined ? null : { searchMovies: async () => [], getMovie },
+      getMovie === undefined
+        ? null
+        : { searchMovies: async () => [], getMovie, findByImdbId: async () => null },
     settings: { getSettings: async () => ({ releaseDateCountry: 'DE' }) },
   });
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseMovieQuality, parseMovieTitle, parseMovieYear } from './filename.js';
+import {
+  foldTitle,
+  isDiscFileName,
+  parseMovieQuality,
+  parseMovieTitle,
+  parseMovieYear,
+} from './filename.js';
 
 describe('parseMovieQuality', () => {
   it('grades a fully-tokened scene filename', () => {
@@ -161,5 +167,76 @@ describe('parseMovieTitle (#32 download import)', () => {
 
   it('handles Windows-style paths', () => {
     expect(parseMovieTitle('C:\\movies\\Some Movie 1998 1080p.mkv')).toBe('Some Movie');
+  });
+});
+
+describe('id tags and disc names (#687 review)', () => {
+  it('reads no title or year from an id tag', () => {
+    expect(parseMovieTitle('Heat {tmdb-949}.mkv')).toBe('Heat');
+    expect(parseMovieTitle('Heat [tmdbid=949].mkv')).toBe('Heat');
+    expect(parseMovieTitle('Heat {imdb-tt0113277}.1080p.mkv')).toBe('Heat');
+    expect(parseMovieYear('Heat {tmdb-1995}.mkv')).toBeNull();
+    expect(parseMovieYear('Heat (1995) {tmdb-2001}.mkv')).toBe(1995);
+  });
+
+  it('knows the names that every disc has', () => {
+    for (const name of ['VTS_01_1.VOB', 'VIDEO_TS.VOB', 'video/00001.m2ts']) {
+      expect(isDiscFileName(name)).toBe(true);
+    }
+    for (const name of ['Heat.vob', '1917.m2ts', '00001.mkv']) {
+      expect(isDiscFileName(name)).toBe(false);
+    }
+  });
+});
+
+describe('foldTitle (#687 review)', () => {
+  it('drops an apostrophe the way release names do', () => {
+    const release = parseMovieTitle('Schindlers.List.1993.1080p.BluRay.x264.mkv') ?? '';
+    expect(foldTitle("Schindler's List")).toBe(foldTitle(release));
+    expect(foldTitle('Schindler\u2019s List')).toBe(foldTitle(release));
+  });
+
+  it('keeps the marks that tell titles of other scripts apart', () => {
+    expect(foldTitle('दिल')).not.toBe(foldTitle('दाल'));
+    expect(foldTitle('ดี')).not.toBe(foldTitle('ดู'));
+    expect(foldTitle('ビール')).not.toBe(foldTitle('ビル'));
+    expect(foldTitle('ビール')).not.toBe(foldTitle('ヒール'));
+    expect(foldTitle('Ёлки')).toBe(foldTitle('Елки'));
+    expect(foldTitle('❤️')).toBe('');
+  });
+
+  it('folds case, punctuation, accents and repeated spaces to one form', () => {
+    // The fold both sides go through: a scene name, a library title and an
+    // NFO title for the same movie fold to the same string.
+    expect(foldTitle('The Matrix')).toBe(foldTitle('the.matrix'));
+    expect(foldTitle('The Matrix')).toBe(foldTitle('THE  MATRIX '));
+    expect(foldTitle("Spider-Man")).toBe(foldTitle('spider man'));
+    expect(foldTitle('Amélie')).toBe(foldTitle('AMÉLIE'));
+    // A ligature is one letter, not a decomposable accent: it stays.
+    expect(foldTitle('Cœur')).toBe(foldTitle('cœur'));
+    expect(foldTitle('  a   b  ')).toBe('a b');
+  });
+
+  it('folds titles that differ only in what a file name cannot hold', () => {
+    // A file name cannot carry every character a library title can — the
+    // fold is what lets the two meet (#687 review).
+    expect(foldTitle(parseMovieTitle('The.Matrix.1999.1080p.BluRay.x264.mkv') ?? '')).toBe(
+      foldTitle('The Matrix'),
+    );
+    expect(foldTitle(parseMovieTitle('Amelie.2001.1080p.mkv') ?? '')).toBe(foldTitle('Amélie'));
+  });
+
+  it('keeps letters and numbers of any script, and folds to nothing only when nothing is left', () => {
+    expect(foldTitle('2012')).toBe('2012');
+    // Letters of every script survive: Hangul decomposes under NFD into
+    // its letters — the fold keeps them; it strips diacritics and
+    // punctuation, never the script. Composed and decomposed spellings
+    // of one title fold to one form, which is what matching needs.
+    expect(foldTitle('기생충')).toBe(foldTitle('기생충'.normalize('NFD')));
+    expect(foldTitle('기생충')).not.toBe('');
+    // Every character was punctuation: the fold proves the title empty —
+    // callers drop such claims rather than match on nothing.
+    expect(foldTitle('...')).toBe('');
+    expect(foldTitle('')).toBe('');
   });
 });

@@ -660,6 +660,7 @@ function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
     movieMetadataProvider: {
       searchMovies: async () => [],
       getMovie: async () => movieMeta(),
+      findByImdbId: async () => null,
     },
     tvAddStore: tvAdd.store,
     tvRefreshStore: tvRefresh.store,
@@ -1004,7 +1005,11 @@ describe('add-request service (issue #218)', () => {
   describe('add_movie', () => {
     it('answers not_found when the provider does not know the id, without inserting', async () => {
       const { deps, movieAdd } = fakeDeps({
-        movieMetadataProvider: { searchMovies: async () => [], getMovie: async () => null },
+        movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie: async () => null,
+          findByImdbId: async () => null,
+        },
       });
 
       await expect(createAddRequestService(deps).addMovie({ tmdbId: 999999 })).resolves.toEqual({
@@ -1019,7 +1024,11 @@ describe('add-request service (issue #218)', () => {
         collection: { tmdbId: 1234, name: 'Inception Collection' },
       }));
       const { deps, movieAdd, movieRefresh } = fakeDeps({
-        movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie,
+          findByImdbId: async () => null,
+        },
       });
 
       const outcome = await createAddRequestService(deps).addMovie({ tmdbId: 27205 });
@@ -1062,7 +1071,11 @@ describe('add-request service (issue #218)', () => {
         physicalReleaseDate: '2010-11-16',
       }));
       const { deps, movieAdd } = fakeDeps({
-        movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie,
+          findByImdbId: async () => null,
+        },
         movieSettings: { getSettings: async () => ({ releaseDateCountry: 'DE' }) },
       });
 
@@ -1082,7 +1095,11 @@ describe('add-request service (issue #218)', () => {
         collection: { tmdbId: 1234, name: 'Inception Collection' },
       }));
       const { deps, movieAdd, movieRefresh } = fakeDeps({
-        movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie,
+          findByImdbId: async () => null,
+        },
       });
       movieRefresh.state.collections.push({
         id: 'col-exist',
@@ -1099,7 +1116,11 @@ describe('add-request service (issue #218)', () => {
     it('tracks a stand-alone movie with a null collection and a null year', async () => {
       const getMovie = vi.fn(async () => ({ ...movieMeta(), releaseDate: null }));
       const { deps, movieAdd, movieRefresh } = fakeDeps({
-        movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie,
+          findByImdbId: async () => null,
+        },
       });
 
       await createAddRequestService(deps).addMovie({ tmdbId: 27205 });
@@ -1115,6 +1136,8 @@ describe('add-request service (issue #218)', () => {
         title: 'Inception',
         year: 2010,
         mediaItemId: 'item-1',
+        libraryFileId: null,
+        quality: null,
         ...overrides,
       });
 
@@ -1152,7 +1175,11 @@ describe('add-request service (issue #218)', () => {
           physicalReleaseDate: '2010-11-16',
         }));
         const { deps, movieAdd, movieImport, movieRefresh } = fakeDeps({
-          movieMetadataProvider: { searchMovies: async () => [], getMovie },
+          movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie,
+          findByImdbId: async () => null,
+        },
         });
         movieImport.state.rows = [libraryRow()];
 
@@ -1205,7 +1232,11 @@ describe('add-request service (issue #218)', () => {
     it('answers an existing row with created: false, without consulting the provider', async () => {
       const getMovie = vi.fn(async () => movieMeta());
       const { deps, movieAdd } = fakeDeps({
-        movieMetadataProvider: { searchMovies: async () => [], getMovie },
+        movieMetadataProvider: {
+          searchMovies: async () => [],
+          getMovie,
+          findByImdbId: async () => null,
+        },
       });
       movieAdd.state.rows.set(27205, { id: MOVIE_ID });
 

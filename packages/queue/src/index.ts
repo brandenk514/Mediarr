@@ -21,12 +21,20 @@ export const MEDIA_FILE_QUEUE_NAME = 'mediarr-media-files';
  * sync on the shared worker, a click would seem to do nothing.
  */
 export const WANTED_GET_QUEUE_NAME = 'mediarr-wanted-get';
+/**
+ * Identification of the files in the root folders (issue #640): provider
+ * calls pace a library-wide run far longer than a scan of it. Apart from the
+ * media-file queue — it opens no media files, only the sidecar tag files
+ * beside them.
+ */
+export const LIBRARY_IDENTIFY_QUEUE_NAME = 'mediarr-library-identify';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
   LIBRARY_SCAN_QUEUE_NAME,
   MEDIA_FILE_QUEUE_NAME,
   WANTED_GET_QUEUE_NAME,
+  LIBRARY_IDENTIFY_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -57,6 +65,7 @@ export const JOB_NAMES = {
   rootFolderScan: 'root-folder.scan',
   mediaFileRead: 'media-file.read',
   wantedGet: 'wanted.get',
+  libraryFileIdentify: 'library-file.identify',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

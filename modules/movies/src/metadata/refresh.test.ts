@@ -62,7 +62,11 @@ function movieRow(overrides: Partial<MovieRefreshRow> = {}): MovieRefreshRow {
 }
 
 function fakeProvider(getMovie: MovieMetadataProvider['getMovie']): MovieMetadataProvider {
-  return { searchMovies: vi.fn(), getMovie };
+  return {
+    searchMovies: vi.fn().mockResolvedValue([]),
+    getMovie,
+    findByImdbId: vi.fn().mockResolvedValue(null),
+  };
 }
 
 describe('toReleaseYear (issue #36)', () => {

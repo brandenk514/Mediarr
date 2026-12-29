@@ -107,6 +107,7 @@ import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startFileReading } from './library-details/worker.js';
+import { startLibraryIdentify } from './library-identify/worker.js';
 import { createLibraryScanStore } from './library-scan/store.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
@@ -836,6 +837,20 @@ async function main(): Promise<void> {
   });
   // Reading what is inside the media files (#605), on a queue of its own too.
   const fileReading = await startFileReading({ db, redis, connection, gate: fsGate, logger });
+  // Identification of the files in the root folders (#640): the movie rules
+  // from the module, the NFO and name rules here, on a queue of its own. It
+  // rides the background transport (#687 review): a background job waits
+  // for its turn where a user's lookup is refused, and one refusal would
+  // end the run (#687 review point 10) — the foreground client would take
+  // places away from the Discover page and the module routes.
+  const libraryIdentify = await startLibraryIdentify({
+    db,
+    redis,
+    connection,
+    gate: fsGate,
+    metadataProvider: refreshMovieProvider,
+    logger,
+  });
   // Scans of the media folders (#637) have a queue and worker of their own.
   const libraryScans = await startLibraryScans({
     db,
@@ -844,7 +859,11 @@ async function main(): Promise<void> {
     gate: fsGate,
     monitor: rootFolderMonitor,
     logger,
-    onScanned: () => fileReading.start(),
+    onScanned: async () => {
+      await fileReading.start();
+      // A scan may have added the files identification settles (#640).
+      await libraryIdentify.start();
+    },
   });
   // Get, Upgrade and Get all (#595) have a queue and worker of their own as well.
   const wantedGets = startWantedGets({
@@ -930,7 +949,7 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queues: [queue, libraryScans.queue, fileReading.queue, wantedGets.queue],
+    queues: [queue, libraryScans.queue, fileReading.queue, libraryIdentify.queue, wantedGets.queue],
     apiTraffic,
     importLock,
     rootFolderMonitor,
@@ -955,8 +974,8 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'Shutting down');
     server.close();
     await Promise.all([worker.close(), libraryScans.close(), wantedGets.close()]);
-    // After the scans, which start it when they end.
-    await fileReading.close();
+    // After the scans, which start them when they end.
+    await Promise.all([fileReading.close(), libraryIdentify.close()]);
     await queue.close();
     await redis.quit();
     await db.$client.end();

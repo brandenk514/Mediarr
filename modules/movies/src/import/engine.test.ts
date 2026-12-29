@@ -30,6 +30,10 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
     tmdbId: movie.tmdbId,
     year: movie.year,
     mediaItemId: movie.mediaItemId ?? null,
+    // The file slots belong to the import's link (#639) and identification
+    // (#640); the engine's rows carry neither.
+    libraryFileId: null,
+    quality: null,
   });
   const store: MovieImportStore & { state: FakeState } = {
     state: full,
@@ -51,12 +55,21 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
     updateMovieFile: vi.fn(async (write: MovieFileWrite) => {
       full.writes.push(write);
     }),
-    // The engine never links import files (#639); the stub exists so the
-    // fake stays a complete store double.
+    // The engine never links import files (#639) nor settles files
+    // identified from them (#640); the stubs exist so the fake stays a
+    // complete store double.
     linkImportedFile: vi.fn(async (write: MovieFileLinkWrite) => {
       full.importedLinks.push(write);
       return true;
     }),
+    findMoviesByFoldedTitle: vi.fn(async () => []),
+    findMovieForFile: vi.fn(async () => null),
+    linkIdentifiedFile: vi.fn(async () => true),
+    addMovieVersion: vi.fn(async () => undefined),
+    movieFileGone: vi.fn(async () => false),
+    findVersionToPromote: vi.fn(async () => null),
+    findMoviesToPromote: vi.fn(async () => []),
+    removeMovieVersion: vi.fn(async () => undefined),
     backfillMovieTmdbId: vi.fn(async (movieId: string, tmdbId: number) => {
       // Mirror the real store: skip when another row holds the id (UNIQUE),
       // and set-when-null so an existing id is never overwritten.

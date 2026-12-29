@@ -103,3 +103,87 @@ describe('movies import store — the link write’s path-or-grade guard (#639 r
     expect(queries[0]?.params.at(-1)).toBeNull();
   });
 });
+
+describe('movies import store — the file lookup and the gone-file rules (#687 review)', () => {
+  it('matches the file by its row or its ABSOLUTE path, never a relative one', async () => {
+    const { db, queries } = fakeDb([[['movie-1', null, 1999, null, 'lf-1', null]]]);
+    const row = await createMovieImportStore(db).findMovieForFile({
+      libraryFileId: 'lf-1',
+      absolutePath: '/media/movies/Dune.2021.1080p.BluRay.x264.mkv',
+    });
+
+    expect(row).toMatchObject({ id: 'movie-1', libraryFileId: 'lf-1' });
+    expect(queries).toHaveLength(1);
+    const sql = queries[0]?.sql ?? '';
+    // The same relative path in two root folders is two files: the lookup
+    // compares the ABSOLUTE path, which carries the root folder in itself
+    // — and never a list of candidate paths.
+    expect(sql).toContain('"library_file_id" = $1');
+    expect(sql).toContain('"file_path" = $2');
+    expect(sql).not.toContain(' in (');
+    expect(queries[0]?.params).toEqual(['lf-1', '/media/movies/Dune.2021.1080p.BluRay.x264.mkv', 1]);
+  });
+
+  it('folds the tracked titles in JS and matches the fold itself', async () => {
+    const { db, queries } = fakeDb([
+      [
+        ['movie-1', null, 2001, null, null, null, 'Amélie'],
+        ['movie-2', null, 1999, null, null, null, 'The Matrix'],
+      ],
+    ]);
+    const rows = await createMovieImportStore(db).findMoviesByFoldedTitle('amelie');
+
+    // No SQL spelling of the accent fold exists without a database
+    // extension: the rows are folded here, with the same pure function
+    // every caller uses, and matched by the fold itself (#687 review).
+    expect(rows.map((row) => row.id)).toEqual(['movie-1']);
+    expect(rows[0]?.title).toBe('Amélie');
+    expect(queries).toHaveLength(1);
+  });
+
+  it('answers an empty fold without touching the database', async () => {
+    const { db, queries } = fakeDb();
+    expect(await createMovieImportStore(db).findMoviesByFoldedTitle('')).toEqual([]);
+    expect(queries).toHaveLength(0);
+  });
+
+  it('asks whether the file the movie points at is gone', async () => {
+    const gone = fakeDb([[['lf-gone']]]);
+    expect(await createMovieImportStore(gone.db).movieFileGone('lf-gone')).toBe(true);
+    const sql = gone.queries[0]?.sql ?? '';
+    // The gone mark the scanner writes (#637): the row still carries its
+    // path, but the file is not on the disk.
+    expect(sql).toContain('"library_files"');
+    expect(sql).toContain('"gone_at" is not null');
+    expect(gone.queries[0]?.params).toEqual(['lf-gone', 1]);
+
+    const present = fakeDb([[]]);
+    expect(await createMovieImportStore(present.db).movieFileGone('lf-1')).toBe(false);
+  });
+
+  it('picks the version to promote from the versions whose file is there', async () => {
+    const { db, queries } = fakeDb([[]]);
+    expect(await createMovieImportStore(db).findVersionToPromote('movie-1')).toBeNull();
+
+    // The join and the gone guard are the promotion's contract: a version
+    // whose file is gone too cannot take the slot over — it would recreate
+    // the very state the promotion fixes (#687 review).
+    const sql = queries[0]?.sql ?? '';
+    expect(sql).toContain('"movie_versions"');
+    expect(sql).toContain('inner join "library_files"');
+    expect(sql).toContain('"gone_at" is null');
+    expect(queries[0]?.params).toEqual(['movie-1']);
+  });
+
+  it('drops a version row after its file has taken the slot over', async () => {
+    const { db, queries } = fakeDb([[]]);
+    await createMovieImportStore(db).removeMovieVersion('movie-1', 'lf-version');
+
+    expect(queries).toHaveLength(1);
+    const sql = queries[0]?.sql ?? '';
+    expect(sql).toMatch(/^delete from "movie_versions"/);
+    expect(sql).toContain('"movie_id" = $1');
+    expect(sql).toContain('"library_file_id" = $2');
+    expect(queries[0]?.params).toEqual(['movie-1', 'lf-version']);
+  });
+});
