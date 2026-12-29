@@ -19,6 +19,7 @@ export default tseslint.config(
   {
     files: [
       'apps/web/src/components/CreatorPage.tsx',
+      'apps/web/src/components/GetButton.tsx',
       'apps/web/src/components/GrabHistory.tsx',
       'apps/web/src/components/LibraryHeader.tsx',
       'apps/web/src/components/ListLink.tsx',
@@ -72,10 +73,10 @@ export default tseslint.config(
           // user belongs here; labels, titles, alt and aria-label do.
           // Punctuation, addresses within the app, and the name.
           words: { exclude: ['[0-9!-/:-@[-`{-~ ·]+', '/[a-z/]+', 'Mediarr'] },
-          'object-properties': { exclude: ['[A-Z_-]+', 'queryKey', 'pageParam', 'tone'] },
-          callees: { exclude: ['t', 'form.get', 'kindText', 'titleAddress'] },
+          'object-properties': { exclude: ['[A-Z_-]+', 'module', 'queryKey', 'pageParam', 'tone'] },
+          callees: { exclude: ['t', 'form.get', 'kindText', 'titleAddress', 'useFollowGets', 'useGetAllButton'] },
           'jsx-attributes': {
-            exclude: ['className', 'imageClassName', 'fallbackClassName', 'type', 'key', 'id', 'to', 'name', 'queryKey', 'autoCorrect'],
+            exclude: ['className', 'imageClassName', 'fallbackClassName', 'type', 'key', 'id', 'to', 'name', 'module', 'queryKey', 'autoCorrect'],
           },
         },
       ],
