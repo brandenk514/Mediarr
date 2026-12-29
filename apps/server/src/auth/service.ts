@@ -52,11 +52,22 @@ export async function loginUser(
   // Stamp the session with the user's current auth epoch so a later bump
   // (password change, role change, user delete) invalidates it (issue #16).
   const epoch = await readAuthEpoch(store, user.id);
+  // The account may have changed while bcrypt was comparing, and the epoch
+  // would already be the new one. Each change is stored before the epoch is
+  // bumped, so what is read after the epoch is either current, or the bump is
+  // still to come and ends this session.
+  const [current] = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.id, user.id))
+    .limit(1);
+  if (!current || current.passwordHash !== user.passwordHash) return null;
+
   const { token } = await createSession(store, {
-    userId: user.id,
-    username: user.username,
-    role: user.role,
+    userId: current.id,
+    username: current.username,
+    role: current.role,
     epoch,
   });
-  return { token, user: toUserDto(user) };
+  return { token, user: toUserDto(current) };
 }

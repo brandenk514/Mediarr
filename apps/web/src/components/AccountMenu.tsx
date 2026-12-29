@@ -74,8 +74,7 @@ export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () 
           <p className="px-3.5 pb-2 text-sm text-ink-muted">Role: {user.role}</p>
           <ul>
             <li>
-              {/* Where the password form is until #599 gives accounts their own section. */}
-              <Link to="/settings/general" onClick={close} className={ITEM}>
+              <Link to="/settings/users" onClick={close} className={ITEM}>
                 Account settings
               </Link>
             </li>

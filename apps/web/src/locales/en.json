@@ -572,6 +572,7 @@
       "testConnection": "Test connection"
     },
     "pageTitles": {
+      "account": "Account · Settings",
       "books": "Books · Settings",
       "general": "General · Settings",
       "infrastructure": "Infrastructure · Settings",
@@ -582,6 +583,7 @@
     },
     "save": "Save",
     "sections": {
+      "account": "Account",
       "general": "General",
       "infrastructure": "Infrastructure",
       "users": "Users"
@@ -610,7 +612,7 @@
       "qualityProfiles": {
         "add": "Add profile",
         "addTitle": "Add profile",
-        "allAdded": "Every catalog {{item}} is allowed.",
+        "allAdded": "All {{item}} are allowed.",
         "allowedList": "Allowed {{item}} — best first",
         "defaultBadge": "default",
         "deleteConsequence": "Items using this profile will switch to the default profile.",
@@ -645,28 +647,45 @@
     },
     "title": "Settings",
     "users": {
-      "account": {
-        "change": "Change password",
-        "changed": "Password changed.",
-        "confirmPassword": "Confirm new password",
-        "currentPassword": "Current password",
-        "newPassword": "New password",
-        "passwordMismatch": "The new passwords do not match.",
-        "passwordNote": "Rotating your password signs out every other device — you stay signed in here.",
-        "title": "Account"
-      },
+      "accountTitle": "Account",
       "add": "Add user",
       "addTitle": "Add user",
-      "cannotDeleteSelf": "You cannot delete your own account.",
+      "cannotDeleteSelf": "This is your own account, so you can’t delete it.",
       "create": "Create user",
       "deleteConsequence": "Their API tokens and active sessions will also be removed.",
-      "joined": "Joined {{date}}",
+      "editNamed": "Edit {{username}}",
+      "joined": "Joined {{date}}.",
+      "password": {
+        "change": "Change password",
+        "changed": "Password changed",
+        "changeFor": "Change password for {{username}}",
+        "confirm": "Confirm new password",
+        "current": "Current password",
+        "mismatch": "The two new passwords don’t match.",
+        "new": "New password",
+        "newHint": "At least 8 characters.",
+        "otherNote": "This signs {{username}} out on every device. Their API tokens keep working.",
+        "otherTitle": "Change password for {{username}}",
+        "ownNote": "This signs out your other devices. Your API tokens keep working.",
+        "ownTitle": "Change your password",
+        "paused": "Too many tries. Wait a while before trying again.",
+        "pausedMinutes_one": "Too many tries. Try again in {{count}} minute.",
+        "pausedMinutes_other": "Too many tries. Try again in {{count}} minutes.",
+        "wrongCurrent": "Your current password is incorrect.",
+        "wrongYours": "That isn’t your password.",
+        "yours": "Your password",
+        "yoursHint": "The one you sign in with, to confirm that it’s you."
+      },
       "passwordField": "Password",
       "roleField": "Role",
       "roleFor": "Role for {{username}}",
+      "roles": {
+        "admin": "Admin",
+        "user": "User"
+      },
       "title": "Users",
       "usernameField": "Username",
-      "you": "you"
+      "youJoined": "You. {{joined}}"
     }
   },
   "signIn": {

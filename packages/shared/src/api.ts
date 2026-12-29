@@ -104,6 +104,18 @@ export const CHANGE_PASSWORD_REQUEST = z.object({
 });
 export type ChangePasswordRequest = z.infer<typeof CHANGE_PASSWORD_REQUEST>;
 
+/**
+ * An admin sets a password for someone else (issue #599). adminPassword is
+ * the acting admin's own, so an open session is not enough to take over an
+ * account. On success that user is signed out everywhere; their API tokens
+ * keep working.
+ */
+export const SET_USER_PASSWORD_REQUEST = z.object({
+  adminPassword: z.string().min(1).max(1024),
+  newPassword: z.string().min(8).max(1024),
+});
+export type SetUserPasswordRequest = z.infer<typeof SET_USER_PASSWORD_REQUEST>;
+
 /** Admin user-creation request (issue #16). */
 export const CREATE_USER_REQUEST = z.object({
   username: z.string().min(3).max(64),

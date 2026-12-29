@@ -43,10 +43,11 @@ interface Counter {
 }
 
 /**
- * The Redis commands the throttle store issues. `eval` stands in for its two
+ * The Redis commands the throttle store issues. `eval` stands in for its
  * scripts, told apart by the command only one of them contains: the
  * increment that arms a missing TTL, and the decrement that skips missing
- * and zero counters.
+ * and zero counters. The count per address only matters to a password reset,
+ * which app.set-password.test.ts covers.
  */
 function fakeRedis() {
   const counters = new Map<string, Counter>();
@@ -63,6 +64,7 @@ function fakeRedis() {
       return entry.count;
     },
     eval: async (script: string, _numKeys: number, key: string, windowSeconds?: number) => {
+      if (script.includes("'HINCRBY'")) return 0;
       const entry = counters.get(key);
       if (script.includes("'DECR'")) {
         if (entry && entry.count > 0) entry.count -= 1;

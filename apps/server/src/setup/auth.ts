@@ -53,6 +53,7 @@ export function setupAuth(app: Express, deps: AppDeps): Routes {
       // attempt back off the IP counter; failures from that IP stay counted.
       onLoginSuccess: (who) => loginThrottle.recordSuccess(who),
       users: userService,
+      throttle: loginThrottle,
     }),
   );
   // API tokens (issue #215): bearer credentials for agents and programmatic
@@ -71,6 +72,14 @@ export function setupAuth(app: Express, deps: AppDeps): Routes {
   routes.signedIn('/auth/tokens', apiTokenRoutes({ service: apiTokenService }));
   // User management (issue #16): admin-only. Change-own-password lives under
   // /auth because it is available to every signed-in user.
-  routes.admin('/users', userRoutes({ service: userService, sessionStore: deps.store }));
+  routes.admin(
+    '/users',
+    userRoutes({
+      service: userService,
+      sessionStore: deps.store,
+      throttle: loginThrottle,
+      logger: deps.logger,
+    }),
+  );
   return routes;
 }

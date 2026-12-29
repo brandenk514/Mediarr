@@ -1,4 +1,4 @@
-import type { Request, RequestHandler } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import type { Redis } from 'ioredis';
 import type { Logger } from './logger.js';
 
@@ -15,6 +15,11 @@ import type { Logger } from './logger.js';
 const IP_KEY_PREFIX = 'login-throttle:ip:';
 const USER_KEY_PREFIX = 'login-throttle:user:';
 const LOCK_KEY_PREFIX = 'login-throttle:lock:';
+/** Per username, how many of an address's counted attempts were aimed at it. */
+const ADDRESSES_KEY_PREFIX = 'login-throttle:addresses:';
+// Apart from the sign-in keys, which anyone can fill by typing a username.
+const CONFIRM_KEY_PREFIX = 'password-confirm:user:';
+const CONFIRM_LOCK_KEY_PREFIX = 'password-confirm:lock:';
 
 /**
  * Increments a counter and gives it the window TTL if it has none. As one
@@ -43,6 +48,29 @@ end
 return 0
 `;
 
+/** Counts an attempt per address in a hash; its window is fixed, as above. */
+const NOTE_ADDRESS_SCRIPT = `
+redis.call('HINCRBY', KEYS[1], ARGV[1], 1)
+if redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+`;
+
+/**
+ * Takes attempts off a counter, never below zero. Attempts past the limit were
+ * refused without checking a password, so they are dropped first. DECRBY
+ * leaves the key's TTL alone.
+ */
+const REFUND_SCRIPT = `
+local count = tonumber(redis.call('GET', KEYS[1]) or '0')
+if count > 0 then
+  local left = math.max(0, math.min(count, tonumber(ARGV[2])) - tonumber(ARGV[1]))
+  redis.call('DECRBY', KEYS[1], count - left)
+end
+return 0
+`;
+
 export interface LoginThrottleStore {
   /**
    * Increments a counter, arming the window TTL when it has none. Must not
@@ -54,6 +82,12 @@ export interface LoginThrottleStore {
    * the key is absent (its window expired) or already at zero.
    */
   decr(key: string): Promise<void>;
+  /** Counts one attempt from an address, under a key of its own. */
+  noteAddress(key: string, ip: string, windowSeconds: number): Promise<void>;
+  /** What noteAddress counted, per address; empty when the key is absent. */
+  addresses(key: string): Promise<Record<string, string>>;
+  /** Caps a counter at `limit`, then takes `amount` off it; not below zero. */
+  refund(key: string, amount: number, limit: number): Promise<void>;
   /** Remaining TTL in seconds; -2 when the key is absent, -1 when persistent. */
   ttl(key: string): Promise<number>;
   set(key: string, value: string, ttlSeconds: number): Promise<void>;
@@ -67,6 +101,15 @@ export function createRedisLoginThrottleStore(redis: Redis): LoginThrottleStore 
     },
     async decr(key) {
       await redis.eval(DECR_IF_POSITIVE_SCRIPT, 1, key);
+    },
+    async noteAddress(key, ip, windowSeconds) {
+      await redis.eval(NOTE_ADDRESS_SCRIPT, 1, key, ip, windowSeconds);
+    },
+    async addresses(key) {
+      return redis.hgetall(key);
+    },
+    async refund(key, amount, limit) {
+      await redis.eval(REFUND_SCRIPT, 1, key, amount, limit);
     },
     async ttl(key) {
       return redis.ttl(key);
@@ -107,12 +150,22 @@ function ipKey(ip: string): string {
   return `${IP_KEY_PREFIX}${ip}`;
 }
 
-function userKey(username: string): string {
-  return `${USER_KEY_PREFIX}${username}`;
+/** The two keys that limit guesses at one account's password. */
+interface AccountKeys {
+  count: string;
+  lock: string;
 }
 
-function lockKey(username: string): string {
-  return `${LOCK_KEY_PREFIX}${username}`;
+function addressesKey(username: string): string {
+  return `${ADDRESSES_KEY_PREFIX}${username}`;
+}
+
+function signInKeys(username: string): AccountKeys {
+  return { count: `${USER_KEY_PREFIX}${username}`, lock: `${LOCK_KEY_PREFIX}${username}` };
+}
+
+function confirmKeys(userId: string): AccountKeys {
+  return { count: `${CONFIRM_KEY_PREFIX}${userId}`, lock: `${CONFIRM_LOCK_KEY_PREFIX}${userId}` };
 }
 
 /**
@@ -128,16 +181,57 @@ export function lockoutSeconds(options: LoginThrottleOptions, attemptsBeyondLimi
 }
 
 /**
- * How long a locked-out username really has to wait. The lock can lapse while
+ * How long a locked-out account really has to wait. The lock can lapse while
  * the counter's window is still running, and an attempt made then is refused
  * and doubles the lock, so the wait is whichever of the two ends last.
  */
-async function usernameWaitSeconds(
+async function accountWaitSeconds(
   store: LoginThrottleStore,
-  username: string,
+  keys: AccountKeys,
   lockSeconds: number,
 ): Promise<number> {
-  return Math.max(lockSeconds, await store.ttl(userKey(username)));
+  return Math.max(lockSeconds, await store.ttl(keys.count));
+}
+
+/** The refusal while the account is locked; null when it is not. */
+async function checkAccountLock(
+  store: LoginThrottleStore,
+  options: LoginThrottleOptions,
+  keys: AccountKeys,
+): Promise<ThrottleDecision | null> {
+  const lockedTtl = await store.ttl(keys.lock);
+  if (lockedTtl === -2) return null;
+  return {
+    allowed: false,
+    scope: 'username',
+    retryAfterSeconds: await accountWaitSeconds(
+      store,
+      keys,
+      lockedTtl > 0 ? lockedTtl : options.lockoutMaxSeconds,
+    ),
+  };
+}
+
+/** Counts an attempt against the account, and locks it past the limit. */
+async function countAccountAttempt(
+  store: LoginThrottleStore,
+  options: LoginThrottleOptions,
+  keys: AccountKeys,
+): Promise<ThrottleDecision> {
+  const attempts = await store.incr(keys.count, options.windowSeconds);
+  if (attempts <= options.maxAttempts) return { allowed: true };
+  const seconds = lockoutSeconds(options, attempts - options.maxAttempts);
+  await store.set(keys.lock, '1', seconds);
+  return {
+    allowed: false,
+    scope: 'username',
+    retryAfterSeconds: await accountWaitSeconds(store, keys, seconds),
+  };
+}
+
+async function clearAccount(store: LoginThrottleStore, keys: AccountKeys): Promise<void> {
+  await store.del(keys.count);
+  await store.del(keys.lock);
 }
 
 export async function checkLoginThrottle(
@@ -145,18 +239,9 @@ export async function checkLoginThrottle(
   options: LoginThrottleOptions,
   identity: LoginIdentity,
 ): Promise<ThrottleDecision> {
-  const lockedTtl = await store.ttl(lockKey(identity.username));
-  if (lockedTtl !== -2) {
-    return {
-      allowed: false,
-      scope: 'username',
-      retryAfterSeconds: await usernameWaitSeconds(
-        store,
-        identity.username,
-        lockedTtl > 0 ? lockedTtl : options.lockoutMaxSeconds,
-      ),
-    };
-  }
+  const keys = signInKeys(identity.username);
+  const locked = await checkAccountLock(store, options, keys);
+  if (locked) return locked;
 
   const ipAttempts = await store.incr(ipKey(identity.ip), options.windowSeconds);
   if (ipAttempts > options.maxAttempts) {
@@ -168,18 +253,8 @@ export async function checkLoginThrottle(
     };
   }
 
-  const userAttempts = await store.incr(userKey(identity.username), options.windowSeconds);
-  if (userAttempts > options.maxAttempts) {
-    const seconds = lockoutSeconds(options, userAttempts - options.maxAttempts);
-    await store.set(lockKey(identity.username), '1', seconds);
-    return {
-      allowed: false,
-      scope: 'username',
-      retryAfterSeconds: await usernameWaitSeconds(store, identity.username, seconds),
-    };
-  }
-
-  return { allowed: true };
+  await store.noteAddress(addressesKey(identity.username), identity.ip, options.windowSeconds);
+  return countAccountAttempt(store, options, keys);
 }
 
 /**
@@ -194,8 +269,27 @@ export async function recordLoginSuccess(
   identity: LoginIdentity,
 ): Promise<void> {
   await store.decr(ipKey(identity.ip));
-  await store.del(userKey(identity.username));
-  await store.del(lockKey(identity.username));
+  await clearAccount(store, signInKeys(identity.username));
+  await store.del(addressesKey(identity.username));
+}
+
+/**
+ * Forgets the failed sign-ins of a user whose password was just replaced. That
+ * includes their share of the IP counters: someone guessing at home reaches
+ * the IP limit first, and would stay locked out with the right password.
+ * Attempts from those addresses at other usernames stay counted.
+ */
+export async function forgiveLoginFailures(
+  store: LoginThrottleStore,
+  options: LoginThrottleOptions,
+  username: string,
+): Promise<void> {
+  const key = addressesKey(username);
+  for (const [ip, attempts] of Object.entries(await store.addresses(key))) {
+    await store.refund(ipKey(ip), Number(attempts), options.maxAttempts);
+  }
+  await store.del(key);
+  await clearAccount(store, signInKeys(username));
 }
 
 /**
@@ -227,9 +321,59 @@ export interface LoginThrottle {
   middleware: RequestHandler;
   /** Clears the username counters and uncounts the attempt for the IP. */
   recordSuccess(identity: LoginIdentity): Promise<void>;
+  /**
+   * Counts one attempt by a signed-in user to confirm their own password
+   * (issue #599). False when it was refused: the answer (429 + Retry-After)
+   * has then been sent. Counted per user and apart from sign-in, so nobody
+   * without a session can use it up. There is no IP counter: a session can
+   * only guess at its own user.
+   */
+  allowConfirmation(who: ConfirmingUser, res: Response): Promise<boolean>;
+  /** The password was right: clears that user's confirmation counters. */
+  recordConfirmation(who: ConfirmingUser): Promise<void>;
+  /**
+   * Lets a user in again whose password was just replaced: guesses at the old
+   * one no longer count.
+   */
+  clearUser(user: { id: string; username: string }): Promise<void>;
+}
+
+/** The signed-in user who confirms a password; the rest is for the log. */
+export interface ConfirmingUser {
+  userId: string;
+  username: string;
+  ip: string;
+}
+
+export function confirmingUser(
+  req: Request,
+  session: { userId: string; username: string },
+): ConfirmingUser {
+  return { userId: session.userId, username: session.username, ip: req.ip ?? 'unknown' };
 }
 
 export function createLoginThrottle(deps: LoginThrottleDeps): LoginThrottle {
+  function refuse(
+    decision: ThrottleDecision,
+    who: { ip: string; username: string },
+    res: Response,
+    message: string,
+  ): void {
+    deps.logger.warn(
+      {
+        ip: who.ip,
+        username: who.username,
+        scope: decision.scope,
+        retryAfterSeconds: decision.retryAfterSeconds,
+      },
+      message,
+    );
+    if (decision.retryAfterSeconds !== undefined) {
+      res.set('Retry-After', String(decision.retryAfterSeconds));
+    }
+    res.status(429).json({ error: 'rate_limited' });
+  }
+
   return {
     // Express 5 forwards rejections from async middleware to the error handler.
     middleware: async (req, res, _next) => {
@@ -243,25 +387,29 @@ export function createLoginThrottle(deps: LoginThrottleDeps): LoginThrottle {
       const identity = loginIdentity(req);
       const decision = await checkLoginThrottle(deps.store, deps.options, identity);
       if (!decision.allowed) {
-        deps.logger.warn(
-          {
-            ip: identity.ip,
-            username: identity.username,
-            scope: decision.scope,
-            retryAfterSeconds: decision.retryAfterSeconds,
-          },
-          'Login attempt throttled',
-        );
-        if (decision.retryAfterSeconds !== undefined) {
-          res.set('Retry-After', String(decision.retryAfterSeconds));
-        }
-        res.status(429).json({ error: 'rate_limited' });
+        refuse(decision, identity, res, 'Login attempt throttled');
         return;
       }
       _next();
     },
     async recordSuccess(identity) {
       await recordLoginSuccess(deps.store, identity);
+    },
+    async allowConfirmation(who, res) {
+      const keys = confirmKeys(who.userId);
+      const decision =
+        (await checkAccountLock(deps.store, deps.options, keys)) ??
+        (await countAccountAttempt(deps.store, deps.options, keys));
+      if (decision.allowed) return true;
+      refuse(decision, who, res, 'Password confirmation throttled');
+      return false;
+    },
+    async recordConfirmation(who) {
+      await clearAccount(deps.store, confirmKeys(who.userId));
+    },
+    async clearUser(user) {
+      await forgiveLoginFailures(deps.store, deps.options, user.username);
+      await clearAccount(deps.store, confirmKeys(user.id));
     },
   };
 }

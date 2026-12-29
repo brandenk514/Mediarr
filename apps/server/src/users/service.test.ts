@@ -196,6 +196,51 @@ describe('createUserService', () => {
     await expectError(service.changeRole('user-9', { role: 'user' }), 404, 'not_found');
   });
 
+  describe('setPassword', () => {
+    const request = { adminPassword: OLD_PASSWORD, newPassword: 'a-new-strong-password' };
+
+    function seeded() {
+      const userStore = createFakeUserStore([
+        userRow('user-1', 'admin', 'admin'),
+        { ...userRow('user-2', 'viewer', 'user'), passwordHash: 'untouched' },
+      ]);
+      const sessionStore = createFakeSessionStore();
+      return { userStore, sessionStore, service: createUserService({ userStore, sessionStore }) };
+    }
+
+    it('stores the new password and ends that user’s sessions only', async () => {
+      const { userStore, sessionStore, service } = seeded();
+      await service.setPassword('user-2', 'user-1', request);
+      expect(await bcrypt.compare(request.newPassword, userStore.rows[1]?.passwordHash ?? '')).toBe(
+        true,
+      );
+      expect(userStore.rows[0]?.passwordHash).toBe(OLD_HASH);
+      expect([...sessionStore.data.keys()]).toEqual(['auth-epoch:user-2']);
+    });
+
+    it('changes nothing without the admin’s own password', async () => {
+      const { userStore, sessionStore, service } = seeded();
+      await expectError(
+        service.setPassword('user-2', 'user-1', { ...request, adminPassword: 'wrong' }),
+        401,
+        'invalid_credentials',
+      );
+      await expectError(service.setPassword('user-2', 'user-9', request), 401, 'invalid_credentials');
+      expect(userStore.rows[1]?.passwordHash).toBe('untouched');
+      expect(sessionStore.data.size).toBe(0);
+    });
+
+    it('refuses the admin’s own account and unknown users', async () => {
+      const { service } = seeded();
+      await expectError(
+        service.setPassword('user-1', 'user-1', request),
+        400,
+        'cannot_set_own_password',
+      );
+      await expectError(service.setPassword('user-9', 'user-1', request), 404, 'not_found');
+    });
+  });
+
   describe('changeOwnPassword', () => {
     const session: SessionData = {
       userId: 'user-1',
