@@ -252,6 +252,35 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     if (full !== null) entry.paths.add(full);
   }
 
+  /** Whether a unit folder is provably gone: it is not there (ENOENT,
+   * ENOTDIR), or there but not a directory. A rename or a removal leaves the
+   * gone folder's own watch reporting the change — and the watch above it
+   * names the change too, so the scan of that folder covers what the gone
+   * folder held; a scan here would find nothing (#647). */
+  async function unitGone(root: ScanRootFolder, unit: string): Promise<boolean> {
+    try {
+      const stats = await deps.gate.run(root.path, () =>
+        lstat(join(root.path, unit)), // eslint-disable-line security/detect-non-literal-fs-filename -- a unit folder inside a configured root folder
+      );
+      return !stats.isDirectory();
+    } catch (error) {
+      const code = errnoCode(error);
+      return code === 'ENOENT' || code === 'ENOTDIR';
+    }
+  }
+
+  /** Closes the watches of a folder and everything below it: the folder is
+   * gone, and the changes that named it are covered by the scan above it
+   * (#647). The place it went to is watched by the changes that named that. */
+  function dropWatchesUnder(dir: string): void {
+    for (const [watched, handle] of watches) {
+      if (watched === dir || watched.startsWith(`${dir}/`)) {
+        handle.close();
+        watches.delete(watched);
+      }
+    }
+  }
+
   /** Whether a folder below `unit` is still collecting changes (#647): a
    * scan of `unit` would read what is still arriving there, so it waits for
    * the quiet below first and runs after it — the scan of the folder below
@@ -296,19 +325,28 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     // An unnamed change is scanned; a named one is scanned unless every path
     // it named was the import's own.
     if (entry.paths.size === 0 || paths.length > 0) {
-      try {
-        if (unit === '') {
-          await deps.trigger.scan(root.id);
-        } else {
-          await deps.trigger.scanFolder(root.id, unit);
+      if (unit !== '' && (await unitGone(root, unit))) {
+        // The folder was renamed away or removed before its quiet ended:
+        // the watch above it named the change, and the scan of that folder
+        // covers what the gone folder held — a scan here would find nothing,
+        // and the stale watches below the gone folder are dropped with it
+        // (#647: a rename causes one scan, not one per folder it passed).
+        dropWatchesUnder(join(root.path, unit));
+      } else {
+        try {
+          if (unit === '') {
+            await deps.trigger.scan(root.id);
+          } else {
+            await deps.trigger.scanFolder(root.id, unit);
+          }
+        } catch {
+          // The schedule is the safety net; a queue that does not answer costs
+          // this change its early scan, never its scan.
+          deps.logger.warn(
+            { rootFolderId: root.id, folder: unit, code: 'scan_queue_failed' },
+            'Change-triggered library scan could not be queued',
+          );
         }
-      } catch {
-        // The schedule is the safety net; a queue that does not answer costs
-        // this change its early scan, never its scan.
-        deps.logger.warn(
-          { rootFolderId: root.id, folder: unit, code: 'scan_queue_failed' },
-          'Change-triggered library scan could not be queued',
-        );
       }
     }
     // Every folder among the changes gets a watch of its own — including one

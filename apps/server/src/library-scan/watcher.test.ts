@@ -264,6 +264,28 @@ describe('createLibraryFolderWatcher (#647)', () => {
     expect(h.trigger.scan).not.toHaveBeenCalled();
   });
 
+  it('skips the scan of a folder that disappeared before its quiet ended', async () => {
+    // The rename of a series folder: its own watch reports the change, and
+    // the folder is gone before the quiet ends. The watch above names the
+    // change too, and its scan covers what the gone folder held — a scan of
+    // the gone folder would find nothing (#647: one scan per rename).
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show', 'Season 01'), { recursive: true });
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    h.watches.get(join(dir, 'Show'))?.emit(null);
+    await rm(join(dir, 'Show'), { recursive: true });
+    await settle();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    // The stale watches below the gone folder are dropped with it…
+    expect(h.watches.has(join(dir, 'Show'))).toBe(false);
+    expect(h.watches.has(join(dir, 'Show', 'Season 01'))).toBe(false);
+    // …and the root folder is still watched.
+    expect(h.watches.has(dir)).toBe(true);
+  });
+
   it('scans the whole root folder for a change at its top', async () => {
     const dir = await tempTree();
     const h = await harness();
