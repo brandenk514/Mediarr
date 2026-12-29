@@ -55,6 +55,9 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
     listSeriesByTitle: vi.fn(async (title: string) =>
       full.series.filter((series) => series.title === title),
     ),
+    // The real queries run against Postgres in the server's tv.test.ts (#641).
+    findSeriesByFiles: vi.fn(async () => null),
+    moveEpisodeFile: vi.fn(async () => undefined),
     createSeries: vi.fn(async (row: { title: string; tmdbId: number | null }) => {
       const created = { id: `series-${nextId++}`, ...row };
       full.series.push(created);
@@ -108,7 +111,14 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
       full.episodes.flatMap((episode) =>
         episode.mediaItemId === null
           ? []
-          : [{ ...episode, id: fakeEpisodeId(episode), mediaItemId: episode.mediaItemId }],
+          : [
+              {
+                ...episode,
+                id: fakeEpisodeId(episode),
+                mediaItemId: episode.mediaItemId,
+                libraryFileId: episode.libraryFileId ?? null,
+              },
+            ],
       ),
     ),
     clearEpisodeFiles: vi.fn(async (ids: string[]) => {

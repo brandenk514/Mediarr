@@ -26,7 +26,8 @@ const SHORTHAND_RANGE = /(?<![\da-z])(\d{1,2})x(\d{2,3})-(\d{2,3})(?![\da-z])/i;
 /** "S01E07 100 Percent": the number belongs to the title, unless it is the next episode. */
 const NUMBER_AFTER_EPISODE = /(?<=\de(\d{1,4}))\s(\d{1,3})(?![\da-z])/i;
 const EPISODE_WORD =
-  /(?<![\da-z])(?:[eé]pisode|episodio|folge|aflevering|avsnitt|ep|e)\s?(\d{1,4})(?:v\d)?(?![\da-z])/i;
+  // eslint-disable-next-line security/detect-unsafe-regex -- every number in it is short, and nothing in it repeats
+  /(?<![\da-z])(?:[eé]pisode|episodio|folge|aflevering|avsnitt|ep|e)\s?(\d{1,4})(?:v\d)?(?:-(?:[eé]pisode\s?|ep?)?(\d{1,4})(?:v\d)?)?(?![\da-z])/i;
 // eslint-disable-next-line security/detect-unsafe-regex -- anchored, and every number in it is short
 const LEADING_NUMBER = /^(\d{1,4})(?:v\d)?(?:-(\d{1,4}))?(?![\da-z-])/i;
 const SEASON_APART = /(?<![\da-z])(?:(?:season\s?|s)(\d{1,2})|(\d)(?:st|nd|rd|th)\sseason)(?![\da-z])/i;
@@ -50,7 +51,8 @@ function repeatedTokens(text: string): EpisodeNumbering | null {
   const short = SHORTHAND_RANGE.exec(text);
   if (short !== null) {
     const [first, last] = [Number(short[2]), Number(short[3])];
-    if (last > first && last - first <= MAX_RANGE) {
+    // Without a second "1x" it may be a title: "1x05-24 Hours".
+    if (last > first && last - first <= MAX_BARE_RANGE) {
       return { kind: 'numbered', season: Number(short[1]), episodes: range(first, last) };
     }
   }
@@ -97,7 +99,12 @@ function bareNumber(name: string, series: SeriesName | null): EpisodeNumbering |
   const apart = SEASON_APART.exec(text);
   const season = apart === null ? null : Number(apart[1] ?? apart[2]);
   const word = EPISODE_WORD.exec(text);
-  if (word !== null) return { kind: 'bare', season, episodes: [Number(word[1])], certain: true };
+  if (word !== null) {
+    const first = Number(word[1]);
+    const last = Number(word[2] ?? word[1]);
+    const isRange = last > first && last - first <= MAX_BARE_RANGE;
+    return { kind: 'bare', season, episodes: range(first, isRange ? last : first), certain: true };
+  }
   const found = new Map<number, { episodes: number[]; certain: boolean }>();
   const lead = LEADING_NUMBER.exec(text);
   if (lead !== null) {

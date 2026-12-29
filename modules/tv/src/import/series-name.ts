@@ -204,13 +204,32 @@ export function folderSeriesName(name: string): SeriesName | null {
   return title === null ? null : parseSeriesName(title);
 }
 
-/** The file's name without tags for ids and release groups, extension included. */
+/** "S01E05v2" and "1x05v2": a corrected release of the same episode. */
+const VERSION_SUFFIX = /((?:s\d{1,3}[\s._-]?e|\de|\dx|-e)\d{1,4})v\d(?![\da-z])/gi;
+/** "1x05x06": two or more episodes of one season. */
+// eslint-disable-next-line security/detect-unsafe-regex -- every repeat starts with an x, so there is one way to read a name
+const SHORTHAND_CHAIN = /(?<![\da-z])(\d{1,2})x(\d{2,3}(?:x\d{2,3})+)(?![\da-z])/gi;
+
+/**
+ * The file's name without tags for ids and release groups, extension included,
+ * and with its numbering in a form that the parsers know.
+ */
 export function plainFileName(path: string): string {
-  return baseName(path).replaceAll(ID_TAGS, ' ').replace(/^\s*\[[^[\]]*\]/, '').trim();
+  return baseName(path)
+    .replaceAll(ID_TAGS, ' ')
+    .replace(/^\s*\[[^[\]]*\]/, '')
+    .replaceAll(VERSION_SUFFIX, '$1')
+    .replaceAll(SHORTHAND_CHAIN, (_, season: string, episodes: string) =>
+      episodes
+        .split(/x/i)
+        .map((episode) => `${season}x${episode}`)
+        .join(' '),
+    )
+    .trim();
 }
 
 const EPISODE_TOKEN =
-  /[\s-](?:(?:[eé]pisode|episodio|folge|aflevering|avsnitt|ep|e)\s?\d{1,4}|(?:19|20)\d{2}[\s-](?:0[1-9]|1[0-2])[\s-](?:0[1-9]|[12]\d|3[01]))(?![\da-z])/i;
+  /(?:^|[\s-])(?:(?:[eé]pisode|episodio|folge|aflevering|avsnitt|ep|e)\s?\d{1,4}|(?:19|20)\d{2}[\s-](?:0[1-9]|1[0-2])[\s-](?:0[1-9]|[12]\d|3[01]))(?![\da-z])/i;
 const DASHED_NUMBER = /\s-\s\d{1,4}(?:v\d)?(?=\s|$)/i;
 
 /** The series that a file's own name claims: what stands in front of its number. */

@@ -35,6 +35,8 @@ import { createLibraryIdentifyStore } from './store.js';
 const INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** After a run that ended early because the provider did not answer. */
 const RETRY_MS = 10 * 60 * 1000;
+/** Set while new series wait for their details, so that a restart does not forget them (#641). */
+const REFRESH_DUE_KEY = 'library-identify:tv-refresh-due';
 
 export interface LibraryIdentify {
   /** For the system stats, which count the jobs of every queue. */
@@ -70,7 +72,7 @@ export async function startLibraryIdentify({
   /** The same for TV (#641). */
   tvMetadataProvider: TvIdentifyProvider | null;
   /**
-   * After a run that added series: their details and episode titles are still to
+   * After a run that finished, once series were added: their details and episode titles are still to
    * be filled in. Not before, because the episodes that this adds count as
    * missing until their files are linked.
    */
@@ -113,11 +115,17 @@ export async function startLibraryIdentify({
           logger,
           signal: shutdown.signal,
         });
-        if (hasNewSeries && tvMetadataProvider !== null) {
-          await onSeriesCreated().catch((error: unknown) => {
-            // The daily refresh fills them in as well.
-            logger.warn(describeJobFailure(undefined, error), 'TV metadata refresh did not start');
-          });
+        try {
+          if (hasNewSeries) await redis.set(REFRESH_DUE_KEY, '1');
+          // A run that was cut short left files unlinked: the one that finishes does it.
+          const isFinished = endedReason === undefined && !shutdown.signal.aborted;
+          if (isFinished && tvMetadataProvider !== null && (await redis.exists(REFRESH_DUE_KEY)) > 0) {
+            await onSeriesCreated();
+            await redis.del(REFRESH_DUE_KEY);
+          }
+        } catch (error) {
+          // The daily refresh fills them in as well.
+          logger.warn(describeJobFailure(undefined, error), 'TV metadata refresh did not start');
         }
         // A rejected key stays rejected until a restart, which starts a run.
         if (endedReason !== undefined && endedReason !== 'unauthorized' && !shutdown.signal.aborted) {

@@ -24,6 +24,7 @@ function fileRow(id: string, path: string, overrides: Partial<PendingFileRow> = 
     path,
     state: 'new',
     reason: null,
+    firstSeenAt: new Date(0),
     ...overrides,
   };
 }

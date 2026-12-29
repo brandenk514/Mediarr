@@ -26,11 +26,14 @@ export interface TvIdentifyEpisodeRow {
 /** An episode with the file it has now. */
 export interface TvEpisodeFileRow {
   seasonId: string;
+  seasonNumber: number;
   episodeNumber: string;
   mediaItemId: string | null;
   libraryFileId: string | null;
   /** Two scans did not find the linked file (#637). */
   gone: boolean;
+  /** When the linked file was first found; null without one. */
+  fileFirstSeenAt: Date | null;
   filePath: string | null;
   quality: TvEpisodeQuality | null;
 }
@@ -45,7 +48,8 @@ export interface TvIdentifyStore {
    * The files with a series in a folder and the folders in it, or directly in
    * the root folder for null. The paths are relative to the root folder. When no
    * file is linked yet, the media server's paths count, wherever it has the
-   * folder mounted.
+   * folder mounted, if the root folder has the same file and no other one does:
+   * two root folders can have folders of one name.
    */
   filesInFolder(place: {
     rootFolderId: string;
@@ -70,10 +74,12 @@ const { libraryFiles, tvEpisodes, tvSeasons, tvSeries } = schema;
 
 const FILE_ROW = {
   seasonId: tvEpisodes.seasonId,
+  seasonNumber: tvSeasons.seasonNumber,
   episodeNumber: tvEpisodes.episodeNumber,
   mediaItemId: tvEpisodes.mediaItemId,
   libraryFileId: tvEpisodes.libraryFileId,
   gone: libraryFileGone(tvEpisodes.libraryFileId),
+  fileFirstSeenAt: libraryFiles.firstSeenAt,
   filePath: tvEpisodes.filePath,
   quality: tvEpisodes.quality,
 };
@@ -90,6 +96,8 @@ export function createTvIdentifyStore(db: MediarrDb): TvIdentifyStore {
       const rows = await db
         .select(FILE_ROW)
         .from(tvEpisodes)
+        .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+        .leftJoin(libraryFiles, eq(libraryFiles.id, tvEpisodes.libraryFileId))
         .where(
           or(
             eq(tvEpisodes.libraryFileId, fileId),
@@ -116,11 +124,9 @@ export function createTvIdentifyStore(db: MediarrDb): TvIdentifyStore {
         );
       if (linked.length > 0 || folder === null) return linked;
       const inFolder = sql`strpos(${tvEpisodes.filePath}, ${`/${folder}/`})`;
+      const path = sql<string>`substr(${tvEpisodes.filePath}, ${inFolder} + 1)`;
       return db
-        .selectDistinct({
-          seriesId: tvSeasons.seriesId,
-          path: sql<string>`substr(${tvEpisodes.filePath}, ${inFolder} + 1)`,
-        })
+        .selectDistinct({ seriesId: tvSeasons.seriesId, path })
         .from(tvEpisodes)
         .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
         .where(
@@ -128,6 +134,17 @@ export function createTvIdentifyStore(db: MediarrDb): TvIdentifyStore {
             isNull(tvEpisodes.libraryFileId),
             isNotNull(tvEpisodes.mediaItemId),
             sql`${inFolder} > 0`,
+            sql`exists (
+              select 1 from library_files lf join root_folders rf on rf.id = lf.root_folder_id
+              where lf.root_folder_id = ${rootFolderId} and lf.path = ${path}
+                and (
+                  ${tvEpisodes.filePath} = rf.path || '/' || lf.path
+                  or not exists (
+                    select 1 from library_files twin
+                    where twin.path = lf.path and twin.root_folder_id <> lf.root_folder_id
+                  )
+                )
+            )`,
           ),
         );
     },
@@ -179,6 +196,8 @@ export function createTvIdentifyStore(db: MediarrDb): TvIdentifyStore {
       const [row] = await db
         .select(FILE_ROW)
         .from(tvEpisodes)
+        .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+        .leftJoin(libraryFiles, eq(libraryFiles.id, tvEpisodes.libraryFileId))
         .where(and(eq(tvEpisodes.seasonId, seasonId), eq(tvEpisodes.episodeNumber, episodeNumber)))
         .limit(1);
       return row === undefined ? null : toFileRow(row);

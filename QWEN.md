@@ -80,7 +80,8 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   over the files without a title; the rules are in `import/identify.ts` of the
   module. TV decides the series once per folder. A TV file that is `identified`
   but that no episode links to is a second version: each run offers it again,
-  so it takes over when the episode's file is gone.
+  so it takes over when the episode's file is gone. It never takes over from a
+  present file that was found later: a person or an upgrade chose that one.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
   file once into `library_file_details`. For a player, call
   `FileReader.details(fileId)`, which reads the file at once if need be. To read

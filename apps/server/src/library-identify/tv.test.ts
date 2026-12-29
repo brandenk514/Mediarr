@@ -10,6 +10,8 @@ import {
   createTmdbClient,
   createTvIdentifier,
   createTvIdentifyStore,
+  createTvImportStore,
+  runTvImport,
   type TvSeriesNfo,
 } from '@mediarr/module-tv';
 import type { Logger } from '../lib/logger.js';
@@ -357,6 +359,50 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     expect(await result()).toEqual(settled);
   });
 
+  it('keeps the file that a person chose over a better one', async () => {
+    const { db } = database;
+    const [old, chosen] = ['Bluey/Bluey S01E01 1080p WEB.mkv', 'Bluey/Bluey S01E01 720p WEB.mkv'];
+    await add([old!]);
+    await run();
+    // What the download import does with a release that somebody picked.
+    await add([chosen!]);
+    const [file] = await db
+      .update(libraryFiles)
+      .set({ state: 'identified', firstSeenAt: new Date(Date.now() + 60_000) })
+      .where(eq(libraryFiles.path, chosen!))
+      .returning();
+    const [episode] = await db.select().from(tvEpisodes);
+    await createTvImportStore(db).linkEpisodeFile({
+      seasonId: episode!.seasonId,
+      episodeNumber: '1',
+      filePath: `/media/tv/${chosen!}`,
+      quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
+      libraryFileId: file!.id,
+      addedAt: new Date(),
+    });
+    await run();
+    expect(await result()).toEqual({ [old!]: 'identified', [chosen!]: '5: 1x1' });
+    await setGone(chosen!, new Date());
+    await run();
+    expect((await result())[old!]).toBe('5: 1x1');
+  });
+
+  it('lets a double episode fill in for a file that is gone', async () => {
+    const [single, double] = ['Bluey/Bluey S01E01.mkv', 'Bluey/Bluey S01E01-E02.mkv'];
+    await add([single!, double!]);
+    await run();
+    expect(await result()).toEqual({ [single!]: '5: 1x1', [double!]: '5: 1x2' });
+    await setGone(single!, new Date());
+    await run();
+    expect((await result())[double!]).toBe('5: 1x1 1x2');
+  });
+
+  it('links no number that the only season does not have', () =>
+    expectResult({
+      'Bluey/Bluey - 101.mkv': 'no_episode_number',
+      'Bluey/Bluey - 04.mkv': '5: 1x4',
+    }));
+
   it('takes one relative path in two root folders for two files', async () => {
     const other = await rootFolder('/media/more');
     await add(['Bluey/S01E01.mkv']);
@@ -412,6 +458,79 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     const [first] = await db.select().from(tvEpisodes).where(eq(tvEpisodes.episodeNumber, '1'));
     expect(first).toMatchObject({ monitored: false, mediaItemId: item!.id, addedAt });
   });
+
+  /** An episode as a media server reports it; without a TMDB id for the series, like Plex. */
+  async function serverItem(details: Record<string, unknown>) {
+    const { db } = database;
+    const [server] = await db
+      .insert(schema.mediaServers)
+      .values({ name: 's', type: 'plex', url: 'http://s', credential: 'x' })
+      .returning();
+    const [library] = await db
+      .insert(schema.mediaLibraries)
+      .values({ mediaServerId: server!.id, externalId: '1', name: 'TV', contentType: 'tvshows', moduleId: 'tv' })
+      .returning();
+    const [item] = await db
+      .insert(mediaItems)
+      .values({ mediaLibraryId: library!.id, externalId: '1', title: 'x', contentType: 'episode', details })
+      .returning();
+    return item!;
+  }
+
+  it('does not take a folder of the same name in another place for this one', async () => {
+    const { db } = database;
+    const item = await serverItem({});
+    const [series] = await db.insert(tvSeries).values({ title: 'British' }).returning();
+    const [season] = await db
+      .insert(tvSeasons)
+      .values({ seriesId: series!.id, seasonNumber: 1 })
+      .returning();
+    const path = 'The Office/Season 1/The Office S01E01.mkv';
+    await db.insert(tvEpisodes).values({
+      seasonId: season!.id,
+      episodeNumber: '1',
+      mediaItemId: item.id,
+      filePath: `/data/uk/${path}`,
+    });
+    const us = await rootFolder('/media/us');
+    await add([path], us);
+    await add([path]);
+    await run({ nfo: { 'The Office': { tmdbId: 3 } } });
+    const rows = await db.select().from(tvEpisodes).where(eq(tvEpisodes.seasonId, season!.id));
+    expect(rows).toMatchObject([{ libraryFileId: null, filePath: `/data/uk/${path}` }]);
+  });
+
+  it.each(['/media/tv', '/data/shows'])(
+    'finds its series again in a sync from %s, and follows a correction there',
+    async (mount) => {
+      const { db } = database;
+      const path = 'The Office (US)/Season 1/The Office S01E05.mkv';
+      await add([path]);
+      await run();
+      const details = {
+        filePath: `${mount}/${path}`,
+        seriesTitle: 'The Office (US)',
+        seasonNumber: 1,
+        episodeNumber: 5,
+      };
+      const item = await serverItem(details);
+      const imports = createTvImportStore(db);
+      for (let sync = 0; sync < 2; sync += 1) {
+        expect(await runTvImport(imports)).toMatchObject({ seriesCreated: 0, episodesWritten: 1 });
+      }
+      expect(await db.select().from(tvSeries)).toHaveLength(1);
+      expect(await result()).toEqual({ [path]: '3: 1x5' });
+
+      await db.update(mediaItems).set({ details: { ...details, episodeNumber: 6 } });
+      await runTvImport(imports);
+      await run();
+      expect(await result()).toEqual({ [path]: '3: 1x6' });
+      const [wrong] = await db.select().from(tvEpisodes).where(eq(tvEpisodes.episodeNumber, '5'));
+      expect(wrong).toMatchObject({ mediaItemId: null, filePath: null, libraryFileId: null });
+      const [right] = await db.select().from(tvEpisodes).where(eq(tvEpisodes.episodeNumber, '6'));
+      expect(right).toMatchObject({ mediaItemId: item.id, filePath: `/media/tv/${path}` });
+    },
+  );
 
   it('gives a tracked series without an id the one that it finds', async () => {
     await database.db.insert(tvSeries).values({ title: 'The Office (US)' });

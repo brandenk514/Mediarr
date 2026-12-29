@@ -99,6 +99,9 @@ describe('parseSeriesIds (#641)', () => {
   it.each([
     ['Doctor Who (2005) {tvdb-78804}', { tmdbId: null, imdbId: null, tvdbId: '78804' }],
     ['Doctor Who [tvdbid-78804] [tmdbid=57243]', { tmdbId: 57243, imdbId: null, tvdbId: '78804' }],
+    // Emby's form.
+    ['Doctor Who [tvdb-78804] [tmdb-57243]', { tmdbId: 57243, imdbId: null, tvdbId: '78804' }],
+    ['Doctor Who [imdb-tt0436992]', { tmdbId: null, imdbId: 'tt0436992', tvdbId: null }],
     ['Doctor Who {tvdb-0}', { tmdbId: null, imdbId: null, tvdbId: null }],
   ])('reads %s', (name, ids) => {
     expect(parseSeriesIds(name)).toEqual(ids);

@@ -3,6 +3,7 @@ import {
   type LibraryFileCandidate,
   type LibraryFileCandidates,
   type LibraryFileReason,
+  type LibraryFileState,
   type TvEpisodeQuality,
 } from '@mediarr/shared';
 import { toAirDate } from '../metadata/refresh.js';
@@ -63,6 +64,8 @@ export interface TvLibraryFile {
   rootPath: string;
   /** Relative to the root folder. */
   path: string;
+  state: LibraryFileState;
+  firstSeenAt: Date;
 }
 
 export type TvIdentifyOutcome =
@@ -272,8 +275,6 @@ function findEpisodes(
     return has(season) || (!listed && certain) ? { season, episodes } : null;
   }
   const seasons = [...new Set(catalogue.map((known) => known.season))].filter((n) => n !== 0);
-  const [first] = seasons;
-  if (first !== undefined && seasons.length === 1 && certain) return { season: first, episodes };
   const [only, ...others] = seasons.filter(has);
   return only === undefined || others.length > 0 ? null : { season: only, episodes };
 }
@@ -509,6 +510,15 @@ export function createTvIdentifier({
       );
     }
     if (current.libraryFileId === file.id || current.gone) return true;
+    // This file was there first and is settled, so a person or an upgrade chose
+    // the newer one over it: whatever its grade, that choice stays.
+    if (
+      file.state === 'identified' &&
+      current.fileFirstSeenAt !== null &&
+      current.fileFirstSeenAt > file.firstSeenAt
+    ) {
+      return false;
+    }
     // An episode with a file of its own belongs to that file (#285).
     const currentHoldsSeveral = holdsSeveral(current.filePath);
     if (several !== currentHoldsSeveral) return currentHoldsSeveral;
@@ -549,6 +559,27 @@ export function createTvIdentifier({
     };
   }
 
+  /** Gives a file with several episodes those of them whose own file is gone. */
+  async function fillIn(file: TvLibraryFile, existing: readonly TvEpisodeFileRow[]): Promise<void> {
+    const numbering = readNumbering(file.path, unitOf(file.path, parseIds).name);
+    const [first] = existing;
+    if (first === undefined || numbering === null || numbering.kind === 'date') return;
+    const { season, episodes } = numbering;
+    // Where the media server numbers the file in another way, its name proves nothing.
+    const agrees = existing.every(
+      (row) =>
+        row.seasonId === first.seasonId &&
+        (season === null || season === row.seasonNumber) &&
+        episodes.some((episode) => String(episode) === row.episodeNumber),
+    );
+    if (!agrees) return;
+    for (const episode of episodes) {
+      const current = await store.findEpisode(first.seasonId, String(episode));
+      if (current?.gone !== true) continue;
+      await store.linkEpisodeFile(linkOf(file, first.seasonId, String(episode), current));
+    }
+  }
+
   async function identify(file: TvLibraryFile): Promise<TvIdentifyOutcome> {
     const existing = await store.episodesOfFile({
       fileId: file.id,
@@ -559,6 +590,7 @@ export function createTvIdentifier({
         if (row.libraryFileId !== null) continue;
         await store.linkEpisodeFile(linkOf(file, row.seasonId, row.episodeNumber, row));
       }
+      await fillIn(file, existing);
       return { outcome: 'linked', created: false };
     }
 
