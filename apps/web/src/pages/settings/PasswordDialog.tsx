@@ -108,6 +108,17 @@ export function PasswordDialog({
             dirtyRef.current = true;
           }}
         >
+          {/* Tells password managers whose new password this is. Without it they
+              take the admin's own login for the one that changed. */}
+          <input
+            type="text"
+            autoComplete="username"
+            value={user.username}
+            readOnly
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+          />
           <TextField
             ref={ownRef}
             label={
@@ -126,7 +137,8 @@ export function PasswordDialog({
             onChange={(event) => setOwnPassword(event.target.value)}
             required
             maxLength={1024}
-            autoComplete="current-password"
+            // The admin's own is not the old password of the account above.
+            autoComplete={isSelf ? 'current-password' : 'off'}
           />
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField

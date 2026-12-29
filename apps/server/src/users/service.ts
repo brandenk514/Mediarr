@@ -48,7 +48,7 @@ export interface UserService {
    * An admin sets someone else's password (issue #599), confirmed with the
    * admin's own. Signs that user out everywhere; their API tokens stay.
    */
-  setPassword(id: string, actingUserId: string, request: SetUserPasswordRequest): Promise<void>;
+  setPassword(id: string, actingUserId: string, request: SetUserPasswordRequest): Promise<UserDto>;
 }
 
 /** Refuses to demote or delete the only admin, which would lock everyone out. */
@@ -153,6 +153,7 @@ export function createUserService(deps: UserServiceDeps): UserService {
         throw new UserError(404, 'not_found');
       }
       await bumpAuthEpoch(deps.sessionStore, id);
+      return toUserDto(updated);
     },
   };
 }

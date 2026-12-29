@@ -127,7 +127,11 @@ async function mount(
     userRoutes({
       service,
       sessionStore,
-      throttle: { allow: async () => true, recordSuccess: async () => {} },
+      throttle: {
+        allowConfirmation: async () => true,
+        recordConfirmation: async () => {},
+        clearUser: async () => {},
+      },
       logger: createLogger({ logLevel: 'fatal' } as ServerConfig),
     }),
   );

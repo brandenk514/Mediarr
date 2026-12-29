@@ -84,6 +84,12 @@ function createFakeThrottleStore(): LoginThrottleStore & {
       const entry = keys.get(key);
       if (entry && Number(entry.value) > 0) entry.value = String(Number(entry.value) - 1);
     },
+    // Only a password reset reads what these keep, and nothing here does one.
+    async noteAddress() {},
+    async addresses() {
+      return {};
+    },
+    async refund() {},
     async ttl(key) {
       return keys.get(key)?.ttl ?? -2;
     },

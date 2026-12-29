@@ -153,6 +153,23 @@ describe('changing a password', () => {
     ]);
   });
 
+  it.each([
+    ['admin', 'Change password for admin', 'Current password', 'current-password'],
+    // The admin's own password is not the old one of Sam's account.
+    ['Sam', 'Change password for Sam', 'Your password', 'off'],
+  ])('tells password managers that %s’s password changes', async (name, button, own, hint) => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click((await row(name)).getByRole('button', { name: button }));
+    const dialog = screen.getByRole('dialog');
+    const username = dialog.querySelector('[autocomplete="username"]');
+    expect(username).toHaveValue(name);
+    expect(username).not.toBeVisible();
+    const ownField = within(dialog).getByLabelText(own);
+    expect(ownField).toHaveAttribute('autocomplete', hint);
+    expect(ownField).toHaveFocus();
+  });
+
   it('sends nothing while the two new passwords differ', async () => {
     const user = userEvent.setup();
     renderTab();

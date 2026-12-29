@@ -11,7 +11,7 @@ import type { ServerConfig } from '../config.js';
 import type { Logger } from '../lib/logger.js';
 import {
   loginIdentity,
-  sessionIdentity,
+  confirmingUser,
   type LoginIdentity,
   type LoginThrottle,
 } from '../lib/login-throttle.js';
@@ -30,8 +30,8 @@ export interface AuthRouteDeps {
   onLoginSuccess?: (identity: LoginIdentity) => Promise<void>;
   /** Change-own-password (issue #16); not admin-only, so it lives here. */
   users: Pick<UserService, 'changeOwnPassword' | 'get'>;
-  /** Limits guesses at the current password, like sign-in does (issue #599). */
-  throttle: Pick<LoginThrottle, 'allow' | 'recordSuccess'>;
+  /** Limits guesses at the current password (issue #599). */
+  throttle: Pick<LoginThrottle, 'allowConfirmation' | 'recordConfirmation'>;
 }
 
 function cookieOptions(config: ServerConfig): CookieOptions {
@@ -117,8 +117,8 @@ export function authRoutes(deps: AuthRouteDeps): Router {
 
   // Change own password (issue #16): verifies the current password, re-hashes
   // the new one, invalidates every other device and keeps this session.
-  // Guesses at the current password are limited by the sign-in throttle;
-  // CodeQL only recognizes library limiters.
+  // Guesses at the current password are limited by the throttle below; CodeQL
+  // only recognizes library limiters.
   // codeql[js/missing-rate-limiting]
   router.post('/password', requireAuth(deps.store), async (req, res, next) => {
     try {
@@ -134,10 +134,10 @@ export function authRoutes(deps: AuthRouteDeps): Router {
         res.status(401).json({ error: 'unauthenticated' });
         return;
       }
-      const who = sessionIdentity(req, session);
-      if (!(await deps.throttle.allow(who, res))) return;
+      const who = confirmingUser(req, session);
+      if (!(await deps.throttle.allowConfirmation(who, res))) return;
       await deps.users.changeOwnPassword(session.userId, token, session, parsed.data);
-      await deps.throttle.recordSuccess(who);
+      await deps.throttle.recordConfirmation(who);
       res.status(204).end();
     } catch (error) {
       respondError(res, next, error);

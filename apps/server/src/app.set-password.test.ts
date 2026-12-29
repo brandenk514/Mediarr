@@ -1,6 +1,6 @@
 /**
  * Setting someone else's password (issue #599), over HTTP against the real
- * createApp: who may, what it ends, the shared throttle and the logs.
+ * createApp: who may, what it ends, the throttle and the logs.
  */
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
@@ -32,6 +32,7 @@ const WRONG_PASSWORD = secret();
 const JOINED = new Date('2026-11-02T00:00:00Z');
 
 let rows: UserRow[];
+let signingIn: UserRow | undefined;
 
 vi.mock('./users/store.js', () => ({
   createUserStore: (): Partial<UserStore> => ({
@@ -45,20 +46,34 @@ vi.mock('./users/store.js', () => ({
 }));
 
 function fakeRedis(): Redis {
+  const hashes = new Map<string, Map<string, number>>();
   const counters = new Map<string, { count: number; ttl: number }>();
   return {
     set: async (key: string, value: string, _ex: string, ttl: number) => {
       counters.set(key, { count: Number(value), ttl });
       return 'OK';
     },
-    eval: async (script: string, _keys: number, key: string, ttl?: number) => {
+    eval: async (script: string, _keys: number, key: string, ttl?: number | string, cap?: number) => {
+      if (script.includes("'HINCRBY'")) {
+        const hash = hashes.get(key) ?? new Map<string, number>();
+        hashes.set(key, hash.set(String(ttl), (hash.get(String(ttl)) ?? 0) + 1));
+        return 0;
+      }
+      if (script.includes("'DECRBY'")) {
+        const counter = counters.get(key);
+        if (counter) {
+          counter.count = Math.max(0, Math.min(counter.count, Number(cap)) - Number(ttl));
+        }
+        return 0;
+      }
       const entry = counters.get(key) ?? { count: 0, ttl: Number(ttl) };
       entry.count += script.includes("'DECR'") ? -1 : 1;
       counters.set(key, entry);
       return entry.count;
     },
     ttl: async (key: string) => counters.get(key)?.ttl ?? -2,
-    del: async (key: string) => (counters.delete(key) ? 1 : 0),
+    hgetall: async (key: string) => Object.fromEntries(hashes.get(key) ?? []),
+    del: async (key: string) => Number(counters.delete(key) || hashes.delete(key)),
   } as unknown as Redis;
 }
 
@@ -85,6 +100,7 @@ beforeEach(async () => {
       createdAt: JOINED,
     },
   ];
+  signingIn = rows[0];
   logs = '';
   const entries = new Map<string, string>();
   const store: SessionStore = {
@@ -94,7 +110,8 @@ beforeEach(async () => {
   };
   const app = createApp({
     db: {
-      select: () => ({ from: () => ({ where: () => ({ limit: async () => [rows[0]] }) }) }),
+      // Sign-in reads the user from here; signingIn says which.
+      select: () => ({ from: () => ({ where: () => ({ limit: async () => [signingIn] }) }) }),
     } as unknown as MediarrDb,
     redis: fakeRedis(),
     store,
@@ -164,6 +181,11 @@ const setPassword = (cookie: string, id: string, adminPassword: string) =>
 const changeOwn = (cookie: string, currentPassword: string) =>
   send('POST', '/auth/password', cookie, { currentPassword, newPassword: NEW_PASSWORD });
 
+const signIn = (username: string, password: string) => {
+  signingIn = rows.find((row) => row.username === username);
+  return send('POST', '/auth/login', '', { username, password });
+};
+
 describe('PUT /users/:id/password', () => {
   it('sets the password and signs that user out, but not the admin', async () => {
     expect((await setPassword(adminCookie, SAM_ID, ADMIN_PASSWORD)).status).toBe(204);
@@ -191,19 +213,39 @@ describe('PUT /users/:id/password', () => {
     }
   });
 
-  it('counts guesses together with sign-in and changing your own password', async () => {
+  it('limits guesses at the admin’s password across both routes', async () => {
     expect((await setPassword(adminCookie, SAM_ID, WRONG_PASSWORD)).status).toBe(401);
     expect((await changeOwn(adminCookie, WRONG_PASSWORD)).status).toBe(401);
-    const signIn = (password: string) =>
-      send('POST', '/auth/login', '', { username: 'admin', password });
-    expect((await signIn(WRONG_PASSWORD)).status).toBe(401);
+    expect((await setPassword(adminCookie, SAM_ID, WRONG_PASSWORD)).status).toBe(401);
 
     const refused = await setPassword(adminCookie, SAM_ID, ADMIN_PASSWORD);
     expect(refused.status).toBe(429);
     expect(refused.body).toEqual({ error: 'rate_limited' });
     expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
     expect((await changeOwn(adminCookie, ADMIN_PASSWORD)).status).toBe(429);
-    expect((await signIn(ADMIN_PASSWORD)).status).toBe(429);
+    // Someone else at the same address is not affected.
+    expect((await changeOwn(samCookie, SAM_PASSWORD)).status).toBe(204);
+  });
+
+  it('is not blocked by failed sign-ins, which need no session', async () => {
+    for (let i = 0; i < MAX_ATTEMPTS; i += 1) await signIn('admin', WRONG_PASSWORD);
+    expect((await signIn('admin', ADMIN_PASSWORD)).status).toBe(429);
+    expect((await setPassword(adminCookie, SAM_ID, ADMIN_PASSWORD)).status).toBe(204);
+    expect((await changeOwn(adminCookie, ADMIN_PASSWORD)).status).toBe(204);
+  });
+
+  it('lets a user in who had locked themselves out', async () => {
+    for (let i = 0; i < MAX_ATTEMPTS; i += 1) await signIn('Sam', WRONG_PASSWORD);
+    expect((await signIn('Sam', SAM_PASSWORD)).status).toBe(429);
+    for (let i = 0; i < MAX_ATTEMPTS; i += 1) await changeOwn(samCookie, WRONG_PASSWORD);
+    expect((await changeOwn(samCookie, SAM_PASSWORD)).status).toBe(429);
+
+    // A wrong admin password forgives nothing.
+    expect((await setPassword(adminCookie, SAM_ID, WRONG_PASSWORD)).status).toBe(401);
+    expect((await signIn('Sam', SAM_PASSWORD)).status).toBe(429);
+
+    expect((await setPassword(adminCookie, SAM_ID, ADMIN_PASSWORD)).status).toBe(204);
+    expect((await signIn('Sam', NEW_PASSWORD)).status).toBe(200);
   });
 
   it('logs who did it, and never a password', async () => {

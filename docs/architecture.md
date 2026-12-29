@@ -181,8 +181,11 @@ contract is inventoried in the
 - An admin can set a password for someone else, confirmed with the admin's own
   password. API tokens keep working after any password change.
 - The only rate-limited surface is checking a password: signing in, and the
-  two routes that change one. They share per-IP **and** per-username counters
-  with an escalating lockout (`LOGIN_*` configuration knobs).
+  two routes that change one. Signing in counts per IP **and** per username;
+  confirming your password while signed in counts per user, apart from sign-in,
+  so failed sign-ins by others cannot block it. Both have an escalating lockout
+  (`LOGIN_*` configuration knobs), and an admin's new password for someone
+  forgets that user's failed attempts.
   There is no global API rate limiter — the deployment assumption is a
   trusted network behind a proxy.
 

@@ -5,6 +5,7 @@ import {
   CREATE_USER_REQUEST,
   SESSION_COOKIE,
   SET_USER_PASSWORD_REQUEST,
+  type UserDto,
 } from '@mediarr/shared';
 import {
   readAuthEpoch,
@@ -12,15 +13,15 @@ import {
   type SessionStore,
 } from '../auth/sessions.js';
 import type { Logger } from '../lib/logger.js';
-import { sessionIdentity, type LoginThrottle } from '../lib/login-throttle.js';
+import { confirmingUser, type LoginThrottle } from '../lib/login-throttle.js';
 import { UserError, type UserService } from './service.js';
 
 export interface UserRouteDeps {
   service: UserService;
   /** Needed to re-stamp the acting admin's own session after a self role change. */
   sessionStore: SessionStore;
-  /** Limits guesses at the acting admin's password, like sign-in does. */
-  throttle: Pick<LoginThrottle, 'allow' | 'recordSuccess'>;
+  /** Limits guesses at the acting admin's password (issue #599). */
+  throttle: Pick<LoginThrottle, 'allowConfirmation' | 'recordConfirmation' | 'clearUser'>;
   logger: Logger;
 }
 
@@ -94,7 +95,7 @@ export function userRoutes(deps: UserRouteDeps): Router {
   });
 
   // An admin sets someone else's password (issue #599). Attempts are limited
-  // by the sign-in throttle below; CodeQL only recognizes library limiters.
+  // by the throttle below; CodeQL only recognizes library limiters.
   // codeql[js/missing-rate-limiting]
   router.put('/:id/password', async (req, res, next) => {
     try {
@@ -109,11 +110,12 @@ export function userRoutes(deps: UserRouteDeps): Router {
         res.status(401).json({ error: 'unauthenticated' });
         return;
       }
-      const who = sessionIdentity(req, session);
-      if (!(await deps.throttle.allow(who, res))) return;
+      const who = confirmingUser(req, session);
+      if (!(await deps.throttle.allowConfirmation(who, res))) return;
       const event = { ip: who.ip, username: who.username, targetUserId: params.data.id };
+      let target: UserDto;
       try {
-        await deps.service.setPassword(params.data.id, session.userId, parsed.data);
+        target = await deps.service.setPassword(params.data.id, session.userId, parsed.data);
       } catch (error) {
         if (error instanceof UserError && error.code === 'invalid_credentials') {
           deps.logger.warn(event, 'Wrong password while setting another user’s password');
@@ -122,7 +124,9 @@ export function userRoutes(deps: UserRouteDeps): Router {
       }
       // Only after the admin's password proved right: anything else has to
       // leave the attempt counted.
-      await deps.throttle.recordSuccess(who);
+      await deps.throttle.recordConfirmation(who);
+      // They may have locked themselves out guessing at the forgotten one.
+      await deps.throttle.clearUser(target);
       deps.logger.info(event, 'Admin set another user’s password');
       res.status(204).end();
     } catch (error) {
