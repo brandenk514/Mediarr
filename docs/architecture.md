@@ -31,8 +31,9 @@ running it in production.
 | `packages/db` | Drizzle ORM schema, client, and migrations |
 | `packages/module-api` | The `MediarrModule` contract every media module implements |
 | `packages/queue` | BullMQ queue/worker wrappers + Redis URL parsing |
-| `packages/tmdb` | TMDB v3 transport (URL building, credentials, throttle, bounded cache) shared by the TV/movies metadata clients |
+| `packages/tmdb` | TMDB v3 transport (URL building, credentials, throttle, bounded cache) shared by the TV/movies metadata clients and Discover |
 | `modules/tv` … `modules/books` | The four media modules: TV, movies, music, books |
+| `modules/discover` | Discover: titles from TMDB, each with its status in the library |
 | `docs` | This documentation site (VitePress) |
 
 The root `npm run build` encodes the dependency order: shared → db →

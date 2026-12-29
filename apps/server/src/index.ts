@@ -42,6 +42,7 @@ import {
   runBookRegrade,
   runBooksImport,
 } from '@mediarr/module-books';
+import { createDiscoverModule } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
 import { ConfigValidationError, loadConfig } from './config.js';
@@ -54,6 +55,7 @@ import {
   bootstrapDefaultQualityProfile,
 } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
+import { createModuleVisibilityStore } from './modules/visibility.js';
 import { createQualityProfileStore } from './quality-profiles/store.js';
 import {
   BOOKS_MODULE,
@@ -870,6 +872,12 @@ async function main(): Promise<void> {
   const booksMetadataProvider = createOpenLibraryClient();
   registry.register(createMusicModule({ metadataProvider: musicMetadataProvider }));
   registry.register(createBooksModule({ metadataProvider: booksMetadataProvider }));
+  registry.register(
+    createDiscoverModule({
+      transport: tmdbTransport ?? undefined,
+      hiddenModules: () => createModuleVisibilityStore(db).getHidden(),
+    }),
+  );
 
   const moduleCtx: ModuleContext = {
     db,

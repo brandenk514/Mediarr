@@ -3947,3 +3947,88 @@ export const PLAYBACK_SESSION_DTO = z.object({
   subtitles: z.array(PLAYBACK_TRACK.extend({ forced: z.boolean(), hearingImpaired: z.boolean() })),
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
+
+
+/** The Discover module (#341): titles from TMDB, in the library or not. */
+export const DISCOVER_TITLE_TYPE = z.enum(['movie', 'series']);
+export type DiscoverTitleType = z.infer<typeof DISCOVER_TITLE_TYPE>;
+
+/**
+ * Whether a title is in the library, matched by TMDB id. `not_released` is for
+ * a tracked title that is not out yet: a movie by the rule of #519, a series
+ * whose first episode has yet to air. Only a series can be `partly_available`:
+ * it has episodes, but not every one that has aired.
+ */
+export const DISCOVER_LIBRARY_STATUS = z.enum([
+  'not_in_library',
+  'not_released',
+  'missing',
+  'partly_available',
+  'available',
+]);
+export type DiscoverLibraryStatus = z.infer<typeof DISCOVER_LIBRARY_STATUS>;
+
+export const DISCOVER_TITLE_DTO = z.object({
+  type: DISCOVER_TITLE_TYPE,
+  tmdbId: z.number().int(),
+  title: z.string(),
+  overview: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  backdropUrl: z.string().nullable(),
+  backdropUrlLarge: z.string().nullable(),
+  /** First release or first episode as YYYY-MM-DD; null when unknown. */
+  releaseDate: z.string().nullable(),
+  /** The average of TMDB's users, 0 to 10; null until someone voted. */
+  score: z.number().nullable(),
+  status: DISCOVER_LIBRARY_STATUS,
+  /** The movie or series in the library; null when it is not in there. */
+  libraryId: z.string().nullable(),
+});
+export type DiscoverTitleDto = z.infer<typeof DISCOVER_TITLE_DTO>;
+
+/** TMDB answers no page beyond this one. */
+export const DISCOVER_MAX_PAGE = 500;
+
+/**
+ * One page of titles. A page can hold fewer than the others, or none, because
+ * people and adult titles are left out: `totalPages` says when to stop.
+ */
+export const DISCOVER_PAGE_DTO = z.object({
+  page: z.number().int(),
+  totalPages: z.number().int(),
+  titles: z.array(DISCOVER_TITLE_DTO),
+});
+export type DiscoverPageDto = z.infer<typeof DISCOVER_PAGE_DTO>;
+
+export const DISCOVER_GENRE_DTO = z.object({ id: z.number().int(), name: z.string() });
+export type DiscoverGenreDto = z.infer<typeof DISCOVER_GENRE_DTO>;
+
+/** TMDB numbers the genres of movies and series separately. */
+export const DISCOVER_GENRES_DTO = z.object({
+  movie: z.array(DISCOVER_GENRE_DTO),
+  series: z.array(DISCOVER_GENRE_DTO),
+});
+export type DiscoverGenresDto = z.infer<typeof DISCOVER_GENRES_DTO>;
+
+export const DISCOVER_PERSON_DTO = z.object({
+  tmdbId: z.number().int(),
+  name: z.string(),
+  photoUrl: z.string().nullable(),
+});
+export type DiscoverPersonDto = z.infer<typeof DISCOVER_PERSON_DTO>;
+
+export const DISCOVER_TITLE_DETAIL_DTO = DISCOVER_TITLE_DTO.extend({
+  genres: z.array(DISCOVER_GENRE_DTO),
+  /** Null for a series, and when unknown. */
+  runtimeMinutes: z.number().int().nullable(),
+  /** Without specials; null for a movie. */
+  seasonCount: z.number().int().nullable(),
+  /** The directors of a movie, or who created a series. */
+  makers: z.array(DISCOVER_PERSON_DTO),
+  /** The leading roles, most important first. */
+  cast: z.array(DISCOVER_PERSON_DTO.extend({ character: z.string().nullable() })),
+  /** On YouTube. */
+  trailerUrl: z.string().nullable(),
+  recommendations: z.array(DISCOVER_TITLE_DTO),
+});
+export type DiscoverTitleDetailDto = z.infer<typeof DISCOVER_TITLE_DETAIL_DTO>;
