@@ -45,6 +45,7 @@ import { classifyFetchError, PROBE_TIMEOUT_MS, type FetchResponse } from '../med
 import {
   asRecord,
   DownloadClientRpcError,
+  knownRatio,
   unixToIso,
   type DownloadClient,
   type DownloadClientFile,
@@ -131,6 +132,7 @@ function toTorrent(value: unknown): DownloadClientTorrent | null {
     category: typeof category === 'string' && category.length > 0 ? category : null,
     addedAt: unixToIso(torrent.added_on),
     completedAt: unixToIso(torrent.completion_on),
+    ...knownRatio(torrent.ratio),
   };
 }
 

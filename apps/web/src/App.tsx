@@ -15,6 +15,7 @@ import InfrastructureTab from './pages/settings/InfrastructureTab';
 import MoviesTab from './pages/settings/MoviesTab';
 import MusicTab from './pages/settings/MusicTab';
 import TvTab from './pages/settings/TvTab';
+import ActivityTab from './pages/settings/ActivityTab';
 import UsersTab from './pages/settings/UsersTab';
 import Tv from './pages/Tv';
 import TvSeriesDetail from './pages/TvSeriesDetail';
@@ -86,6 +87,7 @@ function Pages() {
               <Route index element={<Navigate to="general" replace />} />
               <Route path="general" element={<GeneralTab />} />
               <Route path="infrastructure" element={<InfrastructureTab />} />
+              <Route path="activity" element={<ActivityTab />} />
               <Route path="users" element={<UsersTab />} />
               <Route path="tv" element={<TvTab />} />
               <Route path="movies" element={<MoviesTab />} />

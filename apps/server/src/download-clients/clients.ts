@@ -50,6 +50,8 @@ export interface DownloadClientTorrent {
   category: string | null;
   addedAt: string | null;
   completedAt: string | null;
+  /** Uploaded over downloaded; absent when the client doesn't know it. */
+  ratio?: number;
 }
 
 /** One file of a torrent, as its download client reports it. */
@@ -128,6 +130,7 @@ const TORRENT_FIELDS = [
   'labels',
   'addedDate',
   'doneDate',
+  'uploadRatio',
 ];
 
 /** Per-torrent file fields: fileStats runs parallel to files. */
@@ -135,6 +138,11 @@ const TORRENT_FILE_FIELDS = ['hashString', 'files', 'fileStats'];
 
 export function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** Transmission says -1 and -2 where there is no ratio to give. */
+export function knownRatio(value: unknown): { ratio?: number } {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? { ratio: value } : {};
 }
 
 /** Unix-seconds timestamps become ISO strings; 0/absent means "never". */
@@ -204,6 +212,7 @@ function toTorrent(value: unknown): DownloadClientTorrent | null {
     category: category ?? null,
     addedAt: unixToIso(torrent.addedDate),
     completedAt: unixToIso(torrent.doneDate),
+    ...knownRatio(torrent.uploadRatio),
   };
 }
 

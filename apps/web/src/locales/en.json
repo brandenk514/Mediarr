@@ -395,6 +395,93 @@
     "seasons_other": "{{count}} seasons"
   },
   "settings": {
+    "activity": {
+      "downloads": {
+        "actionFailed": "That didn’t work. {{reason}}",
+        "confirm": {
+          "files": "This takes it out of {{client}}. Its files are not deleted: they stay in the download folder. Anything already in your library stays there too.",
+          "notOurs": "Mediarr didn’t start this download.",
+          "title": "Remove “{{name}}”?",
+          "unfinished": "It isn’t finished yet. If the title is still missing, Mediarr may look for another release."
+        },
+        "description": "Everything in your download clients right now.",
+        "done": "{{percent}}% done",
+        "empty": "Nothing is in {{client}}.",
+        "error": "Could not load your download clients.",
+        "failed": {
+          "credentialKey": "Mediarr has no CREDENTIAL_KEY, so it can’t read the password for {{client}}.",
+          "notAnswering": "{{client}} isn’t answering. Mediarr keeps trying while this page is open.",
+          "other": "{{client}} gave an answer that Mediarr doesn’t understand.",
+          "unauthorized": "{{client}} refused the username or password. Check them in Settings, under Infrastructure."
+        },
+        "finished": "finished",
+        "for": "for {{module}}",
+        "loading": "Asking your download clients…",
+        "more": "Show {{total}} more",
+        "noClients": "There is no download client yet. Add one in Settings, under Infrastructure.",
+        "notOurs": "not started by Mediarr",
+        "pause": "Pause",
+        "pauseNamed": "Pause {{name}}",
+        "ratio": "ratio {{ratio}}",
+        "remove": "Remove",
+        "removed": "Removed “{{name}}” from {{client}}.",
+        "removeNamed": "Remove {{name}}",
+        "resume": "Resume",
+        "resumeNamed": "Resume {{name}}",
+        "status": {
+          "downloading": "Downloading",
+          "error": "Error in the client",
+          "paused": "Paused",
+          "queued": "Waiting",
+          "seeding": "Seeding",
+          "verifying": "Checking files"
+        },
+        "title": "Downloads"
+      },
+      "imports": {
+        "cannotRetry": {
+          "busy": "Another import is running. Try again in a moment.",
+          "changed": "This import changed in the meantime.",
+          "client": "The download client isn’t answering.",
+          "folder": "Mediarr hasn’t been able to check the root folder yet. Try again in a moment.",
+          "gone": "The download is no longer in its client, so there is nothing to import.",
+          "unfinished": "The download isn’t finished."
+        },
+        "check": "Check downloads now",
+        "checking": "Mediarr is checking your download clients for finished downloads.",
+        "empty": "Nothing has been imported yet.",
+        "error": "Could not load the imports.",
+        "failed": "Failed",
+        "files_one": "{{count}} file",
+        "files_other": "{{count}} files",
+        "imported": "Imported",
+        "loading": "Loading the imports…",
+        "more": "Show older imports",
+        "retried": "“{{name}}” is imported.",
+        "retry": "Try again",
+        "retryFailed": "“{{name}}” could not be imported this time either.",
+        "retrying": "Trying again…",
+        "retryNamed": "Try to import {{name}} again",
+        "title": "Recent imports"
+      },
+      "jobs": {
+        "description": "These run on their own. Start one here if you don’t want to wait.",
+        "error": "Could not load the kinds of media.",
+        "import": "Import library",
+        "importNamed": "Import library: {{module}}",
+        "noTmdb": "TMDB is not set up on this server, so there are no details to refresh.",
+        "refresh": "Refresh details",
+        "refreshNamed": "Refresh details: {{module}}",
+        "regrade": "Check quality again",
+        "regradeNamed": "Check quality again: {{module}}",
+        "started": {
+          "import": "Mediarr is importing this library in the background.",
+          "refresh": "Mediarr is refreshing the details in the background.",
+          "regrade": "Mediarr is checking the quality in the background."
+        },
+        "title": "Library jobs"
+      }
+    },
     "discardChanges": {
       "body": "You have unsaved changes. Closing now loses them.",
       "discard": "Discard changes",
@@ -602,6 +689,7 @@
     },
     "pageTitles": {
       "account": "Account · Settings",
+      "activity": "Activity · Settings",
       "books": "Books · Settings",
       "general": "General · Settings",
       "infrastructure": "Infrastructure · Settings",
@@ -613,6 +701,7 @@
     "save": "Save",
     "sections": {
       "account": "Account",
+      "activity": "Activity",
       "general": "General",
       "infrastructure": "Infrastructure",
       "users": "Users"

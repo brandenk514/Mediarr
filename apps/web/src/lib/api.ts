@@ -14,6 +14,7 @@ import type {
   BookWantedResponse,
   ChangePasswordRequest,
   ChangeRoleRequest,
+  ClientDownloadDto,
   CreateApiTokenRequest,
   CreateApiTokenResponse,
   CreateUserRequest,
@@ -22,6 +23,8 @@ import type {
   DownloadClientDto,
   DownloadClientRequest,
   DownloadClientTestResult,
+  DownloadImportDto,
+  DownloadImportListResponse,
   DownloadImportSettings,
   DownloadImportSettingsRequest,
   EpisodeNamingDto,
@@ -69,6 +72,7 @@ import type {
   MovieWantedResponse,
   QualityProfileRequest,
   RootFolderDto,
+  RootFolderModule,
   RootFolderRequest,
   SearchResponseDto,
   SetUserPasswordRequest,
@@ -357,6 +361,26 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  // Settings > Activity (issue #600): what the download clients hold, the
+  // imports of what they finished, and the jobs that otherwise run by themselves.
+  downloads: (clientId: string) =>
+    request<ClientDownloadDto[]>(`/api/v1/download-clients/${clientId}/torrents`),
+  pauseDownload: (clientId: string, id: string) =>
+    request<void>(`/api/v1/download-clients/${clientId}/torrents/${id}/pause`, { method: 'POST' }),
+  resumeDownload: (clientId: string, id: string) =>
+    request<void>(`/api/v1/download-clients/${clientId}/torrents/${id}/resume`, { method: 'POST' }),
+  removeDownload: (clientId: string, id: string) =>
+    request<void>(`/api/v1/download-clients/${clientId}/torrents/${id}`, { method: 'DELETE' }),
+  downloadImports: () => request<DownloadImportListResponse>('/api/v1/download-imports?limit=50'),
+  checkDownloads: () => request<SyncJobDto>('/api/v1/download-imports/sweep', { method: 'POST' }),
+  retryImport: (id: string) =>
+    request<DownloadImportDto>(`/api/v1/download-imports/${id}/retry`, { method: 'POST' }),
+  importLibrary: (module: RootFolderModule) =>
+    request<SyncJobDto>(`/api/v1/${module}`, { method: 'POST' }),
+  refreshDetails: (module: 'tv' | 'movies') =>
+    request<SyncJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
+  regradeLibrary: (module: RootFolderModule) =>
+    request<SyncJobDto>(`/api/v1/${module}/regrade`, { method: 'POST' }),
   // Sync triggers answer 202 with the job that will run; repeated triggers
   // for the same target deduplicate server-side via BullMQ jobIds.
   triggerLibrarySync: (id: string) =>

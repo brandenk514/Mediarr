@@ -24,6 +24,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { api } from '../lib/api';
 import { dateText, monthText, utcDayKey } from '../lib/dates';
 import { ALL_MEDIA, useMediaParam } from '../lib/list-params';
+import { moduleLabel } from '../lib/module-label';
 import { usePageTitle } from '../lib/page-title';
 
 /** The grabbed-per-day chart's window (#264): the last 14 UTC days. */
@@ -51,21 +52,6 @@ function percentOf(have: number, missing: number): number | null {
   // Multiply before dividing: 29 / 50 * 100 floors to 57, while 29 * 100 / 50
   // is exactly 58 — the division first loses the integer (#628 review).
   return Math.floor((have * 100) / (have + missing));
-}
-
-function moduleLabel(t: TFunction, moduleId: string): string {
-  switch (moduleId) {
-    case 'tv':
-      return t('tv.title');
-    case 'movies':
-      return t('movies.title');
-    case 'music':
-      return t('music.title');
-    case 'books':
-      return t('books.title');
-    default:
-      return moduleId;
-  }
 }
 
 /** The titles of one module, as a chart's caption counts them. */

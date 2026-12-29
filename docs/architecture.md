@@ -91,6 +91,7 @@ across module pages:
 |---|---|
 | **General** | module visibility (#166), API tokens, system health with the version and API prefix |
 | **Infrastructure** | media servers, libraries, root folders, indexers, download clients, download import |
+| **Activity** | what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
 | **Users** | every user with their role and password (#599); for anyone but an admin it is called **Account** and shows only themselves |
 | **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
 
@@ -99,6 +100,13 @@ from the server module registry intersected with the web's
 `SETTINGS_MODULE_IDS` list, so a registered module without web settings gets
 no tab. Non-admins see General and Account; the other tabs still answer by
 address with an "Only admins can…" message.
+
+**Activity** asks every download client separately, every five seconds while
+the page is visible, so a client that does not answer hides only its own
+downloads. `GET /api/v1/download-clients/:id/torrents` also says which
+torrents Mediarr started, going by its grabs, and for which kind of media.
+Removing a download only takes it out of its client; files are never deleted.
+Every group on the page is a component of its own.
 
 Module visibility (#166) is a **global setting**: the hidden-module list
 lives under the `modules.hidden` settings key and is served by

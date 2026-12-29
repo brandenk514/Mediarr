@@ -8,6 +8,7 @@ import { createLibraryScanStore } from '../library-scan/store.js';
 import { createDownloadClientStore } from '../download-clients/store.js';
 import { createDownloadClientService } from '../download-clients/service.js';
 import { createDownloadDefaultsStore } from '../download-clients/settings.js';
+import { createDownloadGrabLookup } from '../download-clients/downloads.js';
 import { downloadClientRoutes } from '../download-clients/routes.js';
 import { createDownloadImportStore } from '../download-import/store.js';
 import { createDownloadImportSettingsStore } from '../download-import/settings.js';
@@ -72,6 +73,7 @@ export function setupDownloads(routes: Routes, deps: AppDeps): void {
     '/download-clients',
     downloadClientRoutes({
       service: createDownloadClients(deps).clientService,
+      grabLookup: createDownloadGrabLookup(deps.db),
     }),
   );
   // Download→library import pipeline (issue #32): the report surface and
