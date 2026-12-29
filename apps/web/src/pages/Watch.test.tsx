@@ -104,7 +104,13 @@ describe('Play in the pop-up of a movie', () => {
       positionMs: 240_000,
       durationMs: 600_000,
     });
-    await user.keyboard('{Escape}{Escape}');
+    // Both at once: a second one after the player is gone closes the pop-up too.
+    const goBack = vi.spyOn(window.history, 'go');
+    act(() => {
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    });
+    expect(goBack).toHaveBeenCalledOnce();
     const resume = await screen.findByRole('link', { name: 'Resume Dune' });
     expect(address()).toBe('/movies/dune');
     expect(document.querySelector('video')).toBeNull();
