@@ -1,10 +1,11 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useSearchParams } from 'react-router-dom';
-import type {
-  DiscoverLibraryStatus,
-  DiscoverTitleDetailDto,
-  DiscoverTitleDto,
+import {
+  DISCOVER_SEARCH_MAX_LENGTH,
+  type DiscoverLibraryStatus,
+  type DiscoverTitleDetailDto,
+  type DiscoverTitleDto,
 } from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { dateText, utcDayKey } from './dates';
@@ -38,6 +39,20 @@ export function discoverAddress({ type, tmdbId, libraryId }: DiscoverTitleDto): 
   return libraryId === null
     ? `${DISCOVER_PATH}/${type}/${tmdbId}`
     : titleAddress(type, libraryId);
+}
+
+/** The page of an actor or anyone else who worked on a title (#524). */
+export function personAddress(tmdbId: number): string {
+  return `${DISCOVER_PATH}/person/${tmdbId}`;
+}
+
+export function collectionAddress(tmdbId: number): string {
+  return `${DISCOVER_PATH}/collection/${tmdbId}`;
+}
+
+/** The page with everyone who worked on a title, in the library or not. */
+export function creditsAddress({ type, tmdbId }: Pick<DiscoverTitleDto, 'type' | 'tmdbId'>): string {
+  return `${DISCOVER_PATH}/${type}/${tmdbId}/credits`;
 }
 
 /**
@@ -100,11 +115,8 @@ export function useGenres() {
   return useDiscoverQuery(['genres'], () => api.discoverGenres());
 }
 
-/** The longest search the API takes. */
-const SEARCH_MAX_LENGTH = 100;
-
 export function useDiscoverSearch(query: string) {
-  const q = query.slice(0, SEARCH_MAX_LENGTH);
+  const q = query.slice(0, DISCOVER_SEARCH_MAX_LENGTH);
   return useDiscoverQuery(['search', q], (signal) => api.discoverSearch(q, signal));
 }
 
@@ -114,6 +126,26 @@ export function useDiscoverTitle(type: VideoType, tmdbId: string, enabled = true
     () => api.discoverTitle(type, tmdbId),
     enabled,
   );
+}
+
+export function useCredits(type: VideoType, tmdbId: string) {
+  return useDiscoverQuery(['credits', type, tmdbId], () => api.discoverCredits(type, tmdbId));
+}
+
+export function useSeason(seriesId: number, seasonNumber: number, enabled: boolean) {
+  return useDiscoverQuery(
+    ['season', seriesId, seasonNumber],
+    () => api.discoverSeason(seriesId, seasonNumber),
+    enabled,
+  );
+}
+
+export function usePerson(tmdbId: string) {
+  return useDiscoverQuery(['person', tmdbId], () => api.discoverPerson(tmdbId));
+}
+
+export function useCollection(tmdbId: string) {
+  return useDiscoverQuery(['collection', tmdbId], () => api.discoverCollection(tmdbId));
 }
 
 /**

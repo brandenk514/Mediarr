@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import type { DiscoverTitleDetailDto } from '@mediarr/shared';
+import { SeasonList } from '../components/SeasonList';
 import { TitleExtras } from '../components/TitleExtras';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { dateText } from '../lib/dates';
@@ -88,6 +89,7 @@ export default function DiscoverTitle({
       errorText={isUnconfigured(detail.error) ? t('discover.noKey') : t('discover.detail.error')}
       onUnknown={onUnknown}
     >
+      {title && <SeasonList seriesId={title.tmdbId} seasons={title.seasons} />}
       {title && <TitleExtras title={title} />}
     </TitlePopUp>
   );

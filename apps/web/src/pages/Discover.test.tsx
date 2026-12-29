@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import type {
   DiscoverPageDto,
+  DiscoverPersonDetailDto,
+  DiscoverSearchDto,
   DiscoverTitleDetailDto,
   DiscoverTitleDto,
   MovieLibraryDetailDto,
@@ -37,6 +39,10 @@ vi.mock('../lib/api', async (importOriginal) => {
       discoverSearch: vi.fn(),
       discoverGenres: vi.fn(),
       discoverTitle: vi.fn(),
+      discoverCredits: vi.fn(),
+      discoverSeason: vi.fn(),
+      discoverPerson: vi.fn(),
+      discoverCollection: vi.fn(),
     },
   };
 });
@@ -55,7 +61,7 @@ function title(name: string, more: Partial<DiscoverTitleDto> = {}): DiscoverTitl
 function detail(name: string, more: Partial<DiscoverTitleDetailDto> = {}): DiscoverTitleDetailDto {
   return {
     ...title(name), genres: [], runtimeMinutes: null, seasonCount: null, makers: [], cast: [],
-    trailerUrl: null, recommendations: [], ...more,
+    trailerUrl: null, collection: null, seasons: [], recommendations: [], similar: [], ...more,
   };
 }
 
@@ -63,9 +69,17 @@ function page(...titles: DiscoverTitleDto[]): DiscoverPageDto {
   return { page: 1, totalPages: 1, titles };
 }
 
+function searchResult(titles: DiscoverTitleDto[] = [], people: DiscoverSearchDto['people'] = []): DiscoverSearchDto {
+  return { ...page(...titles), people };
+}
+
 const METROPOLIS = title('Metropolis', { status: 'available', libraryId: 'metropolis' });
 const SUNRISE = title('Sunrise', { score: null });
 const DECOY = title('Decoy', { type: 'series', releaseDate: '1957-10-14', score: 7 });
+const FAIRBANKS: DiscoverPersonDetailDto = {
+  tmdbId: 77, name: 'Douglas Fairbanks', photoUrl: null, knownFor: 'Acting', biography: null,
+  birthday: null, deathday: null, acting: [], crew: [],
+};
 const LIBRARY_MOVIE = {
   id: 'metropolis', title: 'Metropolis', tmdbId: 19, year: 1927, posterUrl: null, backdropUrl: null,
   backdropUrlLarge: null, monitored: true, qualityProfileId: null, qualityProfileName: null,
@@ -110,7 +124,7 @@ beforeEach(() => {
   vi.mocked(api.discoverBrowse).mockImplementation(async (type) =>
     page(type === 'movie' ? title('The Gold Rush') : title('Dragnet', { type })),
   );
-  vi.mocked(api.discoverSearch).mockResolvedValue(page());
+  vi.mocked(api.discoverSearch).mockResolvedValue(searchResult());
   vi.mocked(api.discoverGenres).mockResolvedValue({
     movie: [{ id: 12, name: 'Adventure' }, { id: 18, name: 'Drama' }],
     series: [{ id: 18, name: 'Drama' }],
@@ -431,7 +445,7 @@ describe('titles that are not in the library, on the other pages', () => {
   });
 
   it('are found by the search, next to those in the library', async () => {
-    vi.mocked(api.discoverSearch).mockResolvedValue(page(METROPOLIS, SUNRISE));
+    vi.mocked(api.discoverSearch).mockResolvedValue(searchResult([METROPOLIS, SUNRISE]));
     openAt('/search?q=sun');
     const found = within(await row('Not in your library yet'));
     expect(found.getByText('Sunrise')).toBeVisible();
@@ -453,5 +467,208 @@ describe('titles that are not in the library, on the other pages', () => {
     await waitFor(() => expect(api.discoverSearch).toHaveBeenCalled());
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Not in your library yet' })).toBeNull();
+  });
+});
+
+describe('the page of a person', () => {
+  it('has their life and their titles by what they did', async () => {
+    const pirate = title('The Black Pirate', { releaseDate: '1926-03-08' });
+    vi.mocked(api.discoverPerson).mockResolvedValue({
+      ...FAIRBANKS, biography: 'He did his own stunts.', birthday: '1883-05-23', deathday: '1939-12-12',
+      acting: [{ ...METROPOLIS, role: 'The Duke' }],
+      crew: [{ ...pirate, role: 'Producer, Story' }],
+    });
+    openAt('/discover/person/77');
+    expect(await heading('Douglas Fairbanks')).toBeVisible();
+    expect(document.title).toBe('Douglas Fairbanks · Mediarr');
+    expect(screen.getByText('He did his own stunts.')).toBeVisible();
+    expect(screen.getByText('Acting · Born May 23, 1883 · Died December 12, 1939')).toBeVisible();
+    const acted = within(await row('Acted in'));
+    expect(acted.getByText('The Duke')).toBeVisible();
+    expect(acted.getByText('In your library')).toBeVisible();
+    expect(acted.getByRole('link', { name: /^Metropolis/ })).toHaveAttribute('href', '/movies/metropolis');
+    expect(within(await row('Worked on')).getByText('Producer, Story')).toBeVisible();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Acted in', 'Worked on']);
+    expect(screen.getByRole('link', { name: 'Back to Discover' })).toHaveAttribute('href', '/discover');
+  });
+
+  it('starts with the other work of someone who is not known for acting', async () => {
+    vi.mocked(api.discoverPerson).mockResolvedValue({
+      ...FAIRBANKS, knownFor: 'Directing',
+      acting: [{ ...METROPOLIS, role: null }], crew: [{ ...SUNRISE, role: 'Director' }],
+    });
+    openAt('/discover/person/77');
+    await row('Worked on');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Worked on', 'Acted in']);
+  });
+
+  it('works without a photo, a biography or titles', async () => {
+    vi.mocked(api.discoverPerson).mockResolvedValue({ ...FAIRBANKS, knownFor: null });
+    openAt('/discover/person/77');
+    expect(await heading('Douglas Fairbanks')).toBeVisible();
+    expect(screen.getByText('D')).toBeInTheDocument();
+    expect(screen.getByText('TMDB lists no titles for this person.')).toBeVisible();
+  });
+
+  it('folds a long biography, and shows many titles in parts', async () => {
+    vi.mocked(api.discoverPerson).mockResolvedValue({
+      ...FAIRBANKS, biography: 'A long life. '.repeat(60),
+      acting: Array.from({ length: 30 }, (_, i) => ({ ...title(`Film ${i}`), role: null })),
+    });
+    const user = openAt('/discover/person/77');
+    const more = await screen.findByRole('button', { name: 'Read more' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await user.click(more);
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('30 titles, newest first')).toBeVisible();
+    expect(screen.getAllByRole('link', { name: /^Film/ })).toHaveLength(24);
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(screen.getAllByRole('link', { name: /^Film/ })).toHaveLength(30);
+  });
+
+  it.each([404, 400])('is "not found" when the server answers %s', async (status) => {
+    vi.mocked(api.discoverPerson).mockRejectedValue(new ApiError(status, { error: 'x' }));
+    openAt('/discover/person/0');
+    expect(await screen.findByText('Page not found', {}, RETRIED)).toBeVisible();
+  });
+
+  it('says when it fails, or when there is no TMDB key', async () => {
+    vi.mocked(api.discoverPerson).mockRejectedValue(FAILED);
+    openAt('/discover/person/77');
+    expect(await screen.findByText('Could not load this person.', {}, RETRIED)).toBeVisible();
+    vi.mocked(api.discoverPerson).mockRejectedValue(UNCONFIGURED);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/TMDB is not set up/)).toBeVisible();
+  });
+
+  it('opens a title over itself', async () => {
+    vi.mocked(api.discoverPerson).mockResolvedValue({ ...FAIRBANKS, acting: [{ ...SUNRISE, role: null }] });
+    vi.mocked(api.discoverTitle).mockResolvedValue(detail('Sunrise'));
+    const user = openAt('/discover/person/77');
+    await user.click(await screen.findByRole('link', { name: /^Sunrise/ }));
+    await screen.findByRole('dialog', { name: 'Sunrise' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(address()).toBe('/discover/person/77'));
+  });
+});
+
+describe('the page of a collection', () => {
+  const VOYAGES = {
+    tmdbId: 5, name: 'Voyages Collection', overview: 'Journeys to impossible places.',
+    titles: [METROPOLIS, SUNRISE],
+  };
+
+  it('lists every movie with its library status', async () => {
+    vi.mocked(api.discoverCollection).mockResolvedValue(VOYAGES);
+    openAt('/discover/collection/5');
+    expect(await heading('Voyages Collection')).toBeVisible();
+    expect(screen.getByText('2 movies, 1 in your library')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Metropolis' })).toHaveAttribute('href', '/movies/metropolis');
+    expect(screen.getByText('In your library')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Sunrise' })).toHaveAttribute('href', `/discover/movie/${SUNRISE.tmdbId}`);
+    expect(screen.getByText('Not in your library yet')).toBeVisible();
+  });
+
+  it('goes when movies are hidden', async () => {
+    vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['movies'] });
+    vi.mocked(api.discoverCollection).mockResolvedValue(VOYAGES);
+    openAt('/discover/collection/5');
+    expect(await screen.findByText('Page not found')).toBeVisible();
+    expect(document.title).toBe('Page not found · Mediarr');
+  });
+});
+
+describe('everyone who worked on a title', () => {
+  it('is listed by what they did, and leads back to the title', async () => {
+    vi.mocked(api.discoverCredits).mockResolvedValue({
+      title: DECOY,
+      creators: [{ tmdbId: 1, name: 'Frank', photoUrl: null }],
+      cast: [{ tmdbId: 2, name: 'Beverly', photoUrl: null, character: 'Casey' }],
+      crew: [{ department: 'Directing', people: [{ tmdbId: 1, name: 'Frank', photoUrl: null, jobs: ['Director', 'Assistant'] }] }],
+    });
+    openAt(`/discover/series/${DECOY.tmdbId}/credits`);
+    expect(await heading('Cast and crew of Decoy')).toBeVisible();
+    expect(api.discoverCredits).toHaveBeenCalledWith('series', String(DECOY.tmdbId));
+    expect(within(await row('Cast')).getByRole('link', { name: 'Beverly Casey' })).toHaveAttribute('href', '/discover/person/2');
+    expect(within(await row('Directing')).getByText('Director, Assistant')).toBeVisible();
+    expect(await row('Created by')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Decoy' })).toHaveAttribute('href', `/discover/series/${DECOY.tmdbId}`);
+  });
+});
+
+describe('what the pop-up of a title leads to', () => {
+  it('is its collection, its people and similar titles', async () => {
+    vi.mocked(api.discoverTitle).mockResolvedValue(
+      detail('Sunrise', {
+        tmdbId: 631, collection: { tmdbId: 5, name: 'Voyages Collection' }, similar: [DECOY],
+        cast: [{ tmdbId: 2, name: 'Janet Gaynor', photoUrl: null, character: 'The Wife' }],
+      }),
+    );
+    openAt('/discover/movie/631');
+    const popUp = within(await screen.findByRole('dialog', { name: 'Sunrise' }));
+    expect(popUp.getByRole('link', { name: 'Go to Voyages Collection' })).toHaveAttribute('href', '/discover/collection/5');
+    expect(popUp.getByRole('link', { name: /^Janet Gaynor/ })).toHaveAttribute('href', '/discover/person/2');
+    expect(popUp.getByRole('link', { name: 'All cast and crew' })).toHaveAttribute('href', '/discover/movie/631/credits');
+    expect(popUp.getByRole('heading', { name: 'Similar titles' })).toBeVisible();
+    expect(popUp.getByRole('link', { name: /^Decoy/ })).toBeVisible();
+  });
+
+  it('loads the episodes of a season once that is opened', async () => {
+    vi.mocked(api.discoverTitle).mockResolvedValue(
+      detail('Decoy', {
+        type: 'series', tmdbId: 40,
+        seasons: [{ seasonNumber: 1, episodeCount: 39 }, { seasonNumber: 0, episodeCount: null }],
+      }),
+    );
+    vi.mocked(api.discoverSeason).mockResolvedValue({
+      episodes: [
+        { episodeNumber: 1, title: 'Stranglehold', airDate: '1957-10-14' },
+        { episodeNumber: 2, title: null, airDate: '2999-01-08' },
+        { episodeNumber: 3, title: 'The Red Clown', airDate: null },
+      ],
+    });
+    const user = openAt('/discover/series/40');
+    const season = await screen.findByRole('button', { name: 'Season 1 39 episodes' });
+    expect(screen.getByRole('button', { name: 'Specials' })).toBeVisible();
+    expect(api.discoverSeason).not.toHaveBeenCalled();
+    await user.click(season);
+    expect(await screen.findByText('Stranglehold')).toBeVisible();
+    expect(vi.mocked(api.discoverSeason).mock.calls).toEqual([[40, 1]]);
+    expect(screen.getByText('Aired October 14, 1957')).toBeVisible();
+    expect(screen.getByText('Airs January 8, 2999')).toBeVisible();
+    expect(screen.getByText('No air date yet')).toBeVisible();
+    await user.click(season);
+    expect(screen.queryByText('Stranglehold')).toBeNull();
+  });
+});
+
+describe('the search', () => {
+  it('finds people', async () => {
+    vi.mocked(api.discoverSearch).mockResolvedValue(
+      searchResult([], [{ tmdbId: 77, name: 'Douglas Fairbanks', photoUrl: null, knownFor: 'Acting' }]),
+    );
+    openAt('/search?q=douglas');
+    expect(within(await row('People')).getByRole('link', { name: /^Douglas Fairbanks Acting/ })).toHaveAttribute(
+      'href', '/discover/person/77',
+    );
+  });
+
+  it('finds a title by its id, in the library too', async () => {
+    vi.mocked(api.discoverSearch).mockResolvedValue(searchResult([METROPOLIS]));
+    openAt('/search?q=imdb:tt0017136');
+    expect(within(await row('Found by ID')).getByText('Metropolis')).toBeVisible();
+    expect(api.search).not.toHaveBeenCalled();
+  });
+
+  it('says when no title has the id', async () => {
+    openAt('/search?q=tmdb:5');
+    expect(await screen.findByText('TMDB has no movie or series with this ID.')).toBeVisible();
+  });
+
+  it('looks for the words in the library when Discover is hidden', async () => {
+    vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['discover'] });
+    openAt('/search?q=tmdb:5');
+    await waitFor(() => expect(api.search).toHaveBeenCalled());
+    expect(api.discoverSearch).not.toHaveBeenCalled();
   });
 });

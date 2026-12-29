@@ -1,12 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import type { SearchResponseDto } from '@mediarr/shared';
+import { parseTitleIdSearch, type SearchResponseDto } from '@mediarr/shared';
 import { DiscoverRow } from '../components/DiscoverRow';
 import { PosterTile } from '../components/PosterTile';
-import { ErrorState, LoadingState } from '../components/states';
+import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TILE_WIDTH, TileRow } from '../components/TileRow';
 import { api } from '../lib/api';
-import { isNew, useDiscoverSearch } from '../lib/discover';
+import {
+  isNew,
+  isUnconfigured,
+  personAddress,
+  useDiscoverSearch,
+  useShownTypes,
+} from '../lib/discover';
 import { useLibraryQuery } from '../lib/library-search';
 import { usePageTitle } from '../lib/page-title';
 import { KIND_SHAPE, kindText, titleAddress } from '../lib/titles';
@@ -36,18 +42,48 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
   );
 }
 
-/** Titles on TMDB that the library doesn't have. */
-function NotInLibrary({ query }: { query: string }) {
+/** What TMDB knows by that name: titles that the library doesn't have, and people. */
+function OnTmdb({ query }: { query: string }) {
   const { t } = useTranslation();
   const found = useDiscoverSearch(query);
+  const people = found.data?.people ?? [];
   return (
-    <div className="-mx-gutter">
+    <div className="-mx-gutter space-y-6">
       <DiscoverRow
         title={t('discover.notInLibrary')}
         query={found}
         error={t('discover.searchError')}
         show={isNew}
       />
+      {people.length > 0 && (
+        <TileRow title={t('search.people')} shape="round">
+          {people.map(({ tmdbId, name, photoUrl, knownFor }) => (
+            <PosterTile
+              key={tmdbId}
+              kind="person"
+              shape="round"
+              title={name}
+              artwork={photoUrl}
+              to={personAddress(tmdbId)}
+              caption={knownFor ?? t('kinds.person')}
+            />
+          ))}
+        </TileRow>
+      )}
+    </div>
+  );
+}
+
+/** The titles with the TMDB, IMDb or TVDB id that was searched for (#524), in the library or not. */
+function FoundById({ query }: { query: string }) {
+  const { t } = useTranslation();
+  const found = useDiscoverSearch(query);
+  if (isUnconfigured(found.error)) return <EmptyState>{t('discover.noKey')}</EmptyState>;
+  if (found.isPending) return <LoadingState>{t('search.loadingId')}</LoadingState>;
+  if (found.data?.titles.length === 0) return <EmptyState>{t('search.unknownId')}</EmptyState>;
+  return (
+    <div className="-mx-gutter">
+      <DiscoverRow title={t('search.byId')} query={found} error={t('search.idError')} />
     </div>
   );
 }
@@ -57,11 +93,14 @@ export default function Search() {
   const { t } = useTranslation();
   const query = useLibraryQuery();
   usePageTitle(query === '' ? t('search.title') : t('search.titleFor', { query }));
+  // Only TMDB knows these ids. Without Discover it is a search like any other.
+  const hasDiscover = useShownTypes()?.length !== 0;
+  const isIdSearch = hasDiscover && parseTitleIdSearch(query) !== null;
   // No older results while these load: they would stand under the new text.
   const search = useQuery({
     queryKey: ['search', query],
     queryFn: ({ signal }) => api.search(query, signal),
-    enabled: query !== '',
+    enabled: query !== '' && !isIdSearch,
   });
 
   const count = search.data?.results.length ?? 0;
@@ -102,7 +141,12 @@ export default function Search() {
       )}
       {/* A new search starts at the beginning of the row. */}
       {search.data && count > 0 && <Results key={query} results={search.data.results} />}
-      {query !== '' && <NotInLibrary key={`new ${query}`} query={query} />}
+      {query !== '' &&
+        (isIdSearch ? (
+          <FoundById key={`id ${query}`} query={query} />
+        ) : (
+          <OnTmdb key={`new ${query}`} query={query} />
+        ))}
     </div>
   );
 }

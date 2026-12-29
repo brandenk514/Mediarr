@@ -4,7 +4,14 @@ import { captionText, discoverAddress, isNew, statusText } from '../lib/discover
 import { PosterTile } from './PosterTile';
 
 /** A title from TMDB (#342). Says below it when the library has it already. */
-export function DiscoverTile({ title }: { title: DiscoverTitleDto }) {
+export function DiscoverTile({
+  title,
+  note,
+}: {
+  title: DiscoverTitleDto;
+  /** A line below the caption, such as the role someone had in it. */
+  note?: string | null;
+}) {
   const { t, i18n } = useTranslation();
   const { status } = title;
   const hasFiles = status === 'available' || status === 'partly_available';
@@ -20,10 +27,15 @@ export function DiscoverTile({ title }: { title: DiscoverTitleDto }) {
       captionHasKind
       dimmed={!isNew(title) && !hasFiles}
       action={
-        !isNew(title) && (
-          <p className={`px-0.5 text-sm font-semibold ${hasFiles ? 'text-good' : 'text-ink-soft'}`}>
-            {statusText(t, status)}
-          </p>
+        (note || !isNew(title)) && (
+          <div className="space-y-1 px-0.5 text-sm">
+            {note && <p className="wrap-anywhere text-ink-soft">{note}</p>}
+            {!isNew(title) && (
+              <p className={`font-semibold ${hasFiles ? 'text-good' : 'text-ink-soft'}`}>
+                {statusText(t, status)}
+              </p>
+            )}
+          </div>
         )
       }
     />

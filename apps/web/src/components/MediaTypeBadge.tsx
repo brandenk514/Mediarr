@@ -21,6 +21,7 @@ const KIND_ICON: Record<MediaKind, ComponentType | null> = {
   // Pictures of people.
   artist: null,
   author: null,
+  person: null,
 };
 
 /**

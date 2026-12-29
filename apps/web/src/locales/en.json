@@ -111,6 +111,21 @@
       "newSeries": "New series, starts {{date}}",
       "scored": "{{kind}}, scored {{score}}"
     },
+    "collection": {
+      "count_one": "{{count}} movie, {{tracked}} in your library",
+      "count_other": "{{count}} movies, {{tracked}} in your library",
+      "empty": "TMDB lists no movies in this collection.",
+      "error": "Could not load this collection.",
+      "kind": "Collection",
+      "loading": "Loading collection…"
+    },
+    "credits": {
+      "creators": "Created by",
+      "empty": "TMDB lists nobody for this title yet.",
+      "error": "Could not load the cast and crew.",
+      "loading": "Loading cast and crew…",
+      "title": "Cast and crew of {{name}}"
+    },
     "detail": {
       "cast": "Cast",
       "creator": "Creator",
@@ -136,6 +151,19 @@
     "noKey": "Discover shows titles from TMDB, and TMDB is not set up on this server. Whoever runs the server can add a TMDB key.",
     "noKeyAdmin": "Discover shows titles from TMDB, which needs a free API key. Set TMDB_API_KEY on the server and restart it.",
     "notInLibrary": "Not in your library yet",
+    "person": {
+      "acting": "Acted in",
+      "born": "Born {{date}}",
+      "crew": "Worked on",
+      "died": "Died {{date}}",
+      "empty": "TMDB lists no titles for this person.",
+      "error": "Could not load this person.",
+      "loading": "Loading person…",
+      "readLess": "Show less",
+      "readMore": "Read more",
+      "titles_one": "{{count}} title",
+      "titles_other": "{{count}} titles, newest first"
+    },
     "popularMovies": {
       "error": "Could not load the popular movies.",
       "title": "Popular movies"
@@ -145,6 +173,9 @@
       "title": "Popular series"
     },
     "searchError": "Could not search TMDB for more titles.",
+    "seasons": {
+      "empty": "TMDB lists no episodes for this season yet."
+    },
     "seeAll": "See all",
     "seeAllOf": "See all: {{row}}",
     "series": "TV",
@@ -288,6 +319,7 @@
     "bookFrom": "{{year}} book",
     "movie": "Movie",
     "movieFrom": "{{year}} movie",
+    "person": "Person",
     "podcast": "Podcast",
     "series": "Series",
     "seriesFrom": "{{year}} series"
@@ -418,18 +450,23 @@
     "unknownSize": "Unknown size"
   },
   "search": {
+    "byId": "Found by ID",
     "error": "Could not search your library.",
     "found_one": "{{count}} title found for “{{query}}”.",
     "found_other": "{{count}} titles found for “{{query}}”.",
     "foundMore_one": "More titles match “{{query}}” than fit here. This is the best one; type more of the title to find others.",
     "foundMore_other": "More titles match “{{query}}” than fit here. These are the best {{count}}; type more of the title to find others.",
+    "idError": "Could not look up this ID.",
     "inLibrary": "In your library",
     "loading": "Searching…",
+    "loadingId": "Looking up this ID…",
     "nothing": "Nothing in your library matches “{{query}}”.",
+    "people": "People",
     "resultsFor": "Results for “{{query}}”",
     "start": "Type a title, an artist or an author in the search at the top.",
     "title": "Search",
-    "titleFor": "Search for “{{query}}”"
+    "titleFor": "Search for “{{query}}”",
+    "unknownId": "TMDB has no movie or series with this ID."
   },
   "series": {
     "details": {
@@ -1054,6 +1091,7 @@
     "youHave": "You have {{have}} of {{total}} monitored {{unit}}"
   },
   "title": {
+    "allCastAndCrew": "All cast and crew",
     "castAndCrew": "Cast and crew",
     "details": {
       "defaultProfile": "Default profile",
@@ -1070,6 +1108,7 @@
     "needsIdentify": "Needs identify",
     "newTab": "(opens in a new tab)",
     "notMonitored": "Not monitored",
+    "similar": "Similar titles",
     "watchTrailer": "Watch trailer"
   },
   "tv": {

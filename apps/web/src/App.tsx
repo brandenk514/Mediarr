@@ -9,6 +9,9 @@ import Shell from './pages/Shell';
 import Home from './pages/Home';
 import Discover from './pages/Discover';
 import DiscoverBrowse from './pages/DiscoverBrowse';
+import DiscoverCollection from './pages/DiscoverCollection';
+import DiscoverCredits from './pages/DiscoverCredits';
+import DiscoverPerson from './pages/DiscoverPerson';
 import DiscoverTitle from './pages/DiscoverTitle';
 import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
@@ -70,6 +73,10 @@ function Pages() {
             <Route path="search" element={<Search />} />
             <Route path="discover" element={<Discover />} />
             <Route path="discover/browse" element={<DiscoverBrowse />} />
+            <Route path="discover/person/:id" element={<DiscoverPerson />} />
+            <Route path="discover/collection/:id" element={<DiscoverCollection />} />
+            <Route path="discover/movie/:id/credits" element={<DiscoverCredits type="movie" />} />
+            <Route path="discover/series/:id/credits" element={<DiscoverCredits type="series" />} />
             <Route path="tv" element={<Tv />} />
             <Route path="movies" element={<Movies />} />
             <Route path="music" element={<Music />} />
