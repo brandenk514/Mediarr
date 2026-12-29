@@ -255,6 +255,7 @@ describe('PUT /users/:id/password', () => {
     await changeOwn(adminCookie, ADMIN_PASSWORD);
     expect(logs).toContain('Wrong password while setting another user’s password');
     expect(logs).toContain('Admin set another user’s password');
+    expect(logs).toContain('Wrong current password while changing a password');
     for (const password of [ADMIN_PASSWORD, WRONG_PASSWORD, NEW_PASSWORD]) {
       expect(logs).not.toContain(password);
     }

@@ -136,7 +136,17 @@ export function authRoutes(deps: AuthRouteDeps): Router {
       }
       const who = confirmingUser(req, session);
       if (!(await deps.throttle.allowConfirmation(who, res))) return;
-      await deps.users.changeOwnPassword(session.userId, token, session, parsed.data);
+      try {
+        await deps.users.changeOwnPassword(session.userId, token, session, parsed.data);
+      } catch (error) {
+        if (error instanceof UserError && error.code === 'invalid_credentials') {
+          deps.logger.warn(
+            { ip: who.ip, username: who.username },
+            'Wrong current password while changing a password',
+          );
+        }
+        throw error;
+      }
       await deps.throttle.recordConfirmation(who);
       res.status(204).end();
     } catch (error) {
