@@ -36,8 +36,26 @@ export interface BooksMetadataProvider {
   getAuthor(authorKey: string): Promise<BookAuthorMetadata | null>;
   /** Null when OpenLibrary has no work with that key. */
   getWork(workKey: string): Promise<BookWorkMetadata | null>;
+  /**
+   * The editions OpenLibrary lists for a work (#596 review): the
+   * /works/{key}/editions.json endpoint. The data check (#596) found the
+   * work's own first_publish_date empty for nearly every work — 0 of 12
+   * carried a full date — while its editions carried them, so the refresh
+   * of a book without editions picks its date from these. An empty list
+   * when the work lists no editions; throws not_found when OpenLibrary has
+   * no work with that key, like the other lookups.
+   */
+  getWorkEditions(workKey: string): Promise<BookEditionMetadata[]>;
   /** Null when OpenLibrary has no edition with that key. */
   getEdition(editionKey: string): Promise<BookEditionMetadata | null>;
+  /**
+   * The edition OpenLibrary knows under an ISBN (#596 review): nothing
+   * writes the editions' key column, so an edition whose ISBN the library
+   * holds is looked up by the ISBN instead — the /isbn/ endpoint answers
+   * with the edition's own record. Throws on a malformed ISBN; null when
+   * OpenLibrary has no edition under it.
+   */
+  getEditionByIsbn(isbn: string): Promise<BookEditionMetadata | null>;
 }
 
 export type BooksMetadataErrorReason =

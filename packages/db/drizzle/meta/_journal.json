@@ -299,8 +299,15 @@
     {
       "idx": 42,
       "version": "7",
-      "when": 1798569386253,
-      "tag": "0042_easy_midnight",
+      "when": 1798564470695,
+      "tag": "0042_cooing_spiral",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798571441923,
+      "tag": "0043_closed_snowbird",
       "breakpoints": true
     }
   ]

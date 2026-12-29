@@ -35,6 +35,8 @@ function fakeProvider(overrides: Partial<BooksMetadataProvider> = {}): BooksMeta
     getAuthor: vi.fn().mockResolvedValue(null),
     getWork: vi.fn().mockResolvedValue(null),
     getEdition: vi.fn().mockResolvedValue(null),
+    getEditionByIsbn: vi.fn().mockResolvedValue(null),
+    getWorkEditions: vi.fn().mockResolvedValue([]),
     ...overrides,
   };
 }
@@ -139,6 +141,7 @@ const WORK: BookWorkMetadata = {
   workKey: WORK_KEY,
   title: 'The Hobbit',
   firstPublishYear: 1938,
+  firstPublishDate: null,
   coverImageUrl: 'https://covers.openlibrary.org/b/id/14627509-L.jpg',
   authors: [{ authorKey: AUTHOR_KEY }],
 };

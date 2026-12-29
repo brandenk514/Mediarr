@@ -9,6 +9,7 @@ import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
 import type { LibraryScanTrigger } from '../library-scan/jobs.js';
+import type { MetadataRefreshEnqueue } from '../metadata-refresh/worker.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ServerConfig } from '../config.js';
@@ -93,6 +94,13 @@ export interface AppDeps {
       removeOnFail?: boolean;
     },
   ): Promise<string>;
+  /**
+   * Enqueues a music/books metadata refresh on the dedicated queue (#596
+   * review) and returns the job id. The manual triggers ride the dedicated
+   * worker, not the shared one — a manual sweep is as long as the scheduled
+   * one, and the shared worker exists for the jobs that must not wait.
+   */
+  enqueueMetadataRefreshJob: MetadataRefreshEnqueue;
 }
 
 /**

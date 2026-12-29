@@ -38,6 +38,7 @@
     "db:migrate": "npm run db:migrate -w @mediarr/db",
     "verify:import": "node scripts/tv-import-e2e.mjs",
     "verify:calendar": "node scripts/tv-calendar-e2e.mjs",
+    "verify:calendar-api": "node scripts/calendar-api-e2e.mjs",
     "verify:prune": "node scripts/prune-cleanup-e2e.mjs",
     "verify:quality-profiles": "node scripts/quality-profiles-e2e.mjs",
     "verify:movie-release": "node scripts/movie-release-e2e.mjs",

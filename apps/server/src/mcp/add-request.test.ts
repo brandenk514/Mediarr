@@ -190,6 +190,7 @@ function releaseGroup(overrides: Partial<MusicReleaseGroupRef> = {}): MusicRelea
     disambiguation: null,
     primaryType: 'Album',
     firstReleaseYear: 1993,
+    firstReleaseDate: null,
     ...overrides,
   };
 }
@@ -233,6 +234,7 @@ function bookWorkMeta(overrides: Partial<BookWorkMetadata> = {}): BookWorkMetada
     workKey: WORK_KEY,
     title: 'A Wizard of Earthsea',
     firstPublishYear: 1968,
+    firstPublishDate: null,
     coverImageUrl: null,
     authors: [{ authorKey: AUTHOR_KEY }],
     ...overrides,
@@ -676,6 +678,8 @@ function fakeDeps(overrides: Partial<AddRequestDeps> = {}) {
       getAuthor: async () => bookAuthorMeta(),
       getWork: async () => bookWorkMeta(),
       getEdition: async () => null,
+      getEditionByIsbn: async () => null,
+      getWorkEditions: async () => [],
     },
     musicAddStore: musicAdd.store,
     musicImportStore: musicImport.store,
@@ -1327,8 +1331,20 @@ describe('add-request service — music and books (issue #219)', () => {
         { artistMbid: ARTIST_MBID, name: 'Radiohead', sortName: null },
       ]);
       expect(musicAdd.state.albums).toEqual([
-        { artistId: 'artist-1', title: 'Pablo Honey', releaseGroupId: 'rg-1' },
-        { artistId: 'artist-1', title: 'OK Computer', releaseGroupId: 'rg-2' },
+        {
+          artistId: 'artist-1',
+          title: 'Pablo Honey',
+          releaseGroupId: 'rg-1',
+          firstReleaseDate: null,
+          firstReleasePrecision: null,
+        },
+        {
+          artistId: 'artist-1',
+          title: 'OK Computer',
+          releaseGroupId: 'rg-2',
+          firstReleaseDate: null,
+          firstReleasePrecision: null,
+        },
       ]);
     });
 
@@ -1533,6 +1549,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor: async () => null,
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1576,6 +1594,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor,
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.authors.set(AUTHOR_KEY, { id: 'author-9', name: 'Ursula K. Le Guin' });
@@ -1603,6 +1623,8 @@ describe('add-request service — music and books (issue #219)', () => {
           },
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.authors.set(AUTHOR_KEY, { id: 'author-9', name: 'Ursula K. Le Guin' });
@@ -1762,6 +1784,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor: async () => bookAuthorMeta(),
           getWork: async () => null,
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1782,6 +1806,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor: async () => bookAuthorMeta(),
           getWork: async () => bookWorkMeta({ authors }),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1800,6 +1826,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor,
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1832,6 +1860,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor,
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.authors.set(AUTHOR_KEY, { id: 'author-9', name: 'Ursula K. Le Guin' });
@@ -1850,6 +1880,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor: async () => null,
           getWork: async () => bookWorkMeta(),
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
 
@@ -1871,6 +1903,8 @@ describe('add-request service — music and books (issue #219)', () => {
           getAuthor: async () => bookAuthorMeta(),
           getWork,
           getEdition: async () => null,
+          getEditionByIsbn: async () => null,
+          getWorkEditions: async () => [],
         },
       });
       booksAdd.state.books.set(WORK_KEY, { id: 'book-9', authorId: 'author-9' });

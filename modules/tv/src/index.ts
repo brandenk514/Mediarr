@@ -8,6 +8,7 @@ import {
 } from '@mediarr/module-api';
 import {
   ERROR_RESPONSE,
+  parseCalendarWindow,
   TV_CALENDAR_RESPONSE_DTO,
   TV_MISSING_RESPONSE_DTO,
   TV_SERIES_DETAIL_DTO,
@@ -27,7 +28,6 @@ import {
   toMissingEpisodeDto,
   type TvCalendarStore,
 } from './calendar/store.js';
-import { parseCalendarWindow } from './calendar/window.js';
 import {
   createTvUpgradeStore,
   toUpgradeCandidateDto,
@@ -86,11 +86,6 @@ export {
   type TvCalendarStore,
 } from './calendar/store.js';
 export { hasFile, tvEpisodeHasFile, type EpisodeFileSlots } from './library/has-file.js';
-export {
-  CALENDAR_WINDOW_MAX_DAYS,
-  parseCalendarWindow,
-  type CalendarWindowResult,
-} from './calendar/window.js';
 export {
   createTvSeriesStore,
   pickBestQuality,

@@ -1,5 +1,5 @@
 {
-  "id": "873c9355-60f3-4f8f-b1f2-7f9ba4e34c5d",
+  "id": "24eac9e3-1d88-474e-9971-477f59a203f7",
   "prevId": "1b8aecb7-c22f-47df-b76e-3602f6ea720b",
   "version": "7",
   "dialect": "postgresql",
@@ -220,6 +220,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "publish_date": {
+          "name": "publish_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "publish_precision": {
+          "name": "publish_precision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "monitored": {
           "name": "monitored",
           "type": "boolean",
@@ -318,6 +330,18 @@
         },
         "isbn_13": {
           "name": "isbn_13",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "publish_date": {
+          "name": "publish_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "publish_precision": {
+          "name": "publish_precision",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2418,6 +2442,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "first_release_date": {
+          "name": "first_release_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_release_precision": {
+          "name": "first_release_precision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "monitored": {
           "name": "monitored",
           "type": "boolean",
@@ -3006,388 +3042,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.title_not_interested": {
-      "name": "title_not_interested",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "series_id": {
-          "name": "series_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "movie_id": {
-          "name": "movie_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "album_id": {
-          "name": "album_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "book_id": {
-          "name": "book_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "marked_at": {
-          "name": "marked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "title_not_interested_user_id_index": {
-          "name": "title_not_interested_user_id_index",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "title_not_interested_user_id_users_id_fk": {
-          "name": "title_not_interested_user_id_users_id_fk",
-          "tableFrom": "title_not_interested",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_not_interested_series_id_tv_series_id_fk": {
-          "name": "title_not_interested_series_id_tv_series_id_fk",
-          "tableFrom": "title_not_interested",
-          "tableTo": "tv_series",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_not_interested_movie_id_movies_id_fk": {
-          "name": "title_not_interested_movie_id_movies_id_fk",
-          "tableFrom": "title_not_interested",
-          "tableTo": "movies",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_not_interested_album_id_music_albums_id_fk": {
-          "name": "title_not_interested_album_id_music_albums_id_fk",
-          "tableFrom": "title_not_interested",
-          "tableTo": "music_albums",
-          "columnsFrom": [
-            "album_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_not_interested_book_id_book_books_id_fk": {
-          "name": "title_not_interested_book_id_book_books_id_fk",
-          "tableFrom": "title_not_interested",
-          "tableTo": "book_books",
-          "columnsFrom": [
-            "book_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "title_not_interested_series_id_user_id_unique": {
-          "name": "title_not_interested_series_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "series_id",
-            "user_id"
-          ]
-        },
-        "title_not_interested_movie_id_user_id_unique": {
-          "name": "title_not_interested_movie_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "movie_id",
-            "user_id"
-          ]
-        },
-        "title_not_interested_album_id_user_id_unique": {
-          "name": "title_not_interested_album_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "album_id",
-            "user_id"
-          ]
-        },
-        "title_not_interested_book_id_user_id_unique": {
-          "name": "title_not_interested_book_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "book_id",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "title_not_interested_one_title": {
-          "name": "title_not_interested_one_title",
-          "value": "num_nonnulls(\"title_not_interested\".\"series_id\", \"title_not_interested\".\"movie_id\", \"title_not_interested\".\"album_id\", \"title_not_interested\".\"book_id\") = 1"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.title_progress": {
-      "name": "title_progress",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "episode_id": {
-          "name": "episode_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "movie_id": {
-          "name": "movie_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "album_id": {
-          "name": "album_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "book_id": {
-          "name": "book_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "position_ms": {
-          "name": "position_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "duration_ms": {
-          "name": "duration_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "place": {
-          "name": "place",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fraction": {
-          "name": "fraction",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "played_at": {
-          "name": "played_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recorded_at": {
-          "name": "recorded_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "title_progress_user_id_index": {
-          "name": "title_progress_user_id_index",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "title_progress_user_id_users_id_fk": {
-          "name": "title_progress_user_id_users_id_fk",
-          "tableFrom": "title_progress",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_progress_episode_id_tv_episodes_id_fk": {
-          "name": "title_progress_episode_id_tv_episodes_id_fk",
-          "tableFrom": "title_progress",
-          "tableTo": "tv_episodes",
-          "columnsFrom": [
-            "episode_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_progress_movie_id_movies_id_fk": {
-          "name": "title_progress_movie_id_movies_id_fk",
-          "tableFrom": "title_progress",
-          "tableTo": "movies",
-          "columnsFrom": [
-            "movie_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_progress_album_id_music_albums_id_fk": {
-          "name": "title_progress_album_id_music_albums_id_fk",
-          "tableFrom": "title_progress",
-          "tableTo": "music_albums",
-          "columnsFrom": [
-            "album_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "title_progress_book_id_book_books_id_fk": {
-          "name": "title_progress_book_id_book_books_id_fk",
-          "tableFrom": "title_progress",
-          "tableTo": "book_books",
-          "columnsFrom": [
-            "book_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "title_progress_episode_id_user_id_unique": {
-          "name": "title_progress_episode_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "episode_id",
-            "user_id"
-          ]
-        },
-        "title_progress_movie_id_user_id_unique": {
-          "name": "title_progress_movie_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "movie_id",
-            "user_id"
-          ]
-        },
-        "title_progress_album_id_user_id_unique": {
-          "name": "title_progress_album_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "album_id",
-            "user_id"
-          ]
-        },
-        "title_progress_book_id_user_id_unique": {
-          "name": "title_progress_book_id_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "book_id",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "title_progress_one_title": {
-          "name": "title_progress_one_title",
-          "value": "num_nonnulls(\"title_progress\".\"episode_id\", \"title_progress\".\"movie_id\", \"title_progress\".\"album_id\", \"title_progress\".\"book_id\") = 1"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.tv_episodes": {

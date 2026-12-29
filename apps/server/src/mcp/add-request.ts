@@ -78,6 +78,7 @@ import {
   type MusicMetadataProvider,
 } from '@mediarr/module-music';
 import {
+  parsePreciseDate,
   titleKey,
   type BookAuthorDto,
   type BookAuthorMetadata,
@@ -423,10 +424,16 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         );
       }
       for (const group of plan.inserts) {
+        // The group's first-release date, parsed for the calendar's columns
+        // (#596 review): a new title gets its date the moment it is added,
+        // without waiting for the next metadata refresh.
+        const precise = parsePreciseDate(group.firstReleaseDate);
         await deps.musicAddStore.insertSeededAlbum({
           artistId,
           title: group.title,
           releaseGroupId: group.releaseGroupId,
+          firstReleaseDate: precise?.date ?? null,
+          firstReleasePrecision: precise?.precision ?? null,
         });
       }
       return { albumsSeeded: true, albumsAdded: plan.inserts.length };

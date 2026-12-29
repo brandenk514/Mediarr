@@ -57,6 +57,14 @@ const DEFAULT_USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const SEARCH_PAGE_SIZE = 20;
 /** First page of an author's bibliography; pagination is a later slice's concern. */
 const AUTHOR_WORKS_PAGE_SIZE = 100;
+/**
+ * One page of a work's edition list (#596 review). The endpoint pages
+ * 50 at a time by default and honours `limit` up to a bound (live-verified
+ * 2026-12-29: 600 answered, 2000 refused with 422); the refresh walks
+ * every page, because the earliest date — the one it picks — sits on the
+ * oldest edition, and OL does not order the list by date.
+ */
+const WORK_EDITIONS_PAGE_SIZE = 500;
 
 export interface OpenLibraryClientOptions {
   /** Injectable for tests; defaults to global fetch. */
@@ -154,6 +162,15 @@ const editionSchema = z.object({
   authors: z.array(z.object({ key: looseField })).nullish(),
 });
 
+// The work's edition list (#596 review) answers with the same { size,
+// entries } shape as the author bibliography — live-verified 2026-12-29:
+// every entry is an edition record (key, title, publish_date, …), paged
+// 50 at a time, and `limit` is honoured up to a bound (600 answered the
+// whole list of a 484-edition work; 2000 answered 422).
+const workEditionsSchema = z.object({
+  entries: z.array(editionSchema).nullish(),
+});
+
 function toNullableString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -242,6 +259,22 @@ function toPathKey(value: string, kind: OlEntityKind): string {
     throw new TypeError(`books metadata request rejected: invalid ${kind} key`);
   }
   return value;
+}
+
+/**
+ * Guards and normalizes an ISBN for the /isbn/ path (#596 review): the
+ * library stores ISBNs as they were read from files, hyphens and spaces
+ * and all, so they are compacted to digits (ISBN-10's check letter
+ * uppercased) before they reach the URL. A value that is not an ISBN-10
+ * or ISBN-13 is rejected before any request leaves, the way toPathKey
+ * rejects a malformed OLID — the provider never trusts its callers.
+ */
+function toPathIsbn(value: string): string {
+  const compact = value.replace(/[-\s]/g, '').toUpperCase();
+  if (!(/^\d{9}[\dX]$/.test(compact) || /^\d{13}$/.test(compact))) {
+    throw new TypeError('books metadata request rejected: invalid ISBN');
+  }
+  return compact;
 }
 
 /**
@@ -485,33 +518,96 @@ export function createOpenLibraryClient(
         workKey: key,
         title: toNullableString(body.title) ?? '',
         firstPublishYear: toYear(body.first_publish_date),
+        // The full date as stored (#596 review): work metadata only —
+        // the data check found it empty for nearly every work, so the
+        // refresh of a book without editions picks the calendar date from
+        // the work's editions instead (getWorkEditions), not from here.
+        firstPublishDate: toNullableString(body.first_publish_date),
         coverImageUrl: firstCoverImageUrl(body.covers),
         authors,
       };
     },
 
+    async getWorkEditions(workKey: string): Promise<BookEditionMetadata[]> {
+      const key = toPathKey(workKey, 'work');
+      // Every page of the list, walked by offset: the earliest publish
+      // date — the one the refresh of a book without editions picks —
+      // sits on the oldest edition, and OL pages the list 50 at a time
+      // without ordering it by date. A full page means another follows;
+      // the walk ends on the first short one, so the loop is bounded by
+      // the work's own edition count.
+      const editions: BookEditionMetadata[] = [];
+      for (let offset = 0; ; offset += WORK_EDITIONS_PAGE_SIZE) {
+        const body = await request(
+          buildOlUrl(['works', key, 'editions.json'], {
+            limit: String(WORK_EDITIONS_PAGE_SIZE),
+            offset: String(offset),
+          }),
+          workEditionsSchema,
+        );
+        const entries = body.entries ?? [];
+        for (const entry of entries) {
+          const entryKey = toBareKey(entry.key, '/books', 'edition');
+          // An entry this client cannot name is not navigable and is
+          // dropped, never guessed — the same posture as a search doc.
+          if (entryKey === null) continue;
+          editions.push(toEditionMetadata(entry, entryKey));
+        }
+        if (entries.length < WORK_EDITIONS_PAGE_SIZE) break;
+      }
+      return editions;
+    },
+
     async getEdition(editionKey: string): Promise<BookEditionMetadata | null> {
       const key = toPathKey(editionKey, 'edition');
       const body = await request(buildOlUrl(['books', `${key}.json`]), editionSchema);
-      const authors: BookEditionMetadata['authors'] = [];
-      for (const entry of body.authors ?? []) {
-        const bare = toBareKey(entry.key, '/authors', 'author');
-        if (bare !== null) authors.push({ authorKey: bare });
-      }
-      return {
-        editionKey: key,
-        title: toNullableString(body.title) ?? '',
-        // Free-form as stored ("2012", "1964") — never normalized.
-        publishDate: toNullableString(body.publish_date),
-        publishers: toStringArray(body.publishers),
-        isbn10: toStringArray(body.isbn_10),
-        isbn13: toStringArray(body.isbn_13),
-        coverImageUrl: firstCoverImageUrl(body.covers),
-        // The edition's work, when the record links one.
-        workKey: toBareKey(body.works?.[0]?.key, '/works', 'work'),
-        authors,
-      };
+      return toEditionMetadata(body, key);
     },
+
+    async getEditionByIsbn(isbn: string): Promise<BookEditionMetadata | null> {
+      // The /isbn/ endpoint answers with the edition's own record (#596
+      // review) — the redirect target is the /books/ record a keyed lookup
+      // fetches, so the same shape parses it. Nothing writes the editions'
+      // key column, so an edition the library knows by ISBN only is found
+      // this way.
+      const normalized = toPathIsbn(isbn);
+      const body = await request(buildOlUrl(['isbn', `${normalized}.json`]), editionSchema);
+      const key = toBareKey(body.key, '/books', 'edition');
+      if (key === null) {
+        // The record is not an edition this client can name — the same
+        // posture as a body that fails the schema.
+        throw new BooksMetadataError('invalid_response');
+      }
+      return toEditionMetadata(body, key);
+    },
+  };
+}
+
+/**
+ * Maps an edition record to its metadata shape — shared by the key and the
+ * ISBN lookups (#596 review), which fetch the same /books/ record.
+ */
+function toEditionMetadata(
+  body: z.infer<typeof editionSchema>,
+  editionKey: string,
+): BookEditionMetadata {
+  const authors: BookEditionMetadata['authors'] = [];
+  for (const entry of body.authors ?? []) {
+    const bare = toBareKey(entry.key, '/authors', 'author');
+    if (bare !== null) authors.push({ authorKey: bare });
+  }
+  return {
+    editionKey,
+    title: toNullableString(body.title) ?? '',
+    // Free-form as stored ("2012", "1964") — never normalized.
+    publishDate: toNullableString(body.publish_date),
+    publishers: toStringArray(body.publishers),
+    isbn10: toStringArray(body.isbn_10),
+    isbn13: toStringArray(body.isbn_13),
+    coverImageUrl: firstCoverImageUrl(body.covers),
+    // The edition's work, when the record links one.
+    workKey: toBareKey(body.works?.[0]?.key, '/works', 'work'),
+    authors,
   };
 }
 

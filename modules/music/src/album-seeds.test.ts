@@ -8,6 +8,7 @@ const group = (overrides: Partial<MusicReleaseGroupRef> = {}): MusicReleaseGroup
   disambiguation: null,
   primaryType: 'Album',
   firstReleaseYear: 1995,
+  firstReleaseDate: null,
   ...overrides,
 });
 const single = group({ releaseGroupId: 'rg-single', primaryType: 'Single', firstReleaseYear: 1996 });
