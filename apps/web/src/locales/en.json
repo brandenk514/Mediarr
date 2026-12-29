@@ -400,6 +400,7 @@
         "actionFailed": "That didn’t work. {{reason}}",
         "confirm": {
           "files": "This takes it out of {{client}}. Its files are not deleted: they stay in the download folder. Anything already in your library stays there too.",
+          "notImported": "Mediarr hasn’t imported it into your library yet, and can’t once it is removed.",
           "notOurs": "Mediarr didn’t start this download.",
           "title": "Remove “{{name}}”?",
           "unfinished": "It isn’t finished yet. If the title is still missing, Mediarr may look for another release."
@@ -462,6 +463,7 @@
         "retryFailed": "“{{name}}” could not be imported this time either.",
         "retrying": "Trying again…",
         "retryNamed": "Try to import {{name}} again",
+        "retryRunning": "This import takes a while. How it went will show here.",
         "title": "Recent imports"
       },
       "jobs": {

@@ -102,9 +102,12 @@ no tab. Non-admins see General and Account; the other tabs still answer by
 address with an "Only admins can…" message.
 
 **Activity** asks every download client separately, every five seconds while
-the page is visible, so a client that does not answer hides only its own
-downloads. `GET /api/v1/download-clients/:id/torrents` also says which
-torrents Mediarr started, going by its grabs, and for which kind of media.
+the page is visible, so a client that does not answer leaves the others'
+downloads alone; its own stay as they last were. A client that refuses the
+sign-in is not asked again by itself, because qBittorrent blocks an address
+after five failures. `GET /api/v1/download-clients/:id/torrents` also says which
+torrents Mediarr started, going by its grabs, for which kind of media, and
+which it imported.
 Removing a download only takes it out of its client; files are never deleted.
 Every group on the page is a component of its own.
 

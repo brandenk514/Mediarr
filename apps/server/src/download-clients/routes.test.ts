@@ -169,7 +169,7 @@ async function mount(store: DownloadClientStore, fetchImpl: HttpFetch = rpcOk): 
   });
   const app = express();
   app.use(express.json());
-  app.use('/download-clients', downloadClientRoutes({ service, grabLookup: { forTorrents: async () => grabs } }));
+  app.use('/download-clients', downloadClientRoutes({ service, grabLookup: { forTorrents: async () => grabs, importedIds: async () => new Set([HASH]) } }));
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: 'internal_error' });
   });
@@ -347,8 +347,13 @@ describe('download-client torrent routes', () => {
     const res = await fetch(`${base}/download-clients/${store.rows[0]!.id}/torrents`);
     grabs = [];
     const [ours, theirs] = CLIENT_DOWNLOAD_DTO.array().parse(await res.json());
-    expect(ours).toMatchObject({ moduleId: 'tv', startedByMediarr: true, ratio: 1.4 });
-    expect(theirs).toMatchObject({ moduleId: null, startedByMediarr: false });
+    expect(ours).toMatchObject({
+      moduleId: 'tv',
+      startedByMediarr: true,
+      isImported: true,
+      ratio: 1.4,
+    });
+    expect(theirs).toMatchObject({ moduleId: null, startedByMediarr: false, isImported: false });
     expect(theirs).not.toHaveProperty('ratio');
   });
 

@@ -311,13 +311,26 @@ describe('Transmission torrent operations', () => {
               { hashString: HASH, name: 'Over', status: 4, percentDone: 1.5 },
               { hashString: 'b'.repeat(40), name: 'Broke', status: 4, error: 6 },
               { hashString: 'c'.repeat(40), name: 'Weird', status: 9 },
+              { hashString: 'd'.repeat(40), name: 'Disk full', status: 0, error: 3 },
             ],
           },
         },
       },
     ]);
     const torrents = await createTransmissionClient(options(fetchImpl)).listTorrents();
-    expect(torrents.map((torrent) => torrent.status)).toEqual(['downloading', 'error', 'error']);
+    expect(torrents.map((torrent) => torrent.status)).toEqual([
+      'downloading',
+      'error',
+      'error',
+      'error',
+    ]);
+    // Only the last one has to be resumed; the others still run (#600).
+    expect(torrents.map((torrent) => torrent.isStopped)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      true,
+    ]);
     expect(torrents[0]!.progress).toBe(1);
   });
 

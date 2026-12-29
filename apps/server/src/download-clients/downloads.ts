@@ -17,10 +17,13 @@ export interface DownloadGrab {
 export interface DownloadGrabLookup {
   /** The grabs of a client that can have started one of these torrents. */
   forTorrents(clientId: string, torrents: readonly TorrentDto[]): Promise<DownloadGrab[]>;
+  /** The ids of those torrents whose files were imported. */
+  importedIds(clientId: string, torrents: readonly TorrentDto[]): Promise<Set<string>>;
 }
 
 export function createDownloadGrabLookup(db: MediarrDb): DownloadGrabLookup {
   const grabs = schema.downloadGrabs;
+  const imports = schema.downloadImports;
   return {
     async forTorrents(clientId, torrents) {
       if (torrents.length === 0) return [];
@@ -43,18 +46,36 @@ export function createDownloadGrabLookup(db: MediarrDb): DownloadGrabLookup {
           ),
         );
     },
+    async importedIds(clientId, torrents) {
+      if (torrents.length === 0) return new Set();
+      const rows = await db
+        .select({ torrentId: imports.torrentId })
+        .from(imports)
+        .where(
+          and(
+            eq(imports.clientId, clientId),
+            eq(imports.status, 'imported'),
+            inArray(
+              imports.torrentId,
+              torrents.map(({ id }) => id),
+            ),
+          ),
+        );
+      return new Set(rows.map(({ torrentId }) => torrentId));
+    },
   };
 }
 
 /**
  * Adds what Mediarr knows to a client's torrents (#600): the kind of media,
- * and whether Mediarr started them. A grab without a torrent id counts by its
+ * whether Mediarr started them, and whether they are in the library. A grab without a torrent id counts by its
  * name, by the rule of the import sweep, which would otherwise leave a new
  * download marked as somebody else's for a few minutes.
  */
 export function describeDownloads(
   torrents: readonly TorrentDto[],
   grabs: readonly DownloadGrab[],
+  importedIds: ReadonlySet<string>,
   now = new Date(),
 ): ClientDownloadDto[] {
   const named = new Set(grabs.flatMap(({ torrentId }) => torrentId ?? []));
@@ -69,6 +90,7 @@ export function describeDownloads(
       moduleId:
         category.kind === 'module' ? category.moduleId : (started.get(torrent.id) ?? null),
       startedByMediarr: started.has(torrent.id),
+      isImported: importedIds.has(torrent.id),
     };
   });
 }

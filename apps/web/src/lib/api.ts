@@ -25,6 +25,7 @@ import type {
   DownloadClientTestResult,
   DownloadImportDto,
   DownloadImportListResponse,
+  DownloadImportRunning,
   DownloadImportSettings,
   DownloadImportSettingsRequest,
   EpisodeNamingDto,
@@ -373,8 +374,11 @@ export const api = {
     request<void>(`/api/v1/download-clients/${clientId}/torrents/${id}`, { method: 'DELETE' }),
   downloadImports: () => request<DownloadImportListResponse>('/api/v1/download-imports?limit=50'),
   checkDownloads: () => request<SyncJobDto>('/api/v1/download-imports/sweep', { method: 'POST' }),
+  /** The outcome, or that it takes longer than a request should. */
   retryImport: (id: string) =>
-    request<DownloadImportDto>(`/api/v1/download-imports/${id}/retry`, { method: 'POST' }),
+    request<DownloadImportDto | DownloadImportRunning>(`/api/v1/download-imports/${id}/retry`, {
+      method: 'POST',
+    }),
   importLibrary: (module: RootFolderModule) =>
     request<SyncJobDto>(`/api/v1/${module}`, { method: 'POST' }),
   refreshDetails: (module: 'tv' | 'movies') =>

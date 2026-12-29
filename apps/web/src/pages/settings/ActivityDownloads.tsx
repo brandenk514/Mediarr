@@ -1,7 +1,13 @@
 // What is in the download clients right now (#600). Every client is asked by
 // itself, so one that doesn't answer leaves the others' downloads in the list.
 import { useId, useRef, useState, type RefObject } from 'react';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { ClientDownloadDto, DownloadClientDto, TorrentStatus } from '@mediarr/shared';
@@ -20,19 +26,40 @@ const POLL_MS = 5_000;
 /** A client can seed hundreds of torrents; the busy ones come first. */
 const SHOWN_AT_FIRST = 20;
 
-/** What a client answered the last time, or why it didn't. */
+/** What a client holds as far as known, and why it didn't answer the last time. */
 interface ClientAnswer {
   downloads: ClientDownloadDto[];
   error: unknown;
 }
 
+const downloadsOf = (clientId: string) => ({ queryKey: ['downloads', clientId] });
+
 // A client that is down is an answer too. As a failed query it would go back
-// to "loading" at every poll, and be asked again and again in between.
-const askClient = (clientId: string): Promise<ClientAnswer> =>
+// to "loading" at every poll, and be asked again and again in between. What it
+// held before stays in the list, or one slow answer would close an open question.
+const askClient = (queryClient: QueryClient, clientId: string): Promise<ClientAnswer> =>
   api.downloads(clientId).then(
     (downloads) => ({ downloads, error: null }),
-    (error: unknown) => ({ downloads: [], error }),
+    (error: unknown) => ({
+      downloads:
+        queryClient.getQueryData<ClientAnswer>(downloadsOf(clientId).queryKey)?.downloads ?? [],
+      error,
+    }),
   );
+
+function errorCode(error: unknown): unknown {
+  return error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : undefined;
+}
+
+/**
+ * Whether only a change in the settings can help. Asking such a client again
+ * and again does harm: every time is a failed sign-in, and qBittorrent shuts
+ * Mediarr out for an hour after five of them.
+ */
+function needsSetup(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === 'unauthorized' || code === 'credential_key_required';
+}
 
 const STATUS_ORDER: TorrentStatus[] = [
   'error',
@@ -50,8 +77,7 @@ interface Download extends ClientDownloadDto {
 /** Why a client could not be asked, or did not do what it was asked. */
 function clientErrorText(t: TFunction, error: unknown, client: string): string {
   if (!(error instanceof ApiError)) return t('errors.unknown');
-  const code = (error.body as { error?: unknown } | null)?.error;
-  switch (code) {
+  switch (errorCode(error)) {
     case 'unauthorized':
       return t('settings.activity.downloads.failed.unauthorized', { client });
     case 'credential_key_required':
@@ -108,20 +134,26 @@ function factsOf(t: TFunction, { client, progress, ratio, moduleId, startedByMed
     .join(', ');
 }
 
+const rowKey = ({ client, id }: Download) => `${client.id} ${id}`;
+
 export function ActivityDownloads() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const clients = useQuery({
     queryKey: ['download-clients'],
     queryFn: api.downloadClients,
   });
   const lists = useQueries({
     queries: (clients.data ?? []).map((client) => ({
-      queryKey: ['downloads', client.id],
-      queryFn: () => askClient(client.id),
-      refetchInterval: POLL_MS,
+      ...downloadsOf(client.id),
+      queryFn: () => askClient(queryClient, client.id),
+      refetchInterval: ({ state }: { state: { data?: ClientAnswer } }) =>
+        needsSetup(state.data?.error) ? (false as const) : POLL_MS,
     })),
   });
   const [showsAll, setShowsAll] = useState(false);
+  // A paused download goes down the list; its row must not leave with the button just pressed.
+  const [used, setUsed] = useState<ReadonlySet<string>>(new Set());
   const [removed, setRemoved] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -139,7 +171,9 @@ export function ActivityDownloads() {
         (b.addedAt ?? '').localeCompare(a.addedAt ?? '') ||
         a.name.localeCompare(b.name),
     );
-  const shown = showsAll ? downloads : downloads.slice(0, SHOWN_AT_FIRST);
+  const shown = downloads.filter(
+    (download, index) => showsAll || index < SHOWN_AT_FIRST || used.has(rowKey(download)),
+  );
   const isLoading = clients.isPending || asked.some(({ list }) => list.isPending);
 
   return (
@@ -161,7 +195,11 @@ export function ActivityDownloads() {
         {asked.map(
           ({ client, list }) =>
             list.data?.error != null && (
-              <ErrorState key={client.id}>
+              <ErrorState
+                key={client.id}
+                onRetry={needsSetup(list.data.error) ? () => void list.refetch() : undefined}
+                isRetrying={list.isFetching}
+              >
                 {clientErrorText(t, list.data.error, client.name)}
               </ErrorState>
             ),
@@ -170,9 +208,12 @@ export function ActivityDownloads() {
           <RowList>
             {shown.map((download) => (
               <DownloadRow
-                key={`${download.client.id} ${download.id}`}
+                key={rowKey(download)}
                 download={download}
-                onAction={() => setRemoved(null)}
+                onAction={() => {
+                  setRemoved(null);
+                  setUsed((old) => new Set(old).add(rowKey(download)));
+                }}
                 onRemoved={() => {
                   setRemoved(
                     t('settings.activity.downloads.removed', {
@@ -226,12 +267,13 @@ function DownloadRow({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { client, id, name, status } = download;
+  const { client, id, name, status, isStopped } = download;
   const [isAsking, setIsAsking] = useState(false);
   const removeButtonRef = useRef<HTMLButtonElement>(null);
-  const reload = () => queryClient.invalidateQueries({ queryKey: ['downloads', client.id] });
+  const reload = () => queryClient.invalidateQueries(downloadsOf(client.id));
 
-  const isPaused = status === 'paused';
+  // An error can stop a download too, and then only resuming gets it going again.
+  const isPaused = status === 'paused' || isStopped === true;
   const toggle = useMutation({
     mutationFn: () => (isPaused ? api.resumeDownload : api.pauseDownload)(client.id, id),
     // Busy until the list is loaded again, or the button would do the same once more.
@@ -241,10 +283,10 @@ function DownloadRow({
     mutationFn: () => api.removeDownload(client.id, id),
     onSuccess: async () => {
       // Not left to the next poll, and a poll that was sent before must not bring it back.
-      await queryClient.cancelQueries({ queryKey: ['downloads', client.id] });
+      await queryClient.cancelQueries(downloadsOf(client.id));
       onRemoved();
       queryClient.setQueriesData<ClientAnswer>(
-        { queryKey: ['downloads', client.id] },
+        downloadsOf(client.id),
         (old) => old && { ...old, downloads: old.downloads.filter((other) => other.id !== id) },
       );
     },
@@ -321,7 +363,7 @@ function DownloadRow({
 }
 
 function RemoveDialog({
-  download: { client, name, progress, startedByMediarr },
+  download: { client, name, progress, moduleId, startedByMediarr, isImported },
   returnFocus,
   onClose,
   onConfirm,
@@ -333,6 +375,8 @@ function RemoveDialog({
 }) {
   const { t } = useTranslation();
   const descriptionId = useId();
+  // Also one that Mediarr didn't start: the import takes everything in its categories.
+  const awaitsImport = progress >= 1 && !isImported && (startedByMediarr || moduleId !== null);
   return (
     <Dialog
       role="alertdialog"
@@ -352,6 +396,7 @@ function RemoveDialog({
         {startedByMediarr && progress < 1 && (
           <p>{t('settings.activity.downloads.confirm.unfinished')}</p>
         )}
+        {awaitsImport && <p>{t('settings.activity.downloads.confirm.notImported')}</p>}
       </div>
       <div className="flex flex-wrap justify-end gap-2.5">
         <Button onClick={onClose}>{t('common.cancel')}</Button>

@@ -88,6 +88,7 @@ export function setupDownloads(routes: Routes, deps: AppDeps): void {
       store: downloadImportStore,
       settings: downloadImportSettings,
       triggerSweep: createDownloadImportTrigger(deps.enqueueJob),
+      logger: deps.logger,
       // Manual retry (#281): re-runs one failed torrent's import on demand.
       // The admin API builds its own pipeline deps.
       retryImport: (row) =>

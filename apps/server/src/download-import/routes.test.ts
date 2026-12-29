@@ -8,6 +8,7 @@ import {
   createDownloadImportTrigger,
   downloadImportRoutes,
 } from './routes.js';
+import type { Logger } from '../lib/logger.js';
 import type { DownloadImportRetryResult } from './pipeline.js';
 import type { DownloadImportSettingsStore } from './settings.js';
 import type { DownloadImportRow, DownloadImportStore } from './store.js';
@@ -81,6 +82,8 @@ async function mount(deps: {
   settings: DownloadImportSettingsStore;
   triggerSweep: () => Promise<string>;
   retryImport?: (row: DownloadImportRow) => Promise<DownloadImportRetryResult>;
+  logger?: { error: ReturnType<typeof vi.fn> };
+  retryAnswerMs?: number;
 }): Promise<string> {
   const app = express();
   app.use(express.json());
@@ -88,6 +91,7 @@ async function mount(deps: {
     '/download-imports',
     downloadImportRoutes({
       ...deps,
+      logger: (deps.logger ?? { error: vi.fn() }) as unknown as Logger,
       retryImport: deps.retryImport ?? (async () => ({ kind: 'retried', row: null })),
     }),
   );
@@ -300,6 +304,27 @@ describe('download-import routes', () => {
     expect(retryImport).toHaveBeenCalledWith(
       expect.objectContaining({ id: ROW_ID, status: 'failed' }),
     );
+  });
+
+  it('answers 202 when a retry outlasts the request, and logs how it breaks', async () => {
+    let fail = (_error: Error): void => {};
+    const logger = { error: vi.fn() };
+    const base = await mount({
+      store: createFakeStore([seedRow({ id: ROW_ID, status: 'failed', reason: 'io_error' })]),
+      settings: createFakeSettings({ mode: 'hardlink', fileMode: null }),
+      triggerSweep: async () => 'job-1',
+      retryImport: () => new Promise((_resolve, reject) => (fail = reject)),
+      logger,
+      retryAnswerMs: 5,
+    });
+
+    const res = await fetch(`${base}/download-imports/${ROW_ID}/retry`, { method: 'POST' });
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ isRunning: true });
+    expect(logger.error).not.toHaveBeenCalled();
+    fail(new Error('database down'));
+    await vi.waitFor(() => expect(logger.error).toHaveBeenCalledOnce());
   });
 
   it('rejects a non-uuid retry id with 400', async () => {

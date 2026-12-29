@@ -20,10 +20,13 @@ const POLL_MS = 10_000;
 const SHOWN_AT_FIRST = 10;
 const IMPORTS_KEY = ['download-imports'];
 
+function errorCode(error: unknown): unknown {
+  return error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : null;
+}
+
 /** Why an import could not even be tried again. */
 function retryErrorText(t: TFunction, error: unknown): string {
-  const code = error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : null;
-  switch (code) {
+  switch (errorCode(error)) {
     case 'torrent_gone':
       return t('settings.activity.imports.cannotRetry.gone');
     case 'not_completed':
@@ -145,9 +148,19 @@ function ImportRow({
   onRetried: (result: DownloadImportDto) => void;
 }) {
   const { t, i18n } = useTranslation();
+  // The outcome this row had when a long retry of it began; a new one ends that.
+  const [runningSince, setRunningSince] = useState<string | null>(null);
+  const isRunning = runningSince === item.createdAt;
   const retry = useMutation({
-    mutationFn: () => api.retryImport(item.id),
-    onSuccess: onRetried,
+    mutationFn: (_since: string) => api.retryImport(item.id),
+    onSuccess: (result, since) => {
+      if ('isRunning' in result) setRunningSince(since);
+      else onRetried(result);
+    },
+    onError: (error) => {
+      // The import that is in the way is this one.
+      if (errorCode(error) !== 'import_running') setRunningSince(null);
+    },
   });
   const facts = [
     item.moduleId !== null && moduleLabel(t, item.moduleId),
@@ -162,8 +175,12 @@ function ImportRow({
         <>
           <p>{facts.join(', ')}</p>
           {item.reason !== null && <p>{grabFailureText(t, item.reason)}</p>}
-          {retry.isError && (
-            <ErrorMessage className="text-[15px]">{retryErrorText(t, retry.error)}</ErrorMessage>
+          {isRunning ? (
+            <p role="status">{t('settings.activity.imports.retryRunning')}</p>
+          ) : (
+            retry.isError && (
+              <ErrorMessage className="text-[15px]">{retryErrorText(t, retry.error)}</ErrorMessage>
+            )
           )}
         </>
       }
@@ -182,7 +199,7 @@ function ImportRow({
             onClick={() => {
               if (retry.isPending) return;
               onRetry();
-              retry.mutate();
+              retry.mutate(item.createdAt);
             }}
           >
             {retry.isPending

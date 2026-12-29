@@ -1,7 +1,7 @@
 // Settings > Activity (#600). The real api client runs over a stubbed fetch,
 // so the requests are what is checked.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ClientDownloadDto, DownloadImportDto, UserDto } from '@mediarr/shared';
@@ -27,6 +27,7 @@ const download = (over: Partial<ClientDownloadDto>): ClientDownloadDto => ({
   ratio: 0.14,
   moduleId: 'tv',
   startedByMediarr: true,
+  isImported: false,
   ...over,
 });
 
@@ -47,6 +48,8 @@ const imported = (over: Partial<DownloadImportDto>): DownloadImportDto =>
 
 type Answer = { status: number; body?: unknown };
 let requests: string[];
+/** Everything that was read. */
+let asked: string[];
 let answers: Map<string, Answer>;
 let me: UserDto;
 
@@ -56,6 +59,7 @@ const ok = (body: unknown): Answer => ({ status: 200, body });
 
 beforeEach(() => {
   requests = [];
+  asked = [];
   me = ADMIN;
   answers = new Map<string, Answer>([
     [
@@ -77,7 +81,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     if (path === '/api/v1/auth/me') return Response.json({ user: me });
-    if (method !== 'GET') requests.push(`${method} ${path}`);
+    if (method === 'GET') asked.push(path);
+    else requests.push(`${method} ${path}`);
     const answer = answers.get(`${method} ${path}`) ?? { status: 204 };
     return answer.status === 204
       ? new Response(null, { status: 204 })
@@ -187,6 +192,94 @@ describe('downloads', () => {
     expect(await show.findByText(/That didn’t work. Transmission isn’t/)).toBeInTheDocument();
   });
 
+  it('says that a finished one is not imported yet, unless it is', async () => {
+    const user = userEvent.setup();
+    const finished = { progress: 1, status: 'seeding', startedByMediarr: false } as const;
+    answers.set(
+      `GET ${C1}`,
+      ok([
+        download({ ...finished, id: 'h1', name: 'New' }),
+        download({ ...finished, id: 'h2', name: 'Imported', isImported: true }),
+        download({ ...finished, id: 'h3', name: 'linux.iso', moduleId: null }),
+      ]),
+    );
+    renderTab();
+    for (const [name, warns] of [['New', true], ['Imported', false], ['linux.iso', false]] as const) {
+      await user.click(await screen.findByRole('button', { name: `Remove ${name}` }));
+      const dialog = within(screen.getByRole('alertdialog'));
+      expect(dialog.queryAllByText(/hasn’t imported it/)).toHaveLength(warns ? 1 : 0);
+      await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    }
+  });
+
+  it('resumes one that an error stopped, and pauses one that still runs', async () => {
+    const user = userEvent.setup();
+    answers.set(
+      `GET ${C1}`,
+      ok([
+        download({ id: 'h1', name: 'Disk full', status: 'error', isStopped: true }),
+        download({ id: 'h2', name: 'Tracker down', status: 'error' }),
+      ]),
+    );
+    renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Resume Disk full' }));
+    await user.click(screen.getByRole('button', { name: 'Pause Tracker down' }));
+    await waitFor(() => expect(requests).toEqual([`POST ${C1}/h1/resume`, `POST ${C1}/h2/pause`]));
+  });
+
+  it('keeps a paused one in view when it goes down a long list', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 25 }, (_, n) =>
+      download({ id: `h${n}`, name: `Show ${String(n).padStart(2, '0')}` }),
+    );
+    answers.set(`GET ${C1}`, ok(many));
+    renderTab();
+    const pause = await screen.findByRole('button', { name: 'Pause Show 00' });
+    answers.set(`GET ${C1}`, ok([{ ...many[0], status: 'paused' }, ...many.slice(1)]));
+    await user.click(pause);
+    expect(await screen.findByRole('button', { name: 'Resume Show 00' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Show 4 more' })).toBeInTheDocument();
+  });
+
+  describe('while polling', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const polls = () => asked.filter((path) => path === C1).length;
+
+    it('keeps the list and an open question when a client misses one', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderTab();
+      await user.click(await screen.findByRole('button', { name: 'Remove Show.S01E01' }));
+      answers.set(`GET ${C1}`, { status: 502, body: { error: 'timeout' } });
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(await screen.findByText(/Transmission isn’t answering/)).toBeInTheDocument();
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+      expect(screen.getByText('Show.S01E01')).toBeInTheDocument();
+      const before = polls();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(polls()).toBeGreaterThan(before);
+    });
+
+    it('does not sign in again and again with a password that was refused', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      answers.set(`GET ${C1}`, { status: 502, body: { error: 'unauthorized' } });
+      renderTab();
+      await screen.findByText(/Transmission refused the username or password/);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(polls()).toBe(1);
+      answers.set(`GET ${C1}`, ok([download({})]));
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText('Show.S01E01')).toBeInTheDocument();
+      expect(screen.queryByText(/refused the username/)).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(polls()).toBeGreaterThan(2);
+    });
+  });
+
   it('says how to start when there is no client', async () => {
     answers.set('GET /api/v1/download-clients', ok([]));
     renderTab();
@@ -236,6 +329,36 @@ describe('recent imports', () => {
     });
     await user.click((await row('Broken')).getByRole('button'));
     expect(await screen.findByText(/no longer in its client/)).toBeInTheDocument();
+  });
+
+  it('says when a retry takes long, until the row has its outcome', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      answers.set('GET /api/v1/download-imports?limit=50', ok({ imports: [FAILED] }));
+      answers.set('POST /api/v1/download-imports/i2/retry', { status: 202, body: { isRunning: true } });
+      renderTab();
+      await user.click((await row('Broken')).getByRole('button'));
+      expect(await screen.findByText(/This import takes a while/)).toBeInTheDocument();
+
+      // Asked once more, the import that is in the way is this one.
+      answers.set('POST /api/v1/download-imports/i2/retry', {
+        status: 409,
+        body: { error: 'import_running' },
+      });
+      await user.click((await row('Broken')).getByRole('button'));
+      await waitFor(() => expect(requests).toHaveLength(2));
+      expect(screen.getByText(/This import takes a while/)).toBeInTheDocument();
+      expect(screen.queryByText(/Another import is running/)).not.toBeInTheDocument();
+
+      const done = { ...FAILED, status: 'imported', reason: null, createdAt: '2026-12-02T12:00:00.000Z' };
+      answers.set('GET /api/v1/download-imports?limit=50', ok({ imports: [done] }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(await screen.findByText('Imported')).toBeInTheDocument();
+      expect(screen.queryByText(/This import takes a while/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows ten and the rest on request', async () => {

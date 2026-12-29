@@ -4,9 +4,11 @@ import { JOB_NAMES, type JobName } from '@mediarr/queue';
 import {
   DOWNLOAD_IMPORT_DTO,
   DOWNLOAD_IMPORT_LIST_RESPONSE,
+  DOWNLOAD_IMPORT_RUNNING,
   DOWNLOAD_IMPORT_SETTINGS_REQUEST,
   SYNC_JOB_DTO,
 } from '@mediarr/shared';
+import type { Logger } from '../lib/logger.js';
 import type { DownloadImportRetryResult } from './pipeline.js';
 import type { DownloadImportSettingsStore } from './settings.js';
 import type { DownloadImportRow, DownloadImportStore } from './store.js';
@@ -37,6 +39,12 @@ export function createDownloadImportTrigger(
     });
 }
 
+/**
+ * How long a retry may keep its request waiting. Copying a film to another
+ * filesystem takes minutes, and proxies give up after 60 seconds or less.
+ */
+const RETRY_ANSWER_MS = 20_000;
+
 const LIST_QUERY = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
@@ -64,6 +72,22 @@ export interface DownloadImportRouteDeps {
   triggerSweep: () => Promise<string>;
   /** Re-runs one failed row's import on demand (#281). */
   retryImport: (row: DownloadImportRow) => Promise<DownloadImportRetryResult>;
+  logger: Pick<Logger, 'error'>;
+  /** Shorter in tests. */
+  retryAnswerMs?: number;
+}
+
+/** The outcome, or null when it takes longer than `ms`; the work itself goes on. */
+async function withinTime<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeUp = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([work, timeUp]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function downloadImportRoutes(deps: DownloadImportRouteDeps): Router {
@@ -97,7 +121,8 @@ export function downloadImportRoutes(deps: DownloadImportRouteDeps): Router {
 
   // Manual retry (#281): re-runs a failed torrent's import once its cause
   // is fixed — forced, whatever the automatic retry rule says. The updated
-  // row answers the request; 409 says the retry cannot run right now.
+  // row answers the request; 409 says the retry cannot run right now, and
+  // 202 that it is still placing files: the list tells how that went.
   router.post('/:id/retry', async (req, res, next) => {
     try {
       const parsed = ID_PARAM.safeParse(req.params.id);
@@ -115,7 +140,16 @@ export function downloadImportRoutes(deps: DownloadImportRouteDeps): Router {
         res.status(409).json({ error: 'not_retryable' });
         return;
       }
-      const result = await deps.retryImport(row);
+      const retry = deps.retryImport(row);
+      const result = await withinTime(retry, deps.retryAnswerMs ?? RETRY_ANSWER_MS);
+      if (result === null) {
+        // Nobody waits for it any more, so a failure has to be logged here.
+        retry.catch((error: unknown) => {
+          deps.logger.error({ importId: row.id, err: error }, 'Import retry failed');
+        });
+        res.status(202).json(DOWNLOAD_IMPORT_RUNNING.parse({ isRunning: true }));
+        return;
+      }
       if (result.kind === 'client_error') {
         res.status(502).json({ error: 'download_client_unavailable' });
         return;

@@ -580,6 +580,16 @@ describe('mapQbittorrentState', () => {
 });
 
 describe('qBittorrent pause/resume/remove', () => {
+  it('says which torrents with an error are stopped (#600)', async () => {
+    const states = ['error', 'missingFiles', 'unknown', 'stoppedDL'];
+    const { fetchImpl } = scriptedFetch([
+      loginOk(),
+      response(200, { json: states.map((state) => ({ hash: HASH, name: state, state })) }),
+    ]);
+    const torrents = await createQbittorrentClient(options(fetchImpl, AUTHED)).listTorrents();
+    expect(torrents.map(({ isStopped }) => isStopped)).toEqual([true, true, undefined, undefined]);
+  });
+
   it('posts pipe-joined hashes to stop, start and delete', async () => {
     const { fetchImpl, calls } = scriptedFetch([
       loginOk(),
@@ -598,8 +608,8 @@ describe('qBittorrent pause/resume/remove', () => {
     ]);
     expect(new URLSearchParams(calls[1]!.body ?? '').get('hashes')).toBe(`${HASH}|${OTHER_HASH}`);
     expect(new URLSearchParams(calls[2]!.body ?? '').get('hashes')).toBe(HASH);
-    // No deleteFiles: the import pipeline (#32) moves data out first.
-    expect(new URLSearchParams(calls[3]!.body ?? '').get('deleteFiles')).toBeNull();
+    // qBittorrent answers 400 when deleteFiles is left out; the files stay.
+    expect(new URLSearchParams(calls[3]!.body ?? '').get('deleteFiles')).toBe('false');
     for (const call of calls.slice(1)) {
       expect(call.headers['Content-Type']).toBe('application/x-www-form-urlencoded');
     }

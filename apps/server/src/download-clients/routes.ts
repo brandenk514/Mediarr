@@ -10,7 +10,7 @@ import { DownloadClientError, type DownloadClientService } from './service.js';
 
 export interface DownloadClientRouteDeps {
   service: DownloadClientService;
-  /** Tells which torrents Mediarr started (#600). */
+  /** Tells which torrents Mediarr started, and which it imported (#600). */
   grabLookup: DownloadGrabLookup;
 }
 
@@ -141,7 +141,11 @@ export function downloadClientRoutes(deps: DownloadClientRouteDeps): Router {
       }
       const { id } = req.params;
       const torrents = await deps.service.listTorrents(id);
-      res.json(describeDownloads(torrents, await deps.grabLookup.forTorrents(id, torrents)));
+      const [grabs, importedIds] = await Promise.all([
+        deps.grabLookup.forTorrents(id, torrents),
+        deps.grabLookup.importedIds(id, torrents),
+      ]);
+      res.json(describeDownloads(torrents, grabs, importedIds));
     } catch (error) {
       respondError(res, next, error);
     }

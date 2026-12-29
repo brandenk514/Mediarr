@@ -11,7 +11,7 @@ const grab = (title: string, torrentId: string | null): DownloadGrab => ({
   id: title, title, moduleId: 'tv', torrentId, createdAt: now,
 });
 const started = (torrents: TorrentDto[], grabs: DownloadGrab[]) =>
-  describeDownloads(torrents, grabs, now)
+  describeDownloads(torrents, grabs, new Set(), now)
     .filter(({ startedByMediarr }) => startedByMediarr)
     .map(({ id }) => id);
 
@@ -32,6 +32,7 @@ describe('describeDownloads (#600)', () => {
     const [radarr, none] = describeDownloads(
       [torrent('a', 'A', { category: 'radarr' }), torrent('b', 'B', { category: 'iso' })],
       [],
+      new Set(),
     );
     expect([radarr?.moduleId, none?.moduleId]).toEqual(['movies', null]);
   });
@@ -40,8 +41,18 @@ describe('describeDownloads (#600)', () => {
     const [own, other] = describeDownloads(
       [torrent('a', 'A', { category: 'my-shows' }), torrent('b', 'B', { category: 'my-shows' })],
       [grab('A', 'a')],
+      new Set(),
       now,
     );
     expect([own?.moduleId, other?.moduleId]).toEqual(['tv', null]);
+  });
+
+  it('says which ones were imported', () => {
+    const described = describeDownloads(
+      [torrent('a', 'A'), torrent('b', 'B')],
+      [],
+      new Set(['b']),
+    );
+    expect(described.map(({ isImported }) => isImported)).toEqual([false, true]);
   });
 });

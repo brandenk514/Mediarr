@@ -52,6 +52,8 @@ export interface DownloadClientTorrent {
   completedAt: string | null;
   /** Uploaded over downloaded; absent when the client doesn't know it. */
   ratio?: number;
+  /** Set when a torrent with status `error` is also stopped. */
+  isStopped?: boolean;
 }
 
 /** One file of a torrent, as its download client reports it. */
@@ -203,16 +205,19 @@ function toTorrent(value: unknown): DownloadClientTorrent | null {
   const category = labels.find(
     (label): label is string => typeof label === 'string' && label.length > 0,
   );
+  const status = mapTransmissionStatus(torrent.status, torrent.error);
   return {
     id,
     name,
-    status: mapTransmissionStatus(torrent.status, torrent.error),
+    status,
     progress: Math.min(unfinished ? MAX_UNFINISHED_PROGRESS : 1, Math.max(0, percent)),
     downloadPath: typeof torrent.downloadDir === 'string' ? torrent.downloadDir : null,
     category: category ?? null,
     addedAt: unixToIso(torrent.addedDate),
     completedAt: unixToIso(torrent.doneDate),
     ...knownRatio(torrent.uploadRatio),
+    // The error hides that it is stopped: a full disk stops it, a tracker's error doesn't.
+    ...(status === 'error' && torrent.status === 0 ? { isStopped: true } : {}),
   };
 }
 
