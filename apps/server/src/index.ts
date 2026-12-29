@@ -109,6 +109,7 @@ import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startFileReading } from './library-details/worker.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
+import { createTvMetadataRefreshTrigger } from './tv-refresh/routes.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
 import { syncLibraryScanSchedule } from './library-scan/schedule.js';
 import { createLibraryScanSettingsStore } from './library-scan/settings.js';
@@ -862,8 +863,8 @@ async function main(): Promise<void> {
   });
   // Reading what is inside the media files (#605), on a queue of its own too.
   const fileReading = await startFileReading({ db, redis, connection, gate: fsGate, logger });
-  // Identification of the files in the root folders (#640): the movie rules
-  // from the module, the NFO and name rules here, on a queue of its own. It
+  // Identification of the files in the root folders (#640, #641): the movie and
+  // TV rules from the modules, the NFO and name rules here, on a queue of its own. It
   // rides the background transport (#687 review): a background job waits
   // for its turn where a user's lookup is refused, and one refusal would
   // end the run (#687 review point 10) — the foreground client would take
@@ -874,6 +875,10 @@ async function main(): Promise<void> {
     connection,
     gate: fsGate,
     metadataProvider: refreshMovieProvider,
+    tvMetadataProvider: refreshTvProvider,
+    onSeriesCreated: createTvMetadataRefreshTrigger(async (jobName, data, opts) =>
+      String((await queue.add(jobName, data, opts)).id),
+    ),
     logger,
   });
   // The music and books metadata refreshes (#596 review) get a queue and

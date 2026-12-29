@@ -7,7 +7,7 @@ import type {
   RootFolderModule,
 } from '@mediarr/shared';
 
-const { libraryFiles, rootFolders } = schema;
+const { libraryFiles, rootFolders, tvEpisodes } = schema;
 
 /**
  * What identification reads and writes about `library_files` (M25, issue
@@ -25,12 +25,15 @@ export interface PendingFileRow {
   path: string;
   state: LibraryFileState;
   reason: string | null;
+  firstSeenAt: Date;
 }
 
 export interface LibraryIdentifyStore {
   /**
    * Files waiting for identification: `new`, and the `unidentified` files an
-   * import left behind (#639) — identification is what settles those. Gone
+   * import left behind (#639) — identification is what settles those. For TV
+   * also those whose episode was not certain, and those that no episode uses
+   * (#641), or that may fill in for a gone one. Gone
    * files are out; a file that is merely missing can still be identified by
    * its name. Ordered by root folder, then by the bytes of their paths — the
    * scan's own order — so a run that is cut off leaves the rest waiting and
@@ -58,6 +61,28 @@ export interface LibraryIdentifyStore {
   ): Promise<void>;
 }
 
+/**
+ * TV files to look at again (#641). The provider may know the episode by now.
+ * And a file that no episode points at is a second version, or its episode's
+ * file is gone: it takes the place when that is free. So does a file with
+ * several episodes when another one in its season lost its file.
+ */
+const waitingTvFile = or(
+  and(eq(libraryFiles.state, 'unidentified'), eq(libraryFiles.reason, 'no_episode_number')),
+  and(
+    eq(libraryFiles.state, 'identified'),
+    or(
+      sql`not exists (select 1 from ${tvEpisodes} where ${tvEpisodes.libraryFileId} = ${libraryFiles.id})`,
+      sql`exists (
+        select 1 from tv_episodes own
+        join tv_episodes other on other.season_id = own.season_id
+        join library_files lost on lost.id = other.library_file_id
+        where own.library_file_id = ${libraryFiles.id} and lost.gone_at is not null
+      )`,
+    ),
+  ),
+);
+
 export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore {
   return {
     async pending({ module, after, limit }) {
@@ -66,6 +91,7 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
         // The files an import placed but could not attribute (#639):
         // identification is what settles them.
         and(eq(libraryFiles.state, 'unidentified'), eq(libraryFiles.reason, 'no_tracked_match')),
+        module === 'tv' ? waitingTvFile : undefined,
       );
       const cursor =
         after === null
@@ -83,6 +109,7 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
           path: libraryFiles.path,
           state: libraryFiles.state,
           reason: libraryFiles.reason,
+          firstSeenAt: libraryFiles.firstSeenAt,
         })
         .from(libraryFiles)
         .innerJoin(rootFolders, eq(rootFolders.id, libraryFiles.rootFolderId))

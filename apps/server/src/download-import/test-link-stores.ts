@@ -151,6 +151,7 @@ export function createLinkStoreDeps(
       (seed.series ?? [])
         .filter((series) => series.title === title)
         .map((series): TvSeriesRow => ({ id: series.id })),
+    findSeriesByFiles: () => unexpected('findSeriesByFiles'),
     createSeries: () => unexpected('createSeries'),
     repairSeriesTmdbId: () => unexpected('repairSeriesTmdbId'),
     findSeason: async (seriesId: string, seasonNumber: number) =>
@@ -170,6 +171,7 @@ export function createLinkStoreDeps(
     },
     listEpisodeLinks: () => unexpected('listEpisodeLinks'),
     clearEpisodeFiles: () => unexpected('clearEpisodeFiles'),
+    moveEpisodeFile: () => unexpected('moveEpisodeFile'),
   };
 
   const music: MusicImportStore = {

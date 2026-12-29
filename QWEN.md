@@ -76,6 +76,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   row with `gone_at` is gone; `missing_since` alone may be a bad mount. To scan
   one folder, call `LibraryScanTrigger.scanFolder`. Work that adds rows itself
   sets `last_seen_at` to now, or a scan that is running takes them for missing.
+- **Identifying files (#640, #641)**: `apps/server/src/library-identify/` runs
+  over the files without a title; the rules are in `import/identify.ts` of the
+  module. TV decides the series once per folder. A TV file that is `identified`
+  but that no episode links to is a second version: each run offers it again,
+  so it takes over when the episode's file is gone. It never takes over from a
+  present file that was found later: a person or an upgrade chose that one.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
   file once into `library_file_details`. For a player, call
   `FileReader.details(fileId)`, which reads the file at once if need be. To read
@@ -87,9 +93,19 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   and streams its file, under `/api/v1/playback/sessions`. Sessions live in
   memory, belong to one user and end after five minutes without a keep-alive.
   A long answer checks again who it is for: `req.checkSession`, and
-  `mayOpenModule` in `setup/playback.ts`, where the check of #557 belongs.
+  `createModuleAccess` in `setup/module-access.ts`, where the check of #557
+  belongs.
   Read media files with the `read()` of `MediaFileAccess.open()`, and close them
   with its `close()`: both take their turn at the `FsGate`.
+- **Progress (#607)**: `apps/server/src/progress/` holds what each user watched
+  and read, under `/api/v1/progress`. The rules for one title are in `rules.ts`;
+  what to continue is SQL in `store.ts`. A row belongs to a title, never to a
+  file. A new kind of title adds a column to `title_progress` and
+  `title_not_interested` and extends their check, instead of a table of its own.
+  Every change runs in `asUser`, one at a time per user, and locks its titles
+  with `hold`. Code that merges two titles calls `moveTitleProgress` of
+  `@mediarr/db` before it deletes one. No route takes a user
+  id: keep it that way.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared

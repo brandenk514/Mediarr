@@ -19,23 +19,29 @@ export interface HomeServiceDeps {
   store: HomeStore;
   registry: Pick<ModuleRegistry, 'list'>;
   visibility: Pick<ModuleVisibilityStore, 'getHidden'>;
+  /** The ids of the titles a user is not interested in (#607). */
+  notInterested(userId: string): Promise<ReadonlySet<string>>;
   logger: Pick<Logger, 'error'>;
 }
 
 export interface HomeService {
   /** Only an admin is told that a media server is missing: only they can add one. */
-  home(isAdmin: boolean): Promise<HomeResponseDto>;
+  home(user: { userId: string; isAdmin: boolean }): Promise<HomeResponseDto>;
 }
 
 /**
  * The newest title that has a backdrop. It is looked for among the titles in
  * the rows: finding an older one would mean reading the whole library when
- * nothing in it has a backdrop.
+ * nothing in it has a backdrop. What the user is not interested in stays in
+ * its row, but is never featured (#607).
  */
-function pickFeatured(entries: HomeEntry[]): HomeFeaturedDto | null {
+function pickFeatured(
+  entries: HomeEntry[],
+  notInterested: ReadonlySet<string>,
+): HomeFeaturedDto | null {
   let newest: HomeEntry | null = null;
   for (const entry of entries) {
-    if (entry.featured === null) continue;
+    if (entry.featured === null || notInterested.has(entry.featured.id)) continue;
     if (newest === null || entry.addedAt > newest.addedAt) newest = entry;
   }
   return newest?.featured ?? null;
@@ -43,8 +49,11 @@ function pickFeatured(entries: HomeEntry[]): HomeFeaturedDto | null {
 
 export function createHomeService(deps: HomeServiceDeps): HomeService {
   return {
-    async home(isAdmin) {
-      const hidden = await deps.visibility.getHidden();
+    async home({ userId, isAdmin }) {
+      const [hidden, notInterested] = await Promise.all([
+        deps.visibility.getHidden(),
+        deps.notInterested(userId),
+      ]);
       const shown = new Set(
         deps.registry
           .list()
@@ -65,7 +74,10 @@ export function createHomeService(deps: HomeServiceDeps): HomeService {
       );
       const filled = rows.filter((row) => row.failed || row.entries.length > 0);
       return {
-        featured: pickFeatured(rows.flatMap((row) => row.entries)),
+        featured: pickFeatured(
+          rows.flatMap((row) => row.entries),
+          notInterested,
+        ),
         rows: filled.map((row) => ({
           id: row.id,
           failed: row.failed,

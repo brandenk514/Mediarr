@@ -92,10 +92,10 @@ describe('books import store — the edition file-link rules (#639)', () => {
   });
 
   it('never counts a linked row as a superseded shell', async () => {
-    const { db, queries } = fakeDb([[['book-1']]]);
+    const { db, queries } = fakeDb([[['book-1', 'book-2']]]);
     const removed = await createBooksImportStore(db).deleteSupersededEditionShells();
 
-    expect(removed).toEqual(['book-1']);
+    expect(removed).toEqual([{ bookId: 'book-1', replacedInBookId: 'book-2' }]);
     expect(queries).toHaveLength(1);
     const shell = queries[0];
     expect(shell?.sql).toMatch(/^delete from "book_editions"/);

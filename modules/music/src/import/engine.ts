@@ -283,7 +283,9 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
   let tracksGraded = 0;
   let staleTracksRemoved = 0;
   // #293: albums that lost a stale track — pruned after the loop if empty.
-  const staleTrackAlbums = new Set<string>();
+  // Each with the album its first track went to, which takes over the users'
+  // progress when the old album is pruned.
+  const staleTrackAlbums = new Map<string, string>();
   let albumsYearFromPath = 0;
   let attributed = 0;
   const unparsed: MusicImportSummary['unparsed'] = [];
@@ -548,7 +550,9 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
     );
     staleTracksRemoved += staleAlbumIds.length;
     for (const albumId of staleAlbumIds) {
-      staleTrackAlbums.add(albumId);
+      if (!staleTrackAlbums.has(albumId) && albumId !== album.id) {
+        staleTrackAlbums.set(albumId, album.id);
+      }
     }
     attributed += 1;
   }
@@ -557,8 +561,8 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
   // downloaded again. After the loop, so an album a later item re-fills
   // survives.
   let albumsPruned = 0;
-  for (const albumId of staleTrackAlbums) {
-    if (await store.deleteAlbumIfEmpty(albumId)) {
+  for (const [albumId, movedToAlbumId] of staleTrackAlbums) {
+    if (await store.deleteAlbumIfEmpty(albumId, movedToAlbumId)) {
       albumsPruned += 1;
     }
   }

@@ -148,8 +148,9 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
   const booksByTitle = new Map<string, BookRow[]>();
   const booksByIsbn = new Map<string, BookRefByIsbn[]>();
   // #293: books an edition was re-linked away from during this run — the
-  // reconciliation prunes the ones no edition carries anymore.
-  const relinkedFromBooks = new Set<string>();
+  // reconciliation prunes the ones no edition carries anymore. Each comes with
+  // the book its first edition went to, which takes over the users' progress.
+  const relinkedFromBooks = new Map<string, string>();
 
   for (const item of items) {
     const details = item.details ?? {};
@@ -265,8 +266,12 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
     // that moves it to a different book can leave the old book empty, and
     // only the pre-upsert state shows where it came from.
     const existingEdition = await store.findEditionByMediaItem(item.id);
-    if (existingEdition !== null && existingEdition.bookId !== book.bookId) {
-      relinkedFromBooks.add(existingEdition.bookId);
+    if (
+      existingEdition !== null &&
+      existingEdition.bookId !== book.bookId &&
+      !relinkedFromBooks.has(existingEdition.bookId)
+    ) {
+      relinkedFromBooks.set(existingEdition.bookId, book.bookId);
     }
 
     const format = parseBookFormat(filePath);
@@ -294,12 +299,16 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
   // gained an edition later in the run counts above zero and survives, and
   // tracked-but-fileless books are never candidates (those are the wanted
   // sweep's input).
-  const shellBookIds = await store.deleteSupersededEditionShells();
-  const editionShellsRemoved = shellBookIds.length;
+  const shells = await store.deleteSupersededEditionShells();
+  const editionShellsRemoved = shells.length;
+  const emptied = new Map([
+    ...shells.map((shell) => [shell.bookId, shell.replacedInBookId] as const),
+    ...relinkedFromBooks,
+  ]);
   let booksPruned = 0;
-  for (const bookId of new Set([...relinkedFromBooks, ...shellBookIds])) {
+  for (const [bookId, movedToBookId] of emptied) {
     if ((await store.countEditionsForBook(bookId)) === 0) {
-      if (await store.deleteBook(bookId)) {
+      if (await store.deleteBook(bookId, movedToBookId)) {
         booksPruned += 1;
       }
     }

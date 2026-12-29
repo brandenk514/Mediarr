@@ -39,6 +39,13 @@ const SIGNED_IN = [
   'POST /playback/sessions/:id/keep-alive',
   'DELETE /playback/sessions/:id',
   'GET /playback/sessions/:id/stream',
+  'POST /progress',
+  'POST /progress/played',
+  'POST /progress/not-interested',
+  'POST /progress/undo/:undoId',
+  'GET /progress/continue',
+  'GET /progress/series/:id',
+  'GET /progress/:type/:id',
   'GET /modules/sample/things',
 ];
 

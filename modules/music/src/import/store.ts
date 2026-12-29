@@ -1,5 +1,5 @@
-import { and, eq, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm';
-import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { holdsUnsafeCharacter, moveTitleProgress, schema, type MediarrDb } from '@mediarr/db';
 import { matchPlacedName, type MusicFileQuality } from '@mediarr/shared';
 
 /**
@@ -178,9 +178,10 @@ export interface MusicImportStore {
   /**
    * Deletes an album that has no track rows left (#293); true when it was
    * deleted. The engine only calls this for albums whose stale tracks it
-   * just removed: an empty album reads as missing to the wanted sweep.
+   * just removed: an empty album reads as missing to the wanted sweep. What
+   * users played and marked (#607) goes to the album its tracks moved to.
    */
-  deleteAlbumIfEmpty(albumId: string): Promise<boolean>;
+  deleteAlbumIfEmpty(albumId: string, movedToAlbumId: string): Promise<boolean>;
 }
 
 export function createMusicImportStore(db: MediarrDb): MusicImportStore {
@@ -593,22 +594,29 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
       return deleted.map((row) => row.albumId);
     },
 
-    async deleteAlbumIfEmpty(albumId) {
-      const deleted = await db
-        .delete(schema.musicAlbums)
-        .where(
-          and(
-            eq(schema.musicAlbums.id, albumId),
-            notExists(
-              db
-                .select({ id: schema.musicTracks.id })
-                .from(schema.musicTracks)
-                .where(eq(schema.musicTracks.albumId, albumId)),
-            ),
-          ),
-        )
-        .returning({ id: schema.musicAlbums.id });
-      return deleted.length > 0;
+    deleteAlbumIfEmpty(albumId, movedToAlbumId) {
+      const { musicAlbums, musicTracks } = schema;
+      return db.transaction(async (tx) => {
+        // Holds off a new track until this is done.
+        await tx
+          .select({ id: musicAlbums.id })
+          .from(musicAlbums)
+          .where(inArray(musicAlbums.id, [albumId, movedToAlbumId]))
+          .orderBy(asc(musicAlbums.id))
+          .for('update');
+        const [track] = await tx
+          .select({ id: musicTracks.id })
+          .from(musicTracks)
+          .where(eq(musicTracks.albumId, albumId))
+          .limit(1);
+        if (track !== undefined) return false;
+        await moveTitleProgress(tx, 'album', albumId, movedToAlbumId);
+        const deleted = await tx
+          .delete(musicAlbums)
+          .where(eq(musicAlbums.id, albumId))
+          .returning({ id: musicAlbums.id });
+        return deleted.length > 0;
+      });
     },
   };
 }

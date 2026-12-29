@@ -80,6 +80,8 @@ export interface TvEpisodeLinkRow {
   seasonId: string;
   episodeNumber: string;
   mediaItemId: string;
+  filePath: string | null;
+  libraryFileId: string | null;
 }
 
 export interface TvImportStore {
@@ -102,6 +104,12 @@ export interface TvImportStore {
    * unidentified instead of guessing, the way movies and albums do.
    */
   listSeriesByTitle(title: string): Promise<TvSeriesRow[]>;
+  /**
+   * The one series that has these files of the media server already (#641): by
+   * the same path, or by a library file that the path ends in, because the
+   * server may have the folder mounted elsewhere. Null for none or several.
+   */
+  findSeriesByFiles(paths: readonly string[]): Promise<{ id: string; tmdbId: number | null } | null>;
   createSeries(row: { title: string; tmdbId: number | null }): Promise<TvSeriesRow>;
   /**
    * Swaps a series row's wrong TMDB id for the series-level one (issue #278
@@ -134,10 +142,21 @@ export interface TvImportStore {
    * and date — only its media-server link drops.
    */
   clearEpisodeFiles(episodeIds: string[]): Promise<void>;
+  /**
+   * For a row whose library file is the item's own file (#641): clears it, and
+   * gives the file to the rows that the item covers now.
+   */
+  moveEpisodeFile(episodeId: string, mediaItemId: string): Promise<void>;
 }
 
 /** Keeps single statements well under the Postgres parameter limit. */
 const CLEAR_BATCH_SIZE = 500;
+
+/** The ends of a path that may be relative to a root folder; a bare file name says too little. */
+function relativeEnds(path: string): string[] {
+  const parts = path.split('/').filter((part) => part !== '');
+  return parts.slice(0, -1).map((_, index) => parts.slice(index).join('/'));
+}
 
 export function createTvImportStore(db: MediarrDb): TvImportStore {
   return {
@@ -227,6 +246,29 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
         .where(eq(schema.tvSeries.title, title));
     },
 
+    async findSeriesByFiles(paths) {
+      const found = new Map<string, { id: string; tmdbId: number | null }>();
+      for (let i = 0; i < paths.length; i += CLEAR_BATCH_SIZE) {
+        const batch = paths.slice(i, i + CLEAR_BATCH_SIZE);
+        const ends = batch.flatMap(relativeEnds);
+        const rows = await db
+          .selectDistinct({ id: schema.tvSeries.id, tmdbId: schema.tvSeries.tmdbId })
+          .from(schema.tvEpisodes)
+          .innerJoin(schema.tvSeasons, eq(schema.tvSeasons.id, schema.tvEpisodes.seasonId))
+          .innerJoin(schema.tvSeries, eq(schema.tvSeries.id, schema.tvSeasons.seriesId))
+          .leftJoin(schema.libraryFiles, eq(schema.libraryFiles.id, schema.tvEpisodes.libraryFileId))
+          .where(
+            or(
+              inArray(schema.tvEpisodes.filePath, batch),
+              ends.length === 0 ? undefined : inArray(schema.libraryFiles.path, ends),
+            ),
+          );
+        for (const row of rows) found.set(row.id, row);
+      }
+      const [only, ...others] = found.values();
+      return only === undefined || others.length > 0 ? null : only;
+    },
+
     async createSeries(row) {
       const [created] = await db.insert(schema.tvSeries).values(row).returning({ id: schema.tvSeries.id });
       if (!created) {
@@ -258,11 +300,16 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
       const [created] = await db
         .insert(schema.tvSeasons)
         .values({ seriesId, seasonNumber })
+        // The metadata refresh may create the same season at this moment.
+        .onConflictDoNothing({
+          target: [schema.tvSeasons.seriesId, schema.tvSeasons.seasonNumber],
+        })
         .returning({ id: schema.tvSeasons.id });
-      if (!created) {
+      const season = created ?? (await this.findSeason(seriesId, seasonNumber));
+      if (season === null) {
         throw new Error('TV season insert returned no row');
       }
-      return created;
+      return season;
     },
 
     async upsertEpisode(row) {
@@ -359,6 +406,8 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
           seasonId: schema.tvEpisodes.seasonId,
           episodeNumber: schema.tvEpisodes.episodeNumber,
           mediaItemId: schema.tvEpisodes.mediaItemId,
+          filePath: schema.tvEpisodes.filePath,
+          libraryFileId: schema.tvEpisodes.libraryFileId,
         })
         .from(schema.tvEpisodes)
         .where(isNotNull(schema.tvEpisodes.mediaItemId));
@@ -386,6 +435,26 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
             and(inArray(schema.tvEpisodes.id, batch), isNull(schema.tvEpisodes.libraryFileId)),
           );
       }
+    },
+
+    async moveEpisodeFile(episodeId, mediaItemId) {
+      const { tvEpisodes } = schema;
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ libraryFileId: tvEpisodes.libraryFileId, filePath: tvEpisodes.filePath })
+          .from(tvEpisodes)
+          .where(and(eq(tvEpisodes.id, episodeId), eq(tvEpisodes.mediaItemId, mediaItemId)))
+          .for('update');
+        if (row === undefined) return;
+        await tx
+          .update(tvEpisodes)
+          .set({ mediaItemId: null, addedAt: null, filePath: null, quality: null, libraryFileId: null })
+          .where(eq(tvEpisodes.id, episodeId));
+        await tx
+          .update(tvEpisodes)
+          .set(row)
+          .where(and(eq(tvEpisodes.mediaItemId, mediaItemId), isNull(tvEpisodes.libraryFileId)));
+      });
     },
   };
 }
