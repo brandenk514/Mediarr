@@ -62,6 +62,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     fsGate: {} as AppDeps['fsGate'],
+    wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],
     backupSchedule: {} as unknown as AppDeps['backupSchedule'],

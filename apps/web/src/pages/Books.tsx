@@ -78,6 +78,7 @@ function Wanted() {
   const { t } = useTranslation();
   return (
     <WantedLists
+      module="books"
       missing={{
         queryKey: ['books', 'wanted', 'missing'],
         load: async (query) => {
@@ -86,6 +87,7 @@ function Wanted() {
         },
         error: t('books.missingError'),
         empty: t('wanted.nothingMissing'),
+        titleId: (book) => book.id,
         row: (book) => ({
           title: book.title,
           detail: book.authorName,
@@ -102,6 +104,7 @@ function Wanted() {
           return { rows: upgradeCandidates, total: upgradeCandidatesTotal };
         },
         error: t('books.upgradesError'),
+        titleId: (edition) => edition.bookId,
         row: (edition) => ({
           title: edition.bookTitle,
           detail: upgradeText(t, edition),

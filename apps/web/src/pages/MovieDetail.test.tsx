@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -19,6 +19,8 @@ vi.mock('../lib/api', async (importOriginal) => {
     ...actual,
     api: {
       me: vi.fn(),
+      wantedGets: vi.fn(),
+      getWanted: vi.fn(),
       movieLibraryDetail: vi.fn(),
       movieMetadataSearch: vi.fn(),
       movieReleasesSearch: vi.fn(),
@@ -153,6 +155,8 @@ beforeEach(() => {
   vi.mocked(api.setMovieCollectionMonitored).mockReset();
   vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
   // Defaults: signed-in admin, a loaded detail, empty profile list and hits.
+  vi.mocked(api.wantedGets).mockReset().mockResolvedValue({ items: [] });
+  vi.mocked(api.getWanted).mockReset();
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.movieLibraryDetail).mockResolvedValue(detailFixture());
   vi.mocked(api.movieMetadataSearch).mockResolvedValue([]);
@@ -229,6 +233,27 @@ describe('movie pop-up', () => {
     renderDetail();
 
     expect(await screen.findByText('Could not load the movie.')).toBeInTheDocument();
+  });
+});
+
+describe('getting a missing movie (#595)', () => {
+  it('looks for one without a file', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.movieLibraryDetail).mockResolvedValue(detailFixture({ filePath: null, quality: null }));
+    vi.mocked(api.getWanted).mockResolvedValue({ id: 'movie-1', state: 'searching', reason: null });
+    renderDetail();
+    await user.click(await screen.findByRole('button', { name: 'Get The Matrix' }));
+    expect(api.getWanted).toHaveBeenCalledWith('movies', 'movie-1', { upgrade: false });
+    expect(
+      await screen.findByRole('button', { name: 'Looking for a release: The Matrix' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('has no button for a movie with a file', async () => {
+    renderDetail();
+    expect(await screen.findByRole('heading', { name: 'The Matrix' })).toBeInTheDocument();
+    await waitFor(() => expect(api.wantedGets).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /^Get / })).not.toBeInTheDocument();
   });
 });
 

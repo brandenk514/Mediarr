@@ -6,6 +6,7 @@ import type { TvSeriesSeasonEpisodeDto, TvSeriesSummaryDto } from '@mediarr/shar
 import { ArtworkImage } from '../components/ArtworkImage';
 import { Button } from '../components/Button';
 import { CompactSelect } from '../components/fields';
+import { useGetButton } from '../components/GetButton';
 import { INITIAL_CLASS } from '../components/PosterTile';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { api } from '../lib/api';
@@ -52,6 +53,10 @@ function EpisodeRow({
   const { t, i18n } = useTranslation();
   const { episodeNumber, title, state, stillUrl } = episode;
   const numbered = t('series.episodes.number', { number: episodeNumber });
+  const get = useGetButton(
+    { module: 'tv', id: episode.episodeId, name: title ?? numbered },
+    'accent',
+  );
   return (
     <li tabIndex={-1} className="flex items-center gap-3 py-3 sm:gap-4">
       <span aria-hidden="true" className="w-7 shrink-0 text-center text-lg text-ink-soft">
@@ -76,7 +81,7 @@ function EpisodeRow({
           }
         />
       </span>
-      <div className="min-w-0 wrap-anywhere">
+      <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="text-[17px] leading-snug font-semibold">
           {title === null ? (
             numbered
@@ -90,7 +95,9 @@ function EpisodeRow({
         <p className={`text-[15px] ${state === 'missing' ? 'text-problem' : 'text-ink-muted'}`}>
           {episodeFacts(t, i18n.language, episode)}
         </p>
+        {state === 'missing' && get.note}
       </div>
+      {state === 'missing' && get.button}
     </li>
   );
 }

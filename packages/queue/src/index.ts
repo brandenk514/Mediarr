@@ -16,11 +16,17 @@ export const LIBRARY_SCAN_QUEUE_NAME = 'mediarr-library-scan';
  * the scans: a first read of a library takes far longer than a scan of it.
  */
 export const MEDIA_FILE_QUEUE_NAME = 'mediarr-media-files';
+/**
+ * Searches that somebody is waiting for (issue #595): behind an import or a
+ * sync on the shared worker, a click would seem to do nothing.
+ */
+export const WANTED_GET_QUEUE_NAME = 'mediarr-wanted-get';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
   LIBRARY_SCAN_QUEUE_NAME,
   MEDIA_FILE_QUEUE_NAME,
+  WANTED_GET_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -50,6 +56,7 @@ export const JOB_NAMES = {
   statsSnapshot: 'stats.snapshot',
   rootFolderScan: 'root-folder.scan',
   mediaFileRead: 'media-file.read',
+  wantedGet: 'wanted.get',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

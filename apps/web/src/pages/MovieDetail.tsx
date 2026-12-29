@@ -6,6 +6,7 @@ import type { MovieLibraryDetailDto } from '@mediarr/shared';
 import { Button } from '../components/Button';
 import { ErrorMessage } from '../components/Message';
 import { Tabs } from '../components/Tabs';
+import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
@@ -13,6 +14,7 @@ import { useAuth } from '../lib/auth';
 import { manageErrorText } from '../lib/error-text';
 import { qualityBadgeText } from '../lib/media-helpers';
 import { kindText } from '../lib/titles';
+import { useFollowGets } from '../lib/wanted-gets';
 import { MovieManage } from './MovieManage';
 
 function statusText(t: TFunction, movie: MovieLibraryDetailDto): string {
@@ -112,6 +114,10 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
     queryFn: () => api.movieLibraryDetail(id),
   });
   const movie = detail.data;
+  useFollowGets('movies');
+  const get = useGetButton({ module: 'movies', id, name: movie?.title ?? '' }, 'accent');
+  const isMissing =
+    movie?.filePath === null && movie.mediaItemId === null;
 
   return (
     <TitlePopUp
@@ -122,6 +128,8 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
           title: movie.title,
           artwork: movie.backdropUrlLarge,
           poster: movie.posterUrl,
+          action: isMissing && get.button,
+          actionNote: isMissing && get.note,
           status: statusText(t, movie),
           overview: movie.overview,
           facts: [

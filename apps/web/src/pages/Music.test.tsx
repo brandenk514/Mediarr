@@ -3,9 +3,10 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import type { MusicAlbumListItemDto, MusicLibraryArtistDto, MusicWantedTrackDto } from '@mediarr/shared';
+import type { MusicAlbumListItemDto, MusicLibraryArtistDto, MusicWantedTrackDto, UserDto } from '@mediarr/shared';
 import Music from './Music';
 import { api } from '../lib/api';
+import { AuthProvider } from '../lib/auth';
 
 /** The music library and its Wanted view (issue #594); list-paging.test.tsx has search and paging. */
 
@@ -13,7 +14,7 @@ vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { musicLibrary: vi.fn(), musicAlbums: vi.fn(), musicMissing: vi.fn(), musicWanted: vi.fn() },
+    api: { me: vi.fn(), wantedGets: vi.fn(), getWanted: vi.fn(), musicLibrary: vi.fn(), musicAlbums: vi.fn(), musicMissing: vi.fn(), musicWanted: vi.fn() },
   };
 });
 
@@ -77,12 +78,17 @@ function track(overrides: Partial<MusicWantedTrackDto> = {}): MusicWantedTrackDt
   };
 }
 
-function renderMusic(url = '/') {
+function renderMusic(url = '/', role: UserDto['role'] = 'user') {
+  vi.mocked(api.me).mockResolvedValue({
+    user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
+  });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[url]}>
-        <Music />
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[url]}>
+          <Music />
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   );
   return userEvent.setup();

@@ -113,28 +113,33 @@ import { createRootFolderStore } from './root-folders/store.js';
 import { createDownloadGrabStore } from './grabs/store.js';
 import { createGrabService } from './grabs/service.js';
 import { createTvWantedStore } from './tv-wanted/store.js';
+import { createModuleGet } from './wanted-search/get.js';
+import { createGetTracker } from './wanted-search/get-tracker.js';
+import { createGrabLock } from './wanted-search/grab-lock.js';
+import { oneAtATime } from './wanted-search/one-at-a-time.js';
+import { startWantedGets } from './wanted-search/worker.js';
 import {
   TV_WANTED_SEARCH_INTERVAL_MS,
   runTvWantedSearch,
-  type TvWantedSearchDeps,
+  tvWantedSweep,
 } from './tv-wanted/search.js';
 import { createMovieWantedStore } from './movie-wanted/store.js';
 import {
   MOVIE_WANTED_SEARCH_INTERVAL_MS,
   runMovieWantedSearch,
-  type MovieWantedSearchDeps,
+  movieWantedSweep,
 } from './movie-wanted/search.js';
 import { createMusicWantedStore } from './music-wanted/store.js';
 import {
   MUSIC_WANTED_SEARCH_INTERVAL_MS,
   runMusicWantedSearch,
-  type MusicWantedSearchDeps,
+  musicWantedSweep,
 } from './music-wanted/search.js';
 import { createBookWantedStore } from './book-wanted/store.js';
 import {
   BOOK_WANTED_SEARCH_INTERVAL_MS,
   runBookWantedSearch,
-  type BookWantedSearchDeps,
+  bookWantedSweep,
 } from './book-wanted/search.js';
 import { createEpisodeNamingStore } from './episode-naming/store.js';
 import { createMovieNamingStore } from './movie-naming/store.js';
@@ -414,7 +419,10 @@ async function main(): Promise<void> {
     scanFolder: (rootFolderId, folder) => libraryScans.trigger.scanFolder(rootFolderId, folder),
   };
   const downloadImportSweep = createDownloadImportSweep(downloadImportDeps, logger);
-  const tvWantedSearchDeps: TvWantedSearchDeps = {
+  // One of each for the sweeps and Get (#595), which must know of each other.
+  const wantedShared = { grabLock: createGrabLock(), getTracker: createGetTracker() };
+  const tvWantedSearchDeps = {
+    ...wantedShared,
     wantedStore: createTvWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: tvGrabService,
@@ -423,7 +431,8 @@ async function main(): Promise<void> {
     indexerStore,
     profileStore: createQualityProfileStore(db, 'tv'),
   };
-  const movieWantedSearchDeps: MovieWantedSearchDeps = {
+  const movieWantedSearchDeps = {
+    ...wantedShared,
     wantedStore: createMovieWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: movieGrabService,
@@ -432,7 +441,8 @@ async function main(): Promise<void> {
     indexerStore,
     profileStore: createQualityProfileStore(db, 'movies'),
   };
-  const musicWantedSearchDeps: MusicWantedSearchDeps = {
+  const musicWantedSearchDeps = {
+    ...wantedShared,
     wantedStore: createMusicWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: musicGrabService,
@@ -441,7 +451,8 @@ async function main(): Promise<void> {
     indexerStore,
     profileStore: createQualityProfileStore(db, 'music'),
   };
-  const bookWantedSearchDeps: BookWantedSearchDeps = {
+  const bookWantedSearchDeps = {
+    ...wantedShared,
     wantedStore: createBookWantedStore(db),
     grabStore: downloadGrabStore,
     grabService: bookGrabService,
@@ -538,10 +549,10 @@ async function main(): Promise<void> {
       const summary = await runStatsSnapshot({ store: statsSnapshotStore });
       logger.info(summary, 'Stats snapshot completed');
     },
-    [JOB_NAMES.tvWantedSearch]: async () => {
+    [JOB_NAMES.tvWantedSearch]: oneAtATime(async () => {
       const summary = await runTvWantedSearch(tvWantedSearchDeps, logger);
       logger.info(summary, 'TV wanted-episode search completed');
-    },
+    }),
     [JOB_NAMES.tvImport]: async () => {
       await runModuleImport(moduleImportGuards.tv, logger, 'TV', async () => {
         // The opt-in is read per run (issue #98): a settings change applies
@@ -553,18 +564,18 @@ async function main(): Promise<void> {
         logger.info(summary, 'TV import completed');
       });
     },
-    [JOB_NAMES.movieWantedSearch]: async () => {
+    [JOB_NAMES.movieWantedSearch]: oneAtATime(async () => {
       const summary = await runMovieWantedSearch(movieWantedSearchDeps, logger);
       logger.info(summary, 'Movie wanted search completed');
-    },
-    [JOB_NAMES.musicWantedSearch]: async () => {
+    }),
+    [JOB_NAMES.musicWantedSearch]: oneAtATime(async () => {
       const summary = await runMusicWantedSearch(musicWantedSearchDeps, logger);
       logger.info(summary, 'Music wanted search completed');
-    },
-    [JOB_NAMES.booksWantedSearch]: async () => {
+    }),
+    [JOB_NAMES.booksWantedSearch]: oneAtATime(async () => {
       const summary = await runBookWantedSearch(bookWantedSearchDeps, logger);
       logger.info(summary, 'Books wanted search completed');
-    },
+    }),
     [JOB_NAMES.movieImport]: async () => {
       await runModuleImport(moduleImportGuards.movies, logger, 'Movie', async () => {
         const summary = await runMovieImport(createMovieImportStore(db));
@@ -825,6 +836,27 @@ async function main(): Promise<void> {
     logger,
     onScanned: () => fileReading.start(),
   });
+  // Get, Upgrade and Get all (#595) have a queue and worker of their own as well.
+  const wantedGets = startWantedGets({
+    modules: {
+      tv: createModuleGet(tvWantedSweep(tvWantedSearchDeps), tvWantedSearchDeps, logger),
+      movies: createModuleGet(
+        movieWantedSweep(movieWantedSearchDeps),
+        movieWantedSearchDeps,
+        logger,
+      ),
+      music: createModuleGet(
+        musicWantedSweep(musicWantedSearchDeps),
+        musicWantedSearchDeps,
+        logger,
+      ),
+      books: createModuleGet(bookWantedSweep(bookWantedSearchDeps), bookWantedSearchDeps, logger),
+    },
+    sweepQueue: queue,
+    redis,
+    connection,
+    logger,
+  });
   logger.info('Queue worker started');
 
   const registry = createModuleRegistry();
@@ -882,12 +914,13 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queues: [queue, libraryScans.queue, fileReading.queue],
+    queues: [queue, libraryScans.queue, fileReading.queue, wantedGets.queue],
     apiTraffic,
     importLock,
     rootFolderMonitor,
     libraryScanTrigger: libraryScans.trigger,
     fsGate,
+    wantedGets: wantedGets.gets,
     backupService,
     backupStatus,
     backupSchedule: backupScheduleStore,
@@ -905,7 +938,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down');
     server.close();
-    await Promise.all([worker.close(), libraryScans.close()]);
+    await Promise.all([worker.close(), libraryScans.close(), wantedGets.close()]);
     // After the scans, which start it when they end.
     await fileReading.close();
     await queue.close();

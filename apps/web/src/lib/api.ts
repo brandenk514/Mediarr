@@ -86,6 +86,12 @@ import type {
   TvSeriesSeasonDto,
   TvSeriesSummaryDto,
   UserDto,
+  WantedGetAllRequest,
+  WantedGetAllResponse,
+  WantedGetDto,
+  WantedGetListResponse,
+  WantedGetRequest,
+  WantedModule,
 } from '@mediarr/shared';
 
 export class ApiError extends Error {
@@ -201,6 +207,19 @@ export const api = {
     }),
   revokeApiToken: (id: string) =>
     request<void>(`/api/v1/auth/tokens/${id}`, { method: 'DELETE' }),
+  /** The titles that are being looked for, were grabbed, or failed lately (#595). */
+  wantedGets: (module: WantedModule) =>
+    request<WantedGetListResponse>(`/api/v1/wanted/${module}/gets`),
+  getWanted: (module: WantedModule, id: string, body: WantedGetRequest) =>
+    request<WantedGetDto>(`/api/v1/wanted/${module}/gets/${id}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getAllWanted: (module: WantedModule, body: WantedGetAllRequest) =>
+    request<WantedGetAllResponse>(`/api/v1/wanted/${module}/gets`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   users: () => request<UserDto[]>('/api/v1/users'),
   createUser: (body: CreateUserRequest) =>
     request<UserDto>('/api/v1/users', {

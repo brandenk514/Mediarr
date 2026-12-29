@@ -81,6 +81,8 @@ export interface GrabService {
     request: TvGrabRequest | MovieGrabRequest | MusicGrabRequest | BookGrabRequest,
     options?: { episodeIds?: string[] },
   ): Promise<DownloadGrabRowWithClient>;
+  /** Fails like a grab would when there is no download client to send it to. */
+  checkClient(): Promise<void>;
   /** The series' grab history, newest first. */
   listBySeries(seriesId: string): Promise<DownloadGrabRowWithClient[]>;
   /** The movie's grab history, newest first (#145). */
@@ -212,7 +214,7 @@ export function createGrabService(deps: GrabServiceDeps): GrabService {
    * and the category to tag with, from one acquisition-defaults read.
    */
   async function resolveClient(
-    request: TvGrabRequest | MovieGrabRequest | MusicGrabRequest | BookGrabRequest,
+    request: Pick<TvGrabRequest, 'clientId'>,
   ): Promise<{
     client: { id: string; name: string; seedRatioLimit: number | null; seedLimitMinutes: number | null };
     category: string;
@@ -376,6 +378,10 @@ export function createGrabService(deps: GrabServiceDeps): GrabService {
         reason: null,
       });
       return { ...row, clientName: client.name };
+    },
+
+    async checkClient() {
+      await resolveClient({});
     },
 
     async listBySeries(seriesId) {

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TvSeriesSummaryDto } from '@mediarr/shared';
+import { useGetAllButton } from '../components/GetButton';
 import { GrabHistory } from '../components/GrabHistory';
 import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
 import { ErrorMessage, SuccessMessage } from '../components/Message';
@@ -30,6 +31,12 @@ export function TvSeriesManage({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
+  const missing = series.seasons.reduce((sum, season) => sum + season.missing, 0);
+  const getAll = useGetAllButton(
+    'tv',
+    { seriesId: series.id },
+    t('get.missing', { count: missing }),
+  );
   const [matchNotice, setMatchNotice] = useState<string | null>(null);
 
   // The series' grab history (#29) — admin-only like the rest of the
@@ -89,8 +96,10 @@ export function TvSeriesManage({
             onError={showError}
           />
           <TmdbMatchButton match={match} />
+          {missing > 0 && getAll.button}
         </ControlRow>
       )}
+      {missing > 0 && getAll.note}
       {actionError !== null && <ErrorMessage className="text-base">{actionError}</ErrorMessage>}
       {matchNotice !== null && <SuccessMessage className="text-base">{matchNotice}</SuccessMessage>}
 

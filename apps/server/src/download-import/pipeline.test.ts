@@ -955,6 +955,35 @@ describe('runDownloadImport — static failure reasons', () => {
     expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'target_conflict' });
   });
 
+  describe('an upgrade (#595)', () => {
+    const OLD = '/library/Show/Season 01/Show - S01E02.mkv';
+    function upgradeHarness(...names: string[]) {
+      const harness = tvHarness({ grabs: [grabRow({ id: 'g1', torrentId: 't1' })] });
+      for (const name of names) harness.fs.addFile(`/dl/${name}`, 2048);
+      harness.fs.addFile(OLD, 999);
+      return harness;
+    }
+
+    it('goes next to the file that is there, which stays', async () => {
+      const harness = upgradeHarness('Show.S01E02.1080p.WEB-DL.mkv');
+      expect(await harness.run()).toMatchObject({ imported: 1, failed: 0 });
+      expect(harness.fs.get(OLD)).toMatchObject({ size: 999 });
+      expect(harness.fs.get(OLD.replace('.mkv', ' - 1080p web.mkv'))).toMatchObject({ size: 2048 });
+      expect(harness.links.recorded.map(({ path }) => path)).toEqual([
+        'Show/Season 01/Show - S01E02 - 1080p web.mkv',
+      ]);
+    });
+
+    it.each([
+      ['its quality is unknown', ['Show.S01E02.mkv']],
+      ['it is a pack', ['Show.S01E02.1080p.WEB-DL.mkv', 'Show.S01E03.1080p.WEB-DL.mkv']],
+    ])('is a conflict when %s', async (_name, names) => {
+      const harness = upgradeHarness(...names);
+      expect(await harness.run()).toMatchObject({ failed: 1 });
+      expect(harness.rows[0]).toMatchObject({ reason: 'target_conflict' });
+    });
+  });
+
   it('records target_conflict when a directory sits where the file should land', async () => {
     const harness = failedHarness({ id: 't1', category: 'tv', downloadPath: '/dl' });
     harness.fs.addFile('/dl/Show.S01E01.mkv', 1024);

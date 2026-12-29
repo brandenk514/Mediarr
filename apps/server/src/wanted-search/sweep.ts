@@ -9,6 +9,10 @@ import type { IndexerSearchService } from '../indexers/search.js';
 import type { IndexerStore } from '../indexers/store.js';
 import type { Logger } from '../lib/logger.js';
 import type { QualityProfileStore } from '../quality-profiles/store.js';
+import { emptySearchReason, getReason } from './get-reason.js';
+import type { GetTracker } from './get-tracker.js';
+import type { GrabLock } from './grab-lock.js';
+import { isAsked, type WantedTarget } from './queue.js';
 
 /**
  * The wanted auto-search every module runs (#29, #145, #161, #176; merged in
@@ -19,8 +23,9 @@ import type { QualityProfileStore } from '../quality-profiles/store.js';
  * A module supplies only what differs: which items are missing, what to
  * search for, which releases match, and what the grab is for.
  *
- * Below-cutoff auto-upgrades are deliberately out: upgrades stay manual via
- * the /wanted lists and release search.
+ * Below-cutoff auto-upgrades are deliberately out: the sweep never looks for
+ * a better file. An admin can, with Upgrade; Get and Upgrade (get.ts, #595)
+ * search and choose with the same code as the sweep.
  */
 
 /** The sweep's cadence — the worker's job schedulers register this. */
@@ -62,6 +67,10 @@ export interface WantedSweepDeps {
    * with no request. Absent = the strict link rule only.
    */
   detailResolver?: Pick<MagnetResolver, 'canResolve'>;
+  /** Shared with Get (#595), so that the two never grab for one item at once. */
+  grabLock: GrabLock;
+  /** Where admins see what became of the items they asked for (#595). */
+  getTracker: Pick<GetTracker, 'searching' | 'finish'>;
 }
 
 /** The chosen release, as every grab request carries it. */
@@ -70,8 +79,12 @@ export type WantedRelease = Pick<
   'title' | 'downloadUrl' | 'guid' | 'size' | 'seeders' | 'category'
 >;
 
+export interface WantedRow {
+  lastWantedSearchAt: Date | null;
+}
+
 /** What one module's sweep does differently. */
-export interface WantedSweep<Row, Quality> {
+export interface WantedSweep<Row extends WantedRow, Quality> {
   module: RootFolderModule;
   /** For the log: "Movie wanted search failed for a movie". */
   label: string;
@@ -111,6 +124,23 @@ export interface WantedSweep<Row, Quality> {
    * that is more than the one searched for.
    */
   grab(release: WantedRelease, row: Row): Promise<Iterable<string> | void>;
+
+  /** What only a search by hand needs (#595). */
+  byHand: {
+    getTarget(id: string): Promise<WantedTarget<Row> | null>;
+    /** Whether `query` can name the item. The sweep lists no others. */
+    isSearchable?(row: Row): boolean;
+    /** Whether the profile would replace a file with this stored grade. */
+    isUpgrade(stored: unknown, qualities: Quality[], upgradeAllowed: boolean): boolean;
+    /** Where a stored grade stands, best first; null when it isn't graded. */
+    fileRank(stored: unknown): number | null;
+    releaseRank(title: string): number | null;
+    /**
+     * Whether a release fills only this item. An upgrade must not replace the
+     * files of others, which may be better than what it brings.
+     */
+    fillsOnlyThis?(title: string): boolean;
+  };
 }
 
 export interface WantedSearchSummary {
@@ -130,26 +160,42 @@ export interface WantedSearchSummary {
  * profile, or its stored list is corrupted — the sweep skips rather than
  * grabbing against a profile it can't read.
  */
-async function profileQualities<Quality>(
+export async function usableProfile<Quality>(
   store: WantedSweepDeps['profileStore'],
   quality: z.ZodType<Quality>,
   profileId: string | null,
-): Promise<Quality[] | null> {
+): Promise<{ qualities: Quality[]; upgradeAllowed: boolean } | null> {
   const assigned = profileId === null ? null : await store.getById(profileId);
   const profile = assigned ?? (await store.getDefault());
   const parsed = z.array(quality).safeParse(profile?.qualities);
-  return parsed.success ? parsed.data : null;
+  return profile && parsed.success
+    ? { qualities: parsed.data, upgradeAllowed: profile.upgradeAllowed }
+    : null;
+}
+
+export interface FoundRelease {
+  best: IndexerRelease | null;
+  /** How many indexers did not answer. */
+  unanswered: number;
+}
+
+/** What a release must be beyond what the sweep asks of it: a real upgrade (#595). */
+export interface ReleaseRule {
+  accepts(title: string): boolean;
+  /** Picks between two accepted releases; the sweep's choice settles a tie. */
+  compare(a: string, b: string): number;
 }
 
 /** Searches one item and picks the best compliant release, if any. */
-async function findRelease<Row, Quality>(
+export async function findRelease<Row extends WantedRow, Quality>(
   sweep: WantedSweep<Row, Quality>,
-  deps: WantedSweepDeps,
+  deps: Pick<WantedSweepDeps, 'indexerSearch' | 'grabStore' | 'detailResolver'>,
   row: Row,
   qualities: Quality[],
   now: Date,
-): Promise<IndexerRelease | null> {
-  const { results } = await deps.indexerSearch.search({
+  rule?: ReleaseRule,
+): Promise<FoundRelease> {
+  const { results, errors } = await deps.indexerSearch.search({
     query: sweep.query(row),
     mediaType: sweep.module,
     limit: SEARCH_RESULT_LIMIT,
@@ -178,6 +224,9 @@ async function findRelease<Row, Quality>(
     if (!sweep.complies(release.title, qualities)) {
       continue;
     }
+    if (rule !== undefined && !rule.accepts(release.title)) {
+      continue;
+    }
     // Guid dedupe: a sent or imported grab is never re-grabbed; a failed
     // grab blocks its guid only inside the cooldown, an expired one for
     // good. Guid-less releases can't be deduped — the item's own state
@@ -188,12 +237,47 @@ async function findRelease<Row, Quality>(
     ) {
       continue;
     }
-    best = pickBetterRelease(best, release);
+    const order = best === null || !rule ? 0 : rule.compare(best.title, release.title);
+    if (order === 0) {
+      best = pickBetterRelease(best, release);
+    } else if (order > 0) {
+      best = release;
+    }
   }
-  return best;
+  return { best, unanswered: errors.length };
 }
 
-export async function runWantedSweep<Row, Quality>(
+/**
+ * Grabs the release unless another search got there first: a search takes long
+ * enough for the sweep and Get to look for one item at the same time, and a
+ * pack found for one episode can cover the other's (#595). Null when the item
+ * is taken, otherwise every item that the grab fills beyond this one.
+ */
+export async function grabOnce<Row extends WantedRow, Quality>(
+  sweep: WantedSweep<Row, Quality>,
+  deps: Pick<WantedSweepDeps, 'grabLock'>,
+  row: Row,
+  release: IndexerRelease,
+  isTaken: () => Promise<boolean>,
+): Promise<Iterable<string> | null> {
+  return deps.grabLock(sweep.module, async () => {
+    if (await isTaken()) {
+      return null;
+    }
+    const { title, downloadUrl, guid, size, seeders, category } = release;
+    const filled = await sweep.grab({ title, downloadUrl, guid, size, seeders, category }, row);
+    return filled ?? [];
+  });
+}
+
+function has(ids: Iterable<string>, wanted: string): boolean {
+  for (const id of ids) {
+    if (id === wanted) return true;
+  }
+  return false;
+}
+
+export async function runWantedSweep<Row extends WantedRow, Quality>(
   sweep: WantedSweep<Row, Quality>,
   deps: WantedSweepDeps,
   logger: Pick<Logger, 'warn'>,
@@ -208,7 +292,8 @@ export async function runWantedSweep<Row, Quality>(
   const now = new Date();
 
   // No enabled indexer means nothing to search — bail before querying.
-  if (!(await deps.indexerStore.list()).some((row) => row.enabled)) {
+  const enabled = (await deps.indexerStore.list()).filter((row) => row.enabled).length;
+  if (enabled === 0) {
     return summary;
   }
 
@@ -231,7 +316,10 @@ export async function runWantedSweep<Row, Quality>(
   summary.candidates = targets.length;
 
   // One read per distinct profile, cached for the sweep.
-  const profiles = new Map<string | null, Quality[] | null>();
+  const profiles = new Map<
+    string | null,
+    Awaited<ReturnType<typeof usableProfile<Quality>>>
+  >();
   const searchedIds: string[] = [];
   // Items an earlier grab of this sweep already covers: `inFlight` was read
   // before it, and searching them again would grab a second pack.
@@ -241,15 +329,23 @@ export async function runWantedSweep<Row, Quality>(
     if (coveredIds.has(id)) {
       continue;
     }
+    // Nobody waits for the outcome of an item that only the sweep is after.
+    const tracker = isAsked(row) ? deps.getTracker : null;
+    tracker?.searching(sweep.module, id);
     try {
       const profileId = sweep.profileId(row);
-      let qualities = profiles.get(profileId);
-      if (qualities === undefined) {
-        qualities = await profileQualities(deps.profileStore, sweep.quality, profileId);
-        profiles.set(profileId, qualities);
+      let profile = profiles.get(profileId);
+      if (profile === undefined) {
+        profile = await usableProfile(deps.profileStore, sweep.quality, profileId);
+        profiles.set(profileId, profile);
       }
-      if (qualities === null) {
+      if (profile === null) {
         summary.skipped += 1;
+        if (tracker !== null) {
+          tracker.finish(sweep.module, id, 'no_profile');
+          // Otherwise it would stay at the front of the queue for good.
+          searchedIds.push(id);
+        }
         logger.warn(
           (sweep.profileLogIds ?? sweep.logIds)(row),
           `${sweep.label} wanted search skipped ${sweep.item}: no usable quality profile`,
@@ -257,20 +353,32 @@ export async function runWantedSweep<Row, Quality>(
         continue;
       }
       searchedIds.push(id);
-      const best = await findRelease(sweep, deps, row, qualities, now);
-      if (best !== null) {
-        const { title, downloadUrl, guid, size, seeders, category } = best;
-        const filled = await sweep.grab(
-          { title, downloadUrl, guid, size, seeders, category },
+      const found = await findRelease(sweep, deps, row, profile.qualities, now);
+      if (found.best !== null) {
+        const filled = await grabOnce(
+          sweep,
+          deps,
           row,
+          found.best,
+          // In the same order as above: a grab can finish importing in between.
+          async () =>
+            has(await sweep.inFlightIds(), id) || has(await sweep.recentlyImportedIds(now), id),
         );
-        summary.grabbed += 1;
-        for (const filledId of filled ?? []) {
-          coveredIds.add(filledId);
+        if (filled !== null) {
+          summary.grabbed += 1;
+          for (const filledId of filled) {
+            coveredIds.add(filledId);
+          }
         }
       }
       summary.searched += 1;
+      tracker?.finish(
+        sweep.module,
+        id,
+        found.best === null ? emptySearchReason(found, enabled) : null,
+      );
     } catch (error) {
+      tracker?.finish(sweep.module, id, getReason(error));
       // One bad item never sinks the sweep; the cooldown keeps the next
       // attempt from hammering whatever failed.
       summary.errors += 1;

@@ -32,7 +32,7 @@ import {
   type MusicGrabScope,
 } from './attribution.js';
 import { classifyCategory } from './categories.js';
-import { effectiveFormat, joinPath, planTarget } from './layout.js';
+import { besideOtherVersion, effectiveFormat, joinPath, planTarget } from './layout.js';
 import { isRetryDue, selectExpiredSentGrabs, type SentGrab, type TrackedImport } from './failures.js';
 import { errnoCode, type FsOps } from './fsops.js';
 import type { ImportLock } from './lock.js';
@@ -503,6 +503,11 @@ async function importTorrent(
   let placementFailure: 'target_conflict' | 'io_error' | null = null;
   const looseNumbers = indexLooseTrackNumbers(files.map((file) => file.clientPath));
 
+  const isOneVideo =
+    (moduleId === 'tv' || moduleId === 'movies') &&
+    files.filter((file) => planTarget(moduleId, file.clientPath, rootFolder.path, format) !== null)
+      .length === 1;
+
   try {
     for (const file of files) {
       // Books attribute within the torrent's own folder (#280): the client
@@ -526,8 +531,25 @@ async function importTorrent(
         filesSkipped += 1;
         continue;
       }
-      const targetPath = joinPath(target.directory, target.fileName);
-      const existing = await context.fsOps.stat(targetPath);
+      let targetPath = joinPath(target.directory, target.fileName);
+      let existing = await context.fsOps.stat(targetPath);
+      if (
+        existing !== null &&
+        !existing.isDirectory &&
+        existing.size !== file.size &&
+        grab !== null &&
+        isOneVideo
+      ) {
+        // An upgrade (#595), or another release that somebody picked by hand:
+        // it goes next to the file that is there, and the library shows the
+        // new one. Nothing is deleted. Not for packs, which could bring worse
+        // files for some of their episodes.
+        const beside = besideOtherVersion(target, moduleId, file.clientPath);
+        if (beside !== null) {
+          targetPath = joinPath(beside.directory, beside.fileName);
+          existing = await context.fsOps.stat(targetPath);
+        }
+      }
       if (existing !== null) {
         if (existing.isDirectory || existing.size !== file.size) {
           // A directory in the file's place, or a same-named file of a

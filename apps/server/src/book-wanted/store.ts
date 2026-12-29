@@ -1,7 +1,13 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
-import { missingBooks } from '@mediarr/module-books';
-import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { containsText, schema, type MediarrDb } from '@mediarr/db';
+import { bookLacksFile, editionHasFile, missingBooks } from '@mediarr/module-books';
+import {
+  ASKED_AT,
+  askedFor,
+  dueForSearch,
+  longestWaitingFirst,
+  type WantedGetStore,
+} from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-book sweep (#176): which books are
@@ -21,7 +27,7 @@ export interface BookWantedRow {
   lastWantedSearchAt: Date | null;
 }
 
-export interface BookWantedStore {
+export interface BookWantedStore extends WantedGetStore<BookWantedRow> {
   /**
    * Missing books eligible for a search: monitored (author AND book, like
    * TV's series and episode, #297) and no edition has a file — the
@@ -49,17 +55,19 @@ export interface BookWantedStore {
 export function createBookWantedStore(db: MediarrDb): BookWantedStore {
   const books = schema.bookBooks;
   const authors = schema.bookAuthors;
+  const files = schema.bookEditions;
+  const columns = {
+    bookId: books.id,
+    bookTitle: books.title,
+    authorName: authors.name,
+    authorQualityProfileId: authors.qualityProfileId,
+    lastWantedSearchAt: books.lastWantedSearchAt,
+  };
 
   return {
     async listWanted(cooldownBefore, limit, excludeIds) {
       return db
-        .select({
-          bookId: books.id,
-          bookTitle: books.title,
-          authorName: authors.name,
-          authorQualityProfileId: authors.qualityProfileId,
-          lastWantedSearchAt: books.lastWantedSearchAt,
-        })
+        .select(columns)
         .from(books)
         .innerJoin(authors, eq(books.authorId, authors.id))
         .where(
@@ -70,6 +78,56 @@ export function createBookWantedStore(db: MediarrDb): BookWantedStore {
         )
         .orderBy(longestWaitingFirst(books), asc(books.createdAt))
         .limit(limit);
+    },
+
+    async getTarget(id) {
+      const [found] = await db
+        .select({ row: columns, lacksFile: sql<boolean>`${bookLacksFile(db)}` })
+        .from(books)
+        .innerJoin(authors, eq(books.authorId, authors.id))
+        .where(eq(books.id, id))
+        .limit(1);
+      if (found === undefined) {
+        return null;
+      }
+      const graded = await db
+        .select({ quality: files.quality })
+        .from(files)
+        .where(and(eq(files.bookId, id), editionHasFile()));
+      return { ...found, qualities: graded.map(({ quality }) => quality) };
+    },
+
+    async ask({ q }, _now, searchedBefore, excludeIds) {
+      const asked = await db
+        .update(books)
+        .set({ lastWantedSearchAt: ASKED_AT })
+        .where(
+          inArray(
+            books.id,
+            db
+              .select({ id: books.id })
+              .from(books)
+              .innerJoin(authors, eq(books.authorId, authors.id))
+              .where(
+                and(
+                  missingBooks(db),
+                  containsText(q, authors.name, books.title),
+                  dueForSearch(books, searchedBefore, excludeIds),
+                ),
+              ),
+          ),
+        )
+        .returning({ id: books.id });
+      return asked.length;
+    },
+
+    async askedIds() {
+      const rows = await db
+        .select({ id: books.id })
+        .from(books)
+        .innerJoin(authors, eq(books.authorId, authors.id))
+        .where(and(missingBooks(db), askedFor(books)));
+      return rows.map(({ id }) => id);
     },
 
     async markSearched(bookIds, at) {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gte, inArray, isNotNull, ne, not, notExists, or } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, ne, not, notExists, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
@@ -147,6 +147,11 @@ export interface DownloadGrabStore {
   listByBook(bookId: string, limit: number): Promise<DownloadGrabRowWithClient[]>;
   /** Book ids with an in-flight grab (`sent`, or failed locally) — the wanted sweep's dedupe (#176). */
   inFlightBookIds(): Promise<Set<string>>;
+  /**
+   * What the in-flight sets hold for one module, with where each stands (#595):
+   * on its way, or arrived but not imported.
+   */
+  openGrabs(moduleId: RootFolderModule): Promise<Map<string, 'sent' | 'failed'>>;
   /**
    * Item ids shielded from the wanted sweeps by a recent successful import
    * (#294): those whose grab was stamped `imported` within the shield
@@ -504,6 +509,25 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
           .map((row) => row.bookId)
           .filter((bookId): bookId is string => bookId !== null),
       );
+    },
+
+    async openGrabs(moduleId) {
+      const rows = await db
+        .select({
+          itemId: sql<string | null>`coalesce(${grabEpisodes.episodeId}, ${grabs.movieId}, ${grabs.albumId}, ${grabs.bookId})`,
+          status: grabs.status,
+        })
+        .from(grabs)
+        .leftJoin(grabEpisodes, eq(grabEpisodes.grabId, grabs.id))
+        .where(and(eq(grabs.moduleId, moduleId), inFlight));
+      const open = new Map<string, 'sent' | 'failed'>();
+      for (const { itemId, status } of rows) {
+        // A second release on its way counts for more than one that failed.
+        if (itemId !== null && open.get(itemId) !== 'sent') {
+          open.set(itemId, status === 'sent' ? 'sent' : 'failed');
+        }
+      }
+      return open;
     },
 
     // The #294 shields: items whose import landed recently, read exactly

@@ -5,6 +5,7 @@ import type {
   TvSeriesListItemDto,
   TvUpgradeCandidateDto,
 } from '@mediarr/shared';
+import { useGetAllButton } from '../components/GetButton';
 import { LibraryHeader } from '../components/LibraryHeader';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
@@ -19,6 +20,7 @@ import { qualityBadgeText } from '../lib/media-helpers';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 import { identifyAddress, seasonAddress, titleAddress } from '../lib/titles';
+import { useFollowGets } from '../lib/wanted-gets';
 import { TvCalendar } from './TvCalendar';
 
 function tileCaption(t: TFunction, series: TvSeriesListItemDto): string {
@@ -88,9 +90,11 @@ function Library() {
 function EpisodeRow({
   episode,
   detail,
+  upgrade,
 }: {
   episode: TvMissingEpisodeDto | TvUpgradeCandidateDto;
   detail: string;
+  upgrade?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -101,6 +105,7 @@ function EpisodeRow({
       artwork={episode.seriesBackdropUrl}
       poster={episode.seriesPosterUrl}
       artworkName={episode.seriesTitle}
+      get={{ module: 'tv', id: episode.episodeId, upgrade }}
     />
   );
 }
@@ -125,6 +130,12 @@ function Wanted() {
     pageSize: ROWS_PAGE_SIZE,
     pageParam: 'upgradePage',
   });
+  useFollowGets('tv');
+  const getAll = useGetAllButton(
+    'tv',
+    { q: missing.q },
+    t('get.all', { total: missing.total ?? 0 }),
+  );
   return (
     <>
       <ListSearch label={t('wanted.search')} />
@@ -133,6 +144,7 @@ function Wanted() {
           title={
             missing.total ? t('wanted.missingCount', { total: missing.total }) : t('wanted.missing')
           }
+          getAll={(missing.total ?? 0) > 1 ? getAll : undefined}
           list={missing}
           pagerLabel={t('wanted.missingPages')}
           error={t('tv.missingError')}
@@ -168,6 +180,7 @@ function Wanted() {
             <EpisodeRow
               key={episode.episodeId}
               episode={episode}
+              upgrade
               detail={t('tv.upgradeEpisode', {
                 series: episode.seriesTitle,
                 season: episode.seasonNumber,

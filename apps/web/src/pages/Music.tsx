@@ -87,6 +87,7 @@ function Wanted() {
   const { t } = useTranslation();
   return (
     <WantedLists
+      module="music"
       missing={{
         queryKey: ['music', 'wanted', 'missing'],
         load: async (query) => {
@@ -96,6 +97,7 @@ function Wanted() {
         error: t('music.missingError'),
         // The list leaves these albums out, even when some of their tracks have no file.
         empty: t('music.nothingMissing'),
+        titleId: (album) => album.id,
         row: (album) => ({
           title: album.title,
           detail: missingText(t, album),
@@ -112,6 +114,7 @@ function Wanted() {
           return { rows: upgradeCandidates, total: upgradeCandidatesTotal };
         },
         error: t('music.upgradesError'),
+        titleId: (track) => track.albumId,
         row: (track) => ({
           title: track.title ?? t('album.tracks.unknown'),
           detail: upgradeText(t, track),

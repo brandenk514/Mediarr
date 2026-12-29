@@ -107,6 +107,35 @@
     "solverUnreachable": "The Cloudflare solver didn’t answer. Check it in Settings, under Infrastructure.",
     "unknown": "Something went wrong."
   },
+  "get": {
+    "all": "Get all {{total}}",
+    "allAsked_one": "Mediarr is looking for {{count}} title. It takes the first ones now and more every 15 minutes, so that indexers don’t block it.",
+    "allAsked_other": "Mediarr is looking for {{count}} titles. It takes the first ones now and more every 15 minutes, so that indexers don’t block it.",
+    "allNone": "Nothing new to look for. These are on their way, were searched for a moment ago, or aren’t monitored.",
+    "allStarted": "Looking for releases",
+    "failed": {
+      "allIndexers": "No indexer answered. Try again later, or check them in Settings, under Infrastructure.",
+      "client": "The download client didn’t answer. Check it in Settings, under Infrastructure.",
+      "credentialKey": "The server can’t read its saved passwords and keys, because CREDENTIAL_KEY is not set.",
+      "goodEnough": "The file is already as good as its quality profile asks for.",
+      "hasFile": "It already has a file. Reload the page to see it.",
+      "import": "It was downloaded, but could not be imported. The grab history under Manage says why.",
+      "nothingFound": "Nothing suitable found.",
+      "profile": "Its quality profile can’t be used. Choose another one under Manage.",
+      "severalEpisodes": "This is more than one episode, which Mediarr can’t search for by itself. Search for a release under Manage.",
+      "someIndexers": "Nothing suitable found, but not every indexer answered. Try again later."
+    },
+    "get": "Get",
+    "getNamed": "Get {{name}}",
+    "missing_one": "Get {{count}} missing",
+    "missing_other": "Get {{count}} missing",
+    "onItsWay": "On its way",
+    "onItsWayNamed": "On its way: {{name}}",
+    "searching": "Looking for a release",
+    "searchingNamed": "Looking for a release: {{name}}",
+    "upgrade": "Upgrade",
+    "upgradeNamed": "Upgrade {{name}}"
+  },
   "grabs": {
     "error": "Could not load the grab history.",
     "failed": {

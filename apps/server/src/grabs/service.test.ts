@@ -180,6 +180,7 @@ function createFakeGrabStore(): FakeGrabStore {
     async recentlyImportedAlbumIds() {
       return new Set<string>();
     },
+    openGrabs: async () => new Map(),
     async recentlyImportedBookIds() {
       return new Set<string>();
     },

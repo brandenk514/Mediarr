@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { MovieDto, MovieLibraryItemDto, UserDto } from '@mediarr/shared';
 import Movies from './Movies';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 
 /** The movie library and its Wanted view (issue #593); list-paging.test.tsx has search and paging. */
@@ -14,7 +14,9 @@ vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
   return {
     ...actual,
-    api: { me: vi.fn(), movieLibrary: vi.fn(), movieMissing: vi.fn(), movieWanted: vi.fn() },
+    api: {
+      me: vi.fn(), wantedGets: vi.fn(), getWanted: vi.fn(), getAllWanted: vi.fn(),
+      movieLibrary: vi.fn(), movieMissing: vi.fn(), movieWanted: vi.fn() },
   };
 });
 
@@ -87,6 +89,7 @@ const tile = (name: RegExp) => screen.findByRole('link', { name });
 beforeEach(() => {
   vi.resetAllMocks();
   showLibrary();
+  vi.mocked(api.wantedGets).mockResolvedValue({ items: [] });
   vi.mocked(api.movieMissing).mockResolvedValue({ movies: [], total: 0 });
   vi.mocked(api.movieWanted).mockResolvedValue({
     missing: [], missingTotal: 0, upgradeCandidates: [], upgradeCandidatesTotal: 0,
@@ -184,5 +187,73 @@ describe('wanted movies', () => {
     renderMovies('user', '/?view=wanted');
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the movies with a better version.');
     expect(await screen.findByText(/^Nothing is missing/)).toBeInTheDocument();
+  });
+});
+
+describe('getting wanted movies (#595)', () => {
+  const button = (name: string) => screen.findByRole('button', { name });
+  beforeEach(() => {
+    vi.mocked(api.movieMissing).mockResolvedValue({
+      movies: [movieDto({ title: 'Oppenheimer' }), movieDto({ id: 'movie-10', title: 'Barbie' })],
+      total: 12,
+    });
+    vi.mocked(api.movieWanted).mockResolvedValue({
+      missing: [], missingTotal: 0, upgradeCandidatesTotal: 1,
+      upgradeCandidates: [{
+        ...movieDto({ id: 'movie-8', title: 'Interstellar' }),
+        preferredQuality: { resolution: '1080p', source: 'web' },
+      }],
+    });
+  });
+
+  it('looks for a missing one or a better file', async () => {
+    vi.mocked(api.getWanted).mockImplementation(async (_module, id) => ({
+      id, state: 'searching', reason: null,
+    }));
+    const user = renderMovies('admin', '/?view=wanted');
+    await user.click(await button('Get Oppenheimer'));
+    expect(api.getWanted).toHaveBeenCalledWith('movies', 'movie-9', { upgrade: false });
+    expect(await button('Looking for a release: Oppenheimer')).toHaveAttribute('aria-disabled', 'true');
+    expect(await button('Get Barbie')).toBeEnabled();
+    await user.click(await button('Upgrade Interstellar'));
+    expect(api.getWanted).toHaveBeenLastCalledWith('movies', 'movie-8', { upgrade: true });
+  });
+
+  it('says what became of each', async () => {
+    vi.mocked(api.wantedGets).mockResolvedValue({
+      items: [
+        { id: 'movie-9', state: 'grabbed', reason: null },
+        { id: 'movie-10', state: 'failed', reason: 'nothing_found' },
+      ],
+    });
+    renderMovies('admin', '/?view=wanted');
+    expect(await button('On its way: Oppenheimer')).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByText('Nothing suitable found.')).toBeInTheDocument();
+    // It can be tried again.
+    expect(await button('Get Barbie')).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('says why it could not start', async () => {
+    vi.mocked(api.getWanted).mockRejectedValue(new ApiError(409, { error: 'no_indexer' }));
+    const user = renderMovies('admin', '/?view=wanted');
+    await user.click(await button('Get Oppenheimer'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('There are no indexers to search.');
+  });
+
+  it('gets all that the search finds, once', async () => {
+    vi.mocked(api.getAllWanted).mockResolvedValue({ queued: 12 });
+    const user = renderMovies('admin', '/?view=wanted&q=bar');
+    await user.click(await button('Get all 12'));
+    expect(api.getAllWanted).toHaveBeenCalledWith('movies', { q: 'bar' });
+    expect(await screen.findByText(/^Mediarr is looking for 12 titles\./)).toBeInTheDocument();
+    await user.click(await button('Looking for releases'));
+    expect(api.getAllWanted).toHaveBeenCalledTimes(1);
+  });
+
+  it('is for admins only', async () => {
+    renderMovies('user', '/?view=wanted');
+    expect(await screen.findByRole('link', { name: 'Oppenheimer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Get|Upgrade)/ })).not.toBeInTheDocument();
+    expect(api.wantedGets).not.toHaveBeenCalled();
   });
 });

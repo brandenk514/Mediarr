@@ -7,8 +7,8 @@ import {
   type RootFolderModule,
 } from '@mediarr/shared';
 import { renderBookEditionFileName } from '@mediarr/module-books';
-import { renderEpisodeFileName } from '@mediarr/module-tv';
-import { renderMovieFileName } from '@mediarr/module-movies';
+import { parseQuality, renderEpisodeFileName } from '@mediarr/module-tv';
+import { parseMovieQuality, renderMovieFileName } from '@mediarr/module-movies';
 import { renderMusicTrackFileName, type MusicPathOptions } from '@mediarr/module-music';
 import {
   attributeBookFile,
@@ -232,6 +232,30 @@ export function renderBookTarget(
     filePath,
   );
   return { directory: joinPath(rootPath, author), fileName: withExtension(stem, filePath) };
+}
+
+/**
+ * A place next to a file that is already there, for a video in another quality
+ * (#595): "Heat (1995) - 1080p web.mkv". The naming formats have no quality in
+ * them, so an upgrade would have the name of the file it improves on. Null
+ * when the release's name doesn't say its quality.
+ */
+export function besideOtherVersion(
+  target: LayoutTarget,
+  moduleId: RootFolderModule,
+  releasePath: string,
+): LayoutTarget | null {
+  const quality =
+    moduleId === 'tv'
+      ? parseQuality(releasePath)
+      : moduleId === 'movies'
+        ? parseMovieQuality(releasePath)
+        : null;
+  if (quality === null) {
+    return null;
+  }
+  const stem = `${baseNameOf(target.fileName)} - ${quality.resolution} ${quality.source}`;
+  return { ...target, fileName: withExtension(stem, target.fileName) };
 }
 
 /**

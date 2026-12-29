@@ -1,7 +1,13 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
-import { missingAlbums } from '@mediarr/module-music';
-import { dueForSearch, longestWaitingFirst } from '../wanted-search/queue.js';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { containsText, schema, type MediarrDb } from '@mediarr/db';
+import { albumLacksFiles, missingAlbums, trackHasFile } from '@mediarr/module-music';
+import {
+  ASKED_AT,
+  askedFor,
+  dueForSearch,
+  longestWaitingFirst,
+  type WantedGetStore,
+} from '../wanted-search/queue.js';
 
 /**
  * Persistence surface for the wanted-album sweep (#161): which albums are
@@ -21,7 +27,7 @@ export interface MusicWantedRow {
   lastWantedSearchAt: Date | null;
 }
 
-export interface MusicWantedStore {
+export interface MusicWantedStore extends WantedGetStore<MusicWantedRow> {
   /**
    * Incomplete albums eligible for a search: monitored (artist AND album,
    * like TV's series and episode, #297), not matched to a
@@ -52,17 +58,19 @@ export interface MusicWantedStore {
 export function createMusicWantedStore(db: MediarrDb): MusicWantedStore {
   const albums = schema.musicAlbums;
   const artists = schema.musicArtists;
+  const files = schema.musicTracks;
+  const columns = {
+    albumId: albums.id,
+    albumTitle: albums.title,
+    artistName: artists.name,
+    artistQualityProfileId: artists.qualityProfileId,
+    lastWantedSearchAt: albums.lastWantedSearchAt,
+  };
 
   return {
     async listWanted(cooldownBefore, limit, excludeIds) {
       return db
-        .select({
-          albumId: albums.id,
-          albumTitle: albums.title,
-          artistName: artists.name,
-          artistQualityProfileId: artists.qualityProfileId,
-          lastWantedSearchAt: albums.lastWantedSearchAt,
-        })
+        .select(columns)
         .from(albums)
         .innerJoin(artists, eq(albums.artistId, artists.id))
         .where(
@@ -73,6 +81,56 @@ export function createMusicWantedStore(db: MediarrDb): MusicWantedStore {
         )
         .orderBy(longestWaitingFirst(albums), asc(albums.createdAt))
         .limit(limit);
+    },
+
+    async getTarget(id) {
+      const [found] = await db
+        .select({ row: columns, lacksFile: sql<boolean>`${albumLacksFiles(db)}` })
+        .from(albums)
+        .innerJoin(artists, eq(albums.artistId, artists.id))
+        .where(eq(albums.id, id))
+        .limit(1);
+      if (found === undefined) {
+        return null;
+      }
+      const graded = await db
+        .select({ quality: files.quality })
+        .from(files)
+        .where(and(eq(files.albumId, id), trackHasFile()));
+      return { ...found, qualities: graded.map(({ quality }) => quality) };
+    },
+
+    async ask({ q }, _now, searchedBefore, excludeIds) {
+      const asked = await db
+        .update(albums)
+        .set({ lastWantedSearchAt: ASKED_AT })
+        .where(
+          inArray(
+            albums.id,
+            db
+              .select({ id: albums.id })
+              .from(albums)
+              .innerJoin(artists, eq(albums.artistId, artists.id))
+              .where(
+                and(
+                  missingAlbums(db),
+                  containsText(q, artists.name, albums.title),
+                  dueForSearch(albums, searchedBefore, excludeIds),
+                ),
+              ),
+          ),
+        )
+        .returning({ id: albums.id });
+      return asked.length;
+    },
+
+    async askedIds() {
+      const rows = await db
+        .select({ id: albums.id })
+        .from(albums)
+        .innerJoin(artists, eq(albums.artistId, artists.id))
+        .where(and(missingAlbums(db), askedFor(albums)));
+      return rows.map(({ id }) => id);
     },
 
     async markSearched(albumIds, at) {

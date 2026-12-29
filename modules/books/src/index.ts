@@ -74,7 +74,7 @@ export {
   type BookRegradeStore,
 } from './quality/regrade-store.js';
 export { selectBookUpgradeCandidates } from './quality/wanted.js';
-export { missingBooks, trackedBooks } from './library/missing.js';
+export { bookLacksFile, missingBooks, trackedBooks } from './library/missing.js';
 export {
   createBooksLibraryStore,
   parseBookFileQualityOrNull,

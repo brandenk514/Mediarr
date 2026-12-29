@@ -27,16 +27,18 @@ export function trackedBooks(): SQL {
  * needs.
  */
 export function missingBooks(db: MediarrDb): SQL {
+  // and() is typed undefined-only-when-empty; every condition is a literal.
+  return and(trackedBooks(), bookLacksFile(db)) as SQL;
+}
+
+/** The same rule for a book that nobody monitors, which can be asked for by hand (#595). */
+export function bookLacksFile(db: MediarrDb): SQL {
   const books = schema.bookBooks;
   const editions = schema.bookEditions;
-  // and() is typed undefined-only-when-empty; every condition is a literal.
-  return and(
-    trackedBooks(),
-    notExists(
-      db
-        .select({ editionId: editions.id })
-        .from(editions)
-        .where(and(eq(editions.bookId, books.id), editionHasFile())),
-    ),
-  ) as SQL;
+  return notExists(
+    db
+      .select({ editionId: editions.id })
+      .from(editions)
+      .where(and(eq(editions.bookId, books.id), editionHasFile())),
+  );
 }
