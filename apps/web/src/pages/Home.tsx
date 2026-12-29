@@ -119,6 +119,7 @@ function Row({
       {row.items.map((item) => (
         <PosterTile
           key={item.id}
+          kind={item.kind}
           shape={shape}
           title={item.title}
           artwork={item.artworkUrl}

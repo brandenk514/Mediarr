@@ -27,6 +27,7 @@ export function bookTile(
   const parts = [author ?? book.year?.toString(), filesText(t, book)];
   if (!book.monitored) parts.push(t('title.notMonitored'));
   return {
+    kind: 'book',
     shape: 'book',
     title: book.title,
     artwork: book.coverUrl,

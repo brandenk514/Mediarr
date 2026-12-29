@@ -54,6 +54,7 @@ function Library() {
               return (
                 <PosterTile
                   key={movie.id}
+                  kind="movie"
                   shape="wide"
                   title={movie.title}
                   artwork={movie.backdropUrl}

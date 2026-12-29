@@ -179,9 +179,9 @@ describe('Library search (issue #588)', () => {
       'Space Patrol 1950 series',
       'A Trip to the Moon 1902 movie',
       'Gustav Holst Artist',
-      'The Planets Gustav Holst',
+      'The Planets Album Gustav Holst',
       'H. G. Wells Author',
-      'The War of the Worlds H. G. Wells',
+      'The War of the Worlds Book H. G. Wells',
     ];
     links.forEach((link, index) => expect(link).toHaveAccessibleName(names[index]));
   });

@@ -64,6 +64,7 @@ function Library() {
               return (
                 <PosterTile
                   key={series.id}
+                  kind="series"
                   shape="wide"
                   title={series.title}
                   artwork={series.backdropUrl}

@@ -93,8 +93,8 @@ describe('Home (issue #587)', () => {
     expect(tile('Recently added movies')).toHaveAttribute('href', '/movies/movie-1');
     expect(tile('Recently added albums')).toHaveAttribute('href', '/music/albums/album-1');
     expect(tile('Recently added books')).toHaveAttribute('href', '/books/books/book-1');
-    expect(tile('Recently added series')).toHaveAccessibleName('Sherlock Holmes 1954');
-    expect(tile('Recently added albums')).toHaveAccessibleName('The Planets Gustav Holst');
+    expect(tile('Recently added series')).toHaveAccessibleName('Sherlock Holmes Series 1954');
+    expect(tile('Recently added albums')).toHaveAccessibleName('The Planets Album Gustav Holst');
   });
 
   it('keeps a page heading when there is nothing to feature', async () => {
