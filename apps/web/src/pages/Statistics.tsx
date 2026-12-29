@@ -22,7 +22,7 @@ import {
 } from '../components/stats-charts';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { api } from '../lib/api';
-import { dateText, monthText } from '../lib/dates';
+import { dateText, monthText, utcDayKey } from '../lib/dates';
 import { ALL_MEDIA, useMediaParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
 
@@ -68,7 +68,7 @@ function moduleLabel(t: TFunction, moduleId: string): string {
   }
 }
 
-/** The kinds a chart's caption counts, for one view or all of them. */
+/** The titles of one module, as a chart's caption counts them. */
 function scopeLabel(t: TFunction, moduleId: string): string {
   switch (moduleId) {
     case 'tv':
@@ -80,8 +80,51 @@ function scopeLabel(t: TFunction, moduleId: string): string {
     case 'books':
       return t('stats.scope.books');
     default:
-      return t('stats.scope.all');
+      return moduleId;
   }
+}
+
+/**
+ * What the quality chart counts for one module: the rows that carry a grade.
+ * Music grades its tracks, not the albums its completion counts (#510).
+ */
+function filesLabel(t: TFunction, moduleId: string): string {
+  switch (moduleId) {
+    case 'tv':
+      return t('stats.files.tv');
+    case 'movies':
+      return t('stats.files.movies');
+    case 'music':
+      return t('stats.files.music');
+    case 'books':
+      return t('stats.files.books');
+    default:
+      return moduleId;
+  }
+}
+
+/** Names in one phrase: "series, movies and albums", as the language joins them. */
+function listText(names: string[], language: string): string {
+  return new Intl.ListFormat(language, { type: 'conjunction' }).format(names);
+}
+
+/** The same text with a capital, to start a sentence with. */
+function sentenceStart(text: string, language: string): string {
+  return text.charAt(0).toLocaleUpperCase(language) + text.slice(1);
+}
+
+/**
+ * Bytes as a number of GB: "6.6". A small grab, such as one e-book, keeps its
+ * first digit ("0.004") instead of rounding to a 0.0 that denies it.
+ */
+function gbText(t: TFunction, bytes: number, language: string): string {
+  const gb = bytes / 1e9;
+  if (gb > 0 && gb < 0.001) {
+    return t('stats.lessThan', { value: (0.001).toLocaleString(language) });
+  }
+  return gb < 0.1
+    ? gb.toLocaleString(language, { maximumSignificantDigits: 1 })
+    : gb.toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
 /** The module's file-state unit in words, pluralized by the count (#510). */
@@ -148,38 +191,53 @@ function sumChartSets(modules: StatsModuleStatsDto[]): ChartSet {
   };
 }
 
-/** The growth chart's points: titles per recorded day, oldest first. */
+/**
+ * The growth chart's points: titles per recorded day, oldest first. The daily
+ * job records the modules one after another, so a run that stopped half way
+ * leaves a day without some of them. Those keep their last recorded figure:
+ * leaving them out would draw a drop that never happened.
+ */
 function growthPoints(
   rows: StatsHistoryDayDto[],
   moduleId: string | null,
   language: string,
 ): GrowthPoint[] {
-  const perDay = new Map<string, number>();
+  const perDay = new Map<string, StatsHistoryDayDto[]>();
   for (const row of rows) {
     if (moduleId !== null && row.moduleId !== moduleId) {
       continue;
     }
-    perDay.set(row.day, (perDay.get(row.day) ?? 0) + row.titles);
+    perDay.set(row.day, [...(perDay.get(row.day) ?? []), row]);
   }
+  const latest = new Map<string, number>();
   return [...perDay.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([day, titles]) => ({ day, label: dateText(day, language), titles }));
+    .map(([day, recorded]) => {
+      for (const row of recorded) {
+        latest.set(row.moduleId, row.titles);
+      }
+      const titles = [...latest.values()].reduce((total, count) => total + count, 0);
+      return { day, label: dateText(day, language), titles };
+    });
 }
 
 /** The UTC day keys of the grabbed chart's window, oldest first. */
 function windowDays(now: Date, days: number): string[] {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   return Array.from({ length: days }, (_, index) =>
-    new Date(today - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10),
+    utcDayKey(new Date(today - (days - 1 - index) * 86_400_000)),
   );
 }
 
-/** One grabbed day's bytes and unknown-size grabs inside the window. */
+/**
+ * One grabbed day's bytes and unknown-size grabs inside the window. Bytes are
+ * null for a day nothing was recorded on: that is not a day without grabs.
+ */
 function grabbedDays(
   rows: StatsHistoryDayDto[],
   moduleId: string | null,
   days: readonly string[],
-): { day: string; bytes: number; unknown: number }[] {
+): { day: string; bytes: number | null; unknown: number }[] {
   const inWindow = new Set(days);
   const perDay = new Map<string, { bytes: number; unknown: number }>();
   for (const row of rows) {
@@ -194,7 +252,7 @@ function grabbedDays(
     entry.unknown += row.grabbedUnknownSize;
     perDay.set(row.day, entry);
   }
-  return days.map((day) => ({ day, ...(perDay.get(day) ?? { bytes: 0, unknown: 0 }) }));
+  return days.map((day) => ({ day, ...(perDay.get(day) ?? { bytes: null, unknown: 0 }) }));
 }
 
 /** A module's completion card: the percent, the bar and the way to missing. */
@@ -269,9 +327,18 @@ export default function Statistics() {
   const cards =
     active === 'all' ? modules.map((mod) => completionCard(t, mod)) : moduleQuery.data !== undefined ? [completionCard(t, moduleQuery.data)] : [];
   const language = i18n.language;
+  const now = new Date();
+  // The captions name what the figures count: the visible modules only (#166).
+  const shown = active === 'all' ? modules.map((mod) => mod.moduleId) : [active];
+  const scope = sentenceStart(
+    listText(shown.map((moduleId) => scopeLabel(t, moduleId)), language),
+    language,
+  );
+  const files = listText(shown.map((moduleId) => filesLabel(t, moduleId)), language);
   const growth = history.data !== undefined ? growthPoints(history.data.rows, active === 'all' ? null : active, language) : [];
   const firstGrowth = growth[0];
-  const grabbedWindow = history.data !== undefined ? grabbedDays(history.data.rows, active === 'all' ? null : active, windowDays(new Date(), GRABBED_DAYS)) : [];
+  const lastGrowth = growth[growth.length - 1];
+  const grabbedWindow = history.data !== undefined ? grabbedDays(history.data.rows, active === 'all' ? null : active, windowDays(now, GRABBED_DAYS)) : [];
   const grabbedUnknown = grabbedWindow.reduce((total, day) => total + day.unknown, 0);
   const pipeline =
     active === 'all' ? overview.data?.totals : moduleQuery.data?.pipeline;
@@ -282,7 +349,7 @@ export default function Statistics() {
       note={
         history.data?.firstDay !== undefined && history.data.firstDay !== null
           ? t('stats.growthNote', {
-              scope: scopeLabel(t, active),
+              scope,
               day: dateText(history.data.firstDay, language),
             })
           : undefined
@@ -292,13 +359,13 @@ export default function Statistics() {
         <LoadingState>{t('stats.loading')}</LoadingState>
       ) : history.isError ? (
         <ErrorState onRetry={() => void history.refetch()}>{t('stats.error')}</ErrorState>
-      ) : firstGrowth === undefined ? (
+      ) : firstGrowth === undefined || lastGrowth === undefined ? (
         <p className="text-sm text-ink-soft">{t('stats.noHistory')}</p>
       ) : (
         <GrowthChart
           points={growth}
           startLabel={dateText(firstGrowth.day, language)}
-          endLabel={t('stats.today')}
+          endLabel={lastGrowth.day === utcDayKey(now) ? t('stats.today') : lastGrowth.label}
         />
       )}
     </StatsPanel>
@@ -308,9 +375,13 @@ export default function Statistics() {
     <StatsPanel
       title={t('stats.grabbedTitle')}
       note={
-        grabbedUnknown > 0
-          ? t('stats.grabbedNoteUnknown', { count: grabbedUnknown })
-          : t('stats.grabbedNote')
+        <>
+          {grabbedUnknown > 0
+            ? t('stats.grabbedNoteUnknown', { count: grabbedUnknown })
+            : t('stats.grabbedNote')}{' '}
+          {t('stats.grabbedToday')}
+          {grabbedWindow.some((day) => day.bytes === null) && <> {t('stats.grabbedGaps')}</>}
+        </>
       }
     >
       {history.isPending ? (
@@ -319,11 +390,16 @@ export default function Statistics() {
         <ErrorState onRetry={() => void history.refetch()}>{t('stats.error')}</ErrorState>
       ) : (
         <ColumnChart
-          bars={grabbedWindow.map((day) => ({
-            label: String(Number(day.day.slice(8))),
-            value: day.bytes,
-            display: t('stats.sizeGb', { value: (day.bytes / 1e9).toFixed(1) }),
-          }))}
+          bars={grabbedWindow.map((day) => {
+            const size = gbText(t, day.bytes ?? 0, language);
+            return {
+              label: String(Number(day.day.slice(8))),
+              value: day.bytes,
+              // The note says GB, which leaves room for 14 figures in a row.
+              display: size,
+              spoken: t('stats.sizeGb', { value: size }),
+            };
+          })}
         />
       )}
     </StatsPanel>
@@ -334,14 +410,14 @@ export default function Statistics() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{cards}</div>
       <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
         {growthPanel}
-        <StatsPanel title={t('stats.qualityTitle')} note={t('stats.qualityNote', { units: active === 'all' ? t('stats.unitsAll') : unitWord(t, modules.find((mod) => mod.moduleId === active)?.unit ?? 'episodes', 2) })}>
+        <StatsPanel title={t('stats.qualityTitle')} note={t('stats.qualityNote', { units: files })}>
           {chart === null || chart.quality.length === 0 ? (
             <p className="text-sm text-ink-soft">{t('stats.noQuality')}</p>
           ) : (
             <QualityChart rows={chart.quality} />
           )}
         </StatsPanel>
-        <StatsPanel title={t('stats.addedTitle')} note={t('stats.addedNote', { scope: scopeLabel(t, active) })}>
+        <StatsPanel title={t('stats.addedTitle')} note={t('stats.addedNote', { scope })}>
           {chart === null ? (
             <LoadingState>{t('stats.loading')}</LoadingState>
           ) : (
@@ -354,7 +430,7 @@ export default function Statistics() {
             />
           )}
         </StatsPanel>
-        <StatsPanel title={t('stats.decadeTitle')} note={t('stats.decadeNote', { scope: scopeLabel(t, active) })}>
+        <StatsPanel title={t('stats.decadeTitle')} note={t('stats.decadeNote', { scope })}>
           {chart === null ? (
             <LoadingState>{t('stats.loading')}</LoadingState>
           ) : chart.decades.length === 0 ? (

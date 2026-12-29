@@ -695,10 +695,18 @@
     "decadeNote": "{{scope}} in your library.",
     "decadeTitle": "Release decade",
     "error": "Could not load the statistics.",
+    "files": {
+      "books": "books",
+      "movies": "movies",
+      "music": "tracks",
+      "tv": "episodes"
+    },
+    "grabbedGaps": "Mediarr has no record of the days with a dash.",
     "grabbedNote": "Size in GB of the releases Mediarr grabbed. It isn't the size of your library.",
     "grabbedNoteUnknown_one": "Size in GB of the releases Mediarr grabbed. It isn't the size of your library, and {{count}} grab had no known size.",
     "grabbedNoteUnknown_other": "Size in GB of the releases Mediarr grabbed. It isn't the size of your library, and {{count}} grabs had no known size.",
     "grabbedTitle": "Grabbed per day",
+    "grabbedToday": "Today's figure can still grow: the next daily record completes it.",
     "grabs": {
       "downloading": "Downloading",
       "failed": "Failed",
@@ -709,6 +717,7 @@
     "grabsTitle": "Grabs and imports",
     "growthNote": "{{scope}} in your library. Mediarr records this once a day, starting {{day}}.",
     "growthTitle": "Library growth",
+    "lessThan": "<{{value}}",
     "loading": "Loading statistics…",
     "noDecades": "No titles have a release year yet.",
     "noFigure": "—",
@@ -717,14 +726,14 @@
     "noQuality": "No files have a quality yet.",
     "nothingMissing": "Nothing missing",
     "noToCount": "Nothing to count yet.",
+    "notRecorded": "not recorded",
     "qualityNote": "Files by quality: {{units}}.",
     "qualityTitle": "Quality",
     "scope": {
-      "all": "Series, movies, albums and books",
-      "books": "Books",
-      "movies": "Movies",
-      "music": "Albums",
-      "tv": "Series"
+      "books": "books",
+      "movies": "movies",
+      "music": "albums",
+      "tv": "series"
     },
     "seeMissing_one": "See {{count}} missing",
     "seeMissing_other": "See {{count}} missing",
@@ -740,7 +749,6 @@
     "unitEpisodes_other": "episodes",
     "unitMovies_one": "movie",
     "unitMovies_other": "movies",
-    "unitsAll": "episodes, movies, albums and books",
     "viewLabel": "Media type",
     "youHave": "You have {{have}} of {{total}} monitored {{unit}}"
   },

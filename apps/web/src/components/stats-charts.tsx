@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProgressTrack } from './ProgressBar';
 
@@ -22,7 +22,9 @@ export function StatsPanel({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-line bg-surface p-5 sm:p-6">
+    // min-w-0: in the page's grid the panel would otherwise grow with a wide
+    // chart, and push the page off a phone's screen, instead of letting it scroll.
+    <section className="min-w-0 rounded-lg border border-line bg-surface p-5 sm:p-6">
       <h2 className="text-lg font-bold">{title}</h2>
       {note !== undefined && <p className="mt-1.5 max-w-[75ch] text-sm text-ink-soft">{note}</p>}
       <div className="mt-4">{children}</div>
@@ -72,9 +74,10 @@ export interface GrowthPoint {
 }
 
 /**
- * The library-growth area chart: one point per recorded day, the current
- * figure at the line's end. Days without a row are simply absent, the way
- * the history endpoint sends them.
+ * The library-growth area chart: one point per recorded day, the latest
+ * recorded figure at the line's end. Days without a row are simply absent,
+ * the way the history endpoint sends them. A single recorded day has nothing
+ * to rise or fall from, so it draws a level line under one axis label.
  */
 export function GrowthChart({
   points,
@@ -84,7 +87,7 @@ export function GrowthChart({
   points: GrowthPoint[];
   /** The first recorded day in words. */
   startLabel: string;
-  /** "Today". */
+  /** The last recorded day: "Today" when it is, else the day in words. */
   endLabel: string;
 }) {
   const { t } = useTranslation();
@@ -99,9 +102,11 @@ export function GrowthChart({
   const max = Math.max(...points.map((point) => point.titles), 1);
   const x = (day: string) => ((Date.parse(day) - first) / span) * 100;
   const y = (titles: number) => 100 - (titles / max) * 100;
-  const line = points.map((point) => `${x(point.day)},${y(point.titles)}`).join(' ');
+  const isSingleDay = points.length === 1;
+  const line = isSingleDay
+    ? `0,${y(lastPoint.titles)} 100,${y(lastPoint.titles)}`
+    : points.map((point) => `${x(point.day)},${y(point.titles)}`).join(' ');
   const area = `${line} 100,100 0,100`;
-  const endX = x(lastPoint.day);
   const endY = y(lastPoint.titles);
   return (
     <figure className="m-0">
@@ -122,17 +127,15 @@ export function GrowthChart({
           />
         </svg>
         <span
-          className={`absolute -translate-y-1/2 text-lg font-bold ${
-            endX > 80 ? '-translate-x-full pr-1.5' : 'pl-1.5'
-          }`}
-          style={{ left: `${endX}%`, top: `${endY}%` }}
+          className="absolute right-0 -translate-y-1/2 pr-1.5 text-lg font-bold"
+          style={{ top: `${endY}%` }}
         >
           {lastPoint.titles}
         </span>
       </div>
       <figcaption className="mt-2 flex justify-between text-xs text-ink-soft">
-        <span>{startLabel}</span>
-        <span>{endLabel}</span>
+        {!isSingleDay && <span>{startLabel}</span>}
+        <span className="ml-auto">{endLabel}</span>
       </figcaption>
       <ul className="sr-only">
         {points.map((point) => (
@@ -148,44 +151,68 @@ export function GrowthChart({
 export interface ColumnBar {
   /** The axis label under the bar: "Jul", "1980s", a day number. */
   label: string;
-  /** The bar's figure; 0 draws no bar and no figure, like a bare day. */
-  value: number;
-  /** The figure in words above the bar, also the screen-reader value. */
+  /**
+   * The bar's figure; 0 draws no bar and no figure, like a bare day. Null
+   * means the figure is not known, which a dash tells apart from a 0.
+   */
+  value: number | null;
+  /** The figure above the bar. */
   display: string;
+  /** The figure for screen readers, where it needs more, such as its unit. */
+  spoken?: string;
 }
 
-/** A column chart: one bar per label, the figure above each bar. */
+/**
+ * A column chart: one bar per label, the figure above each bar. Every column
+ * keeps the width its label and figure need, so many columns on a narrow
+ * screen scroll sideways, starting at the newest, instead of running into
+ * each other.
+ */
 export function ColumnChart({ bars }: { bars: ColumnBar[] }) {
   const { t } = useTranslation();
-  const max = Math.max(...bars.map((bar) => bar.value), 1);
+  const max = Math.max(...bars.map((bar) => bar.value ?? 0), 1);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (scroller) scroller.scrollLeft = scroller.scrollWidth;
+  }, [bars.length]);
   return (
     <figure className="m-0">
-      <ul className="flex items-end gap-1.5 sm:gap-2.5">
-        {bars.map((bar) => (
-          <li
-            key={bar.label}
-            className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
-          >
-            {bar.value > 0 && (
-              <span className="whitespace-nowrap text-xs font-semibold sm:text-sm">
-                {bar.display}
-              </span>
-            )}
-            <span
-              aria-hidden="true"
-              className="w-4 rounded-[3px] bg-accent sm:w-6"
-              style={{ height: bar.value === 0 ? 0 : `${Math.max(3, (bar.value / max) * 130)}px` }}
-            />
-            <span className="truncate text-[11px] text-ink-soft sm:text-xs">{bar.label}</span>
-          </li>
-        ))}
-      </ul>
+      <div ref={scrollerRef} className="overflow-x-auto">
+        <ul className="flex items-end gap-1.5">
+          {bars.map((bar) => (
+            <li
+              key={bar.label}
+              className="flex min-w-9 flex-1 flex-col items-center justify-end gap-1.5"
+            >
+              {bar.value === null ? (
+                <span className="text-xs text-ink-soft sm:text-sm">{t('stats.noFigure')}</span>
+              ) : (
+                bar.value > 0 && (
+                  <span className="whitespace-nowrap text-xs font-semibold sm:text-sm">
+                    {bar.display}
+                  </span>
+                )
+              )}
+              <span
+                aria-hidden="true"
+                className="w-4 rounded-[3px] bg-accent sm:w-6"
+                style={{ height: bar.value ? `${Math.max(3, (bar.value / max) * 130)}px` : 0 }}
+              />
+              <span className="whitespace-nowrap text-[11px] text-ink-soft sm:text-xs">{bar.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
       <ul className="sr-only">
         {bars
-          .filter((bar) => bar.value > 0)
+          .filter((bar) => bar.value !== 0)
           .map((bar) => (
             <li key={bar.label}>
-              {t('stats.srPoint', { label: bar.label, value: bar.display })}
+              {t('stats.srPoint', {
+                label: bar.label,
+                value: bar.value === null ? t('stats.notRecorded') : (bar.spoken ?? bar.display),
+              })}
             </li>
           ))}
       </ul>

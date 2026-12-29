@@ -11,6 +11,11 @@ export function dateTimeText(isoTime: string, language: string): string {
   return new Date(isoTime).toLocaleString(language, { dateStyle: 'long', timeStyle: 'short' });
 }
 
+/** The UTC calendar day of a moment, as the statistics key it (#260): "2026-12-28". */
+export function utcDayKey(moment: Date): string {
+  return moment.toISOString().slice(0, 10);
+}
+
 /**
  * A UTC calendar month in short words: "Jul". The statistics charts key
  * their months as "YYYY-MM" (#260), so the first instant of the month is

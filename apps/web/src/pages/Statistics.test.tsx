@@ -94,6 +94,30 @@ function utcDay(offset: number): string {
 const FIRST_DAY = utcDay(-23);
 const MID_DAY = utcDay(-2);
 const TODAY = utcDay(0);
+/** The grabbed chart's label of a day: "28". */
+const dayNumber = (day: string) => String(Number(day.slice(8)));
+
+/** One recorded day of one module, with nothing grabbed unless given. */
+function historyRow(
+  moduleId: string,
+  day: string,
+  titles: number,
+  grabbedBytes = 0,
+): StatsHistoryResponseDto['rows'][number] {
+  return {
+    moduleId,
+    day,
+    titles,
+    total: titles,
+    have: titles,
+    missing: 0,
+    monitored: titles,
+    playtimeMs: 0,
+    grabbedBytes,
+    grabbedUnknownSize: 0,
+    titlesAdded: 0,
+  };
+}
 
 /** Two recorded days, one per module each, so the "All" view sums them. */
 const HISTORY: StatsHistoryResponseDto = {
@@ -242,7 +266,7 @@ describe('Statistics page (issue #264)', () => {
     expect(screen.getByText(`${dateText(TODAY, 'en')}: 37`)).toBeVisible();
     expect(
       screen.getByText(
-        `Series, movies, albums and books in your library. Mediarr records this once a day, starting ${dateText(FIRST_DAY, 'en')}.`,
+        `Series and movies in your library. Mediarr records this once a day, starting ${dateText(FIRST_DAY, 'en')}.`,
       ),
     ).toBeVisible();
     expect(screen.getByText('Today')).toBeVisible();
@@ -262,8 +286,10 @@ describe('Statistics page (issue #264)', () => {
     renderStats();
     expect(await screen.findByText('84%')).toBeVisible();
     expect(screen.getByText(/It isn't the size of your library, and 2 grabs had no known size\./)).toBeVisible();
-    expect(screen.getByText('1.4 GB')).toBeVisible();
-    expect(screen.getByText('6.6 GB')).toBeVisible();
+    // The bars carry the bare number, so neighbours fit; the text has the unit.
+    expect(screen.getByText('1.4')).toBeVisible();
+    expect(screen.getByText('6.6')).toBeVisible();
+    expect(screen.getByText(`${dayNumber(TODAY)}: 6.6 GB`)).toBeInTheDocument();
   });
 
   it('names the ungraded group in the quality chart', async () => {
@@ -299,7 +325,8 @@ describe('Statistics page (issue #264)', () => {
     });
     renderStats();
     expect(await screen.findByText('Nothing to count yet.')).toBeVisible();
-    expect(screen.getByText('—')).toBeVisible();
+    // The card's figure; the grabbed chart has dashes of its own.
+    expect(screen.getByText('—', { selector: 'p' })).toBeVisible();
     expect(screen.queryByRole('link', { name: /See/ })).toBeNull();
   });
 
@@ -309,5 +336,91 @@ describe('Statistics page (issue #264)', () => {
     expect(await screen.findByText('84%')).toBeVisible();
     expect(api.statsModule).toHaveBeenCalledWith('tv');
     expect(screen.getByRole('button', { name: 'TV' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('names only the visible modules in the captions (#166)', async () => {
+    vi.mocked(api.statsOverview).mockResolvedValue({ ...OVERVIEW, modules: [TV, MOVIES] });
+    renderStats();
+    expect(await screen.findByText('Files by quality: episodes and movies.')).toBeVisible();
+    // Added by month and release decade.
+    expect(screen.getAllByText('Series and movies in your library.')).toHaveLength(2);
+    expect(screen.queryByText(/albums|books/i)).toBeNull();
+  });
+
+  it('says that the music qualities count tracks, not albums (#510)', async () => {
+    const music = moduleStats('music', 'albums', 8, 1, { quality: [{ label: 'FLAC', count: 112 }] });
+    vi.mocked(api.statsOverview).mockResolvedValue({ ...OVERVIEW, modules: [TV, music] });
+    vi.mocked(api.statsModule).mockResolvedValue(music);
+    renderStats();
+    expect(await screen.findByText('Files by quality: episodes and tracks.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Music' }));
+    expect(await screen.findByText('Files by quality: tracks.')).toBeVisible();
+    expect(screen.getByText('You have 8 of 9 monitored albums')).toBeVisible();
+  });
+
+  it('dates the end of the growth chart when today is not recorded', async () => {
+    vi.mocked(api.statsHistory).mockResolvedValue({
+      firstDay: FIRST_DAY,
+      rows: [historyRow('tv', FIRST_DAY, 30), historyRow('tv', MID_DAY, 34)],
+    });
+    renderStats();
+    expect(await screen.findByText(dateText(MID_DAY, 'en'))).toBeVisible();
+    expect(screen.queryByText('Today')).toBeNull();
+  });
+
+  it('keeps a module at its last figure on a day that lacks its row', async () => {
+    // The snapshot stopped after TV today; the movies are still there.
+    vi.mocked(api.statsHistory).mockResolvedValue({
+      firstDay: MID_DAY,
+      rows: [
+        historyRow('tv', MID_DAY, 100),
+        historyRow('movies', MID_DAY, 2000),
+        historyRow('tv', TODAY, 101),
+      ],
+    });
+    renderStats();
+    expect(await screen.findByText(`${dateText(TODAY, 'en')}: 2101`)).toBeInTheDocument();
+  });
+
+  it.each([
+    [4_000_000, '0.004'],
+    [40_000_000, '0.04'],
+    [300_000, '<0.001'],
+    [99_000_000, '0.1'],
+    [10_200_000_000, '10.2'],
+  ])('shows %i grabbed bytes as %s GB, never as 0.0', async (bytes, text) => {
+    vi.mocked(api.statsHistory).mockResolvedValue({
+      firstDay: TODAY,
+      rows: [historyRow('tv', TODAY, 3, bytes)],
+    });
+    renderStats();
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(screen.getByText(`${dayNumber(TODAY)}: ${text} GB`)).toBeInTheDocument();
+  });
+
+  it('tells days without a record from days without grabs', async () => {
+    vi.mocked(api.statsHistory).mockResolvedValue({
+      firstDay: MID_DAY,
+      rows: [historyRow('tv', MID_DAY, 3), historyRow('tv', TODAY, 3)],
+    });
+    renderStats();
+    expect(
+      await screen.findByText(
+        /Today's figure can still grow: the next daily record completes it\. Mediarr has no record of the days with a dash\./,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(`${dayNumber(utcDay(-1))}: not recorded`)).toBeInTheDocument();
+    expect(screen.queryByText(`${dayNumber(MID_DAY)}: not recorded`)).toBeNull();
+    expect(screen.getAllByText('—')).toHaveLength(12);
+  });
+
+  it('mentions no dashes when every day of the window is recorded', async () => {
+    vi.mocked(api.statsHistory).mockResolvedValue({
+      firstDay: utcDay(-13),
+      rows: Array.from({ length: 14 }, (_, index) => historyRow('tv', utcDay(index - 13), 3)),
+    });
+    renderStats();
+    expect(await screen.findByText(/the next daily record completes it\.$/)).toBeVisible();
+    expect(screen.queryByText('—')).toBeNull();
   });
 });
