@@ -43,6 +43,7 @@ export function BookManage({
   function refresh() {
     // The book, and whichever page is showing below its pop-up.
     void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
     return queryClient.invalidateQueries({ queryKey: ['books'] });
   }

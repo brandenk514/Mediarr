@@ -1,28 +1,24 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type {
-  TvMissingEpisodeDto,
-  TvSeriesListItemDto,
-  TvUpgradeCandidateDto,
-} from '@mediarr/shared';
-import { useGetAllButton } from '../components/GetButton';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import type { TvSeriesListItemDto } from '@mediarr/shared';
 import { LibraryHeader } from '../components/LibraryHeader';
 import { ListSearch } from '../components/ListSearch';
+import { EpisodeRow, MissingEpisodes } from '../components/MissingEpisodes';
 import { PagedRows } from '../components/PagedRows';
 import { PosterTile } from '../components/PosterTile';
 import { TileGrid } from '../components/TileGrid';
-import { WantedList, WantedRow } from '../components/WantedList';
+import { WantedList } from '../components/WantedList';
 import { NewTitles } from '../components/DiscoverRow';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { dateText } from '../lib/dates';
 import { useViewParam } from '../lib/list-params';
 import { qualityBadgeText } from '../lib/media-helpers';
 import { usePageTitle } from '../lib/page-title';
+import { useIsCovered } from '../lib/pop-up';
 import { GRID_PAGE_SIZE, ROWS_PAGE_SIZE, usePagedList } from '../lib/paged-list';
-import { identifyAddress, seasonAddress, titleAddress } from '../lib/titles';
+import { identifyAddress, titleAddress } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
-import { TvCalendar } from './TvCalendar';
 
 function tileCaption(t: TFunction, series: TvSeriesListItemDto): string {
   const { withFile, total: count, missing } = series.stats;
@@ -89,41 +85,9 @@ function Library() {
   );
 }
 
-/** One episode, with the artwork of its series. Opens the series at its season. */
-function EpisodeRow({
-  episode,
-  detail,
-  upgrade,
-}: {
-  episode: TvMissingEpisodeDto | TvUpgradeCandidateDto;
-  detail: string;
-  upgrade?: boolean;
-}) {
-  const { t } = useTranslation();
-  return (
-    <WantedRow
-      title={episode.title ?? t('series.episodes.number', { number: episode.episodeNumber })}
-      detail={detail}
-      to={seasonAddress(episode.seriesId, episode.seasonNumber)}
-      artwork={episode.seriesBackdropUrl}
-      poster={episode.seriesPosterUrl}
-      artworkName={episode.seriesTitle}
-      get={{ module: 'tv', id: episode.episodeId, upgrade }}
-    />
-  );
-}
-
 /** Episodes without a file, and those whose file could be better, under one search. */
 function Wanted() {
-  const { t, i18n } = useTranslation();
-  const missing = usePagedList({
-    queryKey: ['tv', 'wanted', 'missing'],
-    load: async (query) => {
-      const { episodes, total } = await api.tvMissing(query);
-      return { rows: episodes, total };
-    },
-    pageSize: ROWS_PAGE_SIZE,
-  });
+  const { t } = useTranslation();
   const upgrades = usePagedList({
     queryKey: ['tv', 'wanted', 'upgrades'],
     load: async (query) => {
@@ -134,39 +98,15 @@ function Wanted() {
     pageParam: 'upgradePage',
   });
   useFollowGets('tv');
-  const getAll = useGetAllButton(
-    'tv',
-    { q: missing.q },
-    t('get.all', { total: missing.total ?? 0 }),
-  );
   return (
     <>
       <ListSearch label={t('wanted.search')} />
       <div className="space-y-12">
-        <WantedList
-          title={
-            missing.total ? t('wanted.missingCount', { total: missing.total }) : t('wanted.missing')
+        <MissingEpisodes
+          title={(total) =>
+            total === undefined ? t('wanted.missing') : t('wanted.missingCount', { total })
           }
-          getAll={(missing.total ?? 0) > 1 ? getAll : undefined}
-          list={missing}
-          pagerLabel={t('wanted.missingPages')}
-          error={t('tv.missingError')}
-          loading={t('wanted.loading')}
-          empty={t('wanted.nothingMissing')}
-        >
-          {(episode) => (
-            <EpisodeRow
-              key={episode.episodeId}
-              episode={episode}
-              detail={t('tv.missingEpisode', {
-                series: episode.seriesTitle,
-                season: episode.seasonNumber,
-                episode: episode.episodeNumber,
-                date: dateText(episode.airDate, i18n.language),
-              })}
-            />
-          )}
-        </WantedList>
+        />
         <WantedList
           title={
             upgrades.total
@@ -203,7 +143,11 @@ function Wanted() {
 export default function Tv() {
   const { t } = useTranslation();
   usePageTitle(t('tv.title'));
-  const [view, setView] = useViewParam(['library', 'wanted', 'calendar']);
+  const [view, setView] = useViewParam(['library', 'wanted']);
+  const [params] = useSearchParams();
+  const isCovered = useIsCovered();
+  // The calendar was a view of this page until it got its own (#597).
+  if (params.get('view') === 'calendar' && !isCovered) return <Navigate to="/calendar" replace />;
   return (
     <div className="space-y-6 pt-6">
       <LibraryHeader
@@ -212,14 +156,12 @@ export default function Tv() {
         views={[
           { id: 'library', label: t('library.library') },
           { id: 'wanted', label: t('library.wanted') },
-          { id: 'calendar', label: t('tv.calendar') },
         ]}
         value={view}
         onChange={setView}
       />
       {view === 'library' && <Library />}
       {view === 'wanted' && <Wanted />}
-      {view === 'calendar' && <TvCalendar />}
     </div>
   );
 }

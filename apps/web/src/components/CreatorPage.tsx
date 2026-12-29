@@ -52,6 +52,7 @@ function CreatorBody({
   function refresh() {
     // This page, and the lists and pop-ups that show the same titles.
     void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
     return queryClient.invalidateQueries({ queryKey });
   }

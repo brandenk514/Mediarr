@@ -10,6 +10,7 @@ import { TitleLink } from './TitleLink';
 export function WantedList<T>({
   title,
   getAll,
+  search,
   children,
   ...rows
 }: Omit<ComponentProps<typeof PagedRows<T>>, 'children'> & {
@@ -17,6 +18,8 @@ export function WantedList<T>({
   title: string;
   /** What `useGetAllButton` returns, where that makes sense. */
   getAll?: { button: ReactNode; note: ReactNode };
+  /** A search for this list alone; one that covers several goes above them. */
+  search?: ReactNode;
   /** One `WantedRow`, with a key. */
   children: (row: T) => ReactNode;
 }) {
@@ -27,6 +30,7 @@ export function WantedList<T>({
         {getAll?.button}
       </div>
       {getAll?.note}
+      {search}
       <PagedRows {...rows}>{(page) => <RowList>{page.map(children)}</RowList>}</PagedRows>
     </section>
   );

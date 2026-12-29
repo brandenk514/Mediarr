@@ -7,8 +7,11 @@ import { buttonClass } from '../components/Button';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { useLibrarySearch } from '../lib/library-search';
+import { CALENDAR_TYPES } from '../lib/calendar';
 import { DISCOVER_PATH, useShownTypes } from '../lib/discover';
 import { SEARCH_MAX_LENGTH } from '../lib/list-params';
+
+const CALENDAR_PATH = '/calendar';
 
 // No games entry until M15 lands the real module — the stub was removed
 // with #213, not hidden behind the visibility setting (#166).
@@ -19,6 +22,7 @@ const NAV_ITEMS: (NavItem & { moduleId?: string })[] = [
   { to: '/movies', label: 'Movies', moduleId: 'movies' },
   { to: '/music', label: 'Music', moduleId: 'music' },
   { to: '/books', label: 'Books', moduleId: 'books' },
+  { to: CALENDAR_PATH, label: 'Calendar' },
   // The Statistics page (#264): library statistics of their own, not hidden
   // behind a module, so it stays in the nav whatever #166 hides.
   { to: '/stats', label: 'Statistics' },
@@ -37,9 +41,11 @@ export default function Shell() {
   const hidden = visibility.data?.hidden ?? [];
   // Without movies and series, Discover has nothing to show either.
   const hasDiscover = useShownTypes()?.length !== 0;
+  const hasCalendar = CALENDAR_TYPES.some(({ module }) => !hidden.includes(module));
   const items = NAV_ITEMS.filter(
     (item) =>
       (item.to !== DISCOVER_PATH || hasDiscover) &&
+      (item.to !== CALENDAR_PATH || hasCalendar) &&
       (item.moduleId === undefined || !hidden.includes(item.moduleId)),
   );
   const mainRef = useRef<HTMLElement>(null);

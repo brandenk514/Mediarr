@@ -17,6 +17,7 @@ export function ListRow({
   detail,
   status,
   actions,
+  highlighted = false,
 }: {
   /** A thumbnail or an avatar. */
   media?: ReactNode;
@@ -26,9 +27,15 @@ export function ListRow({
   /** Always in words; the tone only supports them. */
   status?: { text: string; tone?: keyof typeof STATUS_CLASS };
   actions?: ReactNode;
+  /** Stands out from the other rows, such as the one that was just picked. */
+  highlighted?: boolean;
 }) {
   return (
-    <li className="relative flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3">
+    <li
+      className={`relative flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-line py-3 ${
+        highlighted ? '-mx-2 bg-field px-2' : ''
+      }`}
+    >
       <div className="flex min-w-0 flex-[1_1_220px] items-center gap-4">
         {media && <div className="shrink-0">{media}</div>}
         <div className="min-w-0 wrap-anywhere">
