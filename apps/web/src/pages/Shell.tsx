@@ -17,6 +17,9 @@ const NAV_ITEMS: (NavItem & { moduleId?: string })[] = [
   { to: '/movies', label: 'Movies', moduleId: 'movies' },
   { to: '/music', label: 'Music', moduleId: 'music' },
   { to: '/books', label: 'Books', moduleId: 'books' },
+  // The Statistics page (#264): library statistics of their own, not hidden
+  // behind a module, so it stays in the nav whatever #166 hides.
+  { to: '/stats', label: 'Statistics' },
 ];
 
 /**

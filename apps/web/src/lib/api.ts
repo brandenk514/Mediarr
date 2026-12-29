@@ -72,6 +72,9 @@ import type {
   RootFolderRequest,
   SearchResponseDto,
   SetUserPasswordRequest,
+  StatsHistoryResponseDto,
+  StatsModuleStatsDto,
+  StatsOverviewResponseDto,
   SyncJobDto,
   TvCalendarResponse,
   TvFilenameAttributionDto,
@@ -708,4 +711,19 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     }),
+  // Library statistics (M18, issues #261-#263): the Statistics page's
+  // overview, one module's stat set and the daily rollup behind the growth
+  // charts. The overview and the history drop hidden modules; the module
+  // endpoint answers for them — #510's one exception to presentational
+  // hiding — but the page only ever asks for visible ones (#166).
+  statsOverview: () => request<StatsOverviewResponseDto>('/api/v1/stats/overview'),
+  statsModule: (moduleId: string) =>
+    request<StatsModuleStatsDto>(`/api/v1/stats/${encodeURIComponent(moduleId)}`),
+  statsHistory: (query: { module?: string; days?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (query.module !== undefined) params.set('module', query.module);
+    if (query.days !== undefined) params.set('days', String(query.days));
+    const suffix = params.size === 0 ? '' : `?${params}`;
+    return request<StatsHistoryResponseDto>(`/api/v1/stats/history${suffix}`);
+  },
 };
