@@ -135,7 +135,8 @@ describe('Settings shell', () => {
     renderSettings('/settings');
 
     expect(await screen.findByRole('link', { name: 'General' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Users' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Account' })).toHaveAttribute('href', '/settings/users');
+    expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Infrastructure' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'TV' })).not.toBeInTheDocument();
   });

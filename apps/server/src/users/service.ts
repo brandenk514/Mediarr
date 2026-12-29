@@ -3,6 +3,7 @@ import type {
   ChangePasswordRequest,
   ChangeRoleRequest,
   CreateUserRequest,
+  SetUserPasswordRequest,
   UserDto,
 } from '@mediarr/shared';
 import { toUserDto } from '../auth/service.js';
@@ -28,6 +29,7 @@ export interface UserServiceDeps {
 
 export interface UserService {
   list(): Promise<UserDto[]>;
+  get(id: string): Promise<UserDto | null>;
   create(request: CreateUserRequest): Promise<UserDto>;
   changeRole(id: string, request: ChangeRoleRequest): Promise<UserDto>;
   remove(id: string, actingUserId: string): Promise<void>;
@@ -42,6 +44,11 @@ export interface UserService {
     session: SessionData,
     request: ChangePasswordRequest,
   ): Promise<void>;
+  /**
+   * An admin sets someone else's password (issue #599), confirmed with the
+   * admin's own. Signs that user out everywhere; their API tokens stay.
+   */
+  setPassword(id: string, actingUserId: string, request: SetUserPasswordRequest): Promise<void>;
 }
 
 /** Refuses to demote or delete the only admin, which would lock everyone out. */
@@ -58,6 +65,11 @@ export function createUserService(deps: UserServiceDeps): UserService {
     async list() {
       const rows = await deps.userStore.list();
       return rows.map(toUserDto);
+    },
+
+    async get(id) {
+      const row = await deps.userStore.getById(id);
+      return row ? toUserDto(row) : null;
     },
 
     async create(request) {
@@ -124,6 +136,23 @@ export function createUserService(deps: UserServiceDeps): UserService {
       // Every other device is signed out; the caller's session is re-stamped
       // with the new epoch and stays signed in.
       await restampSession(deps.sessionStore, token, session, epoch);
+    },
+
+    async setPassword(id, actingUserId, request) {
+      // Their own goes through changeOwnPassword, which keeps this session.
+      if (id === actingUserId) {
+        throw new UserError(400, 'cannot_set_own_password');
+      }
+      const admin = await deps.userStore.getById(actingUserId);
+      if (!admin || !(await bcrypt.compare(request.adminPassword, admin.passwordHash))) {
+        throw new UserError(401, 'invalid_credentials');
+      }
+      const passwordHash = await bcrypt.hash(request.newPassword, 10);
+      const updated = await deps.userStore.updatePassword(id, passwordHash);
+      if (!updated) {
+        throw new UserError(404, 'not_found');
+      }
+      await bumpAuthEpoch(deps.sessionStore, id);
     },
   };
 }

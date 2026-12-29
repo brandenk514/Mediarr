@@ -89,16 +89,16 @@ across module pages:
 
 | Tab | Contents |
 |---|---|
-| **General** | account (change password), module visibility (#166), system health and About (version, API prefix) |
+| **General** | module visibility (#166), API tokens, system health with the version and API prefix |
 | **Infrastructure** | media servers, libraries, root folders, indexers, download clients, download import |
-| **Users** | user management |
+| **Users** | every user with their role and password (#599); for anyone but an admin it is called **Account** and shows only themselves |
 | **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
 
 Tabs are deep-linkable (`/settings/tv` and friends). The module tabs derive
 from the server module registry intersected with the web's
 `SETTINGS_MODULE_IDS` list, so a registered module without web settings gets
-no tab. Non-admins see every tab; each admin-only section shows its
-"Only admins can…" message inside.
+no tab. Non-admins see General and Account; the other tabs still answer by
+address with an "Only admins can…" message.
 
 Module visibility (#166) is a **global setting**: the hidden-module list
 lives under the `modules.hidden` settings key and is served by
@@ -178,8 +178,11 @@ contract is inventoried in the
   naming, users — is admin-only.
 - Changing a password, changing a role, or deleting a user bumps an auth
   epoch that invalidates all of that user's *other* sessions at once.
-- The only rate-limited surface is login: per-IP **and** per-username
-  counters with an escalating lockout (`LOGIN_*` configuration knobs).
+- An admin can set a password for someone else, confirmed with the admin's own
+  password. API tokens keep working after any password change.
+- The only rate-limited surface is checking a password: signing in, and the
+  two routes that change one. They share per-IP **and** per-username counters
+  with an escalating lockout (`LOGIN_*` configuration knobs).
   There is no global API rate limiter — the deployment assumption is a
   trusted network behind a proxy.
 

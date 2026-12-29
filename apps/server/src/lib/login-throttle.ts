@@ -1,4 +1,4 @@
-import type { Request, RequestHandler } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import type { Redis } from 'ioredis';
 import type { Logger } from './logger.js';
 
@@ -225,12 +225,44 @@ export interface LoginThrottle {
    * Only POST requests count as attempts.
    */
   middleware: RequestHandler;
+  /**
+   * Counts one attempt at a password. False when it was refused: the answer
+   * (429 + Retry-After) has then been sent. For the routes that ask a
+   * signed-in user for their password (issue #599). They share the sign-in
+   * counters, so an open session gives no extra guesses.
+   */
+  allow(identity: LoginIdentity, res: Response): Promise<boolean>;
   /** Clears the username counters and uncounts the attempt for the IP. */
   recordSuccess(identity: LoginIdentity): Promise<void>;
 }
 
+/** Whose password a signed-in request confirms: the session's own user. */
+export function sessionIdentity(req: Request, session: { username: string }): LoginIdentity {
+  return { ip: req.ip ?? 'unknown', username: session.username };
+}
+
 export function createLoginThrottle(deps: LoginThrottleDeps): LoginThrottle {
+  async function allow(identity: LoginIdentity, res: Response): Promise<boolean> {
+    const decision = await checkLoginThrottle(deps.store, deps.options, identity);
+    if (decision.allowed) return true;
+    deps.logger.warn(
+      {
+        ip: identity.ip,
+        username: identity.username,
+        scope: decision.scope,
+        retryAfterSeconds: decision.retryAfterSeconds,
+      },
+      'Login attempt throttled',
+    );
+    if (decision.retryAfterSeconds !== undefined) {
+      res.set('Retry-After', String(decision.retryAfterSeconds));
+    }
+    res.status(429).json({ error: 'rate_limited' });
+    return false;
+  }
+
   return {
+    allow,
     // Express 5 forwards rejections from async middleware to the error handler.
     middleware: async (req, res, _next) => {
       // Login is POST-only. Counting other methods would let any web page lock
@@ -240,24 +272,7 @@ export function createLoginThrottle(deps: LoginThrottleDeps): LoginThrottle {
         _next();
         return;
       }
-      const identity = loginIdentity(req);
-      const decision = await checkLoginThrottle(deps.store, deps.options, identity);
-      if (!decision.allowed) {
-        deps.logger.warn(
-          {
-            ip: identity.ip,
-            username: identity.username,
-            scope: decision.scope,
-            retryAfterSeconds: decision.retryAfterSeconds,
-          },
-          'Login attempt throttled',
-        );
-        if (decision.retryAfterSeconds !== undefined) {
-          res.set('Retry-After', String(decision.retryAfterSeconds));
-        }
-        res.status(429).json({ error: 'rate_limited' });
-        return;
-      }
+      if (!(await allow(loginIdentity(req), res))) return;
       _next();
     },
     async recordSuccess(identity) {

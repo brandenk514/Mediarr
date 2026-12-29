@@ -659,6 +659,31 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     expect(screen.getByRole('heading', { name: 'Edit Mixed' })).toBeInTheDocument();
   });
 
+  it('keeps the focus in the list as rows are moved and removed (#599)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE_MULTI]);
+    renderManager(<QualityProfilesManager config={TV_QUALITY_PROFILES} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const buttons = (name: RegExp) => screen.queryAllByRole('button', { name });
+    const count = buttons(/^Remove /).length;
+
+    // Now the last row, whose Down is off: its Up takes the focus.
+    for (let i = 1; i < count; i += 1) {
+      await user.click(rowItem(buttons(/^Move .* down$/), i - 1));
+    }
+    expect(rowItem(buttons(/^Move .* up$/), count - 1)).toHaveFocus();
+
+    await user.click(rowItem(buttons(/^Remove /), 0));
+    expect(rowItem(buttons(/^Remove /), 0)).toHaveFocus();
+    // Past the last row it is the row before.
+    for (let left = count - 1; left > 1; left -= 1) {
+      await user.click(rowItem(buttons(/^Remove /), left - 1));
+      expect(rowItem(buttons(/^Remove /), left - 2)).toHaveFocus();
+    }
+    await user.keyboard('{Enter}');
+    expect(rowItem(buttons(/^Allow /), 0)).toHaveFocus();
+  });
+
   it('asks before discarding a quality added from the resolution grid', async () => {
     const user = userEvent.setup();
     vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE_MULTI]);

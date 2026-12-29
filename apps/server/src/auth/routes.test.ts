@@ -161,7 +161,8 @@ async function mount(): Promise<{
       config: CONFIG,
       logger: { warn: vi.fn() } as unknown as Logger,
       onLoginSuccess: (who) => throttle.recordSuccess(who),
-      users: { changeOwnPassword: vi.fn() },
+      users: { changeOwnPassword: vi.fn(), get: vi.fn() },
+      throttle,
     }),
   );
   app.use((error: Error, _req: Request, res: ExpressResponse, _next: NextFunction) => {

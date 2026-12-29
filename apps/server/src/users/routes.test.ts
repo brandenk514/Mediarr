@@ -15,6 +15,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { SESSION_COOKIE } from '@mediarr/shared';
 import { requireAdmin, requireAuth } from '../auth/middleware.js';
 import { createSession, type SessionData } from '../auth/sessions.js';
+import type { ServerConfig } from '../config.js';
+import { createLogger } from '../lib/logger.js';
 import { createUserService } from './service.js';
 import { userRoutes } from './routes.js';
 import type { UserRow, UserStore } from './store.js';
@@ -122,7 +124,12 @@ async function mount(
     '/api/v1/users',
     requireAuth(sessionStore),
     requireAdmin,
-    userRoutes({ service, sessionStore }),
+    userRoutes({
+      service,
+      sessionStore,
+      throttle: { allow: async () => true, recordSuccess: async () => {} },
+      logger: createLogger({ logLevel: 'fatal' } as ServerConfig),
+    }),
   );
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: 'internal_error' });

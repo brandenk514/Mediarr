@@ -9,7 +9,12 @@ import {
 import type { MediarrDb } from '@mediarr/db';
 import type { ServerConfig } from '../config.js';
 import type { Logger } from '../lib/logger.js';
-import { loginIdentity, type LoginIdentity } from '../lib/login-throttle.js';
+import {
+  loginIdentity,
+  sessionIdentity,
+  type LoginIdentity,
+  type LoginThrottle,
+} from '../lib/login-throttle.js';
 import { UserError, type UserService } from '../users/service.js';
 import type { SessionStore } from './sessions.js';
 import { destroySession } from './sessions.js';
@@ -24,7 +29,9 @@ export interface AuthRouteDeps {
   /** Called after a successful login; settles the throttling counters. */
   onLoginSuccess?: (identity: LoginIdentity) => Promise<void>;
   /** Change-own-password (issue #16); not admin-only, so it lives here. */
-  users: Pick<UserService, 'changeOwnPassword'>;
+  users: Pick<UserService, 'changeOwnPassword' | 'get'>;
+  /** Limits guesses at the current password, like sign-in does (issue #599). */
+  throttle: Pick<LoginThrottle, 'allow' | 'recordSuccess'>;
 }
 
 function cookieOptions(config: ServerConfig): CookieOptions {
@@ -93,24 +100,26 @@ export function authRoutes(deps: AuthRouteDeps): Router {
     }
   });
 
-  router.get('/me', requireAuth(deps.store), (req, res) => {
-    const session = req.session;
-    if (!session) {
-      res.status(401).json({ error: 'unauthenticated' });
-      return;
+  // Read from the account, because the session's createdAt is when this
+  // device signed in, not when the user joined (issue #599).
+  router.get('/me', requireAuth(deps.store), async (req, res, next) => {
+    try {
+      const user = req.session ? await deps.users.get(req.session.userId) : null;
+      if (!user) {
+        res.status(401).json({ error: 'unauthenticated' });
+        return;
+      }
+      res.json({ user });
+    } catch (error) {
+      next(error);
     }
-    res.json({
-      user: {
-        id: session.userId,
-        username: session.username,
-        role: session.role,
-        createdAt: session.createdAt,
-      },
-    });
   });
 
   // Change own password (issue #16): verifies the current password, re-hashes
   // the new one, invalidates every other device and keeps this session.
+  // Guesses at the current password are limited by the sign-in throttle;
+  // CodeQL only recognizes library limiters.
+  // codeql[js/missing-rate-limiting]
   router.post('/password', requireAuth(deps.store), async (req, res, next) => {
     try {
       const parsed = CHANGE_PASSWORD_REQUEST.safeParse(req.body);
@@ -125,7 +134,10 @@ export function authRoutes(deps: AuthRouteDeps): Router {
         res.status(401).json({ error: 'unauthenticated' });
         return;
       }
+      const who = sessionIdentity(req, session);
+      if (!(await deps.throttle.allow(who, res))) return;
       await deps.users.changeOwnPassword(session.userId, token, session, parsed.data);
+      await deps.throttle.recordSuccess(who);
       res.status(204).end();
     } catch (error) {
       respondError(res, next, error);

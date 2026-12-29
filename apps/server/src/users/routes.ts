@@ -1,17 +1,27 @@
 import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
-import { CHANGE_ROLE_REQUEST, CREATE_USER_REQUEST, SESSION_COOKIE } from '@mediarr/shared';
+import {
+  CHANGE_ROLE_REQUEST,
+  CREATE_USER_REQUEST,
+  SESSION_COOKIE,
+  SET_USER_PASSWORD_REQUEST,
+} from '@mediarr/shared';
 import {
   readAuthEpoch,
   restampSession,
   type SessionStore,
 } from '../auth/sessions.js';
+import type { Logger } from '../lib/logger.js';
+import { sessionIdentity, type LoginThrottle } from '../lib/login-throttle.js';
 import { UserError, type UserService } from './service.js';
 
 export interface UserRouteDeps {
   service: UserService;
   /** Needed to re-stamp the acting admin's own session after a self role change. */
   sessionStore: SessionStore;
+  /** Limits guesses at the acting admin's password, like sign-in does. */
+  throttle: Pick<LoginThrottle, 'allow' | 'recordSuccess'>;
+  logger: Logger;
 }
 
 /**
@@ -78,6 +88,43 @@ export function userRoutes(deps: UserRouteDeps): Router {
         }
       }
       res.json(updated);
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
+  // An admin sets someone else's password (issue #599). Attempts are limited
+  // by the sign-in throttle below; CodeQL only recognizes library limiters.
+  // codeql[js/missing-rate-limiting]
+  router.put('/:id/password', async (req, res, next) => {
+    try {
+      const params = USER_PARAM.safeParse(req.params);
+      const parsed = SET_USER_PASSWORD_REQUEST.safeParse(req.body);
+      if (!params.success || !parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      const session = req.session;
+      if (!session) {
+        res.status(401).json({ error: 'unauthenticated' });
+        return;
+      }
+      const who = sessionIdentity(req, session);
+      if (!(await deps.throttle.allow(who, res))) return;
+      const event = { ip: who.ip, username: who.username, targetUserId: params.data.id };
+      try {
+        await deps.service.setPassword(params.data.id, session.userId, parsed.data);
+      } catch (error) {
+        if (error instanceof UserError && error.code === 'invalid_credentials') {
+          deps.logger.warn(event, 'Wrong password while setting another user’s password');
+        }
+        throw error;
+      }
+      // Only after the admin's password proved right: anything else has to
+      // leave the attempt counted.
+      await deps.throttle.recordSuccess(who);
+      deps.logger.info(event, 'Admin set another user’s password');
+      res.status(204).end();
     } catch (error) {
       respondError(res, next, error);
     }

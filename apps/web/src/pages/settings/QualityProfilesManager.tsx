@@ -5,7 +5,7 @@
 // The per-module API surface, query keys, quality vocabulary and wording
 // live in module-config.ts; the wire behavior — including the seeded
 // default's delete protection — is unchanged from the originals.
-import { Fragment, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -171,6 +171,27 @@ function QualityProfileDialog<
   const [upgradeAllowed, setUpgradeAllowed] = useState(initial?.upgradeAllowed ?? true);
   const [error, setError] = useState<string | null>(null);
   const dirtyRef = useRef(false);
+  const listRef = useRef<HTMLOListElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  // The button to focus once the list has changed: the pressed one goes away
+  // with its row, is disabled at either end, or loses the focus as it moves.
+  const focusNext = useRef<{ row: number; button: 'up' | 'down' | 'remove' | 'chip' } | null>(null);
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    if (next === null) return;
+    const chips = [...(pickerRef.current?.querySelectorAll('button') ?? [])];
+    const rows = [...(listRef.current?.children ?? [])];
+    const row = rows[Math.min(next.row, rows.length - 1)];
+    const target =
+      next.button === 'chip'
+        ? (chips[Math.min(next.row, chips.length - 1)] ??
+          rows.at(-1)?.querySelector<HTMLElement>('[data-move="remove"]'))
+        : (row?.querySelector<HTMLElement>(`[data-move="${next.button}"]:enabled`) ??
+          row?.querySelector<HTMLElement>('[data-move]:enabled') ??
+          pickerRef.current?.querySelector<HTMLElement>('button:enabled'));
+    target?.focus();
+  }, [qualities]);
   const guard = useDiscardGuard(() => dirtyRef.current, onClose);
 
   const saveMutation = useMutation({
@@ -244,6 +265,47 @@ function QualityProfileDialog<
           />
 
           <div className="space-y-2">
+            <p className="text-sm text-ink-muted">
+              {t('settings.tabs.qualityProfiles.gridHint')}
+            </p>
+            {config.grid !== undefined && (
+              <QualityPickerGrid
+                config={config}
+                pickerRef={pickerRef}
+                qualities={qualities}
+                onToggle={(quality) => {
+                  dirtyRef.current = true;
+                  setQualities((list) =>
+                    list.some((existing) => config.qualityKey(existing) === config.qualityKey(quality))
+                      ? config.removeQuality(list, quality)
+                      : config.addQuality(list, quality),
+                  );
+                }}
+              />
+            )}
+            {config.grid === undefined && (
+              <div ref={pickerRef} className="flex flex-wrap gap-1.5">
+                {available.map((quality, index) => (
+                  <button
+                    key={config.qualityKey(quality)}
+                    type="button"
+                    className="rounded-full border border-line-control/60 px-2.5 py-1 text-xs text-ink-soft motion-safe:transition-colors hover:bg-raised"
+                    onClick={() => {
+                      dirtyRef.current = true;
+                      setQualities((list) => config.addQuality(list, quality));
+                      focusNext.current = { row: index, button: 'chip' };
+                    }}
+                  >
+                    + {config.qualityLabel(quality)}
+                  </button>
+                ))}
+                {available.length === 0 && (
+                  <span className="text-xs text-ink-muted">
+                    {t('settings.tabs.qualityProfiles.allAdded', { item: nounPlural })}
+                  </span>
+                )}
+              </div>
+            )}
             <span className="block text-[15px] font-medium text-ink-soft">
               {t('settings.tabs.qualityProfiles.allowedList', { item: nounPlural })}
             </span>
@@ -252,7 +314,7 @@ function QualityProfileDialog<
                 {t('settings.tabs.qualityProfiles.needOne', { item: noun })}
               </p>
             ) : (
-              <ol className="space-y-1.5">
+              <ol ref={listRef} className="space-y-1.5">
                 {qualities.map((quality, index) => {
                   const label = config.qualityLabel(quality) ?? '';
                   return (
@@ -268,35 +330,41 @@ function QualityProfileDialog<
                       <span className="flex gap-1.5">
                         <Button
                           disabled={index === 0}
+                          data-move="up"
                           aria-label={t('settings.tabs.qualityProfiles.moveUpNamed', {
                             item: label,
                           })}
                           onClick={() => {
                             dirtyRef.current = true;
                             setQualities((list) => config.moveQuality(list, index, -1));
+                            focusNext.current = { row: index - 1, button: 'up' };
                           }}
                         >
                           {t('settings.tabs.qualityProfiles.moveUp')}
                         </Button>
                         <Button
                           disabled={index === qualities.length - 1}
+                          data-move="down"
                           aria-label={t('settings.tabs.qualityProfiles.moveDownNamed', {
                             item: label,
                           })}
                           onClick={() => {
                             dirtyRef.current = true;
                             setQualities((list) => config.moveQuality(list, index, 1));
+                            focusNext.current = { row: index + 1, button: 'down' };
                           }}
                         >
                           {t('settings.tabs.qualityProfiles.moveDown')}
                         </Button>
                         <Button
+                          data-move="remove"
                           aria-label={t('settings.tabs.qualityProfiles.removeNamed', {
                             item: label,
                           })}
                           onClick={() => {
                             dirtyRef.current = true;
                             setQualities((list) => config.removeQuality(list, quality));
+                            focusNext.current = { row: index, button: 'remove' };
                           }}
                         >
                           {t('settings.tabs.qualityProfiles.remove')}
@@ -306,42 +374,6 @@ function QualityProfileDialog<
                   );
                 })}
               </ol>
-            )}
-            {config.grid !== undefined && (
-              <QualityPickerGrid
-                config={config}
-                qualities={qualities}
-                onToggle={(quality) => {
-                  dirtyRef.current = true;
-                  setQualities((list) =>
-                    list.some((existing) => config.qualityKey(existing) === config.qualityKey(quality))
-                      ? config.removeQuality(list, quality)
-                      : config.addQuality(list, quality),
-                  );
-                }}
-              />
-            )}
-            {config.grid === undefined && (
-              <div className="flex flex-wrap gap-1.5">
-                {available.map((quality) => (
-                  <button
-                    key={config.qualityKey(quality)}
-                    type="button"
-                    className="rounded-full border border-line-control/60 px-2.5 py-1 text-xs text-ink-soft motion-safe:transition-colors hover:bg-raised"
-                    onClick={() => {
-                      dirtyRef.current = true;
-                      setQualities((list) => config.addQuality(list, quality));
-                    }}
-                  >
-                    + {config.qualityLabel(quality)}
-                  </button>
-                ))}
-                {available.length === 0 && (
-                  <span className="text-xs text-ink-muted">
-                    {t('settings.tabs.qualityProfiles.allAdded', { item: nounPlural })}
-                  </span>
-                )}
-              </div>
             )}
           </div>
 
@@ -387,8 +419,10 @@ function QualityPickerGrid<
   config,
   qualities,
   onToggle,
+  pickerRef,
 }: {
   config: QualityProfilesConfig<TProfile, TQuality, TRequest>;
+  pickerRef: RefObject<HTMLDivElement | null>;
   qualities: TQuality[];
   onToggle: (quality: TQuality) => void;
 }) {
@@ -398,70 +432,64 @@ function QualityPickerGrid<
     return null;
   }
   return (
-    <div className="space-y-2">
-      <p className="text-sm text-ink-muted">
-        {t('settings.tabs.qualityProfiles.gridHint')}
-      </p>
-      <div className="overflow-x-auto">
-        <div
-          className="grid min-w-[24rem] gap-1.5"
-          style={{
-            gridTemplateColumns: `auto repeat(${grid.columns.length}, minmax(3rem, 1fr))`,
-          }}
-        >
-          <span aria-hidden="true" />
-          {grid.columns.map((column) => (
-            <span key={column.key} className="pb-1 text-center text-[13px] text-ink-soft">
-              {column.label}
-            </span>
-          ))}
-          {grid.rows.map((row) => (
-            <Fragment key={row}>
-              <span className="self-center pr-2 text-right text-[13px] font-medium text-ink-soft">
-                {row}
-              </span>
-              {grid.columns.map((column) => {
-                const quality = grid.qualityAt(row, column.key);
-                const rank =
-                  quality === null
-                    ? -1
-                    : qualities.findIndex(
-                          (existing) =>
-                            config.qualityKey(existing) === config.qualityKey(quality),
-                        );
-                const label = quality === null ? '' : (config.qualityLabel(quality) ?? '');
-                return (
-                  <button
-                    key={column.key}
-                    type="button"
-                    disabled={quality === null}
-                    aria-label={
-                      rank >= 0
-                        ? t('settings.tabs.qualityProfiles.gridAllowed', {
-                            item: label,
-                            rank: rank + 1,
-                          })
-                        : t('settings.tabs.qualityProfiles.gridAllow', { item: label })
-                    }
-                    className={`min-h-10 rounded-md px-2 text-sm font-semibold motion-safe:transition-colors ${
-                      rank >= 0
-                        ? 'bg-accent text-on-accent'
-                        : 'bg-raised text-ink-soft not-disabled:hover:bg-control'
-                    }`}
-                    onClick={() => {
-                      if (quality !== null) {
-                        onToggle(quality);
-                      }
-                    }}
-                  >
-                    {rank >= 0 ? rank + 1 : '+'}
-                  </button>
-                );
-              })}
-            </Fragment>
-          ))}
-        </div>
-      </div>
+    <div
+      ref={pickerRef}
+      className="grid gap-1.5"
+      style={{
+        gridTemplateColumns: `auto repeat(${grid.columns.length}, minmax(0, 1fr))`,
+      }}
+    >
+      <span aria-hidden="true" />
+      {grid.columns.map((column) => (
+        <span key={column.key} className="pb-1 text-center text-[13px] text-ink-soft">
+          {column.label}
+        </span>
+      ))}
+      {grid.rows.map((row) => (
+        <Fragment key={row}>
+          <span className="self-center pr-2 text-right text-[13px] font-medium text-ink-soft">
+            {row}
+          </span>
+          {grid.columns.map((column) => {
+            const quality = grid.qualityAt(row, column.key);
+            const rank =
+              quality === null
+                ? -1
+                : qualities.findIndex(
+                      (existing) =>
+                        config.qualityKey(existing) === config.qualityKey(quality),
+                    );
+            const label = quality === null ? '' : (config.qualityLabel(quality) ?? '');
+            return (
+              <button
+                key={column.key}
+                type="button"
+                disabled={quality === null}
+                aria-label={
+                  rank >= 0
+                    ? t('settings.tabs.qualityProfiles.gridAllowed', {
+                        item: label,
+                        rank: rank + 1,
+                      })
+                    : t('settings.tabs.qualityProfiles.gridAllow', { item: label })
+                }
+                className={`min-h-11 rounded-md px-1 text-sm font-semibold motion-safe:transition-colors ${
+                  rank >= 0
+                    ? 'bg-accent text-on-accent'
+                    : 'bg-raised text-ink-soft not-disabled:hover:bg-control'
+                }`}
+                onClick={() => {
+                  if (quality !== null) {
+                    onToggle(quality);
+                  }
+                }}
+              >
+                {rank >= 0 ? rank + 1 : '+'}
+              </button>
+            );
+          })}
+        </Fragment>
+      ))}
     </div>
   );
 }

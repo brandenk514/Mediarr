@@ -1,7 +1,6 @@
 // General tab (issue #598): module visibility (#166), API tokens (M16,
-// #221) and system health. Password and account live in the Users section
-// (#598 keeps them reachable until #599 designs that section); the old About
-// card's version and API address are the System health footer now. Module
+// #221) and system health. Passwords live in the Users section (#599); the
+// old About card's version and API address are the System health footer now. Module
 // visibility is an admin's setting (#598): a normal user sees their own API
 // tokens and system health, so the section is left out rather than gated
 // inside.
