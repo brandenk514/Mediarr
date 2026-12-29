@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import type { MediaKind } from '../lib/titles';
 import { PosterTile } from './PosterTile';
 
 function renderTile(artwork: string | null, poster: string | null) {
   const { container } = render(
     <MemoryRouter>
-      <PosterTile shape="wide" title="Metropolis" artwork={artwork} poster={poster} to="/" />
+      <PosterTile
+        kind="movie"
+        shape="wide"
+        title="Metropolis"
+        artwork={artwork}
+        poster={poster}
+        to="/"
+      />
     </MemoryRouter>,
   );
   return () => [...container.querySelectorAll('img')].map((img) => img.getAttribute('src'));
@@ -30,5 +38,35 @@ describe('PosterTile artwork (issue #587)', () => {
   it('shows the initial when there is no picture at all', () => {
     expect(renderTile(null, null)()).toEqual([]);
     expect(document.body).toHaveTextContent('MMetropolis');
+  });
+});
+
+describe('PosterTile media type (issue #667)', () => {
+  function renderKind(kind: MediaKind, shape: 'square' | 'round' = 'square') {
+    render(
+      <MemoryRouter>
+        <PosterTile kind={kind} shape={shape} title="Holmes" artwork={null} to="/" />
+      </MemoryRouter>,
+    );
+    return screen.getByRole('link');
+  }
+
+  it.each([
+    ['series', 'Series'],
+    ['movie', 'Movie'],
+    ['album', 'Album'],
+    ['book', 'Book'],
+    ['audiobook', 'Audiobook'],
+    ['podcast', 'Podcast'],
+  ] as const)('shows an icon for %s, with its name as a tooltip and in the link', (kind, name) => {
+    const link = renderKind(kind);
+    expect(screen.getByTitle(name).querySelector('svg')).not.toBeNull();
+    expect(link).toHaveAccessibleName(`Holmes ${name}`);
+  });
+
+  it.each(['artist', 'author'] as const)('has no icon on the picture of an %s', (kind) => {
+    const link = renderKind(kind, 'round');
+    expect(link.querySelector('svg')).toBeNull();
+    expect(link).toHaveAccessibleName('Holmes');
   });
 });

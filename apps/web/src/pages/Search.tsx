@@ -18,12 +18,14 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
         {results.map(({ kind, id, title, year, creator, artworkUrl, posterUrl }) => (
           <div key={id} className={TILE_WIDTH[KIND_SHAPE[kind]]}>
             <PosterTile
+              kind={kind}
               shape={KIND_SHAPE[kind]}
               title={title}
               artwork={artworkUrl}
               poster={posterUrl}
               to={titleAddress(kind, id)}
               caption={creator ?? kindText(t, kind, year)}
+              captionHasKind={creator === null}
             />
           </div>
         ))}

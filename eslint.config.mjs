@@ -24,6 +24,7 @@ export default tseslint.config(
       'apps/web/src/components/LibraryHeader.tsx',
       'apps/web/src/components/ListLink.tsx',
       'apps/web/src/components/ManagementControls.tsx',
+      'apps/web/src/components/MediaTypeBadge.tsx',
       'apps/web/src/components/PagedRows.tsx',
       'apps/web/src/components/Pager.tsx',
       'apps/web/src/components/SearchForm.tsx',

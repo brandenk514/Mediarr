@@ -199,11 +199,13 @@
     "album": "Album",
     "albumFrom": "{{year}} album",
     "artist": "Artist",
+    "audiobook": "Audiobook",
     "author": "Author",
     "book": "Book",
     "bookFrom": "{{year}} book",
     "movie": "Movie",
     "movieFrom": "{{year}} movie",
+    "podcast": "Podcast",
     "series": "Series",
     "seriesFrom": "{{year}} series"
   },

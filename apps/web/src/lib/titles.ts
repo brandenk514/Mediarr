@@ -4,6 +4,21 @@ import type { TileShape } from '../components/PosterTile';
 
 export type TitleKind = SearchTitleDto['kind'];
 
+/**
+ * Everything a cover can be of. A podcast's episodes are podcasts too. In full,
+ * not from `TitleKind`: lint runs before the shared types are built, and would
+ * take `kind="movie"` for text.
+ */
+export type MediaKind =
+  | 'series'
+  | 'movie'
+  | 'album'
+  | 'book'
+  | 'audiobook'
+  | 'podcast'
+  | 'artist'
+  | 'author';
+
 export const KIND_SHAPE: Record<TitleKind, TileShape> = {
   series: 'wide',
   movie: 'wide',
@@ -48,7 +63,7 @@ export function seasonAddress(seriesId: string, seasonNumber: number): string {
 }
 
 /** What a title is, such as "1927 movie". */
-export function kindText(t: TFunction, kind: TitleKind, year: number | null): string {
+export function kindText(t: TFunction, kind: MediaKind, year: number | null): string {
   switch (kind) {
     case 'series':
       return year === null ? t('kinds.series') : t('kinds.seriesFrom', { year });
@@ -62,5 +77,9 @@ export function kindText(t: TFunction, kind: TitleKind, year: number | null): st
       return t('kinds.author');
     case 'book':
       return t('kinds.book');
+    case 'audiobook':
+      return t('kinds.audiobook');
+    case 'podcast':
+      return t('kinds.podcast');
   }
 }

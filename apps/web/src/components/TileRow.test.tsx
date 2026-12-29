@@ -13,7 +13,7 @@ function renderRow(contentWidth: number) {
     <MemoryRouter>
       <TileRow title="Books" shape="book">
         {['Dracula', 'Moby-Dick', 'Frankenstein'].map((title) => (
-          <PosterTile key={title} shape="book" title={title} artwork={null} to={`/${title}`} />
+          <PosterTile key={title} kind="book" shape="book" title={title} artwork={null} to={`/${title}`} />
         ))}
       </TileRow>
     </MemoryRouter>,
@@ -58,7 +58,7 @@ describe('TileRow (issue #583)', () => {
     const { user } = renderRow(500);
     for (const name of ['Dracula', 'Moby-Dick', 'Frankenstein']) {
       await user.tab();
-      expect(screen.getByRole('link', { name })).toHaveFocus();
+      expect(screen.getByRole('link', { name: `${name} Book` })).toHaveFocus();
     }
   });
 });
@@ -68,6 +68,7 @@ describe('PosterTile', () => {
     render(
       <MemoryRouter>
         <PosterTile
+          kind="movie"
           shape="wide"
           title="The General"
           artwork={null}
@@ -79,7 +80,7 @@ describe('PosterTile', () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole('link')).toHaveAccessibleName(
-      'The General About 10 min left 82% downloaded',
+      'The General Movie About 10 min left 82% downloaded',
     );
   });
 });

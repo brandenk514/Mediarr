@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { LinkProps } from 'react-router-dom';
+import { kindText, type MediaKind } from '../lib/titles';
 import { ArtworkImage } from './ArtworkImage';
+import { MediaTypeBadge } from './MediaTypeBadge';
 import { ProgressTrack } from './ProgressBar';
 import { TitleLink } from './TitleLink';
 
@@ -59,6 +62,7 @@ export function PosterInWideTile({ poster, title }: { poster: string; title: str
 
 /** One title as artwork, filling the width it is given. The whole tile is one link. */
 export function PosterTile({
+  kind,
   shape,
   title,
   artwork,
@@ -67,10 +71,13 @@ export function PosterTile({
   state,
   caption,
   captionTone = 'plain',
+  captionHasKind = false,
   dimmed = false,
   progress,
   action,
 }: Caption & {
+  /** Shown as an icon on the artwork, and part of the link's name. */
+  kind: MediaKind;
   shape: TileShape;
   title: string;
   artwork: string | null;
@@ -79,10 +86,13 @@ export function PosterTile({
   to: string;
   state?: LinkProps['state'];
   captionTone?: keyof typeof CAPTION_CLASS;
+  /** The caption is something like "1927 movie", so the link's name need not add the kind. */
+  captionHasKind?: boolean;
   progress?: { percent: number; of: 'watched' | 'listened' | 'read' | 'downloaded' };
   /** A button below the tile, such as Request. */
   action?: ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <div>
       <TitleLink
@@ -91,7 +101,7 @@ export function PosterTile({
         className={`group relative block rounded-[5px] ${shape === 'round' ? 'text-center' : ''}`}
       >
         <span
-          className={`relative block overflow-hidden bg-raised group-hover:shadow-[0_14px_34px_rgba(0,0,0,.65)] motion-safe:transition motion-safe:duration-200 motion-safe:group-hover:scale-105 ${SHAPE_CLASS[shape]}`}
+          className={`@container relative block overflow-hidden bg-raised group-hover:shadow-[0_14px_34px_rgba(0,0,0,.65)] motion-safe:transition motion-safe:duration-200 motion-safe:group-hover:scale-105 ${SHAPE_CLASS[shape]}`}
         >
           <span className={`block size-full ${dimmed ? 'brightness-[.62] grayscale-75' : ''}`}>
             <ArtworkImage
@@ -111,9 +121,14 @@ export function PosterTile({
               />
             </span>
           )}
+          <MediaTypeBadge kind={kind} aboveProgress={progress !== undefined} />
         </span>
         <span className="block px-0.5 pt-2.5 text-sm wrap-anywhere">
           <span className="block text-[15px] font-semibold text-ink">{title}</span>{' '}
+          {/* The icon in words. A person has none, and the caption tells enough. */}
+          {shape !== 'round' && !captionHasKind && (
+            <span className="sr-only">{kindText(t, kind, null)}</span>
+          )}{' '}
           {caption !== undefined && (
             <span className={`block ${CAPTION_CLASS[captionTone]}`}>{caption}</span>
           )}{' '}

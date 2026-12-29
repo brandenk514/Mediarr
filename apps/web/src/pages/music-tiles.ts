@@ -27,6 +27,7 @@ export function albumTile(
   const parts = [artist ?? album.year?.toString(), filesText(t, album)];
   if (!album.monitored) parts.push(t('title.notMonitored'));
   return {
+    kind: 'album',
     shape: 'square',
     title: album.title,
     artwork: album.artworkUrl,
