@@ -25,6 +25,7 @@ function fileIn(path: string): PendingFileRow {
     path,
     state: 'new',
     reason: null,
+    firstSeenAt: new Date(0),
   };
 }
 

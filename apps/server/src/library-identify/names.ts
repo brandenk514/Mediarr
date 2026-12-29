@@ -6,7 +6,7 @@
  *   {tmdb-603}   [tmdbid-603]   [tmdbid=603]
  *   {imdb-tt0133093}   [imdbid-tt0133093]   [imdbid=tt0133093]
  *
- * in any case. The first id of a kind wins — a name carrying several is not
+ * and [tmdb-603], as Sonarr and Radarr name folders for Emby, in any case. The first id of a kind wins — a name carrying several is not
  * ambiguous about which id it carries, only about the tag form. The IMDb
  * rule is the one the TMDB client enforces (#687 review): one pattern the
  * names and the NFO read with and the client sends with, so a tag the
@@ -39,11 +39,20 @@ const TMDB_PATTERNS: readonly RegExp[] = [
   /\{tmdb-(\d+)\}/i,
   /\[tmdbid-(\d+)\]/i,
   /\[tmdbid=(\d+)\]/i,
+  // Any other mix, such as Emby's [tmdb-603].
+  /[{[]tmdb(?:id)?[-=](\d+)[}\]]/i,
+];
+const TVDB_PATTERNS: readonly RegExp[] = [
+  /\{tvdb-(\d+)\}/i,
+  /\[tvdbid-(\d+)\]/i,
+  /\[tvdbid=(\d+)\]/i,
+  /[{[]tvdb(?:id)?[-=](\d+)[}\]]/i,
 ];
 const IMDb_PATTERNS: readonly RegExp[] = [
   /\{imdb-(tt\d+)\}/i,
   /\[imdbid-(tt\d+)\]/i,
   /\[imdbid=(tt\d+)\]/i,
+  /[{[]imdb(?:id)?[-=](tt\d+)[}\]]/i,
 ];
 
 /** The largest id the movies table holds (an integer column). */
@@ -96,4 +105,15 @@ export function parseNameIds(names: readonly (string | null)[]): NameIds {
     if (tmdbId !== null && imdbId !== null) break;
   }
   return { tmdbId, imdbId };
+}
+
+/** An id of TheTVDB, which Sonarr puts in the names of series folders (#641). */
+export const TVDB_ID_PATTERN = /^[1-9]\d{0,9}$/;
+
+/** The ids in the name of a series folder. */
+export function parseSeriesIds(name: string): NameIds & { tvdbId: string | null } {
+  return {
+    ...parseNameIds([name]),
+    tvdbId: firstTag(TVDB_PATTERNS, name, (value) => TVDB_ID_PATTERN.test(value)),
+  };
 }

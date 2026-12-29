@@ -10,7 +10,7 @@ import type {
   TvMetadataSearchHit,
   TvMetadataSeries,
 } from '@mediarr/shared';
-import { TvMetadataError, type TvMetadataProvider } from './types.js';
+import { TvMetadataError, type TvIdentifyProvider, type TvSeriesMatch } from './types.js';
 
 export type { TmdbFetch, TmdbFetchResponse } from '@mediarr/tmdb';
 
@@ -66,6 +66,28 @@ const searchResponseSchema = z.object({
     }),
   ),
 });
+
+const seriesMatchSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  original_name: nullableString,
+  first_air_date: nullableString,
+  origin_country: z.array(z.string()).nullish(),
+});
+const matchResponseSchema = z.object({ results: z.array(seriesMatchSchema) });
+// An id that TMDB does not know answers 200 with empty lists. An episode's id
+// is in another list, which says nothing about the folder it was read from.
+const findResponseSchema = z.object({ tv_results: z.array(seriesMatchSchema).nullish() });
+
+function toSeriesMatch(hit: z.infer<typeof seriesMatchSchema>): TvSeriesMatch {
+  return {
+    tmdbId: hit.id,
+    title: hit.name,
+    originalTitle: hit.original_name,
+    firstAiredAt: hit.first_air_date,
+    originCountries: hit.origin_country ?? [],
+  };
+}
 
 const seriesResponseSchema = z.object({
   id: z.number(),
@@ -160,7 +182,7 @@ function toPathId(value: number, name: string): number {
   return value;
 }
 
-export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider {
+export function createTmdbClient(options: TmdbClientOptions): TvIdentifyProvider {
   const transport = resolveTransport(options);
 
   async function request<T>(
@@ -190,6 +212,26 @@ export function createTmdbClient(options: TmdbClientOptions): TvMetadataProvider
         posterUrl: toImageUrl(hit.poster_path),
         firstAiredAt: hit.first_air_date,
       }));
+    },
+
+    async findSeriesByName(title: string, year: number | null): Promise<TvSeriesMatch[]> {
+      const body = await request(['search', 'tv'], matchResponseSchema, {
+        query: title,
+        page: 1,
+        ...(year === null ? {} : { first_air_date_year: year }),
+      });
+      return body.results.map(toSeriesMatch);
+    },
+
+    async findSeriesByExternalId(
+      source: 'imdb' | 'tvdb',
+      id: string,
+    ): Promise<TvSeriesMatch | null> {
+      const body = await request(['find', id], findResponseSchema, {
+        external_source: `${source}_id`,
+      });
+      const [hit] = body.tv_results ?? [];
+      return hit === undefined ? null : toSeriesMatch(hit);
     },
 
     async getSeries(tmdbId: number): Promise<TvMetadataSeries | null> {

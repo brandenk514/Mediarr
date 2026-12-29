@@ -58,7 +58,7 @@ const CODEC_NUMBERS: ReadonlySet<string> = new Set(['264', '265']);
 
 const EPISODE_WORD_PATTERN = /(?:^|[^0-9a-z])(?:episode|ep)\.?\s*(\d{1,3})/i;
 
-function baseName(path: string): string {
+export function baseName(path: string): string {
   const normalized = path.replaceAll('\\', '/');
   const segments = normalized.split('/');
   return segments[segments.length - 1] ?? '';
@@ -74,7 +74,7 @@ const MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
   'divx', 'asf', 'rmvb', '3gp',
 ]);
 
-function stripExtension(name: string): string {
+export function stripExtension(name: string): string {
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return name;
   const ext = name.slice(dot + 1).toLowerCase();

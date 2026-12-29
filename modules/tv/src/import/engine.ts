@@ -1,10 +1,11 @@
 import {
+  baseName,
   parseEpisodePath,
   parseQuality,
   parseSeriesTitle,
   type FilenameParseReason,
 } from './filename.js';
-import type { TvImportItemRow, TvImportStore } from './store.js';
+import type { TvEpisodeLinkRow, TvImportItemRow, TvImportStore } from './store.js';
 
 /**
  * TV library import engine (issue #88): turns synced media-server episode
@@ -15,8 +16,9 @@ import type { TvImportItemRow, TvImportStore } from './store.js';
  * Attribution order per item:
  *   1. series — the series-level TMDB id first (issue #278: read from the
  *      synced SERIES item — an episode item's own ProviderIds.Tmdb is its
- *      EPISODE id, which is not the series id), then exact title; created
- *      only when neither matches. With the opt-in filename→series
+ *      EPISODE id, which is not the series id), then exact title, then the
+ *      series that has the item's files already (#641: identification names
+ *      a series as TMDB does); created only when none matches. With the opt-in filename→series
  *      attribution (#98), a filename-derived title is tried before a bare
  *      create when the server reported no series.
  *   2. numbering — walker seasonNumber/episodeNumber first, then filename.
@@ -188,6 +190,16 @@ export async function runTvImport(
   const unparsed: TvImportSummary['unparsed'] = [];
   const resolved: ResolvedItem[] = [];
 
+  const pathsByTitle = new Map<string, string[]>();
+  for (const { details } of items) {
+    const title = asString(details?.seriesTitle);
+    const path = asString(details?.filePath);
+    if (title === null || path === null) continue;
+    const paths = pathsByTitle.get(title);
+    if (paths === undefined) pathsByTitle.set(title, [path]);
+    else paths.push(path);
+  }
+
   // Lookahead caches keep re-imports of the same series/season to one query.
   const seriesByTmdb = new Map<number, string | null>();
   const seriesByTitle = new Map<string, string | null>();
@@ -269,6 +281,17 @@ export async function runTvImport(
         seriesByTitle.set(seriesTitle, (await store.findSeriesByTitle(seriesTitle))?.id ?? null);
       }
       seriesId = seriesByTitle.get(seriesTitle) ?? null;
+    }
+    if (seriesId === null) {
+      const owner = await store.findSeriesByFiles(pathsByTitle.get(seriesTitle) ?? [filePath]);
+      // Two different ids are two series, whatever the files say.
+      if (
+        owner !== null &&
+        (seriesTmdbId === null || owner.tmdbId === null || owner.tmdbId === seriesTmdbId)
+      ) {
+        seriesId = owner.id;
+        seriesByTitle.set(seriesTitle, seriesId);
+      }
     }
     if (seriesId === null) {
       seriesId = (await store.createSeries({ title: seriesTitle, tmdbId: seriesTmdbId })).id;
@@ -357,7 +380,17 @@ export async function runTvImport(
     const covered = coveredByItem.get(row.mediaItemId);
     return covered !== undefined && !covered.has(episodeKey(row.seasonId, row.episodeNumber));
   });
-  await store.clearEpisodeFiles(stale.map((row) => row.id));
+  // Where the row's library file is the item's own, under whatever mount, the
+  // file goes along to the corrected rows (#641). Any other one stays.
+  const pathOfItem = new Map(resolved.map(({ item, filePath }) => [item.id, filePath]));
+  const isOwnFile = (row: TvEpisodeLinkRow): boolean =>
+    row.libraryFileId !== null &&
+    row.filePath !== null &&
+    baseName(row.filePath) === baseName(pathOfItem.get(row.mediaItemId) ?? '');
+  await store.clearEpisodeFiles(stale.filter((row) => !isOwnFile(row)).map((row) => row.id));
+  for (const row of stale.filter(isOwnFile)) {
+    await store.moveEpisodeFile(row.id, row.mediaItemId);
+  }
   const episodesUnlinked = stale.length;
 
   // Repair (issue #278): rows the old engine created carry the TMDB id of
