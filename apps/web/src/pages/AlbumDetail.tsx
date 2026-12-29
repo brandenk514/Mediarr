@@ -3,13 +3,16 @@ import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import type { MusicAlbumDetailDto } from '@mediarr/shared';
+import type { MusicAlbumDetailDto, ProgressTitleDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
 import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
+import { markTexts, TitleMarks } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { markState } from '../lib/play-time';
+import { useTitleProgress } from '../lib/progress';
 import { titleAddress } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { AlbumManage } from './AlbumManage';
@@ -18,12 +21,17 @@ import { AlbumTracks } from './AlbumTracks';
 const withFile = ({ tracks }: MusicAlbumDetailDto) =>
   tracks.filter(({ filePath }) => filePath !== null).length;
 
-function statusText(t: TFunction, detail: MusicAlbumDetailDto): string {
+function statusText(
+  t: TFunction,
+  detail: MusicAlbumDetailDto,
+  progress: ProgressTitleDto | undefined,
+): string {
   const files = withFile(detail);
   const without = detail.tracks.length - files;
   const parts = [files === 0 ? t('album.noFiles') : t('title.inLibrary')];
   if (files > 0 && without > 0) parts.push(t('album.withoutFile', { count: without }));
   if (!detail.album.monitored) parts.push(t('title.notMonitored'));
+  parts.unshift(...markTexts(t, 'album', markState(progress)));
   return parts.join(' · ');
 }
 
@@ -89,6 +97,8 @@ export default function AlbumDetail({ onUnknown }: { onUnknown: () => void }) {
     queryFn: () => api.musicAlbumDetail(id),
   });
   const detail = query.data;
+  const progress = useTitleProgress('album', id);
+  const marks = markState(progress.data);
   useFollowGets('music');
   const get = useGetButton({ module: 'music', id, name: detail?.album.title ?? '' }, 'accent');
   const isMissing =
@@ -105,7 +115,14 @@ export default function AlbumDetail({ onUnknown }: { onUnknown: () => void }) {
           shape: 'square',
           action: isMissing && get.button,
           actionNote: isMissing && get.note,
-          status: statusText(t, detail),
+          marks: marks?.hasFile && (
+            <TitleMarks
+              title={{ type: 'album', id }}
+              name={detail.album.title}
+              state={marks}
+            />
+          ),
+          status: statusText(t, detail, progress.data),
           overview: null,
           facts: [
             detail.artistName,

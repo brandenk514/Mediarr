@@ -133,7 +133,7 @@ beforeEach(() => {
   vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
   vi.mocked(api.movieQualityProfiles).mockResolvedValue([]);
   vi.mocked(api.wantedGets).mockResolvedValue({ items: [] });
-  vi.mocked(api.home).mockResolvedValue({ featured: null, rows: [], needsMediaServer: false });
+  vi.mocked(api.home).mockResolvedValue({ featured: null, rows: [], continue: { failed: false, items: [] }, needsMediaServer: false });
   vi.mocked(api.search).mockResolvedValue({ results: [], truncated: false });
 });
 
@@ -427,7 +427,7 @@ describe('titles that are not in the library, on the other pages', () => {
   it('come after the series and movies on Home', async () => {
     const item = { kind: 'movie' as const, id: 'm', title: 'Nosferatu', year: 1922, creator: null, artworkUrl: null, posterUrl: null };
     vi.mocked(api.home).mockResolvedValue({
-      featured: null, needsMediaServer: false,
+      featured: null, continue: { failed: false, items: [] }, needsMediaServer: false,
       rows: [
         { id: 'recent-movies', failed: false, items: [item] },
         { id: 'recent-albums', failed: false, items: [{ ...item, kind: 'album' }] },

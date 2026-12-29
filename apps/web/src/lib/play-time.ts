@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import type { ProgressTitleDto } from '@mediarr/shared';
 
 /** "15:00", or "1:02:09" from an hour on. */
 export function clockText(ms: number): string {
@@ -11,12 +12,26 @@ export function clockText(ms: number): string {
     : `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`;
 }
 
-/** "12 min left"; null when the length or the position is unknown. */
+/** "12 min left" or "1 h 5 min left"; null when the length or the position is unknown. */
 export function timeLeftText(
   t: TFunction,
   state: { positionMs: number | null; durationMs: number | null } | undefined,
 ): string | null {
   if (state === undefined || state.positionMs === null || state.durationMs === null) return null;
   const left = Math.max(1, Math.round((state.durationMs - state.positionMs) / 60_000));
-  return t('play.timeLeft', { minutes: left });
+  const hours = Math.floor(left / 60);
+  const minutes = left % 60;
+  if (hours === 0) return t('play.timeLeft', { minutes });
+  return minutes === 0
+    ? t('play.hoursLeft', { hours })
+    : t('play.hoursAndMinutesLeft', { hours, minutes });
+}
+
+/** What the marks of a movie, an album or a book go by. */
+export function markState(
+  progress: ProgressTitleDto | undefined,
+): (Pick<ProgressTitleDto, 'played' | 'notInterested' | 'hasFile'> & { isStarted: boolean }) | undefined {
+  if (progress === undefined) return undefined;
+  const { positionMs, place, played, notInterested, hasFile } = progress;
+  return { played, notInterested, hasFile, isStarted: positionMs !== null || place !== null };
 }

@@ -106,9 +106,25 @@ export interface ContinueEntry {
 export interface TitleProgress {
   state: ProgressState | null;
   notInterested: boolean;
+  hasFile: boolean;
 }
 
-export interface SeriesProgress {
+/** A series as a whole (#614). */
+export interface SeriesOverview {
+  /** Every episode with a file is played. Specials count only when there is nothing else. */
+  played: boolean;
+  hasFile: boolean;
+  current: ContinueEntry | null;
+  /** `current`, or else the first episode that can play, unplayed ones first. */
+  play: ProgressEpisodeDto | null;
+}
+
+export interface LookedUp {
+  state: ProgressState | null;
+  canPlay: boolean;
+}
+
+export interface SeriesProgress extends Omit<SeriesOverview, 'current'> {
   notInterested: boolean;
   current: ProgressEpisodeDto | null;
   episodes: { episodeId: string; state: ProgressState }[];
@@ -141,6 +157,14 @@ export interface ProgressStore {
   /** Null when there is no such title. */
   title(userId: string, title: ProgressTitle): Promise<TitleProgress | null>;
   series(userId: string, seriesId: string): Promise<SeriesProgress | null>;
+  /** By id. A title that does not exist has no state and cannot play. */
+  lookUp(
+    userId: string,
+    type: ProgressTitleType,
+    ids: readonly string[],
+  ): Promise<Map<string, LookedUp>>;
+  /** By id, without the series that have no file. */
+  overviews(userId: string, seriesIds: readonly string[]): Promise<Map<string, SeriesOverview>>;
   /** The latest first; a title that has no file is left out. */
   toContinue(userId: string, types: ReadonlySet<ContinueEntry['title']['type']>): Promise<ContinueEntry[]>;
   /** The ids of the titles the user is not interested in. */
@@ -434,10 +458,13 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
   }
 
   /**
-   * Per series, the unfinished episode played last. With `seriesId`, of that
-   * one, also when the user is not interested in it.
+   * Per series, the unfinished episode played last. With `seriesIds`, of
+   * those, also when the user is not interested in them.
    */
-  async function startedEpisodes(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
+  async function startedEpisodes(
+    userId: string,
+    seriesIds?: readonly string[],
+  ): Promise<ContinueEntry[]> {
     const rows = await db
       .select({ seriesId: tvSeasons.seriesId, episode: EPISODE, state: STATE })
       .from(titleProgress)
@@ -448,7 +475,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           eq(titleProgress.userId, userId),
           isNotNull(titleProgress.positionMs),
           tvEpisodeHasFile(),
-          seriesId === undefined
+          seriesIds === undefined
             ? notExists(
                 db
                   .select({ id: titleNotInterested.id })
@@ -460,7 +487,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
                     ),
                   ),
               )
-            : eq(tvSeasons.seriesId, seriesId),
+            : inArray(tvSeasons.seriesId, [...seriesIds]),
         ),
       )
       // Marking a series gives its episodes the same time: then the first one, specials last.
@@ -508,7 +535,10 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
    * it has a file. Specials are not part of the order. When a whole season was
    * marked at once, its last episode counts as the one finished last.
    */
-  async function nextEpisodes(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
+  async function nextEpisodes(
+    userId: string,
+    seriesIds?: readonly string[],
+  ): Promise<ContinueEntry[]> {
     const rows = await db.execute<{
       series_id: string;
       id: string;
@@ -532,13 +562,13 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           and ${titleProgress.playedAt} is not null
           and ${tvSeasons.seasonNumber} > 0
           and ${
-            seriesId === undefined
+            seriesIds === undefined
               ? sql`not exists (
                   select 1 from ${titleNotInterested}
                   where ${titleNotInterested.userId} = ${userId}
                     and ${titleNotInterested.seriesId} = ${tvSeasons.seriesId}
                 )`
-              : eq(tvSeasons.seriesId, seriesId)
+              : inArray(tvSeasons.seriesId, [...seriesIds])
           }
         order by ${tvSeasons.seriesId}, ${titleProgress.playedAt} desc,
           ${tvSeasons.seasonNumber} desc, ${EPISODE_ORDER} desc, ${EPISODE_TEXT} desc
@@ -585,16 +615,84 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
   const latestFirst = (a: ContinueEntry, b: ContinueEntry) => b.at.getTime() - a.at.getTime();
 
   /** One entry per series: the episode started last, or else the next one. */
-  async function seriesToContinue(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
+  async function seriesToContinue(
+    userId: string,
+    seriesIds?: readonly string[],
+  ): Promise<ContinueEntry[]> {
     const [started, next] = await Promise.all([
-      startedEpisodes(userId, seriesId),
-      nextEpisodes(userId, seriesId),
+      startedEpisodes(userId, seriesIds),
+      nextEpisodes(userId, seriesIds),
     ]);
     const entries = new Map<string, ContinueEntry>();
     for (const entry of [...started, ...next]) {
       if (!entries.has(entry.title.id)) entries.set(entry.title.id, entry);
     }
     return [...entries.values()];
+  }
+
+  async function overviews(
+    userId: string,
+    seriesIds: readonly string[],
+  ): Promise<Map<string, SeriesOverview>> {
+    if (seriesIds.length === 0) return new Map();
+    const isPlayed = sql`${titleProgress.playedAt} is not null`;
+    const isRegular = sql`${tvSeasons.seasonNumber} > 0`;
+    const ofUser = and(
+      eq(titleProgress.episodeId, tvEpisodes.id),
+      eq(titleProgress.userId, userId),
+    );
+    const withFile = and(inArray(tvSeasons.seriesId, [...seriesIds]), tvEpisodeHasFile());
+    const [counts, first, toContinue] = await Promise.all([
+      db
+        .select({
+          id: tvSeasons.seriesId,
+          // Null without a regular episode: then the specials decide.
+          played: sql<boolean>`coalesce(bool_and(${isPlayed}) filter (where ${isRegular}), bool_and(${isPlayed}))`,
+        })
+        .from(tvEpisodes)
+        .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+        .leftJoin(titleProgress, ofUser)
+        .where(withFile)
+        .groupBy(tvSeasons.seriesId),
+      db
+        .selectDistinctOn([tvSeasons.seriesId], { id: tvSeasons.seriesId, episode: EPISODE })
+        .from(tvEpisodes)
+        .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+        .leftJoin(titleProgress, ofUser)
+        .where(and(withFile, isNotNull(tvEpisodes.filePath)))
+        .orderBy(
+          asc(tvSeasons.seriesId),
+          desc(isRegular),
+          asc(isPlayed),
+          asc(tvSeasons.seasonNumber),
+          EPISODE_ORDER,
+          EPISODE_TEXT,
+        ),
+      seriesToContinue(userId, seriesIds),
+    ]);
+    const firsts = new Map(first.map(({ id, episode }) => [id, episode]));
+    const currents = new Map(toContinue.map((entry) => [entry.title.id, entry]));
+    return new Map(
+      counts.map(({ id, played }) => {
+        const current = currents.get(id) ?? null;
+        const play = current?.episode ?? firsts.get(id) ?? null;
+        return [id, { played, hasFile: true, current, play }];
+      }),
+    );
+  }
+
+  /** Those of the titles whose file a player of Mediarr can open: so far video only. */
+  async function playable(type: ProgressTitleType, ids: readonly string[]): Promise<Set<string>> {
+    if (type !== 'episode' && type !== 'movie') return new Set();
+    const [table, hasFile] =
+      type === 'episode'
+        ? ([tvEpisodes, tvEpisodeHasFile()] as const)
+        : ([movies, movieHasFile()] as const);
+    const rows = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(and(inArray(table.id, [...ids]), isNotNull(table.filePath), hasFile));
+    return new Set(rows.map((row) => row.id));
   }
 
   async function startedMovies(userId: string): Promise<ContinueEntry[]> {
@@ -771,12 +869,16 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         states(db, userId, title.type, [title.id]),
         flaggedAt(db, userId, flagOf(title, known.seriesId)),
       ]);
-      return { state: found.get(title.id) ?? null, notInterested: flagged !== null };
+      return {
+        state: found.get(title.id) ?? null,
+        notInterested: flagged !== null,
+        hasFile: known.hasFile,
+      };
     },
 
     async series(userId, seriesId) {
       if ((await find(db, { type: 'series', id: seriesId })) === null) return null;
-      const [rows, flagged, current] = await Promise.all([
+      const [rows, flagged, found] = await Promise.all([
         db
           .select({ episodeId: tvEpisodes.id, state: STATE })
           .from(titleProgress)
@@ -784,14 +886,30 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
           .where(and(eq(titleProgress.userId, userId), eq(tvSeasons.seriesId, seriesId))),
         flaggedAt(db, userId, { type: 'series', id: seriesId }),
-        seriesToContinue(userId, seriesId),
+        overviews(userId, [seriesId]),
       ]);
+      const overview = found.get(seriesId);
       return {
         notInterested: flagged !== null,
-        current: current[0]?.episode ?? null,
+        played: overview?.played ?? false,
+        hasFile: overview !== undefined,
+        current: overview?.current?.episode ?? null,
+        play: overview?.play ?? null,
         episodes: rows.filter(({ state }) => state.playedAt !== null || isInTheMiddle(state)),
       };
     },
+
+    async lookUp(userId, type, ids) {
+      const [found, canPlay] = await Promise.all([
+        states(db, userId, type, ids),
+        playable(type, ids),
+      ]);
+      return new Map(
+        ids.map((id) => [id, { state: found.get(id) ?? null, canPlay: canPlay.has(id) }]),
+      );
+    },
+
+    overviews,
 
     async toContinue(userId, types) {
       const entries = await Promise.all([

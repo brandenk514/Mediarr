@@ -81,7 +81,7 @@ beforeEach(() => {
   vi.mocked(api.startPlayback).mockResolvedValue(sessionFixture('s1'));
   vi.mocked(api.endPlayback).mockResolvedValue(undefined);
   vi.mocked(api.titleProgress).mockResolvedValue(NO_PROGRESS);
-  vi.mocked(api.seriesProgress).mockResolvedValue({ notInterested: false, current: null, episodes: [] });
+  vi.mocked(api.seriesProgress).mockResolvedValue({ notInterested: false, hasFile: true, played: false, current: null, play: null, episodes: [] });
   vi.mocked(api.reportProgress).mockResolvedValue({ applied: true, state: NO_PROGRESS });
 });
 
@@ -130,8 +130,10 @@ describe('Play in the pop-up of a series', () => {
   it('starts the current episode, or any that has a file', async () => {
     const { episodeId: id, ...rest } = SEASON.episodes[1]!;
     vi.mocked(api.seriesProgress).mockResolvedValue({
-      notInterested: false,
+      notInterested: false, hasFile: true,
       current: { id, ...rest },
+      play: { id, ...rest },
+      played: false,
       episodes: [{ ...NO_PROGRESS, episodeId: id, positionMs: 60_000, durationMs: 600_000 }],
     });
     const user = openAt('/tv/series/show');

@@ -9,8 +9,11 @@ import type {
   HomeTitleDto,
 } from '@mediarr/shared';
 import { buttonClass } from '../components/Button';
+import { ContinueRow } from '../components/ContinueRow';
 import { InfoIcon } from '../components/icons';
-import { PosterTile, type TileShape } from '../components/PosterTile';
+import { LibraryTile } from '../components/LibraryTile';
+import { PlayLink } from '../components/PlayLink';
+import type { TileShape } from '../components/PosterTile';
 import { DiscoverRow } from '../components/DiscoverRow';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TileRow } from '../components/TileRow';
@@ -19,7 +22,9 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { DISCOVER_PATH, isNew, useTrending } from '../lib/discover';
 import { usePageTitle } from '../lib/page-title';
+import { timeLeftText } from '../lib/play-time';
 import { kindText, titleAddress } from '../lib/titles';
+import { watchedTitle } from '../lib/watch';
 
 const ROW_SHAPE: Record<HomeRowId, TileShape> = {
   'recent-series': 'wide',
@@ -41,20 +46,31 @@ function rowText(t: TFunction, id: HomeRowId): { title: string; error: string } 
   }
 }
 
-function facts(t: TFunction, { kind, year, seasons, resolution }: HomeFeaturedDto): string[] {
+function facts(
+  t: TFunction,
+  { kind, year, seasons, resolution, play }: HomeFeaturedDto,
+): string[] {
   const parts = [kindText(t, kind, year)];
   if (seasons) parts.push(t('home.featured.seasons', { count: seasons }));
   if (resolution !== null) parts.push(resolution);
+  if (play?.episode) {
+    const { seasonNumber: season, episodeNumber: episode } = play.episode;
+    parts.push(t('play.episode', { season, episode }));
+  }
+  const timeLeft = timeLeftText(t, play ?? undefined);
+  if (timeLeft !== null) parts.push(timeLeft);
   return parts;
 }
 
 /**
- * The newest title, across the top of the page and under the navigation. The
+ * The title to go on with, or else the newest, across the top of the page and under the navigation. The
  * layers over the picture keep the text readable whatever the picture is: one
  * behind the navigation, one behind the text, and one that ends in the page.
  */
 function Featured({ title }: { title: HomeFeaturedDto }) {
   const { t } = useTranslation();
+  const { play } = title;
+  const watched = play && watchedTitle(title.kind, title.id, play.episode);
   return (
     <section
       data-under-nav
@@ -72,20 +88,30 @@ function Featured({ title }: { title: HomeFeaturedDto }) {
       <div className="absolute inset-0 bg-linear-to-t from-canvas via-canvas/75 to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:to-transparent" />
       <div className="absolute inset-x-0 bottom-0 h-1/3 bg-linear-to-t from-canvas to-transparent" />
       <div className="relative max-w-140 min-w-0 space-y-4">
-        <h1 className="line-clamp-3 text-[clamp(2.25rem,5.4vw,4.75rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
+        <h1 className="line-clamp-3 pb-[0.12em] text-[clamp(2.25rem,5.4vw,4.75rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
           {title.title}
         </h1>
         {title.overview && (
           <p className="line-clamp-2 text-lg leading-normal text-ink">{title.overview}</p>
         )}
         <p className="text-base font-semibold">{facts(t, title).join(' · ')}</p>
-        <TitleLink
-          to={titleAddress(title.kind, title.id)}
-          className={buttonClass('neutral', 'large')}
-        >
-          <InfoIcon />
-          {t('home.featured.moreInfo')}
-        </TitleLink>
+        <div className="flex flex-wrap gap-3">
+          {watched && (
+            <PlayLink
+              title={watched}
+              name={title.title}
+              isStarted={play.positionMs !== null}
+              look="main"
+            />
+          )}
+          <TitleLink
+            to={titleAddress(title.kind, title.id)}
+            className={buttonClass('neutral', 'large')}
+          >
+            <InfoIcon />
+            {t('home.featured.moreInfo')}
+          </TitleLink>
+        </div>
       </div>
     </section>
   );
@@ -119,8 +145,9 @@ function Row({
   return (
     <TileRow title={title} shape={shape}>
       {row.items.map((item) => (
-        <PosterTile
+        <LibraryTile
           key={item.id}
+          id={item.id}
           kind={item.kind}
           shape={shape}
           title={item.title}
@@ -191,7 +218,7 @@ export default function Home() {
     );
   }
 
-  const { featured, rows, needsMediaServer } = home.data;
+  const { featured, rows, needsMediaServer, continue: started } = home.data;
   if (rows.length === 0) {
     return (
       <div className="space-y-4 py-[clamp(2rem,8vw,7rem)]">
@@ -216,6 +243,14 @@ export default function Home() {
     // The rows and the picture run to both edges of the page.
     <div className="-mx-gutter space-y-9">
       {featured ? <Featured title={featured} /> : <h1 className="sr-only">{t('home.title')}</h1>}
+      {started.failed && (
+        <div className="px-gutter">
+          <ErrorState onRetry={() => void home.refetch()} isRetrying={home.isFetching}>
+            {t('home.continue.error')}
+          </ErrorState>
+        </div>
+      )}
+      {started.items.length > 0 && <ContinueRow items={started.items} />}
       {rows.filter(isVideo).map(row)}
       <SomethingNew />
       {rows.filter((other) => !isVideo(other)).map(row)}

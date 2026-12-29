@@ -3,10 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import type { TvSeriesListItemDto } from '@mediarr/shared';
 import { LibraryHeader } from '../components/LibraryHeader';
+import { LibraryTile } from '../components/LibraryTile';
 import { ListSearch } from '../components/ListSearch';
 import { EpisodeRow, MissingEpisodes } from '../components/MissingEpisodes';
 import { PagedRows } from '../components/PagedRows';
-import { PosterTile } from '../components/PosterTile';
 import { TileGrid } from '../components/TileGrid';
 import { WantedList } from '../components/WantedList';
 import { NewTitles } from '../components/DiscoverRow';
@@ -59,8 +59,9 @@ function Library() {
             {rows.map((series) => {
               const isUnmatched = series.tmdbId === null;
               return (
-                <PosterTile
+                <LibraryTile
                   key={series.id}
+                  id={series.id}
                   kind="series"
                   shape="wide"
                   title={series.title}

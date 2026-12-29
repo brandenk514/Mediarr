@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { LinkProps } from 'react-router-dom';
 import { kindText, type MediaKind } from '../lib/titles';
 import { ArtworkImage } from './ArtworkImage';
+import { CheckIcon } from './icons';
 import { MediaTypeBadge } from './MediaTypeBadge';
 import { ProgressTrack } from './ProgressBar';
 import { TitleLink } from './TitleLink';
@@ -74,6 +75,8 @@ export function PosterTile({
   captionHasKind = false,
   dimmed = false,
   progress,
+  played = false,
+  quick,
   action,
 }: Caption & {
   /** Shown as an icon on the artwork, and part of the link's name. */
@@ -89,12 +92,16 @@ export function PosterTile({
   /** The caption is something like "1927 movie", so the link's name need not add the kind. */
   captionHasKind?: boolean;
   progress?: { percent: number; of: 'watched' | 'listened' | 'read' | 'downloaded' };
+  /** The user has watched, heard or read it: a check mark on the cover. */
+  played?: boolean;
+  /** Round buttons on the cover. With a mouse, they show when it is over the tile. */
+  quick?: ReactNode;
   /** A button below the tile, such as Request. */
   action?: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
-    <div>
+    <div className="group/tile relative">
       <TitleLink
         to={to}
         state={state}
@@ -121,6 +128,14 @@ export function PosterTile({
               />
             </span>
           )}
+          {played && (
+            <span
+              aria-hidden="true"
+              className="absolute top-2 right-2 grid size-7 place-items-center rounded-full bg-good text-on-accent"
+            >
+              <CheckIcon />
+            </span>
+          )}
           <MediaTypeBadge kind={kind} aboveProgress={progress !== undefined} />
         </span>
         <span className="block px-0.5 pt-2.5 text-sm wrap-anywhere">
@@ -136,9 +151,19 @@ export function PosterTile({
             <span className="sr-only">
               {Math.round(progress.percent)}% {progress.of}
             </span>
+          )}{' '}
+          {played && (
+            <span className="sr-only">
+              {kind === 'book' ? t('marks.markedRead') : t('marks.played')}
+            </span>
           )}
         </span>
       </TitleLink>
+      {quick && (
+        <div className="absolute top-1.5 right-1.5 flex gap-1 motion-safe:transition-opacity [@media(hover:hover)]:not-focus-within:not-group-hover/tile:opacity-0">
+          {quick}
+        </div>
+      )}
       {action && <div className="mt-2 grid">{action}</div>}
     </div>
   );

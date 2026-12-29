@@ -8,6 +8,7 @@ import { PlayLink } from '../components/PlayLink';
 import { Tabs } from '../components/Tabs';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitleExtras } from '../components/TitleExtras';
+import { markTexts, TitleMarks, type MarkState } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -20,10 +21,18 @@ import { useFollowGets } from '../lib/wanted-gets';
 import { isStarted, TvEpisodes, useSeriesProgress } from './TvEpisodes';
 import { TvSeriesManage } from './TvSeriesManage';
 
+function seriesMarks(progress: ProgressSeriesDto | undefined): MarkState | undefined {
+  if (progress === undefined) return undefined;
+  const { hasFile, played, notInterested, episodes } = progress;
+  const isStarted = episodes.some(({ positionMs }) => positionMs !== null);
+  return { hasFile, played, notInterested, isStarted };
+}
+
 /** The episode that Play starts, and how much of it is left. */
-function currentText(t: TFunction, progress: ProgressSeriesDto | undefined): string | null {
-  if (!progress?.current) return null;
-  const { id, seasonNumber: season, episodeNumber: episode } = progress.current;
+function playText(t: TFunction, progress: ProgressSeriesDto | undefined): string | null {
+  // Of a series that is played, Play starts over, which says nothing about it.
+  if (!progress?.play || (progress.played && progress.current === null)) return null;
+  const { id, seasonNumber: season, episodeNumber: episode } = progress.play;
   const state = progress.episodes.find(({ episodeId }) => episodeId === id);
   return [t('play.episode', { season, episode }), timeLeftText(t, state)]
     .filter((part) => part !== null)
@@ -37,8 +46,9 @@ function statusText(
 ): string {
   const missing = series.seasons.reduce((sum, season) => sum + season.missing, 0);
   const parts = [series.stats.withFile === 0 ? t('series.noFiles') : t('title.inLibrary')];
-  const current = currentText(t, progress);
-  if (current !== null) parts.unshift(current);
+  const play = playText(t, progress);
+  if (play !== null) parts.unshift(play);
+  parts.unshift(...markTexts(t, 'series', seriesMarks(progress)));
   if (missing > 0) parts.push(t('series.missing', { count: missing }));
   if (series.tmdbId === null) parts.push(t('title.needsIdentify'));
   if (!series.monitored) parts.push(t('title.notMonitored'));
@@ -140,7 +150,8 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
   useFollowGets('tv');
 
   const progress = useSeriesProgress(id);
-  const current = progress?.current;
+  const play = progress?.play;
+  const marks = seriesMarks(progress);
 
   const extras = useTitleExtras('series', series?.tmdbId);
 
@@ -154,17 +165,20 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
           artwork: series.backdropUrlLarge,
           poster: series.posterUrl,
           trailerUrl: extras?.trailerUrl,
-          action: current && (
+          marks: marks?.hasFile && (
+            <TitleMarks title={{ type: 'series', id }} name={series.title} state={marks} />
+          ),
+          action: play && (
             <PlayLink
               title={{
                 type: 'episode',
-                id: current.id,
+                id: play.id,
                 seriesId: id,
-                seasonNumber: current.seasonNumber,
+                seasonNumber: play.seasonNumber,
               }}
               name={series.title}
-              isStarted={isStarted(progress, current.id)}
-              isMain
+              isStarted={isStarted(progress, play.id)}
+              look="main"
             />
           ),
           status: statusText(t, series, progress),

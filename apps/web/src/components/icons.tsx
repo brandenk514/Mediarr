@@ -89,6 +89,23 @@ export function WarningIcon() {
   );
 }
 
+export function CheckIcon() {
+  return (
+    <LineIcon>
+      <path d="M4 10.5L8.2 14.7L16 6" />
+    </LineIcon>
+  );
+}
+
+export function NotInterestedIcon() {
+  return (
+    <LineIcon>
+      <circle cx="10" cy="10" r="7.5" />
+      <path d="M4.8 4.8L15.2 15.2" />
+    </LineIcon>
+  );
+}
+
 export function PlayIcon() {
   return (
     <svg

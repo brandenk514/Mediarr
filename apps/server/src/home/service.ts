@@ -1,8 +1,15 @@
-import type { HomeFeaturedDto, HomeResponseDto, HomeRowId } from '@mediarr/shared';
+import type {
+  HomeContinueDto,
+  HomeFeaturedDto,
+  HomeResponseDto,
+  HomeRowId,
+} from '@mediarr/shared';
+import type { SessionData } from '../auth/sessions.js';
 import type { Logger } from '../lib/logger.js';
 import type { ModuleRegistry } from '../modules/registry.js';
 import type { ModuleVisibilityStore } from '../modules/visibility.js';
-import type { HomeEntry, HomeStore } from './store.js';
+import type { ProgressService } from '../progress/service.js';
+import type { FeaturedTitle, HomeEntry, HomeStore } from './store.js';
 
 /** The rows in the order they are shown, and the module each belongs to. */
 const ROWS = [
@@ -19,6 +26,7 @@ export interface HomeServiceDeps {
   store: HomeStore;
   registry: Pick<ModuleRegistry, 'list'>;
   visibility: Pick<ModuleVisibilityStore, 'getHidden'>;
+  progress: Pick<ProgressService, 'toContinue' | 'lookUp'>;
   /** The ids of the titles a user is not interested in (#607). */
   notInterested(userId: string): Promise<ReadonlySet<string>>;
   logger: Pick<Logger, 'error'>;
@@ -26,7 +34,7 @@ export interface HomeServiceDeps {
 
 export interface HomeService {
   /** Only an admin is told that a media server is missing: only they can add one. */
-  home(user: { userId: string; isAdmin: boolean }): Promise<HomeResponseDto>;
+  home(session: SessionData): Promise<HomeResponseDto>;
 }
 
 /**
@@ -38,7 +46,7 @@ export interface HomeService {
 function pickFeatured(
   entries: HomeEntry[],
   notInterested: ReadonlySet<string>,
-): HomeFeaturedDto | null {
+): FeaturedTitle | null {
   let newest: HomeEntry | null = null;
   for (const entry of entries) {
     if (entry.featured === null || notInterested.has(entry.featured.id)) continue;
@@ -48,11 +56,44 @@ function pickFeatured(
 }
 
 export function createHomeService(deps: HomeServiceDeps): HomeService {
+  async function toContinue(session: SessionData): Promise<HomeContinueDto> {
+    try {
+      return { failed: false, ...(await deps.progress.toContinue(ROW_LENGTH, session)) };
+    } catch (error) {
+      deps.logger.error({ err: error, row: 'continue' }, 'could not load a Home row');
+      return { failed: true, items: [] };
+    }
+  }
+
+  /** The first title to go on with that has a backdrop (#614). */
+  async function featuredToContinue({ items }: HomeContinueDto): Promise<HomeFeaturedDto | null> {
+    for (const { title, ...play } of items) {
+      if ((title.kind !== 'series' && title.kind !== 'movie') || title.artworkUrl === null) continue;
+      const featured = await deps.store.featured(title.kind, title.id);
+      if (featured !== null) return { ...featured, play };
+    }
+    return null;
+  }
+
+  async function withPlay(
+    featured: FeaturedTitle | null,
+    session: SessionData,
+  ): Promise<HomeFeaturedDto | null> {
+    if (featured === null) return null;
+    const { kind: type, id } = featured;
+    const [found] = (await deps.progress.lookUp([{ type, id }], session)).titles;
+    if (!found?.canPlay) return { ...featured, play: null };
+    const { positionMs, durationMs, place, progress, played, episode } = found;
+    return { ...featured, play: { positionMs, durationMs, place, progress, played, episode } };
+  }
+
   return {
-    async home({ userId, isAdmin }) {
-      const [hidden, notInterested] = await Promise.all([
+    async home(session) {
+      const isAdmin = session.role === 'admin';
+      const [hidden, notInterested, continued] = await Promise.all([
         deps.visibility.getHidden(),
-        deps.notInterested(userId),
+        deps.notInterested(session.userId),
+        toContinue(session),
       ]);
       const shown = new Set(
         deps.registry
@@ -73,11 +114,13 @@ export function createHomeService(deps: HomeServiceDeps): HomeService {
         }),
       );
       const filled = rows.filter((row) => row.failed || row.entries.length > 0);
+      const newest = pickFeatured(
+        rows.flatMap((row) => row.entries),
+        notInterested,
+      );
       return {
-        featured: pickFeatured(
-          rows.flatMap((row) => row.entries),
-          notInterested,
-        ),
+        featured: (await featuredToContinue(continued)) ?? (await withPlay(newest, session)),
+        continue: continued,
         rows: filled.map((row) => ({
           id: row.id,
           failed: row.failed,
