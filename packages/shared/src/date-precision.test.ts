@@ -28,6 +28,18 @@ describe('parsePreciseDate — ISO shapes', () => {
     expect(parsePreciseDate('1994')).toEqual({ date: '1994-01-01', precision: 'year' });
     expect(parsePreciseDate('994')).toBeNull();
   });
+
+  it('rejects year 0000 in every shape — Postgres keeps no year zero (#596 review)', () => {
+    // "0000-01-01" used to come back as a day the date column refuses, and
+    // a store error is not a provider error: it ended the whole refresh run
+    // and skipped every album after it.
+    expect(parsePreciseDate('0000-01-01')).toBeNull();
+    expect(parsePreciseDate('0000-06')).toBeNull();
+    expect(parsePreciseDate('April 18, 0000')).toBeNull();
+    expect(parsePreciseDate('18 April 0000')).toBeNull();
+    expect(parsePreciseDate('18.02.0000')).toBeNull();
+    expect(parsePreciseDate('18/04/0000')).toBeNull();
+  });
 });
 
 describe('parsePreciseDate — numbers and named formats', () => {
@@ -74,6 +86,24 @@ describe('parsePreciseDate — dotted dates', () => {
 
   it('refuses a dotted date whose only reading is calendar-invalid', () => {
     expect(parsePreciseDate('30.02.2026')).toBeNull();
+  });
+});
+
+describe('parsePreciseDate — slashed dates (#596 review)', () => {
+  it('reads both orderings when only one reading fits', () => {
+    // 04/18 and 18/04 can only be April 18th: the dotted rule's readings
+    // serve the slash form the same way.
+    expect(parsePreciseDate('04/18/2010')).toEqual({ date: '2010-04-18', precision: 'day' });
+    expect(parsePreciseDate('18/04/2010')).toEqual({ date: '2010-04-18', precision: 'day' });
+  });
+
+  it('refuses a slashed date whose two readings both fit', () => {
+    expect(parsePreciseDate('11/12/2026')).toBeNull();
+    expect(parsePreciseDate('01/02/2026')).toBeNull();
+  });
+
+  it('refuses a slashed date whose only reading is calendar-invalid', () => {
+    expect(parsePreciseDate('30/02/2026')).toBeNull();
   });
 });
 

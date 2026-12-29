@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { DatePrecision } from '@mediarr/shared';
 
@@ -25,8 +25,14 @@ export interface AlbumReleaseDateValues {
 }
 
 export interface MusicRefreshStore {
-  /** Every album with a MusicBrainz release-group id, in title order. */
-  listAlbumsWithReleaseGroup(): Promise<MusicRefreshRow[]>;
+  /**
+   * Every album with a MusicBrainz release-group id, in title order. With
+   * `cutoffDay` (YYYY-MM-DD, #596 review's daily scope) only the albums
+   * worth a daily look: the ones with no release date, or with one on or
+   * after the cutoff — a date in the future or a recent one can still be
+   * corrected. The albums with an older date wait for the full sweep.
+   */
+  listAlbumsWithReleaseGroup(cutoffDay?: string): Promise<MusicRefreshRow[]>;
   /**
    * Writes the release date fetched for `releaseGroupId`. False — without
    * writing — when the album no longer carries that id: a re-match during
@@ -42,14 +48,25 @@ export interface MusicRefreshStore {
 
 export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
   return {
-    async listAlbumsWithReleaseGroup() {
+    async listAlbumsWithReleaseGroup(cutoffDay) {
+      // or()/isNull() are typed undefined-only-when-empty, so the array
+      // carries that: and() drops the undefined when there is no cutoff.
+      const conditions: Array<SQL | undefined> = [isNotNull(schema.musicAlbums.releaseGroupId)];
+      if (cutoffDay !== undefined) {
+        // YYYY-MM-DD strings sort chronologically, so the bound compares
+        // directly; the dateless albums are always in scope.
+        conditions.push(
+          or(isNull(schema.musicAlbums.firstReleaseDate), gte(schema.musicAlbums.firstReleaseDate, cutoffDay)),
+        );
+      }
       const rows = await db
         .select({
           id: schema.musicAlbums.id,
           releaseGroupId: schema.musicAlbums.releaseGroupId,
         })
         .from(schema.musicAlbums)
-        .where(isNotNull(schema.musicAlbums.releaseGroupId))
+        // and()/or() are typed undefined-only-when-empty; every condition is a literal.
+        .where(and(...conditions) as SQL)
         .orderBy(schema.musicAlbums.title);
       // The isNotNull filter can't narrow the Drizzle row type; the JS
       // filter both enforces it and gives TS the non-null release-group id.

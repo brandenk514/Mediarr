@@ -6,7 +6,7 @@ import type {
   MusicReleaseGroupRef,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
-import { MusicMetadataError, type MusicMetadataProvider } from './types.js';
+import { type MusicAlbumOptions, MusicMetadataError, type MusicMetadataProvider } from './types.js';
 
 /**
  * MusicBrainz + Cover Art Archive metadata client — the music metadata
@@ -516,6 +516,10 @@ export function createMusicBrainzClient(
             disambiguation: toNullableString(group.disambiguation),
             primaryType: toNullableString(group['primary-type']),
             firstReleaseYear: toYear(group['first-release-date']),
+            // The full date, not just the year (#596 review): add_artist
+            // stores it as it comes, so a new title carries a date the
+            // calendar can place without waiting for the next refresh.
+            firstReleaseDate: toNullableString(group['first-release-date']),
           });
         }
         if (page.length === 0 || offset + page.length >= body['release-group-count']) {
@@ -524,15 +528,22 @@ export function createMusicBrainzClient(
       }
     },
 
-    async getAlbum(releaseGroupId: string): Promise<MusicAlbumMetadata | null> {
+    async getAlbum(
+      releaseGroupId: string,
+      options: MusicAlbumOptions = {},
+    ): Promise<MusicAlbumMetadata | null> {
       const mbid = toPathMbid(releaseGroupId, 'release-group MBID');
       const url = buildMbUrl(['release-group', mbid], { inc: 'releases' });
       const body = await request(url, releaseGroupSchema);
       // Cover art is best-effort (documented above): a CASA miss or outage
-      // degrades to null, never a failed lookup.
-      const coverArtUrl = await cachedFrontCoverUrl(
-        buildCasaUrl(['release-group', mbid]),
-      );
+      // degrades to null, never a failed lookup. The refresh (#596 review)
+      // asks for the group without it — it throws the cover away, and at
+      // the one-per-second throttle that extra request is what turns a
+      // large sweep into hours.
+      const coverArtUrl =
+        options.includeCoverArt === false
+          ? null
+          : await cachedFrontCoverUrl(buildCasaUrl(['release-group', mbid]));
       return {
         releaseGroupId: body.id,
         title: body.title,

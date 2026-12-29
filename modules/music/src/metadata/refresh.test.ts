@@ -195,3 +195,103 @@ describe('runMusicMetadataRefresh — failure isolation', () => {
     expect(summary).toMatchObject({ albumsRefreshed: 1, albumsUpdated: 0 });
   });
 });
+
+describe("runMusicMetadataRefresh — the review's run-shape rules (#596)", () => {
+  it('leaves the cover art out — the refresh throws it away', async () => {
+    // The CASA request would double the throttle-bound cost of a large
+    // sweep for a value the refresh discards (#596 review).
+    const store = fakeStore({ albums: [albumRow()] });
+    const getAlbum = vi.fn(async () => meta());
+    await runMusicMetadataRefresh(store, fakeProvider(getAlbum));
+
+    expect(getAlbum).toHaveBeenCalledWith('group-1', { includeCoverArt: false });
+  });
+
+  it('forwards the daily cutoff to the store', async () => {
+    // The daily scope (#596 review): the cutoff narrows the list to the
+    // albums worth a daily look — dateless, or dated on/after the cutoff.
+    const store = fakeStore();
+    await runMusicMetadataRefresh(store, fakeProvider(async () => meta()), {
+      cutoffDay: '2026-12-01',
+    });
+
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith('2026-12-01');
+  });
+
+  it('asks for every album when there is no cutoff — the full sweep', async () => {
+    const store = fakeStore();
+    await runMusicMetadataRefresh(store, fakeProvider(async () => meta()));
+
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith(undefined);
+  });
+
+  it('stops the run after three provider-down answers in a row, skipping the rest', async () => {
+    // The identify job's #687 rule: while the provider cannot be reached,
+    // every further album would fail the same way. The rest wait for the
+    // next run.
+    const store = fakeStore({
+      albums: [
+        albumRow({ id: 'a1', releaseGroupId: 'g1' }),
+        albumRow({ id: 'a2', releaseGroupId: 'g2' }),
+        albumRow({ id: 'a3', releaseGroupId: 'g3' }),
+        albumRow({ id: 'a4', releaseGroupId: 'g4' }),
+      ],
+    });
+    const getAlbum = vi.fn(async (releaseGroupId: string) => {
+      if (releaseGroupId !== 'g4') throw new MusicMetadataError('timeout');
+      return meta({ releaseGroupId: 'g4', firstReleaseDate: '2020-01-01' });
+    });
+    const summary = await runMusicMetadataRefresh(store, fakeProvider(getAlbum));
+
+    expect(getAlbum).toHaveBeenCalledTimes(3);
+    expect(summary.albumsScanned).toBe(3);
+    expect(summary.endedReason).toBe('timeout');
+    expect(store.state.updates).toEqual([]);
+  });
+
+  it('does not stop on a per-album reason even three times — only provider-down answers count', async () => {
+    const store = fakeStore({
+      albums: [
+        albumRow({ id: 'a1', releaseGroupId: 'g1' }),
+        albumRow({ id: 'a2', releaseGroupId: 'g2' }),
+        albumRow({ id: 'a3', releaseGroupId: 'g3' }),
+      ],
+    });
+    const getAlbum = vi.fn(async () => {
+      throw new MusicMetadataError('not_found');
+    });
+    const summary = await runMusicMetadataRefresh(store, fakeProvider(getAlbum));
+
+    expect(getAlbum).toHaveBeenCalledTimes(3);
+    expect(summary.albumsFailed).toBe(3);
+    expect(summary.endedReason).toBeUndefined();
+  });
+
+  it('stops between albums when the shutdown signal aborts, keeping a partial summary', async () => {
+    // SIGTERM (#596 review): the run stops between two albums instead of
+    // holding its worker through a whole sweep. The albums not asked keep
+    // their dates.
+    const store = fakeStore({
+      albums: [
+        albumRow({ id: 'a1', releaseGroupId: 'g1' }),
+        albumRow({ id: 'a2', releaseGroupId: 'g2' }),
+      ],
+    });
+    const controller = new AbortController();
+    const getAlbum = vi.fn(async (releaseGroupId: string) => {
+      if (releaseGroupId === 'g1') {
+        controller.abort(); // the shutdown lands during the first album
+        return meta({ releaseGroupId: 'g1', firstReleaseDate: '2020-01-01' });
+      }
+      return meta({ releaseGroupId: 'g2', firstReleaseDate: '2021-01-01' });
+    });
+    const summary = await runMusicMetadataRefresh(store, fakeProvider(getAlbum), {
+      signal: controller.signal,
+    });
+
+    expect(getAlbum).toHaveBeenCalledTimes(1);
+    expect(summary.albumsScanned).toBe(1);
+    expect(summary.albumsUpdated).toBe(1);
+    expect(store.state.updates.map((update) => update.albumId)).toEqual(['a1']);
+  });
+});

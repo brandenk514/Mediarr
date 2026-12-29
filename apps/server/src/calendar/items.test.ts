@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { TvCalendarEpisodeRow } from '@mediarr/module-tv';
 import {
-  calendarMovieReleaseDate,
   toBookCalendarItem,
-  toMovieCalendarItem,
+  toBookWorkCalendarItem,
+  toMovieCalendarItems,
   toMusicCalendarItem,
   toTvCalendarItem,
   type CalendarBookRow,
+  type CalendarBookWorkRow,
   type CalendarMovieRow,
   type CalendarMusicRow,
 } from './items.js';
 
 const NOW = new Date('2026-12-29T12:00:00.000Z');
+/** A window wide enough that the date's status rule, not the window, decides. */
+const ANY_WINDOW = { startDay: '2000-01-01', endDay: '2099-12-31' };
 
 function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEpisodeRow {
   return {
@@ -28,6 +31,8 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     filePath: null,
     libraryFileGone: false,
     quality: null,
+    seriesPosterUrl: null,
+    seriesBackdropPath: null,
     ...overrides,
   };
 }
@@ -74,6 +79,19 @@ function editionRow(overrides: Partial<CalendarBookRow> = {}): CalendarBookRow {
   };
 }
 
+/** A tracked book without editions, as the calendar's book-work query selects it. */
+function bookWorkRow(overrides: Partial<CalendarBookWorkRow> = {}): CalendarBookWorkRow {
+  return {
+    bookId: 'book-1',
+    title: 'Moby-Dick',
+    authorName: 'Herman Melville',
+    publishDate: '2027-01-01',
+    publishPrecision: 'day',
+    missing: true,
+    ...overrides,
+  };
+}
+
 describe('toTvCalendarItem (#596 — the status rule)', () => {
   it('answers in_library for an episode with a file, whatever its date', () => {
     const item = toTvCalendarItem(
@@ -104,21 +122,37 @@ describe('toTvCalendarItem (#596 — the status rule)', () => {
     expect(item?.status).toBe('missing');
   });
 
-  it('leaves out a special nobody monitors — specials are never missing (#510)', () => {
+  it('keeps an aired special as untracked — the TV calendar lists it (#596 review)', () => {
+    // The review (#596): the wanted sweep leaves specials out (#297), so the
+    // missing rule cannot claim them — but GET /modules/tv/calendar lists
+    // them. They stay, with a status saying Mediarr is not looking for them.
     const special = episodeRow({
       seasonNumber: 0,
       monitored: false,
       airDate: new Date('2026-01-01T00:00:00.000Z'),
     });
-    expect(toTvCalendarItem(special, NOW)).toBeNull();
+    expect(toTvCalendarItem(special, NOW)?.status).toBe('untracked');
   });
 
-  it('leaves out an unmonitored aired episode without a file', () => {
+  it('answers untracked for an aired, monitored special too', () => {
+    // A special nobody can unmonitor (#297): the season-0 check, not the
+    // monitored flag, is what keeps it out of the missing rule.
+    const special = episodeRow({
+      seasonNumber: 0,
+      monitored: true,
+      airDate: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    expect(toTvCalendarItem(special, NOW)?.status).toBe('untracked');
+  });
+
+  it('answers untracked for an unmonitored aired episode without a file', () => {
+    // The store's window query leaves these out, so the mapper only meets
+    // one from another source — and answers the honest "not tracked".
     const unmonitored = episodeRow({
       monitored: false,
       airDate: new Date('2026-01-01T00:00:00.000Z'),
     });
-    expect(toTvCalendarItem(unmonitored, NOW)).toBeNull();
+    expect(toTvCalendarItem(unmonitored, NOW)?.status).toBe('untracked');
   });
 
   it('falls back to the series title when the episode has none', () => {
@@ -136,98 +170,195 @@ describe('toTvCalendarItem (#596 — the status rule)', () => {
   });
 });
 
-describe('calendarMovieReleaseDate (#596 — which of the three dates)', () => {
-  it('places a movie on its earliest date and reports which one', () => {
-    expect(
-      calendarMovieReleaseDate(movieRow({ physicalReleaseDate: '1999-10-05' })),
-    ).toEqual({ date: '1999-03-31', releaseDateType: 'theatrical' });
-    expect(
-      calendarMovieReleaseDate(movieRow({ theatricalReleaseDate: null })),
-    ).toEqual({ date: '1999-08-03', releaseDateType: 'digital' });
+describe('toTvCalendarItem — the series identity and artwork (#596 review)', () => {
+  it('carries the series id the calendar page opens', () => {
+    // The calendar page (#597) opens /tv/series/{id}, and two series may
+    // share a title — so the entry carries the id, not just the title.
+    const item = toTvCalendarItem(
+      episodeRow({ seriesId: 'series-42', seriesTitle: 'Sherlock Holmes' }),
+      NOW,
+    );
+    expect(item?.seriesId).toBe('series-42');
+    expect(item?.seriesTitle).toBe('Sherlock Holmes');
   });
 
-  it('lets the cinema date win a tie', () => {
-    expect(
-      calendarMovieReleaseDate(movieRow({ digitalReleaseDate: '1999-03-31' })),
-    ).toEqual({ date: '1999-03-31', releaseDateType: 'theatrical' });
+  it('carries the series poster and backdrop for an episode without a still', () => {
+    // As the missing list (#593) has them: an episode with no still shows
+    // its series' artwork instead of a blank tile.
+    const item = toTvCalendarItem(
+      episodeRow({
+        stillUrl: null,
+        seriesPosterUrl: 'https://example/poster.jpg',
+        seriesBackdropPath: '/h2VaBw9Gm1LvVsnzvkTC0DRk9qq.jpg',
+      }),
+      NOW,
+    );
+    expect(item?.stillUrl).toBeNull();
+    expect(item?.seriesPosterUrl).toBe('https://example/poster.jpg');
+    expect(item?.seriesBackdropUrl).not.toBeNull();
   });
 
-  it('answers null when TMDB knows no date at all — no day to place on', () => {
-    expect(
-      calendarMovieReleaseDate(
-        movieRow({
-          theatricalReleaseDate: null,
-          digitalReleaseDate: null,
-          physicalReleaseDate: null,
-        }),
-      ),
-    ).toBeNull();
+  it('leaves the backdrop null when the series has no backdrop path', () => {
+    const item = toTvCalendarItem(
+      episodeRow({ stillUrl: null, seriesPosterUrl: null, seriesBackdropPath: null }),
+      NOW,
+    );
+    expect(item?.seriesPosterUrl).toBeNull();
+    expect(item?.seriesBackdropUrl).toBeNull();
   });
 });
 
-describe('toMovieCalendarItem (#596)', () => {
+describe('toMovieCalendarItems (#596 — the status rule)', () => {
   it('answers not_out_yet for a future release date', () => {
-    const item = toMovieCalendarItem(
+    const items = toMovieCalendarItems(
       movieRow({
         theatricalReleaseDate: '2027-03-31',
         digitalReleaseDate: null,
         physicalReleaseDate: null,
       }),
       NOW,
+      ANY_WINDOW,
     );
-    expect(item?.status).toBe('not_out_yet');
-    expect(item?.releaseDateType).toBe('theatrical');
-    expect(item?.date).toBe('2027-03-31');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      status: 'not_out_yet',
+      releaseDateType: 'theatrical',
+      date: '2027-03-31',
+    });
   });
 
   it('answers in_library for a movie with a file, however recent its date', () => {
-    const item = toMovieCalendarItem(
-      movieRow({ hasFile: true, theatricalReleaseDate: '2026-12-28' }),
+    const items = toMovieCalendarItems(
+      movieRow({
+        hasFile: true,
+        theatricalReleaseDate: '2026-12-28',
+        digitalReleaseDate: null,
+        physicalReleaseDate: null,
+      }),
       NOW,
+      ANY_WINDOW,
     );
-    expect(item?.status).toBe('in_library');
+    expect(items).toHaveLength(1);
+    expect(items[0]?.status).toBe('in_library');
   });
 
   it('answers missing once the released rule (#519) counts it released', () => {
-    const item = toMovieCalendarItem(
-      movieRow({ theatricalReleaseDate: '2026-01-01' }),
+    const items = toMovieCalendarItems(
+      movieRow({
+        theatricalReleaseDate: '2026-01-01',
+        digitalReleaseDate: null,
+        physicalReleaseDate: null,
+      }),
       NOW,
+      ANY_WINDOW,
     );
-    expect(item?.status).toBe('missing');
+    expect(items).toHaveLength(1);
+    expect(items[0]?.status).toBe('missing');
   });
 
   it('leaves out a movie inside the availability window — the missing list owns it', () => {
     // Cinema date three days ago, no digital/physical: released on
     // theatrical + 90 days (#519), so not missing yet and not out yet.
-    const item = toMovieCalendarItem(
+    const items = toMovieCalendarItems(
       movieRow({
         theatricalReleaseDate: '2026-12-26',
         digitalReleaseDate: null,
         physicalReleaseDate: null,
       }),
       NOW,
+      ANY_WINDOW,
     );
-    expect(item).toBeNull();
+    expect(items).toEqual([]);
   });
 
   it('leaves out an unmonitored movie the rule would call missing', () => {
-    const item = toMovieCalendarItem(
-      movieRow({ monitored: false, theatricalReleaseDate: '2026-01-01' }),
+    const items = toMovieCalendarItems(
+      movieRow({
+        monitored: false,
+        theatricalReleaseDate: '2026-01-01',
+        digitalReleaseDate: null,
+        physicalReleaseDate: null,
+      }),
       NOW,
+      ANY_WINDOW,
     );
-    expect(item).toBeNull();
+    expect(items).toEqual([]);
   });
 
   it('leaves out a movie with no dates at all', () => {
-    const item = toMovieCalendarItem(
+    const items = toMovieCalendarItems(
       movieRow({
         theatricalReleaseDate: null,
         digitalReleaseDate: null,
         physicalReleaseDate: null,
       }),
       NOW,
+      ANY_WINDOW,
     );
-    expect(item).toBeNull();
+    expect(items).toEqual([]);
+  });
+});
+
+describe("toMovieCalendarItems — the review's per-date entries (#596)", () => {
+  it('gives each release date in the window its own entry', () => {
+    // The review (#596): the earliest date alone hid the later releases. A
+    // movie released in cinemas 2 months ago with a digital release 2 days
+    // ago showed as missing on the cinema date only — the digital day that
+    // mattered was hidden. Each stored date in the window gets its own
+    // entry with its releaseDateType.
+    const items = toMovieCalendarItems(
+      movieRow({
+        theatricalReleaseDate: '2026-10-29',
+        digitalReleaseDate: '2026-12-27',
+        physicalReleaseDate: null,
+      }),
+      NOW,
+      { startDay: '2026-10-01', endDay: '2027-01-31' },
+    );
+    expect(items.map((item) => [item.date, item.releaseDateType, item.status])).toEqual([
+      ['2026-10-29', 'theatrical', 'missing'],
+      ['2026-12-27', 'digital', 'missing'],
+    ]);
+    // The movie's id repeats across its entries — the DTO documents that.
+    expect(items[0]?.id).toBe('movie-1');
+    expect(items[1]?.id).toBe('movie-1');
+  });
+
+  it('shows the digital day of a movie still in its cinema window', () => {
+    // Cinema date 20 days ago is inside the 90-day availability window, so
+    // the movie is not released yet and the cinema day is no event; the
+    // digital release 10 days out is the day that matters, and it gets its
+    // own not_out_yet entry.
+    const items = toMovieCalendarItems(
+      movieRow({
+        theatricalReleaseDate: '2026-12-09',
+        digitalReleaseDate: '2027-01-08',
+        physicalReleaseDate: null,
+      }),
+      NOW,
+      { startDay: '2026-12-01', endDay: '2027-01-31' },
+    );
+    expect(items.map((item) => [item.date, item.releaseDateType, item.status])).toEqual([
+      ['2027-01-08', 'digital', 'not_out_yet'],
+    ]);
+  });
+
+  it('keeps only the dates that land inside the window', () => {
+    // The store fetches a movie when ANY of its dates lands in the window;
+    // the mapper keeps only the dates that do, so a physical release past
+    // the window's end does not get an entry inside it.
+    const items = toMovieCalendarItems(
+      movieRow({
+        theatricalReleaseDate: '2027-01-15',
+        digitalReleaseDate: '2027-06-01',
+        physicalReleaseDate: '2027-02-01',
+      }),
+      NOW,
+      { startDay: '2026-12-01', endDay: '2027-01-31' },
+    );
+    expect(items.map((item) => [item.date, item.releaseDateType])).toEqual([
+      ['2027-01-15', 'theatrical'],
+    ]);
   });
 });
 
@@ -308,5 +439,37 @@ describe('toBookCalendarItem (#596)', () => {
         NOW,
       ),
     ).toBeNull();
+  });
+});
+
+describe('toBookWorkCalendarItem (#596 review — books without editions)', () => {
+  it('answers not_out_yet for a future work-level publish date', () => {
+    // The refresh stores the work's publish date on the book itself when no
+    // edition carries one (#596 review); the entry's id is the book's own.
+    const item = toBookWorkCalendarItem(bookWorkRow(), NOW);
+    expect(item?.status).toBe('not_out_yet');
+    expect(item?.id).toBe('book-1');
+    expect(item?.bookId).toBe('book-1');
+    expect(item?.authorName).toBe('Herman Melville');
+    expect(item?.date).toBe('2027-01-01');
+  });
+
+  it('answers missing for a past work-level date the book rule wants', () => {
+    const item = toBookWorkCalendarItem(bookWorkRow({ publishDate: '2020-01-01' }), NOW);
+    expect(item?.status).toBe('missing');
+  });
+
+  it('has no in_library state — a book without editions holds no file', () => {
+    // Files ride the editions (#638), so a work-level book that is not
+    // missing is simply left out; there is no file to claim.
+    const item = toBookWorkCalendarItem(
+      bookWorkRow({ publishDate: '2020-01-01', missing: false }),
+      NOW,
+    );
+    expect(item).toBeNull();
+  });
+
+  it('leaves a non-day-precision work-level date out', () => {
+    expect(toBookWorkCalendarItem(bookWorkRow({ publishPrecision: 'year' }), NOW)).toBeNull();
   });
 });

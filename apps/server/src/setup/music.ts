@@ -27,11 +27,13 @@ export function setupMusic(routes: Routes, deps: AppDeps): void {
   );
   // Music metadata refresh (#596): same 202 + job-id trigger shape as the
   // movie refresh (#36), admin-only. MusicBrainz is anonymous, so — unlike
-  // the movies mount — there is no provider gate to answer 503 with.
+  // the movies mount — there is no provider gate to answer 503 with. The
+  // trigger rides the dedicated metadata-refresh queue (#596 review), not
+  // the shared one.
   routes.admin(
     '/music',
     musicMetadataRefreshRoutes({
-      triggerRefresh: createMusicMetadataRefreshTrigger(deps.enqueueJob),
+      triggerRefresh: createMusicMetadataRefreshTrigger(deps.enqueueMetadataRefreshJob),
     }),
   );
   // Music quality profiles (issue #205; management was #41): one shared

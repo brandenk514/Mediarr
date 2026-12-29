@@ -705,6 +705,16 @@ export const bookBooks = pgTable(
     // of one book. Null until matched (#43/#175).
     workKey: text('work_key'),
     year: integer('year'),
+    // OpenLibrary first-publish date (#596 review), parsed to a calendar
+    // day and its precision by the books metadata refresh — the date of a
+    // tracked book that carries no edition rows, which is what add_book
+    // (#219) and the author-seed create for a book not out yet: their work
+    // key is all there is to fetch a date from. Same day/month/year
+    // precision contract as book_editions.publish_date, and the calendar
+    // (#596) places only 'day' rows. Both null until a refresh reports a
+    // date; a successful run writes them null-inclusive.
+    publishDate: date('publish_date'),
+    publishPrecision: text('publish_precision'),
     monitored: boolean('monitored').notNull().default(true),
     // Wanted-book auto-search (#176): when the sweep last searched this
     // book. Mirrors music_albums.last_wanted_search_at (#161) — null means

@@ -38,6 +38,14 @@ export interface BooksMetadataProvider {
   getWork(workKey: string): Promise<BookWorkMetadata | null>;
   /** Null when OpenLibrary has no edition with that key. */
   getEdition(editionKey: string): Promise<BookEditionMetadata | null>;
+  /**
+   * The edition OpenLibrary knows under an ISBN (#596 review): nothing
+   * writes the editions' key column, so an edition whose ISBN the library
+   * holds is looked up by the ISBN instead — the /isbn/ endpoint answers
+   * with the edition's own record. Throws on a malformed ISBN; null when
+   * OpenLibrary has no edition under it.
+   */
+  getEditionByIsbn(isbn: string): Promise<BookEditionMetadata | null>;
 }
 
 export type BooksMetadataErrorReason =

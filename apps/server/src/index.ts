@@ -30,21 +30,17 @@ import {
   createMusicBrainzClient,
   createMusicImportStore,
   createMusicModule,
-  createMusicRefreshStore,
   createMusicRegradeStore,
   runMusicImport,
-  runMusicMetadataRefresh,
   runMusicRegrade,
 } from '@mediarr/module-music';
 import {
   createBookRegradeStore,
   createBooksImportStore,
   createBooksModule,
-  createBooksRefreshStore,
   createOpenLibraryClient,
   runBookRegrade,
   runBooksImport,
-  runBooksMetadataRefresh,
 } from '@mediarr/module-books';
 import { createDiscoverModule } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
@@ -112,6 +108,7 @@ import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startFileReading } from './library-details/worker.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
+import { startMetadataRefresh } from './metadata-refresh/worker.js';
 import { createLibraryScanStore } from './library-scan/store.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
@@ -177,13 +174,6 @@ import { createIndexerService } from './indexers/service.js';
 import { createIndexerSolverSettingsStore } from './indexers/solver.js';
 import { createStatsStore } from './stats/store.js';
 import { SERVER_VERSION } from './version.js';
-
-// How often the background sweeps refresh music and books metadata (#596):
-// the daily cadence of the TMDB refreshes. MusicBrainz and OpenLibrary are
-// anonymous providers, so — unlike the TV and movie sweeps — nothing gates
-// these schedulers; the clients' own throttles pace the runs.
-const MUSIC_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const BOOKS_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -635,23 +625,6 @@ async function main(): Promise<void> {
         logger.warn('Movie metadata refresh skipped: provider not configured');
       }
     },
-    // The calendar's album dates (#596): anonymous providers, so the sweep
-    // runs unconditionally — a provider failure inside a run only costs that
-    // album its date, and the run still completes.
-    [JOB_NAMES.musicMetadataRefresh]: async () => {
-      const summary = await runMusicMetadataRefresh(
-        createMusicRefreshStore(db),
-        musicMetadataProvider,
-      );
-      logger.info(summary, 'Music metadata refresh completed');
-    },
-    [JOB_NAMES.booksMetadataRefresh]: async () => {
-      const summary = await runBooksMetadataRefresh(
-        createBooksRefreshStore(db),
-        booksMetadataProvider,
-      );
-      logger.info(summary, 'Books metadata refresh completed');
-    },
     [JOB_NAMES.tvRegrade]: async () => {
       const summary = await runTvRegrade(createTvRegradeStore(db));
       logger.info(summary, 'TV re-grade completed');
@@ -857,31 +830,6 @@ async function main(): Promise<void> {
       },
     );
   }
-  // Daily music and books metadata refresh (#596): the calendar places
-  // albums and book editions on the release dates these sweeps store. As
-  // new schedulers they run their first job right away on boot — the
-  // post-upgrade refresh that fills existing libraries' dates — and the
-  // cadence keeps them filled after that. Anonymous providers: no config
-  // gating, unlike the TMDB sweeps above. Manual trigger:
-  // POST /music/metadata/refresh and POST /books/metadata/refresh.
-  await queue.upsertJobScheduler(
-    JOB_NAMES.musicMetadataRefresh,
-    { every: MUSIC_METADATA_REFRESH_INTERVAL_MS },
-    {
-      name: JOB_NAMES.musicMetadataRefresh,
-      data: {},
-      opts: { removeOnComplete: true, removeOnFail: true },
-    },
-  );
-  await queue.upsertJobScheduler(
-    JOB_NAMES.booksMetadataRefresh,
-    { every: BOOKS_METADATA_REFRESH_INTERVAL_MS },
-    {
-      name: JOB_NAMES.booksMetadataRefresh,
-      data: {},
-      opts: { removeOnComplete: true, removeOnFail: true },
-    },
-  );
   // The backup schedule (#570): the settings row is the source of truth and
   // Redis holds only the BullMQ job scheduler. Reconciling on every boot
   // keeps a disabled or re-timed schedule from leaving an old slot behind,
@@ -907,6 +855,19 @@ async function main(): Promise<void> {
     connection,
     gate: fsGate,
     metadataProvider: refreshMovieProvider,
+    logger,
+  });
+  // The music and books metadata refreshes (#596 review) get a queue and
+  // worker of their own: on the shared worker's two slots a large-library
+  // sweep ran for hours every day and held up every other job behind it.
+  // The process's provider instances ride along, so the throttle and cache
+  // stay shared with the module routes and the MCP tools.
+  const metadataRefresh = await startMetadataRefresh({
+    db,
+    redis,
+    connection,
+    musicMetadataProvider,
+    booksMetadataProvider,
     logger,
   });
   // Scans of the media folders (#637) have a queue and worker of their own.
@@ -1004,7 +965,14 @@ async function main(): Promise<void> {
       booksMetadataProvider,
     },
     startedAt,
-    queues: [queue, libraryScans.queue, fileReading.queue, libraryIdentify.queue, wantedGets.queue],
+    queues: [
+      queue,
+      libraryScans.queue,
+      fileReading.queue,
+      libraryIdentify.queue,
+      metadataRefresh.queue,
+      wantedGets.queue,
+    ],
     apiTraffic,
     importLock,
     rootFolderMonitor,
@@ -1015,6 +983,10 @@ async function main(): Promise<void> {
     backupStatus,
     backupSchedule: backupScheduleStore,
     syncBackupSchedule: (schedule) => applyBackupSchedule(queue, schedule),
+    // The manual music/books refresh triggers ride the dedicated queue
+    // (#596 review), not the shared one — a manual sweep is as long as the
+    // scheduled one.
+    enqueueMetadataRefreshJob: metadataRefresh.enqueue,
     enqueueJob: async (jobName, data, opts) => {
       const job = await queue.add(jobName, data, opts);
       return String(job.id);
@@ -1028,7 +1000,10 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down');
     server.close();
-    await Promise.all([worker.close(), libraryScans.close(), wantedGets.close()]);
+    // The metadata refresh aborts first (#596 review): its worker stops a
+    // running sweep between two titles instead of letting it hold the
+    // process through the whole run — Docker kills it after ten seconds.
+    await Promise.all([metadataRefresh.close(), worker.close(), libraryScans.close(), wantedGets.close()]);
     // After the scans, which start them when they end.
     await Promise.all([fileReading.close(), libraryIdentify.close()]);
     await queue.close();

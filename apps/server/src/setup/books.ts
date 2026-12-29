@@ -27,11 +27,13 @@ export function setupBooks(routes: Routes, deps: AppDeps): void {
   );
   // Books metadata refresh (#596): same 202 + job-id trigger shape as the
   // movie refresh (#36), admin-only. OpenLibrary is anonymous, so — unlike
-  // the movies mount — there is no provider gate to answer 503 with.
+  // the movies mount — there is no provider gate to answer 503 with. The
+  // trigger rides the dedicated metadata-refresh queue (#596 review), not
+  // the shared one.
   routes.admin(
     '/books',
     booksMetadataRefreshRoutes({
-      triggerRefresh: createBooksMetadataRefreshTrigger(deps.enqueueJob),
+      triggerRefresh: createBooksMetadataRefreshTrigger(deps.enqueueMetadataRefreshJob),
     }),
   );
   // Book quality profiles (issue #205; management was #45): one shared

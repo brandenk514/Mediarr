@@ -107,6 +107,7 @@ beforeAll(async () => {
     backupSchedule: {} as AppDeps['backupSchedule'],
     syncBackupSchedule: {} as AppDeps['syncBackupSchedule'],
     enqueueJob: vi.fn(),
+    enqueueMetadataRefreshJob: vi.fn(),
   });
   for (const [path, ...handlers] of use.mock.calls as unknown[][]) {
     for (const handler of handlers) {

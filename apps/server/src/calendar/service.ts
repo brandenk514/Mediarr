@@ -2,7 +2,8 @@ import type { CalendarMediaType, CalendarItemDto } from '@mediarr/shared';
 import type { CalendarItemSource } from './store.js';
 import {
   toBookCalendarItem,
-  toMovieCalendarItem,
+  toBookWorkCalendarItem,
+  toMovieCalendarItems,
   toMusicCalendarItem,
   toTvCalendarItem,
 } from './items.js';
@@ -58,7 +59,7 @@ export function createCalendarService(source: CalendarItemSource): CalendarServi
         // eslint-disable-next-line security/detect-object-injection -- the key is a CalendarMediaType union member this code chooses, never user input
         !hidden.has(MODULE_BY_MEDIA_TYPE[mediaType]);
 
-      const [episodes, movies, albums, editions] = await Promise.all([
+      const [episodes, movies, albums, editions, bookWorks] = await Promise.all([
         wants('tv') ? source.listTvEpisodesInWindow(query.start, query.end) : Promise.resolve([]),
         wants('movie')
           ? source.listCalendarMovies(startDay, endDay)
@@ -69,13 +70,21 @@ export function createCalendarService(source: CalendarItemSource): CalendarServi
         wants('book')
           ? source.listCalendarEditions(startDay, endDay)
           : Promise.resolve([]),
+        wants('book')
+          ? source.listCalendarBooksWithoutEditions(startDay, endDay)
+          : Promise.resolve([]),
       ]);
 
       const items = [
         ...episodes.map((row) => toTvCalendarItem(row, query.now)),
-        ...movies.map((row) => toMovieCalendarItem(row, query.now)),
+        // A movie answers one entry per release date in the window (#596
+        // review), so its rows fan out into several entries.
+        ...movies.flatMap((row) =>
+          toMovieCalendarItems(row, query.now, { startDay, endDay }),
+        ),
         ...albums.map((row) => toMusicCalendarItem(row, query.now)),
         ...editions.map((row) => toBookCalendarItem(row, query.now)),
+        ...bookWorks.map((row) => toBookWorkCalendarItem(row, query.now)),
       ].filter((item): item is CalendarItemDto => item !== null);
 
       return items.sort((a, b) => {

@@ -1,11 +1,16 @@
-import { and, eq, gte, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gte, lte, notExists, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { createTvCalendarStore, type TvCalendarEpisodeRow } from '@mediarr/module-tv';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile, missingAlbums } from '@mediarr/module-music';
 import { editionHasFile, missingBooks } from '@mediarr/module-books';
 import { createModuleVisibilityStore } from '../modules/visibility.js';
-import type { CalendarBookRow, CalendarMovieRow, CalendarMusicRow } from './items.js';
+import type {
+  CalendarBookRow,
+  CalendarBookWorkRow,
+  CalendarMovieRow,
+  CalendarMusicRow,
+} from './items.js';
 
 /**
  * The cross-module calendar's queries (#596): one per media type, each
@@ -31,6 +36,12 @@ export interface CalendarItemSource {
   listCalendarAlbums(startDay: string, endDay: string): Promise<CalendarMusicRow[]>;
   /** Editions whose day-precision publish date falls in the window. */
   listCalendarEditions(startDay: string, endDay: string): Promise<CalendarBookRow[]>;
+  /**
+   * Books without any edition row whose work-level publish date falls in
+   * the window (#596 review): the date the metadata refresh stored on the
+   * book itself, for the books `add_book` creates before an edition arrives.
+   */
+  listCalendarBooksWithoutEditions(startDay: string, endDay: string): Promise<CalendarBookWorkRow[]>;
   /** The hidden-module list (#166); the calendar drops those types. */
   getHiddenModules(): Promise<string[]>;
 }
@@ -122,6 +133,40 @@ export function createCalendarStore(db: MediarrDb): CalendarItemSource {
             eq(editions.publishPrecision, 'day'),
             gte(editions.publishDate, startDay),
             lte(editions.publishDate, endDay),
+          ),
+        );
+    },
+
+    async listCalendarBooksWithoutEditions(startDay, endDay) {
+      const books = schema.bookBooks;
+      return db
+        .select({
+          bookId: books.id,
+          title: books.title,
+          authorName: schema.bookAuthors.name,
+          publishDate: books.publishDate,
+          publishPrecision: books.publishPrecision,
+          // The module's missing-book rule (#510) at the book level: for a
+          // book without editions it reduces to "tracked", since no edition
+          // can hold a file — the rule is the module's SQL, never copied.
+          missing: sql<boolean>`${missingBooks(db)}`,
+        })
+        .from(books)
+        .innerJoin(schema.bookAuthors, eq(schema.bookAuthors.id, books.authorId))
+        .where(
+          and(
+            eq(books.publishPrecision, 'day'),
+            gte(books.publishDate, startDay),
+            lte(books.publishDate, endDay),
+            // A book that carries editions is answered by the edition-level
+            // query; the work-level entry is for the books without one
+            // (#596 review), so the two never place the same book twice.
+            notExists(
+              db
+                .select({ editionId: schema.bookEditions.id })
+                .from(schema.bookEditions)
+                .where(eq(schema.bookEditions.bookId, books.id)),
+            ),
           ),
         );
     },

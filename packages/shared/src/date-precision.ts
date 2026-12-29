@@ -1,11 +1,12 @@
 /**
  * Date-precision parsing (#596): the metadata providers report release and
  * publish dates at whatever precision they know — MusicBrainz "1973-03-01"
- * or "1973", OpenLibrary "2022-10-04", "April 18, 2010", "1 May 2021" or
- * "2012" — and the calendar may only place a date it knows to the day.
- * This turns a provider value into a calendar day plus the precision it
- * was reported at, so the store keeps "month of June 1963" as June and
- * knows it is not a day; an unparseable value is null, never guessed.
+ * or "1973", OpenLibrary "2022-10-04", "April 18, 2010", "1 May 2021",
+ * "18.02.2026", "04/18/2010" or "2012" — and the calendar may only place a
+ * date it knows to the day. This turns a provider value into a calendar day
+ * plus the precision it was reported at, so the store keeps "month of June
+ * 1963" as June and knows it is not a day; an unparseable value is null,
+ * never guessed.
  *
  * One implementation for every module (the settings convention), used by
  * the music and books metadata refreshes.
@@ -76,14 +77,27 @@ const NAMED_DAY_DAY_FIRST =
 const NAMED_MONTH = /^([A-Za-z]{3,9})\.?,?\s+(\d{4})$/;
 /** "18.02.2026" — day-first unless only one reading is valid. */
 const DOTTED = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/;
+/** "04/18/2010" / "18/04/2010" — the dotted rule's slash form (#596 review). */
+const SLASHED = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
 
 function monthNumber(name: string): number | null {
   const lower = name.toLowerCase();
   return MONTHS_BY_NAME.get(lower) ?? MONTH_ABBREVIATIONS.get(lower) ?? null;
 }
 
+/**
+ * Whether a year is one the store can hold. Postgres counts years without
+ * a year zero, so "0000-01-01" — which the JS Date accepts — is a value no
+ * date column can keep (#596 review): every pattern that carries a year
+ * runs it through this, the ISO shapes included.
+ */
+function inYearRange(year: number): boolean {
+  return year >= 1 && year <= 9999;
+}
+
 /** A real calendar day, or null for values like 2026-02-30. */
 function validDay(year: number, month: number, day: number): string | null {
+  if (!inYearRange(year)) return null;
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   const parsed = new Date(`${iso}T00:00:00.000Z`);
@@ -92,21 +106,40 @@ function validDay(year: number, month: number, day: number): string | null {
 }
 
 function validMonth(year: number, month: number): string | null {
+  if (!inYearRange(year)) return null;
   if (month < 1 || month > 12) return null;
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`;
 }
 
 function validYear(year: number): string | null {
-  if (year < 1 || year > 9999) return null;
+  if (!inYearRange(year)) return null;
   return `${String(year).padStart(4, '0')}-01-01`;
+}
+
+/**
+ * A numeric triple ("18.02.2026", "04/18/2010") as a day, when exactly one
+ * reading fits: 18.02 is day-first, 02.18 month-first, 11.12 both — and a
+ * date that fits both readings is never guessed (#596 review: the dotted
+ * rule serves the slash form the same way).
+ */
+function numericTripleDate(first: number, second: number, year: number): PreciseDate | null {
+  if (first > 12 && second <= 12) {
+    const date = validDay(year, second, first);
+    return date === null ? null : { date, precision: 'day' };
+  }
+  if (second > 12 && first <= 12) {
+    const date = validDay(year, first, second);
+    return date === null ? null : { date, precision: 'day' };
+  }
+  return null;
 }
 
 /**
  * Parses a provider date value to its precision and calendar day. Numbers
  * are years (MusicBrainz and OpenLibrary both send bare years); free-form
  * strings go through the patterns above. Anything else — including a dotted
- * date whose two readings both fit — is null: the store keeps no date
- * rather than a guessed one.
+ * or slashed date whose two readings both fit — is null: the store keeps no
+ * date rather than a guessed one.
  */
 export function parsePreciseDate(raw: unknown): PreciseDate | null {
   if (raw === null || raw === undefined) return null;
@@ -161,20 +194,12 @@ export function parsePreciseDate(raw: unknown): PreciseDate | null {
 
   const dotted = DOTTED.exec(value);
   if (dotted !== null) {
-    const first = Number(dotted[1]);
-    const second = Number(dotted[2]);
-    const year = Number(dotted[3]);
-    // One reading only: 18.02 is day-first, 02.18 month-first, 11.12 both —
-    // and a date that fits both is never guessed.
-    if (first > 12 && second <= 12) {
-      const date = validDay(year, second, first);
-      return date === null ? null : { date, precision: 'day' };
-    }
-    if (second > 12 && first <= 12) {
-      const date = validDay(year, first, second);
-      return date === null ? null : { date, precision: 'day' };
-    }
-    return null;
+    return numericTripleDate(Number(dotted[1]), Number(dotted[2]), Number(dotted[3]));
+  }
+
+  const slashed = SLASHED.exec(value);
+  if (slashed !== null) {
+    return numericTripleDate(Number(slashed[1]), Number(slashed[2]), Number(slashed[3]));
   }
 
   return null;

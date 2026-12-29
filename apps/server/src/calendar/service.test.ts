@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TvCalendarEpisodeRow } from '@mediarr/module-tv';
 import { createCalendarService } from './service.js';
 import type { CalendarItemSource } from './store.js';
-import type { CalendarBookRow, CalendarMovieRow, CalendarMusicRow } from './items.js';
+import type {
+  CalendarBookRow,
+  CalendarBookWorkRow,
+  CalendarMovieRow,
+  CalendarMusicRow,
+} from './items.js';
 
 const NOW = new Date('2026-12-29T12:00:00.000Z');
 const START = new Date('2026-12-01T00:00:00.000Z');
@@ -23,6 +28,8 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     filePath: null,
     libraryFileGone: false,
     quality: null,
+    seriesPosterUrl: null,
+    seriesBackdropPath: null,
     ...overrides,
   };
 }
@@ -69,11 +76,25 @@ function editionRow(overrides: Partial<CalendarBookRow> = {}): CalendarBookRow {
   };
 }
 
+/** A tracked book without editions, carrying the work-level date (#596 review). */
+function bookWorkRow(overrides: Partial<CalendarBookWorkRow> = {}): CalendarBookWorkRow {
+  return {
+    bookId: 'book-2',
+    title: 'The Silmarillion',
+    authorName: 'J. R. R. Tolkien',
+    publishDate: '2027-01-10',
+    publishPrecision: 'day',
+    missing: true,
+    ...overrides,
+  };
+}
+
 interface FakeCalls {
   tv: Array<[Date, Date]>;
   movies: Array<[string, string]>;
   albums: Array<[string, string]>;
   editions: Array<[string, string]>;
+  bookWorks: Array<[string, string]>;
 }
 
 function fakeSource(
@@ -82,10 +103,11 @@ function fakeSource(
     movies?: CalendarMovieRow[];
     albums?: CalendarMusicRow[];
     editions?: CalendarBookRow[];
+    bookWorks?: CalendarBookWorkRow[];
     hidden?: string[];
   } = {},
 ): CalendarItemSource & { calls: FakeCalls } {
-  const calls: FakeCalls = { tv: [], movies: [], albums: [], editions: [] };
+  const calls: FakeCalls = { tv: [], movies: [], albums: [], editions: [], bookWorks: [] };
   return {
     calls,
     listTvEpisodesInWindow: vi.fn(async (start: Date, end: Date) => {
@@ -103,6 +125,10 @@ function fakeSource(
     listCalendarEditions: vi.fn(async (startDay: string, endDay: string) => {
       calls.editions.push([startDay, endDay]);
       return rows.editions ?? [];
+    }),
+    listCalendarBooksWithoutEditions: vi.fn(async (startDay: string, endDay: string) => {
+      calls.bookWorks.push([startDay, endDay]);
+      return rows.bookWorks ?? [];
     }),
     getHiddenModules: vi.fn(async () => rows.hidden ?? []),
   };
@@ -181,6 +207,7 @@ describe('createCalendarService (#596)', () => {
     expect(source.calls.movies).toHaveLength(1);
     expect(source.calls.albums).toHaveLength(1);
     expect(source.calls.editions).toHaveLength(1);
+    expect(source.calls.bookWorks).toHaveLength(1);
   });
 
   it('lets a narrowed query for a hidden type answer empty', async () => {
@@ -189,5 +216,28 @@ describe('createCalendarService (#596)', () => {
 
     expect(items).toEqual([]);
     expect(source.calls.albums).toEqual([]);
+  });
+});
+
+describe('createCalendarService — books without editions (#596 review)', () => {
+  it('places a work-matched book on its work-level publish date', async () => {
+    // The refresh stores the work's publish date on the book itself when no
+    // edition carries one (#596 review); the calendar shows it under the
+    // book's own id, with no edition behind it.
+    const source = fakeSource({ bookWorks: [bookWorkRow()] });
+    const items = await build(source, 'book');
+
+    expect(items.map((item) => [item.date, item.id, item.status])).toEqual([
+      ['2027-01-10', 'book-2', 'not_out_yet'],
+    ]);
+    // The book-work query rides the book window, as the editions do.
+    expect(source.calls.bookWorks).toEqual([['2026-12-01', '2027-01-31']]);
+  });
+
+  it('asks for book works only when the book type is wanted', async () => {
+    const source = fakeSource({ bookWorks: [bookWorkRow()] });
+    await build(source, 'movie');
+
+    expect(source.calls.bookWorks).toEqual([]);
   });
 });

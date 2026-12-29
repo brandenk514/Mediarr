@@ -141,6 +141,7 @@ function stubToolDeps(): McpToolDeps {
       getAuthor: async () => null,
       getWork: async () => null,
       getEdition: async () => null,
+      getEditionByIsbn: async () => null,
     },
     addRequest: {
       addSeries: async () => ({ status: 'provider_not_configured' }),

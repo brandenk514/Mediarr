@@ -225,6 +225,8 @@ describe('createOpenLibraryClient — parsing', () => {
       workKey: 'OL27482W',
       title: 'The Hobbit',
       firstPublishYear: 1938,
+      // Free-form as stored — the year is parsed alongside it.
+      firstPublishDate: 'January 1938',
       coverImageUrl: `${COVER_HOST}/b/id/14627509-L.jpg`,
       // The nested author reference flattens to a bare key.
       authors: [{ authorKey: 'OL26320A' }],
@@ -239,6 +241,7 @@ describe('createOpenLibraryClient — parsing', () => {
       workKey: 'OL2W',
       title: 'Some Work',
       firstPublishYear: null,
+      firstPublishDate: null,
       coverImageUrl: null,
       authors: [],
     });

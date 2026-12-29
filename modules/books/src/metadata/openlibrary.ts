@@ -245,6 +245,22 @@ function toPathKey(value: string, kind: OlEntityKind): string {
 }
 
 /**
+ * Guards and normalizes an ISBN for the /isbn/ path (#596 review): the
+ * library stores ISBNs as they were read from files, hyphens and spaces
+ * and all, so they are compacted to digits (ISBN-10's check letter
+ * uppercased) before they reach the URL. A value that is not an ISBN-10
+ * or ISBN-13 is rejected before any request leaves, the way toPathKey
+ * rejects a malformed OLID — the provider never trusts its callers.
+ */
+function toPathIsbn(value: string): string {
+  const compact = value.replace(/[-\s]/g, '').toUpperCase();
+  if (!(/^\d{9}[\dX]$/.test(compact) || /^\d{13}$/.test(compact))) {
+    throw new TypeError('books metadata request rejected: invalid ISBN');
+  }
+  return compact;
+}
+
+/**
  * Strips the API's path prefix from a key reference ("/works/OL27482W" →
  * "OL27482W") and validates the OLID for the expected entity type. Null
  * for anything else — unusable references are dropped, never guessed.
@@ -485,6 +501,10 @@ export function createOpenLibraryClient(
         workKey: key,
         title: toNullableString(body.title) ?? '',
         firstPublishYear: toYear(body.first_publish_date),
+        // The full date as stored (#596 review): the refresh of a book
+        // without editions parses it to a day-and-precision pair for the
+        // calendar, instead of waiting for an edition that may never come.
+        firstPublishDate: toNullableString(body.first_publish_date),
         coverImageUrl: firstCoverImageUrl(body.covers),
         authors,
       };
@@ -493,25 +513,53 @@ export function createOpenLibraryClient(
     async getEdition(editionKey: string): Promise<BookEditionMetadata | null> {
       const key = toPathKey(editionKey, 'edition');
       const body = await request(buildOlUrl(['books', `${key}.json`]), editionSchema);
-      const authors: BookEditionMetadata['authors'] = [];
-      for (const entry of body.authors ?? []) {
-        const bare = toBareKey(entry.key, '/authors', 'author');
-        if (bare !== null) authors.push({ authorKey: bare });
-      }
-      return {
-        editionKey: key,
-        title: toNullableString(body.title) ?? '',
-        // Free-form as stored ("2012", "1964") — never normalized.
-        publishDate: toNullableString(body.publish_date),
-        publishers: toStringArray(body.publishers),
-        isbn10: toStringArray(body.isbn_10),
-        isbn13: toStringArray(body.isbn_13),
-        coverImageUrl: firstCoverImageUrl(body.covers),
-        // The edition's work, when the record links one.
-        workKey: toBareKey(body.works?.[0]?.key, '/works', 'work'),
-        authors,
-      };
+      return toEditionMetadata(body, key);
     },
+
+    async getEditionByIsbn(isbn: string): Promise<BookEditionMetadata | null> {
+      // The /isbn/ endpoint answers with the edition's own record (#596
+      // review) — the redirect target is the /books/ record a keyed lookup
+      // fetches, so the same shape parses it. Nothing writes the editions'
+      // key column, so an edition the library knows by ISBN only is found
+      // this way.
+      const normalized = toPathIsbn(isbn);
+      const body = await request(buildOlUrl(['isbn', `${normalized}.json`]), editionSchema);
+      const key = toBareKey(body.key, '/books', 'edition');
+      if (key === null) {
+        // The record is not an edition this client can name — the same
+        // posture as a body that fails the schema.
+        throw new BooksMetadataError('invalid_response');
+      }
+      return toEditionMetadata(body, key);
+    },
+  };
+}
+
+/**
+ * Maps an edition record to its metadata shape — shared by the key and the
+ * ISBN lookups (#596 review), which fetch the same /books/ record.
+ */
+function toEditionMetadata(
+  body: z.infer<typeof editionSchema>,
+  editionKey: string,
+): BookEditionMetadata {
+  const authors: BookEditionMetadata['authors'] = [];
+  for (const entry of body.authors ?? []) {
+    const bare = toBareKey(entry.key, '/authors', 'author');
+    if (bare !== null) authors.push({ authorKey: bare });
+  }
+  return {
+    editionKey,
+    title: toNullableString(body.title) ?? '',
+    // Free-form as stored ("2012", "1964") — never normalized.
+    publishDate: toNullableString(body.publish_date),
+    publishers: toStringArray(body.publishers),
+    isbn10: toStringArray(body.isbn_10),
+    isbn13: toStringArray(body.isbn_13),
+    coverImageUrl: firstCoverImageUrl(body.covers),
+    // The edition's work, when the record links one.
+    workKey: toBareKey(body.works?.[0]?.key, '/works', 'work'),
+    authors,
   };
 }
 
