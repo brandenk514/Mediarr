@@ -30,6 +30,7 @@ function Artists() {
       tile={(artist) => {
         const albums = albumCountText(t, artist.albumCount, artist.missingCount);
         return {
+          kind: 'artist',
           shape: 'round',
           title: artist.name,
           artwork: artist.artworkUrl,

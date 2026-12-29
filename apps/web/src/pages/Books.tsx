@@ -30,6 +30,7 @@ function Authors() {
       tile={(author) => {
         const books = bookCountText(t, author.bookCount, author.missingCount);
         return {
+          kind: 'author',
           shape: 'round',
           title: author.name,
           artwork: authorPhotoUrl(author.authorKey),
