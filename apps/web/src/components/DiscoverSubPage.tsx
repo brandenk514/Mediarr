@@ -1,10 +1,10 @@
 import { useLayoutEffect, type ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useNavigationType } from 'react-router-dom';
 import { ApiError } from '../lib/api';
 import { DISCOVER_PATH, isUnconfigured, useShownTypes, type VideoType } from '../lib/discover';
 import { usePageTitle } from '../lib/page-title';
+import { useIsNewEntry } from '../lib/pop-up';
 import NotFound from '../pages/NotFound';
 import { BackToList } from './ListLink';
 import { EmptyState, ErrorState, LoadingState } from './states';
@@ -25,7 +25,7 @@ function Content<T>({ title, query, loadingText, errorText, children }: SubPageP
 
   // Opened from far down another page, it starts at its top. The browser
   // itself brings the way back to where it was.
-  const isNewEntry = useNavigationType() !== 'POP';
+  const isNewEntry = useIsNewEntry();
   useLayoutEffect(() => {
     if (isNewEntry) document.documentElement.scrollTop = 0;
     // Once: a title's pop-up over this page must not move it.

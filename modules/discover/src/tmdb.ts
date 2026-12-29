@@ -410,13 +410,17 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
         // Only the search of everything mixes titles with people.
         const [titles, found] = await Promise.all([
           searchPage(tmdbType(type), query, page),
-          searchPage('person', query, page),
+          // The titles are what was searched for: they don't fail along with the people.
+          searchPage('person', query, page).catch((error: unknown) => {
+            if (error instanceof TmdbError) return null;
+            throw error;
+          }),
         ]);
         return {
           page: titles.page,
           totalPages: titles.totalPages,
           titles: toTitles(listOf(titleSchema).parse(titles.results), type),
-          people: people(found.results),
+          people: people(found?.results ?? []),
         };
       }
       const found = await searchPage('multi', query, page);

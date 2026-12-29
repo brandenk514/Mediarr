@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import type {
@@ -593,6 +593,37 @@ describe('everyone who worked on a title', () => {
     expect(within(await row('Directing')).getByText('Director, Assistant')).toBeVisible();
     expect(await row('Created by')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Go to Decoy' })).toHaveAttribute('href', `/discover/series/${DECOY.tmdbId}`);
+  });
+});
+
+describe('the place on a page below Discover', () => {
+  it('is the top when a link leads there, and is left alone on the way back', async () => {
+    vi.mocked(api.discoverCredits).mockResolvedValue({
+      title: DECOY, creators: [], crew: [],
+      cast: [{ tmdbId: 77, name: 'Douglas Fairbanks', photoUrl: null, character: null }],
+    });
+    vi.mocked(api.discoverPerson).mockResolvedValue({ ...FAIRBANKS, acting: [{ ...SUNRISE, role: null }] });
+    vi.mocked(api.discoverTitle).mockResolvedValue(detail('Sunrise'));
+    const page = document.documentElement;
+    const user = openAt(`/discover/series/${DECOY.tmdbId}/credits`);
+    const person = await screen.findByRole('link', { name: /^Douglas Fairbanks/ });
+    page.scrollTop = 900;
+    await user.click(person);
+    await heading('Douglas Fairbanks');
+    expect(page.scrollTop).toBe(0);
+
+    // A pop-up over the page doesn't move it.
+    page.scrollTop = 300;
+    await user.click(await screen.findByRole('link', { name: /^Sunrise/ }));
+    await screen.findByRole('dialog', { name: 'Sunrise' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(address()).toBe('/discover/person/77'));
+    expect(page.scrollTop).toBe(300);
+
+    // The browser puts this one back itself.
+    act(() => window.history.back());
+    await heading('Cast and crew of Decoy');
+    expect(page.scrollTop).toBe(300);
   });
 });
 

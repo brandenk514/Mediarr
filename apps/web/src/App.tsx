@@ -1,10 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigationType,
+} from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
-import { CoveredContext, popUpAt } from './lib/pop-up';
+import { CoveredContext, NewEntryContext, popUpAt } from './lib/pop-up';
 import Shell from './pages/Shell';
 import Home from './pages/Home';
 import Discover from './pages/Discover';
@@ -58,12 +65,13 @@ const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
 /** The page for the address, with a title's pop-up over it (`lib/pop-up.ts`). */
 function Pages() {
   const location = useLocation();
+  const isNewEntry = useNavigationType() !== 'POP';
   // The history entry whose title turned out not to exist.
   const [unknown, setUnknown] = useState<string>();
   const popUp = location.key === unknown ? null : popUpAt(location);
   const onUnknown = () => setUnknown(location.key);
   return (
-    <>
+    <NewEntryContext value={isNewEntry}>
       <CoveredContext value={popUp !== null}>
         {/* Always with a location: adding one later would reset the page. An
             unknown title has no route here, so it shows "not found". */}
@@ -123,7 +131,7 @@ function Pages() {
           <Route path="books/books/:id" element={<BookDetail onUnknown={onUnknown} />} />
         </Routes>
       )}
-    </>
+    </NewEntryContext>
   );
 }
 

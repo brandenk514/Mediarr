@@ -293,6 +293,25 @@ describe('hidden modules', () => {
     ]);
   });
 
+  it.each([500, 429])('still finds titles when the search for people answers %s', async (status) => {
+    const { get } = await start(
+      { ...ANSWERS, 'search/person': status },
+      { hiddenModules: async () => ['tv'] },
+    );
+    expect(await get('/search?q=a')).toMatchObject({
+      status: 200,
+      body: { titles: [{ type: 'movie', tmdbId: 603 }], people: [] },
+    });
+  });
+
+  it('reports a failed search for titles, even when people are found', async () => {
+    const { get } = await start(
+      { ...ANSWERS, 'search/movie': 500 },
+      { hiddenModules: async () => ['tv'] },
+    );
+    expect((await get('/search?q=a')).status).toBe(502);
+  });
+
   it('answers empty lists, and no title, for a hidden type', async () => {
     const { get, requests } = await start({}, { hiddenModules: async () => ['tv', 'movies'] });
     for (const route of ['/trending', '/upcoming', '/browse?type=movie', '/search?q=a']) {
