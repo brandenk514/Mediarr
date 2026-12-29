@@ -19,7 +19,10 @@ import {
   type ScanUnitRule,
 } from './watcher.js';
 
+/* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
+
 const ROOT_ID = 'root-1';
+const AT = new Date('2026-12-27T00:00:00Z');
 
 /** The fake fs.watch: records every directory watched and lets a test fire
  * the events and errors a real watch would deliver. */
@@ -90,12 +93,15 @@ async function harness(
   const logger = { warn: vi.fn() };
   let roots: ScanRootFolder[] = [];
   const rootFolders: Pick<RootFolderStore, 'list'> = {
-    list: async () => [...roots],
+    // The store's rows carry a creation time the watcher never reads.
+    list: async () => roots.map((root) => ({ ...root, createdAt: AT })),
   };
   const watcher: LibraryFolderWatcher = createLibraryFolderWatcher({
     // The gate is a pass-through in the tests: the directory listings run
     // directly, which is all the walking rules need.
-    gate: { run: async (_folder, task) => task() } as unknown as FsGate,
+    gate: {
+      run: async (_folder: string, task: () => Promise<unknown>) => task(),
+    } as unknown as FsGate,
     rootFolders,
     trigger,
     logger,

@@ -107,6 +107,7 @@ function systemWatch(
 ): DirectoryWatch {
   let watcher: FSWatcher;
   try {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a configured root folder and the directories found below it
     watcher = watchFs(dir, (_eventType, filename) => {
       // The two-argument overload types the name as text, but a name that
       // is not valid UTF-8 arrives as a Buffer at runtime; reading it as
@@ -117,7 +118,7 @@ function systemWatch(
           ? filename
           : ((filename as Buffer | null)?.toString('utf8') ?? null);
       onEvent(name);
-    }); // eslint-disable-line security/detect-non-literal-fs-filename -- a configured root folder and the directories found below it
+    });
   } catch (error) {
     // A folder that went away between being listed and being watched. It is
     // reported the way an error event would, so the caller sees one kind of
@@ -200,6 +201,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   }
 
   function unitOf(moduleId: RootFolderModule, folder: string): string {
+    // eslint-disable-next-line security/detect-object-injection -- moduleId is one of the RootFolderModule enum values
     const rule = deps.scanUnits?.[moduleId];
     if (rule === undefined) return folder;
     const unit = rule(folder);

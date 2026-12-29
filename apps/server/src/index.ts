@@ -397,7 +397,9 @@ async function main(): Promise<void> {
   const fsGate = createFsGate();
   const rootFolderMonitor = createRootFolderMonitor({ gate: fsGate });
   // Built further down, once the scans' trigger exists (#647); the closures
-  // below read it at call time, long after startup.
+  // below read it at call time, long after startup — and the initial root
+  // folder check may run before it exists, so this cannot be a const there.
+  // eslint-disable-next-line prefer-const -- the one assignment sits a few hundred lines below, behind the scans' trigger
   let libraryWatcher: LibraryFolderWatcher | undefined;
   const checkRootFolders = async () => {
     const summary = await runRootFolderCheck(createRootFolderStore(db), rootFolderMonitor, logger);
