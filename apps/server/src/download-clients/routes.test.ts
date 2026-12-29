@@ -7,9 +7,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { encryptSecret } from '../lib/crypto.js';
 import type { HttpFetch } from '../media-servers/clients.js';
 import { createDownloadClientService } from './service.js';
+import type { DownloadGrab } from './downloads.js';
 import { downloadClientRoutes } from './routes.js';
 import type { DownloadClientRow, DownloadClientStore } from './store.js';
 import type { DownloadAcquisitionDefaults } from '@mediarr/shared';
+import { CLIENT_DOWNLOAD_DTO } from '@mediarr/shared';
 import {
   DOWNLOAD_DEFAULT_CLIENT_KEY_PREFIX,
   categoryKey,
@@ -21,6 +23,9 @@ import {
 const TEST_KEY = '1111111111111111111111111111111111111111111111111111111111111111';
 const SECRET = '***';
 const HASH = '0123456789abcdef0123456789abcdef01234567';
+
+/** What the grab lookup answers. */
+let grabs: DownloadGrab[] = [];
 
 const BASE_REQUEST = {
   name: 'Home Transmission',
@@ -164,7 +169,7 @@ async function mount(store: DownloadClientStore, fetchImpl: HttpFetch = rpcOk): 
   });
   const app = express();
   app.use(express.json());
-  app.use('/download-clients', downloadClientRoutes({ service }));
+  app.use('/download-clients', downloadClientRoutes({ service, grabLookup: { forTorrents: async () => grabs, importedIds: async () => new Set([HASH]) } }));
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: 'internal_error' });
   });
@@ -319,6 +324,39 @@ describe('download-client routes', () => {
 });
 
 describe('download-client torrent routes', () => {
+  it('says what kind of media a torrent is and whether Mediarr started it (#600)', async () => {
+    const store = createFakeStore([seedRow()]);
+    const other = 'a'.repeat(40);
+    const torrent = { status: 6, percentDone: 1, labels: ['sonarr'], uploadRatio: 1.4 };
+    const fetchImpl: HttpFetch = async () => ({
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        result: 'success',
+        arguments: {
+          torrents: [
+            { ...torrent, hashString: HASH, name: 'Ours' },
+            { ...torrent, hashString: other, name: 'Theirs', labels: ['iso'], uploadRatio: -1 },
+          ],
+        },
+      }),
+      text: async () => '{}',
+    });
+    grabs = [{ id: 'g1', title: 'Ours', moduleId: 'tv', torrentId: HASH, createdAt: new Date() }];
+    const base = await mount(store, fetchImpl);
+    const res = await fetch(`${base}/download-clients/${store.rows[0]!.id}/torrents`);
+    grabs = [];
+    const [ours, theirs] = CLIENT_DOWNLOAD_DTO.array().parse(await res.json());
+    expect(ours).toMatchObject({
+      moduleId: 'tv',
+      startedByMediarr: true,
+      isImported: true,
+      ratio: 1.4,
+    });
+    expect(theirs).toMatchObject({ moduleId: null, startedByMediarr: false, isImported: false });
+    expect(theirs).not.toHaveProperty('ratio');
+  });
+
   it('lists torrents for a stored client', async () => {
     const store = createFakeStore([seedRow()]);
     const fetchImpl: HttpFetch = async () => ({

@@ -5,10 +5,13 @@ import {
   DOWNLOAD_CLIENT_REQUEST,
   TORRENT_ADD_REQUEST,
 } from '@mediarr/shared';
+import { describeDownloads, type DownloadGrabLookup } from './downloads.js';
 import { DownloadClientError, type DownloadClientService } from './service.js';
 
 export interface DownloadClientRouteDeps {
   service: DownloadClientService;
+  /** Tells which torrents Mediarr started, and which it imported (#600). */
+  grabLookup: DownloadGrabLookup;
 }
 
 // Client ids are uuids; validating the param before the service keeps a
@@ -136,7 +139,13 @@ export function downloadClientRoutes(deps: DownloadClientRouteDeps): Router {
         res.status(400).json({ error: 'invalid_request' });
         return;
       }
-      res.json(await deps.service.listTorrents(req.params.id));
+      const { id } = req.params;
+      const torrents = await deps.service.listTorrents(id);
+      const [grabs, importedIds] = await Promise.all([
+        deps.grabLookup.forTorrents(id, torrents),
+        deps.grabLookup.importedIds(id, torrents),
+      ]);
+      res.json(describeDownloads(torrents, grabs, importedIds));
     } catch (error) {
       respondError(res, next, error);
     }

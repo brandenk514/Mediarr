@@ -1934,8 +1934,23 @@ export const TORRENT_DTO = z.object({
   addedAt: z.string().nullable(),
   /** When the download completed; null until it has. */
   completedAt: z.string().nullable(),
+  /** Uploaded over downloaded; absent when the client doesn't know it. */
+  ratio: z.number().min(0).optional(),
+  /** Set when a torrent with status `error` is also stopped: it can be resumed, not paused. */
+  isStopped: z.boolean().optional(),
 });
 export type TorrentDto = z.infer<typeof TORRENT_DTO>;
+
+/** What is in a download client, with what Mediarr knows about it (#600). */
+export const CLIENT_DOWNLOAD_DTO = TORRENT_DTO.extend({
+  /** The kind of media its category stands for; null when it stands for none. */
+  moduleId: ROOT_FOLDER_MODULE.nullable(),
+  /** False for a torrent that was added to the client by other means. */
+  startedByMediarr: z.boolean(),
+  /** Whether its files were imported into the library. */
+  isImported: z.boolean(),
+});
+export type ClientDownloadDto = z.infer<typeof CLIENT_DOWNLOAD_DTO>;
 
 /**
  * Add-torrent request (issue #30). `link` is a magnet URI or an http(s) URL
@@ -2069,6 +2084,13 @@ export const DOWNLOAD_IMPORT_DTO = z.object({
   createdAt: z.string(),
 });
 export type DownloadImportDto = z.infer<typeof DOWNLOAD_IMPORT_DTO>;
+
+/**
+ * The 202 answer to a retry that takes longer than a request should: it goes
+ * on, and the import's row gets a new `createdAt` with the outcome.
+ */
+export const DOWNLOAD_IMPORT_RUNNING = z.object({ isRunning: z.literal(true) });
+export type DownloadImportRunning = z.infer<typeof DOWNLOAD_IMPORT_RUNNING>;
 
 export const DOWNLOAD_IMPORT_LIST_RESPONSE = z.object({
   imports: z.array(DOWNLOAD_IMPORT_DTO),

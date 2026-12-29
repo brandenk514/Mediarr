@@ -45,6 +45,7 @@ import { classifyFetchError, PROBE_TIMEOUT_MS, type FetchResponse } from '../med
 import {
   asRecord,
   DownloadClientRpcError,
+  knownRatio,
   unixToIso,
   type DownloadClient,
   type DownloadClientFile,
@@ -131,6 +132,9 @@ function toTorrent(value: unknown): DownloadClientTorrent | null {
     category: typeof category === 'string' && category.length > 0 ? category : null,
     addedAt: unixToIso(torrent.added_on),
     completedAt: unixToIso(torrent.completion_on),
+    ...knownRatio(torrent.ratio),
+    // Both rest until they are started again, which also clears the error.
+    ...(torrent.state === 'error' || torrent.state === 'missingFiles' ? { isStopped: true } : {}),
   };
 }
 
@@ -552,10 +556,11 @@ export function createQbittorrentClient(options: DownloadClientOptions): Downloa
     },
 
     async remove(ids) {
-      // No deleteFiles: the import pipeline (#32) moves or hardlinks the
+      // The files stay: the import pipeline (#32) moves or hardlinks the
       // data out of the download directory before anything is removed —
-      // mirrors the Transmission client's no-delete-local-data rule.
-      await postForm('torrents/delete', { hashes: ids.join('|') });
+      // mirrors the Transmission client's no-delete-local-data rule. Said
+      // in so many words, because qBittorrent refuses a request without it.
+      await postForm('torrents/delete', { hashes: ids.join('|'), deleteFiles: 'false' });
     },
   };
 }
