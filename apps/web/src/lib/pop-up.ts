@@ -7,8 +7,10 @@ import { matchPath, parsePath, useLocation, useNavigate, type Location } from 'r
  * entry, so Back, Forward and a reload bring the same page back under it.
  */
 
-/** The addresses that open as a pop-up, and the library below one opened directly. */
+/** The addresses that open as a pop-up, and the page below one opened directly. */
 const LIBRARY_BELOW: Record<string, string> = {
+  '/discover/movie/:id': '/discover',
+  '/discover/series/:id': '/discover',
   '/movies/:id': '/movies',
   '/tv/series/:id': '/tv',
   '/music/albums/:id': '/music',

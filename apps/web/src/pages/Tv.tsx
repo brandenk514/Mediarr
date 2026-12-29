@@ -12,6 +12,7 @@ import { PagedRows } from '../components/PagedRows';
 import { PosterTile } from '../components/PosterTile';
 import { TileGrid } from '../components/TileGrid';
 import { WantedList, WantedRow } from '../components/WantedList';
+import { NewTitles } from '../components/DiscoverRow';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dateText } from '../lib/dates';
@@ -83,6 +84,7 @@ function Library() {
           </TileGrid>
         )}
       </PagedRows>
+      {library.q === '' && <NewTitles type="series" />}
     </>
   );
 }

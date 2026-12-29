@@ -4,7 +4,8 @@ import { ApiError } from './api';
 
 /** What the server's static reason codes mean, for the controls of a title. */
 
-function errorCode({ body }: ApiError): string | null {
+/** Null when the answer has none, such as one from a proxy in front of the server. */
+export function errorCode({ body }: ApiError): string | null {
   const { error } = (body ?? {}) as { error?: unknown };
   return typeof error === 'string' ? error : null;
 }

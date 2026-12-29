@@ -31,6 +31,7 @@ export default defineConfig({
       {
         text: 'Modules',
         items: [
+          { text: 'Discover', link: '/modules/discover' },
           { text: 'TV', link: '/modules/tv' },
           { text: 'Movies', link: '/modules/movies' },
           { text: 'Music', link: '/modules/music' },
@@ -62,6 +63,7 @@ export default defineConfig({
       {
         text: 'Modules',
         items: [
+          { text: 'Discover', link: '/modules/discover' },
           { text: 'TV', link: '/modules/tv' },
           { text: 'Movies', link: '/modules/movies' },
           { text: 'Music', link: '/modules/music' },

@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { SearchResponseDto } from '@mediarr/shared';
+import { DiscoverRow } from '../components/DiscoverRow';
 import { PosterTile } from '../components/PosterTile';
 import { ErrorState, LoadingState } from '../components/states';
 import { TILE_WIDTH, TileRow } from '../components/TileRow';
 import { api } from '../lib/api';
+import { isNew, useDiscoverSearch } from '../lib/discover';
 import { useLibraryQuery } from '../lib/library-search';
 import { usePageTitle } from '../lib/page-title';
 import { KIND_SHAPE, kindText, titleAddress } from '../lib/titles';
@@ -30,6 +32,22 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
           </div>
         ))}
       </TileRow>
+    </div>
+  );
+}
+
+/** Titles on TMDB that the library doesn't have. */
+function NotInLibrary({ query }: { query: string }) {
+  const { t } = useTranslation();
+  const found = useDiscoverSearch(query);
+  return (
+    <div className="-mx-gutter">
+      <DiscoverRow
+        title={t('discover.notInLibrary')}
+        query={found}
+        error={t('discover.searchError')}
+        show={isNew}
+      />
     </div>
   );
 }
@@ -84,6 +102,7 @@ export default function Search() {
       )}
       {/* A new search starts at the beginning of the row. */}
       {search.data && count > 0 && <Results key={query} results={search.data.results} />}
+      {query !== '' && <NotInLibrary key={`new ${query}`} query={query} />}
     </div>
   );
 }
