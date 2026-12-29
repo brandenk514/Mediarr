@@ -33,6 +33,14 @@ function fakeDb(rows: Array<Record<string, unknown>>): MediarrDb {
   } as unknown as MediarrDb;
 }
 
+/** Answers each read with the next of these; the last one repeats. */
+function changingDb(...reads: Array<Array<Record<string, unknown>>>): MediarrDb {
+  const next = async () => (reads.length > 1 ? reads.shift() : reads[0]);
+  return {
+    select: () => ({ from: () => ({ where: () => ({ limit: next }) }) }),
+  } as unknown as MediarrDb;
+}
+
 /** In-memory SessionStore — the sessions.ts interface without Redis. */
 function fakeSessionStore(): SessionStore & { entries: Map<string, string> } {
   const entries = new Map<string, string>();
@@ -112,5 +120,40 @@ describe('loginUser timing equalizer (issue #53 finding A1)', () => {
       role: 'admin',
       epoch: '0',
     });
+  });
+});
+
+describe('loginUser while the account changes', () => {
+  const changedDuringCompare = (store: SessionStore) =>
+    compare.mockImplementationOnce(async () => {
+      await store.set('auth-epoch:user-1', '1766966400000');
+      return true;
+    });
+
+  it('refuses the old password when it was replaced during the comparison', async () => {
+    const store = fakeSessionStore();
+    changedDuringCompare(store);
+    const db = changingDb([userRow()], [{ ...userRow(), passwordHash: 'replaced' }]);
+
+    expect(await loginUser(db, store, 'admin', 'old-password')).toBeNull();
+    expect([...store.entries.keys()]).toEqual(['auth-epoch:user-1']);
+  });
+
+  it('refuses a user who was deleted during the comparison', async () => {
+    const store = fakeSessionStore();
+    changedDuringCompare(store);
+    expect(await loginUser(changingDb([userRow()], []), store, 'admin', 'password')).toBeNull();
+    expect([...store.entries.keys()]).toEqual(['auth-epoch:user-1']);
+  });
+
+  it('gives the session the role from after the comparison', async () => {
+    const store = fakeSessionStore();
+    changedDuringCompare(store);
+    const db = changingDb([userRow()], [{ ...userRow(), role: 'user' }]);
+
+    const result = await loginUser(db, store, 'admin', 'password');
+    expect(result?.user.role).toBe('user');
+    const session = JSON.parse(store.entries.get(`session:${result?.token}`) ?? 'null') as SessionData;
+    expect(session).toMatchObject({ role: 'user', epoch: '1766966400000' });
   });
 });

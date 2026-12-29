@@ -186,7 +186,9 @@ describe('Shell account menu', () => {
 
   it('closes when a link in it is followed', async () => {
     const { user, button } = await openMenu();
-    await user.click(screen.getByRole('link', { name: 'Account settings' }));
+    const link = screen.getByRole('link', { name: 'Account settings' });
+    expect(link).toHaveAttribute('href', '/settings/users');
+    await user.click(link);
     expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(button).toHaveFocus();
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');

@@ -6,6 +6,7 @@ import {
   createLoginThrottle,
   lockoutSeconds,
   loginUserKey,
+  forgiveLoginFailures,
   recordLoginSuccess,
   type LoginIdentity,
   type LoginThrottleOptions,
@@ -36,6 +37,21 @@ function createFakeStore(): LoginThrottleStore & {
     async decr(key) {
       const entry = keys.get(key);
       if (entry && Number(entry.value) > 0) entry.value = String(Number(entry.value) - 1);
+    },
+    async noteAddress(key, ip, windowSeconds) {
+      const entry = keys.get(key) ?? { value: '{}', ttl: windowSeconds };
+      const counts = new Map(Object.entries(JSON.parse(entry.value) as Record<string, string>));
+      counts.set(ip, String(Number(counts.get(ip) ?? 0) + 1));
+      keys.set(key, { ...entry, value: JSON.stringify(Object.fromEntries(counts)) });
+    },
+    async addresses(key) {
+      return JSON.parse(keys.get(key)?.value ?? '{}') as Record<string, string>;
+    },
+    async refund(key, amount, limit) {
+      const entry = keys.get(key);
+      if (entry) {
+        entry.value = String(Math.max(0, Math.min(Number(entry.value), limit) - amount));
+      }
     },
     async ttl(key) {
       return keys.get(key)?.ttl ?? -2;
@@ -209,6 +225,42 @@ describe('checkLoginThrottle', () => {
     store.keys.delete('login-throttle:ip:10.0.0.8');
     await recordLoginSuccess(store, who);
     expect(store.keys.size).toBe(0);
+  });
+});
+
+describe('forgiveLoginFailures', () => {
+  it('lets a user in from the address they were guessing from', async () => {
+    const store = createFakeStore();
+    // Two more than the limit: those were refused, and count as nobody's.
+    for (let i = 0; i < OPTIONS.maxAttempts + 2; i += 1) {
+      await checkLoginThrottle(store, OPTIONS, identity('10.0.0.1', 'Sam'));
+    }
+    expect((await checkLoginThrottle(store, OPTIONS, identity('10.0.0.1', 'Sam'))).scope).toBe('ip');
+
+    await forgiveLoginFailures(store, OPTIONS, 'Sam');
+    expect(await checkLoginThrottle(store, OPTIONS, identity('10.0.0.1', 'Sam'))).toEqual({
+      allowed: true,
+    });
+  });
+
+  it('lifts the lock from guesses at many addresses', async () => {
+    const store = createFakeStore();
+    for (let i = 0; i <= OPTIONS.maxAttempts; i += 1) {
+      await checkLoginThrottle(store, OPTIONS, identity(`10.0.0.${i}`, 'Sam'));
+    }
+    expect(store.keys.has('login-throttle:lock:Sam')).toBe(true);
+    await forgiveLoginFailures(store, OPTIONS, 'Sam');
+    expect((await checkLoginThrottle(store, OPTIONS, identity('10.0.0.9', 'Sam'))).allowed).toBe(true);
+  });
+
+  it('keeps counting what the same address tried at other usernames', async () => {
+    const store = createFakeStore();
+    await checkLoginThrottle(store, OPTIONS, identity('10.0.0.1', 'Sam'));
+    await checkLoginThrottle(store, OPTIONS, identity('10.0.0.1', 'admin'));
+    await checkLoginThrottle(store, OPTIONS, identity('10.0.0.1', 'admin'));
+    await forgiveLoginFailures(store, OPTIONS, 'Sam');
+    expect(store.keys.get('login-throttle:ip:10.0.0.1')?.value).toBe('2');
+    expect(store.keys.get('login-throttle:user:admin')?.value).toBe('2');
   });
 });
 

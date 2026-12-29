@@ -71,6 +71,7 @@ import type {
   RootFolderDto,
   RootFolderRequest,
   SearchResponseDto,
+  SetUserPasswordRequest,
   StatsHistoryResponseDto,
   StatsModuleStatsDto,
   StatsOverviewResponseDto,
@@ -211,6 +212,11 @@ export const api = {
     }),
   changeUserRole: (id: string, body: ChangeRoleRequest) =>
     request<UserDto>(`/api/v1/users/${id}/role`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  setUserPassword: (id: string, body: SetUserPasswordRequest) =>
+    request<void>(`/api/v1/users/${id}/password`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),

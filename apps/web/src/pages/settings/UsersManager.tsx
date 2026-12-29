@@ -1,10 +1,8 @@
-// User management (issue #16 follow-ups) — moved verbatim from the old
-// monolithic Settings.tsx into the Users tab (issue #206), redesigned by
-// #598: hairline rows and the create form in a dialog with an
-// unsaved-changes guard.
+// Every user, for admins (#16, designed by #599, docs/design/settings-users.webp).
 import { useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import type { UserDto } from '@mediarr/shared';
 import { api } from '../../lib/api';
 import { Button } from '../../components/Button';
 import { ConfirmDeleteButton } from '../../components/ConfirmDeleteButton';
@@ -13,12 +11,37 @@ import { CompactSelect, SelectField, TextField } from '../../components/fields';
 import { useAuth } from '../../lib/auth';
 import { userErrorText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
-import { SettingsRow, SettingsSection } from './SettingsSection';
+import { SettingsSection } from './SettingsSection';
 import { useDiscardGuard } from './DiscardChanges';
+import { PasswordDialog } from './PasswordDialog';
+import { useSettingsFocus } from './settings-focus';
+import { UserRow } from './UserRow';
+
+type Role = UserDto['role'];
+
+/** The user list, and the session: a role change can be the acting admin's own. */
+function useRefreshUsers() {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['users'] }),
+      queryClient.invalidateQueries({ queryKey: ['me'] }),
+    ]);
+}
+
+function RoleOptions() {
+  const { t } = useTranslation();
+  return (
+    <>
+      <option value="user">{t('settings.users.roles.user')}</option>
+      <option value="admin">{t('settings.users.roles.admin')}</option>
+    </>
+  );
+}
 
 export function UsersManager() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
+  const refresh = useRefreshUsers();
   const { user: actingUser } = useAuth();
   const isAdmin = actingUser?.role === 'admin';
   // The tab only mounts this manager for admins; the gate keeps the
@@ -28,116 +51,207 @@ export function UsersManager() {
     queryFn: api.users,
     enabled: isAdmin,
   });
-  const [showForm, setShowForm] = useState(false);
-  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState<
+    { dialog: 'add' } | { dialog: 'edit' | 'password'; user: UserDto } | null
+  >(null);
+  const [changedId, setChangedId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // `editButtonRef` is whichever of a row's buttons opened the dialog.
+  const { addButtonRef, editButtonRef, returnFocus } = useSettingsFocus();
 
   const roleMutation = useMutation({
-    mutationFn: ({ id, role }: { id: string; role: 'admin' | 'user' }) =>
-      api.changeUserRole(id, { role }),
-  });
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.deleteUser(id),
+    mutationFn: ({ id, role }: { id: string; role: Role }) => api.changeUserRole(id, { role }),
   });
 
-  function refresh() {
-    queryClient.invalidateQueries({ queryKey: ['users'] });
-    // A role change on the acting account is re-stamped server-side; refetch
-    // the session so the UI can't show a stale role.
-    queryClient.invalidateQueries({ queryKey: ['me'] });
+  function start() {
+    setActionError(null);
+    setChangedId(null);
   }
+  const close = () => setOpen(null);
 
   return (
-    <SettingsSection
-      title={t('settings.users.title')}
-      action={
-        <Button
-          ref={addButtonRef}
-          // Hidden, not unmounted, while the dialog is up: the button has to
-          // still exist to take the focus back on close (#392).
-          hidden={showForm}
-          onClick={() => {
-            setActionError(null);
-            setShowForm(true);
-          }}
-        >
-          {t('settings.users.add')}
-        </Button>
-      }
-    >
+    <SettingsSection title={t('settings.users.title')}>
       {users.isError && <ErrorMessage>{userErrorText(users.error)}</ErrorMessage>}
-      <div>
-        {users.data?.map((user) => {
-          const isSelf = user.id === actingUser?.id;
-          return (
-            <SettingsRow
-              key={user.id}
-              title={
-                <span className="flex flex-wrap items-center gap-2">
-                  {user.username}
-                  <span className="rounded-full bg-raised px-2 py-0.5 text-xs text-ink-soft">
-                    {user.role}
-                  </span>
-                  {isSelf && (
-                    <span className="rounded-full bg-accent-surface px-2 py-0.5 text-xs text-accent-ink">
-                      {t('settings.users.you')}
-                    </span>
-                  )}
-                </span>
-              }
-              meta={t('settings.users.joined', {
-                date: new Date(user.createdAt).toLocaleDateString(),
-              })}
-              actions={
-                <>
-                  <CompactSelect
-                    label={t('settings.users.roleFor', { username: user.username })}
-                    value={user.role}
-                    disabled={roleMutation.isPending}
-                    onChange={(event) => {
-                      setActionError(null);
-                      roleMutation.mutate(
-                        { id: user.id, role: event.target.value as 'admin' | 'user' },
-                        {
-                          onSuccess: refresh,
-                          onError: (error) => setActionError(userErrorText(error)),
-                        },
-                      );
-                    }}
-                  >
-                    <option value="admin">admin</option>
-                    <option value="user">user</option>
-                  </CompactSelect>
-                  <ConfirmDeleteButton
-                    itemName={user.username}
-                    consequence={t('settings.users.deleteConsequence')}
-                    disabled={deleteMutation.isPending || isSelf}
-                    title={isSelf ? t('settings.users.cannotDeleteSelf') : undefined}
-                    onConfirm={() => {
-                      setActionError(null);
-                      deleteMutation.mutate(user.id, {
-                        onSuccess: refresh,
-                        onError: (error) => setActionError(userErrorText(error)),
-                      });
-                    }}
-                  />
-                </>
-              }
-            />
-          );
-        })}
-      </div>
+      <ul>
+        {users.data?.map((user) => (
+          <UserRow
+            key={user.id}
+            user={user}
+            isSelf={user.id === actingUser?.id}
+            passwordChanged={user.id === changedId}
+          >
+            <CompactSelect
+              label={t('settings.users.roleFor', { username: user.username })}
+              value={user.role}
+              disabled={roleMutation.isPending}
+              onChange={(event) => {
+                start();
+                roleMutation.mutate(
+                  { id: user.id, role: event.target.value as Role },
+                  {
+                    onSuccess: () => void refresh(),
+                    onError: (error) => setActionError(userErrorText(error)),
+                  },
+                );
+              }}
+            >
+              <RoleOptions />
+            </CompactSelect>
+            <Button
+              aria-label={t('settings.users.password.changeFor', { username: user.username })}
+              onClick={(event) => {
+                start();
+                editButtonRef.current = event.currentTarget;
+                setOpen({ dialog: 'password', user });
+              }}
+            >
+              {t('settings.users.password.change')}
+            </Button>
+            <Button
+              aria-label={t('settings.users.editNamed', { username: user.username })}
+              onClick={(event) => {
+                start();
+                editButtonRef.current = event.currentTarget;
+                setOpen({ dialog: 'edit', user });
+              }}
+            >
+              {t('settings.edit')}
+            </Button>
+          </UserRow>
+        ))}
+      </ul>
 
       {actionError && <ErrorMessage>{actionError}</ErrorMessage>}
 
-      {showForm && (
-        <CreateUserDialog
-          onSaved={() => setShowForm(false)}
-          onClose={() => setShowForm(false)}
-          returnFocus={addButtonRef}
+      <Button
+        ref={addButtonRef}
+        variant="accent"
+        onClick={() => {
+          start();
+          setOpen({ dialog: 'add' });
+        }}
+      >
+        {t('settings.users.add')}
+      </Button>
+
+      {open?.dialog === 'add' && (
+        <CreateUserDialog onSaved={close} onClose={close} returnFocus={addButtonRef} />
+      )}
+      {open?.dialog === 'edit' && (
+        <EditUserDialog
+          user={open.user}
+          isSelf={open.user.id === actingUser?.id}
+          onClose={close}
+          onDeleted={() => {
+            // Its row goes with it, so the focus goes to the Add button.
+            editButtonRef.current = null;
+            close();
+          }}
+          returnFocus={returnFocus}
+        />
+      )}
+      {open?.dialog === 'password' && (
+        <PasswordDialog
+          user={open.user}
+          isSelf={open.user.id === actingUser?.id}
+          onSaved={() => {
+            setChangedId(open.user.id);
+            close();
+          }}
+          onClose={close}
+          returnFocus={returnFocus}
         />
       )}
     </SettingsSection>
+  );
+}
+
+function EditUserDialog({
+  user,
+  isSelf,
+  onClose,
+  onDeleted,
+  returnFocus,
+}: {
+  user: UserDto;
+  isSelf: boolean;
+  onClose: () => void;
+  onDeleted: () => void;
+  returnFocus: RefObject<HTMLElement | null>;
+}) {
+  const { t } = useTranslation();
+  const refresh = useRefreshUsers();
+  const [role, setRole] = useState<Role>(user.role);
+  const guard = useDiscardGuard(() => role !== user.role, onClose);
+
+  const saveMutation = useMutation({
+    mutationFn: () => api.changeUserRole(user.id, { role }),
+    onSuccess: () => void refresh(),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: () => api.deleteUser(user.id),
+    onSuccess: () => void refresh(),
+  });
+  const pending = saveMutation.isPending || deleteMutation.isPending;
+  const error = saveMutation.error ?? deleteMutation.error;
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    if (role === user.role) {
+      onClose();
+      return;
+    }
+    deleteMutation.reset();
+    saveMutation.mutate(undefined, { onSuccess: onClose });
+  }
+
+  function requestClose() {
+    if (!pending) guard.requestClose();
+  }
+
+  return (
+    <>
+      <Dialog
+        title={t('settings.users.editNamed', { username: user.username })}
+        onClose={requestClose}
+        returnFocus={returnFocus}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <SelectField
+            label={t('settings.users.roleField')}
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+          >
+            <RoleOptions />
+          </SelectField>
+          {isSelf && (
+            <p className="text-base text-ink-soft">{t('settings.users.cannotDeleteSelf')}</p>
+          )}
+          {error && <ErrorMessage>{userErrorText(error)}</ErrorMessage>}
+          <div className="flex flex-wrap justify-end gap-2.5">
+            {!isSelf && (
+              <span className="mr-auto">
+                <ConfirmDeleteButton
+                  itemName={user.username}
+                  consequence={t('settings.users.deleteConsequence')}
+                  disabled={pending}
+                  onConfirm={() => {
+                    saveMutation.reset();
+                    deleteMutation.mutate(undefined, { onSuccess: onDeleted });
+                  }}
+                />
+              </span>
+            )}
+            <Button onClick={requestClose}>{t('common.cancel')}</Button>
+            <Button type="submit" variant="accent" disabled={pending}>
+              {t('settings.save')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
 
@@ -151,10 +265,10 @@ function CreateUserDialog({
   returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
+  const refresh = useRefreshUsers();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'admin' | 'user'>('user');
+  const [role, setRole] = useState<Role>('user');
   const [error, setError] = useState<string | null>(null);
   const dirtyRef = useRef(false);
   const guard = useDiscardGuard(() => dirtyRef.current, onClose);
@@ -164,10 +278,7 @@ function CreateUserDialog({
     // The refresh lives here, not on mutate(): discarding the dialog while a
     // create is in flight unmounts the form with its mutate() callbacks, and
     // the new user would not appear until a reload.
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['users'] });
-      queryClient.invalidateQueries({ queryKey: ['me'] });
-    },
+    onSuccess: () => void refresh(),
   });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -207,10 +318,9 @@ function CreateUserDialog({
           <SelectField
             label={t('settings.users.roleField')}
             value={role}
-            onChange={(event) => setRole(event.target.value as 'admin' | 'user')}
+            onChange={(event) => setRole(event.target.value as Role)}
           >
-            <option value="user">user</option>
-            <option value="admin">admin</option>
+            <RoleOptions />
           </SelectField>
           <TextField
             label={t('settings.users.passwordField')}
@@ -219,6 +329,8 @@ function CreateUserDialog({
             onChange={(event) => setPassword(event.target.value)}
             required
             minLength={8}
+            maxLength={1024}
+            hint={t('settings.users.password.newHint')}
             autoComplete="new-password"
           />
           {error && <ErrorMessage>{error}</ErrorMessage>}

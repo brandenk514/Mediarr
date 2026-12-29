@@ -1,13 +1,13 @@
 // Session expiry end to end in the browser: the real api client and
 // AuthProvider over a stubbed fetch, unlike auth.test.tsx, which mocks api.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import type { UserDto } from '@mediarr/shared';
-import { ChangePasswordForm } from '../pages/settings/ChangePasswordForm';
+import { AccountSection } from '../pages/settings/AccountSection';
 import { AuthProvider, RequireAuth } from './auth';
 import { api } from './api';
 
@@ -119,13 +119,15 @@ describe('changing the password', () => {
   it('reports a wrong current password without signing the user out', async () => {
     routes['/api/v1/auth/password'] = () =>
       Response.json({ error: 'invalid_credentials' }, { status: 401 });
-    await renderSignedIn(<ChangePasswordForm />);
+    await renderSignedIn(<AccountSection user={USER} />);
     const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Change password' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Change your password' }));
 
     await user.type(screen.getByLabelText('Current password'), 'not-my-password');
     await user.type(screen.getByLabelText('New password'), 'hunter3-long');
     await user.type(screen.getByLabelText('Confirm new password'), 'hunter3-long');
-    await user.click(screen.getByRole('button', { name: 'Change password' }));
+    await user.click(dialog.getByRole('button', { name: 'Change password' }));
 
     expect(await screen.findByText('Your current password is incorrect.')).toBeInTheDocument();
     expect(screen.getByText('protected content')).toBeInTheDocument();
