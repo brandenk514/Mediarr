@@ -57,10 +57,18 @@ export {
   type MovieVersionFile,
   type MovieVersionWrite,
 } from './import/store.js';
-export { baseStem, foldTitle, parseMovieQuality, parseMovieTitle, parseMovieYear } from './import/filename.js';
+export {
+  baseStem,
+  foldTitle,
+  isDiscFileName,
+  parseMovieQuality,
+  parseMovieTitle,
+  parseMovieYear,
+} from './import/filename.js';
 export { linkImportedMovieFile, type ImportedMovieFileLink } from './import/link.js';
 export {
   identifyMovieFile,
+  promoteSurvivingVersions,
   type MovieFileEvidence,
   type MovieIdentifyDeps,
   type MovieIdentifyOutcome,

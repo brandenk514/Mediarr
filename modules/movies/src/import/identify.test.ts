@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MovieMetadataSearchHit } from '@mediarr/shared';
+import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
 import { qualityRank } from '../quality/grade.js';
 import { MovieMetadataError, type MovieMetadataProvider } from '../metadata/types.js';
 import { foldTitle } from './filename.js';
 import {
   identifyMovieFile,
+  promoteSurvivingVersions,
   type MovieFileEvidence,
   type MovieIdentifyDeps,
 } from './identify.js';
@@ -89,7 +90,9 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
       full.movies.find(
         (movie) =>
           movie.libraryFileId === libraryFileId ||
-          (movie.filePath !== null && movie.filePath === absolutePath),
+          (movie.libraryFileId === null &&
+            movie.filePath !== null &&
+            movie.filePath === absolutePath),
       ) ?? null,
     createMovie: async (row: { title: string; tmdbId: number | null; year: number | null }) => {
       const created: FakeMovie = {
@@ -161,6 +164,17 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
         filePath: full.versionPaths[best.libraryFileId] ?? `/media/movies/${best.libraryFileId}.mkv`,
       };
     },
+    findMoviesToPromote: async () =>
+      full.movies.filter(
+        (movie) =>
+          (movie.libraryFileId === null
+            ? movie.mediaItemId === null
+            : full.goneFiles.includes(movie.libraryFileId)) &&
+          full.versions.some(
+            (version) =>
+              version.movieId === movie.id && !full.goneFiles.includes(version.libraryFileId),
+          ),
+      ),
     removeMovieVersion: async (movieId: string, libraryFileId: string) => {
       full.versions = full.versions.filter(
         (version) =>
@@ -341,6 +355,56 @@ describe('identifyMovieFile — step 2: a provider id is identity', () => {
     expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: false });
     expect(store.state.movies).toHaveLength(1);
     expect(store.state.movies[0]?.tmdbId).toBe(43863);
+  });
+
+  it('does not link an id to a movie of that title with another id (#687 review)', async () => {
+    const store = fakeStore({
+      movies: [trackedMovie({ title: 'Dune', tmdbId: 438631, year: 2021 })],
+    });
+    const outcome = await identifyMovieFile(
+      depsFor(store),
+      evidence({ fileName: 'Dune.1080p.BluRay.mkv', nameIds: { tmdbId: 841, imdbId: null } }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-2', created: true });
+    expect(store.state.movies[1]).toMatchObject({ title: 'Dune', tmdbId: 841 });
+  });
+
+  it('titles a movie born with an id as the provider does (#687 review)', async () => {
+    const file = {
+      folderName: 'The Matrix (1999) {tmdb-603}',
+      fileName: 'movie.mkv',
+      nameIds: { tmdbId: 603, imdbId: null },
+    };
+    const details = { title: 'The Matrix', releaseDate: '1999-03-31' } as MovieMetadata;
+    const known = fakeStore();
+    await identifyMovieFile(
+      depsFor(known, fakeProvider({ getMovie: vi.fn(async () => details) })),
+      evidence(file),
+    );
+    expect(known.state.movies[0]).toMatchObject({ title: 'The Matrix', tmdbId: 603, year: 1999 });
+
+    // The id is enough to go on when the provider cannot be reached.
+    const offline = fakeStore();
+    const getMovie = vi.fn(async () => {
+      throw new MovieMetadataError('unreachable');
+    });
+    const outcome = await identifyMovieFile(
+      depsFor(offline, fakeProvider({ getMovie })),
+      evidence(file),
+    );
+    expect(outcome).toMatchObject({ outcome: 'linked', created: true });
+    expect(offline.state.movies[0]).toMatchObject({ title: 'The Matrix', tmdbId: 603 });
+  });
+
+  it('does not look up an IMDb id beside a TMDB id (#687 review)', async () => {
+    const provider = fakeProvider();
+    const store = fakeStore();
+    await identifyMovieFile(
+      depsFor(store, provider),
+      evidence({ nameIds: { tmdbId: 438631, imdbId: 'tt0000001' } }),
+    );
+    expect(provider.findByImdbId).not.toHaveBeenCalled();
+    expect(store.state.movies[0]?.tmdbId).toBe(438631);
   });
 
   it('resolves an IMDb id through the provider', async () => {
@@ -543,7 +607,7 @@ describe('identifyMovieFile — step 4: title and year against tracked movies', 
     expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: false });
   });
 
-  it('tries the folder claim first, with the year the folder carries (#687 review)', async () => {
+  it('takes the title and year of the file over a folder that names another movie (#687 review)', async () => {
     const store = fakeStore({
       movies: [
         trackedMovie({ id: 'movie-1', title: 'Dune', year: 2021 }),
@@ -559,12 +623,11 @@ describe('identifyMovieFile — step 4: title and year against tracked movies', 
         fileName: 'Dune.Part.Two.2024.1080p.BluRay.x264.mkv',
       }),
     );
-    // The folder claims "Dune" AND "2021" — its own pair — and that claim
-    // resolves the tracked movie before the file's claim is tried.
-    expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: false });
+    // The folder names the first movie, but the file says which one it is.
+    expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-2', created: false });
   });
 
-  it('never pairs the folder name with a year from the file (#687 review)', async () => {
+  it('does not link a file to the movie its franchise folder is named after (#687 review)', async () => {
     const store = fakeStore({
       movies: [trackedMovie({ id: 'movie-1', title: 'Dune', year: 2021 })],
     });
@@ -577,10 +640,9 @@ describe('identifyMovieFile — step 4: title and year against tracked movies', 
         fileName: 'Dune.Part.Two.2024.1080p.BluRay.x264.mkv',
       }),
     );
-    // The old rule paired the folder's title with the FILE's year — "Dune"
-    // with 2024 — and vetoed the movie it belonged to. The folder's claim
-    // carries no year of its own here, and resolves on its own.
-    expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: false });
+    // "Dune" without a year matches the lone tracked Dune, but the file
+    // names another movie, which is not tracked.
+    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
   });
 
   it('moves past a folder whose name is no movie title (#687 review)', async () => {
@@ -599,13 +661,40 @@ describe('identifyMovieFile — step 4: title and year against tracked movies', 
         fileName: 'Heat.1995.1080p.BluRay.x264.mkv',
       }),
     );
-    // "Action" is a collection name, not a movie: the claim is searched,
-    // finds nothing, and the file's own claim settles the movie — never
-    // "Action" (#687 review).
-    expect(provider.searchMovies).toHaveBeenNthCalledWith(1, 'Action', {});
-    expect(provider.searchMovies).toHaveBeenNthCalledWith(2, 'Heat', { year: 1995 });
+    // "Action" is a collection name, not a movie: a movie of that name must
+    // not get every file in it, so it is not searched for (#687 review).
+    expect(provider.searchMovies).toHaveBeenCalledExactlyOnceWith('Heat', { year: 1995 });
     expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: true });
     expect(store.state.movies[0]).toMatchObject({ title: 'Heat', tmdbId: 2748, year: 1995 });
+  });
+
+  it.each([
+    ['The Matrix (1999)', 'The.Matrix.1999.mkv', 'The Matrix', 1999],
+    ['Heat (1995)', 'VTS_01_1.VOB', 'Heat', 1995],
+  ])('creates from %s/%s without a provider (#687 review)', async (folderName, fileName, title, year) => {
+    const store = fakeStore();
+    const outcome = await identifyMovieFile(
+      depsFor(store, null),
+      evidence({ filePath: `${folderName}/${fileName}`, folderName, fileName }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: true });
+    expect(store.state.movies[0]).toMatchObject({ title, year });
+  });
+
+  it('never creates a movie from the file name of a disc (#687 review)', async () => {
+    const store = fakeStore();
+    const outcome = await identifyMovieFile(
+      depsFor(store, null),
+      evidence({ filePath: 'VIDEO_TS/VTS_01_1.VOB', fileName: 'VTS_01_1.VOB' }),
+    );
+    expect(outcome).toMatchObject({ outcome: 'unidentified' });
+    expect(store.state.movies).toHaveLength(0);
+  });
+
+  it('takes the year from the file when the folder of that title has none (#687 review)', async () => {
+    const provider = fakeProvider();
+    await identifyMovieFile(depsFor(fakeStore(), provider), evidence({ folderName: 'Dune' }));
+    expect(provider.searchMovies).toHaveBeenNthCalledWith(1, 'Dune', { year: 2021 });
   });
 
   it('does not create from a folder name without a provider (#687 review)', async () => {
@@ -830,6 +919,22 @@ describe('identifyMovieFile — step 5: the provider search', () => {
     expect(store.state.movies[0]).toMatchObject({ title: 'The Matrix', tmdbId: 603, year: 1999 });
   });
 
+  it('does not let a wider search settle several movies of that year (#687 review)', async () => {
+    const provider = fakeProvider({
+      searchMovies: vi.fn(async (_query: string, options?: { year?: number }) =>
+        options?.year === undefined
+          ? [hit(1, 'Home', '2009-01-01')]
+          : [hit(1, 'Home', '2009-01-01'), hit(2, 'Home', '2009-06-05')],
+      ),
+    });
+    const outcome = await identifyMovieFile(
+      depsFor(fakeStore(), provider),
+      evidence({ fileName: 'Home.2009.1080p.mkv' }),
+    );
+    expect(outcome).toMatchObject({ outcome: 'unidentified' });
+    expect(provider.searchMovies).toHaveBeenCalledOnce();
+  });
+
   it('searches once when the first search is already clear', async () => {
     const store = fakeStore();
     const provider = fakeProvider({
@@ -1015,9 +1120,95 @@ describe('identifyMovieFile — the file slot and versions (#640)', () => {
       quality: BLURAY_2160,
       filePath: '/media/movies/Dune.2021.2160p.BluRay.x264.mkv',
     });
+    // The gone file stays as a version, for it may come back.
     expect(store.state.versions).toEqual([
+      { movieId: 'movie-1', libraryFileId: 'lf-gone', quality: BLURAY_1080 },
       { movieId: 'movie-1', libraryFileId: 'lf-1', quality: BLURAY_1080 },
     ]);
+  });
+
+  it('prefers a better incoming file to a version when the slot file is gone (#687 review)', async () => {
+    const dvd = { resolution: '480p', source: 'dvd', gradedFrom: 'filename' } as const;
+    const store = fakeStore({
+      movies: [
+        trackedMovie({ title: 'Dune', year: 2021, libraryFileId: 'lf-gone', quality: BLURAY_1080 }),
+      ],
+      versions: [{ movieId: 'movie-1', libraryFileId: 'lf-version', quality: dvd }],
+      goneFiles: ['lf-gone'],
+    });
+    const outcome = await identifyMovieFile(depsFor(store), evidence());
+    expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: false });
+    expect(store.state.movies[0]).toMatchObject({
+      libraryFileId: 'lf-1',
+      filePath: '/media/movies/Dune.2021.1080p.BluRay.x264.mkv',
+    });
+    expect(store.state.versions.map((version) => version.libraryFileId)).toEqual([
+      'lf-version',
+      'lf-gone',
+    ]);
+  });
+
+  it('keeps a better file that only the media server knows (#687 review)', async () => {
+    const synced = {
+      title: 'Dune',
+      year: 2021,
+      mediaItemId: 'mi-1',
+      filePath: '/plex/Dune.mkv',
+    };
+    const better = fakeStore({ movies: [trackedMovie({ ...synced, quality: BLURAY_2160 })] });
+    expect(await identifyMovieFile(depsFor(better), evidence())).toEqual({
+      outcome: 'version',
+      movieId: 'movie-1',
+    });
+    expect(better.state.movies[0]).toMatchObject({
+      libraryFileId: null,
+      quality: BLURAY_2160,
+      filePath: '/plex/Dune.mkv',
+    });
+
+    // The same grade is most likely the same file, under the server's path.
+    const same = fakeStore({ movies: [trackedMovie({ ...synced, quality: BLURAY_1080 })] });
+    expect(await identifyMovieFile(depsFor(same), evidence())).toMatchObject({ outcome: 'linked' });
+  });
+
+  it('gives a movie without an id the one a version carries (#687 review)', async () => {
+    const store = fakeStore({
+      movies: [
+        trackedMovie({ title: 'Dune', year: 2021, libraryFileId: 'lf-0', quality: BLURAY_2160 }),
+      ],
+    });
+    const outcome = await identifyMovieFile(
+      depsFor(store),
+      evidence({ nameIds: { tmdbId: 438631, imdbId: null } }),
+    );
+    expect(outcome).toEqual({ outcome: 'version', movieId: 'movie-1' });
+    expect(store.state.movies[0]?.tmdbId).toBe(438631);
+  });
+
+  it('promotes the surviving version of a movie whose file is gone (#687 review)', async () => {
+    const store = fakeStore({
+      movies: [
+        trackedMovie({ title: 'Dune', libraryFileId: 'lf-gone', quality: BLURAY_2160 }),
+        trackedMovie({ id: 'movie-2', title: 'Heat', libraryFileId: 'lf-2', quality: BLURAY_1080 }),
+      ],
+      versions: [
+        { movieId: 'movie-1', libraryFileId: 'lf-version', quality: BLURAY_1080 },
+        { movieId: 'movie-2', libraryFileId: 'lf-3', quality: null },
+      ],
+      goneFiles: ['lf-gone'],
+      versionPaths: { 'lf-version': '/media/movies/Dune.1080p.mkv' },
+    });
+    expect(await promoteSurvivingVersions(store, () => NOW)).toBe(1);
+    expect(store.state.movies).toMatchObject([
+      { libraryFileId: 'lf-version', filePath: '/media/movies/Dune.1080p.mkv' },
+      { libraryFileId: 'lf-2' },
+    ]);
+    expect(store.state.versions).toContainEqual({
+      movieId: 'movie-1',
+      libraryFileId: 'lf-gone',
+      quality: BLURAY_2160,
+    });
+    expect(await promoteSurvivingVersions(store, () => NOW)).toBe(0);
   });
 
   it('lets any incoming file take the place of a gone one, quality aside (#687 review)', async () => {
@@ -1040,7 +1231,10 @@ describe('identifyMovieFile — the file slot and versions (#640)', () => {
     // counts as missing and would be searched for again.
     expect(outcome).toEqual({ outcome: 'linked', movieId: 'movie-1', created: false });
     expect(store.state.movies[0]).toMatchObject({ libraryFileId: 'lf-1', quality: BLURAY_1080 });
-    expect(store.state.versions).toEqual([]);
+    // The scanner does not offer it again when it returns, so it is kept.
+    expect(store.state.versions).toEqual([
+      { movieId: 'movie-1', libraryFileId: 'lf-gone', quality: BLURAY_2160 },
+    ]);
   });
 
   it('does not promote a version whose file is gone too (#687 review)', async () => {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { foldTitle, parseMovieQuality, parseMovieTitle, parseMovieYear } from './filename.js';
+import {
+  foldTitle,
+  isDiscFileName,
+  parseMovieQuality,
+  parseMovieTitle,
+  parseMovieYear,
+} from './filename.js';
 
 describe('parseMovieQuality', () => {
   it('grades a fully-tokened scene filename', () => {
@@ -164,7 +170,41 @@ describe('parseMovieTitle (#32 download import)', () => {
   });
 });
 
+describe('id tags and disc names (#687 review)', () => {
+  it('reads no title or year from an id tag', () => {
+    expect(parseMovieTitle('Heat {tmdb-949}.mkv')).toBe('Heat');
+    expect(parseMovieTitle('Heat [tmdbid=949].mkv')).toBe('Heat');
+    expect(parseMovieTitle('Heat {imdb-tt0113277}.1080p.mkv')).toBe('Heat');
+    expect(parseMovieYear('Heat {tmdb-1995}.mkv')).toBeNull();
+    expect(parseMovieYear('Heat (1995) {tmdb-2001}.mkv')).toBe(1995);
+  });
+
+  it('knows the names that every disc has', () => {
+    for (const name of ['VTS_01_1.VOB', 'VIDEO_TS.VOB', 'video/00001.m2ts']) {
+      expect(isDiscFileName(name)).toBe(true);
+    }
+    for (const name of ['Heat.vob', '1917.m2ts', '00001.mkv']) {
+      expect(isDiscFileName(name)).toBe(false);
+    }
+  });
+});
+
 describe('foldTitle (#687 review)', () => {
+  it('drops an apostrophe the way release names do', () => {
+    const release = parseMovieTitle('Schindlers.List.1993.1080p.BluRay.x264.mkv') ?? '';
+    expect(foldTitle("Schindler's List")).toBe(foldTitle(release));
+    expect(foldTitle('Schindler\u2019s List')).toBe(foldTitle(release));
+  });
+
+  it('keeps the marks that tell titles of other scripts apart', () => {
+    expect(foldTitle('दिल')).not.toBe(foldTitle('दाल'));
+    expect(foldTitle('ดี')).not.toBe(foldTitle('ดู'));
+    expect(foldTitle('ビール')).not.toBe(foldTitle('ビル'));
+    expect(foldTitle('ビール')).not.toBe(foldTitle('ヒール'));
+    expect(foldTitle('Ёлки')).toBe(foldTitle('Елки'));
+    expect(foldTitle('❤️')).toBe('');
+  });
+
   it('folds case, punctuation, accents and repeated spaces to one form', () => {
     // The fold both sides go through: a scene name, a library title and an
     // NFO title for the same movie fold to the same string.

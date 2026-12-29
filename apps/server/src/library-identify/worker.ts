@@ -1,6 +1,7 @@
 import {
   createMovieImportStore,
   identifyMovieFile,
+  promoteSurvivingVersions,
   type MovieFileEvidence,
   type MovieMetadataProvider,
 } from '@mediarr/module-movies';
@@ -26,6 +27,8 @@ import { createLibraryIdentifyStore } from './store.js';
 
 /** Finds what an earlier run left waiting (#640): the provider was down, or files came with a manual scan. */
 const INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** After a run that ended early because the provider did not answer. */
+const RETRY_MS = 10 * 60 * 1000;
 
 export interface LibraryIdentify {
   /** For the system stats, which count the jobs of every queue. */
@@ -64,20 +67,29 @@ export async function startLibraryIdentify({
     identifyMovieFile({ store: movies, metadataProvider }, evidence);
   const readNfo = createNfoReader({
     access: createMediaFileAccess({ rootFolderStore: createRootFolderStore(db), gate }),
+    store,
+    logger,
   });
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);
   const shutdown = new AbortController();
+  let retry: NodeJS.Timeout | undefined;
   const worker = createWorker(
     connection,
     {
       [JOB_NAMES.libraryFileIdentify]: async () => {
-        await runLibraryIdentify({
+        clearTimeout(retry);
+        const { endedReason } = await runLibraryIdentify({
           store,
           movieIdentify,
+          promoteVersions: () => promoteSurvivingVersions(movies),
           readNfo,
           logger,
           signal: shutdown.signal,
         });
+        // A rejected key stays rejected until a restart, which starts a run.
+        if (endedReason !== undefined && endedReason !== 'unauthorized' && !shutdown.signal.aborted) {
+          retry = setTimeout(() => void start(), RETRY_MS);
+        }
       },
     },
     // One at a time: identification writes the same rows an import and a
@@ -119,6 +131,7 @@ export async function startLibraryIdentify({
     start,
     async close() {
       shutdown.abort();
+      clearTimeout(retry);
       await worker.close();
       await queue.close();
     },

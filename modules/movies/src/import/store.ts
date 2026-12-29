@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
+import { libraryFileGone } from '../library/has-file.js';
 import { parseMovieFileQualityOrNull } from '../library/store.js';
 import { qualityRank } from '../quality/grade.js';
 import { foldTitle } from './filename.js';
@@ -83,7 +84,7 @@ export interface IdentifiedFileLinkWrite {
   movieId: string;
   /** The library_files row of the identified file. */
   libraryFileId: string;
-  /** The path inside the root folder. */
+  /** The absolute path, as the sync and the import write it. */
   filePath: string;
   /** Graded from the file name (#640); null when no tokens parse. */
   quality: MovieFileQuality | null;
@@ -109,7 +110,7 @@ export interface MovieVersionFile {
   libraryFileId: string;
   /** The version row's grade, parsed; null when no tokens parse. */
   quality: MovieFileQuality | null;
-  /** The version file's path inside its root folder. */
+  /** The version file's absolute path. */
   filePath: string;
 }
 
@@ -130,8 +131,9 @@ export interface MovieImportStore {
   findMoviesByFoldedTitle(folded: string): Promise<MovieTitleRow[]>;
   /**
    * The movie this file already belongs to (#640 step 1): one that points
-   * at the library_files row, or carries the file's ABSOLUTE path — the
-   * root folder + relative path a media server reports. A relative path
+   * at the library_files row, or has no such link and carries the file's
+   * ABSOLUTE path — the root folder + relative path a media server reports.
+   * A linked row's path may be stale: its file moved, and this is a new one. A relative path
    * alone identifies nothing (#687 review): the same relative path in two
    * root folders is two files, and matching on it marked the second one
    * identified without ever linking it.
@@ -191,6 +193,11 @@ export interface MovieImportStore {
    * there to take over.
    */
   findVersionToPromote(movieId: string): Promise<MovieVersionFile | null>;
+  /**
+   * The movies whose file is gone, or that have none at all, while a version
+   * is still there (#687 review).
+   */
+  findMoviesToPromote(): Promise<MovieRow[]>;
   /**
    * Drops a version row after its file has taken over the movie's file
    * slot (#687 review) — the slot file is not a version of itself. A row
@@ -314,7 +321,7 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         .where(
           or(
             eq(schema.movies.libraryFileId, libraryFileId),
-            eq(schema.movies.filePath, absolutePath),
+            and(isNull(schema.movies.libraryFileId), eq(schema.movies.filePath, absolutePath)),
           ),
         )
         .limit(1);
@@ -472,13 +479,15 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         .select({
           libraryFileId: schema.movieVersions.libraryFileId,
           quality: schema.movieVersions.quality,
-          filePath: schema.libraryFiles.path,
+          rootPath: schema.rootFolders.path,
+          path: schema.libraryFiles.path,
         })
         .from(schema.movieVersions)
         .innerJoin(
           schema.libraryFiles,
           eq(schema.libraryFiles.id, schema.movieVersions.libraryFileId),
         )
+        .innerJoin(schema.rootFolders, eq(schema.rootFolders.id, schema.libraryFiles.rootFolderId))
         // A version whose file is gone too cannot take the slot over — it
         // would recreate the very state the promotion fixes (#687 review).
         .where(and(eq(schema.movieVersions.movieId, movieId), sql`${schema.libraryFiles.goneAt} is null`));
@@ -500,8 +509,25 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
       return {
         libraryFileId: best.libraryFileId,
         quality: parseMovieFileQualityOrNull(best.quality),
-        filePath: best.filePath,
+        filePath: `${best.rootPath}/${best.path}`,
       };
+    },
+
+    async findMoviesToPromote() {
+      const { movies, movieVersions } = schema;
+      const rows = await db
+        .select(MOVIE_ROW)
+        .from(movies)
+        .where(
+          and(
+            or(
+              libraryFileGone(movies.libraryFileId),
+              and(isNull(movies.libraryFileId), isNull(movies.mediaItemId)),
+            ),
+            sql`exists (select 1 from ${movieVersions} where ${movieVersions.movieId} = ${movies.id} and not (${libraryFileGone(movieVersions.libraryFileId)}))`,
+          ),
+        );
+      return rows.map(toMovieRow);
     },
 
     async removeMovieVersion(movieId, libraryFileId) {

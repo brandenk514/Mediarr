@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type {
   LibraryFileCandidates,
@@ -42,6 +42,8 @@ export interface LibraryIdentifyStore {
     after: { rootFolderId: string; path: string } | null;
     limit: number;
   }): Promise<PendingFileRow[]>;
+  /** Whether no other media file is directly in the folder of this one. */
+  isAloneInFolder(file: Pick<PendingFileRow, 'id' | 'rootFolderId' | 'path'>): Promise<boolean>;
   /**
    * Settles a file: `identified` when the movie's file is now, or
    * `unidentified` with its reason and the best guesses for #645. A row an
@@ -94,6 +96,30 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
         )
         .orderBy(asc(libraryFiles.rootFolderId), asc(libraryFiles.path))
         .limit(limit);
+    },
+
+    async isAloneInFolder({ id, rootFolderId, path }) {
+      const folder = path.slice(0, path.lastIndexOf('/') + 1);
+      const [other] = await db
+        .select({ id: libraryFiles.id })
+        .from(libraryFiles)
+        .where(
+          and(
+            eq(libraryFiles.rootFolderId, rootFolderId),
+            ne(libraryFiles.id, id),
+            isNull(libraryFiles.goneAt),
+            // '0' is the character after '/'.
+            folder === ''
+              ? undefined
+              : and(
+                  gte(libraryFiles.path, folder),
+                  lt(libraryFiles.path, `${folder.slice(0, -1)}0`),
+                ),
+            sql`coalesce(substring(${libraryFiles.path} from '^.*/'), '') = ${folder}`,
+          ),
+        )
+        .limit(1);
+      return other === undefined;
     },
 
     async setFileState(id, state, reason, candidates) {

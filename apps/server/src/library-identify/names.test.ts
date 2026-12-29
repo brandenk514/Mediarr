@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { parseNameIds } from './names.js';
+import { parseNameIds, titleFolderOf } from './names.js';
 
 /**
  * The provider-id tags in folder and file names (M25, issue #640): the
  * forms Plex and Jellyfin write into library names, in any case.
  */
+describe('titleFolderOf (#687 review)', () => {
+  it.each([
+    ['Heat.mkv', ''],
+    ['Heat (1995)/Heat.mkv', 'Heat (1995)'],
+    ['Action/Heat (1995)/Heat.mkv', 'Action/Heat (1995)'],
+    ['Heat (1995)/VIDEO_TS/VTS_01_1.VOB', 'Heat (1995)'],
+    ['Heat (1995)/BDMV/STREAM/00001.m2ts', 'Heat (1995)'],
+    ['VIDEO_TS/VTS_01_1.VOB', ''],
+  ])('%s is titled by "%s"', (path, folder) => {
+    expect(titleFolderOf(path)).toBe(folder);
+  });
+});
+
 describe('parseNameIds', () => {
   it.each([
     ['{tmdb-603}', 603],

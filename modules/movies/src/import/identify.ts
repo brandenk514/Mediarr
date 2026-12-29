@@ -3,6 +3,7 @@ import {
   type ClearMatch,
   type LibraryFileCandidate,
   type LibraryFileCandidates,
+  type MovieFileQuality,
   type MovieMetadataSearchHit,
 } from '@mediarr/shared';
 import { toReleaseYear } from '../metadata/refresh.js';
@@ -15,12 +16,13 @@ import { qualityRank } from '../quality/grade.js';
 import {
   baseStem,
   foldTitle,
+  isDiscFileName,
   parseMovieQuality,
   parseMovieTitle,
   parseMovieYear,
 } from './filename.js';
 import { resolveByTitle } from './link.js';
-import type { MovieImportStore, MovieRow, MovieTitleRow } from './store.js';
+import type { MovieImportStore, MovieRow, MovieTitleRow, MovieVersionFile } from './store.js';
 
 /**
  * Movie file identification (M25, issue #640): what a file in a root folder
@@ -35,19 +37,20 @@ import type { MovieImportStore, MovieRow, MovieTitleRow } from './store.js';
  *      path and carries no file link, and playback needs that link, so it
  *      is set here (#687 review);
  *   2. a TMDB id in the folder or file name, or in the sidecar NFO — no
- *      provider call needed; an IMDb id resolves through the provider's
- *      cross-reference, and a cross-reference that does not know the id
- *      falls through to the title rules like a null answer. An id adopts
- *      before it creates: a title-only row the title rule matches takes
- *      the id, and a duplicate is never the first answer;
+ *      provider call needed; without one, an IMDb id resolves through the
+ *      provider's cross-reference, and a cross-reference that does not know
+ *      the id falls through to the title rules like a null answer. An id
+ *      adopts before it creates: a title-only row the title rule matches
+ *      takes the id, and a duplicate is never the first answer. A row with
+ *      another id is another movie, whatever its title;
  *   3. the sidecar NFO's title and year, which outrank the name's;
- *   4. title and year from the folder name, then the file name, against the
+ *   4. title and year from the folder name and the file name, against the
  *      movies the library tracks — the engine's rules verbatim (#276), so a
  *      library synced from Plex or Jellyfin ends with the same movies. Each
- *      source is a claim of its own title AND year (#687 review): the
- *      folder's name is never paired with the file's year, and a folder
- *      that is no movie title ("Action", holding Heat) is tried and moved
- *      past, never settled on;
+ *      source is a claim of its own title AND year (#687 review): a folder
+ *      that names another title than the file ("Action", holding Heat) is
+ *      never paired with the file's year, and does not outrank it — see
+ *      readIdentity;
  *   5. a TMDB search with the claim's title and year, under the shared
  *      clear-match rule (#640): same title and same year, or one year apart
  *      with nothing else close. The search compares the hit's title AND
@@ -57,14 +60,14 @@ import type { MovieImportStore, MovieRow, MovieTitleRow } from './store.js';
  *
  * A clear match links the file; the best-quality file takes the movie's
  * file slot and the rest stay as versions (#640's movie_versions). A file
- * the scanner has marked gone is not a competitor (#687 review): a version
- * that is still there takes the slot over, and with no version the incoming
- * file takes it, whatever its quality. Anything else is recorded as
+ * the scanner has marked gone is not a competitor (#687 review): the better
+ * of the incoming file and the versions that are still there takes the slot,
+ * and the gone file stays as a version, for it may come back. Anything else is recorded as
  * unidentified with the best candidates for #645 — and a provider that
  * cannot be reached leaves the file waiting at its current state for the
- * next run, never recorded as unknown; the run itself ends at the first
- * answer that means the provider cannot be reached at all (#687 review),
- * because every file would fail the same way. Without a provider the file's
+ * next run, never recorded as unknown; the run itself ends after several
+ * such answers in a row (#687 review), because every file would fail the
+ * same way. Without a provider the file's
  * OWN name is the movie's name: a movie is created from it — never from a
  * folder's name, which can hold several different titles — and can be
  * matched later.
@@ -99,7 +102,7 @@ export interface MovieFileEvidence {
   filePath: string;
   /** The root folder path + filePath — what a media server reports for it. */
   absolutePath: string;
-  /** The immediate parent folder's name; null in the root folder itself. */
+  /** The name of the folder that holds the title; null in the root folder itself. */
   folderName: string | null;
   /** The file's base name. */
   fileName: string;
@@ -121,6 +124,8 @@ interface MovieTitleClaim {
   title: string;
   year: number | null;
   from: 'nfo' | 'folder' | 'file' | 'provider';
+  /** Whether the file itself claims the title, alone or with the others. */
+  ofFile: boolean;
 }
 
 /**
@@ -128,9 +133,9 @@ interface MovieTitleClaim {
  * `created` says the movie was born here; `version` says the movie already
  * has a better file and this one is kept beside it; `unidentified` records
  * the reason and the best guesses for #645; `waiting` says the provider
- * could not be reached — with the static reason, so the run can end at the
- * first answer that means it cannot be reached at all (#687 review) — and
- * the file keeps its current state for the next run.
+ * could not be reached — with the static reason, so the run can end when it
+ * cannot be reached at all (#687 review) — and the file keeps its current
+ * state for the next run.
  */
 export type MovieIdentifyOutcome =
   | { outcome: 'linked'; movieId: string; created: boolean }
@@ -191,25 +196,26 @@ const MAX_CANDIDATES = 5;
 interface MovieIdentity {
   tmdbId: number | null;
   imdbId: string | null;
-  /** The claims in the authority order: NFO, then the folder, then the file. */
+  /** The claims in the authority order: the NFO, then the names. */
   claims: MovieTitleClaim[];
 }
 
 function readIdentity(evidence: MovieFileEvidence): MovieIdentity {
-  // NFO beats the name's tags, and the folder's name beats the file's —
-  // curated metadata outranks scene tags, and the folder is the wider claim.
-  // Every source is a claim of its OWN title and year (#687 review): the
-  // folder's name is never paired with the file's year, so a folder that
-  // is no movie title is tried and moved past instead of settled on.
+  // NFO beats the name's tags — curated metadata outranks scene tags.
+  // Every source is a claim of its OWN title and year (#687 review): a
+  // folder of another title is never paired with the file's year.
   const folderTitle = evidence.folderName === null ? null : parseMovieTitle(evidence.folderName);
   const folderYear = evidence.folderName === null ? null : parseMovieYear(evidence.folderName);
-  const fileTitle = parseMovieTitle(evidence.fileName);
-  const fileYear = parseMovieYear(evidence.fileName);
+  // A disc's files have the names every disc has: its folder is the title.
+  const isDisc = isDiscFileName(evidence.fileName);
+  const fileTitle = isDisc ? null : parseMovieTitle(evidence.fileName);
+  const fileYear = isDisc ? null : parseMovieYear(evidence.fileName);
   const claims: MovieTitleClaim[] = [];
   const addClaim = (
     from: MovieTitleClaim['from'],
     title: string | null,
     year: number | null,
+    ofFile = false,
   ): void => {
     if (title === null) {
       return;
@@ -217,45 +223,120 @@ function readIdentity(evidence: MovieFileEvidence): MovieIdentity {
     // A title that IS its year ("1917", "2012") carries no release year:
     // the number belongs to the title — the engine's movieIdentity guard,
     // read against names instead of server titles.
-    claims.push({ from, title, year: title === String(year) ? null : year });
+    claims.push({ from, title, year: title === String(year) ? null : year, ofFile });
   };
   addClaim('nfo', evidence.nfo?.title ?? null, evidence.nfo?.year ?? null);
-  addClaim('folder', folderTitle, folderYear);
-  addClaim('file', fileTitle, fileYear);
-  // The same title from two sources is one claim (#687 review): "Dune" in
-  // the folder and "Dune" in the file is one search, not two — and the
-  // first source's year is the one that stands. A title that folds to
-  // nothing cannot be matched or created by, and is dropped.
-  const seen = new Set<string>();
-  const unique = claims.filter((claim) => {
-    const folded = foldTitle(claim.title);
-    if (folded === '' || seen.has(folded)) {
-      return false;
+  // A folder that names another title than the file may be a franchise or a
+  // genre ("The Matrix", holding Reloaded). It speaks for the file only with
+  // a year that the file's does not contradict, and a file that has a year
+  // too goes first.
+  const sameTitle =
+    folderTitle === null || fileTitle === null || foldTitle(folderTitle) === foldTitle(fileTitle);
+  if (sameTitle || (folderYear !== null && fileYear === null)) {
+    addClaim('folder', folderTitle, folderYear, isDisc);
+    addClaim('file', fileTitle, fileYear, true);
+  } else {
+    addClaim('file', fileTitle, fileYear, true);
+    if (folderYear !== null && folderYear === fileYear) {
+      addClaim('folder', folderTitle, folderYear);
     }
-    seen.add(folded);
-    return true;
-  });
+  }
+  // The same title from two sources is one claim (#687 review): "Dune" in
+  // the folder and "Dune" in the file is one search, not two — with the
+  // first year that a source has. A title that folds to nothing cannot be
+  // matched or created by, and is dropped.
+  const byTitle = new Map<string, MovieTitleClaim>();
+  for (const claim of claims) {
+    const folded = foldTitle(claim.title);
+    if (folded === '') continue;
+    const first = byTitle.get(folded);
+    if (first === undefined) {
+      byTitle.set(folded, claim);
+    } else {
+      first.year ??= claim.year;
+      first.ofFile ||= claim.ofFile;
+    }
+  }
   return {
     tmdbId: evidence.nfo?.tmdbId ?? evidence.nameIds.tmdbId,
     imdbId: evidence.nfo?.imdbId ?? evidence.nameIds.imdbId,
-    claims: unique,
+    claims: [...byTitle.values()],
   };
 }
 
 /**
- * The name a born-with-id movie gets (#687 review): the file's own claim
- * first — a folder's name can be a collection, not a title — then the
- * provider's resolved title, then the NFO's, then the folder's, and the
- * file's stem when nothing parses: the last resort keeps a row nameable.
+ * The provider's own title and year for a movie born with an id: nothing
+ * corrects a title later, and a file may be called anything. Null when the
+ * provider cannot say — the id is enough to go on with the names.
  */
-function bornTitle(identity: MovieIdentity, evidence: MovieFileEvidence): string {
-  for (const from of ['file', 'provider', 'nfo', 'folder'] as const) {
-    const claim = identity.claims.find((candidate) => candidate.from === from);
-    if (claim !== undefined) {
-      return claim.title;
-    }
+async function providerFacts(
+  provider: MovieMetadataProvider | null,
+  tmdbId: number,
+): Promise<{ title: string; year: number | null } | null> {
+  if (provider === null) {
+    return null;
   }
-  return baseStem(evidence.fileName);
+  try {
+    const movie = await provider.getMovie(tmdbId);
+    return movie === null ? null : { title: movie.title, year: toReleaseYear(movie.releaseDate) };
+  } catch (error) {
+    if (error instanceof MovieMetadataError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** Whether the grade beats the other; an ungraded file beats nothing. */
+function isBetter(a: MovieFileQuality | null, b: MovieFileQuality | null): boolean {
+  const rank = a === null ? null : qualityRank(a);
+  const other = b === null ? null : qualityRank(b);
+  return rank !== null && (other === null || rank < other);
+}
+
+/** Gives the movie's file slot to a version; the file it had stays as one. */
+async function promoteVersion(
+  store: MovieImportStore,
+  movie: MovieRow,
+  version: MovieVersionFile,
+  addedAt: Date,
+): Promise<void> {
+  await store.linkIdentifiedFile({
+    movieId: movie.id,
+    libraryFileId: version.libraryFileId,
+    filePath: version.filePath,
+    quality: version.quality,
+    addedAt,
+    replacedFile: currentFile(movie),
+  });
+  await store.removeMovieVersion(movie.id, version.libraryFileId);
+}
+
+function currentFile(
+  movie: MovieRow,
+): { libraryFileId: string; quality: MovieFileQuality | null } | null {
+  return movie.libraryFileId === null
+    ? null
+    : { libraryFileId: movie.libraryFileId, quality: movie.quality };
+}
+
+/**
+ * Gives every movie that lost its file the best version that is still there
+ * (#687 review): no new file may ever come to settle it, and until then the
+ * movie counts as missing and is downloaded again. Resolves how many.
+ */
+export async function promoteSurvivingVersions(
+  store: MovieImportStore,
+  now: () => Date = () => new Date(),
+): Promise<number> {
+  let promoted = 0;
+  for (const movie of await store.findMoviesToPromote()) {
+    const version = await store.findVersionToPromote(movie.id);
+    if (version === null) continue;
+    await promoteVersion(store, movie, version, now());
+    promoted += 1;
+  }
+  return promoted;
 }
 
 /**
@@ -263,12 +344,12 @@ function bornTitle(identity: MovieIdentity, evidence: MovieFileEvidence): string
  * slot, and what it replaces stays as a version (#640); a tie or an ungraded
  * file keeps what the movie has, so identification never churns a link. A
  * file the scanner has marked gone (#637) is not a competitor (#687
- * review): a version that is still there takes the slot over — the movie's
- * own file, promoted back — and with no version the incoming file takes it,
- * whatever its quality, because a movie that keeps pointing at a gone file
- * counts as missing and would be searched for again. A provider id the name
- * carries but the row lacks is backfilled set-when-null (#357's rule, and a
- * person's id is never overwritten).
+ * review): the slot goes to the incoming file or to a version that is still
+ * there, whichever is better, because a movie that keeps pointing at a gone
+ * file counts as missing and would be searched for again. The gone file
+ * stays as a version: the scanner does not offer it again when it returns.
+ * A provider id the name carries but the row lacks is backfilled
+ * set-when-null (#357's rule, and a person's id is never overwritten).
  */
 async function settleLink(
   deps: MovieIdentifyDeps,
@@ -280,71 +361,6 @@ async function settleLink(
   const { store } = deps;
   const quality = parseMovieQuality(evidence.filePath);
   const addedAt = (deps.now ?? (() => new Date()))();
-  if (movie.libraryFileId === null) {
-    await store.linkIdentifiedFile({
-      movieId: movie.id,
-      libraryFileId: evidence.fileId,
-      filePath: evidence.filePath,
-      quality,
-      addedAt,
-      replacedFile: null,
-    });
-  } else if (await store.movieFileGone(movie.libraryFileId)) {
-    const version = await store.findVersionToPromote(movie.id);
-    if (version !== null && version.libraryFileId !== evidence.fileId) {
-      // The version takes over (#687 review), and the incoming file is
-      // kept beside it — the movie ends up pointing at a file that is
-      // there, which is the whole point.
-      await store.linkIdentifiedFile({
-        movieId: movie.id,
-        libraryFileId: version.libraryFileId,
-        filePath: version.filePath,
-        quality: version.quality,
-        addedAt,
-        replacedFile: null,
-      });
-      await store.removeMovieVersion(movie.id, version.libraryFileId);
-      await store.addMovieVersion({
-        movieId: movie.id,
-        libraryFileId: evidence.fileId,
-        quality,
-      });
-      return { outcome: 'version', movieId: movie.id };
-    }
-    // No version to promote: the incoming file takes the place, whatever
-    // its quality — a gone file wins no comparison, and there is nothing
-    // to preserve by keeping a gone file as a version.
-    await store.linkIdentifiedFile({
-      movieId: movie.id,
-      libraryFileId: evidence.fileId,
-      filePath: evidence.filePath,
-      quality,
-      addedAt,
-      replacedFile: null,
-    });
-  } else {
-    const incoming = quality === null ? null : qualityRank(quality);
-    const current = movie.quality === null ? null : qualityRank(movie.quality);
-    const better = incoming !== null && (current === null || incoming < current);
-    if (better) {
-      await store.linkIdentifiedFile({
-        movieId: movie.id,
-        libraryFileId: evidence.fileId,
-        filePath: evidence.filePath,
-        quality,
-        addedAt,
-        // The replaced file stays as a version of the movie (#640).
-        replacedFile: { libraryFileId: movie.libraryFileId, quality: movie.quality },
-      });
-    } else {
-      await store.addMovieVersion({
-        movieId: movie.id,
-        libraryFileId: evidence.fileId,
-        quality,
-      });
-      return { outcome: 'version', movieId: movie.id };
-    }
-  }
   if (
     identity.tmdbId !== null &&
     movie.tmdbId === null &&
@@ -352,6 +368,38 @@ async function settleLink(
   ) {
     await store.backfillMovieTmdbId(movie.id, identity.tmdbId);
   }
+  const keepAsVersion = async (): Promise<MovieIdentifyOutcome> => {
+    await store.addMovieVersion({ movieId: movie.id, libraryFileId: evidence.fileId, quality });
+    return { outcome: 'version', movieId: movie.id };
+  };
+  if (movie.libraryFileId === null) {
+    // A better file that only the media server knows keeps the slot. An
+    // equal one is most likely this very file under the server's own path.
+    if (movie.mediaItemId !== null && isBetter(movie.quality, quality)) {
+      return keepAsVersion();
+    }
+  } else if (await store.movieFileGone(movie.libraryFileId)) {
+    const version = await store.findVersionToPromote(movie.id);
+    if (
+      version !== null &&
+      version.libraryFileId !== evidence.fileId &&
+      !isBetter(quality, version.quality)
+    ) {
+      await promoteVersion(store, movie, version, addedAt);
+      return keepAsVersion();
+    }
+  } else if (!isBetter(quality, movie.quality)) {
+    return keepAsVersion();
+  }
+  await store.linkIdentifiedFile({
+    movieId: movie.id,
+    libraryFileId: evidence.fileId,
+    filePath: evidence.absolutePath,
+    quality,
+    addedAt,
+    // The replaced file stays as a version of the movie (#640).
+    replacedFile: currentFile(movie),
+  });
   return { outcome: 'linked', movieId: movie.id, created };
 }
 
@@ -410,9 +458,11 @@ async function searchOnce(
 
 /**
  * One claim's search (#687 review point 9): the year narrows the first
- * search, and when nothing clear comes back with it the search runs once
+ * search, and when no title of that year comes back the search runs once
  * more without the year — TMDB's year filter can hide a movie it dates one
- * year apart, and the "one year apart" rule never sees it then.
+ * year apart, and the "one year apart" rule never sees it then. Several of
+ * that year are an ambiguity that a wider search, with room for only some
+ * of them, must not settle.
  */
 type ClaimSearch =
   | { hits: MovieMetadataSearchHit[]; clear: ClearMatch<ScaledHit> }
@@ -432,8 +482,13 @@ async function searchClaim(
     return { waiting: true, reason: first.reason };
   }
   let hits = first.hits;
-  let clear = clearTitleYearMatch({ title: folded, year: claim.year }, scaleHits(hits, folded));
-  if (clear.status !== 'clear' && claim.year !== null) {
+  const scaled = scaleHits(hits, folded);
+  let clear = clearTitleYearMatch({ title: folded, year: claim.year }, scaled);
+  if (
+    clear.status !== 'clear' &&
+    claim.year !== null &&
+    !scaled.some((hit) => hit.year === claim.year)
+  ) {
     const retry = await searchOnce(provider, claim.title, null);
     if ('waiting' in retry) {
       return { waiting: true, reason: retry.reason };
@@ -467,7 +522,7 @@ export async function identifyMovieFile(
       await store.linkIdentifiedFile({
         movieId: existing.id,
         libraryFileId: evidence.fileId,
-        filePath: evidence.filePath,
+        filePath: evidence.absolutePath,
         quality: parseMovieQuality(evidence.filePath),
         addedAt: (deps.now ?? (() => new Date()))(),
         replacedFile: null,
@@ -479,8 +534,8 @@ export async function identifyMovieFile(
   const identity = readIdentity(evidence);
 
   // 2. A provider id is identity: the name's tag, or the NFO's, outranks
-  //    every title rule. A TMDB id needs no call; an IMDb id resolves
-  //    through the provider's cross-reference. The id adopts before it
+  //    every title rule. A TMDB id needs no call; only without one an
+  //    IMDb id resolves through the provider's cross-reference. The id adopts before it
   //    creates: a title-only row the title rule matches takes the id (the
   //    backfill in settleLink), and only a library that tracks nothing by
   //    the title is born with the id — after the title rule, so a
@@ -492,7 +547,8 @@ export async function identifyMovieFile(
       return settleLink(deps, evidence, byId, identity, false);
     }
   }
-  if (identity.imdbId !== null && deps.metadataProvider !== null) {
+  let facts: { title: string; year: number | null } | null = null;
+  if (identity.tmdbId === null && identity.imdbId !== null && deps.metadataProvider !== null) {
     let match;
     try {
       match = await deps.metadataProvider.findByImdbId(identity.imdbId);
@@ -518,8 +574,14 @@ export async function identifyMovieFile(
       // provider's title and year stand in when the name parsed to none
       // or carried none: the id is the movie's, and so is its name.
       identity.tmdbId = match.tmdbId;
+      facts = match;
       if (identity.claims.length === 0) {
-        identity.claims.push({ from: 'provider', title: match.title, year: match.year });
+        identity.claims.push({
+          from: 'provider',
+          title: match.title,
+          year: match.year,
+          ofFile: false,
+        });
       } else {
         for (const claim of identity.claims) {
           if (claim.year === null) {
@@ -537,15 +599,14 @@ export async function identifyMovieFile(
 
   // 3./4. Title and year against the movies the library tracks: the
   // engine's rules verbatim (#276), under the title fold (#687 review
-  // point 2), each claim tried as a title and year of its own — the
-  // folder's name first, then the file's (#640, #687 review point 3),
-  // never mixed.
+  // point 2), each claim tried as a title and year of its own. A row with
+  // another provider id than the file's is another movie of that title.
   let ambiguousTracked = false;
   const trackedRows: MovieTitleRow[] = [];
   for (const claim of identity.claims) {
     const folded = foldTitle(claim.title);
     const titleMatches = (await store.findMoviesByFoldedTitle(folded)).filter(
-      (row) => foldTitle(row.title) === folded,
+      (row) => foldTitle(row.title) === folded && !conflicts(identity.tmdbId, row.tmdbId),
     );
     const trackedId = resolveByTitle(titleMatches, claim.year);
     const tracked =
@@ -566,14 +627,15 @@ export async function identifyMovieFile(
   }
 
   // The id is the movie's and nothing is tracked by the title: born here
-  // with it, titled by the file's own claim when it has one (#687 review:
-  // a folder's name can be no movie title), and the last resort keeps a
-  // row nameable — a file whose name is all release tokens still gets one.
+  // with it, titled by the provider, or else by the first claim, and the
+  // last resort keeps a row nameable — a file whose name is all release
+  // tokens still gets one.
   if (identity.tmdbId !== null) {
+    facts ??= await providerFacts(deps.metadataProvider, identity.tmdbId);
     const born = await store.createMovie({
-      title: bornTitle(identity, evidence),
+      title: facts?.title ?? identity.claims[0]?.title ?? baseStem(evidence.fileName),
       tmdbId: identity.tmdbId,
-      year: firstClaimYear(identity),
+      year: firstClaimYear(identity) ?? facts?.year ?? null,
     });
     return settleLink(deps, evidence, born, identity, true);
   }
@@ -646,7 +708,7 @@ export async function identifyMovieFile(
     return { outcome: 'unidentified', reason: 'no_clear_match', candidates };
   }
   if (deps.metadataProvider === null) {
-    const fileClaim = identity.claims.find((claim) => claim.from === 'file');
+    const fileClaim = identity.claims.find((claim) => claim.ofFile);
     if (fileClaim === undefined) {
       return { outcome: 'unidentified', reason: 'no_clear_match', candidates };
     }

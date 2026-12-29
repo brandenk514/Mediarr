@@ -107,8 +107,17 @@ describe('parseNfo', () => {
   });
 
   it('caps the file size the reader will read at all (#640)', () => {
-    // The contract nfo-reader.ts enforces before reading: NFO files are
-    // small, and anything larger is not a tag file.
-    expect(MAX_NFO_BYTES).toBe(64 * 1024);
+    // The contract nfo-reader.ts enforces before reading. Kodi lists the
+    // whole cast and every picture, so 64 KB was too little (#687 review).
+    expect(MAX_NFO_BYTES).toBe(1024 * 1024);
+  });
+
+  it('reads a file of the largest size in one pass, whatever is in it (#687 review)', () => {
+    const unclosed = '<uniqueid type="tmdb">'.repeat(40_000);
+    const started = performance.now();
+    parseNfo(unclosed);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(parseNfo(`<title/><year>1999</year>${'<thumb>x</thumb>'.repeat(9_000)}<tmdbid>603</tmdbid>`))
+      .toEqual({ tmdbId: 603, imdbId: null, title: null, year: 1999 });
   });
 });

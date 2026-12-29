@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MediaFileError, type MediaFileAccess, type OpenMediaFile } from '../media-files/access.js';
+import type { Logger } from '../lib/logger.js';
+import { MAX_NFO_BYTES } from './nfo.js';
 import { createNfoReader } from './nfo-reader.js';
 import type { PendingFileRow } from './store.js';
 
@@ -68,9 +70,26 @@ function fakeAccess(files: Map<string, OpenMediaFile | MediaFileError>): MediaFi
   };
 }
 
+const warn = vi.fn();
+
+function createReader({
+  access,
+  alone = false,
+}: {
+  access: MediaFileAccess;
+  /** Whether the file is the only one of its folder. */
+  alone?: boolean;
+}) {
+  return createNfoReader({
+    access,
+    store: { isAloneInFolder: async () => alone },
+    logger: { warn } as unknown as Pick<Logger, 'warn'>,
+  });
+}
+
 describe('createNfoReader', () => {
   it('reads the file\'s own NFO', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(
         new Map([[`${ROOT}/Dune (2021)/Dune.2021.1080p.nfo`, fakeFile(MATRIX_NFO)]]),
       ),
@@ -80,7 +99,7 @@ describe('createNfoReader', () => {
   });
 
   it('falls back to the folder\'s movie.nfo', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(new Map([[`${ROOT}/Dune (2021)/movie.nfo`, fakeFile(DUNE_NFO)]])),
     });
     const facts = await readNfo(fileIn('Dune (2021)/Dune.2021.1080p.mkv'));
@@ -88,7 +107,7 @@ describe('createNfoReader', () => {
   });
 
   it('prefers the file\'s own NFO over the folder\'s', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(
         new Map([
           [`${ROOT}/Dune (2021)/Dune.2021.1080p.nfo`, fakeFile(MATRIX_NFO)],
@@ -101,7 +120,7 @@ describe('createNfoReader', () => {
   });
 
   it('skips an NFO that says nothing and reads the next one', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(
         new Map([
           [`${ROOT}/Dune (2021)/Dune.2021.1080p.nfo`, fakeFile(EMPTY_NFO)],
@@ -114,12 +133,12 @@ describe('createNfoReader', () => {
   });
 
   it('answers null when no NFO exists', async () => {
-    const readNfo = createNfoReader({ access: fakeAccess(new Map()) });
+    const readNfo = createReader({ access: fakeAccess(new Map()) });
     expect(await readNfo(fileIn('Dune (2021)/Dune.2021.1080p.mkv'))).toBeNull();
   });
 
   it('reads the movie.nfo beside a file in the root folder itself', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(new Map([[`${ROOT}/movie.nfo`, fakeFile(DUNE_NFO)]])),
     });
     const facts = await readNfo(fileIn('Dune.2021.1080p.mkv'));
@@ -129,7 +148,7 @@ describe('createNfoReader', () => {
   it('lets the folder\'s movie.nfo speak for the file it names (#687 review)', async () => {
     // A folder that holds several movies: the movie.nfo names the one it
     // belongs to, and that file still gets the curated NFO.
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(new Map([[`${ROOT}/Action/movie.nfo`, fakeFile(HEAT_NFO)]])),
     });
     const facts = await readNfo(fileIn('Action/Heat.1995.1080p.BluRay.mkv'));
@@ -137,7 +156,7 @@ describe('createNfoReader', () => {
   });
 
   it('ignores the folder\'s movie.nfo for a file that names a different movie (#687 review)', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(new Map([[`${ROOT}/Action/movie.nfo`, fakeFile(HEAT_NFO)]])),
     });
     // One movie.nfo cannot speak for every file in a folder of several
@@ -147,7 +166,7 @@ describe('createNfoReader', () => {
   });
 
   it('still reads the folder\'s movie.nfo when the file names no title (#687 review)', async () => {
-    const readNfo = createNfoReader({
+    const readNfo = createReader({
       access: fakeAccess(new Map([[`${ROOT}/Action/movie.nfo`, fakeFile(HEAT_NFO)]])),
     });
     // '1080p.mkv' parses to no title — it claims nothing, so the folder's
@@ -159,7 +178,7 @@ describe('createNfoReader', () => {
   it.each(['file_not_found', 'file_not_readable'] as const)(
     'answers null when the file simply has no NFO (%s)',
     async (code) => {
-      const readNfo = createNfoReader({
+      const readNfo = createReader({
         access: fakeAccess(
           new Map([[`${ROOT}/Dune.2021.1080p.nfo`, new MediaFileError(code)]]),
         ),
@@ -176,7 +195,7 @@ describe('createNfoReader', () => {
       // all may succeed on the next run, and identifying the file by its
       // name meanwhile would never be corrected. The read throws; the
       // run's per-file handling leaves the file waiting.
-      const readNfo = createNfoReader({
+      const readNfo = createReader({
         access: fakeAccess(
           new Map([[`${ROOT}/Dune.2021.1080p.nfo`, new MediaFileError(code)]]),
         ),
@@ -186,8 +205,8 @@ describe('createNfoReader', () => {
   );
 
   it('refuses to read a file larger than the cap', async () => {
-    const file = fakeFile(MATRIX_NFO, { size: 64 * 1024 + 1 });
-    const readNfo = createNfoReader({
+    const file = fakeFile(MATRIX_NFO, { size: MAX_NFO_BYTES + 1 });
+    const readNfo = createReader({
       access: {
         resolve: async () => {
           throw new Error('the reader only opens');
@@ -200,5 +219,41 @@ describe('createNfoReader', () => {
     // either way, so the gate's thread is not held.
     expect(file.read).not.toHaveBeenCalled();
     expect(file.close).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      { libraryFileId: 'lf-1', size: MAX_NFO_BYTES + 1 },
+      'NFO file is too large to read',
+    );
+  });
+
+  it('does not wait for the close, nor fail with it (#687 review)', async () => {
+    for (const close of [
+      () => new Promise<void>(() => undefined),
+      () => Promise.reject(new Error('drive went offline')),
+    ]) {
+      const readNfo = createReader({
+        access: fakeAccess(new Map([[`${ROOT}/Heat.nfo`, fakeFile(HEAT_NFO, { close })]])),
+      });
+      expect((await readNfo(fileIn('Heat.mkv')))?.title).toBe('Heat');
+    }
+  });
+
+  it.each([
+    ['a made-up name', 'Heat (1995)/abc123xyz.mkv', true, 'Heat'],
+    ['a name in another language', 'Heat (1995)/Fuego.contra.Fuego.1995.mkv', true, 'Heat'],
+    ['a name with another year', 'Heat (1995)/Alien.1979.mkv', true, undefined],
+    ['a made-up name beside other files', 'Heat (1995)/abc123xyz.mkv', false, undefined],
+  ])('lets movie.nfo speak for %s or not (#687 review)', async (_case, path, alone, title) => {
+    const readNfo = createReader({
+      access: fakeAccess(new Map([[`${ROOT}/Heat (1995)/movie.nfo`, fakeFile(HEAT_NFO)]])),
+      alone,
+    });
+    expect((await readNfo(fileIn(path)))?.title).toBe(title);
+  });
+
+  it('reads the movie.nfo beside a disc folder (#687 review)', async () => {
+    const readNfo = createReader({
+      access: fakeAccess(new Map([[`${ROOT}/Heat (1995)/movie.nfo`, fakeFile(HEAT_NFO)]])),
+    });
+    expect((await readNfo(fileIn('Heat (1995)/VIDEO_TS/VTS_01_1.VOB')))?.title).toBe('Heat');
   });
 });

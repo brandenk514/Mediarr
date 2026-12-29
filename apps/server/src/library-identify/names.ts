@@ -23,6 +23,18 @@ export interface NameIds {
   imdbId: string | null;
 }
 
+/** The folders a DVD or Blu-ray keeps its files in. */
+const DISC_FOLDER = /(?:^|\/)(?:video_ts|bdmv(?:\/stream)?)$/i;
+
+/**
+ * The folder that holds the title of a file, relative to the root folder and
+ * empty for the root folder itself: the file's own, or for a disc the one
+ * that holds the disc.
+ */
+export function titleFolderOf(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/'))).replace(DISC_FOLDER, '');
+}
+
 const TMDB_PATTERNS: readonly RegExp[] = [
   /\{tmdb-(\d+)\}/i,
   /\[tmdbid-(\d+)\]/i,

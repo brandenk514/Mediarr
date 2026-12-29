@@ -62,6 +62,7 @@ function fakeStore(all: PendingFileRow[]): {
     setFileState: async (id, state, reason, candidates) => {
       states.push({ id, state, reason, candidates });
     },
+    isAloneInFolder: async () => true,
   };
   return { store, states, pendingCalls: () => pending };
 }
@@ -70,6 +71,7 @@ function depsFor(
   store: LibraryIdentifyStore,
   overrides: {
     movieIdentify?: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
+    promoteVersions?: () => Promise<number>;
     readNfo?: (file: PendingFileRow) => Promise<MovieFileEvidence['nfo']>;
     signal?: AbortSignal;
     info?: ReturnType<typeof vi.fn>;
@@ -84,6 +86,7 @@ function depsFor(
         outcome: 'waiting',
         reason: 'invalid_response',
       })),
+    promoteVersions: overrides.promoteVersions ?? (async () => 0),
     readNfo: overrides.readNfo ?? (async () => null),
     // The pino LogFn type only takes a bare vi.fn() under contextual typing;
     // the cast is the repo's pattern for a faked logger (mcp/tools.test.ts).
@@ -257,11 +260,12 @@ describe('runLibraryIdentify', () => {
     );
   });
 
-  it('ends the run at the first answer that means the provider cannot be reached (#687 review)', async () => {
+  it('ends the run when the provider cannot be reached several times in a row (#687 review)', async () => {
     const { store, states } = fakeStore([
       fileRow('lf-a', 'a.mkv'),
       fileRow('lf-b', 'b.mkv'),
       fileRow('lf-c', 'c.mkv'),
+      fileRow('lf-d', 'd.mkv'),
     ]);
     const info = vi.fn();
     const seen: string[] = [];
@@ -270,24 +274,73 @@ describe('runLibraryIdentify', () => {
         info,
         movieIdentify: async (evidence) => {
           seen.push(evidence.fileId);
-          return evidence.fileId === 'lf-a'
-            ? { outcome: 'waiting', reason: 'unreachable' }
-            : { outcome: 'linked', movieId: 'movie-1', created: false };
+          return { outcome: 'waiting', reason: 'unreachable' };
         },
       }),
     );
 
     // While TMDB cannot be reached, every further file would fail the same
-    // way — 300 files made 300 failing calls. The run ends at the first
+    // way — 300 files made 300 failing calls. The run ends at the third
     // such answer; the files left wait anyway, and the next one tries
     // them (#687 review).
-    expect(seen).toEqual(['lf-a']);
-    expect(summary).toMatchObject({ processed: 1, waiting: 1 });
+    expect(seen).toEqual(['lf-a', 'lf-b', 'lf-c']);
+    expect(summary).toMatchObject({ processed: 3, waiting: 3, endedReason: 'unreachable' });
     expect(states).toEqual([]);
     expect(info).toHaveBeenCalledWith(
       expect.objectContaining({ endedReason: 'unreachable' }),
       'Library identification ended early — the provider could not be reached',
     );
+  });
+
+  it('does not let single slow lookups end the run (#687 review)', async () => {
+    const { store, states } = fakeStore(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => fileRow(`lf-${name}`, `${name}.mkv`)),
+    );
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        movieIdentify: async (evidence) =>
+          evidence.fileId === 'lf-c' || evidence.fileId === 'lf-f'
+            ? { outcome: 'linked', movieId: 'movie-1', created: false }
+            : { outcome: 'waiting', reason: 'timeout' },
+      }),
+    );
+    expect(summary).toMatchObject({ processed: 6, linked: 2, waiting: 4 });
+    expect(summary.endedReason).toBeUndefined();
+    expect(states.map((write) => write.id)).toEqual(['lf-c', 'lf-f']);
+  });
+
+  it('promotes versions even when no file waits, and goes on when that fails (#687 review)', async () => {
+    const promoteVersions = vi.fn(async () => 1);
+    await runLibraryIdentify(depsFor(fakeStore([]).store, { promoteVersions }));
+    expect(promoteVersions).toHaveBeenCalledOnce();
+
+    const { store, states } = fakeStore([fileRow('lf-a', 'a.mkv')]);
+    await runLibraryIdentify(
+      depsFor(store, {
+        promoteVersions: async () => {
+          throw new TypeError('failed');
+        },
+        movieIdentify: async () => ({ outcome: 'linked', movieId: 'movie-1', created: false }),
+      }),
+    );
+    expect(states.map((write) => write.id)).toEqual(['lf-a']);
+  });
+
+  it('names the folder that holds the disc, not the disc folder (#687 review)', async () => {
+    const seen: MovieFileEvidence[] = [];
+    await runLibraryIdentify(
+      depsFor(fakeStore([fileRow('lf-a', 'Heat (1995) {tmdb-949}/VIDEO_TS/VTS_01_1.VOB')]).store, {
+        movieIdentify: async (evidence) => {
+          seen.push(evidence);
+          return { outcome: 'linked', movieId: 'movie-1', created: false };
+        },
+      }),
+    );
+    expect(seen[0]).toMatchObject({
+      folderName: 'Heat (1995) {tmdb-949}',
+      fileName: 'VTS_01_1.VOB',
+      nameIds: { tmdbId: 949 },
+    });
   });
 
   it('goes on past a waiting answer that may be per-response (#687 review)', async () => {
