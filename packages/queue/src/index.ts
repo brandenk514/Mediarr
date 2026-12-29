@@ -28,6 +28,14 @@ export const WANTED_GET_QUEUE_NAME = 'mediarr-wanted-get';
  * beside them.
  */
 export const LIBRARY_IDENTIFY_QUEUE_NAME = 'mediarr-library-identify';
+/**
+ * The music and books metadata refreshes (#596 review): an album or an
+ * edition is one provider call each, and a large library makes the sweep run
+ * for hours — on the shared worker that holds up every other job for the
+ * whole run. Apart from the shared ones, the way the scans (#637) and the
+ * identification (#640) are.
+ */
+export const METADATA_REFRESH_QUEUE_NAME = 'mediarr-metadata-refresh';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
@@ -35,6 +43,7 @@ export const QUEUE_NAMES = [
   MEDIA_FILE_QUEUE_NAME,
   WANTED_GET_QUEUE_NAME,
   LIBRARY_IDENTIFY_QUEUE_NAME,
+  METADATA_REFRESH_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -55,9 +64,11 @@ export const JOB_NAMES = {
   movieMetadataRefresh: 'movie.metadata-refresh',
   movieRegrade: 'movie.regrade',
   musicImport: 'music.import',
+  musicMetadataRefresh: 'music.metadata-refresh',
   musicRegrade: 'music.regrade',
   musicWantedSearch: 'music.wanted-search',
   booksImport: 'books.import',
+  booksMetadataRefresh: 'books.metadata-refresh',
   booksRegrade: 'books.regrade',
   booksWantedSearch: 'books.wanted-search',
   backupCreate: 'backup.create',

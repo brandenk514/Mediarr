@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALENDAR_WINDOW_MAX_DAYS, parseCalendarWindow } from './window.js';
+import { CALENDAR_WINDOW_MAX_DAYS, parseCalendarWindow } from './calendar-window.js';
 
 describe('parseCalendarWindow', () => {
   it('accepts a valid date-only window and echoes ISO bounds', () => {

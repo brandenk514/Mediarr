@@ -7,6 +7,18 @@ import type {
 } from '@mediarr/shared';
 
 /**
+ * What a getAlbum caller wants beyond the group's own record. The album
+ * views take the Cover Art Archive cover with it; the metadata refresh
+ * (#596 review) throws the cover away, so it asks for the group without
+ * the extra request — at the client's one-per-second throttle, that request
+ * is what turns a large sweep into hours.
+ */
+export interface MusicAlbumOptions {
+  /** Fetch the cover art too — the default; false skips the CASA request. */
+  includeCoverArt?: boolean;
+}
+
+/**
  * Music metadata source (M6, issue #39). MusicBrainz is the only provider —
  * Lidarr parity: Lidarr itself is MusicBrainz-only, and Discogs is a
  * documented non-goal for now (issue #39 asks for the decision on file).
@@ -29,8 +41,12 @@ export interface MusicMetadataProvider {
    * entries MusicBrainz puts in a lookup.
    */
   listReleaseGroups(artistMbid: string): Promise<MusicReleaseGroupRef[]>;
-  /** Null when MusicBrainz has no release group with that MBID. */
-  getAlbum(releaseGroupId: string): Promise<MusicAlbumMetadata | null>;
+  /**
+   * Null when MusicBrainz has no release group with that MBID. With
+   * `includeCoverArt: false` the cover art is not fetched and
+   * `coverArtUrl` answers null (#596 review).
+   */
+  getAlbum(releaseGroupId: string, options?: MusicAlbumOptions): Promise<MusicAlbumMetadata | null>;
   /** Null when MusicBrainz has no release with that MBID. */
   getRelease(releaseMbid: string): Promise<MusicReleaseMetadata | null>;
 }

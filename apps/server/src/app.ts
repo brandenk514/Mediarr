@@ -10,6 +10,7 @@ import type { AppDeps } from './setup/context.js';
 import { setupAuth } from './setup/auth.js';
 import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
+import { setupCalendar } from './setup/calendar.js';
 import { setupDownloads } from './setup/downloads.js';
 import { setupErrors } from './setup/errors.js';
 import { setupHome } from './setup/home.js';
@@ -21,6 +22,7 @@ import { setupModules } from './setup/modules.js';
 import { setupMovies } from './setup/movies.js';
 import { setupMusic } from './setup/music.js';
 import { setupPlayback } from './setup/playback.js';
+import { setupProgress } from './setup/progress.js';
 import { setupRootFolders } from './setup/root-folders.js';
 import { setupSearch } from './setup/search.js';
 import { setupStats } from './setup/stats.js';
@@ -75,6 +77,7 @@ export function createApp(deps: AppDeps): Express {
   setupRootFolders(routes, deps);
   setupLibraryScans(routes, deps);
   setupPlayback(routes, deps);
+  setupProgress(routes, deps);
   setupTv(routes, deps);
   setupMovies(routes, deps);
   setupMusic(routes, deps);
@@ -84,6 +87,7 @@ export function createApp(deps: AppDeps): Express {
   setupStats(routes, deps);
   setupHome(routes, deps);
   setupSearch(routes, deps);
+  setupCalendar(routes, deps);
 
   setupErrors(app, deps.logger);
   return app;

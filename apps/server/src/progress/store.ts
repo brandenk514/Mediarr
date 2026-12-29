@@ -1,0 +1,815 @@
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  max,
+  ne,
+  notExists,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import { schema, type MediarrDb } from '@mediarr/db';
+import { editionHasFile } from '@mediarr/module-books';
+import { movieHasFile } from '@mediarr/module-movies';
+import { albumHasFile } from '@mediarr/module-music';
+import { tvEpisodeHasFile } from '@mediarr/module-tv';
+import type { HomeTitleKind, ProgressEpisodeDto, ProgressTitleType } from '@mediarr/shared';
+import {
+  isInTheMiddle,
+  isPlayedAt,
+  markPlayed,
+  moveTo,
+  type Position,
+  type ProgressState,
+} from './rules.js';
+
+/**
+ * What each user watched and read (#607). Every method takes the user it is
+ * for, and touches the rows of that user only.
+ */
+
+const { titleProgress, titleNotInterested, users, libraryFileDetails } = schema;
+const { tvSeries, tvSeasons, tvEpisodes, movies, musicAlbums, bookBooks, bookEditions } = schema;
+
+/** The column of `title_progress` that each type of title is in. */
+const PROGRESS_COLUMN = {
+  episode: 'episodeId',
+  movie: 'movieId',
+  album: 'albumId',
+  book: 'bookId',
+} as const;
+
+/** The same for `title_not_interested`. */
+const FLAG_COLUMN = {
+  series: 'seriesId',
+  movie: 'movieId',
+  album: 'albumId',
+  book: 'bookId',
+} as const;
+
+const TABLES = {
+  series: tvSeries,
+  episode: tvEpisodes,
+  movie: movies,
+  album: musicAlbums,
+  book: bookBooks,
+};
+
+export interface ProgressTitle {
+  type: ProgressTitleType;
+  id: string;
+}
+
+export interface FlagTitle {
+  type: HomeTitleKind;
+  id: string;
+}
+
+export type PlayedTarget = ProgressTitle | { type: 'series'; id: string; seasonNumber?: number };
+
+/** What an action changed, and all it takes to put it back. */
+export type ProgressChange =
+  | {
+      kind: 'played';
+      type: ProgressTitleType;
+      /** Carried by each row since; one that has another time changed again. */
+      at: Date;
+      rows: { id: string; before: ProgressState | null }[];
+    }
+  | {
+      kind: 'not-interested';
+      title: FlagTitle;
+      at: Date;
+      before: Date | null;
+      after: Date | null;
+    };
+
+/** Runs in the transaction of the change: when it fails, nothing has changed. */
+export type RememberChange = (change: ProgressChange) => Promise<void>;
+
+export interface ContinueEntry {
+  title: { type: 'series' | 'movie' | 'book'; id: string };
+  episode: ProgressEpisodeDto | null;
+  /** Null for the next episode of a series, when it was never played. */
+  state: ProgressState | null;
+  /** When the user last played it, any episode of a series, or the next episode was added. */
+  at: Date;
+}
+
+export interface TitleProgress {
+  state: ProgressState | null;
+  notInterested: boolean;
+}
+
+export interface SeriesProgress {
+  notInterested: boolean;
+  current: ProgressEpisodeDto | null;
+  episodes: { episodeId: string; state: ProgressState }[];
+}
+
+export interface ProgressStore {
+  /** Null when there is no such title. */
+  report(
+    userId: string,
+    title: ProgressTitle,
+    position: Position,
+    recordedAt: Date,
+  ): Promise<{ applied: boolean; state: ProgressState | null } | null>;
+  /** `recordedAt` is null for something done right now, which always counts. */
+  setPlayed(
+    userId: string,
+    target: PlayedTarget,
+    played: boolean,
+    recordedAt: Date | null,
+    remember: RememberChange,
+  ): Promise<'done' | 'not_found' | 'no_file'>;
+  setNotInterested(
+    userId: string,
+    title: FlagTitle,
+    notInterested: boolean,
+    remember: RememberChange,
+  ): Promise<'done' | 'not_found'>;
+  /** Leaves alone what the user has changed or played since. */
+  undo(userId: string, change: ProgressChange): Promise<void>;
+  /** Null when there is no such title. */
+  title(userId: string, title: ProgressTitle): Promise<TitleProgress | null>;
+  series(userId: string, seriesId: string): Promise<SeriesProgress | null>;
+  /** The latest first; a title that has no file is left out. */
+  toContinue(userId: string, types: ReadonlySet<ContinueEntry['title']['type']>): Promise<ContinueEntry[]>;
+  /** The ids of the titles the user is not interested in. */
+  notInterested(userId: string): Promise<Set<string>>;
+}
+
+type Tx = Parameters<Parameters<MediarrDb['transaction']>[0]>[0];
+type Reader = MediarrDb | Tx;
+
+const STATE = {
+  positionMs: titleProgress.positionMs,
+  durationMs: titleProgress.durationMs,
+  place: titleProgress.place,
+  fraction: titleProgress.fraction,
+  playedAt: titleProgress.playedAt,
+  recordedAt: titleProgress.recordedAt,
+};
+
+const EPISODE = {
+  id: tvEpisodes.id,
+  seasonNumber: tvSeasons.seasonNumber,
+  episodeNumber: tvEpisodes.episodeNumber,
+  title: tvEpisodes.title,
+  stillUrl: tvEpisodes.stillUrl,
+};
+
+/** Rows per statement: Postgres takes 65,535 parameters. */
+const CHUNK = 1000;
+
+function chunks<T>(items: readonly T[]): T[][] {
+  const result: T[][] = [];
+  for (let i = 0; i < items.length; i += CHUNK) result.push(items.slice(i, i + CHUNK));
+  return result;
+}
+
+/** SQL of `compareEpisodeNumbers` in the TV module: "5-6" sorts as 5, the rest last. */
+const EPISODE_ORDER = sql`coalesce(substring(${tvEpisodes.episodeNumber} from '^[0-9]{1,9}')::int, 2147483647)`;
+const EPISODE_TEXT = sql`${tvEpisodes.episodeNumber} collate "C"`;
+
+function bookHasFile(db: Reader): SQL {
+  return exists(
+    db
+      .select({ id: bookEditions.id })
+      .from(bookEditions)
+      .where(and(eq(bookEditions.bookId, bookBooks.id), editionHasFile())),
+  );
+}
+
+/* eslint-disable security/detect-object-injection -- every index below is one of our own type names */
+
+export function createProgressStore(db: MediarrDb): ProgressStore {
+  /**
+   * One change at a time per user: each reads a state and writes the next one.
+   * Null when the user was deleted a moment ago.
+   */
+  async function asUser<T>(userId: string, work: (tx: Tx) => Promise<T>): Promise<T | null> {
+    return db.transaction(async (tx) => {
+      const [user] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('no key update');
+      return user === undefined ? null : work(tx);
+    });
+  }
+
+  /** What a change needs to know about its title; null when it is not in the library. */
+  async function find(
+    reader: Reader,
+    { type, id }: ProgressTitle | FlagTitle,
+  ): Promise<{ hasFile: boolean; seriesId: string | null } | null> {
+    if (type === 'series') {
+      const [row] = await reader.select({ id: tvSeries.id }).from(tvSeries).where(eq(tvSeries.id, id));
+      return row === undefined ? null : { hasFile: false, seriesId: id };
+    }
+    if (type === 'episode') {
+      const [row] = await reader
+        .select({ hasFile: sql<boolean>`${tvEpisodeHasFile()}`, seriesId: tvSeasons.seriesId })
+        .from(tvEpisodes)
+        .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+        .where(eq(tvEpisodes.id, id));
+      return row ?? null;
+    }
+    const [table, hasFile] = {
+      movie: [movies, movieHasFile()] as const,
+      album: [musicAlbums, albumHasFile(db)] as const,
+      book: [bookBooks, bookHasFile(db)] as const,
+    }[type];
+    const [row] = await reader
+      .select({ hasFile: sql<boolean>`${hasFile}` })
+      .from(table)
+      .where(eq(table.id, id));
+    return row === undefined ? null : { ...row, seriesId: null };
+  }
+
+  /**
+   * Those of the titles that exist. Until the change is done, they cannot be
+   * removed. They are locked in id order, as the metadata refresh and the
+   * removal of a series do, so that these can wait for each other but never
+   * deadlock. For the same reason, take all episodes of a change in one call.
+   */
+  async function hold(
+    tx: Tx,
+    type: ProgressTitleType | HomeTitleKind,
+    ids: readonly string[],
+  ): Promise<Set<string>> {
+    const table = TABLES[type];
+    const held = new Set<string>();
+    for (const chunk of chunks([...ids].sort())) {
+      const rows = await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(inArray(table.id, chunk))
+        .orderBy(asc(table.id))
+        .for('key share');
+      for (const row of rows) held.add(row.id);
+    }
+    return held;
+  }
+
+  /** What a change needs to know about its title, which cannot be removed until it is done. */
+  async function findAndHold(tx: Tx, title: ProgressTitle | FlagTitle) {
+    const held = await hold(tx, title.type, [title.id]);
+    return held.has(title.id) ? find(tx, title) : null;
+  }
+
+  async function states(
+    reader: Reader,
+    userId: string,
+    type: ProgressTitleType,
+    ids: readonly string[],
+  ): Promise<Map<string, ProgressState>> {
+    const column = titleProgress[PROGRESS_COLUMN[type]];
+    const found = new Map<string, ProgressState>();
+    for (const chunk of chunks(ids)) {
+      const rows = await reader
+        .select({ id: sql<string>`${column}`, state: STATE })
+        .from(titleProgress)
+        .where(and(eq(titleProgress.userId, userId), inArray(column, chunk)));
+      for (const row of rows) found.set(row.id, row.state);
+    }
+    return found;
+  }
+
+  async function write(
+    tx: Tx,
+    userId: string,
+    type: ProgressTitleType,
+    rows: readonly { id: string; state: ProgressState }[],
+  ): Promise<void> {
+    const column = PROGRESS_COLUMN[type];
+    for (const chunk of chunks(rows)) {
+      await tx
+        .insert(titleProgress)
+        .values(chunk.map(({ id, state }) => ({ userId, [column]: id, ...state })))
+        .onConflictDoUpdate({
+          target: [titleProgress[column], titleProgress.userId],
+          set: {
+            positionMs: sql`excluded.position_ms`,
+            durationMs: sql`excluded.duration_ms`,
+            place: sql`excluded.place`,
+            fraction: sql`excluded.fraction`,
+            playedAt: sql`excluded.played_at`,
+            recordedAt: sql`excluded.recorded_at`,
+          },
+        });
+    }
+  }
+
+  const isFlag = (userId: string, { type, id }: FlagTitle) =>
+    and(eq(titleNotInterested.userId, userId), eq(titleNotInterested[FLAG_COLUMN[type]], id));
+
+  async function flaggedAt(reader: Reader, userId: string, title: FlagTitle): Promise<Date | null> {
+    const [row] = await reader
+      .select({ markedAt: titleNotInterested.markedAt })
+      .from(titleNotInterested)
+      .where(isFlag(userId, title));
+    return row?.markedAt ?? null;
+  }
+
+  async function writeFlag(
+    tx: Tx,
+    userId: string,
+    title: FlagTitle,
+    markedAt: Date | null,
+  ): Promise<void> {
+    await tx.delete(titleNotInterested).where(isFlag(userId, title));
+    if (markedAt === null) return;
+    await tx
+      .insert(titleNotInterested)
+      .values({ userId, [FLAG_COLUMN[title.type]]: title.id, markedAt });
+  }
+
+  /** Whether the user has played or marked the title since, or any episode of a series. */
+  async function changedSince(
+    tx: Tx,
+    userId: string,
+    { type, id }: FlagTitle,
+    at: Date,
+  ): Promise<boolean> {
+    const ofTitle =
+      type === 'series'
+        ? inArray(
+            titleProgress.episodeId,
+            tx
+              .select({ id: tvEpisodes.id })
+              .from(tvEpisodes)
+              .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+              .where(eq(tvSeasons.seriesId, id)),
+          )
+        : eq(titleProgress[PROGRESS_COLUMN[type]], id);
+    const [row] = await tx
+      .select({ id: titleProgress.id })
+      .from(titleProgress)
+      .where(and(eq(titleProgress.userId, userId), gt(titleProgress.recordedAt, at), ofTitle))
+      .limit(1);
+    return row !== undefined;
+  }
+
+  function flagOf(title: ProgressTitle, seriesId: string | null): FlagTitle {
+    if (title.type !== 'episode') return { type: title.type, id: title.id };
+    return { type: 'series', id: seriesId! };
+  }
+
+  /** The length of the file that plays by default, if Mediarr has read it. */
+  async function fileDuration(tx: Tx, { type, id }: ProgressTitle): Promise<number | null> {
+    const table = type === 'episode' ? tvEpisodes : movies;
+    const [row] = await tx
+      .select({ durationMs: libraryFileDetails.durationMs })
+      .from(table)
+      .innerJoin(libraryFileDetails, eq(libraryFileDetails.fileId, table.libraryFileId))
+      .where(eq(table.id, id));
+    return row?.durationMs || null;
+  }
+
+  /** The other episodes in the same file, which end when it does. */
+  async function episodesInSameFile(tx: Tx, episodeId: string): Promise<string[]> {
+    const [own] = await tx
+      .select({
+        seasonId: tvEpisodes.seasonId,
+        libraryFileId: tvEpisodes.libraryFileId,
+        filePath: tvEpisodes.filePath,
+        mediaItemId: tvEpisodes.mediaItemId,
+      })
+      .from(tvEpisodes)
+      .where(eq(tvEpisodes.id, episodeId));
+    if (own === undefined) return [];
+    const { seasonId, libraryFileId, filePath, mediaItemId } = own;
+    const same = [
+      ...(libraryFileId === null ? [] : [eq(tvEpisodes.libraryFileId, libraryFileId)]),
+      ...(filePath === null ? [] : [eq(tvEpisodes.filePath, filePath)]),
+      ...(mediaItemId === null ? [] : [eq(tvEpisodes.mediaItemId, mediaItemId)]),
+    ];
+    if (same.length === 0) return [];
+    const rows = await tx
+      .select({ id: tvEpisodes.id })
+      .from(tvEpisodes)
+      .where(and(eq(tvEpisodes.seasonId, seasonId), ne(tvEpisodes.id, episodeId), or(...same)));
+    return rows.map((row) => row.id);
+  }
+
+  /** What marking a title is about: itself, or the episodes of a series. */
+  async function targets(
+    tx: Tx,
+    target: PlayedTarget,
+    played: boolean,
+  ): Promise<{ type: ProgressTitleType; ids: string[] } | 'not_found' | 'no_file'> {
+    const title = await findAndHold(tx, target);
+    if (title === null) return 'not_found';
+    if (target.type !== 'series') {
+      return played && !title.hasFile ? 'no_file' : { type: target.type, ids: [target.id] };
+    }
+    const episodes = await tx
+      .select({ id: tvEpisodes.id })
+      .from(tvEpisodes)
+      .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+      .where(
+        and(
+          eq(tvSeasons.seriesId, target.id),
+          target.seasonNumber === undefined
+            ? undefined
+            : eq(tvSeasons.seasonNumber, target.seasonNumber),
+          played ? tvEpisodeHasFile() : undefined,
+        ),
+      )
+      // In the order of `hold`, which says why.
+      .orderBy(asc(tvEpisodes.id))
+      .for('key share', { of: tvEpisodes });
+    if (episodes.length === 0) return 'no_file';
+    return { type: 'episode', ids: episodes.map((row) => row.id) };
+  }
+
+  /**
+   * Per series, the unfinished episode played last. With `seriesId`, of that
+   * one, also when the user is not interested in it.
+   */
+  async function startedEpisodes(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
+    const rows = await db
+      .select({ seriesId: tvSeasons.seriesId, episode: EPISODE, state: STATE })
+      .from(titleProgress)
+      .innerJoin(tvEpisodes, eq(tvEpisodes.id, titleProgress.episodeId))
+      .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+      .where(
+        and(
+          eq(titleProgress.userId, userId),
+          isNotNull(titleProgress.positionMs),
+          tvEpisodeHasFile(),
+          seriesId === undefined
+            ? notExists(
+                db
+                  .select({ id: titleNotInterested.id })
+                  .from(titleNotInterested)
+                  .where(
+                    and(
+                      eq(titleNotInterested.userId, userId),
+                      eq(titleNotInterested.seriesId, tvSeasons.seriesId),
+                    ),
+                  ),
+              )
+            : eq(tvSeasons.seriesId, seriesId),
+        ),
+      )
+      // Marking a series gives its episodes the same time: then the first one, specials last.
+      .orderBy(
+        desc(titleProgress.recordedAt),
+        sql`${tvSeasons.seasonNumber} = 0`,
+        asc(tvSeasons.seasonNumber),
+        EPISODE_ORDER,
+        EPISODE_TEXT,
+      );
+    const started = new Map<string, ContinueEntry>();
+    for (const { seriesId: id, episode, state } of rows) {
+      if (started.has(id)) continue;
+      started.set(id, { title: { type: 'series', id }, episode, state, at: state.recordedAt });
+    }
+    // The episode can be an old one, while the user went on with others.
+    for (const { id, at } of await lastFinished(userId, [...started.keys()])) {
+      const entry = started.get(id);
+      if (entry !== undefined && at !== null && at > entry.at) entry.at = at;
+    }
+    return [...started.values()];
+  }
+
+  /** When the user last finished an episode of each series, specials included. */
+  async function lastFinished(
+    userId: string,
+    seriesIds: readonly string[],
+  ): Promise<{ id: string; at: Date | null }[]> {
+    const found = await Promise.all(
+      chunks(seriesIds).map((chunk) =>
+        db
+          .select({ id: tvSeasons.seriesId, at: max(titleProgress.playedAt) })
+          .from(titleProgress)
+          .innerJoin(tvEpisodes, eq(tvEpisodes.id, titleProgress.episodeId))
+          .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+          .where(and(eq(titleProgress.userId, userId), inArray(tvSeasons.seriesId, chunk)))
+          .groupBy(tvSeasons.seriesId),
+      ),
+    );
+    return found.flat();
+  }
+
+  /**
+   * Per series, the first episode not played after the one finished last, if
+   * it has a file. Specials are not part of the order. When a whole season was
+   * marked at once, its last episode counts as the one finished last.
+   */
+  async function nextEpisodes(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
+    const rows = await db.execute<{
+      series_id: string;
+      id: string;
+      season_number: number;
+      episode_number: string;
+      title: string | null;
+      still_url: string | null;
+      at_ms: number;
+    }>(sql`
+      with finished as (
+        select distinct on (${tvSeasons.seriesId})
+          ${tvSeasons.seriesId} as series_id,
+          ${tvSeasons.seasonNumber} as season_number,
+          ${EPISODE_ORDER} as episode_order,
+          ${EPISODE_TEXT} as episode_text,
+          ${titleProgress.playedAt} as played_at
+        from ${titleProgress}
+        join ${tvEpisodes} on ${tvEpisodes.id} = ${titleProgress.episodeId}
+        join ${tvSeasons} on ${tvSeasons.id} = ${tvEpisodes.seasonId}
+        where ${titleProgress.userId} = ${userId}
+          and ${titleProgress.playedAt} is not null
+          and ${tvSeasons.seasonNumber} > 0
+          and ${
+            seriesId === undefined
+              ? sql`not exists (
+                  select 1 from ${titleNotInterested}
+                  where ${titleNotInterested.userId} = ${userId}
+                    and ${titleNotInterested.seriesId} = ${tvSeasons.seriesId}
+                )`
+              : eq(tvSeasons.seriesId, seriesId)
+          }
+        order by ${tvSeasons.seriesId}, ${titleProgress.playedAt} desc,
+          ${tvSeasons.seasonNumber} desc, ${EPISODE_ORDER} desc, ${EPISODE_TEXT} desc
+      )
+      select finished.series_id, next.id, next.season_number, next.episode_number, next.title,
+        next.still_url,
+        (extract(epoch from greatest(finished.played_at, next.added_at)) * 1000)::float8 as at_ms
+      from finished
+      cross join lateral (
+        select ${tvEpisodes.id} as id, ${tvSeasons.seasonNumber} as season_number,
+          ${tvEpisodes.episodeNumber} as episode_number, ${tvEpisodes.title} as title,
+          ${tvEpisodes.stillUrl} as still_url, ${tvEpisodes.addedAt} as added_at,
+          ${tvEpisodeHasFile()} as has_file
+        from ${tvEpisodes}
+        join ${tvSeasons} on ${tvSeasons.id} = ${tvEpisodes.seasonId}
+        where ${tvSeasons.seriesId} = finished.series_id
+          and (${tvSeasons.seasonNumber}, ${EPISODE_ORDER}, ${EPISODE_TEXT})
+            > (finished.season_number, finished.episode_order, finished.episode_text)
+          and not exists (
+            select 1 from ${titleProgress}
+            where ${titleProgress.episodeId} = ${tvEpisodes.id}
+              and ${titleProgress.userId} = ${userId}
+              and ${titleProgress.playedAt} is not null
+          )
+        order by ${tvSeasons.seasonNumber}, ${EPISODE_ORDER}, ${EPISODE_TEXT}
+        limit 1
+      ) next
+      where next.has_file
+    `);
+    return [...rows].map((row) => ({
+      title: { type: 'series', id: row.series_id },
+      episode: {
+        id: row.id,
+        seasonNumber: row.season_number,
+        episodeNumber: row.episode_number,
+        title: row.title,
+        stillUrl: row.still_url,
+      },
+      state: null,
+      at: new Date(row.at_ms),
+    }));
+  }
+
+  const latestFirst = (a: ContinueEntry, b: ContinueEntry) => b.at.getTime() - a.at.getTime();
+
+  /** One entry per series: the episode started last, or else the next one. */
+  async function seriesToContinue(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
+    const [started, next] = await Promise.all([
+      startedEpisodes(userId, seriesId),
+      nextEpisodes(userId, seriesId),
+    ]);
+    const entries = new Map<string, ContinueEntry>();
+    for (const entry of [...started, ...next]) {
+      if (!entries.has(entry.title.id)) entries.set(entry.title.id, entry);
+    }
+    return [...entries.values()];
+  }
+
+  async function startedMovies(userId: string): Promise<ContinueEntry[]> {
+    const rows = await db
+      .select({ id: movies.id, state: STATE })
+      .from(titleProgress)
+      .innerJoin(movies, eq(movies.id, titleProgress.movieId))
+      .where(
+        and(
+          eq(titleProgress.userId, userId),
+          isNotNull(titleProgress.positionMs),
+          movieHasFile(),
+          notExists(
+            db
+              .select({ id: titleNotInterested.id })
+              .from(titleNotInterested)
+              .where(
+                and(eq(titleNotInterested.userId, userId), eq(titleNotInterested.movieId, movies.id)),
+              ),
+          ),
+        ),
+      );
+    return rows.map(({ id, state }) => ({
+      title: { type: 'movie', id },
+      episode: null,
+      state,
+      at: state.recordedAt,
+    }));
+  }
+
+  async function startedBooks(userId: string): Promise<ContinueEntry[]> {
+    const rows = await db
+      .select({ id: bookBooks.id, state: STATE })
+      .from(titleProgress)
+      .innerJoin(bookBooks, eq(bookBooks.id, titleProgress.bookId))
+      .where(
+        and(
+          eq(titleProgress.userId, userId),
+          isNotNull(titleProgress.place),
+          bookHasFile(db),
+          notExists(
+            db
+              .select({ id: titleNotInterested.id })
+              .from(titleNotInterested)
+              .where(
+                and(
+                  eq(titleNotInterested.userId, userId),
+                  eq(titleNotInterested.bookId, bookBooks.id),
+                ),
+              ),
+          ),
+        ),
+      );
+    return rows.map(({ id, state }) => ({
+      title: { type: 'book', id },
+      episode: null,
+      state,
+      at: state.recordedAt,
+    }));
+  }
+
+  return {
+    report: (userId, title, reported, recordedAt) =>
+      asUser(userId, async (tx) => {
+        let position = reported;
+        if ('positionMs' in position && position.durationMs === null) {
+          position = { ...position, durationMs: await fileDuration(tx, title) };
+        }
+        const isEnd = title.type === 'episode' && isPlayedAt(position);
+        const inSameFile = isEnd ? await episodesInSameFile(tx, title.id) : [];
+        const held = await hold(tx, title.type, [title.id, ...inSameFile]);
+        const known = held.has(title.id) ? await find(tx, title) : null;
+        if (known === null) return null;
+        // Also when a newer position is there already: it was played after all.
+        const flag = flagOf(title, known.seriesId);
+        await tx
+          .delete(titleNotInterested)
+          .where(and(isFlag(userId, flag), lt(titleNotInterested.markedAt, recordedAt)));
+
+        const others = inSameFile.filter((id) => held.has(id));
+        const before = await states(tx, userId, title.type, [title.id, ...others]);
+        const own = moveTo(before.get(title.id) ?? null, position, recordedAt);
+        if (own === null) return { applied: false, state: before.get(title.id) ?? null };
+        const changed = others.flatMap((id) => {
+          const state = moveTo(before.get(id) ?? null, position, recordedAt);
+          return state === null ? [] : [{ id, state }];
+        });
+        await write(tx, userId, title.type, [{ id: title.id, state: own }, ...changed]);
+        return { applied: true, state: own };
+      }),
+
+    async setPlayed(userId, target, played, recordedAt, remember) {
+      const outcome = await asUser(userId, async (tx) => {
+        const found = await targets(tx, target, played);
+        if (typeof found === 'string') return found;
+        // Only now: a report that this waited for must not be newer.
+        const at = recordedAt ?? new Date();
+        const { type, ids } = found;
+        const before = await states(tx, userId, type, ids);
+        const changed = ids.flatMap((id) => {
+          const old = before.get(id) ?? null;
+          if (recordedAt !== null && old !== null && recordedAt <= old.recordedAt) return [];
+          return [{ id, before: old, state: markPlayed(old, played, at) }];
+        });
+        await write(tx, userId, type, changed);
+        const rows = changed.map(({ id, before: old }) => ({ id, before: old }));
+        await remember({ kind: 'played', type, at, rows });
+        return 'done' as const;
+      });
+      return outcome ?? 'not_found';
+    },
+
+    async setNotInterested(userId, title, notInterested, remember) {
+      const outcome = await asUser(userId, async (tx) => {
+        if ((await findAndHold(tx, title)) === null) return 'not_found' as const;
+        const before = await flaggedAt(tx, userId, title);
+        const at = new Date();
+        const after = notInterested ? at : null;
+        await writeFlag(tx, userId, title, after);
+        await remember({ kind: 'not-interested', title, at, before, after });
+        return 'done' as const;
+      });
+      return outcome ?? 'not_found';
+    },
+
+    async undo(userId, change) {
+      await asUser(userId, async (tx) => {
+        if (change.kind === 'not-interested') {
+          const { title, at, before, after } = change;
+          // Deleted in the meantime: nothing to put back.
+          if ((await findAndHold(tx, title)) === null) return;
+          const current = await flaggedAt(tx, userId, title);
+          if (current?.getTime() !== after?.getTime()) return;
+          // Playing a title ends the flag, so do not bring it back after that.
+          if (before !== null && (await changedSince(tx, userId, title, at))) return;
+          await writeFlag(tx, userId, title, before);
+          return;
+        }
+        const { type, at, rows } = change;
+        // Without those that were removed in the meantime.
+        const held = await hold(
+          tx,
+          type,
+          rows.map((row) => row.id),
+        );
+        const current = await states(tx, userId, type, [...held]);
+        const untouched = rows.filter(
+          (row) => current.get(row.id)?.recordedAt.getTime() === at.getTime(),
+        );
+        const created = untouched.filter((row) => row.before === null).map((row) => row.id);
+        for (const chunk of chunks(created)) {
+          await tx
+            .delete(titleProgress)
+            .where(
+              and(
+                eq(titleProgress.userId, userId),
+                inArray(titleProgress[PROGRESS_COLUMN[type]], chunk),
+              ),
+            );
+        }
+        await write(
+          tx,
+          userId,
+          type,
+          untouched.flatMap(({ id, before }) => (before === null ? [] : [{ id, state: before }])),
+        );
+      });
+    },
+
+    async title(userId, title) {
+      const known = await find(db, title);
+      if (known === null) return null;
+      const [found, flagged] = await Promise.all([
+        states(db, userId, title.type, [title.id]),
+        flaggedAt(db, userId, flagOf(title, known.seriesId)),
+      ]);
+      return { state: found.get(title.id) ?? null, notInterested: flagged !== null };
+    },
+
+    async series(userId, seriesId) {
+      if ((await find(db, { type: 'series', id: seriesId })) === null) return null;
+      const [rows, flagged, current] = await Promise.all([
+        db
+          .select({ episodeId: tvEpisodes.id, state: STATE })
+          .from(titleProgress)
+          .innerJoin(tvEpisodes, eq(tvEpisodes.id, titleProgress.episodeId))
+          .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+          .where(and(eq(titleProgress.userId, userId), eq(tvSeasons.seriesId, seriesId))),
+        flaggedAt(db, userId, { type: 'series', id: seriesId }),
+        seriesToContinue(userId, seriesId),
+      ]);
+      return {
+        notInterested: flagged !== null,
+        current: current[0]?.episode ?? null,
+        episodes: rows.filter(({ state }) => state.playedAt !== null || isInTheMiddle(state)),
+      };
+    },
+
+    async toContinue(userId, types) {
+      const entries = await Promise.all([
+        types.has('series') ? seriesToContinue(userId) : [],
+        types.has('movie') ? startedMovies(userId) : [],
+        types.has('book') ? startedBooks(userId) : [],
+      ]);
+      return entries.flat().sort(latestFirst);
+    },
+
+    async notInterested(userId) {
+      const rows = await db
+        .select({
+          id: sql<string>`coalesce(${titleNotInterested.seriesId}, ${titleNotInterested.movieId}, ${titleNotInterested.albumId}, ${titleNotInterested.bookId})`,
+        })
+        .from(titleNotInterested)
+        .where(eq(titleNotInterested.userId, userId));
+      return new Set(rows.map((row) => row.id));
+    },
+  };
+}

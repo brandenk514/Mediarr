@@ -149,6 +149,7 @@ beforeEach(async () => {
     backupSchedule: {} as AppDeps['backupSchedule'],
     syncBackupSchedule: {} as AppDeps['syncBackupSchedule'],
     enqueueJob: vi.fn(),
+    enqueueMetadataRefreshJob: vi.fn(),
   });
   const cookieFor = async (row: UserRow) => {
     const { token } = await createSession(store, {

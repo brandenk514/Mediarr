@@ -295,6 +295,20 @@
       "when": 1798515158605,
       "tag": "0041_greedy_enchantress",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798564470695,
+      "tag": "0042_cooing_spiral",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798571441923,
+      "tag": "0043_closed_snowbird",
+      "breakpoints": true
     }
   ]
 }

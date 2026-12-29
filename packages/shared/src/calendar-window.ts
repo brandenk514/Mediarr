@@ -1,6 +1,8 @@
 /**
- * Calendar window validation for GET /calendar (issue #102). Pure decision
- * logic, kept out of the route so the boundary rules are unit-testable.
+ * Calendar window validation (issue #102), shared by the TV module's
+ * GET /calendar and the cross-module GET /api/v1/calendar (#596) so both
+ * routes bound a window with one implementation. Pure decision logic,
+ * kept out of the routes so the boundary rules are unit-testable.
  *
  * Accepted bound formats:
  * - `YYYY-MM-DD` — expanded to UTC day boundaries: start = 00:00:00.000,

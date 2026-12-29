@@ -1058,6 +1058,93 @@ export const TV_CALENDAR_RESPONSE_DTO = z.object({
 });
 export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
 
+/**
+ * The media types the cross-module calendar lists (#596). Audiobooks and
+ * podcasts join when their modules land; games never belong here — a game
+ * has no release date a calendar places.
+ */
+export const CALENDAR_MEDIA_TYPE = z.enum(['tv', 'movie', 'music', 'book']);
+export type CalendarMediaType = z.infer<typeof CALENDAR_MEDIA_TYPE>;
+
+/**
+ * What a calendar entry has become (#596): the library holds it, the
+ * library wants it, its date has not arrived, or — for an aired TV special
+ * (#596 review) — the library is not looking for it at all: the wanted
+ * sweep leaves specials out (#297), while the TV calendar (#102) lists
+ * them, so the cross-module list keeps them with this status instead of
+ * dropping what the module's own calendar shows. `downloading` joins with
+ * #532; until then a title being fetched answers as one of these.
+ */
+export const CALENDAR_ITEM_STATUS = z.enum([
+  'in_library',
+  'missing',
+  'not_out_yet',
+  'untracked',
+]);
+export type CalendarItemStatus = z.infer<typeof CALENDAR_ITEM_STATUS>;
+
+/** Which of a movie's three release dates a calendar entry shows (#519). */
+export const CALENDAR_MOVIE_RELEASE_DATE_TYPE = z.enum(['theatrical', 'digital', 'physical']);
+export type CalendarMovieReleaseDateType = z.infer<typeof CALENDAR_MOVIE_RELEASE_DATE_TYPE>;
+
+/**
+ * One entry of the cross-module calendar (#596): a tracked title whose
+ * date falls in the requested window, with the state of the library's hold
+ * on it. The type-specific fields are null for the other media types;
+ * artwork is stored for TV and movies only — albums and books carry no
+ * cover column, so their entries answer null and the page falls back to a
+ * tile.
+ *
+ * A movie with several of its release dates in the window answers one
+ * entry per date (#596 review), each carrying its `releaseDateType` — the
+ * `id` repeats across those entries, so it identifies the title, never one
+ * entry.
+ */
+export const CALENDAR_ITEM_DTO = z.object({
+  mediaType: CALENDAR_MEDIA_TYPE,
+  /**
+   * tv: episode id; movie: movie id — repeated across a movie's one entry
+   * per release date in the window; music: album id; book: edition id — or
+   * the book's own id for a tracked book without any edition (#596 review).
+   */
+  id: z.string(),
+  /** The display title: an episode's own title when it has one. */
+  title: z.string(),
+  /** The calendar day (YYYY-MM-DD) the entry sits on. */
+  date: z.string(),
+  status: CALENDAR_ITEM_STATUS,
+  /** TV context (#102's episode shape, minus what the calendar does not show). */
+  seriesTitle: z.string().nullable(),
+  /** The series an episode belongs to (#596 review): the calendar page groups episodes by it, and two series may share a title. */
+  seriesId: z.string().nullable(),
+  seasonNumber: z.number().nullable(),
+  episodeNumber: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+  /** The series' artwork, as the missing list (#593) carries it — an episode without a still shows its series' poster. */
+  seriesPosterUrl: z.string().nullable(),
+  /** Wide backdrop at tile size (#593's shape); null when none is stored. */
+  seriesBackdropUrl: z.string().nullable(),
+  /** Movie context. */
+  posterUrl: z.string().nullable(),
+  /** Which of the three #519 release dates `date` is (#596). */
+  releaseDateType: CALENDAR_MOVIE_RELEASE_DATE_TYPE.nullable(),
+  /** Music context. */
+  artistName: z.string().nullable(),
+  /** Book context: the edition's book and its author, for linking. */
+  bookId: z.string().nullable(),
+  authorName: z.string().nullable(),
+});
+export type CalendarItemDto = z.infer<typeof CALENDAR_ITEM_DTO>;
+
+/** Cross-module calendar response: the window echo plus its entries. */
+export const CALENDAR_RESPONSE_DTO = z.object({
+  /** Echo of the normalized window bounds, ISO-8601. */
+  start: z.string(),
+  end: z.string(),
+  items: z.array(CALENDAR_ITEM_DTO),
+});
+export type CalendarResponse = z.infer<typeof CALENDAR_RESPONSE_DTO>;
+
 /** A missing episode, with the artwork of its series (issue #593). */
 export const TV_MISSING_EPISODE_DTO = TV_CALENDAR_EPISODE_DTO.extend({
   /** Wide backdrop at tile size; null when none is stored. */
@@ -2615,6 +2702,13 @@ export interface MusicReleaseGroupRef extends MusicMetadataReleaseRef {
   /** MB primary type ("Album", "Single", "EP", …); null when unset. */
   primaryType: string | null;
   firstReleaseYear: number | null;
+  /**
+   * The group's first-release date as MusicBrainz stores it ("1992-06-03"
+   * or "1992"); null when unknown. The add_artist flow (#219) stores it on
+   * the albums it seeds, so a new title does not wait for the next metadata
+   * refresh to get its calendar date (#596 review).
+   */
+  firstReleaseDate: string | null;
 }
 
 /**
@@ -2660,6 +2754,12 @@ export const MUSIC_ALBUM_METADATA = z.object({
   disambiguation: z.string().nullable(),
   /** Year of the group's primary release event; null when MB reports none. */
   firstReleaseYear: z.number().int().nullable(),
+  /**
+   * The group's first-release-date as MusicBrainz stores it ("1973-03-01"
+   * or "1973"); the metadata refresh parses it to a day-and-precision pair
+   * for the calendar (#596). Null when MB reports none.
+   */
+  firstReleaseDate: z.string().nullable(),
   coverArtUrl: z.string().nullable(),
   /** Editions (releases) of this group, in MB order. */
   releases: z.array(MUSIC_ALBUM_RELEASE_REF),
@@ -3067,6 +3167,15 @@ export const BOOK_WORK_METADATA = z.object({
   title: z.string(),
   /** Parsed from OpenLibrary's free-form first-publish date; null when absent. */
   firstPublishYear: z.number().int().nullable(),
+  /**
+   * OpenLibrary's first-publish date as stored ("January 1938", "2012") —
+   * the date of the work's earliest edition. Work metadata only: the data
+   * check (#596) found it empty for nearly every work, so the books
+   * metadata refresh picks the calendar dates of tracked books without
+   * editions from the work's editions instead; never normalized here, like
+   * the other free-form dates.
+   */
+  firstPublishDate: z.string().nullable(),
   coverImageUrl: z.string().nullable(),
   authors: z.array(z.object({ authorKey: z.string() })),
 });
@@ -3995,6 +4104,141 @@ export const PLAYBACK_SESSION_DTO = z.object({
   subtitles: z.array(PLAYBACK_TRACK.extend({ forced: z.boolean(), hearingImpaired: z.boolean() })),
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
+
+
+/**
+ * What a user has watched and read (M22, issue #607). Everything here is about
+ * the signed-in user alone.
+ */
+export const PROGRESS_TITLE_TYPE = z.enum(['episode', 'movie', 'album', 'book']);
+export type ProgressTitleType = z.infer<typeof PROGRESS_TITLE_TYPE>;
+
+/** In lower case, as the database writes them: the server compares the two. */
+export const PROGRESS_TITLE_ID = z.string().uuid().toLowerCase();
+
+/** Not from before any clock starts at: the database does not hold every year. */
+const RECORDED_AT = z
+  .string()
+  .datetime({ offset: true })
+  .refine((text) => Date.parse(text) >= 0);
+
+/** Up to 24 days, which is what the database holds. */
+const MILLISECONDS = z.number().int().max(2_147_483_647);
+
+/**
+ * POST /progress: where the user is now. `recordedAt` is when the device saved
+ * the position, which can be long before it is sent; an update older than what
+ * the server has is ignored, and a time in the future counts as now.
+ */
+export const PROGRESS_REPORT_REQUEST = z.union([
+  z.object({
+    title: z.object({ type: z.enum(['episode', 'movie']), id: PROGRESS_TITLE_ID }),
+    positionMs: MILLISECONDS.min(0),
+    /** Without it, the length that Mediarr read from the file counts. */
+    durationMs: MILLISECONDS.min(1).nullish(),
+    recordedAt: RECORDED_AT,
+  }),
+  z.object({
+    title: z.object({ type: z.literal('book'), id: PROGRESS_TITLE_ID }),
+    /** In the reader's own terms, such as an EPUB CFI or a page. */
+    place: z
+      .string()
+      .min(1)
+      .max(2000)
+      // The database cannot hold it.
+      .refine((text) => !text.includes('\u0000')),
+    /** How far into the book that is, from 0 to 1. */
+    fraction: z.number().min(0),
+    recordedAt: RECORDED_AT,
+  }),
+]);
+export type ProgressReportRequest = z.infer<typeof PROGRESS_REPORT_REQUEST>;
+
+export const PROGRESS_STATE_DTO = z.object({
+  /** Null, like `place`, when the user is not in the middle of the title. */
+  positionMs: z.number().int().nullable(),
+  durationMs: z.number().int().nullable(),
+  place: z.string().nullable(),
+  /** From 0 to 1, for a progress bar; null without a position or a length. */
+  progress: z.number().min(0).max(1).nullable(),
+  /** Stays true while the user watches or reads it again. */
+  played: z.boolean(),
+});
+export type ProgressStateDto = z.infer<typeof PROGRESS_STATE_DTO>;
+
+export const PROGRESS_REPORT_RESPONSE_DTO = z.object({
+  /** False when the server already had something newer. */
+  applied: z.boolean(),
+  /** What counts now. */
+  state: PROGRESS_STATE_DTO,
+});
+export type ProgressReportResponseDto = z.infer<typeof PROGRESS_REPORT_RESPONSE_DTO>;
+
+/** POST /progress/played: marks as played, or as not played. */
+export const PROGRESS_PLAYED_REQUEST = z.object({
+  title: z.union([
+    z.object({ type: PROGRESS_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
+    /** Every episode with a file, of one season or of the whole series. */
+    z.object({
+      type: z.literal('series'),
+      id: PROGRESS_TITLE_ID,
+      seasonNumber: z.number().int().min(0).max(100_000).optional(),
+    }),
+  ]),
+  played: z.boolean(),
+  /** For a device that was offline; without it, now. */
+  recordedAt: RECORDED_AT.optional(),
+});
+export type ProgressPlayedRequest = z.infer<typeof PROGRESS_PLAYED_REQUEST>;
+
+/** POST /progress/not-interested */
+export const PROGRESS_NOT_INTERESTED_REQUEST = z.object({
+  title: z.object({ type: HOME_TITLE_KIND, id: PROGRESS_TITLE_ID }),
+  notInterested: z.boolean(),
+});
+export type ProgressNotInterestedRequest = z.infer<typeof PROGRESS_NOT_INTERESTED_REQUEST>;
+
+/** Both of the above can be taken back for an hour: POST /progress/undo/:undoId */
+export const PROGRESS_UNDO_DTO = z.object({ undoId: z.string().uuid() });
+export type ProgressUndoDto = z.infer<typeof PROGRESS_UNDO_DTO>;
+
+/** GET /progress/:type/:id */
+export const PROGRESS_TITLE_DTO = PROGRESS_STATE_DTO.extend({
+  /** For an episode, that of its series. */
+  notInterested: z.boolean(),
+});
+export type ProgressTitleDto = z.infer<typeof PROGRESS_TITLE_DTO>;
+
+export const PROGRESS_EPISODE_DTO = z.object({
+  id: z.string(),
+  seasonNumber: z.number().int(),
+  episodeNumber: z.string(),
+  title: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+});
+export type ProgressEpisodeDto = z.infer<typeof PROGRESS_EPISODE_DTO>;
+
+/** GET /progress/series/:id */
+export const PROGRESS_SERIES_DTO = z.object({
+  notInterested: z.boolean(),
+  /** The episode to go on with; null when there is none, or its file is missing. */
+  current: PROGRESS_EPISODE_DTO.nullable(),
+  /** Only the episodes that were started or played. */
+  episodes: z.array(PROGRESS_STATE_DTO.extend({ episodeId: z.string() })),
+});
+export type ProgressSeriesDto = z.infer<typeof PROGRESS_SERIES_DTO>;
+
+/** GET /progress/continue: what to go on with, the latest first. */
+export const PROGRESS_CONTINUE_DTO = z.object({
+  items: z.array(
+    PROGRESS_STATE_DTO.extend({
+      title: HOME_TITLE_DTO,
+      /** What plays next of a series; without a position when it is a new one. */
+      episode: PROGRESS_EPISODE_DTO.nullable(),
+    }),
+  ),
+});
+export type ProgressContinueDto = z.infer<typeof PROGRESS_CONTINUE_DTO>;
 
 
 /** The Discover module (#341): titles from TMDB, in the library or not. */

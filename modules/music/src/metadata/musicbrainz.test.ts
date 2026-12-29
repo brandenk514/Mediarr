@@ -241,6 +241,7 @@ describe('createMusicBrainzClient — parsing', () => {
       title: 'Some Album',
       disambiguation: null,
       firstReleaseYear: 1991,
+      firstReleaseDate: '1991-05-14',
       coverArtUrl: 'https://archive.example/front-500.jpg',
       releases: [
         {
@@ -388,6 +389,7 @@ describe('createMusicBrainzClient — listReleaseGroups', () => {
       disambiguation: null,
       primaryType: 'Single',
       firstReleaseYear: 1996,
+      firstReleaseDate: '1996-03-11',
     });
     expect(groups[1]).toMatchObject({ primaryType: null, firstReleaseYear: null });
     expect(urls.map((url) => new URL(url).searchParams.get('offset'))).toEqual(['0', '100']);

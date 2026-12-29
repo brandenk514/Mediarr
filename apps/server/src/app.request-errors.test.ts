@@ -68,6 +68,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     backupSchedule: {} as unknown as AppDeps['backupSchedule'],
     syncBackupSchedule: {} as unknown as AppDeps['syncBackupSchedule'],
     enqueueJob: vi.fn(),
+    enqueueMetadataRefreshJob: vi.fn(),
   });
   const listening = app.listen(0, '127.0.0.1');
   server = listening;
