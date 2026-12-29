@@ -1,6 +1,6 @@
 import { and, eq, exists, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { holdsUnsafeCharacter, schema, type MediarrDb } from '@mediarr/db';
+import { holdsUnsafeCharacter, moveTitleProgress, schema, type MediarrDb } from '@mediarr/db';
 import { matchPlacedName, type BookFileQuality } from '@mediarr/shared';
 
 /**
@@ -120,20 +120,22 @@ export interface BooksImportStore {
   countEditionsForBook(bookId: string): Promise<number>;
   /**
    * Deletes a book row (#293); its editions go with it via the FK cascade
-   * — the engine only calls this for books the run just emptied.
+   * — the engine only calls this for books the run just emptied. What users
+   * read and marked (#607) goes to the book its files moved to.
    */
-  deleteBook(id: string): Promise<boolean>;
+  deleteBook(id: string, movedToBookId: string): Promise<boolean>;
   /**
    * Deletes superseded edition shells (#293): rows with neither a
    * media-item link nor an OpenLibrary editionKey that a linked edition
    * replaces — one of the same book, or one at the same file path. Returns
-   * the book of each deleted row, one entry per row. A shell nothing
-   * replaces stays: its file path is what keeps the wanted sweep from
-   * re-downloading the book after a server is removed or a file renamed.
+   * the book of each deleted row with the book of the edition that replaces
+   * it, one entry per row. A shell nothing replaces stays: its file path is
+   * what keeps the wanted sweep from re-downloading the book after a server
+   * is removed or a file renamed.
    * A row an import linked (#639) never counts as a shell: it owns a
    * recorded file, and deleting it would undo the import.
    */
-  deleteSupersededEditionShells(): Promise<string[]>;
+  deleteSupersededEditionShells(): Promise<{ bookId: string; replacedInBookId: string }[]>;
 }
 
 export function createBooksImportStore(db: MediarrDb): BooksImportStore {
@@ -414,12 +416,15 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
       return rows.length;
     },
 
-    async deleteBook(id) {
-      const deleted = await db
-        .delete(schema.bookBooks)
-        .where(eq(schema.bookBooks.id, id))
-        .returning({ id: schema.bookBooks.id });
-      return deleted.length > 0;
+    deleteBook(id, movedToBookId) {
+      return db.transaction(async (tx) => {
+        await moveTitleProgress(tx, 'book', id, movedToBookId);
+        const deleted = await tx
+          .delete(schema.bookBooks)
+          .where(eq(schema.bookBooks.id, id))
+          .returning({ id: schema.bookBooks.id });
+        return deleted.length > 0;
+      });
     },
 
     async deleteSupersededEditionShells() {
@@ -450,8 +455,18 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
             ),
           ),
         )
-        .returning({ bookId: schema.bookEditions.bookId });
-      return deleted.map((row) => row.bookId);
+        .returning({
+          bookId: schema.bookEditions.bookId,
+          // Its own book when that has a linked edition: then it is not empty.
+          replacedInBookId: sql<string>`(
+            select linked.book_id from book_editions linked
+            where linked.media_item_id is not null
+              and (linked.book_id = book_editions.book_id or linked.file_path = book_editions.file_path)
+            order by linked.book_id = book_editions.book_id desc, linked.id
+            limit 1
+          )`,
+        });
+      return deleted;
     },
   };
 }

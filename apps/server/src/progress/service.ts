@@ -63,6 +63,7 @@ const STORED_CHANGE = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('not-interested'),
     title: z.object({ type: HOME_TITLE_KIND, id: z.string() }),
+    at: DATE,
     before: DATE.nullable(),
     after: DATE.nullable(),
   }),
@@ -120,6 +121,11 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
     return new Date(Math.min(Date.parse(text), Date.now()));
   }
 
+  /** Finer than a word in a long book; the database cannot hold any number close to 0. */
+  function roundFraction(fraction: number): number {
+    return Math.round(Math.min(fraction, 1) * 1e6) / 1e6;
+  }
+
   // The user is part of the key, so that an id is of no use to anyone else.
   const undoKey = (userId: string, undoId: string) => `progress-undo:${userId}:${undoId}`;
 
@@ -150,7 +156,7 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       await checkAccess(title.type, session);
       const position =
         'place' in request
-          ? { place: request.place, fraction: request.fraction }
+          ? { place: request.place, fraction: roundFraction(request.fraction) }
           : { positionMs: request.positionMs, durationMs: request.durationMs ?? null };
       const result = await store.report(
         session.userId,

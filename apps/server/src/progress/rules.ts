@@ -61,18 +61,20 @@ export function moveTo(
   return { ...NOWHERE, positionMs, durationMs, playedAt, recordedAt };
 }
 
-/** The state after marking by hand; null when that changes nothing. */
+/**
+ * The state after marking by hand. Also when the title was marked like that
+ * already, the time counts: an update from before must not undo the mark.
+ */
 export function markPlayed(
   before: ProgressState | null,
   played: boolean,
   at: Date,
-): ProgressState | null {
+): ProgressState {
   if (played) {
-    if (before !== null && before.playedAt !== null && !isInTheMiddle(before)) return null;
-    return { ...NOWHERE, playedAt: at, recordedAt: at };
+    const isPlayed = before !== null && before.playedAt !== null && !isInTheMiddle(before);
+    return { ...NOWHERE, playedAt: isPlayed ? before.playedAt : at, recordedAt: at };
   }
-  if (before === null || before.playedAt === null) return null;
-  return { ...before, playedAt: null, recordedAt: at };
+  return { ...(before ?? NOWHERE), playedAt: null, recordedAt: at };
 }
 
 export function toStateDto(state: ProgressState | null): ProgressStateDto {
