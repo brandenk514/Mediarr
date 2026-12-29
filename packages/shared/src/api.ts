@@ -4094,6 +4094,141 @@ export const PLAYBACK_SESSION_DTO = z.object({
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
 
 
+/**
+ * What a user has watched and read (M22, issue #607). Everything here is about
+ * the signed-in user alone.
+ */
+export const PROGRESS_TITLE_TYPE = z.enum(['episode', 'movie', 'album', 'book']);
+export type ProgressTitleType = z.infer<typeof PROGRESS_TITLE_TYPE>;
+
+/** In lower case, as the database writes them: the server compares the two. */
+export const PROGRESS_TITLE_ID = z.string().uuid().toLowerCase();
+
+/** Not from before any clock starts at: the database does not hold every year. */
+const RECORDED_AT = z
+  .string()
+  .datetime({ offset: true })
+  .refine((text) => Date.parse(text) >= 0);
+
+/** Up to 24 days, which is what the database holds. */
+const MILLISECONDS = z.number().int().max(2_147_483_647);
+
+/**
+ * POST /progress: where the user is now. `recordedAt` is when the device saved
+ * the position, which can be long before it is sent; an update older than what
+ * the server has is ignored, and a time in the future counts as now.
+ */
+export const PROGRESS_REPORT_REQUEST = z.union([
+  z.object({
+    title: z.object({ type: z.enum(['episode', 'movie']), id: PROGRESS_TITLE_ID }),
+    positionMs: MILLISECONDS.min(0),
+    /** Without it, the length that Mediarr read from the file counts. */
+    durationMs: MILLISECONDS.min(1).nullish(),
+    recordedAt: RECORDED_AT,
+  }),
+  z.object({
+    title: z.object({ type: z.literal('book'), id: PROGRESS_TITLE_ID }),
+    /** In the reader's own terms, such as an EPUB CFI or a page. */
+    place: z
+      .string()
+      .min(1)
+      .max(2000)
+      // The database cannot hold it.
+      .refine((text) => !text.includes('\u0000')),
+    /** How far into the book that is, from 0 to 1. */
+    fraction: z.number().min(0),
+    recordedAt: RECORDED_AT,
+  }),
+]);
+export type ProgressReportRequest = z.infer<typeof PROGRESS_REPORT_REQUEST>;
+
+export const PROGRESS_STATE_DTO = z.object({
+  /** Null, like `place`, when the user is not in the middle of the title. */
+  positionMs: z.number().int().nullable(),
+  durationMs: z.number().int().nullable(),
+  place: z.string().nullable(),
+  /** From 0 to 1, for a progress bar; null without a position or a length. */
+  progress: z.number().min(0).max(1).nullable(),
+  /** Stays true while the user watches or reads it again. */
+  played: z.boolean(),
+});
+export type ProgressStateDto = z.infer<typeof PROGRESS_STATE_DTO>;
+
+export const PROGRESS_REPORT_RESPONSE_DTO = z.object({
+  /** False when the server already had something newer. */
+  applied: z.boolean(),
+  /** What counts now. */
+  state: PROGRESS_STATE_DTO,
+});
+export type ProgressReportResponseDto = z.infer<typeof PROGRESS_REPORT_RESPONSE_DTO>;
+
+/** POST /progress/played: marks as played, or as not played. */
+export const PROGRESS_PLAYED_REQUEST = z.object({
+  title: z.union([
+    z.object({ type: PROGRESS_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
+    /** Every episode with a file, of one season or of the whole series. */
+    z.object({
+      type: z.literal('series'),
+      id: PROGRESS_TITLE_ID,
+      seasonNumber: z.number().int().min(0).max(100_000).optional(),
+    }),
+  ]),
+  played: z.boolean(),
+  /** For a device that was offline; without it, now. */
+  recordedAt: RECORDED_AT.optional(),
+});
+export type ProgressPlayedRequest = z.infer<typeof PROGRESS_PLAYED_REQUEST>;
+
+/** POST /progress/not-interested */
+export const PROGRESS_NOT_INTERESTED_REQUEST = z.object({
+  title: z.object({ type: HOME_TITLE_KIND, id: PROGRESS_TITLE_ID }),
+  notInterested: z.boolean(),
+});
+export type ProgressNotInterestedRequest = z.infer<typeof PROGRESS_NOT_INTERESTED_REQUEST>;
+
+/** Both of the above can be taken back for an hour: POST /progress/undo/:undoId */
+export const PROGRESS_UNDO_DTO = z.object({ undoId: z.string().uuid() });
+export type ProgressUndoDto = z.infer<typeof PROGRESS_UNDO_DTO>;
+
+/** GET /progress/:type/:id */
+export const PROGRESS_TITLE_DTO = PROGRESS_STATE_DTO.extend({
+  /** For an episode, that of its series. */
+  notInterested: z.boolean(),
+});
+export type ProgressTitleDto = z.infer<typeof PROGRESS_TITLE_DTO>;
+
+export const PROGRESS_EPISODE_DTO = z.object({
+  id: z.string(),
+  seasonNumber: z.number().int(),
+  episodeNumber: z.string(),
+  title: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+});
+export type ProgressEpisodeDto = z.infer<typeof PROGRESS_EPISODE_DTO>;
+
+/** GET /progress/series/:id */
+export const PROGRESS_SERIES_DTO = z.object({
+  notInterested: z.boolean(),
+  /** The episode to go on with; null when there is none, or its file is missing. */
+  current: PROGRESS_EPISODE_DTO.nullable(),
+  /** Only the episodes that were started or played. */
+  episodes: z.array(PROGRESS_STATE_DTO.extend({ episodeId: z.string() })),
+});
+export type ProgressSeriesDto = z.infer<typeof PROGRESS_SERIES_DTO>;
+
+/** GET /progress/continue: what to go on with, the latest first. */
+export const PROGRESS_CONTINUE_DTO = z.object({
+  items: z.array(
+    PROGRESS_STATE_DTO.extend({
+      title: HOME_TITLE_DTO,
+      /** What plays next of a series; without a position when it is a new one. */
+      episode: PROGRESS_EPISODE_DTO.nullable(),
+    }),
+  ),
+});
+export type ProgressContinueDto = z.infer<typeof PROGRESS_CONTINUE_DTO>;
+
+
 /** The Discover module (#341): titles from TMDB, in the library or not. */
 export const DISCOVER_TITLE_TYPE = z.enum(['movie', 'series']);
 export type DiscoverTitleType = z.infer<typeof DISCOVER_TITLE_TYPE>;

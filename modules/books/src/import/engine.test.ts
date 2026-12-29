@@ -220,7 +220,13 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
           ),
       );
       full.editions = full.editions.filter((edition) => !doomed.includes(edition));
-      return doomed.map((edition) => edition.bookId);
+      return doomed.map((edition) => ({
+        bookId: edition.bookId,
+        replacedInBookId: (
+          linked.find((other) => other.bookId === edition.bookId) ??
+          linked.find((other) => other.filePath === edition.filePath)
+        )!.bookId,
+      }));
     }),
   };
   return store;

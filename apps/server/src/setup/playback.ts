@@ -3,11 +3,12 @@ import { createFileReader } from '../library-details/reader.js';
 import { createFileDetailsStore } from '../library-details/store.js';
 import { createMediaFileAccess } from '../media-files/access.js';
 import { playbackRoutes } from '../playback/routes.js';
-import { createPlaybackService, type ModuleAccess } from '../playback/service.js';
+import { createPlaybackService } from '../playback/service.js';
 import { createPlaybackSessions } from '../playback/sessions.js';
 import { createPlaybackStore } from '../playback/store.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import type { AppDeps, Routes } from './context.js';
+import { createModuleAccess } from './module-access.js';
 
 /** Playing video and music from the media folders (issue #606). */
 export function setupPlayback(routes: Routes, deps: AppDeps): void {
@@ -16,10 +17,7 @@ export function setupPlayback(routes: Routes, deps: AppDeps): void {
     gate: deps.fsGate,
   });
   const sessions = createPlaybackSessions();
-  // Everyone may open every module until #557 stores who may not; its check
-  // belongs here, and then also ends streams that are running.
-  const mayOpenModule: ModuleAccess = async (_session, moduleId) =>
-    deps.registry.list().some(({ id }) => id === moduleId);
+  const mayOpenModule = createModuleAccess(deps);
   routes.signedIn(
     '/playback',
     playbackRoutes({
