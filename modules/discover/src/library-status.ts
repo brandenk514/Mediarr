@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, ne, not, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, ne, not, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { movieHasFile, movieReleased } from '@mediarr/module-movies';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
@@ -21,13 +21,22 @@ export interface EpisodeCounts {
   airedWithoutFile: number;
   /** Not aired yet, by a known date. */
   toCome: number;
+  /** Without a file or an air date: TMDB often lists these before a series starts. */
+  undated: number;
 }
 
-export function seriesStatus(counts: EpisodeCounts): LibraryStatus['status'] {
+/** `premiered` says whether the first air date of the series has passed; null without one. */
+export function seriesStatus(
+  counts: EpisodeCounts,
+  premiered: boolean | null,
+): LibraryStatus['status'] {
   if (counts.withFile > 0) {
     return counts.airedWithoutFile > 0 ? 'partly_available' : 'available';
   }
-  return counts.airedWithoutFile === 0 && counts.toCome > 0 ? 'not_released' : 'missing';
+  if (counts.airedWithoutFile > 0) return 'missing';
+  if (counts.toCome > 0) return 'not_released';
+  // No episode has a date, so the series' own date decides, if there is one.
+  return (premiered ?? counts.undated === 0) ? 'missing' : 'not_released';
 }
 
 export function createLibraryStatusStore(db: MediarrDb): LibraryStatusStore {
@@ -59,16 +68,19 @@ export function createLibraryStatusStore(db: MediarrDb): LibraryStatusStore {
         withFile: sql<number>`(count(*) filter (where ${hasFile}))::int`,
         airedWithoutFile: sql<number>`(count(*) filter (where ${and(aired, not(hasFile))}))::int`,
         toCome: sql<number>`(count(*) filter (where ${not(aired)}))::int`,
+        // Counts the id: a series without episodes still has one joined row.
+        undated: sql<number>`(count(${tvEpisodes.id}) filter (where ${and(isNull(tvEpisodes.airDate), not(hasFile))}))::int`,
+        firstAiredAt: tvSeries.firstAiredAt,
       })
       .from(tvSeries)
       .leftJoin(tvSeasons, and(eq(tvSeasons.seriesId, tvSeries.id), ne(tvSeasons.seasonNumber, 0)))
       .leftJoin(tvEpisodes, eq(tvEpisodes.seasonId, tvSeasons.id))
       .where(inArray(tvSeries.tmdbId, tmdbIds))
       .groupBy(tvSeries.id);
-    return rows.map(({ tmdbId, libraryId, ...counts }) => ({
+    return rows.map(({ tmdbId, libraryId, firstAiredAt, ...counts }) => ({
       tmdbId,
       libraryId,
-      status: seriesStatus(counts),
+      status: seriesStatus(counts, firstAiredAt && firstAiredAt < now),
     }));
   }
 

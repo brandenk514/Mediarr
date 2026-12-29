@@ -5,7 +5,7 @@ import { runTvMetadataRefreshJob } from './tv-metadata-refresh.js';
 
 function fakeStore(): TvRefreshStore {
   return {
-    listMonitoredIdentifiedSeries: vi.fn().mockResolvedValue([]),
+    listIdentifiedSeries: vi.fn().mockResolvedValue([]),
     listUnmatchedMonitoredSeries: vi.fn().mockResolvedValue([]),
     adoptSeriesTmdbId: vi.fn().mockResolvedValue(true),
     findSeason: vi.fn().mockResolvedValue(null),
@@ -32,7 +32,7 @@ describe('runTvMetadataRefreshJob', () => {
     const result = await runTvMetadataRefreshJob(store, null);
 
     expect(result).toEqual({ status: 'provider_not_configured' });
-    expect(store.listMonitoredIdentifiedSeries).not.toHaveBeenCalled();
+    expect(store.listIdentifiedSeries).not.toHaveBeenCalled();
   });
 
   it('runs the refresh and returns its summary', async () => {
@@ -42,6 +42,6 @@ describe('runTvMetadataRefreshJob', () => {
     expect(result.status).toBe('refreshed');
     if (result.status !== 'refreshed') return;
     expect(result.summary).toMatchObject({ seriesRefreshed: 0, seriesFailed: 0 });
-    expect(store.listMonitoredIdentifiedSeries).toHaveBeenCalledTimes(1);
+    expect(store.listIdentifiedSeries).toHaveBeenCalledTimes(1);
   });
 });

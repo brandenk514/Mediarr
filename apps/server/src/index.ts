@@ -221,6 +221,14 @@ async function main(): Promise<void> {
   const movieTmdbProvider = tmdbTransport
     ? createTmdbMovieClient({ transport: tmdbTransport })
     : null;
+  // The refresh jobs wait for their turn where a user's lookup is refused, so
+  // a busy Discover page never makes them skip a title.
+  const refreshTvProvider = tmdbTransport
+    ? createTmdbClient({ transport: tmdbTransport.background })
+    : null;
+  const refreshMovieProvider = tmdbTransport
+    ? createTmdbMovieClient({ transport: tmdbTransport.background })
+    : null;
   const filenameAttributionStore = createFilenameAttributionStore(db);
   // One indexer store backs both the health sweep (worker) and the module
   // search capability (ModuleContext below); the admin API builds its own
@@ -599,7 +607,7 @@ async function main(): Promise<void> {
     [JOB_NAMES.movieMetadataRefresh]: async () => {
       const result = await runMovieMetadataRefreshJob(
         createMovieRefreshStore(db),
-        movieTmdbProvider,
+        refreshMovieProvider,
         // Read per run (#519): a release-date-country change applies to
         // the next refresh without a restart.
         createMovieSettingsStore(db),
@@ -627,7 +635,7 @@ async function main(): Promise<void> {
       logger.info(summary, 'Books re-grade completed');
     },
     [JOB_NAMES.tvMetadataRefresh]: async () => {
-      const result = await runTvMetadataRefreshJob(createTvRefreshStore(db), tmdbProvider);
+      const result = await runTvMetadataRefreshJob(createTvRefreshStore(db), refreshTvProvider);
       if (result.status === 'refreshed') {
         logger.info(result.summary, 'TV metadata refresh completed');
       } else {

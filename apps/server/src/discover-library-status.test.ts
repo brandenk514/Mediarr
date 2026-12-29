@@ -66,10 +66,14 @@ describe.skipIf(databaseUrl === undefined)('createLibraryStatusStore', () => {
   });
 
   type Episode = [season: number, airDate: Date | null, filePath?: string];
-  async function addSeries(tmdbId: number, episodes: Episode[]): Promise<void> {
+  async function addSeries(
+    tmdbId: number,
+    episodes: Episode[],
+    firstAiredAt: Date | null = null,
+  ): Promise<void> {
     const [series] = await database.db
       .insert(schema.tvSeries)
-      .values({ tmdbId, title: `Series ${tmdbId}` })
+      .values({ tmdbId, title: `Series ${tmdbId}`, firstAiredAt })
       .returning();
     for (const [index, [seasonNumber, airDate, filePath]] of episodes.entries()) {
       const [season] = await database.db
@@ -101,7 +105,12 @@ describe.skipIf(databaseUrl === undefined)('createLibraryStatusStore', () => {
     await addSeries(7, []);
     // On the disk before TMDB has a date for it.
     await addSeries(8, [[1, null, '/a']]);
-    expect(await statusOf('series', [1, 2, 3, 4, 5, 6, 7, 8, 9])).toEqual({
+    // Announced: TMDB has the date of the series before those of its episodes.
+    await addSeries(10, [], FUTURE);
+    await addSeries(11, [[1, null]], FUTURE);
+    await addSeries(12, [[1, null]]);
+    await addSeries(13, [[1, null]], PAST);
+    expect(await statusOf('series', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])).toEqual({
       1: 'available',
       2: 'partly_available',
       3: 'missing',
@@ -110,6 +119,10 @@ describe.skipIf(databaseUrl === undefined)('createLibraryStatusStore', () => {
       6: 'missing',
       7: 'missing',
       8: 'available',
+      10: 'not_released',
+      11: 'not_released',
+      12: 'not_released',
+      13: 'missing',
     });
   });
 });

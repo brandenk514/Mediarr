@@ -24,11 +24,12 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MIN_REQUEST_INTERVAL_MS = 250;
 const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
 /**
- * Lookups allowed to wait for a throttle slot. At the default interval the
- * last one starts within ~2 s, inside DEFAULT_TIMEOUT_MS; any more are
+ * Lookups allowed to wait for a throttle slot: enough for a few people who
+ * open Discover at once, at about six lookups each. At the default interval
+ * the last one starts within ~5 s, inside DEFAULT_TIMEOUT_MS; any more are
  * refused as rate_limited rather than left hanging.
  */
-const MAX_QUEUED_REQUESTS = 8;
+const MAX_QUEUED_REQUESTS = 20;
 /**
  * Cache entries kept at once. Paging through browse results must not grow
  * the cache without limit (#340): expired entries are swept first, then the
@@ -94,6 +95,17 @@ export interface TmdbTransport {
   ): Promise<T>;
 }
 
+export interface SharedTmdbTransport extends TmdbTransport {
+  /**
+   * The same throttle and cache for background jobs, where nobody waits for
+   * the answer. A lookup takes its turn however long the queue is, instead of
+   * being refused: a refresh would count that as a failed title and skip it.
+   * It takes no place from the lookups of users either. Jobs must send their
+   * lookups one after the other, because nothing limits them here.
+   */
+  background: TmdbTransport;
+}
+
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -146,7 +158,7 @@ function classifyFetchError(error: unknown): 'timeout' | 'unreachable' {
   return 'unreachable';
 }
 
-export function createTmdbTransport(options: TmdbTransportOptions): TmdbTransport {
+export function createTmdbTransport(options: TmdbTransportOptions): SharedTmdbTransport {
   const fetchImpl: TmdbFetch = options.fetchImpl ?? globalThis.fetch;
   // TMDB accepts two credential shapes: v3 API keys travel as the api_key
   // query parameter; v4 read tokens are JWTs and travel as bearer tokens.
@@ -182,11 +194,13 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
     return started;
   }
 
-  async function waitForThrottleSlot(): Promise<void> {
-    if (queuedRequests >= MAX_QUEUED_REQUESTS) {
-      throw new TmdbError('rate_limited');
+  async function waitForThrottleSlot(background: boolean): Promise<void> {
+    if (!background) {
+      if (queuedRequests >= MAX_QUEUED_REQUESTS) {
+        throw new TmdbError('rate_limited');
+      }
+      queuedRequests += 1;
     }
-    queuedRequests += 1;
     const previous = throttleTail;
     let release: (() => void) | undefined;
     throttleTail = new Promise<void>((resolve) => {
@@ -200,13 +214,13 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
       }
       lastRequestAt = now();
     } finally {
-      queuedRequests -= 1;
+      if (!background) queuedRequests -= 1;
       release?.();
     }
   }
 
-  async function throttledFetch(url: string): Promise<TmdbFetchResponse> {
-    await waitForThrottleSlot();
+  async function throttledFetch(url: string, background: boolean): Promise<TmdbFetchResponse> {
+    await waitForThrottleSlot(background);
     try {
       return await fetchImpl(url, {
         headers: { accept: 'application/json', ...authHeader },
@@ -244,8 +258,8 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
     cache.set(url, { expiresAt: now() + cacheTtlMs, value });
   }
 
-  async function fetchBody(url: string): Promise<unknown> {
-    const response = await throttledFetch(url);
+  async function fetchBody(url: string, background: boolean): Promise<unknown> {
+    const response = await throttledFetch(url, background);
 
     if (response.status === 404) {
       throw new TmdbError('not_found');
@@ -275,10 +289,11 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
     return parsed.data;
   }
 
-  async function getJson<T>(
+  async function lookUp<T>(
+    background: boolean,
     pathSegments: ReadonlyArray<string | number>,
     schema: z.ZodType<T>,
-    query: Record<string, string | number> = {},
+    query: Record<string, string | number>,
   ): Promise<T> {
     const url = buildTmdbUrl(pathSegments, query, authQuery);
     const cached = cache.get(url);
@@ -286,12 +301,15 @@ export function createTmdbTransport(options: TmdbTransportOptions): TmdbTranspor
     if (cached && cached.expiresAt > timestamp) {
       return parseBody(cached.value, schema);
     }
-    const body = await shareInFlight(url, () => fetchBody(url));
+    const body = await shareInFlight(url, () => fetchBody(url, background));
     const value = parseBody(body, schema);
     // Only a body that parsed is cached, so a malformed one is fetched again.
     setCached(url, body);
     return value;
   }
 
-  return { getJson };
+  return {
+    getJson: (path, schema, query = {}) => lookUp(false, path, schema, query),
+    background: { getJson: (path, schema, query = {}) => lookUp(true, path, schema, query) },
+  };
 }

@@ -399,7 +399,7 @@ function fakeTvRefreshStore() {
     return `${prefix}-${count}`;
   };
   const store: TvRefreshStore = {
-    listMonitoredIdentifiedSeries: async () => [],
+    listIdentifiedSeries: async () => [],
     listUnmatchedMonitoredSeries: async () => [],
     async adoptSeriesTmdbId(id, tmdbId) {
       state.adopted.push({ id, tmdbId });
