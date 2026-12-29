@@ -224,9 +224,31 @@ export function createWantedGets(
     /** Starts the module's sweep now instead of at its next turn. */
     startSweep(module: WantedModule): Promise<void>;
   },
+  now: () => number = Date.now,
 ): WantedGets {
   // eslint-disable-next-line security/detect-object-injection -- a typed module id, never input
   const of = (module: WantedModule) => modules[module];
+  /** When "Get all" last started each module's sweep. */
+  const sweepStartedAt = new Map<WantedModule, number>();
+
+  /**
+   * Once per sweep interval, however often it is pressed: each sweep searches
+   * its full budget, and indexers block those who ask too much. The titles of
+   * the other presses wait for the scheduled sweep.
+   */
+  async function startSweep(module: WantedModule): Promise<void> {
+    const last = sweepStartedAt.get(module);
+    const at = now();
+    if (last !== undefined && at - last < WANTED_SEARCH_INTERVAL_MS) return;
+    sweepStartedAt.set(module, at);
+    try {
+      await queue.startSweep(module);
+    } catch (error) {
+      sweepStartedAt.delete(module);
+      throw error;
+    }
+  }
+
   return {
     async get(module, id, upgrade) {
       const { exists, checkReady, tracker } = of(module);
@@ -249,7 +271,7 @@ export function createWantedGets(
     async getAll(module, query) {
       await of(module).checkReady();
       const queued = await of(module).askForAll(query);
-      if (queued > 0) await queue.startSweep(module);
+      if (queued > 0) await startSweep(module);
       return queued;
     },
 

@@ -1,5 +1,5 @@
-import type { BookQuality } from '@mediarr/shared';
-import { isUpgrade, preferredQuality } from './grade.js';
+import type { BookFileQuality, BookQuality } from '@mediarr/shared';
+import { bestQuality, isUpgrade, preferredQuality } from './grade.js';
 import {
   parseBookFileQualityOrNull,
   type BookEditionCandidateRow,
@@ -19,6 +19,9 @@ export interface BookUpgradeCandidateRow extends BookEditionCandidateRow {
  * comparison runs against the stored filename grade — a cutoff check, not
  * a re-verified file — and ungraded editions are never candidates:
  * nothing is guessed.
+ *
+ * A book is judged by its best edition (#595): an upgrade lands next to the
+ * old edition, which stays, and must not be offered again because of it.
  */
 export function selectBookUpgradeCandidates(
   editions: BookEditionCandidateRow[],
@@ -31,6 +34,12 @@ export function selectBookUpgradeCandidates(
     if (profile.isDefault) {
       fallback = profile;
     }
+  }
+
+  const grades = new Map<string, BookFileQuality[]>();
+  for (const { bookId, quality: stored } of editions) {
+    const quality = parseBookFileQualityOrNull(stored);
+    if (quality !== null) grades.set(bookId, [...(grades.get(bookId) ?? []), quality]);
   }
 
   return editions.flatMap((edition) => {
@@ -47,8 +56,9 @@ export function selectBookUpgradeCandidates(
       // No usable profile at all: no cutoff to compare against.
       return [];
     }
-    const quality = parseBookFileQualityOrNull(edition.quality);
-    return isUpgrade(quality, profile.qualities, profile.upgradeAllowed)
+    const best = bestQuality(grades.get(edition.bookId) ?? []);
+    return parseBookFileQualityOrNull(edition.quality) !== null &&
+      isUpgrade(best, profile.qualities, profile.upgradeAllowed)
       ? [{ ...edition, preferredQuality: preferred }]
       : [];
   });

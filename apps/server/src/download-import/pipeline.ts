@@ -488,6 +488,8 @@ async function importTorrent(
   let filesImported = 0;
   let filesSkipped = 0;
   let duplicateSkips = 0;
+  /** Tracks that the library already has in the same format, and keeps. */
+  let keptTracks = 0;
   /**
    * What landed — or was already in place — and gets recorded and linked
    * (#639). A file placed before a conflict or an IO failure stays; the
@@ -544,11 +546,26 @@ async function importTorrent(
         // it goes next to the file that is there, and the library shows the
         // new one. Nothing is deleted. Not for packs, which could bring worse
         // files for some of their episodes.
-        const beside = besideOtherVersion(target, moduleId, file.clientPath);
+        const beside = besideOtherVersion(target, moduleId, file.clientPath, grab.title);
         if (beside !== null) {
           targetPath = joinPath(beside.directory, beside.fileName);
           existing = await context.fsOps.stat(targetPath);
         }
+      }
+      if (
+        existing !== null &&
+        !existing.isDirectory &&
+        existing.size !== file.size &&
+        musicScope !== null &&
+        !placed.some(({ placedPath }) => placedPath === targetPath)
+      ) {
+        // A release of an album that the library has in part (#595): the name
+        // holds the format, so the track that is there is as good as this one.
+        // It stays, and the others still land. Two tracks of the release
+        // itself that want one name are a conflict all the same.
+        filesSkipped += 1;
+        keptTracks += 1;
+        continue;
       }
       if (existing !== null) {
         if (existing.isDirectory || existing.size !== file.size) {
@@ -638,6 +655,8 @@ async function importTorrent(
         // the row — the placement's own authority rule (#280).
         albumId: musicScope !== null ? (grab?.albumId ?? null) : null,
         bookId: bookScope !== null ? (grab?.bookId ?? null) : null,
+        // The title is about the whole download, so it grades one video only.
+        releaseTitle: isOneVideo ? (grab?.title ?? null) : null,
       },
       placed,
       context.logger,
@@ -672,6 +691,10 @@ async function importTorrent(
       // success. Files the layout can't attribute don't change that, just
       // as they don't fail a first run (#386).
       return { status: 'imported', reason: null, moduleId, filesImported: 0, filesSkipped };
+    }
+    if (keptTracks > 0) {
+      // Another copy of what the library has: nothing of it was of use.
+      return { status: 'failed', reason: 'target_conflict', moduleId, filesImported: 0, filesSkipped };
     }
     return { status: 'failed', reason: 'unparseable', moduleId, filesImported: 0, filesSkipped };
   }

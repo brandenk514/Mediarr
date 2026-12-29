@@ -1,5 +1,6 @@
 import { BOOK_QUALITY, type BookQuality } from '@mediarr/shared';
 import {
+  bestQuality,
   isUpgrade,
   meetsProfile,
   parseBookFileQualityOrNull,
@@ -65,7 +66,15 @@ export function bookWantedSweep({
       await grabService.grab({ ...release, bookId });
     },
     byHand: {
-      getTarget: (id) => wantedStore.getTarget(id),
+      // Only the best edition counts: an upgrade leaves the others in place.
+      getTarget: async (id) => {
+        const target = await wantedStore.getTarget(id);
+        if (target === null) return null;
+        const best = bestQuality(
+          target.qualities.map(parseBookFileQualityOrNull).filter((quality) => quality !== null),
+        );
+        return { ...target, qualities: best === null ? [] : [best] };
+      },
       isUpgrade: (stored, qualities, allowed) =>
         isUpgrade(parseBookFileQualityOrNull(stored), qualities, allowed),
       fileRank: (stored) => {

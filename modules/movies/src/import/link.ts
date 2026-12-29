@@ -21,6 +21,8 @@ export interface ImportedMovieFileLink {
   filePath: string;
   /** The client-reported release path — attribution and quality source. */
   releasePath: string;
+  /** The grabbed release's title: grades the file when its own name doesn't (#595). */
+  releaseTitle?: string | null;
   /** The title attribution parsed from the release name (#32). */
   title: string;
   /** The release year parsed from it; null when the name carries none. */
@@ -72,7 +74,8 @@ export async function linkImportedMovieFile(
     movieId,
     libraryFileId: link.libraryFileId,
     filePath: link.filePath,
-    quality: parseMovieQuality(link.releasePath),
+    quality:
+      parseMovieQuality(link.releasePath) ?? parseMovieQuality(link.releaseTitle ?? ''),
     addedAt: new Date(),
   });
   return true;

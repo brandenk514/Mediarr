@@ -237,19 +237,21 @@ export function renderBookTarget(
 /**
  * A place next to a file that is already there, for a video in another quality
  * (#595): "Heat (1995) - 1080p web.mkv". The naming formats have no quality in
- * them, so an upgrade would have the name of the file it improves on. Null
- * when the release's name doesn't say its quality.
+ * them, so an upgrade would have the name of the file it improves on. The
+ * file's own name says the quality, or else the title of the release that was
+ * grabbed. Null when neither does.
  */
 export function besideOtherVersion(
   target: LayoutTarget,
   moduleId: RootFolderModule,
   releasePath: string,
+  releaseTitle: string,
 ): LayoutTarget | null {
   const quality =
     moduleId === 'tv'
-      ? parseQuality(releasePath)
+      ? (parseQuality(releasePath) ?? parseQuality(releaseTitle))
       : moduleId === 'movies'
-        ? parseMovieQuality(releasePath)
+        ? (parseMovieQuality(releasePath) ?? parseMovieQuality(releaseTitle))
         : null;
   if (quality === null) {
     return null;

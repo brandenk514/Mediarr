@@ -26,6 +26,17 @@ export function qualityRank(quality: BookFileQuality): number | null {
   return QUALITY_RANK.get(quality.format) ?? null;
 }
 
+/** The best of the grades of one book's editions; null when none is known. */
+export function bestQuality(qualities: readonly BookFileQuality[]): BookFileQuality | null {
+  let best: BookFileQuality | null = null;
+  for (const quality of qualities) {
+    if (best === null || (qualityRank(quality) ?? Infinity) < (qualityRank(best) ?? Infinity)) {
+      best = quality;
+    }
+  }
+  return best;
+}
+
 /** True when the graded quality is on the profile's allow-list. */
 export function meetsProfile(
   quality: BookFileQuality | null,

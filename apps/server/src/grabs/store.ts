@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, exists, gte, inArray, isNotNull, ne, not, notExists, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNotNull, ne, not, notExists, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
@@ -170,11 +171,47 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
   const grabEpisodes = schema.downloadGrabEpisodes;
   // What keeps auto-search off an item: a grab still on its way, or one
   // that arrived and failed on this side — another release would hit the
-  // same wall.
-  const inFlight = or(
-    eq(grabs.status, 'sent'),
-    and(eq(grabs.status, 'failed'), inArray(grabs.reason, [...LOCAL_FAILURE_REASONS])),
-  );
+  // same wall. Unless one did not: a newer grab that was imported for the
+  // item ends the failure (#595), or it would count for good.
+  const later = alias(grabs, 'later_grabs');
+  const laterEpisodes = alias(grabEpisodes, 'later_grab_episodes');
+  const isLaterImport = and(eq(later.status, 'imported'), gt(later.createdAt, grabs.createdAt));
+  const itemImportedLater = () =>
+    exists(
+      db
+        .select({ id: later.id })
+        .from(later)
+        .where(
+          and(
+            isLaterImport,
+            or(
+              eq(later.movieId, grabs.movieId),
+              eq(later.albumId, grabs.albumId),
+              eq(later.bookId, grabs.bookId),
+            ),
+          ),
+        ),
+    );
+  /** Per episode, for the queries that join them: a pack can fail for more than one. */
+  const episodeImportedLater = () =>
+    exists(
+      db
+        .select({ id: later.id })
+        .from(later)
+        .innerJoin(laterEpisodes, eq(laterEpisodes.grabId, later.id))
+        .where(and(isLaterImport, eq(laterEpisodes.episodeId, grabEpisodes.episodeId))),
+    );
+  const inFlightUnless = (importedLater: SQL) =>
+    or(
+      eq(grabs.status, 'sent'),
+      and(
+        eq(grabs.status, 'failed'),
+        inArray(grabs.reason, [...LOCAL_FAILURE_REASONS]),
+        not(importedLater),
+      ),
+    );
+  const inFlight = () => inFlightUnless(itemImportedLater());
+  const inFlightEpisode = () => inFlightUnless(episodeImportedLater());
 
   return {
     async insert(row, episodeIds) {
@@ -414,7 +451,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
         .select({ episodeId: grabEpisodes.episodeId })
         .from(grabEpisodes)
         .innerJoin(grabs, eq(grabEpisodes.grabId, grabs.id))
-        .where(inFlight);
+        .where(inFlightEpisode());
       return new Set(rows.map((row) => row.episodeId));
     },
 
@@ -441,7 +478,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
       const rows = await db
         .select({ movieId: grabs.movieId })
         .from(grabs)
-        .where(and(inFlight, isNotNull(grabs.movieId)));
+        .where(and(inFlight(), isNotNull(grabs.movieId)));
       return new Set(
         rows
           .map((row) => row.movieId)
@@ -472,7 +509,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
       const rows = await db
         .select({ albumId: grabs.albumId })
         .from(grabs)
-        .where(and(inFlight, isNotNull(grabs.albumId)));
+        .where(and(inFlight(), isNotNull(grabs.albumId)));
       return new Set(
         rows
           .map((row) => row.albumId)
@@ -503,7 +540,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
       const rows = await db
         .select({ bookId: grabs.bookId })
         .from(grabs)
-        .where(and(inFlight, isNotNull(grabs.bookId)));
+        .where(and(inFlight(), isNotNull(grabs.bookId)));
       return new Set(
         rows
           .map((row) => row.bookId)
@@ -519,7 +556,9 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
         })
         .from(grabs)
         .leftJoin(grabEpisodes, eq(grabEpisodes.grabId, grabs.id))
-        .where(and(eq(grabs.moduleId, moduleId), inFlight));
+        .where(
+          and(eq(grabs.moduleId, moduleId), moduleId === 'tv' ? inFlightEpisode() : inFlight()),
+        );
       const open = new Map<string, 'sent' | 'failed'>();
       for (const { itemId, status } of rows) {
         // A second release on its way counts for more than one that failed.

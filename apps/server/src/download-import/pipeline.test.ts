@@ -974,6 +974,16 @@ describe('runDownloadImport — static failure reasons', () => {
       ]);
     });
 
+    it('takes the quality from the grabbed release when the file does not say it', async () => {
+      const harness = tvHarness({
+        grabs: [grabRow({ id: 'g1', torrentId: 't1', title: 'Show.S01E02.1080p.WEB-DL.x264-GRP' })],
+      });
+      harness.fs.addFile('/dl/Show.S01E02.1080p.WEB-DL.x264-GRP/Show.S01E02.mkv', 2048);
+      harness.fs.addFile(OLD, 999);
+      expect(await harness.run()).toMatchObject({ imported: 1, failed: 0 });
+      expect(harness.fs.get(OLD.replace('.mkv', ' - 1080p web.mkv'))).toMatchObject({ size: 2048 });
+    });
+
     it.each([
       ['its quality is unknown', ['Show.S01E02.mkv']],
       ['it is a pack', ['Show.S01E02.1080p.WEB-DL.mkv', 'Show.S01E03.1080p.WEB-DL.mkv']],
@@ -1860,6 +1870,49 @@ describe('runDownloadImport — grab-scope attribution (#280)', () => {
     expect(
       harness.fs.get('/library/Weezer/Weezer (1994)/Weezer - Weezer - 01 - My Name Is Jonas.flac'),
     ).toBeDefined();
+  });
+
+  describe('an album that the library has in part (#595)', () => {
+    const ALBUM = '/library/Weezer/Weezer (1994)';
+    const HAVE = `${ALBUM}/Weezer - Weezer - 01 - Jonas.flac`;
+    function albumHarness(...files: [string, number][]) {
+      const harness = createHarness({
+        clients: [
+          { id: 'c1', torrents: [torrent({ id: 't1', category: 'music', downloadPath: '/dl' })] },
+        ],
+        rootFolders: [rootFolder('music', '/library')],
+        grabs: [grabRow({ id: 'g1', moduleId: 'music', albumId: 'album-1', torrentId: 't1' })],
+        scopes: { album: { artist: 'Weezer', album: 'Weezer', albumYear: 1994 } },
+      });
+      for (const [name, size] of files) harness.fs.addFile(`/dl/Weezer (1994)/${name}`, size);
+      return harness;
+    }
+
+    it('keeps the tracks that are there and gets the others', async () => {
+      const harness = albumHarness(['01 - Jonas.flac', 512], ['02 - No One Else.flac', 600]);
+      harness.fs.addFile(HAVE, 300);
+      harness.fs.addFile(`${ALBUM}/Weezer - Weezer - 02 - No One Else.mp3`, 100);
+
+      expect(await harness.run()).toMatchObject({ imported: 1, failed: 0, filesImported: 1 });
+      expect(harness.fs.get(HAVE)).toMatchObject({ size: 300 });
+      expect(harness.fs.get(`${ALBUM}/Weezer - Weezer - 02 - No One Else.flac`)).toMatchObject({
+        size: 600,
+      });
+      expect(harness.links.recorded).toHaveLength(1);
+    });
+
+    it('is a conflict when the release brings nothing new', async () => {
+      const harness = albumHarness(['01 - Jonas.flac', 512]);
+      harness.fs.addFile(HAVE, 300);
+      expect(await harness.run()).toMatchObject({ failed: 1, filesImported: 0 });
+      expect(harness.rows[0]).toMatchObject({ reason: 'target_conflict' });
+    });
+
+    it('is a conflict when two tracks of the release want one name', async () => {
+      const harness = albumHarness(['01 - Jonas.flac', 512], ['Bonus/01 - Jonas.flac', 600]);
+      expect(await harness.run()).toMatchObject({ failed: 1, filesImported: 1 });
+      expect(harness.rows[0]).toMatchObject({ reason: 'target_conflict' });
+    });
   });
 
   it('degrades to folder attribution when the scope lookup fails', async () => {

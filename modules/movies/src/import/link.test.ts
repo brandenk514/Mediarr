@@ -135,6 +135,14 @@ describe('linkImportedMovieFile — identity', () => {
 });
 
 describe('linkImportedMovieFile — grading', () => {
+  it('goes by the grabbed release when the file does not say its quality (#595)', async () => {
+    const store = fakeStore({ movies: [movie('movie-1', 'The Matrix', 1999)] });
+    const releaseTitle = 'The.Matrix.1999.720p.WEB-DL.x264-GROUP';
+    await linkImportedMovieFile(store, linkInput({ releasePath: '/dl/Matrix.mkv', releaseTitle }));
+    await linkImportedMovieFile(store, linkInput({ releaseTitle }));
+    expect(store.state.links.map(({ quality }) => quality?.resolution)).toEqual(['720p', '1080p']);
+  });
+
   it('grades nothing from a release name without the tokens', async () => {
     const store = fakeStore({ movies: [movie('movie-1', 'The Matrix', 1999)] });
 

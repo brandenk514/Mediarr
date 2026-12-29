@@ -66,7 +66,7 @@ export {
   type BookPathParse,
 } from './import/filename.js';
 export { linkImportedBookFile, type ImportedBookFileLink } from './import/link.js';
-export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
+export { bestQuality, isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runBookRegrade, type BookRegradeSummary } from './quality/regrade.js';
 export {
   createBookRegradeStore,

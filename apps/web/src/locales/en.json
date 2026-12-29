@@ -109,8 +109,8 @@
   },
   "get": {
     "all": "Get all {{total}}",
-    "allAsked_one": "Mediarr is looking for {{count}} title. It takes the first ones now and more every 15 minutes, so that indexers don’t block it.",
-    "allAsked_other": "Mediarr is looking for {{count}} titles. It takes the first ones now and more every 15 minutes, so that indexers don’t block it.",
+    "allAsked_one": "Mediarr is looking for {{count}} title. It takes a few at a time, every 15 minutes, so that indexers don’t block it.",
+    "allAsked_other": "Mediarr is looking for {{count}} titles. It takes a few at a time, every 15 minutes, so that indexers don’t block it.",
     "allNone": "Nothing new to look for. These are on their way, were searched for a moment ago, or aren’t monitored.",
     "allStarted": "Looking for releases",
     "failed": {

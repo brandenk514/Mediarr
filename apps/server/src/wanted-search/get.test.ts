@@ -4,6 +4,7 @@ import { DownloadClientError } from '../download-clients/service.js';
 import { GrabError } from '../grabs/service.js';
 import type { DownloadGrabRowWithClient } from '../grabs/store.js';
 import type { IndexerRow } from '../indexers/store.js';
+import { bookWantedSweep } from '../book-wanted/search.js';
 import { movieWantedSweep, runMovieWantedSearch } from '../movie-wanted/search.js';
 import type { MovieWantedRow } from '../movie-wanted/store.js';
 import { musicWantedSweep } from '../music-wanted/search.js';
@@ -20,6 +21,7 @@ import { createGetTracker } from './get-tracker.js';
 import { createGrabLock } from './grab-lock.js';
 import { oneAtATime } from './one-at-a-time.js';
 import { ASKED_AT } from './queue.js';
+import { WANTED_SEARCH_INTERVAL_MS } from './sweep.js';
 
 /** Get, Upgrade and Get all (#595) with the real sweep, and a grab store that remembers. */
 
@@ -245,6 +247,45 @@ describe('Upgrade', () => {
   });
 });
 
+describe('Upgrade of a book', () => {
+  it('goes by the best edition, since the old ones stay', async () => {
+    const { deps } = setup({ releases: [release('Andy Weir - The Martian [EPUB]')] });
+    const row = {
+      bookId: 'b1', bookTitle: 'The Martian', authorName: 'Andy Weir',
+      authorQualityProfileId: null, lastWantedSearchAt: null,
+    };
+    const edition = (format: string) => ({ format, gradedFrom: 'filename' });
+    const run = (qualities: unknown[]) => {
+      const bookDeps = {
+        ...deps,
+        wantedStore: {
+          ...deps.wantedStore,
+          listWanted: async () => [row],
+          getTarget: async () => ({ row, lacksFile: false, qualities }),
+        },
+        grabStore: {
+          ...deps.grabStore,
+          inFlightBookIds: async () => new Set<string>(),
+          recentlyImportedBookIds: async () => new Set<string>(),
+        },
+        profileStore: {
+          getById: async () => null,
+          getDefault: async () =>
+            ({
+              qualities: ['epub', 'mobi'].map((format) => ({ format })),
+              upgradeAllowed: true,
+            }) as unknown as QualityProfileRow,
+        },
+      };
+      return createModuleGet(bookWantedSweep(bookDeps), bookDeps, { warn: vi.fn() }).run('b1', true);
+    };
+    expect(await run([edition('mobi'), edition('epub')])).toBe('nothing_better_wanted');
+    expect(await run([null])).toBe('nothing_better_wanted');
+    expect(deps.indexerSearch.search).not.toHaveBeenCalled();
+    expect(await run([edition('mobi'), null])).toBeNull();
+  });
+});
+
 describe('episodes', () => {
   function episode(episodeNumber: string, files: unknown[], releases: IndexerRelease[]) {
     const { deps } = setup({ releases });
@@ -295,6 +336,26 @@ describe('Get all', () => {
     deps.wantedStore.ask.mockResolvedValue(0);
     await gets.getAll('movies', {});
     expect(startSweep).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the sweep once per interval, however often it is pressed', async () => {
+    const { get } = setup();
+    let now = 0;
+    const startSweep = vi.fn(async () => {});
+    const gets = createWantedGets(
+      { movies: get, tv: get } as never, { enqueue: vi.fn(), startSweep }, () => now,
+    );
+    startSweep.mockRejectedValueOnce(new Error('redis'));
+    await expect(gets.getAll('movies', {})).rejects.toThrow('redis');
+    // One that could not start does not count.
+    expect(await gets.getAll('movies', {})).toBe(3);
+    expect(await gets.getAll('movies', { q: 'heat' })).toBe(3);
+    expect(startSweep).toHaveBeenCalledTimes(2);
+    await gets.getAll('tv', {});
+    expect(startSweep).toHaveBeenCalledTimes(3);
+    now = WANTED_SEARCH_INTERVAL_MS;
+    await gets.getAll('movies', {});
+    expect(startSweep).toHaveBeenCalledTimes(4);
   });
 
   it('forgets the failures of only the titles that it puts there', async () => {
