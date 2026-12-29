@@ -538,6 +538,9 @@ export function createMusicBrainzClient(
         title: body.title,
         disambiguation: toNullableString(body.disambiguation),
         firstReleaseYear: toYear(body['first-release-date']),
+        // The raw date the refresh parses to day-and-precision (#596);
+        // passed through as MB stores it, never normalized here.
+        firstReleaseDate: toNullableString(body['first-release-date']),
         coverArtUrl,
         releases: (body.releases ?? []).map((release) => ({
           releaseMbid: release.id,

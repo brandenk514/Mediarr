@@ -30,17 +30,21 @@ import {
   createMusicBrainzClient,
   createMusicImportStore,
   createMusicModule,
+  createMusicRefreshStore,
   createMusicRegradeStore,
   runMusicImport,
+  runMusicMetadataRefresh,
   runMusicRegrade,
 } from '@mediarr/module-music';
 import {
   createBookRegradeStore,
   createBooksImportStore,
   createBooksModule,
+  createBooksRefreshStore,
   createOpenLibraryClient,
   runBookRegrade,
   runBooksImport,
+  runBooksMetadataRefresh,
 } from '@mediarr/module-books';
 import { createDiscoverModule } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
@@ -174,6 +178,13 @@ import { createIndexerSolverSettingsStore } from './indexers/solver.js';
 import { createStatsStore } from './stats/store.js';
 import { SERVER_VERSION } from './version.js';
 
+// How often the background sweeps refresh music and books metadata (#596):
+// the daily cadence of the TMDB refreshes. MusicBrainz and OpenLibrary are
+// anonymous providers, so — unlike the TV and movie sweeps — nothing gates
+// these schedulers; the clients' own throttles pace the runs.
+const MUSIC_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const BOOKS_METADATA_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config);
@@ -230,6 +241,11 @@ async function main(): Promise<void> {
   const refreshMovieProvider = tmdbTransport
     ? createTmdbMovieClient({ transport: tmdbTransport.background })
     : null;
+  // MusicBrainz and OpenLibrary are anonymous providers (#596): there is no
+  // key to configure, so the clients are built unconditionally and the
+  // music/books metadata refresh jobs ride them like the TMDB refreshes.
+  const musicMetadataProvider = createMusicBrainzClient();
+  const booksMetadataProvider = createOpenLibraryClient();
   const filenameAttributionStore = createFilenameAttributionStore(db);
   // One indexer store backs both the health sweep (worker) and the module
   // search capability (ModuleContext below); the admin API builds its own
@@ -619,6 +635,23 @@ async function main(): Promise<void> {
         logger.warn('Movie metadata refresh skipped: provider not configured');
       }
     },
+    // The calendar's album dates (#596): anonymous providers, so the sweep
+    // runs unconditionally — a provider failure inside a run only costs that
+    // album its date, and the run still completes.
+    [JOB_NAMES.musicMetadataRefresh]: async () => {
+      const summary = await runMusicMetadataRefresh(
+        createMusicRefreshStore(db),
+        musicMetadataProvider,
+      );
+      logger.info(summary, 'Music metadata refresh completed');
+    },
+    [JOB_NAMES.booksMetadataRefresh]: async () => {
+      const summary = await runBooksMetadataRefresh(
+        createBooksRefreshStore(db),
+        booksMetadataProvider,
+      );
+      logger.info(summary, 'Books metadata refresh completed');
+    },
     [JOB_NAMES.tvRegrade]: async () => {
       const summary = await runTvRegrade(createTvRegradeStore(db));
       logger.info(summary, 'TV re-grade completed');
@@ -824,6 +857,31 @@ async function main(): Promise<void> {
       },
     );
   }
+  // Daily music and books metadata refresh (#596): the calendar places
+  // albums and book editions on the release dates these sweeps store. As
+  // new schedulers they run their first job right away on boot — the
+  // post-upgrade refresh that fills existing libraries' dates — and the
+  // cadence keeps them filled after that. Anonymous providers: no config
+  // gating, unlike the TMDB sweeps above. Manual trigger:
+  // POST /music/metadata/refresh and POST /books/metadata/refresh.
+  await queue.upsertJobScheduler(
+    JOB_NAMES.musicMetadataRefresh,
+    { every: MUSIC_METADATA_REFRESH_INTERVAL_MS },
+    {
+      name: JOB_NAMES.musicMetadataRefresh,
+      data: {},
+      opts: { removeOnComplete: true, removeOnFail: true },
+    },
+  );
+  await queue.upsertJobScheduler(
+    JOB_NAMES.booksMetadataRefresh,
+    { every: BOOKS_METADATA_REFRESH_INTERVAL_MS },
+    {
+      name: JOB_NAMES.booksMetadataRefresh,
+      data: {},
+      opts: { removeOnComplete: true, removeOnFail: true },
+    },
+  );
   // The backup schedule (#570): the settings row is the source of truth and
   // Redis holds only the BullMQ job scheduler. Reconciling on every boot
   // keeps a disabled or re-timed schedule from leaving an old slot behind,
@@ -891,12 +949,9 @@ async function main(): Promise<void> {
   const registry = createModuleRegistry();
   registry.register(createTvModule({ metadataProvider: tmdbProvider ?? undefined }));
   registry.register(createMoviesModule({ metadataProvider: movieTmdbProvider ?? undefined }));
-  // MusicBrainz and OpenLibrary are anonymous — no API key, so no config
-  // gating (#39/#43) — and allow about one request per second. The throttle
-  // lives in the client, so the module routes and the MCP tools (#217)
-  // share one instance of each.
-  const musicMetadataProvider = createMusicBrainzClient();
-  const booksMetadataProvider = createOpenLibraryClient();
+  // The anonymous providers (#596) are built with the other providers above;
+  // the throttle lives in the client, so the module routes and the MCP tools
+  // (#217) share one instance of each.
   registry.register(createMusicModule({ metadataProvider: musicMetadataProvider }));
   registry.register(createBooksModule({ metadataProvider: booksMetadataProvider }));
   registry.register(

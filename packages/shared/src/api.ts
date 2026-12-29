@@ -1046,6 +1046,69 @@ export const TV_CALENDAR_RESPONSE_DTO = z.object({
 });
 export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
 
+/**
+ * The media types the cross-module calendar lists (#596). Audiobooks and
+ * podcasts join when their modules land; games never belong here — a game
+ * has no release date a calendar places.
+ */
+export const CALENDAR_MEDIA_TYPE = z.enum(['tv', 'movie', 'music', 'book']);
+export type CalendarMediaType = z.infer<typeof CALENDAR_MEDIA_TYPE>;
+
+/**
+ * What a calendar entry has become (#596): the library holds it, the
+ * library wants it, or its date has not arrived. `downloading` joins with
+ * #532; until then a title being fetched answers as one of these three.
+ */
+export const CALENDAR_ITEM_STATUS = z.enum(['in_library', 'missing', 'not_out_yet']);
+export type CalendarItemStatus = z.infer<typeof CALENDAR_ITEM_STATUS>;
+
+/** Which of a movie's three release dates a calendar entry shows (#519). */
+export const CALENDAR_MOVIE_RELEASE_DATE_TYPE = z.enum(['theatrical', 'digital', 'physical']);
+export type CalendarMovieReleaseDateType = z.infer<typeof CALENDAR_MOVIE_RELEASE_DATE_TYPE>;
+
+/**
+ * One entry of the cross-module calendar (#596): a tracked title whose
+ * date falls in the requested window, with the state of the library's hold
+ * on it. The type-specific fields are null for the other media types;
+ * artwork is stored for TV and movies only — albums and books carry no
+ * cover column, so their entries answer null and the page falls back to a
+ * tile.
+ */
+export const CALENDAR_ITEM_DTO = z.object({
+  mediaType: CALENDAR_MEDIA_TYPE,
+  /** tv: episode id; movie: movie id; music: album id; book: edition id. */
+  id: z.string(),
+  /** The display title: an episode's own title when it has one. */
+  title: z.string(),
+  /** The calendar day (YYYY-MM-DD) the entry sits on. */
+  date: z.string(),
+  status: CALENDAR_ITEM_STATUS,
+  /** TV context (#102's episode shape, minus what the calendar does not show). */
+  seriesTitle: z.string().nullable(),
+  seasonNumber: z.number().nullable(),
+  episodeNumber: z.string().nullable(),
+  stillUrl: z.string().nullable(),
+  /** Movie context. */
+  posterUrl: z.string().nullable(),
+  /** Which of the three #519 release dates `date` is (#596). */
+  releaseDateType: CALENDAR_MOVIE_RELEASE_DATE_TYPE.nullable(),
+  /** Music context. */
+  artistName: z.string().nullable(),
+  /** Book context: the edition's book and its author, for linking. */
+  bookId: z.string().nullable(),
+  authorName: z.string().nullable(),
+});
+export type CalendarItemDto = z.infer<typeof CALENDAR_ITEM_DTO>;
+
+/** Cross-module calendar response: the window echo plus its entries. */
+export const CALENDAR_RESPONSE_DTO = z.object({
+  /** Echo of the normalized window bounds, ISO-8601. */
+  start: z.string(),
+  end: z.string(),
+  items: z.array(CALENDAR_ITEM_DTO),
+});
+export type CalendarResponse = z.infer<typeof CALENDAR_RESPONSE_DTO>;
+
 /** A missing episode, with the artwork of its series (issue #593). */
 export const TV_MISSING_EPISODE_DTO = TV_CALENDAR_EPISODE_DTO.extend({
   /** Wide backdrop at tile size; null when none is stored. */
@@ -2648,6 +2711,12 @@ export const MUSIC_ALBUM_METADATA = z.object({
   disambiguation: z.string().nullable(),
   /** Year of the group's primary release event; null when MB reports none. */
   firstReleaseYear: z.number().int().nullable(),
+  /**
+   * The group's first-release-date as MusicBrainz stores it ("1973-03-01"
+   * or "1973"); the metadata refresh parses it to a day-and-precision pair
+   * for the calendar (#596). Null when MB reports none.
+   */
+  firstReleaseDate: z.string().nullable(),
   coverArtUrl: z.string().nullable(),
   /** Editions (releases) of this group, in MB order. */
   releases: z.array(MUSIC_ALBUM_RELEASE_REF),

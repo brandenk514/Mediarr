@@ -42,6 +42,16 @@ export type {
 } from './metadata/musicbrainz.js';
 export { MusicMetadataError } from './metadata/types.js';
 export type { MusicMetadataProvider } from './metadata/types.js';
+export {
+  runMusicMetadataRefresh,
+  type MusicMetadataRefreshSummary,
+} from './metadata/refresh.js';
+export {
+  createMusicRefreshStore,
+  type AlbumReleaseDateValues,
+  type MusicRefreshRow,
+  type MusicRefreshStore,
+} from './metadata/refresh-store.js';
 export { planAlbumSeeds, type AlbumSeedPlan, type TrackedAlbum } from './album-seeds.js';
 export {
   createMusicAddStore,

@@ -581,6 +581,15 @@ export const musicAlbums = pgTable(
     // metadata integration (#39) decides edition handling.
     releaseGroupId: text('release_group_id'),
     year: integer('year'),
+    // MusicBrainz first-release-date (#596), parsed to a calendar day and
+    // its precision by the music metadata refresh: at month precision the
+    // first of the month, at year precision the first of the year — the
+    // precision column records which, and the calendar (#596) places only
+    // 'day' rows. Both null until a refresh reports a date; a successful
+    // run writes them null-inclusive so a moved or withdrawn date follows
+    // the provider.
+    firstReleaseDate: date('first_release_date'),
+    firstReleasePrecision: text('first_release_precision'),
     monitored: boolean('monitored').notNull().default(true),
     // Set when the album is matched to a synced media-server item
     // (issue #160); cleared again when the item goes away.
@@ -723,6 +732,14 @@ export const bookEditions = pgTable(
     // as music_tracks.isrc).
     isbn10: text('isbn_10'),
     isbn13: text('isbn_13'),
+    // OpenLibrary publish_date (#596), parsed to a calendar day and its
+    // precision by the books metadata refresh — same day/month/year
+    // precision contract as music_albums.first_release_date, and the
+    // calendar (#596) places only 'day' rows. Both null until a refresh
+    // reports a date; a successful run writes them null-inclusive so a
+    // moved or withdrawn date follows the provider.
+    publishDate: date('publish_date'),
+    publishPrecision: text('publish_precision'),
     // File format ('epub', 'pdf', …); free text until book quality
     // profiles (issue #45) define the graded vocabulary.
     format: text('format'),

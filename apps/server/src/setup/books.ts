@@ -1,6 +1,10 @@
 import { createRegradeTrigger, regradeRoutes } from '../regrade/routes.js';
 import { bookGrabRoutes } from '../grabs/routes.js';
 import { booksImportRoutes, createBooksImportTrigger } from '../books-import/routes.js';
+import {
+  booksMetadataRefreshRoutes,
+  createBooksMetadataRefreshTrigger,
+} from '../books-refresh/routes.js';
 import { createBookNamingStore } from '../book-naming/store.js';
 import { createBookNamingService } from '../book-naming/service.js';
 import { bookNamingRoutes } from '../book-naming/routes.js';
@@ -20,6 +24,15 @@ export function setupBooks(routes: Routes, deps: AppDeps): void {
   routes.admin(
     '/books',
     booksImportRoutes({ triggerImport: createBooksImportTrigger(deps.enqueueJob) }),
+  );
+  // Books metadata refresh (#596): same 202 + job-id trigger shape as the
+  // movie refresh (#36), admin-only. OpenLibrary is anonymous, so — unlike
+  // the movies mount — there is no provider gate to answer 503 with.
+  routes.admin(
+    '/books',
+    booksMetadataRefreshRoutes({
+      triggerRefresh: createBooksMetadataRefreshTrigger(deps.enqueueJob),
+    }),
   );
   // Book quality profiles (issue #205; management was #45): one shared
   // factory serves every module — admin-only, the seeded default ("Any")

@@ -1,6 +1,10 @@
 import { createRegradeTrigger, regradeRoutes } from '../regrade/routes.js';
 import { musicGrabRoutes } from '../grabs/routes.js';
 import { createMusicImportTrigger, musicImportRoutes } from '../music-import/routes.js';
+import {
+  createMusicMetadataRefreshTrigger,
+  musicMetadataRefreshRoutes,
+} from '../music-refresh/routes.js';
 import { createMusicNamingStore } from '../music-naming/store.js';
 import { createMusicNamingService } from '../music-naming/service.js';
 import { musicNamingRoutes } from '../music-naming/routes.js';
@@ -20,6 +24,15 @@ export function setupMusic(routes: Routes, deps: AppDeps): void {
   routes.admin(
     '/music',
     musicImportRoutes({ triggerImport: createMusicImportTrigger(deps.enqueueJob) }),
+  );
+  // Music metadata refresh (#596): same 202 + job-id trigger shape as the
+  // movie refresh (#36), admin-only. MusicBrainz is anonymous, so — unlike
+  // the movies mount — there is no provider gate to answer 503 with.
+  routes.admin(
+    '/music',
+    musicMetadataRefreshRoutes({
+      triggerRefresh: createMusicMetadataRefreshTrigger(deps.enqueueJob),
+    }),
   );
   // Music quality profiles (issue #205; management was #41): one shared
   // factory serves every module — admin-only, the seeded default ("Any")
