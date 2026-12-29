@@ -783,7 +783,11 @@ describe('MCP read tools (issue #217)', () => {
     it('routes movies search to the movie TMDB provider', async () => {
       const searchMovies = vi.fn(async () => [movieHit]);
       const deps = stubDeps({
-        movieMetadataProvider: { searchMovies, getMovie: async () => null },
+        movieMetadataProvider: {
+          searchMovies,
+          getMovie: async () => null,
+          findByImdbId: async () => null,
+        },
       });
 
       const result = await tool(deps, 'search_metadata').run({
@@ -850,6 +854,7 @@ describe('MCP read tools (issue #217)', () => {
         movieMetadataProvider: {
           searchMovies: failing(new MovieMetadataError('unauthorized')),
           getMovie: async () => null,
+          findByImdbId: async () => null,
         },
         musicMetadataProvider: {
           searchArtists: failing(new MusicMetadataError('upstream')),

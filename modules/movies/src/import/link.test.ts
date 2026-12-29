@@ -32,7 +32,14 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
     findMoviesByTitle: vi.fn(async (title: string) =>
       full.movies
         .filter((row) => row.title === title)
-        .map(({ id, year }) => ({ id, tmdbId: null, year, mediaItemId: null })),
+        .map(({ id, year }) => ({
+          id,
+          tmdbId: null,
+          year,
+          mediaItemId: null,
+          libraryFileId: null,
+          quality: null,
+        })),
     ),
     createMovie: vi.fn(() => never()),
     updateMovieFile: vi.fn(() => never()),
@@ -40,6 +47,10 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
       full.links.push(write);
       return true;
     }),
+    findMoviesByFoldedTitle: vi.fn(() => never()),
+    findMovieForFile: vi.fn(() => never()),
+    linkIdentifiedFile: vi.fn(() => never()),
+    addMovieVersion: vi.fn(() => never()),
     backfillMovieTmdbId: vi.fn(() => never()),
   };
   return store;

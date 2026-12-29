@@ -33,7 +33,12 @@ import { selectUpgradeCandidates } from './quality/wanted.js';
 export { createTmdbMovieClient } from './metadata/tmdb.js';
 export type { TmdbClientOptions, TmdbFetch, TmdbFetchResponse } from './metadata/tmdb.js';
 export { MovieMetadataError } from './metadata/types.js';
-export type { MovieMetadataOptions, MovieMetadataProvider } from './metadata/types.js';
+export type {
+  MovieExternalMatch,
+  MovieMetadataOptions,
+  MovieMetadataProvider,
+  MovieMetadataSearchOptions,
+} from './metadata/types.js';
 export {
   runMovieImport,
   type MovieImportSummary,
@@ -41,14 +46,25 @@ export {
 } from './import/engine.js';
 export {
   createMovieImportStore,
+  type IdentifiedFileLinkWrite,
   type MovieFileLinkWrite,
   type MovieFileWrite,
   type MovieImportItemRow,
   type MovieImportStore,
   type MovieRow,
+  type MovieTitleRow,
+  type MovieVersionWrite,
 } from './import/store.js';
-export { parseMovieQuality, parseMovieTitle, parseMovieYear } from './import/filename.js';
+export { baseStem, parseMovieQuality, parseMovieTitle, parseMovieYear } from './import/filename.js';
 export { linkImportedMovieFile, type ImportedMovieFileLink } from './import/link.js';
+export {
+  identifyMovieFile,
+  type MovieFileEvidence,
+  type MovieIdentifyDeps,
+  type MovieIdentifyOutcome,
+  type MovieNameIds,
+  type MovieNfoFacts,
+} from './import/identify.js';
 export {
   reportedReleaseDates,
   runMovieMetadataRefresh,

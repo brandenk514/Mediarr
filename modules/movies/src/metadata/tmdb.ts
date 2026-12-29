@@ -6,10 +6,13 @@ import {
   type TmdbTransport,
 } from '@mediarr/tmdb';
 import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
+import { toReleaseYear } from './refresh.js';
 import {
   MovieMetadataError,
+  type MovieExternalMatch,
   type MovieMetadataOptions,
   type MovieMetadataProvider,
+  type MovieMetadataSearchOptions,
 } from './types.js';
 
 export type { TmdbFetch, TmdbFetchResponse } from '@mediarr/tmdb';
@@ -20,7 +23,7 @@ export type { TmdbFetch, TmdbFetchResponse } from '@mediarr/tmdb';
  * @mediarr/tmdb transport (issue #340): the transport owns the URL builder,
  * v3/v4 credentials, timeout, throttle, bounded cache and static error
  * codes; this module keeps the movie response schemas and the domain
- * mapping, aimed at /search/movie and /movie/{id}.
+ * mapping, aimed at /search/movie, /movie/{id} and /find (#640).
  *
  * The server builds one transport per process and injects it, so every TMDB
  * caller — TV, movies, the Discover module — shares a single throttle and
@@ -66,6 +69,24 @@ const searchResponseSchema = z.object({
     }),
   ),
 });
+
+// The cross-reference body (#640): /find answers with one array per media
+// type; identification asks for movies only and reads the first hit. An
+// unknown id answers 200 with empty arrays, never an error.
+const findResponseSchema = z.object({
+  movie_results: z
+    .array(
+      z.object({
+        id: z.number(),
+        title: z.string(),
+        release_date: nullableString,
+      }),
+    )
+    .nullish(),
+});
+
+/** The IMDb id shape TMDB's cross-reference accepts (#640). */
+const IMDb_ID_PATTERN = /^tt\d{2,12}$/;
 
 // The per-country release dates (#519): the body of
 // /movie/{id}/release_dates, which the movie lookup also receives nested
@@ -272,8 +293,19 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
   }
 
   return {
-    async searchMovies(query: string): Promise<MovieMetadataSearchHit[]> {
-      const body = await request(['search', 'movie'], searchResponseSchema, { query, page: 1 });
+    async searchMovies(
+      query: string,
+      options?: MovieMetadataSearchOptions,
+    ): Promise<MovieMetadataSearchHit[]> {
+      // The year narrows the search server-side (#640): a file's name
+      // carries the year, and a search that knows it finds the movie
+      // instead of the franchise. The transport URL-encodes the value.
+      const year = options?.year;
+      const body = await request(['search', 'movie'], searchResponseSchema, {
+        query,
+        page: 1,
+        ...(year === undefined ? {} : { year: toPathId(year, 'year') }),
+      });
       return body.results.slice(0, SEARCH_PAGE_SIZE).map((hit) => ({
         tmdbId: hit.id,
         title: hit.title,
@@ -281,6 +313,24 @@ export function createTmdbMovieClient(options: TmdbClientOptions): MovieMetadata
         posterUrl: toImageUrl(hit.poster_path),
         releaseDate: hit.release_date,
       }));
+    },
+
+    async findByImdbId(imdbId: string): Promise<MovieExternalMatch | null> {
+      // A malformed id is not a TMDB miss but a bad request; identification
+      // only ever passes what its name rules parsed, and the guard keeps a
+      // hand-built call from spending quota on it.
+      if (!IMDb_ID_PATTERN.test(imdbId)) {
+        throw new TypeError('TMDB request rejected: invalid IMDb id');
+      }
+      const body = await request(['find'], findResponseSchema, {
+        external_source: 'imdb_id',
+        external_id: imdbId,
+      });
+      const [first] = body.movie_results ?? [];
+      if (first === undefined) {
+        return null;
+      }
+      return { tmdbId: first.id, title: first.title, year: toReleaseYear(first.release_date) };
     },
 
     async getMovie(tmdbId: number, options?: MovieMetadataOptions): Promise<MovieMetadata | null> {

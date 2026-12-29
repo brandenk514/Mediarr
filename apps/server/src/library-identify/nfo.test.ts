@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { hasNfoFacts, MAX_NFO_BYTES, parseNfo } from './nfo.js';
+
+/**
+ * The sidecar NFO parse (M25, issue #640): a textual scan with no DTD
+ * machinery — external entities cannot be resolved, and only the five XML
+ * entities decode. Malformed markup never throws.
+ */
+describe('parseNfo', () => {
+  it('reads the title, the year and the provider ids', () => {
+    const facts = parseNfo(`<?xml version="1.0" encoding="UTF-8"?>
+<movie>
+  <title>The Matrix</title>
+  <year>1999</year>
+  <uniqueid type="tmdb">603</uniqueid>
+  <uniqueid type="imdb">tt0133093</uniqueid>
+</movie>`);
+    expect(facts).toEqual({ tmdbId: 603, imdbId: 'tt0133093', title: 'The Matrix', year: 1999 });
+  });
+
+  it('reads ids inside CDATA and decodes the five XML entities', () => {
+    const facts = parseNfo(
+      '<movie><title><![CDATA[Amélie &amp; co]]></title><year>2001</year></movie>',
+    );
+    expect(facts.title).toBe('Amélie & co');
+    expect(facts.year).toBe(2001);
+  });
+
+  it('decodes &amp; last: an escaped entity stays the text it escapes', () => {
+    // "&amp;lt;" is the literal text "&lt;", not "<" — the order of the
+    // decodes is what keeps an escaped tag from becoming markup.
+    expect(parseNfo('<movie><title>A &amp;lt; B &amp;gt; C</title></movie>').title).toBe(
+      'A &lt; B &gt; C',
+    );
+  });
+
+  it('keeps every other entity as written — no external entity resolves', () => {
+    expect(parseNfo('<movie><title>&unknownEntity;</title></movie>').title).toBe(
+      '&unknownEntity;',
+    );
+  });
+
+  it('takes the first uniqueid of each type and ignores the rest', () => {
+    const facts = parseNfo(
+      `<movie>
+        <uniqueid type="tmdb">603</uniqueid>
+        <uniqueid type="tmdb">999</uniqueid>
+        <uniqueid type="imdb">tt0133093</uniqueid>
+        <uniqueid type="imdb">tt0000000</uniqueid>
+        <uniqueid type="freebase">/m/abc</uniqueid>
+      </movie>`,
+    );
+    expect(facts).toEqual({ tmdbId: 603, imdbId: 'tt0133093', title: null, year: null });
+  });
+
+  it('rejects ids of the wrong shape and years outside the range', () => {
+    expect(parseNfo('<movie><uniqueid type="tmdb">abc</uniqueid></movie>')).toEqual({
+      tmdbId: null,
+      imdbId: null,
+      title: null,
+      year: null,
+    });
+    expect(parseNfo('<movie><uniqueid type="imdb">133093</uniqueid></movie>').imdbId).toBeNull();
+    expect(parseNfo('<movie><year>199</year></movie>').year).toBeNull();
+    expect(parseNfo('<movie><year>nineteen ninety-nine</year></movie>').year).toBeNull();
+    expect(parseNfo('<movie><year>1799</year></movie>').year).toBeNull();
+  });
+
+  it('answers all-null for malformed markup and empty files, never throwing', () => {
+    const empty = { tmdbId: null, imdbId: null, title: null, year: null };
+    expect(parseNfo('')).toEqual(empty);
+    expect(parseNfo('<movie><title>Unclosed')).toEqual(empty);
+    expect(parseNfo('not xml at all')).toEqual(empty);
+    expect(hasNfoFacts(empty)).toBe(false);
+  });
+
+  it('hasNfoFacts reports whether anything was read', () => {
+    expect(hasNfoFacts(parseNfo('<movie><year>1999</year></movie>'))).toBe(true);
+    expect(hasNfoFacts(parseNfo('<movie></movie>'))).toBe(false);
+  });
+
+  it('caps the file size the reader will read at all (#640)', () => {
+    // The contract nfo-reader.ts enforces before reading: NFO files are
+    // small, and anything larger is not a tag file.
+    expect(MAX_NFO_BYTES).toBe(64 * 1024);
+  });
+});

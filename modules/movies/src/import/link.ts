@@ -41,8 +41,11 @@ function conflicts(a: number | null, b: number | null): boolean {
  * unless its tracked year disagrees with the release's — the year is never
  * identity, only a tie-break and a veto. Several matches are broken by the
  * known year; a tie that survives it stays unmatched, never a coin flip.
+ *
+ * Exported for the identification rules (#640), which match files against
+ * tracked movies by the same rules.
  */
-function resolveByTitle(candidates: MovieRow[], year: number | null): string | null {
+export function resolveByTitle(candidates: MovieRow[], year: number | null): string | null {
   if (candidates.length === 1) {
     const candidate = candidates[0] ?? null;
     if (candidate !== null && !conflicts(year, candidate.year)) {

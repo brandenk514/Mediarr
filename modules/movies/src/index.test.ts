@@ -34,6 +34,7 @@ function fakeProvider(overrides: Partial<MovieMetadataProvider> = {}): MovieMeta
   return {
     searchMovies: vi.fn().mockResolvedValue([]),
     getMovie: vi.fn().mockResolvedValue(null),
+    findByImdbId: vi.fn().mockResolvedValue(null),
     ...overrides,
   };
 }

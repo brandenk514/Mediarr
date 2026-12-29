@@ -200,6 +200,10 @@ export const libraryFiles = pgTable(
     state: libraryFileStateEnum('state').notNull().default('new'),
     // A LIBRARY_FILE_REASON code while the state is `unidentified`.
     reason: text('reason'),
+    // The identification's best guesses for an `unidentified` file (#640 to
+    // #643), shaped by LIBRARY_FILE_CANDIDATES in @mediarr/shared; null
+    // otherwise. #645 offers them for a person to choose.
+    candidates: jsonb('candidates'),
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
     // A scan does not write rows that did not change. While the file is there,
     // the last scan of its root folder that completed saw it as well.
@@ -505,6 +509,27 @@ export const movies = pgTable('movies', {
     .where(sql`${table.addedAt} is not null`),
   index().on(table.libraryFileId),
 ]);
+
+// A movie's files beyond the one that plays by default (M25, issue #640):
+// the best-quality file takes the movies.library_file_id slot, and the rest
+// — older versions, the other parts — stay here, so #645 can show and switch
+// between them. Identification writes these rows; a file's grade is the
+// #144 token grade it carried when it was identified.
+export const movieVersions = pgTable(
+  'movie_versions',
+  {
+    movieId: uuid('movie_id')
+      .notNull()
+      .references(() => movies.id, { onDelete: 'cascade' }),
+    libraryFileId: uuid('library_file_id')
+      .notNull()
+      .references(() => libraryFiles.id, { onDelete: 'cascade' }),
+    // The file's graded quality (MOVIE_FILE_QUALITY); null when no tokens parse.
+    quality: jsonb('quality'),
+  },
+  // The composite index also serves a movie's walk (its leftmost column).
+  (table) => [unique().on(table.movieId, table.libraryFileId)],
+);
 
 // Music module library tables (M6, issue #40). Lidarr-parity hierarchy:
 // artists anchor albums, albums anchor tracks. MusicBrainz MBIDs are the

@@ -1,6 +1,7 @@
-import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
+import { parseMovieFileQualityOrNull } from '../library/store.js';
 
 /**
  * Minimal persistence surface the movie import engine (issue #144) needs,
@@ -29,6 +30,19 @@ export interface MovieRow {
   /** The synced item the row is linked to — recognizes a re-identified or
    *  year-corrected movie on re-import; null when unlinked. */
   mediaItemId: string | null;
+  /** The library_files row the movie's file is (#638); null until a file links. */
+  libraryFileId: string | null;
+  /** The file's graded quality (#640): what the slot carries now, null when ungraded. */
+  quality: MovieFileQuality | null;
+}
+
+/**
+ * A tracked row with its title (#640): identification's candidate material
+ * — #645's best guesses name the rows they offer. The engine matches by the
+ * title it was given, so its rows stay title-less.
+ */
+export interface MovieTitleRow extends MovieRow {
+  title: string;
 }
 
 export interface MovieFileWrite {
@@ -57,12 +71,55 @@ export interface MovieFileLinkWrite {
   addedAt: Date;
 }
 
+/**
+ * The file slot write identification makes (#640): like the import's link
+ * (#639), it sets the movie's file — and when a file replaces the one the
+ * movie points at, the replaced file becomes a version of the movie
+ * (#640's movie_versions), so nothing is lost by the upgrade.
+ */
+export interface IdentifiedFileLinkWrite {
+  movieId: string;
+  /** The library_files row of the identified file. */
+  libraryFileId: string;
+  /** The path inside the root folder. */
+  filePath: string;
+  /** Graded from the file name (#640); null when no tokens parse. */
+  quality: MovieFileQuality | null;
+  /** The identification moment; it only lands while the row carries no date. */
+  addedAt: Date;
+  /** The file the movie points at now, when this link replaces it (#640). */
+  replacedFile?: { libraryFileId: string; quality: MovieFileQuality | null } | null;
+}
+
+/** A file that is not the movie's default, kept as another version (#640). */
+export interface MovieVersionWrite {
+  movieId: string;
+  libraryFileId: string;
+  quality: MovieFileQuality | null;
+}
+
 export interface MovieImportStore {
   /** Every movie item under libraries mapped to the 'movies' module. */
   listMovieItems(): Promise<MovieImportItemRow[]>;
   findMovieByTmdbId(tmdbId: number): Promise<MovieRow | null>;
   /** All exact-title matches — the engine breaks ties by year, never guesses. */
   findMoviesByTitle(title: string): Promise<MovieRow[]>;
+  /**
+   * Title matches under the case fold (#640): scene names are not written
+   * the way libraries are ("the matrix" is "The Matrix"). The caller folds
+   * its side the same way and re-checks the fold — the database's lower()
+   * is the database's.
+   */
+  findMoviesByFoldedTitle(folded: string): Promise<MovieTitleRow[]>;
+  /**
+   * The movie this file already belongs to (#640 step 1): one that points
+   * at the library_files row, or carries one of its paths — the absolute
+   * path a media server reports, or the relative one the import wrote.
+   */
+  findMovieForFile(query: {
+    libraryFileId: string;
+    filePaths: readonly string[];
+  }): Promise<MovieRow | null>;
   createMovie(row: {
     title: string;
     tmdbId: number | null;
@@ -83,6 +140,21 @@ export interface MovieImportStore {
    */
   linkImportedFile(write: MovieFileLinkWrite): Promise<boolean>;
   /**
+   * Links a file identification settled on (#640): the movie's file slot
+   * takes the file, and when it replaces a file the row points at, the
+   * replaced file becomes a version (#640). The add date is the
+   * identification moment and only lands while the row carries no date —
+   * a better file replaces the link without re-dating the movie, as the
+   * import's link does (#639). Resolves true when THIS call wrote the link.
+   */
+  linkIdentifiedFile(write: IdentifiedFileLinkWrite): Promise<boolean>;
+  /**
+   * Keeps a file that is not the movie's default as another version (#640):
+   * a second release, or the other part. A re-run finds its row already
+   * there and changes nothing.
+   */
+  addMovieVersion(write: MovieVersionWrite): Promise<void>;
+  /**
    * Fills a TMDB id the row lacks (#357): set-when-null, so a refresh or
    * manual edit that set the id first is never overwritten. Returns false —
    * without writing — when another row already holds the id (tmdb_id is
@@ -97,7 +169,34 @@ const MOVIE_ROW = {
   tmdbId: schema.movies.tmdbId,
   year: schema.movies.year,
   mediaItemId: schema.movies.mediaItemId,
+  libraryFileId: schema.movies.libraryFileId,
+  quality: schema.movies.quality,
 };
+
+/** The columns behind a MovieTitleRow (#640's candidate material). */
+const MOVIE_TITLE_ROW = {
+  ...MOVIE_ROW,
+  title: schema.movies.title,
+};
+
+/** Maps a raw read onto a MovieRow; the quality column is jsonb, so parse it. */
+function toMovieRow(raw: {
+  id: string;
+  tmdbId: number | null;
+  year: number | null;
+  mediaItemId: string | null;
+  libraryFileId: string | null;
+  quality: unknown;
+}): MovieRow {
+  return {
+    id: raw.id,
+    tmdbId: raw.tmdbId,
+    year: raw.year,
+    mediaItemId: raw.mediaItemId,
+    libraryFileId: raw.libraryFileId,
+    quality: parseMovieFileQualityOrNull(raw.quality),
+  };
+}
 
 export function createMovieImportStore(db: MediarrDb): MovieImportStore {
   return {
@@ -134,14 +233,37 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         .from(schema.movies)
         .where(eq(schema.movies.tmdbId, tmdbId))
         .limit(1);
-      return row ?? null;
+      return row === undefined ? null : toMovieRow(row);
     },
 
     async findMoviesByTitle(title) {
-      return db
+      const rows = await db
         .select(MOVIE_ROW)
         .from(schema.movies)
         .where(eq(schema.movies.title, title));
+      return rows.map(toMovieRow);
+    },
+
+    async findMoviesByFoldedTitle(folded) {
+      const rows = await db
+        .select(MOVIE_TITLE_ROW)
+        .from(schema.movies)
+        .where(sql`lower(${schema.movies.title}) = ${folded}`);
+      return rows.map((row) => ({ ...toMovieRow(row), title: row.title }));
+    },
+
+    async findMovieForFile({ libraryFileId, filePaths }) {
+      const [row] = await db
+        .select(MOVIE_ROW)
+        .from(schema.movies)
+        .where(
+          or(
+            eq(schema.movies.libraryFileId, libraryFileId),
+            filePaths.length === 0 ? undefined : inArray(schema.movies.filePath, filePaths),
+          ),
+        )
+        .limit(1);
+      return row === undefined ? null : toMovieRow(row);
     },
 
     async createMovie(row) {
@@ -152,7 +274,7 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
       if (!created) {
         throw new Error('Movie insert returned no row');
       }
-      return created;
+      return toMovieRow(created);
     },
 
     async updateMovieFile(write) {
@@ -221,6 +343,61 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         )
         .returning({ id: schema.movies.id });
       return updated.length > 0;
+    },
+
+    async linkIdentifiedFile(write) {
+      // The graded JSON text as the comparison parameter; an ungraded
+      // write rides as SQL NULL, so an ungraded row stays a no-op — the
+      // same guard the import's link uses (#639).
+      const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
+      return db.transaction(async (tx) => {
+        if (write.replacedFile !== undefined && write.replacedFile !== null) {
+          // The replaced file stays as a version of this movie (#640); a
+          // re-run finds its row already there.
+          await tx
+            .insert(schema.movieVersions)
+            .values({
+              movieId: write.movieId,
+              libraryFileId: write.replacedFile.libraryFileId,
+              quality: write.replacedFile.quality,
+            })
+            .onConflictDoNothing();
+        }
+        const updated = await tx
+          .update(schema.movies)
+          .set({
+            filePath: write.filePath,
+            quality: write.quality,
+            libraryFileId: write.libraryFileId,
+            // The date is set at the first link and never moved (#639's
+            // rule, kept): the driver takes the bound date as an ISO string
+            // (postgres-js).
+            addedAt: sql`coalesce(${schema.movies.addedAt}, ${write.addedAt.toISOString()}::timestamptz)`,
+          })
+          .where(
+            and(
+              eq(schema.movies.id, write.movieId),
+              or(
+                sql`${schema.movies.libraryFileId} is distinct from ${write.libraryFileId}`,
+                sql`${schema.movies.filePath} is distinct from ${write.filePath}`,
+                sql`${schema.movies.quality} is distinct from ${qualityParam}`,
+              ),
+            ),
+          )
+          .returning({ id: schema.movies.id });
+        return updated.length > 0;
+      });
+    },
+
+    async addMovieVersion(write) {
+      await db
+        .insert(schema.movieVersions)
+        .values({
+          movieId: write.movieId,
+          libraryFileId: write.libraryFileId,
+          quality: write.quality,
+        })
+        .onConflictDoNothing();
     },
 
     async backfillMovieTmdbId(movieId, tmdbId) {

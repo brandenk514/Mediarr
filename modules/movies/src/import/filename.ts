@@ -96,6 +96,15 @@ function firstSource(text: string): MovieFileQuality['source'] | null {
   return source;
 }
 
+/**
+ * The base name with a media extension off — the last-resort name when
+ * nothing parses (#640): an id-tagged file whose name is all release tokens
+ * still gets a row nameable by what the file is called.
+ */
+export function baseStem(path: string): string {
+  return stripExtension(baseName(path));
+}
+
 export function parseMovieQuality(path: string): MovieFileQuality | null {
   const text = normalize(baseName(path));
   const resolution = firstResolution(text);

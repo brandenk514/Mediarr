@@ -353,8 +353,37 @@ export const LIBRARY_FILE_REASON = z.enum([
    * from the file's name and tags (#640-#643) is what settles these.
    */
   'no_tracked_match',
+  /**
+   * Identification ran (#640-#643) and nothing matched clearly: the file's
+   * name and tags name no tracked row, and a provider search, when there is
+   * one, found no clear match. The best guesses ride in `candidates` for
+   * #645 to offer.
+   */
+  'no_clear_match',
 ]);
 export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
+
+/**
+ * One best guess for an unidentified file (#640-#643), stored in
+ * `library_files.candidates` and offered by #645's "Choose title". Movies
+ * fill it today; music and books extend it with their own guesses with
+ * #642 and #643.
+ */
+export const LIBRARY_FILE_CANDIDATE = z.object({
+  /** The provider's movie id, for a guess from TMDB. Null for the library's own rows. */
+  tmdbId: z.number().nullable(),
+  /** The tracked movie's id, for a guess that is a row the library already has. Null for provider guesses. */
+  movieId: z.string().uuid().nullable(),
+  /** The guess's title, as the provider or the tracked row reports it. */
+  title: z.string(),
+  /** The guess's release year; null when unknown. */
+  year: z.number().nullable(),
+});
+export type LibraryFileCandidate = z.infer<typeof LIBRARY_FILE_CANDIDATE>;
+
+/** The guesses of one file, best first — a bounded handful, never a search dump. */
+export const LIBRARY_FILE_CANDIDATES = z.array(LIBRARY_FILE_CANDIDATE).max(5);
+export type LibraryFileCandidates = z.infer<typeof LIBRARY_FILE_CANDIDATES>;
 
 /** Why the inside of a file could not be read (issue #605). */
 export const LIBRARY_FILE_READ_ERROR = z.enum([
