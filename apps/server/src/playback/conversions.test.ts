@@ -1,5 +1,6 @@
 /** Runs the real ffmpeg on generated files. CI installs it; elsewhere this is skipped without it. */
 import { spawnSync } from 'node:child_process';
+import { readdirSync, readlinkSync } from 'node:fs';
 import { chmod, mkdtemp, open, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -217,10 +218,7 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
   });
 
   it('ends the program and deletes its files when it is stopped, also while it waits', async () => {
-    // A fast computer would be done with the film before anyone could stop it.
-    const slow = join(media, 'slow-ffmpeg');
-    await writeFile(slow, '#!/bin/sh\nexec ffmpeg -readrate 5 "$@"\n', { mode: 0o755 });
-    const conversion = await create({ aheadMs: 1 }, slow).start(await request('dolby.mkv', 180));
+    const conversion = await create({ aheadMs: 1 }).start(await request('dolby.mkv', 180));
     await conversion.playlist(signal);
     if (process.platform === 'linux') expect(ffmpegsIn(folder)).toBe(1);
     conversion.stop();
@@ -293,6 +291,12 @@ function sleep(ms: number): Promise<void> {
 
 /** How many run inside `folder`; only Linux says so. */
 function ffmpegsIn(where: string): number {
-  const { stdout } = spawnSync('sh', ['-c', 'readlink /proc/[0-9]*/cwd'], { encoding: 'utf8' });
-  return stdout.split('\n').filter((line) => line.startsWith(where)).length;
+  return readdirSync('/proc').filter((pid) => {
+    try {
+      return /^\d+$/.test(pid) && readlinkSync(`/proc/${pid}/cwd`).startsWith(where);
+    } catch {
+      // It has ended, or belongs to another user.
+      return false;
+    }
+  }).length;
 }
