@@ -1,3 +1,4 @@
+import { removeTitle } from '../management/remove.js';
 import { ManagementError, monitoredToggle } from '../management/service.js';
 import {
   MovieMetadataError,
@@ -33,6 +34,11 @@ export interface MovieManagementService {
    * metadata arrives on the next refresh — no automatic job fires here.
    */
   identifyMovieTmdbId(movieId: string, tmdbId: number): Promise<{ movieId: string; tmdbId: number }>;
+  /**
+   * Takes the movie out of the library (#521). Refused with a static code
+   * while it has a file or a running download.
+   */
+  removeMovie(movieId: string): Promise<void>;
 }
 
 export function createMovieManagementService(
@@ -68,6 +74,8 @@ export function createMovieManagementService(
     setMovieMonitored: monitoredToggle('movieId', 'movie_not_found', (id, monitored) =>
       deps.store.setMonitored(id, monitored),
     ),
+
+    removeMovie: removeTitle('movie_not_found', (id) => deps.store.remove(id)),
 
     async identifyMovieTmdbId(movieId, tmdbId) {
       const movie = await deps.store.getMovie(movieId);

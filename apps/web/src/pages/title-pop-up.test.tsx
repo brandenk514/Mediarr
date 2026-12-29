@@ -34,6 +34,9 @@ vi.mock('../lib/api', async (importOriginal) => {
       movieLibraryDetail: vi.fn(),
       movieGrabs: vi.fn(),
       movieQualityProfiles: vi.fn(),
+      wantedGets: vi.fn(),
+      removeMovie: vi.fn(),
+      removeSeries: vi.fn(),
     },
   };
 });
@@ -450,5 +453,68 @@ describe('a title opened from another title', () => {
     expect(address()).toBe('/movies');
     await waitFor(() => expect(document.title).toBe('Movies · Mediarr'));
     expect(link).toHaveFocus();
+  });
+});
+
+describe('removing a title from the library (#521)', () => {
+  let library: MovieLibraryItemDto[];
+  beforeEach(() => {
+    library = [...MOVIES];
+    vi.mocked(api.me).mockResolvedValue({
+      user: { id: 'u1', username: 'sam', role: 'admin', createdAt: '2026-01-01T00:00:00.000Z' },
+    });
+    vi.mocked(api.wantedGets).mockResolvedValue({ items: [] });
+    vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
+    vi.mocked(api.movieQualityProfiles).mockResolvedValue([]);
+    vi.mocked(api.movieLibrary).mockImplementation(async () => ({
+      movies: library,
+      total: library.length,
+    }));
+    vi.mocked(api.removeMovie).mockReset().mockImplementation(async (id) => {
+      library = library.filter((movie) => movie.id !== id);
+    });
+  });
+
+  async function askToRemove() {
+    const user = openAt('/movies');
+    await user.click(await movieLink(/Heat/));
+    await user.click(await screen.findByRole('button', { name: 'Remove from library' }));
+    return user;
+  }
+  const question = () => screen.getByRole('alertdialog', { name: 'Remove Heat from your library?' });
+
+  it('asks first, then goes back to the list without it', async () => {
+    const user = await askToRemove();
+    expect(question()).toHaveAccessibleDescription(/No files are deleted/);
+    expect(api.removeMovie).not.toHaveBeenCalled();
+    const lookups = vi.mocked(api.movieLibraryDetail).mock.calls.length;
+
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await noPopUp();
+    expect(api.removeMovie).toHaveBeenCalledWith('heat');
+    expect(address()).toBe('/movies');
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Heat/ })).toBeNull());
+    expect(await movieLink(/Dune/)).toBeInTheDocument();
+    // Asking for the removed title would show "not found" for a moment.
+    expect(api.movieLibraryDetail).toHaveBeenCalledTimes(lookups);
+  });
+
+  it('does nothing on Cancel', async () => {
+    const user = await askToRemove();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(await popUp('Heat')).toBeInTheDocument();
+    expect(api.removeMovie).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['has_file', /still has files/],
+    ['download_running', /still running/],
+  ])('says why it refuses: %s', async (error, text) => {
+    vi.mocked(api.removeMovie).mockRejectedValue(new ApiError(409, { error }));
+    const user = await askToRemove();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(question()).toBeInTheDocument();
   });
 });

@@ -36,6 +36,20 @@ export function manageErrorText(t: TFunction, error: unknown): string {
   return otherErrorText(t, error);
 }
 
+/** Why a title could not be removed from the library (#521). */
+export function removeErrorText(t: TFunction, error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (errorCode(error)) {
+      case 'has_file':
+        return t('errors.removeHasFiles');
+      case 'download_running':
+        return t('errors.removeDownloading');
+    }
+    if (error.status === 404) return t('errors.gone');
+  }
+  return otherErrorText(t, error);
+}
+
 export function releaseSearchErrorText(t: TFunction, error: unknown): string {
   if (error instanceof ApiError) {
     switch (errorCode(error)) {

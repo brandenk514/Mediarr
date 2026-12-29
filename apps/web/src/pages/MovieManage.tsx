@@ -11,6 +11,7 @@ import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components
 import { TmdbMatchButton, TmdbMatchPanel } from '../components/TmdbMatchPanel';
 import { useTmdbMatch } from '../lib/tmdb-match';
 import { ErrorMessage, SuccessMessage } from '../components/Message';
+import { RemoveTitleButton } from '../components/RemoveTitle';
 
 /**
  * What an admin can do with a movie, and the release search that every user
@@ -87,6 +88,12 @@ export function MovieManage({
             onError={showError}
           />
           <TmdbMatchButton match={match} />
+          <RemoveTitleButton
+            module="movies"
+            id={detail.id}
+            name={detail.title}
+            remove={api.removeMovie}
+          />
         </ControlRow>
       )}
       {actionError !== null && <ErrorMessage className="text-base">{actionError}</ErrorMessage>}
