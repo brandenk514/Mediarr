@@ -47,6 +47,19 @@ let allowed: boolean;
 let conversion: Conversion;
 let traffic: ReturnType<typeof createApiTrafficMetrics>;
 
+/** Part of a conversion; as slow as asked, so that a stream of it stays open. */
+function segment(size: number, delayMs = 0) {
+  return {
+    size,
+    modifiedAt: new Date(0),
+    async read(target: Buffer, position: number) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return CONTENT.copy(target, 0, position % CONTENT.length);
+    },
+    close: vi.fn(async () => undefined),
+  };
+}
+
 beforeEach(async () => {
   folder = await realpath(await mkdtemp(join(tmpdir(), 'mediarr-secret-place-')));
   film = join(folder, 'Film.mp4');
@@ -55,7 +68,7 @@ beforeEach(async () => {
   conversion = {
     startMs: 0,
     playlist: async () => '#EXTM3U\n',
-    file: (name) => (name === '0.m4s' ? film : null),
+    open: async (name) => (name === '0.m4s' ? segment(CONTENT.length) : null),
     stop: vi.fn(),
   };
   lines = [];
@@ -395,6 +408,27 @@ describe('a stream in segments', () => {
     await call('DELETE', `/api/v1/playback/sessions/${id}`, cookie);
     expect(conversion.stop).toHaveBeenCalledOnce();
     expect((await stream(streamUrl, cookie)).status).toBe(404);
+  });
+
+  it('keeps no more than some of its files open at once', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie, SEGMENTS);
+    const opened: ReturnType<typeof segment>[] = [];
+    conversion.open = async () => {
+      const file = segment(10 ** 12, 5);
+      opened.push(file);
+      return file;
+    };
+    const answers = [];
+    for (let count = 0; count < 7; count += 1) {
+      answers.push(await stream(streamUrl.replace('index.m3u8', '0.m4s'), cookie));
+    }
+    await vi.waitFor(() => expect(opened[0]!.close).toHaveBeenCalledOnce());
+    for (const file of opened.slice(1)) expect(file.close).not.toHaveBeenCalled();
+    await Promise.all(answers.map((answer) => answer.body?.cancel().catch(() => undefined)));
+    await vi.waitFor(() => {
+      for (const file of opened) expect(file.close).toHaveBeenCalledOnce();
+    });
   });
 
   it('says why there is no playlist', async () => {

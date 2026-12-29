@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { mkdir, readFile, rm, stat, statfs, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PlaybackSettings } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
@@ -15,6 +15,7 @@ import {
   segmentFile,
 } from './ffmpeg-args.js';
 import type { ConversionPlan } from './plan.js';
+import type { SendableFile } from './send-file.js';
 
 /* eslint-disable security/detect-non-literal-fs-filename -- inside Mediarr's own folder, under names that Mediarr gave */
 
@@ -46,6 +47,10 @@ export interface ConversionRequest {
   positionMs: number;
 }
 
+export interface ConversionFile extends SendableFile {
+  close(): Promise<void>;
+}
+
 export interface Conversion {
   /** Where in the title the first segment begins. */
   readonly startMs: number;
@@ -54,8 +59,8 @@ export interface Conversion {
    * too long. Throws ConversionError when nothing more will come.
    */
   playlist(signal: AbortSignal): Promise<string | null>;
-  /** The path of a file that the playlist names; null for any other name. */
-  file(name: string): string | null;
+  /** Opens a file that the playlist names, for the caller to close; null for any other name. */
+  open(name: string): Promise<ConversionFile | null>;
   stop(): void;
 }
 
@@ -118,6 +123,28 @@ interface Running {
   convertsPicture: boolean;
   bytes: number;
   kill(): void;
+}
+
+async function openFile(path: string): Promise<ConversionFile | null> {
+  const handle = await open(path).catch((error: NodeJS.ErrnoException) => {
+    // The viewer moved on, or the session ended a moment ago.
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (handle === null) return null;
+  try {
+    const { size, mtime } = await handle.stat();
+    return {
+      size,
+      modifiedAt: mtime,
+      read: async (target, position) =>
+        (await handle.read(target, 0, target.length, position)).bytesRead,
+      close: () => handle.close(),
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
 }
 
 async function freeBytes(folder: string): Promise<number> {
@@ -344,13 +371,13 @@ export function createConversions({
         if (failure !== null && isUsedUp) throw new ConversionError(failure);
         return isStopped ? null : text();
       },
-      file(name) {
-        if (isStopped) return null;
-        if (name === INIT_FILE) return segments.length > 0 ? join(own, INIT_FILE) : null;
+      async open(name) {
+        if (isStopped || segments.length === 0) return null;
+        if (name === INIT_FILE) return openFile(join(own, INIT_FILE));
         const number = Number(/^(\d{1,9})\.m4s$/.exec(name)?.[1]);
         if (!(number >= first && number < segments.length)) return null;
         asked = Math.max(asked, number);
-        return join(own, segmentFile(number));
+        return openFile(join(own, segmentFile(number)));
       },
       stop,
     };

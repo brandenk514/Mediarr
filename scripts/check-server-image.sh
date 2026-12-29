@@ -28,8 +28,8 @@ cd /tmp
 ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=1:s=320x240 -f lavfi -i sine=d=1 \
   -c:v libx264 -c:a aac -metadata:s:a language=eng video.mkv
 ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=3:s=1280x720 -f lavfi -i sine=d=3 \
-  -c:v libx265 -x265-params log-level=none -pix_fmt yuv420p10le -c:a eac3 \
-  -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc hdr.mkv
+  -vf format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc \
+  -c:v libx265 -x265-params log-level=none -c:a eac3 hdr.mkv
 ffmpeg -nostdin -loglevel error -f lavfi -i sine=d=1 -metadata title=Song -metadata track=3/12 song.flac
 printf '#EXTM3U\n#EXTINF:1,\nfile:///tmp/video.mkv\n#EXT-X-ENDLIST\n' > hls.mkv
 printf "ffconcat version 1.0\nfile 'video.mkv'\n" > concat.mkv
@@ -37,7 +37,7 @@ head -c 4096 /dev/urandom > damaged.mkv
 
 cat > check.mjs <<'JS'
 import assert from 'node:assert/strict';
-import { mkdtemp, open, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, stat, writeFile } from 'node:fs/promises';
 import { createProbe } from '/app/apps/server/dist/library-details/ffprobe.js';
 import { createConversions } from '/app/apps/server/dist/playback/conversions.js';
 
@@ -92,8 +92,15 @@ const conversion = await conversions.start({
 });
 const playlist = await conversion.playlist(new AbortController().signal);
 assert.match(playlist, /^0\.m4s$/m);
-const parts = [conversion.file('init.mp4'), conversion.file('0.m4s')];
-await writeFile('converted.mp4', Buffer.concat(await Promise.all(parts.map((part) => readFile(part)))));
+const parts = [];
+for (const name of ['init.mp4', '0.m4s']) {
+  const part = await conversion.open(name);
+  const content = Buffer.alloc(part.size);
+  await part.read(content, 0);
+  await part.close();
+  parts.push(content);
+}
+await writeFile('converted.mp4', Buffer.concat(parts));
 const { details: converted } = await read('converted.mp4');
 assert.equal(converted.video.codec, 'h264');
 assert.equal(converted.video.hdr, null);

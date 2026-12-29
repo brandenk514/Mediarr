@@ -10,7 +10,7 @@ import {
   type OpenMediaFile,
 } from '../media-files/access.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
-import { ConversionError } from './conversions.js';
+import { ConversionError, type ConversionFile } from './conversions.js';
 import { sendFile } from './send-file.js';
 import {
   HLS_PLAYLIST,
@@ -165,37 +165,48 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
   router.get('/sessions/:id/hls/:name', async (req, res, next) => {
     const user = signedIn(req, res);
     if (user === null) return;
+    const id = ID_SCHEMA.safeParse(req.params.id);
+    const found = id.success ? sessions.conversion(id.data, user.userId) : null;
+    if (found === null) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const { source, conversion } = found;
+    let stream: PlaybackStream | null = null;
+    let file: ConversionFile | null = null;
     try {
-      const { name } = req.params;
-      const id = ID_SCHEMA.safeParse(req.params.id);
-      const found = id.success ? sessions.conversion(id.data, user.userId) : null;
-      if (found === null || !(await mayOpenModule(user, found.source.moduleId))) {
+      if (!(await mayOpenModule(user, source.moduleId))) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
-      res.set({ 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' });
-      if (name === HLS_PLAYLIST) {
+      if (req.params.name === HLS_PLAYLIST) {
         const left = new AbortController();
         res.on('close', () => left.abort());
-        const playlist = await found.conversion.playlist(left.signal);
+        const playlist = await conversion.playlist(left.signal);
         if (left.signal.aborted) return;
+        res.set({ 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' });
         if (playlist === null) res.status(503).json({ error: 'conversion_slow' });
         else res.type(HLS_TYPE).send(playlist);
         return;
       }
-      const path = found.conversion.file(name);
-      if (path === null) {
+      // Holds an open file while the client takes its time, so it counts as a stream.
+      stream = sessions.openStream(id.data!, user.userId);
+      file = stream === null ? null : await conversion.open(req.params.name);
+      if (stream === null || file === null) {
         res.status(404).json({ error: 'not_found' });
         return;
       }
-      res.type('video/mp4').sendFile(path, { cacheControl: false }, (error) => {
-        // The player left, or the session ended a moment ago.
-        if (!error) return;
-        if (res.headersSent) res.destroy();
-        else res.status(404).json({ error: 'not_found' });
-      });
+      stream.signal.throwIfAborted();
+      const { signal, active } = stream;
+      await sendFile(req, res, { file, contentType: 'video/mp4', signal, onRead: active });
     } catch (error) {
-      respondError(req, res, next, error);
+      // Too late for an answer: the client left, or it was stopped halfway.
+      if (res.headersSent || res.destroyed) res.destroy();
+      else if (stream?.signal.aborted) res.status(404).json({ error: 'not_found' });
+      else respondError(req, res, next, error);
+    } finally {
+      stream?.close();
+      file?.close().catch(() => undefined);
     }
   });
 

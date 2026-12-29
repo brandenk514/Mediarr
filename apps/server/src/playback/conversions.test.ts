@@ -123,11 +123,21 @@ async function whole(conversion: Conversion): Promise<string> {
   );
 }
 
+async function contentOf(conversion: Conversion, name: string): Promise<Buffer | null> {
+  const file = await conversion.open(name);
+  if (file === null) return null;
+  const content = Buffer.alloc(file.size);
+  await file.read(content, 0);
+  await file.close();
+  return content;
+}
+
 /** What a player gets, put together as one file and read again. */
 async function delivered(conversion: Conversion): Promise<FileDetails> {
   const names = ['init.mp4', ...segmentsOf(await whole(conversion))];
-  const parts = names.map((name) => readFile(conversion.file(name)!));
-  await writeFile(join(media, 'delivered.mp4'), Buffer.concat(await Promise.all(parts)));
+  const parts = names.map((name) => contentOf(conversion, name));
+  const contents = (await Promise.all(parts)).map((part) => part!);
+  await writeFile(join(media, 'delivered.mp4'), Buffer.concat(contents));
   return detailsOf('delivered.mp4');
 }
 
@@ -186,12 +196,12 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     expect(before).toBeLessThan(15);
 
     for (let number = 0; number < 15; number += 1) {
-      await vi.waitFor(() => expect(conversion.file(`${number}.m4s`)).not.toBeNull(), 10_000);
+      await vi.waitFor(() => expect(contentOf(conversion, `${number}.m4s`)).resolves.not.toBeNull(), 10_000);
       await conversion.playlist(signal);
     }
     const playlist = await whole(conversion);
     expect(playlist).toMatch(/#EXT-X-MEDIA-SEQUENCE:[1-9]/);
-    expect(conversion.file('0.m4s')).toBeNull();
+    expect(await contentOf(conversion, '0.m4s')).toBeNull();
     const [own] = await readdir(folder);
     expect(await readdir(join(folder, own!))).not.toContain('0.m4s');
   });
@@ -199,20 +209,24 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
   it('gives out nothing but its own files', async () => {
     const conversion = await create().start(await request('dolby.mkv'));
     await conversion.playlist(signal);
-    expect(conversion.file('0.m4s')).toBe(join(folder, (await readdir(folder))[0]!, '0.m4s'));
+    const written = await readFile(join(folder, (await readdir(folder))[0]!, '0.m4s'));
+    expect((await contentOf(conversion, '0.m4s'))!.equals(written)).toBe(true);
     for (const name of ['../0.m4s', '99.m4s', 'index.m3u8', '-1.m4s', '0.m4s.tmp', '']) {
-      expect(conversion.file(name)).toBeNull();
+      expect(await contentOf(conversion, name)).toBeNull();
     }
   });
 
   it('ends the program and deletes its files when it is stopped, also while it waits', async () => {
-    const conversion = await create({ aheadMs: 1 }).start(await request('dolby.mkv', 180));
+    // A fast computer would be done with the film before anyone could stop it.
+    const slow = join(media, 'slow-ffmpeg');
+    await writeFile(slow, '#!/bin/sh\nexec ffmpeg -readrate 5 "$@"\n', { mode: 0o755 });
+    const conversion = await create({ aheadMs: 1 }, slow).start(await request('dolby.mkv', 180));
     await conversion.playlist(signal);
     if (process.platform === 'linux') expect(ffmpegsIn(folder)).toBe(1);
     conversion.stop();
     await vi.waitFor(async () => expect(await readdir(folder)).toEqual([]), 5_000);
     if (process.platform === 'linux') expect(ffmpegsIn(folder)).toBe(0);
-    expect(conversion.file('init.mp4')).toBeNull();
+    expect(await contentOf(conversion, 'init.mp4')).toBeNull();
   });
 
   it('refuses more pictures at once than allowed, but not sound', async () => {
@@ -260,7 +274,7 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     const playlist = await conversion.playlist(signal);
     expect(playlist).not.toContain('#EXT-X-ENDLIST');
     await sleep(500);
-    for (const name of segmentsOf((await conversion.playlist(signal))!)) conversion.file(name);
+    for (const name of segmentsOf((await conversion.playlist(signal))!)) await contentOf(conversion, name);
     await expect(conversion.playlist(signal)).rejects.toMatchObject({ code: 'conversion_failed' });
   });
 
