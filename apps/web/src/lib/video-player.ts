@@ -41,7 +41,10 @@ export interface VideoPlayer {
   play(): void;
   pause(): void;
   toggle(): void;
+  /** Also gets past a spot where the video broke. */
   seek(positionMs: number): void;
+  /** From where the user is; does nothing until that is known. */
+  skip(ms: number): void;
   retry(): void;
   /** Stops everything. The promise settles once the position is saved, or can't be. */
   close(): Promise<void>;
@@ -50,6 +53,8 @@ export interface VideoPlayer {
 const SAVE_EVERY_MS = 10_000;
 /** How long a video may wait for data before Mediarr asks what is wrong. */
 const STALLED_AFTER_MS = 10_000;
+/** So many of those in a row without any data, and the stream itself hangs. */
+const STALLS_BEFORE_REOPENING = 2;
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 /** So much has to play before an earlier failure is forgotten. */
 const RECOVERED_AFTER_MS = 5_000;
@@ -83,10 +88,16 @@ export function createVideoPlayer(
   let isClosed = false;
   /** What the server has. */
   let savedMs: number | null = null;
+  /** Settles once no save is on its way any more. */
+  let saving: Promise<unknown> = Promise.resolve();
   /** In a row, without playing for a while in between. */
   let failures = 0;
   let failedAtMs = 0;
   let retries = 0;
+  /** Since the last look at a video that waits. */
+  let hasNewData = false;
+  /** The browser put the page away, and may bring it back. */
+  let wasLeft = false;
   let retryTimer: number | undefined;
   let stallTimer: number | undefined;
   let keepAliveTimer: number | undefined;
@@ -104,7 +115,13 @@ export function createVideoPlayer(
     session = null;
   }
 
-  async function save(): Promise<void> {
+  function save(): Promise<void> {
+    const own = sendPosition();
+    saving = Promise.all([saving, own]);
+    return own;
+  }
+
+  async function sendPosition(): Promise<void> {
     const { positionMs, durationMs } = state;
     // Until something was played, the position is the server's own.
     if (positionMs === null || savedMs === null || positionMs === savedMs) return;
@@ -123,9 +140,19 @@ export function createVideoPlayer(
     }
   }
 
+  /** Without its address, the browser stops playing and drops the connection. */
+  function unload(): void {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+
   function fail(error: unknown): void {
+    window.clearTimeout(stallTimer);
     endSession();
     change({ phase: 'failed', isWaiting: false, error });
+    // It would go on behind the message with what it has loaded.
+    unload();
   }
 
   /** From the start, or again from where the user is now. */
@@ -159,14 +186,22 @@ export function createVideoPlayer(
       video.src = started.streamUrl;
       // Without this, Safari on a phone waits for a tap before it loads anything.
       video.load();
+      watchStall();
     } catch (error) {
       if (isOutdated()) return;
-      if (isConnectionLost(error)) reconnectLater();
+      if (isConnectionLost(error)) onConnectionLost();
       else fail(error);
     }
   }
 
+  /** What broke before was the connection then, and says nothing about the file. */
+  function onConnectionLost(): void {
+    failures = 0;
+    reconnectLater();
+  }
+
   function reconnectLater(): void {
+    window.clearTimeout(stallTimer);
     endSession();
     change({ phase: 'reconnecting' });
     const delay = RETRY_DELAYS_MS[Math.min(retries, RETRY_DELAYS_MS.length - 1)];
@@ -176,7 +211,7 @@ export function createVideoPlayer(
   }
 
   /** Keeps the session, and finds out when it or the connection is gone. */
-  async function checkSession(): Promise<void> {
+  async function checkSession(hasStopped = false): Promise<void> {
     if (session === null) return;
     const { id } = session;
     try {
@@ -185,15 +220,34 @@ export function createVideoPlayer(
       if (isClosed || session?.id !== id) return;
       // Ended, for example because the server restarted or the computer slept.
       if (error instanceof ApiError && error.status === 404) void open();
-      else if (state.isWaiting && isConnectionLost(error)) reconnectLater();
+      else if (isConnectionLost(error)) {
+        // As long as it plays from what it has loaded, that is no trouble yet.
+        if (hasStopped || state.isWaiting || state.phase === 'loading') onConnectionLost();
+      }
     }
   }
 
-  function watchStall(): void {
+  /** The browser can't play what it got, unless the server is what it can't reach. */
+  async function giveUp(): Promise<void> {
+    if (session === null) return;
+    const { id } = session;
+    await checkSession(true);
+    if (!isClosed && session?.id === id) fail(new UnplayableError());
+  }
+
+  /** For as long as the video waits for data. */
+  function watchStall(stalls = 0): void {
     window.clearTimeout(stallTimer);
+    hasNewData = false;
     stallTimer = window.setTimeout(() => {
+      // A slow connection is not a dead one: starting over would lose what came.
+      const inARow = hasNewData ? 0 : stalls + 1;
+      if (inARow >= STALLS_BEFORE_REOPENING) {
+        void open();
+        return;
+      }
       void checkSession();
-      watchStall();
+      watchStall(inARow);
     }, STALLED_AFTER_MS);
   }
 
@@ -230,6 +284,7 @@ export function createVideoPlayer(
       'loadedmetadata',
       () => {
         if (session === null) return;
+        window.clearTimeout(stallTimer);
         if (Number.isFinite(video.duration)) {
           change({ durationMs: Math.round(video.duration * 1000) });
         }
@@ -281,6 +336,13 @@ export function createVideoPlayer(
         watchStall();
       },
     ],
+    [
+      video,
+      'progress',
+      () => {
+        hasNewData = true;
+      },
+    ],
     [video, 'playing', stopWaiting],
     [video, 'canplay', stopWaiting],
     [
@@ -288,15 +350,15 @@ export function createVideoPlayer(
       'error',
       () => {
         if (session === null) return;
-        const isBroken =
-          video.error?.code === DECODE_ERROR || video.error?.code === NOT_SUPPORTED_ERROR;
+        const code = video.error?.code;
         failures += 1;
         failedAtMs = state.positionMs ?? 0;
         change({ isWaiting: false });
         // Browsers say "not supported" for a lost connection too. Starting over
         // tells the two apart: the server then answers, or it doesn't.
         if (failures === 1) void open();
-        else if (isBroken) fail(new UnplayableError());
+        else if (code === DECODE_ERROR) fail(new UnplayableError());
+        else if (code === NOT_SUPPORTED_ERROR) void giveUp();
         else reconnectLater();
       },
     ],
@@ -323,6 +385,9 @@ export function createVideoPlayer(
         void save();
         // Ready for the way back, when the browser kept the page.
         change({ isPlaying: false });
+        wasLeft = true;
+        // An answer that is still on its way belongs to the page that was left.
+        attempt += 1;
         endSession();
       },
     ],
@@ -330,13 +395,28 @@ export function createVideoPlayer(
       window,
       'pageshow',
       () => {
-        if (isReady() && session === null) void open();
+        if (!wasLeft) return;
+        wasLeft = false;
+        if (state.phase !== 'failed') void open();
       },
     ],
   ];
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener);
   const saveTimer = window.setInterval(() => void save(), SAVE_EVERY_MS);
   void open();
+
+  function retry(): void {
+    failures = 0;
+    void open();
+  }
+
+  function seek(positionMs: number): void {
+    const target = Math.min(Math.max(positionMs, 0), state.durationMs ?? Infinity);
+    change({ positionMs: Math.round(target) });
+    if (isReady()) video.currentTime = target / 1000;
+    // Only this one spot may be damaged.
+    else if (state.phase === 'failed' && state.error instanceof UnplayableError) retry();
+  }
 
   return {
     play,
@@ -345,15 +425,12 @@ export function createVideoPlayer(
       if (state.isPlaying) pause();
       else play();
     },
-    seek(positionMs) {
-      const target = Math.min(Math.max(positionMs, 0), state.durationMs ?? Infinity);
-      change({ positionMs: Math.round(target) });
-      if (isReady()) video.currentTime = target / 1000;
+    seek,
+    skip(ms) {
+      // Counting from 0 instead would lose the place where the user stopped.
+      if (state.positionMs !== null) seek(state.positionMs + ms);
     },
-    retry() {
-      failures = 0;
-      void open();
-    },
+    retry,
     async close() {
       isClosed = true;
       window.clearInterval(saveTimer);
@@ -362,10 +439,9 @@ export function createVideoPlayer(
       for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
       release(pause);
       endSession();
-      // Without its address, the browser drops the connection as well.
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
+      unload();
+      await Promise.all([save(), saving]);
+      // Once more, in case one of them did not arrive.
       await save();
     },
   };

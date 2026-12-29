@@ -29,6 +29,7 @@ import { isWorthRetrying, playbackErrorText } from '../lib/error-text';
 import { useModalDialog } from '../lib/modal-dialog';
 import { usePageTitle } from '../lib/page-title';
 import { clockText } from '../lib/play-time';
+import { UnplayableError } from '../lib/unplayable-error';
 import { createVideoPlayer, type VideoPlayer, type VideoState } from '../lib/video-player';
 import { useCloseWatch, type WatchedTitle } from '../lib/watch';
 
@@ -138,12 +139,17 @@ function useVolume(videoRef: RefObject<HTMLVideoElement | null>) {
     setVolume(next);
     storeVolume(next);
   }
+  function setLevel(level: number): void {
+    const rounded = Math.round(Math.min(Math.max(level, 0), 1) * 100) / 100;
+    change({ level: rounded, isMuted: rounded === 0 });
+  }
   return {
     ...volume,
     canChange,
-    setLevel(level: number) {
-      const rounded = Math.round(Math.min(Math.max(level, 0), 1) * 100) / 100;
-      change({ level: rounded, isMuted: rounded === 0 });
+    setLevel,
+    step(by: number) {
+      // Muted is as quiet as it gets.
+      if (by > 0 || !volume.isMuted) setLevel(volume.level + by);
     },
     toggleMute() {
       // Unmuting at zero would change nothing that anyone can hear.
@@ -218,13 +224,11 @@ function useMediaKeys(
   speed: number,
   close: () => void,
 ): void {
-  const skip = useEffectEvent((ms: number) => {
-    player.current?.seek((state?.positionMs ?? 0) + ms);
-  });
   const stop = useEffectEvent(close);
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const { mediaSession } = navigator;
+    const skip = (ms: number) => player.current?.skip(ms);
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
       ['play', () => player.current?.play()],
       ['pause', () => player.current?.pause()],
@@ -427,6 +431,9 @@ export default function Watch({ title }: { title: WatchedTitle }) {
     phase !== 'ready' || !isPlaying || isSpeedOpen,
   );
 
+  // The rest of a damaged file may play.
+  const canSeekOn = state?.error instanceof UnplayableError && state.durationMs !== null;
+
   const closeWatch = useCloseWatch();
   function closeSpeed(): void {
     setIsSpeedOpen(false);
@@ -453,7 +460,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   }, [speed]);
 
   function skip(ms: number): void {
-    player.current?.seek((state?.positionMs ?? 0) + ms);
+    player.current?.skip(ms);
   }
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -479,11 +486,11 @@ export default function Watch({ title }: { title: WatchedTitle }) {
         break;
       case 'ArrowUp':
         if (isInput) return;
-        volume.setLevel(volume.level + VOLUME_STEP);
+        volume.step(VOLUME_STEP);
         break;
       case 'ArrowDown':
         if (isInput) return;
-        volume.setLevel(volume.level - VOLUME_STEP);
+        volume.step(-VOLUME_STEP);
         break;
       default:
         return;
@@ -513,11 +520,15 @@ export default function Watch({ title }: { title: WatchedTitle }) {
           isShown ? '' : 'cursor-none'
         }`}
         onPointerMove={(event) => {
-          if (event.pointerType === 'mouse') wake();
+          if (event.pointerType === 'mouse' || event.target !== videoRef.current) wake();
         }}
         onPointerDown={(event) => {
           isMouse.current = event.pointerType === 'mouse';
+          // A tap on the picture shows or hides the controls when it ends.
+          if (event.target !== videoRef.current) wake();
         }}
+        // A finger on a slider doesn't always count as a movement.
+        onChange={wake}
         onClick={(event) => {
           // After a click on a button, space plays and pauses again. Keys that
           // press a button count no clicks, and leave the focus on it.
@@ -584,86 +595,88 @@ export default function Watch({ title }: { title: WatchedTitle }) {
           </div>
         </div>
 
-        {phase !== 'failed' && (
+        {(phase !== 'failed' || canSeekOn) && (
           <div
             className={`pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 to-transparent px-[clamp(14px,3vw,40px)] pt-16 pb-5 duration-300 motion-safe:transition-opacity ${isShown ? '' : 'opacity-0'}`}
           >
             <div className={`space-y-1.5 ${isShown ? 'pointer-events-auto' : ''}`}>
               <SeekBar state={state} onSeek={(ms) => player.current?.seek(ms)} />
-              <div className="flex flex-wrap items-center justify-between gap-x-3">
-                <div className="flex items-center gap-0.5">
-                  <IconButton
-                    label={isPlaying ? t('play.pause') : t('play.play')}
-                    onClick={() => player.current?.toggle()}
-                    className={BAR_BUTTON}
-                  >
-                    {isPlaying ? <PauseIcon /> : <PlayingIcon />}
-                  </IconButton>
-                  <IconButton
-                    label={t('play.skipBack')}
-                    onClick={() => skip(-SKIP_MS)}
-                    className={BAR_BUTTON}
-                  >
-                    <SkipBackIcon />
-                  </IconButton>
-                  <IconButton
-                    label={t('play.skipForward')}
-                    onClick={() => skip(SKIP_MS)}
-                    className={BAR_BUTTON}
-                  >
-                    <SkipForwardIcon />
-                  </IconButton>
-                  <IconButton label={muteLabel} onClick={volume.toggleMute} className={BAR_BUTTON}>
-                    <SoundIcon isMuted={volume.isMuted} />
-                  </IconButton>
-                  {volume.canChange && (
-                    <input
-                      type="range"
-                      aria-label={t('play.volume')}
-                      aria-valuetext={t('play.volumeOf', {
-                        percent: volume.isMuted ? 0 : Math.round(volume.level * 100),
-                      })}
-                      min={0}
-                      max={100}
-                      step={5}
-                      value={volume.isMuted ? 0 : Math.round(volume.level * 100)}
-                      onChange={(event) => volume.setLevel(Number(event.target.value) / 100)}
-                      className="ml-1 h-8 w-27 cursor-pointer accent-white max-sm:hidden"
-                    />
-                  )}
-                </div>
-                <div className="relative flex items-center gap-0.5">
-                  {isSpeedOpen && (
-                    <SpeedMenu id={speedMenuId} speed={speed} onPick={setSpeed} />
-                  )}
-                  <IconButton
-                    ref={speedButtonRef}
-                    label={t('play.speed')}
-                    aria-expanded={isSpeedOpen}
-                    aria-controls={speedMenuId}
-                    onClick={() => (isSpeedOpen ? closeSpeed() : setIsSpeedOpen(true))}
-                    className={`${BAR_BUTTON} ${isSpeedOpen ? 'bg-white/25' : ''}`}
-                  >
-                    <SpeedIcon />
-                  </IconButton>
-                  <IconButton
-                    label={isFilled ? t('play.fit') : t('play.fill')}
-                    onClick={() => setIsFilled(!isFilled)}
-                    className={BAR_BUTTON}
-                  >
-                    <FillIcon isFilled={isFilled} />
-                  </IconButton>
-                  {fullScreen.isPossible && (
+              {phase !== 'failed' && (
+                <div className="flex flex-wrap items-center justify-between gap-x-3">
+                  <div className="flex items-center gap-0.5">
                     <IconButton
-                      label={fullScreen.isFull ? t('play.leaveFullScreen') : t('play.fullScreen')}
-                      onClick={fullScreen.toggle}
+                      label={isPlaying ? t('play.pause') : t('play.play')}
+                      onClick={() => player.current?.toggle()}
                       className={BAR_BUTTON}
                     >
-                      <FullScreenIcon isFull={fullScreen.isFull} />
+                      {isPlaying ? <PauseIcon /> : <PlayingIcon />}
                     </IconButton>
-                  )}
+                    <IconButton
+                      label={t('play.skipBack')}
+                      onClick={() => skip(-SKIP_MS)}
+                      className={BAR_BUTTON}
+                    >
+                      <SkipBackIcon />
+                    </IconButton>
+                    <IconButton
+                      label={t('play.skipForward')}
+                      onClick={() => skip(SKIP_MS)}
+                      className={BAR_BUTTON}
+                    >
+                      <SkipForwardIcon />
+                    </IconButton>
+                    <IconButton label={muteLabel} onClick={volume.toggleMute} className={BAR_BUTTON}>
+                      <SoundIcon isMuted={volume.isMuted} />
+                    </IconButton>
+                    {volume.canChange && (
+                      <input
+                        type="range"
+                        aria-label={t('play.volume')}
+                        aria-valuetext={t('play.volumeOf', {
+                          percent: volume.isMuted ? 0 : Math.round(volume.level * 100),
+                        })}
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={volume.isMuted ? 0 : Math.round(volume.level * 100)}
+                        onChange={(event) => volume.setLevel(Number(event.target.value) / 100)}
+                        className="ml-1 h-8 w-27 cursor-pointer accent-white max-sm:hidden"
+                      />
+                    )}
+                  </div>
+                  <div className="relative flex items-center gap-0.5">
+                    {isSpeedOpen && (
+                      <SpeedMenu id={speedMenuId} speed={speed} onPick={setSpeed} />
+                    )}
+                    <IconButton
+                      ref={speedButtonRef}
+                      label={t('play.speed')}
+                      aria-expanded={isSpeedOpen}
+                      aria-controls={speedMenuId}
+                      onClick={() => (isSpeedOpen ? closeSpeed() : setIsSpeedOpen(true))}
+                      className={`${BAR_BUTTON} ${isSpeedOpen ? 'bg-white/25' : ''}`}
+                    >
+                      <SpeedIcon />
+                    </IconButton>
+                    <IconButton
+                      label={isFilled ? t('play.fit') : t('play.fill')}
+                      onClick={() => setIsFilled(!isFilled)}
+                      className={BAR_BUTTON}
+                    >
+                      <FillIcon isFilled={isFilled} />
+                    </IconButton>
+                    {fullScreen.isPossible && (
+                      <IconButton
+                        label={fullScreen.isFull ? t('play.leaveFullScreen') : t('play.fullScreen')}
+                        onClick={fullScreen.toggle}
+                        className={BAR_BUTTON}
+                      >
+                        <FullScreenIcon isFull={fullScreen.isFull} />
+                      </IconButton>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         )}

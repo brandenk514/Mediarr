@@ -77,6 +77,18 @@ describe('starting', () => {
     expect(video.paused).toBe(false);
   });
 
+  it('does not skip before it knows where the user stopped', async () => {
+    let answer = (_: Awaited<ReturnType<typeof api.titleProgress>>) => {};
+    vi.mocked(api.titleProgress).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    player = createVideoPlayer(video, TITLE, (next) => (state = next));
+    player.skip(10_000);
+    answer({ ...NO_PROGRESS, positionMs: 120_000 });
+    await settle();
+    player.skip(10_000);
+    loaded(video, 600);
+    expect(video.currentTime).toBe(130);
+  });
+
   it('stays paused when the user paused while it loaded', async () => {
     await open();
     player.pause();
@@ -147,6 +159,60 @@ describe('saving the position', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(saved()).toEqual([30_000, 30_000]);
   });
+
+  it('is done closing only when a save from before has arrived', async () => {
+    await openAndPlay();
+    let arrive = () => {};
+    vi.mocked(api.reportProgress).mockReturnValueOnce(
+      new Promise((resolve) => (arrive = () => resolve({ applied: true, state: NO_PROGRESS }))),
+    );
+    playTo(video, 30);
+    player.pause();
+    const onClosed = vi.fn();
+    void player.close().then(onClosed);
+    await settle();
+    expect(onClosed).not.toHaveBeenCalled();
+    arrive();
+    await settle();
+    expect(onClosed).toHaveBeenCalledOnce();
+    expect(saved()).toEqual([30_000]);
+  });
+
+  it('sends a position once more when it got lost while closing', async () => {
+    await openAndPlay();
+    vi.mocked(api.reportProgress).mockImplementationOnce(offline);
+    playTo(video, 30);
+    player.pause();
+    await player.close();
+    expect(saved()).toEqual([30_000, 30_000]);
+  });
+
+  it.each([true, false])(
+    'starts again when the page was left while it loaded (session started: %s)',
+    async (hasSession) => {
+      let answer = (_: ReturnType<typeof sessionFixture>) => {};
+      if (!hasSession) {
+        vi.mocked(api.startPlayback).mockReturnValueOnce(
+          new Promise((resolve) => (answer = resolve)),
+        );
+      }
+      await open(120_000);
+      // The one of a page that has just opened means nothing.
+      window.dispatchEvent(new Event('pageshow'));
+      await settle();
+      expect(api.startPlayback).toHaveBeenCalledTimes(1);
+
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pageshow'));
+      answer(sessionFixture('late'));
+      await settle();
+      expect(api.startPlayback).toHaveBeenCalledTimes(2);
+      expect(api.endPlayback).toHaveBeenCalledWith(hasSession ? 's1' : 'late');
+      loaded(video, 600);
+      expect(state.phase).toBe('ready');
+      expect(video.currentTime).toBe(120);
+    },
+  );
 
   it('saves when the page goes away, and starts again if it comes back', async () => {
     await openAndPlay();
@@ -219,8 +285,86 @@ describe('losing the connection', () => {
     await settle();
     loaded(video, 600);
     breakDown(video, code);
+    await settle();
     expect(state.phase).toBe('failed');
     expect(state.error).toBeInstanceOf(UnplayableError);
+  });
+
+  it('does not blame the file for a connection that breaks again and again', async () => {
+    await openAndPlay();
+    playTo(video, 60);
+    vi.mocked(api.startPlayback).mockImplementationOnce(offline);
+    breakDown(video, NETWORK);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Connected, but the first answer for the video is an error of the proxy.
+    breakDown(video, NOT_SUPPORTED);
+    await settle();
+    loaded(video, 600);
+    expect(state.phase).toBe('ready');
+
+    // And again right away, with the server gone as well.
+    vi.mocked(api.keepPlaybackAlive).mockRejectedValueOnce(new ApiError(502, null));
+    breakDown(video, NOT_SUPPORTED);
+    await settle();
+    expect(state.phase).toBe('reconnecting');
+  });
+
+  it('starts a new stream when the old one hangs, but not when it is only slow', async () => {
+    await openAndPlay();
+    playTo(video, 60);
+    video.dispatchEvent(new Event('waiting'));
+    for (let i = 0; i < 5; i++) {
+      video.dispatchEvent(new Event('progress'));
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    expect(api.startPlayback).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+    loaded(video, 600);
+    expect(video.currentTime).toBe(60);
+  });
+
+  it('also notices a stream that hangs before the video has loaded', async () => {
+    await open();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+    loaded(video, 600);
+    player.pause();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('failing', () => {
+  it('stops the video, which would go on behind the message', async () => {
+    await openAndPlay();
+    vi.mocked(api.keepPlaybackAlive).mockRejectedValueOnce(new ApiError(404, null));
+    vi.mocked(api.startPlayback).mockRejectedValueOnce(
+      new ApiError(503, { error: 'file_unreachable' }),
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.phase).toBe('failed');
+    expect(video.paused).toBe(true);
+    expect(video.hasAttribute('src')).toBe(false);
+    player.retry();
+    await settle();
+    loaded(video, 600);
+    expect(state).toMatchObject({ phase: 'ready', isPlaying: true });
+  });
+
+  it('gets past a damaged spot when the user picks another place', async () => {
+    await openAndPlay();
+    playTo(video, 60);
+    breakDown(video, DECODE);
+    await settle();
+    loaded(video, 600);
+    breakDown(video, DECODE);
+    expect(state.phase).toBe('failed');
+    player.seek(90_000);
+    await settle();
+    loaded(video, 600);
+    expect(state.phase).toBe('ready');
+    expect(video.currentTime).toBe(90);
   });
 });
 

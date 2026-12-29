@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { MovieLibraryDetailDto, TvSeriesSeasonDto, TvSeriesSummaryDto } from '@mediarr/shared';
 import App from '../App';
 import { api, ApiError } from '../lib/api';
-import { fakePlayback, loaded, NO_PROGRESS, playTo, sessionFixture } from '../test/video';
+import { breakDown, fakePlayback, loaded, NO_PROGRESS, playTo, sessionFixture } from '../test/video';
 
 /** The video player over a title's pop-up (#608). */
 
@@ -171,6 +171,48 @@ describe('the controls', () => {
     expect(video().paused).toBe(false);
   });
 
+  it('stay muted when the volume goes down', async () => {
+    const user = openAt('/watch/movie/dune');
+    await start();
+    await user.click(screen.getByRole('button', { name: 'Mute' }));
+    await user.keyboard('{ArrowDown}');
+    expect(video().muted).toBe(true);
+    await user.keyboard('{ArrowUp}');
+    expect(video().muted).toBe(false);
+  });
+
+  it('stay while a finger uses them, and hide afterwards', async () => {
+    openAt('/watch/movie/dune');
+    await start();
+    vi.useFakeTimers();
+    try {
+      const bar = screen.getByRole('slider', { name: 'Position' });
+      const isShown = () => bar.closest('.opacity-0') === null;
+      const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+      const touch = { pointerType: 'touch' };
+      fireEvent.pointerDown(video(), touch);
+      fireEvent.click(video());
+      fireEvent.click(video());
+      expect(isShown()).toBe(true);
+      const forward = screen.getByRole('button', { name: 'Forward 10 seconds' });
+      for (let i = 0; i < 3; i++) {
+        pass(2_000);
+        fireEvent.pointerDown(forward, touch);
+      }
+      expect(isShown()).toBe(true);
+      pass(2_000);
+      fireEvent.pointerMove(bar, touch);
+      pass(2_000);
+      fireEvent.change(bar, { target: { value: '300' } });
+      pass(2_000);
+      expect(isShown()).toBe(true);
+      pass(1_000);
+      expect(isShown()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('seek with the bar, which says where it is', async () => {
     openAt('/watch/movie/dune');
     await start();
@@ -204,6 +246,23 @@ describe('the controls', () => {
 });
 
 describe('a video that cannot be played', () => {
+  it('leaves the seek bar, to go on after a damaged spot', async () => {
+    openAt('/watch/movie/dune');
+    await start();
+    act(() => playTo(video(), 60));
+    act(() => breakDown(video(), 3));
+    await waitFor(() => expect(api.startPlayback).toHaveBeenCalledTimes(2));
+    await start();
+    act(() => breakDown(video(), 3));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/stopped playing/);
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    fireEvent.change(screen.getByRole('slider', { name: 'Position' }), { target: { value: '90' } });
+    await waitFor(() => expect(api.startPlayback).toHaveBeenCalledTimes(3));
+    await start();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(video().currentTime).toBe(90);
+  });
+
   it.each([
     ['format_not_supported', 409, /cannot play the format/, false],
     ['no_file', 404, /has not found a file/, false],
