@@ -5,6 +5,11 @@ import {
   type MovieFileEvidence,
   type MovieMetadataProvider,
 } from '@mediarr/module-movies';
+import {
+  createTvIdentifier,
+  createTvIdentifyStore,
+  type TvIdentifyProvider,
+} from '@mediarr/module-tv';
 import type { MediarrDb } from '@mediarr/db';
 import type { Redis } from 'ioredis';
 import {
@@ -22,7 +27,8 @@ import { createMediaFileAccess } from '../media-files/access.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import { runLibraryIdentify } from './job.js';
-import { createNfoReader } from './nfo-reader.js';
+import { parseSeriesIds } from './names.js';
+import { createNfoReader, createSeriesNfoReader } from './nfo-reader.js';
 import { createLibraryIdentifyStore } from './store.js';
 
 /** Finds what an earlier run left waiting (#640): the provider was down, or files came with a manual scan. */
@@ -51,6 +57,8 @@ export async function startLibraryIdentify({
   connection,
   gate,
   metadataProvider,
+  tvMetadataProvider,
+  onSeriesCreated,
   logger,
 }: {
   db: MediarrDb;
@@ -59,17 +67,24 @@ export async function startLibraryIdentify({
   gate: FsGate;
   /** Null without a TMDB API key (#640): files are created from their names then. */
   metadataProvider: MovieMetadataProvider | null;
+  /** The same for TV (#641). */
+  tvMetadataProvider: TvIdentifyProvider | null;
+  /**
+   * After a run that added series: their details and episode titles are still to
+   * be filled in. Not before, because the episodes that this adds count as
+   * missing until their files are linked.
+   */
+  onSeriesCreated: () => Promise<unknown>;
   logger: Logger;
 }): Promise<LibraryIdentify> {
   const store = createLibraryIdentifyStore(db);
   const movies = createMovieImportStore(db);
   const movieIdentify = (evidence: MovieFileEvidence) =>
     identifyMovieFile({ store: movies, metadataProvider }, evidence);
-  const readNfo = createNfoReader({
-    access: createMediaFileAccess({ rootFolderStore: createRootFolderStore(db), gate }),
-    store,
-    logger,
-  });
+  const access = createMediaFileAccess({ rootFolderStore: createRootFolderStore(db), gate });
+  const readNfo = createNfoReader({ access, store, logger });
+  const tv = createTvIdentifyStore(db);
+  const readSeriesNfo = createSeriesNfoReader({ access, logger });
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);
   const shutdown = new AbortController();
   let retry: NodeJS.Timeout | undefined;
@@ -78,14 +93,32 @@ export async function startLibraryIdentify({
     {
       [JOB_NAMES.libraryFileIdentify]: async () => {
         clearTimeout(retry);
+        const identifyTv = createTvIdentifier({
+          store: tv,
+          provider: tvMetadataProvider,
+          parseIds: parseSeriesIds,
+          readNfo: readSeriesNfo,
+        });
+        let hasNewSeries = false;
         const { endedReason } = await runLibraryIdentify({
           store,
           movieIdentify,
+          tvIdentify: async (file) => {
+            const outcome = await identifyTv(file);
+            hasNewSeries ||= outcome.outcome === 'linked' && outcome.created;
+            return outcome;
+          },
           promoteVersions: () => promoteSurvivingVersions(movies),
           readNfo,
           logger,
           signal: shutdown.signal,
         });
+        if (hasNewSeries && tvMetadataProvider !== null) {
+          await onSeriesCreated().catch((error: unknown) => {
+            // The daily refresh fills them in as well.
+            logger.warn(describeJobFailure(undefined, error), 'TV metadata refresh did not start');
+          });
+        }
         // A rejected key stays rejected until a restart, which starts a run.
         if (endedReason !== undefined && endedReason !== 'unauthorized' && !shutdown.signal.aborted) {
           retry = setTimeout(() => void start(), RETRY_MS);

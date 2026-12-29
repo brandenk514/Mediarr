@@ -63,6 +63,15 @@ export {
   type FilenameParseResult,
 } from './import/filename.js';
 export { linkImportedEpisodeFile, type ImportedEpisodeFileLink } from './import/link.js';
+export {
+  createTvIdentifier,
+  type TvIdentifyDeps,
+  type TvIdentifyOutcome,
+  type TvLibraryFile,
+  type TvSeriesIds,
+  type TvSeriesNfo,
+} from './import/identify.js';
+export { createTvIdentifyStore, type TvIdentifyStore } from './import/identify-store.js';
 export { replaceSeriesTmdbId, type TvTmdbReplaceOutcome } from './series/replace-tmdb-id.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runTvRegrade, type TvRegradeSummary } from './quality/regrade.js';
@@ -130,7 +139,12 @@ export {
   type TvUnmatchedSeriesRow,
 } from './metadata/refresh-store.js';
 export { TvMetadataError } from './metadata/types.js';
-export type { TvMetadataProvider } from './metadata/types.js';
+export type {
+  TvIdentifyProvider,
+  TvMetadataErrorReason,
+  TvMetadataProvider,
+  TvSeriesMatch,
+} from './metadata/types.js';
 
 export interface TvModuleOptions {
   /**

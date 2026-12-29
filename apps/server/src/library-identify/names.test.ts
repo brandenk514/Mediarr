@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseNameIds, titleFolderOf } from './names.js';
+import { parseNameIds, parseSeriesIds, titleFolderOf } from './names.js';
 
 /**
  * The provider-id tags in folder and file names (M25, issue #640): the
@@ -92,5 +92,15 @@ describe('parseNameIds', () => {
     });
     expect(parseNameIds([null, '{tmdb-603}'])).toEqual({ tmdbId: 603, imdbId: null });
     expect(parseNameIds([])).toEqual({ tmdbId: null, imdbId: null });
+  });
+});
+
+describe('parseSeriesIds (#641)', () => {
+  it.each([
+    ['Doctor Who (2005) {tvdb-78804}', { tmdbId: null, imdbId: null, tvdbId: '78804' }],
+    ['Doctor Who [tvdbid-78804] [tmdbid=57243]', { tmdbId: 57243, imdbId: null, tvdbId: '78804' }],
+    ['Doctor Who {tvdb-0}', { tmdbId: null, imdbId: null, tvdbId: null }],
+  ])('reads %s', (name, ids) => {
+    expect(parseSeriesIds(name)).toEqual(ids);
   });
 });

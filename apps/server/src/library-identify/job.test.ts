@@ -46,7 +46,8 @@ function fakeStore(all: PendingFileRow[]): {
     a.rootFolderId === b.rootFolderId ? (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) : a.rootFolderId < b.rootFolderId ? -1 : 1,
   );
   const store: LibraryIdentifyStore = {
-    pending: async ({ after, limit }) => {
+    pending: async ({ module, after, limit }) => {
+      if (!ordered.some((row) => row.module === module)) return [];
       pending += 1;
       let start = 0;
       if (after !== null) {
@@ -57,7 +58,7 @@ function fakeStore(all: PendingFileRow[]): {
         );
         if (start === -1) start = ordered.length;
       }
-      return ordered.slice(start, start + limit);
+      return ordered.slice(start).filter((row) => row.module === module).slice(0, limit);
     },
     setFileState: async (id, state, reason, candidates) => {
       states.push({ id, state, reason, candidates });
@@ -71,6 +72,7 @@ function depsFor(
   store: LibraryIdentifyStore,
   overrides: {
     movieIdentify?: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
+    tvIdentify?: LibraryIdentifyDeps['tvIdentify'];
     promoteVersions?: () => Promise<number>;
     readNfo?: (file: PendingFileRow) => Promise<MovieFileEvidence['nfo']>;
     signal?: AbortSignal;
@@ -86,6 +88,7 @@ function depsFor(
         outcome: 'waiting',
         reason: 'invalid_response',
       })),
+    tvIdentify: overrides.tvIdentify ?? (async () => ({ outcome: 'version' })),
     promoteVersions: overrides.promoteVersions ?? (async () => 0),
     readNfo: overrides.readNfo ?? (async () => null),
     // The pino LogFn type only takes a bare vi.fn() under contextual typing;
@@ -400,5 +403,25 @@ describe('runLibraryIdentify', () => {
       },
     };
     await expect(runLibraryIdentify(depsFor(failingStore))).rejects.toThrow('database down');
+  });
+
+  it('counts one answer for a whole folder as one failure (#641)', async () => {
+    const files = Array.from({ length: 5 }, (_, n) =>
+      fileRow(`lf-${n}`, `Show ${n > 2 ? n : 0}/${n}.mkv`, { module: 'tv' }),
+    );
+    const { store } = fakeStore(files);
+    const seen = new Set<string>();
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        tvIdentify: async ({ path }) => {
+          const folder = path.split('/')[0]!;
+          const repeated = seen.has(folder);
+          seen.add(folder);
+          return { outcome: 'waiting', reason: 'unreachable', repeated };
+        },
+      }),
+    );
+    // Three folders, not three files, end the run.
+    expect(summary).toMatchObject({ processed: 5, waiting: 5, endedReason: 'unreachable' });
   });
 });

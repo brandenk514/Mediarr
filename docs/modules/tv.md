@@ -28,6 +28,28 @@ on top, and tells you what aired, what is missing, and what to look for.
 - **Missing** — monitored episodes with no file, as of now. This is the
   "what should I go find" list. Specials (season 0) are left out.
 
+## Series from your folders
+
+Mediarr reads the TV files in your root folders and links them to series and
+episodes by itself.
+
+- **One folder per series** works best: `Show (2010)/Season 01/Show - S01E01.mkv`.
+  The year, or a country as in `The Office (US)`, tells series with the same
+  name apart.
+- **Ids are certain.** `{tvdb-…}`, `{tmdb-…}` or `{imdb-…}` in the folder's name
+  (also `[tvdbid-…]` and so on), or a `tvshow.nfo` in the folder, come before
+  the name.
+- **Episodes** may be `S01E01`, `1x01`, several in one file (`S01E01-E03`), a
+  date (`2024-03-15`), or only a number in a season folder. Specials go in
+  `Specials` or `Season 00`. A number without a season, as anime often has, is
+  used only when it can mean just one episode.
+- **Only a clear match counts.** Other files stay out of the library. A series
+  that you reassigned stays that way, also for new files in its folder.
+- With several files for one episode, the best quality is used. When it is
+  gone, the next best takes its place.
+- Without a TMDB key, series are named after their folders, and dates and
+  numbers without a season cannot be matched.
+
 ## Metadata (TMDB)
 
 - Search TMDB for a series, view season/episode details, and attach the

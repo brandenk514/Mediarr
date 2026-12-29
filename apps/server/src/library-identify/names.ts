@@ -40,6 +40,11 @@ const TMDB_PATTERNS: readonly RegExp[] = [
   /\[tmdbid-(\d+)\]/i,
   /\[tmdbid=(\d+)\]/i,
 ];
+const TVDB_PATTERNS: readonly RegExp[] = [
+  /\{tvdb-(\d+)\}/i,
+  /\[tvdbid-(\d+)\]/i,
+  /\[tvdbid=(\d+)\]/i,
+];
 const IMDb_PATTERNS: readonly RegExp[] = [
   /\{imdb-(tt\d+)\}/i,
   /\[imdbid-(tt\d+)\]/i,
@@ -96,4 +101,15 @@ export function parseNameIds(names: readonly (string | null)[]): NameIds {
     if (tmdbId !== null && imdbId !== null) break;
   }
   return { tmdbId, imdbId };
+}
+
+/** An id of TheTVDB, which Sonarr puts in the names of series folders (#641). */
+export const TVDB_ID_PATTERN = /^[1-9]\d{0,9}$/;
+
+/** The ids in the name of a series folder. */
+export function parseSeriesIds(name: string): NameIds & { tvdbId: string | null } {
+  return {
+    ...parseNameIds([name]),
+    tvdbId: firstTag(TVDB_PATTERNS, name, (value) => TVDB_ID_PATTERN.test(value)),
+  };
 }

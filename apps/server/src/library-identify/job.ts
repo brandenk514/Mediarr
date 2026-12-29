@@ -4,6 +4,7 @@ import type {
   MovieIdentifyOutcome,
   MovieMetadataErrorReason,
 } from '@mediarr/module-movies';
+import type { TvIdentifyOutcome, TvLibraryFile } from '@mediarr/module-tv';
 import type { RootFolderModule } from '@mediarr/shared';
 import { MediaFileError } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
@@ -11,8 +12,8 @@ import { parseNameIds, titleFolderOf } from './names.js';
 import type { ReadNfo } from './nfo-reader.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 
-/** The modules whose files identification knows how to settle (#640). TV joins the same run with #641. */
-const RULED_MODULES: readonly RootFolderModule[] = ['movies'];
+/** The modules whose files identification knows how to settle (#640, #641). */
+const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv'];
 
 const PAGE_SIZE = 100;
 
@@ -38,11 +39,11 @@ const MAX_FAILURES_IN_A_ROW = 3;
 export interface LibraryIdentifySummary {
   /** Files the run settled, or tried and left waiting. */
   processed: number;
-  /** Files the movie now points at — the versions are counted apart. */
+  /** Files that a movie or an episode now points at — the versions are counted apart. */
   linked: number;
-  /** Of those, the movies born here: a clear match, or a file's own name (#640). */
+  /** The movies and series born here: a clear match, or a file's own name (#640). */
   created: number;
-  /** Files kept beside a better one (#640's movie_versions). */
+  /** Files kept beside a better one. TV has no table for them: see the store's `pending` (#641). */
   versions: number;
   /** Files that settled with nothing clear: the candidates ride for #645. */
   unidentified: number;
@@ -54,8 +55,10 @@ export interface LibraryIdentifySummary {
 
 export interface LibraryIdentifyDeps {
   store: LibraryIdentifyStore;
-  /** The movie rules (#640); the same evidence shape serves every module. */
+  /** The movie rules (#640). */
   movieIdentify: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
+  /** The TV rules (#641), made for this run: they remember each folder's series. */
+  tvIdentify: (file: TvLibraryFile) => Promise<TvIdentifyOutcome>;
   /** Gives movies that lost their file another version that is still there. */
   promoteVersions: () => Promise<number>;
   readNfo: ReadNfo;
@@ -82,6 +85,7 @@ export interface LibraryIdentifyDeps {
 export async function runLibraryIdentify({
   store,
   movieIdentify,
+  tvIdentify,
   promoteVersions,
   readNfo,
   logger,
@@ -96,29 +100,35 @@ export async function runLibraryIdentify({
     waiting: 0,
   };
 
+  async function identifyMovie(file: PendingFileRow): Promise<MovieIdentifyOutcome> {
+    const fileName = file.path.slice(file.path.lastIndexOf('/') + 1);
+    // A file in the root folder itself has no folder name — the root
+    // folder's own path is not part of the file's claim.
+    const titleFolder = titleFolderOf(file.path);
+    const folderName =
+      titleFolder === '' ? null : titleFolder.slice(titleFolder.lastIndexOf('/') + 1);
+    const evidence: MovieFileEvidence = {
+      fileId: file.id,
+      filePath: file.path,
+      absolutePath: `${file.rootPath}/${file.path}`,
+      folderName,
+      fileName,
+      nameIds: parseNameIds([folderName, fileName]),
+      nfo: await readNfo(file),
+    };
+    return movieIdentify(evidence);
+  }
+
   /**
    * Settles or skips one file by itself (#687 review). Resolves the reason
    * when the provider's answer means that it cannot be reached at all, and
-   * null otherwise.
+   * null otherwise. `repeated` stands for an answer that counted before.
    */
-  async function identifyOne(file: PendingFileRow): Promise<MovieMetadataErrorReason | null> {
+  async function identifyOne(
+    file: PendingFileRow,
+  ): Promise<MovieMetadataErrorReason | 'repeated' | null> {
     try {
-      const fileName = file.path.slice(file.path.lastIndexOf('/') + 1);
-      // A file in the root folder itself has no folder name — the root
-      // folder's own path is not part of the file's claim.
-      const titleFolder = titleFolderOf(file.path);
-      const folderName =
-        titleFolder === '' ? null : titleFolder.slice(titleFolder.lastIndexOf('/') + 1);
-      const evidence: MovieFileEvidence = {
-        fileId: file.id,
-        filePath: file.path,
-        absolutePath: `${file.rootPath}/${file.path}`,
-        folderName,
-        fileName,
-        nameIds: parseNameIds([folderName, fileName]),
-        nfo: await readNfo(file),
-      };
-      const outcome: MovieIdentifyOutcome = await movieIdentify(evidence);
+      const outcome = file.module === 'tv' ? await tvIdentify(file) : await identifyMovie(file);
       summary.processed += 1;
       switch (outcome.outcome) {
         case 'linked':
@@ -132,12 +142,17 @@ export async function runLibraryIdentify({
           break;
         case 'unidentified':
           summary.unidentified += 1;
-          await store.setFileState(file.id, 'unidentified', outcome.reason, outcome.candidates);
+          // TV files are tried again with every run (#641).
+          if (file.state !== 'unidentified' || file.reason !== outcome.reason) {
+            await store.setFileState(file.id, 'unidentified', outcome.reason, outcome.candidates);
+          }
           break;
         case 'waiting':
           // The provider could not be reached: the file keeps its state for
           // the next run (#640).
           summary.waiting += 1;
+          // One answer for a whole folder is one failure, not one per file.
+          if ('repeated' in outcome && outcome.repeated) return 'repeated';
           return RUN_ENDING_REASONS.has(outcome.reason) ? outcome.reason : null;
       }
       return null;
@@ -176,6 +191,7 @@ export async function runLibraryIdentify({
         for (const file of files) {
           signal.throwIfAborted();
           const failure = await identifyOne(file);
+          if (failure === 'repeated') continue;
           failuresInARow = failure === null ? 0 : failuresInARow + 1;
           if (failuresInARow === MAX_FAILURES_IN_A_ROW) {
             endedReason = failure;

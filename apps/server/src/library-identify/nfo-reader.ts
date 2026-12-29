@@ -6,11 +6,12 @@ import {
   parseMovieYear,
 } from '@mediarr/module-movies';
 import type { MovieNfoFacts } from '@mediarr/module-movies';
+import type { TvLibraryFile, TvSeriesNfo } from '@mediarr/module-tv';
 import { MediaFileError, type MediaFileAccess, type MediaFileErrorCode } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 import { titleFolderOf } from './names.js';
-import { hasNfoFacts, MAX_NFO_BYTES, parseNfo } from './nfo.js';
+import { hasNfoFacts, MAX_NFO_BYTES, parseNfo, parseSeriesNfo } from './nfo.js';
 
 /**
  * Reads the sidecar NFO of a file (#640). The file's own NFO first —
@@ -89,36 +90,58 @@ export function createNfoReader({
   };
 
   async function readOne(file: PendingFileRow, path: string): Promise<MovieNfoFacts | null> {
-    let opened;
-    try {
-      opened = await access.open(`${file.rootPath}/${path}`);
-    } catch (error) {
-      if (error instanceof MediaFileError) {
-        if (WAITING_READ_CODES.has(error.code)) {
-          // The folder did not answer, is busy, or the read failed: the
-          // file waits for the next run (#687 review) — the run's per-file
-          // handling keeps its state.
-          throw error;
-        }
-        return null;
+    const text = await readText({ access, logger }, file, path);
+    return text === null ? null : parseNfo(text);
+  }
+}
+
+/** Reads the `tvshow.nfo` of a series folder (#641). It speaks for every file in the folder. */
+export function createSeriesNfoReader(deps: {
+  access: MediaFileAccess;
+  logger: Pick<Logger, 'warn'>;
+}): (file: TvLibraryFile, folder: string) => Promise<TvSeriesNfo | null> {
+  return async (file, folder) => {
+    const text = await readText(deps, file, `${folder}/tvshow.nfo`);
+    const facts = text === null ? null : parseSeriesNfo(text);
+    return facts !== null && (hasNfoFacts(facts) || facts.tvdbId !== null) ? facts : null;
+  };
+}
+
+/** The content of an NFO; null when there is none. Throws when it cannot be read right now. */
+async function readText(
+  { access, logger }: { access: MediaFileAccess; logger: Pick<Logger, 'warn'> },
+  file: { id: string; rootPath: string },
+  path: string,
+): Promise<string | null> {
+  let opened;
+  try {
+    opened = await access.open(`${file.rootPath}/${path}`);
+  } catch (error) {
+    if (error instanceof MediaFileError) {
+      if (WAITING_READ_CODES.has(error.code)) {
+        // The folder did not answer, is busy, or the read failed: the
+        // file waits for the next run (#687 review) — the run's per-file
+        // handling keeps its state.
+        throw error;
       }
-      throw error;
+      return null;
     }
-    try {
-      // The size cap is the contract of nfo.ts: reading a larger file whole
-      // would defeat it.
-      if (opened.size > MAX_NFO_BYTES) {
-        logger.warn({ libraryFileId: file.id, size: opened.size }, 'NFO file is too large to read');
-        return null;
-      }
-      const buffer = Buffer.alloc(opened.size);
-      const read = await opened.read(buffer, 0);
-      return parseNfo(buffer.subarray(0, read).toString('utf8'));
-    } finally {
-      // Not waited for: on a drive that went offline it takes until the drive
-      // is back, and would hold up the run and the shutdown with it.
-      void opened.close().catch(() => undefined);
+    throw error;
+  }
+  try {
+    // The size cap is the contract of nfo.ts: reading a larger file whole
+    // would defeat it.
+    if (opened.size > MAX_NFO_BYTES) {
+      logger.warn({ libraryFileId: file.id, size: opened.size }, 'NFO file is too large to read');
+      return null;
     }
+    const buffer = Buffer.alloc(opened.size);
+    const read = await opened.read(buffer, 0);
+    return buffer.subarray(0, read).toString('utf8');
+  } finally {
+    // Not waited for: on a drive that went offline it takes until the drive
+    // is back, and would hold up the run and the shutdown with it.
+    void opened.close().catch(() => undefined);
   }
 }
 

@@ -258,11 +258,16 @@ export function createTvImportStore(db: MediarrDb): TvImportStore {
       const [created] = await db
         .insert(schema.tvSeasons)
         .values({ seriesId, seasonNumber })
+        // The metadata refresh may create the same season at this moment.
+        .onConflictDoNothing({
+          target: [schema.tvSeasons.seriesId, schema.tvSeasons.seasonNumber],
+        })
         .returning({ id: schema.tvSeasons.id });
-      if (!created) {
+      const season = created ?? (await this.findSeason(seriesId, seasonNumber));
+      if (season === null) {
         throw new Error('TV season insert returned no row');
       }
-      return created;
+      return season;
     },
 
     async upsertEpisode(row) {

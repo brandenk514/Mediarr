@@ -76,6 +76,11 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   row with `gone_at` is gone; `missing_since` alone may be a bad mount. To scan
   one folder, call `LibraryScanTrigger.scanFolder`. Work that adds rows itself
   sets `last_seen_at` to now, or a scan that is running takes them for missing.
+- **Identifying files (#640, #641)**: `apps/server/src/library-identify/` runs
+  over the files without a title; the rules are in `import/identify.ts` of the
+  module. TV decides the series once per folder. A TV file that is `identified`
+  but that no episode links to is a second version: each run offers it again,
+  so it takes over when the episode's file is gone.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
   file once into `library_file_details`. For a player, call
   `FileReader.details(fileId)`, which reads the file at once if need be. To read
