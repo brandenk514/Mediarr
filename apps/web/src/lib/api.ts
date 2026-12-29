@@ -16,6 +16,7 @@ import type {
   BookQualityProfileRequest,
   BookWantedResponse,
   ChangePasswordRequest,
+  CalendarResponse,
   ChangeRoleRequest,
   ClientDownloadDto,
   CreateApiTokenRequest,
@@ -99,7 +100,6 @@ import type {
   StatsModuleStatsDto,
   StatsOverviewResponseDto,
   SyncJobDto,
-  TvCalendarResponse,
   TvFilenameAttributionDto,
   TvGrabDto,
   TvGrabListResponse,
@@ -464,10 +464,10 @@ export const api = {
     request<SyncJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
   triggerMediaServerSync: (id: string) =>
     request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
-  // TV calendar + missing episodes (issue #102/#104); bounds are YYYY-MM-DD.
-  tvCalendar: (start: string, end: string) =>
-    request<TvCalendarResponse>(
-      `/api/v1/modules/tv/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+  // What comes out when, of every media type (#596); both days are YYYY-MM-DD and included.
+  calendar: (start: string, end: string) =>
+    request<CalendarResponse>(
+      `/api/v1/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
     ),
   tvMissing: (query: ListQuery) =>
     request<TvMissingResponse>(`/api/v1/modules/tv/missing${listParams(query)}`),

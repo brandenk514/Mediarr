@@ -49,7 +49,7 @@ import type {
 } from '@mediarr/shared';
 import { bookFormatLabel } from '../book-helpers';
 import { musicFormatLabel } from '../music-helpers';
-import { qualityBadgeText } from '../tv-helpers';
+import { qualityBadgeText } from '../../lib/media-helpers';
 import {
   addQuality,
   bookAddQuality,

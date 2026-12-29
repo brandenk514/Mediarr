@@ -35,6 +35,10 @@ export function useViewParam<T extends string>(views: readonly [T, ...T[]]): [T,
   return [view, (next) => setParams(next === views[0] ? {} : { view: next })];
 }
 
+/** The pages of the lists that a search covers. */
+const PAGE_PARAMS = ['page', 'upgradePage'] as const;
+export type PageParam = (typeof PAGE_PARAMS)[number];
+
 export function useSearchParam(): [string, (q: string) => void] {
   const [params, setParams] = useSearchParams();
   const q = (params.get('q') ?? '').trim().slice(0, SEARCH_MAX_LENGTH);
@@ -44,8 +48,12 @@ export function useSearchParam(): [string, (q: string) => void] {
       // Replaced, not pushed: Back should leave the search, not untype it.
       setParams(
         (current) => {
-          const view = current.get('view');
-          return { ...(view !== null && { view }), ...(next !== '' && { q: next }) };
+          const updated = new URLSearchParams(current);
+          // Another search is another list, which starts at its first page.
+          for (const name of PAGE_PARAMS) updated.delete(name);
+          if (next === '') updated.delete('q');
+          else updated.set('q', next);
+          return updated;
         },
         { replace: true },
       ),
@@ -54,7 +62,7 @@ export function useSearchParam(): [string, (q: string) => void] {
 
 /** `name` tells apart two lists that page separately on one view. */
 export function usePageParam(
-  name: string,
+  name: PageParam,
 ): [number, (page: number, options?: { replace: boolean }) => void] {
   const [params, setParams] = useSearchParams();
   const raw = params.get(name) ?? '';
