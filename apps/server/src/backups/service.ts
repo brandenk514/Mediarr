@@ -32,7 +32,8 @@ import type { Logger } from '../lib/logger.js';
  * variables, never argv, so it cannot appear in the process list; TLS
  * settings in the database URL ride along the same way, so a configured
  * `sslmode` is never silently downgraded to libpq's default. Upstream
- * stderr is classified into static codes and never logged or returned.
+ * stderr is classified into static codes and reasons; its own text is never
+ * logged or returned.
  *
  * Every injectable (`toolSpawn`, `fetchVersions`, `now`) exists so the
  * security-relevant paths are testable without a database or a pg_dump.
@@ -222,6 +223,23 @@ function majorOf(version: string): number | null {
   return match === null ? null : Number(match[1]);
 }
 
+/** What pg_dump and libpq say, in the order to look for it: a refused sign-in
+ * is reported as a failed connection too. */
+const DUMP_FAILURE_REASONS: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
+  [/authentication failed|no password supplied|no pg_hba\.conf entry/i, 'sign_in_refused'],
+  [/permission denied/i, 'permission_denied'],
+  [/server version mismatch/i, 'server_version_mismatch'],
+  [/could not (connect|translate host name)|connection to server/i, 'connection_failed'],
+];
+
+/** Why a tool failed, as a static word for the log: stderr itself can hold
+ * names and addresses, so it never gets there. */
+function dumpFailureReason({ code, stderr }: ToolSpawnResult): string {
+  // Ended by a signal, such as the kernel's when memory runs out.
+  if (code === null) return 'killed';
+  return DUMP_FAILURE_REASONS.find(([pattern]) => pattern.test(stderr))?.[1] ?? 'unrecognized';
+}
+
 function stampOf(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
 }
@@ -259,6 +277,19 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
     };
   };
   const fetchVersions = deps.fetchVersions ?? defaultFetchVersions;
+
+  /** The settings page sends the admin to the log for the reason (#571). */
+  function logToolFailure(tool: 'pg_dump' | 'pg_restore', result: ToolSpawnResult): void {
+    deps.logger.warn(
+      {
+        code: 'pg_dump_failed',
+        tool,
+        reason: dumpFailureReason(result),
+        exitCode: result.code,
+      },
+      tool === 'pg_dump' ? 'The database dump failed' : 'The finished dump could not be read back',
+    );
+  }
 
   async function assertStorageWritable(): Promise<void> {
     try {
@@ -364,10 +395,11 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
         );
         if (dumped.code !== 0) {
           await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
-          throw new BackupError(
-            502,
-            dumped.stderr.includes('No space left on device') ? 'disk_full' : 'pg_dump_failed',
-          );
+          if (dumped.stderr.includes('No space left on device')) {
+            throw new BackupError(502, 'disk_full');
+          }
+          logToolFailure('pg_dump', dumped);
+          throw new BackupError(502, 'pg_dump_failed');
         }
         // Exit code zero says pg_dump ran, not that the archive is intact: a
         // truncated or empty file would list as a good backup. pg_restore
@@ -376,6 +408,7 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
         const checked = await spawn('pg_restore', ['--list', partial], libpqEnv(deps.databaseUrl));
         if (checked.code !== 0) {
           await unlink(partial).catch(() => undefined); // eslint-disable-line security/detect-non-literal-fs-filename -- configured backup directory; server-generated name
+          logToolFailure('pg_restore', checked);
           throw new BackupError(502, 'pg_dump_failed');
         }
         try {

@@ -52,10 +52,12 @@ function ScheduleForm({ saved }: { saved: Schedule }) {
   const [draft, setDraft] = useState<Draft>({});
   const [showsErrors, setShowsErrors] = useState(false);
   const save = useMutation({
-    mutationFn: api.setBackupSchedule,
-    onSuccess: (schedule) => {
+    mutationFn: ({ schedule }: { schedule: Schedule; submitted: Draft }) =>
+      api.setBackupSchedule(schedule),
+    onSuccess: (schedule, { submitted }) => {
       queryClient.setQueriesData({ queryKey: ['backup-schedule'] }, schedule);
-      setDraft({});
+      // What was changed since stays, for the next save.
+      setDraft((current) => (current === submitted ? {} : current));
     },
   });
 
@@ -71,7 +73,8 @@ function ScheduleForm({ saved }: { saved: Schedule }) {
 
   function change(changes: Draft) {
     setDraft((old) => ({ ...old, ...changes }));
-    save.reset();
+    // While it runs, resetting would only hide it and let a second one overtake it.
+    if (!save.isPending) save.reset();
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -79,12 +82,15 @@ function ScheduleForm({ saved }: { saved: Schedule }) {
     if (save.isPending) return;
     if (!enabled) {
       // The fields are hidden, so a mistake in one of them must not count.
-      save.mutate({ ...saved, enabled });
+      save.mutate({ schedule: { ...saved, enabled }, submitted: draft });
       return;
     }
     setShowsErrors(true);
     if (!isKeepValid || !isTimeValid) return;
-    save.mutate({ enabled, frequency, time, dayOfWeek, keep: keepNumber });
+    save.mutate({
+      schedule: { enabled, frequency, time, dayOfWeek, keep: keepNumber },
+      submitted: draft,
+    });
   }
 
   return (
@@ -154,7 +160,7 @@ function ScheduleForm({ saved }: { saved: Schedule }) {
       {save.isError && (
         <ErrorMessage className="text-[15px]">{manageErrorText(t, save.error)}</ErrorMessage>
       )}
-      {save.isSuccess && (
+      {save.isSuccess && Object.keys(draft).length === 0 && (
         <SuccessMessage className="text-[15px]">
           {t('settings.backups.schedule.saved')}
         </SuccessMessage>

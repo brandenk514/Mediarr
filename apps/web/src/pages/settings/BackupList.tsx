@@ -7,7 +7,7 @@ import type { BackupLastResultDto, BackupListItemDto } from '@mediarr/shared';
 import { Button, buttonClass } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { ListRow, RowList } from '../../components/ListRow';
-import { ErrorMessage, SuccessMessage } from '../../components/Message';
+import { ErrorMessage, ResultMessage, SuccessMessage } from '../../components/Message';
 import { EmptyState, ErrorState, LoadingState } from '../../components/states';
 import { api, ApiError } from '../../lib/api';
 import { dateTimeText } from '../../lib/dates';
@@ -45,11 +45,14 @@ function warningText(t: TFunction, code: string): string {
     : failureText(t, code);
 }
 
+function errorCode(error: unknown): unknown {
+  return error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : null;
+}
+
 function errorText(t: TFunction, error: unknown): string {
-  const code = error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : null;
-  if (code === 'backup_storage_unavailable') return t('settings.backups.failure.storage');
-  if (code === 'no_such_backup') return t('settings.backups.gone');
-  return manageErrorText(t, error);
+  return errorCode(error) === 'backup_storage_unavailable'
+    ? t('settings.backups.failure.storage')
+    : manageErrorText(t, error);
 }
 
 export function BackupList() {
@@ -63,7 +66,8 @@ export function BackupList() {
   });
   const backups = useQuery({ queryKey: ['backups'], queryFn: api.backups });
   const [showsAll, setShowsAll] = useState(false);
-  const [deleted, setDeleted] = useState<string | null>(null);
+  /** How a delete ended whose row is gone. */
+  const [removal, setRemoval] = useState<{ ok: boolean; text: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const create = useMutation({
     mutationFn: api.createBackup,
@@ -71,15 +75,19 @@ export function BackupList() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['backup-status'] }),
   });
 
-  // A backup that ended changes the list, also one that the schedule made.
-  const lastEnd = status.data?.lastResult?.at;
-  useEffect(() => {
-    if (lastEnd !== undefined) void queryClient.invalidateQueries({ queryKey: ['backups'] });
-  }, [lastEnd, queryClient]);
-
   const isQueued = status.data?.queued === true;
   const isRunning = status.data?.running === true;
-  const isBusy = isQueued || isRunning || create.isPending;
+  const isActive = isQueued || isRunning;
+  const isBusy = isActive || create.isPending;
+
+  // A backup that ended changes the list, also one that the schedule made. Its
+  // result alone doesn't tell: the server may fail to store that.
+  const hasStatus = status.data !== undefined;
+  const lastEnd = status.data?.lastResult?.at;
+  useEffect(() => {
+    if (hasStatus) void queryClient.invalidateQueries({ queryKey: ['backups'] });
+  }, [hasStatus, isActive, lastEnd, queryClient]);
+
   const warnings = status.data?.warnings ?? [];
   const lastResult = status.data?.lastResult ?? null;
   const rows = backups.data ?? [];
@@ -96,7 +104,7 @@ export function BackupList() {
           aria-disabled={isBusy}
           onClick={() => {
             if (isBusy) return;
-            setDeleted(null);
+            setRemoval(null);
             create.mutate();
           }}
         >
@@ -119,14 +127,18 @@ export function BackupList() {
         {status.isError && (
           <ErrorMessage className="text-[15px]">{errorText(t, status.error)}</ErrorMessage>
         )}
-        {isRunning || isQueued ? (
+        {isActive ? (
           <LoadingState>
             {isRunning ? t('settings.backups.running') : t('settings.backups.queued')}
           </LoadingState>
         ) : (
           lastResult !== null && <LastResult result={lastResult} />
         )}
-        {deleted !== null && <SuccessMessage className="text-[15px]">{deleted}</SuccessMessage>}
+        {removal !== null && (
+          <ResultMessage ok={removal.ok} className="text-[15px]">
+            {removal.text}
+          </ResultMessage>
+        )}
         {backups.isPending ? (
           <LoadingState>{t('settings.backups.loading')}</LoadingState>
         ) : backups.isError ? (
@@ -141,13 +153,15 @@ export function BackupList() {
               <BackupRow
                 key={backup.name}
                 backup={backup}
-                onAction={() => setDeleted(null)}
-                onDeleted={() => {
-                  setDeleted(
-                    t('settings.backups.deleted', {
-                      date: dateTimeText(backup.createdAt, i18n.language),
-                    }),
-                  );
+                onAction={() => setRemoval(null)}
+                onRemoved={(wasThere) => {
+                  const date = dateTimeText(backup.createdAt, i18n.language);
+                  setRemoval({
+                    ok: wasThere,
+                    text: wasThere
+                      ? t('settings.backups.deleted', { date })
+                      : t('settings.backups.gone', { date }),
+                  });
                   listRef.current?.focus();
                 }}
               />
@@ -192,11 +206,12 @@ function LastResult({ result }: { result: BackupLastResultDto }) {
 function BackupRow({
   backup,
   onAction,
-  onDeleted,
+  onRemoved,
 }: {
   backup: BackupListItemDto;
   onAction: () => void;
-  onDeleted: () => void;
+  /** The row goes away; `wasThere` is false when the backup was gone already. */
+  onRemoved: (wasThere: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -204,15 +219,21 @@ function BackupRow({
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
   const { name, versionMatch } = backup;
   const date = dateTimeText(backup.createdAt, i18n.language);
+  async function takeOff(wasThere: boolean) {
+    // A list that was asked for before must not bring it back.
+    await queryClient.cancelQueries({ queryKey: ['backups'] });
+    onRemoved(wasThere);
+    queryClient.setQueriesData<BackupListItemDto[]>({ queryKey: ['backups'] }, (old) =>
+      old?.filter((other) => other.name !== name),
+    );
+    // The canceled one may have been the first to have a new backup.
+    void queryClient.invalidateQueries({ queryKey: ['backups'] });
+  }
   const remove = useMutation({
     mutationFn: () => api.deleteBackup(name),
-    onSuccess: async () => {
-      // A list that was asked for before must not bring it back.
-      await queryClient.cancelQueries({ queryKey: ['backups'] });
-      onDeleted();
-      queryClient.setQueriesData<BackupListItemDto[]>({ queryKey: ['backups'] }, (old) =>
-        old?.filter((other) => other.name !== name),
-      );
+    onSuccess: () => takeOff(true),
+    onError: async (error) => {
+      if (errorCode(error) === 'no_such_backup') await takeOff(false);
     },
   });
   const facts = [
@@ -233,6 +254,7 @@ function BackupRow({
           {versionMatch === 'newer' && (
             <p className="text-problem">{t('settings.backups.newer')}</p>
           )}
+          {versionMatch === 'newer_compatible' && <p>{t('settings.backups.newerCompatible')}</p>}
           {versionMatch === 'older' && <p>{t('settings.backups.older')}</p>}
           {/* The restore command asks for it. */}
           <p className="font-mono text-sm">{name}</p>

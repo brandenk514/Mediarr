@@ -46,11 +46,14 @@ type Answer = { status: number; body?: unknown };
 const ok = (body: unknown): Answer => ({ status: 200, body });
 let requests: { call: string; body: unknown }[];
 let answers: Map<string, Answer>;
+/** The next answer to one of these calls comes when its promise is done. */
+let holds: Map<string, Promise<void>>;
 let me: UserDto;
 
 beforeEach(() => {
   requests = [];
   me = ADMIN;
+  holds = new Map();
   answers = new Map<string, Answer>([
     [`GET ${API}`, ok([backup()])],
     [`GET ${API}/status`, ok(status())],
@@ -62,6 +65,9 @@ beforeEach(() => {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     if (method !== 'GET') requests.push({ call: `${method} ${path}`, body });
     const answer = answers.get(`${method} ${path}`) ?? { status: 204 };
+    const hold = holds.get(`${method} ${path}`);
+    holds.delete(`${method} ${path}`);
+    await hold;
     return answer.status === 204
       ? new Response(null, { status: 204 })
       : Response.json(answer.body, { status: answer.status });
@@ -71,6 +77,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+/** Holds the next answer to a call, and returns what lets it through. */
+function holdNext(call: string): () => void {
+  let release = () => {};
+  holds.set(
+    call,
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  return release;
+}
 
 function renderTab() {
   render(
@@ -106,6 +124,7 @@ describe('the backups', () => {
       `GET ${API}`,
       ok([
         backup({ name: 'new', versionMatch: 'newer' }),
+        backup({ name: 'rolled-back', versionMatch: 'newer_compatible' }),
         backup({ name: 'old', versionMatch: 'older' }),
         backup({
           name: 'copied',
@@ -116,7 +135,10 @@ describe('the backups', () => {
       ]),
     );
     renderTab();
-    expect((await row('new')).getByText(/newer Mediarr/)).toBeInTheDocument();
+    expect((await row('new')).getByText(/newer Mediarr\. Update this one/)).toBeInTheDocument();
+    expect(
+      (await row('rolled-back')).getByText(/newer Mediarr\. You can restore it without an update/),
+    ).toBeInTheDocument();
     expect((await row('old')).getByText(/older Mediarr/)).toBeInTheDocument();
     expect((await row('copied')).getByText('5.0 MB, version unknown')).toBeInTheDocument();
   });
@@ -169,6 +191,7 @@ describe('the backups', () => {
     const item = await row(NAME);
     await user.click(item.getByRole('button', { name: /^Delete the backup of/ }));
     expect(requests).toEqual([]);
+    answers.set(`GET ${API}`, ok([]));
     await user.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
     );
@@ -176,6 +199,60 @@ describe('the backups', () => {
     expect(requests.map(({ call }) => call)).toEqual([`DELETE ${API}/${NAME}`]);
     expect(screen.queryByText(NAME)).not.toBeInTheDocument();
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  async function deleteFirst(user: ReturnType<typeof userEvent.setup>) {
+    await user.click((await row(NAME)).getByRole('button', { name: /^Delete the backup of/ }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+    );
+  }
+
+  it('takes away one that somebody else deleted, and says so', async () => {
+    const user = userEvent.setup();
+    answers.set(`DELETE ${API}/${NAME}`, { status: 404, body: { error: 'no_such_backup' } });
+    renderTab();
+    await row(NAME);
+    answers.set(`GET ${API}`, ok([]));
+    await deleteFirst(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^The backup of December 26, 2026 .* no longer exists\.$/,
+    );
+    expect(screen.queryByText(NAME)).not.toBeInTheDocument();
+  });
+
+  it('shows a new one also when another is deleted while the list loads', async () => {
+    const user = userEvent.setup();
+    answers.set(`POST ${API}`, { status: 202, body: { jobId: 'x' } });
+    renderTab();
+    await row(NAME);
+    const lastResult = { at: '2026-12-28T10:00:00.000Z', ok: true, code: null };
+    answers.set(`GET ${API}/status`, ok(status({ lastResult })));
+    const listCall = `GET ${API}`;
+    const release = holdNext(listCall);
+    await user.click(screen.getByRole('button', { name: 'Back up now' }));
+    await waitFor(() => expect(holds.has(listCall)).toBe(false));
+
+    answers.set(listCall, ok([backup({ name: 'new' })]));
+    await deleteFirst(user);
+    expect(await screen.findByText('new')).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(screen.queryByText(NAME)).not.toBeInTheDocument());
+  });
+
+  it('shows a new one also when the server could not store its result', async () => {
+    const user = userEvent.setup();
+    answers.set(`POST ${API}`, { status: 202, body: { jobId: 'x' } });
+    renderTab();
+    await row(NAME);
+    answers.set(`GET ${API}/status`, ok(status({ queued: true, running: true })));
+    await user.click(screen.getByRole('button', { name: 'Back up now' }));
+    await screen.findByText(/is making a backup/);
+
+    answers.set(`GET ${API}`, ok([backup({ name: 'new' }), backup()]));
+    answers.set(`GET ${API}/status`, ok(status()));
+    // The status is asked for every two seconds.
+    expect(await screen.findByText('new', {}, { timeout: 4_000 })).toBeInTheDocument();
   });
 });
 
@@ -204,6 +281,34 @@ describe('the schedule', () => {
     await user.click(screen.getByRole('button', { name: 'Save schedule' }));
     expect(await screen.findByText('The schedule is saved.')).toBeInTheDocument();
     expect(requests).toEqual([{ call: `PUT ${API}/settings`, body: saved }]);
+  });
+
+  it('keeps what is changed while a save runs, and saves it next', async () => {
+    const user = userEvent.setup();
+    const first = { ...DEFAULT_BACKUP_SCHEDULE, enabled: true };
+    answers.set(`PUT ${API}/settings`, ok(first));
+    renderTab();
+    await user.selectOptions(await screen.findByLabelText('Automatic backups'), 'Every day');
+    const release = holdNext(`PUT ${API}/settings`);
+    const button = screen.getByRole('button', { name: 'Save schedule' });
+    await user.click(button);
+    const keep = screen.getByLabelText('How many to keep');
+    await user.clear(keep);
+    await user.type(keep, '30');
+    // A second one could overtake the first.
+    await user.click(button);
+    expect(requests.map(({ body }) => body)).toEqual([first]);
+
+    release();
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'));
+    expect(keep).toHaveValue('30');
+    expect(screen.queryByText('The schedule is saved.')).not.toBeInTheDocument();
+
+    const second = { ...first, keep: 30 };
+    answers.set(`PUT ${API}/settings`, ok(second));
+    await user.click(button);
+    expect(await screen.findByText('The schedule is saved.')).toBeInTheDocument();
+    expect(requests.map(({ body }) => body)).toEqual([first, second]);
   });
 
   it('can be turned off, whatever is in the hidden fields', async () => {

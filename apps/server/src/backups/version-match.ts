@@ -13,16 +13,18 @@ function compareReleases(a: string, b: string): number | null {
 /**
  * How a backup's version compares to the running one (#571). The schema comes
  * first: the restore command refuses a newer one and migrates an older one
- * (#569), whatever the releases are called.
+ * (#569), whatever the releases are called. A newer release with the same
+ * schema, as after a rollback, can be restored as it is.
  */
 export function matchVersion(
   backup: Pick<BackupDto, 'schemaVersion' | 'mediarrVersion'>,
   current: { schemaVersion: number; mediarrVersion: string },
 ): BackupVersionMatch {
   if (backup.schemaVersion === null || backup.mediarrVersion === null) return 'unknown';
-  const difference =
-    backup.schemaVersion - current.schemaVersion ||
-    (compareReleases(backup.mediarrVersion, current.mediarrVersion) ?? 0);
+  if (backup.schemaVersion !== current.schemaVersion) {
+    return backup.schemaVersion < current.schemaVersion ? 'older' : 'newer';
+  }
+  const difference = compareReleases(backup.mediarrVersion, current.mediarrVersion) ?? 0;
   if (difference === 0) return 'same';
-  return difference < 0 ? 'older' : 'newer';
+  return difference < 0 ? 'older' : 'newer_compatible';
 }

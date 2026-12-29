@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { MediarrDb } from '@mediarr/db';
 import { BACKUP_DTO } from '@mediarr/shared';
 import { BackupError, createBackupService, type ToolSpawn } from './service.js';
@@ -32,7 +32,7 @@ interface SpawnCall {
  * --list accepts whatever was written unless told to fail. */
 function fakeSpawn(
   overrides: Partial<{
-    dumpCode: number;
+    dumpCode: number | null;
     dumpStderr: string;
     dumpWrites: boolean;
     restoreCode: number;
@@ -55,7 +55,7 @@ function fakeSpawn(
       await writeFile(fileArg.slice('--file='.length), DUMP_BYTES); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
     }
     return {
-      code: overrides.dumpCode ?? 0,
+      code: overrides.dumpCode === undefined ? 0 : overrides.dumpCode,
       stdout: '',
       stderr: overrides.dumpStderr ?? '',
     };
@@ -180,6 +180,34 @@ describe('createBackupService.create (#568)', () => {
       status: 502,
     });
     expect(await readdir(dir)).toEqual([]); // eslint-disable-line security/detect-non-literal-fs-filename -- a path inside the throwaway temp directory
+  });
+
+  it.each([
+    [
+      1,
+      'pg_dump: error: connection to server at "db", port 5432 failed: FATAL:  password authentication failed for user "mediarr"',
+      'sign_in_refused',
+    ],
+    [
+      1,
+      'pg_dump: error: could not translate host name "db" to address: Name or service not known',
+      'connection_failed',
+    ],
+    [1, 'pg_dump: error: query failed: ERROR:  permission denied for table users', 'permission_denied'],
+    [1, 'pg_dump: error: something with s3cret in it', 'unrecognized'],
+    [null, '', 'killed'],
+  ])('logs why a dump failed, but never what the tool said (#571): %s %s', async (code, stderr, reason) => {
+    const dir = await backupDir();
+    const warn = vi.fn();
+    const { spawn } = fakeSpawn({ dumpCode: code, dumpStderr: stderr });
+
+    await expect(service(dir, spawn, { logger: { warn } }).create()).rejects.toMatchObject({
+      code: 'pg_dump_failed',
+    });
+    // Exactly these fields: none may hold the tool's own words.
+    expect(warn.mock.calls).toEqual([
+      [{ code: 'pg_dump_failed', tool: 'pg_dump', reason, exitCode: code }, 'The database dump failed'],
+    ]);
   });
 
   it('refuses a dump that exits zero but fails the archive check', async () => {

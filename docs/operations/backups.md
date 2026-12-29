@@ -51,9 +51,12 @@ runs, `GET /` lists finished backups, `GET /:name/download` serves a dump,
 `DELETE /:name` removes one, and `GET /status` reports whether a dump is
 waiting or running, the outcome of the last attempt (the 202 says nothing
 about it), the server's time zone, and storage warnings. The list says with
-`versionMatch` whether a backup comes from an older or newer Mediarr. Dumps are custom-format (`-Fc`) files in `BACKUP_DIR`, each
-with a JSON sidecar manifest holding the version stamps; the compose stack
-mounts the `backups` volume there. The manual `pg_dump` flow above remains
+`versionMatch` whether a backup comes from an older or newer Mediarr;
+`newer_compatible` is a newer one that can be restored without an update,
+because the database schema is the same. When a dump fails, the server log has
+a `reason` such as `connection_failed` or `permission_denied`. Dumps are
+custom-format (`-Fc`) files in `BACKUP_DIR`, each with a JSON sidecar manifest
+holding the version stamps; the compose stack mounts the `backups` volume there. The manual `pg_dump` flow above remains
 valid — it is the same tool, and your `.env` is still yours to keep.
 
 ::: warning The backups volume is not optional.

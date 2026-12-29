@@ -3672,8 +3672,18 @@ export const BACKUP_DTO = z.object({
 });
 export type BackupDto = z.infer<typeof BACKUP_DTO>;
 
-/** A backup's version next to the running one (#571); unknown without a manifest. */
-export const BACKUP_VERSION_MATCH = z.enum(['same', 'older', 'newer', 'unknown']);
+/**
+ * A backup's version next to the running one (#571); unknown without a
+ * manifest. The restore command refuses only 'newer', which has a newer
+ * database schema; 'newer_compatible' is a newer release with the same schema.
+ */
+export const BACKUP_VERSION_MATCH = z.enum([
+  'same',
+  'older',
+  'newer',
+  'newer_compatible',
+  'unknown',
+]);
 export type BackupVersionMatch = z.infer<typeof BACKUP_VERSION_MATCH>;
 
 /** One backup in the list of the admin API. */

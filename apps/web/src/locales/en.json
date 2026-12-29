@@ -513,7 +513,7 @@
         "storage": "Mediarr can’t write to the backup folder. Check the backups volume in compose.yml.",
         "version": "The database server is newer than Mediarr’s backup tool. Update Mediarr."
       },
-      "gone": "This backup no longer exists.",
+      "gone": "The backup of {{date}} no longer exists.",
       "key": {
         "text": "It’s in the .env file, not in a backup. Without it, a restored backup can’t use the passwords and API keys you saved in Mediarr.",
         "title": "Keep your CREDENTIAL_KEY somewhere else."
@@ -526,6 +526,7 @@
       "loading": "Loading your backups…",
       "more": "Show {{total}} more",
       "newer": "Made by a newer Mediarr. Update this one before you restore it.",
+      "newerCompatible": "Made by a newer Mediarr. You can restore it without an update.",
       "notMounted": "The backup folder isn’t on a volume of its own, so an update of the Mediarr container deletes your backups. Add the backups volume to compose.yml.",
       "older": "Made by an older Mediarr. It’s brought up to date when you restore it.",
       "queued": "The backup starts as soon as another job is done. You can leave this page.",
