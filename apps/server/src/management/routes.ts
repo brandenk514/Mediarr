@@ -35,3 +35,28 @@ export function putItem<Body>(
     }
   });
 }
+
+/** Adds one "remove this item" route: DELETE <path>, with the item's id as the only param. */
+export function deleteItem(
+  router: Router,
+  path: string,
+  remove: (id: string) => Promise<void>,
+): void {
+  router.delete(path, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = ID_SCHEMA.safeParse(Object.values(req.params)[0]);
+      if (!id.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      await remove(id.data);
+      res.status(204).end();
+    } catch (error) {
+      if (error instanceof ManagementError) {
+        res.status(error.status).json({ error: error.code });
+        return;
+      }
+      next(error);
+    }
+  });
+}

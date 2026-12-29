@@ -287,7 +287,7 @@ export function createLibraryScanner({
         moved.add(row.id);
         missing.delete(row.id);
         stillMissing.delete(row.id);
-        moves.push({ id: row.id, ...factsOf(folder, file, row, true) });
+        moves.push({ id: row.id, readState: row.state, ...factsOf(folder, file, row, true) });
       }
       found = [];
       await store.update(moves, startedAt);
@@ -307,7 +307,7 @@ export function createLibraryScanner({
         row.device !== file.device ||
         row.module !== folder.moduleId
       ) {
-        updates.push({ id: row.id, ...factsOf(folder, file, row, changed) });
+        updates.push({ id: row.id, readState: row.state, ...factsOf(folder, file, row, changed) });
       }
     }
 

@@ -23,6 +23,10 @@ and tells you what is missing and what is worth upgrading.
   surface.
 - Movies track their file state from the synced media-server items; a movie
   whose file disappears in Plex/Jellyfin stops counting as present.
+- **Remove**: an admin can take a movie that was added by mistake out of the
+  library, in the Manage tab. Only without files, because the next scan would
+  bring it back and Mediarr deletes no media, and not while a download for it
+  is running.
 
 ## Missing and wanted
 
@@ -90,7 +94,7 @@ files: attribution is by provider ids, paths, and filenames only.
 | `/settings/movies` | Movie settings tab: quality profiles, naming |
 
 Reads are available to any signed-in user; imports, refresh, regrade,
-grabs, naming, identify, monitored toggles, and profile assignment are
+grabs, naming, identify, removal, monitored toggles, and profile assignment are
 **admin-only** (the movie settings tab and movie detail — module settings
 follow the [settings architecture](/architecture#settings-architecture)).
 

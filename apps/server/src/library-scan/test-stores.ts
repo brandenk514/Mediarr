@@ -106,10 +106,16 @@ export function createMemoryStore(): TestStore {
       return count;
     },
     async update(updates, seenAt) {
-      for (const update of updates) {
+      for (const { readState, ...update } of updates) {
         const other = at(update.rootFolderId, update.path);
         if (other !== undefined && other.id !== update.id) continue;
-        Object.assign(files.get(update.id)!, update, {
+        const file = files.get(update.id)!;
+        const takesNew =
+          file.state === readState || (file.module !== update.module && file.state !== 'ignored');
+        const { state, reason } = takesNew ? update : file;
+        Object.assign(file, update, {
+          state,
+          reason,
           lastSeenAt: seenAt,
           missingSince: null,
           goneAt: null,

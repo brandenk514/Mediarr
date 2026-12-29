@@ -1294,3 +1294,31 @@ describe('identifyMovieFile — nothing to go on', () => {
     expect(store.state.movies[0]).toMatchObject({ title: 'The Matrix', tmdbId: 603, year: 1999 });
   });
 });
+
+describe('a movie that is removed while its file is identified (#521)', () => {
+  const removedOnLink = (movie: Partial<FakeMovie>) => {
+    const store = fakeStore({
+      movies: [
+        {
+          id: 'movie-9', tmdbId: 438631, year: 2021, mediaItemId: null, libraryFileId: null,
+          quality: null, title: 'Dune', filePath: null, addedAt: null, ...movie,
+        },
+      ],
+    });
+    const link = store.linkIdentifiedFile;
+    store.linkIdentifiedFile = async (write) => {
+      store.state.movies = [];
+      return link(write);
+    };
+    return store;
+  };
+
+  it.each([
+    ['found by its title', {}],
+    ['found by its path', { filePath: '/media/movies/Dune.2021.1080p.BluRay.x264.mkv' }],
+  ])('leaves the file for the next run: %s', async (_name, movie) => {
+    await expect(
+      identifyMovieFile(depsFor(removedOnLink(movie), fakeProvider()), evidence()),
+    ).rejects.toThrow('removed');
+  });
+});

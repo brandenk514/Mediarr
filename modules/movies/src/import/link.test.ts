@@ -170,3 +170,19 @@ describe('linkImportedMovieFile — grading', () => {
     expect(store.state.links[0]).toMatchObject({ quality: null });
   });
 });
+
+describe('linkImportedMovieFile — a link that writes nothing (#521)', () => {
+  it.each([
+    ['settles the file when a movie has it already', true],
+    ['does not when the movie was removed during the import', false],
+  ])('%s', async (_name, hasMovie) => {
+    const store = fakeStore();
+    vi.mocked(store.linkImportedFile).mockResolvedValue(false);
+    vi.mocked(store.findMovieForFile).mockResolvedValue(
+      hasMovie
+        ? { id: 'movie-9', tmdbId: null, year: null, mediaItemId: null, libraryFileId: 'lf-1', quality: null }
+        : null,
+    );
+    expect(await linkImportedMovieFile(store, linkInput({ movieId: 'movie-9' }))).toBe(hasMovie);
+  });
+});

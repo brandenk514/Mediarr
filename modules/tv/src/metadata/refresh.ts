@@ -42,6 +42,8 @@ export interface TvMetadataRefreshSummary {
   seriesRefreshed: number;
   /** Provider said the series is gone, or the provider failed for it. */
   seriesFailed: number;
+  /** Removed from the library while the run was going on (#521). */
+  seriesRemoved: number;
   /**
    * Series whose row received at least one provider value this run
    * (issue #123 backfill): poster/overview/status/network/firstAired.
@@ -260,6 +262,11 @@ export async function refreshTrackedSeries(
   };
 }
 
+/** Asked only after a write failed, so reading every series is fine. */
+async function isRemoved(store: TvRefreshStore, seriesId: string): Promise<boolean> {
+  return !(await store.listIdentifiedSeries()).some(({ id }) => id === seriesId);
+}
+
 export async function runTvMetadataRefresh(
   store: TvRefreshStore,
   provider: TvMetadataProvider,
@@ -267,6 +274,7 @@ export async function runTvMetadataRefresh(
   const summary: TvMetadataRefreshSummary = {
     seriesRefreshed: 0,
     seriesFailed: 0,
+    seriesRemoved: 0,
     seriesMetadataUpdated: 0,
     seriesMatched: 0,
     seriesUnresolved: 0,
@@ -325,6 +333,13 @@ export async function runTvMetadataRefresh(
       // provider failure is a bug and fails the job loudly.
       if (error instanceof TvMetadataError) {
         summary.seriesFailed += 1;
+        continue;
+      }
+      // An admin can remove a series while the sweep, which listed them all
+      // at its start, is on its way to it (#521): its seasons and episodes
+      // have nowhere to go, and the series after it still need their turn.
+      if (await isRemoved(store, tracked.id)) {
+        summary.seriesRemoved += 1;
         continue;
       }
       throw error;

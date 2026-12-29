@@ -1,6 +1,11 @@
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import type { ReportedReleaseDates } from '@mediarr/module-movies';
+import { libraryFileGone, movieHasFile, type ReportedReleaseDates } from '@mediarr/module-movies';
+import {
+  forgetIdentification,
+  isDownloading,
+  type RemovalOutcome,
+} from '../management/remove.js';
 import { writeMonitored } from '../management/store.js';
 
 /**
@@ -54,6 +59,8 @@ export interface MovieAdminStore {
     previousTmdbId: number | null,
     match: MovieMatchMetadata | null,
   ): Promise<MovieTmdbSetOutcome>;
+  /** Removes a movie without files or a running download, with its grab history (#521). */
+  remove(id: string): Promise<RemovalOutcome>;
 }
 
 export function createMovieManagementStore(db: MediarrDb): MovieAdminStore {
@@ -117,5 +124,37 @@ export function createMovieManagementStore(db: MediarrDb): MovieAdminStore {
         return updated === undefined ? { status: 'stale' } : { status: 'set' };
       });
     },
+
+    remove: (id) =>
+      db.transaction(async (tx) => {
+        const { movies, movieVersions } = schema;
+        // The lock holds off a new grab and a file being linked until this is
+        // done. What is read below is read after it.
+        const [movie] = await tx
+          .select({ libraryFileId: movies.libraryFileId })
+          .from(movies)
+          .where(eq(movies.id, id))
+          .for('update');
+        if (movie === undefined) return 'not_found';
+        const versions = await tx
+          .select({
+            fileId: movieVersions.libraryFileId,
+            isGone: libraryFileGone(movieVersions.libraryFileId),
+          })
+          .from(movieVersions)
+          .where(eq(movieVersions.movieId, id));
+        const [withFile] = await tx
+          .select({ one: sql`1` })
+          .from(movies)
+          .where(and(eq(movies.id, id), movieHasFile()));
+        if (withFile !== undefined || versions.some(({ isGone }) => !isGone)) return 'has_file';
+        if (await isDownloading(tx, { movieId: id })) return 'download_running';
+        await forgetIdentification(tx, [
+          movie.libraryFileId,
+          ...versions.map(({ fileId }) => fileId),
+        ]);
+        await tx.delete(movies).where(eq(movies.id, id));
+        return 'removed';
+      }),
   };
 }
