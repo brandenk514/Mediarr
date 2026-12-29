@@ -115,6 +115,8 @@ export interface BackupServiceDeps {
 export interface BackupService {
   /** Throws backup_storage_unavailable unless the directory is writable. */
   assertStorageWritable(): Promise<void>;
+  /** What a backup made now would be stamped with (#571). */
+  currentVersions(): Promise<{ schemaVersion: number; mediarrVersion: string }>;
   /** True while a dump runs in this process (#568: the status API reports it). */
   isRunning(): boolean;
   /**
@@ -294,6 +296,11 @@ export function createBackupService(deps: BackupServiceDeps): BackupService {
     assertStorageWritable,
 
     isRunning: () => inProgress,
+
+    async currentVersions() {
+      const { schemaVersion } = await fetchVersions();
+      return { schemaVersion, mediarrVersion: deps.mediarrVersion };
+    },
 
     async storageWarnings(): Promise<string[]> {
       try {

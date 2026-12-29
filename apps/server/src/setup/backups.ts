@@ -1,4 +1,4 @@
-import { backupRoutes } from '../backups/routes.js';
+import { BACKUP_CREATE_JOB_ID, backupRoutes } from '../backups/routes.js';
 import type { AppDeps, Routes } from './context.js';
 
 /**
@@ -15,6 +15,13 @@ export function setupBackups(routes: Routes, deps: AppDeps): void {
       backupStatus: deps.backupStatus,
       scheduleStore: deps.backupSchedule,
       syncSchedule: deps.syncBackupSchedule,
+      // The job is removed as soon as it ends, so one that exists hasn't.
+      isQueued: async () => {
+        const jobs = await Promise.all(
+          deps.queues.map((queue) => queue.getJob(BACKUP_CREATE_JOB_ID)),
+        );
+        return jobs.some((job) => job !== undefined);
+      },
       enqueueJob: deps.enqueueJob,
     }),
   );

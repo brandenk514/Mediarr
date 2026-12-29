@@ -5,11 +5,13 @@ import {
   BACKUP_SCHEDULE_REQUEST,
   BACKUP_STATUS_DTO,
   type BackupInfoDto,
+  type BackupListItemDto,
   type BackupSchedule,
 } from '@mediarr/shared';
 import { mergeScheduleUpdate, type BackupScheduleStore } from './settings.js';
 import { BACKUP_NAME_PATTERN, BackupError, type BackupService } from './service.js';
 import type { BackupStatusStore } from './status.js';
+import { matchVersion } from './version-match.js';
 
 /**
  * The fixed job id keeps backups running one at a time (#568): a trigger
@@ -28,6 +30,8 @@ export interface BackupRoutesDeps {
   scheduleStore: BackupScheduleStore;
   /** Re-applies the Redis job scheduler after a settings change (#570). */
   syncSchedule(schedule: BackupSchedule): Promise<void>;
+  /** Whether the job with `BACKUP_CREATE_JOB_ID` is waiting or running (#571). */
+  isQueued(): Promise<boolean>;
   enqueueJob(
     jobName: JobName,
     data: unknown,
@@ -72,7 +76,15 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
 
   router.get('/', async (_req, res, next) => {
     try {
-      res.json(await deps.service.list());
+      const [backups, current] = await Promise.all([
+        deps.service.list(),
+        deps.service.currentVersions(),
+      ]);
+      const items: BackupListItemDto[] = backups.map((backup) => ({
+        ...backup,
+        versionMatch: matchVersion(backup, current),
+      }));
+      res.json(items);
     } catch (error) {
       respondError(res, next, error);
     }
@@ -90,15 +102,18 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
   // upgrade) all have to be readable after the fact.
   router.get('/status', async (_req, res, next) => {
     try {
-      const [warnings, lastResult] = await Promise.all([
+      const [queued, warnings, lastResult] = await Promise.all([
+        deps.isQueued(),
         deps.service.storageWarnings(),
         deps.backupStatus.get(),
       ]);
       res.json(
         BACKUP_STATUS_DTO.parse({
           running: deps.service.isRunning(),
+          queued,
           lastResult,
           warnings,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
       );
     } catch (error) {
@@ -106,8 +121,7 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
     }
   });
 
-  // The schedule settings (#570): off by default, and the only way to turn
-  // it on until the settings section (#571) renders it. GET answers the
+  // The schedule settings (#570): off by default. GET answers the
   // effective schedule — the stored row, or the defaults.
   router.get('/settings', async (_req, res, next) => {
     try {
@@ -151,6 +165,8 @@ export function backupRoutes(deps: BackupRoutesDeps): Router {
       res.type('application/octet-stream');
       res.attachment(record.name);
       res.setHeader('Content-Length', String(record.sizeBytes));
+      // Otherwise nginx first stores up to 1 GB of it on its own disk (#571).
+      res.setHeader('X-Accel-Buffering', 'no');
       stream.on('error', (error) => {
         if (res.headersSent) {
           res.destroy();

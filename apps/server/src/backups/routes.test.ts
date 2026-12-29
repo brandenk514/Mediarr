@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { JOB_NAMES } from '@mediarr/queue';
 import {
   BACKUP_INFO_DTO,
+  BACKUP_STATUS_DTO,
   DEFAULT_BACKUP_SCHEDULE,
   type BackupLastResultDto,
   type BackupSchedule,
@@ -97,7 +98,14 @@ async function mount(
   app.use(express.json());
   app.use(
     '/api/v1/backups',
-    backupRoutes({ service, backupStatus, scheduleStore, syncSchedule, enqueueJob: enqueue }),
+    backupRoutes({
+      service,
+      backupStatus,
+      scheduleStore,
+      syncSchedule,
+      isQueued: async () => enqueue.mock.calls.length > 0,
+      enqueueJob: enqueue,
+    }),
   );
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: error.message });
@@ -139,12 +147,21 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
 
     const list = (await (await fetch(`${url}/`)).json()) as Array<{ name: string }>;
     expect(list).toHaveLength(1);
-    expect(list[0]?.name).toBe(NAME);
+    expect(list[0]).toMatchObject({ name: NAME, versionMatch: 'same' });
 
     const res = await fetch(`${url}/${NAME}/download`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-disposition')).toContain(NAME);
+    expect(res.headers.get('x-accel-buffering')).toBe('no');
     expect(Buffer.from(await res.arrayBuffer())).toEqual(DUMP_BYTES);
+  });
+
+  it('says that a backup was asked for, before it runs (#571)', async () => {
+    const { url } = await mount();
+    await fetch(`${url}/`, { method: 'POST' });
+    const status = BACKUP_STATUS_DTO.parse(await (await fetch(`${url}/status`)).json());
+    expect(status).toMatchObject({ queued: true, running: false });
+    expect(status.timeZone).not.toBe('');
   });
 
   it('states what a backup contains and that the key never is one', async () => {
@@ -249,6 +266,7 @@ describe('GET|POST|DELETE /api/v1/backups (#568)', () => {
         backupStatus: fakeStatusStore(),
         scheduleStore: fakeScheduleStore(),
         syncSchedule: vi.fn(async () => undefined),
+        isQueued: async () => false,
         enqueueJob,
       }),
     );

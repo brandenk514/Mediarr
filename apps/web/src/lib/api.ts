@@ -1,5 +1,8 @@
 import type {
   ApiTokenDto,
+  BackupListItemDto,
+  BackupSchedule,
+  BackupStatusDto,
   BookBookDetailDto,
   BookGrabDto,
   BookGrabListResponse,
@@ -385,6 +388,20 @@ export const api = {
     request<SyncJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
   regradeLibrary: (module: RootFolderModule) =>
     request<SyncJobDto>(`/api/v1/${module}/regrade`, { method: 'POST' }),
+  // Settings > Backups (#571). A backup is downloaded by a plain link, so that
+  // the browser writes it to disk as it comes.
+  backups: () => request<BackupListItemDto[]>('/api/v1/backups'),
+  backupStatus: () => request<BackupStatusDto>('/api/v1/backups/status'),
+  createBackup: () => request<SyncJobDto>('/api/v1/backups', { method: 'POST' }),
+  deleteBackup: (name: string) =>
+    request<void>(`/api/v1/backups/${name}`, { method: 'DELETE' }),
+  backupDownloadPath: (name: string) => `/api/v1/backups/${name}/download`,
+  backupSchedule: () => request<BackupSchedule>('/api/v1/backups/settings'),
+  setBackupSchedule: (body: BackupSchedule) =>
+    request<BackupSchedule>('/api/v1/backups/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   // Sync triggers answer 202 with the job that will run; repeated triggers
   // for the same target deduplicate server-side via BullMQ jobIds.
   triggerLibrarySync: (id: string) =>

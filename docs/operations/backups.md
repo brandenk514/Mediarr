@@ -41,14 +41,17 @@ a single box).
   ([upgrades & rollbacks](/operations/upgrades)).
 - **On a schedule** — a cron line like `0 3 * * 0 docker compose -f /path/to/compose.yml exec -T postgres pg_dump -U mediarr mediarr | gzip > /backup/mediarr-$(date +\%F).sql.gz` keeps a weekly history. Or let Mediarr run them itself: [scheduled backups](#scheduled-backups) below (#570).
 
-## Built-in backups (admin API)
+## Built-in backups
 
-The server can run `pg_dump` for you (#568). Admin-only routes under
+The server can run `pg_dump` for you (#568). In the web app this is under
+**Settings > Backups**, for admins: make a backup, download or delete one, and
+set the schedule. The same is available as admin-only routes under
 `/api/v1/backups`: `POST /` queues a backup and answers 202 before the dump
 runs, `GET /` lists finished backups, `GET /:name/download` serves a dump,
 `DELETE /:name` removes one, and `GET /status` reports whether a dump is
-running, the outcome of the last attempt (the 202 says nothing about it), and
-storage warnings. Dumps are custom-format (`-Fc`) files in `BACKUP_DIR`, each
+waiting or running, the outcome of the last attempt (the 202 says nothing
+about it), the server's time zone, and storage warnings. The list says with
+`versionMatch` whether a backup comes from an older or newer Mediarr. Dumps are custom-format (`-Fc`) files in `BACKUP_DIR`, each
 with a JSON sidecar manifest holding the version stamps; the compose stack
 mounts the `backups` volume there. The manual `pg_dump` flow above remains
 valid — it is the same tool, and your `.env` is still yours to keep.
@@ -74,8 +77,7 @@ Mediarr can run the built-in backup on a schedule (#570): daily or weekly,
 at a time you choose, keeping the last N — and only those. It is **off by
 default**; nothing runs until an admin turns it on.
 
-Until the settings section (#571) renders it, the schedule is configured
-through the admin API:
+Set it under **Settings > Backups**, or through the admin API:
 
 - `GET /api/v1/backups/settings` — the effective schedule. With nothing
   stored that is the default: off, daily at 03:00, keep 7.

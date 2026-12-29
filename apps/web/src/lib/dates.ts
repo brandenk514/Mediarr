@@ -11,6 +11,15 @@ export function dateTimeText(isoTime: string, language: string): string {
   return new Date(isoTime).toLocaleString(language, { dateStyle: 'long', timeStyle: 'short' });
 }
 
+/** The name of a day of the week, counted from 0 for Sunday: "Sunday". */
+export function weekdayText(day: number, language: string): string {
+  // January 4, 2026 was a Sunday.
+  return new Date(Date.UTC(2026, 0, 4 + day)).toLocaleDateString(language, {
+    weekday: 'long',
+    timeZone: 'UTC',
+  });
+}
+
 /** The UTC calendar day of a moment, as the statistics key it (#260): "2026-12-28". */
 export function utcDayKey(moment: Date): string {
   return moment.toISOString().slice(0, 10);
