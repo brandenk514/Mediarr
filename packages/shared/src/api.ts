@@ -4101,7 +4101,14 @@ export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
 export const PROGRESS_TITLE_TYPE = z.enum(['episode', 'movie', 'album', 'book']);
 export type ProgressTitleType = z.infer<typeof PROGRESS_TITLE_TYPE>;
 
-const RECORDED_AT = z.string().datetime({ offset: true });
+/** In lower case, as the database writes them: the server compares the two. */
+export const PROGRESS_TITLE_ID = z.string().uuid().toLowerCase();
+
+/** Not from before any clock starts at: the database does not hold every year. */
+const RECORDED_AT = z
+  .string()
+  .datetime({ offset: true })
+  .refine((text) => Date.parse(text) >= 0);
 
 /** Up to 24 days, which is what the database holds. */
 const MILLISECONDS = z.number().int().max(2_147_483_647);
@@ -4113,16 +4120,21 @@ const MILLISECONDS = z.number().int().max(2_147_483_647);
  */
 export const PROGRESS_REPORT_REQUEST = z.union([
   z.object({
-    title: z.object({ type: z.enum(['episode', 'movie']), id: z.string().uuid() }),
+    title: z.object({ type: z.enum(['episode', 'movie']), id: PROGRESS_TITLE_ID }),
     positionMs: MILLISECONDS.min(0),
     /** Without it, the length that Mediarr read from the file counts. */
     durationMs: MILLISECONDS.min(1).nullish(),
     recordedAt: RECORDED_AT,
   }),
   z.object({
-    title: z.object({ type: z.literal('book'), id: z.string().uuid() }),
+    title: z.object({ type: z.literal('book'), id: PROGRESS_TITLE_ID }),
     /** In the reader's own terms, such as an EPUB CFI or a page. */
-    place: z.string().min(1).max(2000),
+    place: z
+      .string()
+      .min(1)
+      .max(2000)
+      // The database cannot hold it.
+      .refine((text) => !text.includes('\u0000')),
     /** How far into the book that is, from 0 to 1. */
     fraction: z.number().min(0),
     recordedAt: RECORDED_AT,
@@ -4153,11 +4165,11 @@ export type ProgressReportResponseDto = z.infer<typeof PROGRESS_REPORT_RESPONSE_
 /** POST /progress/played: marks as played, or as not played. */
 export const PROGRESS_PLAYED_REQUEST = z.object({
   title: z.union([
-    z.object({ type: PROGRESS_TITLE_TYPE, id: z.string().uuid() }),
+    z.object({ type: PROGRESS_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
     /** Every episode with a file, of one season or of the whole series. */
     z.object({
       type: z.literal('series'),
-      id: z.string().uuid(),
+      id: PROGRESS_TITLE_ID,
       seasonNumber: z.number().int().min(0).max(100_000).optional(),
     }),
   ]),
@@ -4169,7 +4181,7 @@ export type ProgressPlayedRequest = z.infer<typeof PROGRESS_PLAYED_REQUEST>;
 
 /** POST /progress/not-interested */
 export const PROGRESS_NOT_INTERESTED_REQUEST = z.object({
-  title: z.object({ type: HOME_TITLE_KIND, id: z.string().uuid() }),
+  title: z.object({ type: HOME_TITLE_KIND, id: PROGRESS_TITLE_ID }),
   notInterested: z.boolean(),
 });
 export type ProgressNotInterestedRequest = z.infer<typeof PROGRESS_NOT_INTERESTED_REQUEST>;

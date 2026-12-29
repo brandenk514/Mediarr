@@ -64,19 +64,32 @@ describe('moveTo', () => {
 });
 
 describe('markPlayed', () => {
-  it('drops the position, and leaves a played title as it was', () => {
+  it('drops the position, and keeps when a played title was finished', () => {
     expect(markPlayed(state({ positionMs: 5 }), true, at(20))).toEqual(
       state({ playedAt: at(20), recordedAt: at(20) }),
     );
-    expect(markPlayed(state({ playedAt: at(5) }), true, at(20))).toBeNull();
+    expect(markPlayed(state({ playedAt: at(5) }), true, at(20))).toEqual(
+      state({ playedAt: at(5), recordedAt: at(20) }),
+    );
   });
 
-  it('takes back only what was marked', () => {
+  it('takes back only that it was played', () => {
     expect(markPlayed(state({ playedAt: at(5) }), false, at(20))).toEqual(
       state({ recordedAt: at(20) }),
     );
-    expect(markPlayed(state({ positionMs: 5 }), false, at(20))).toBeNull();
-    expect(markPlayed(null, false, at(20))).toBeNull();
+    expect(markPlayed(state({ positionMs: 5 }), false, at(20))).toEqual(
+      state({ positionMs: 5, recordedAt: at(20) }),
+    );
+  });
+
+  it('beats an update from before, also when it was marked like that already', () => {
+    for (const before of [state({ playedAt: at(5) }), state({ positionMs: 5 }), null]) {
+      for (const played of [true, false]) {
+        const marked = markPlayed(before, played, at(20));
+        expect(moveTo(marked, video(HOUR / 2), at(19))).toBeNull();
+        expect(moveTo(marked, video(HOUR), at(19))).toBeNull();
+      }
+    }
   });
 });
 

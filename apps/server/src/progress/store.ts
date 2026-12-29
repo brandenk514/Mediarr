@@ -1,10 +1,14 @@
 import {
   and,
+  asc,
+  desc,
   eq,
   exists,
+  gt,
   inArray,
   isNotNull,
   lt,
+  max,
   ne,
   notExists,
   or,
@@ -79,7 +83,13 @@ export type ProgressChange =
       at: Date;
       rows: { id: string; before: ProgressState | null }[];
     }
-  | { kind: 'not-interested'; title: FlagTitle; before: Date | null; after: Date | null };
+  | {
+      kind: 'not-interested';
+      title: FlagTitle;
+      at: Date;
+      before: Date | null;
+      after: Date | null;
+    };
 
 /** Runs in the transaction of the change: when it fails, nothing has changed. */
 export type RememberChange = (change: ProgressChange) => Promise<void>;
@@ -89,7 +99,7 @@ export interface ContinueEntry {
   episode: ProgressEpisodeDto | null;
   /** Null for the next episode of a series, when it was never played. */
   state: ProgressState | null;
-  /** When the user last played it, or the next episode was added. */
+  /** When the user last played it, any episode of a series, or the next episode was added. */
   at: Date;
 }
 
@@ -226,11 +236,35 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     return row === undefined ? null : { ...row, seriesId: null };
   }
 
-  /** The same for a change: until it is done, the title cannot be removed. */
+  /**
+   * Those of the titles that exist. Until the change is done, they cannot be
+   * removed. They are locked in id order, as the metadata refresh and the
+   * removal of a series do, so that these can wait for each other but never
+   * deadlock. For the same reason, take all episodes of a change in one call.
+   */
+  async function hold(
+    tx: Tx,
+    type: ProgressTitleType | HomeTitleKind,
+    ids: readonly string[],
+  ): Promise<Set<string>> {
+    const table = TABLES[type];
+    const held = new Set<string>();
+    for (const chunk of chunks([...ids].sort())) {
+      const rows = await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(inArray(table.id, chunk))
+        .orderBy(asc(table.id))
+        .for('key share');
+      for (const row of rows) held.add(row.id);
+    }
+    return held;
+  }
+
+  /** What a change needs to know about its title, which cannot be removed until it is done. */
   async function findAndHold(tx: Tx, title: ProgressTitle | FlagTitle) {
-    const table = TABLES[title.type];
-    await tx.select({ id: table.id }).from(table).where(eq(table.id, title.id)).for('key share');
-    return find(tx, title);
+    const held = await hold(tx, title.type, [title.id]);
+    return held.has(title.id) ? find(tx, title) : null;
   }
 
   async function states(
@@ -300,6 +334,32 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       .values({ userId, [FLAG_COLUMN[title.type]]: title.id, markedAt });
   }
 
+  /** Whether the user has played or marked the title since, or any episode of a series. */
+  async function changedSince(
+    tx: Tx,
+    userId: string,
+    { type, id }: FlagTitle,
+    at: Date,
+  ): Promise<boolean> {
+    const ofTitle =
+      type === 'series'
+        ? inArray(
+            titleProgress.episodeId,
+            tx
+              .select({ id: tvEpisodes.id })
+              .from(tvEpisodes)
+              .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+              .where(eq(tvSeasons.seriesId, id)),
+          )
+        : eq(titleProgress[PROGRESS_COLUMN[type]], id);
+    const [row] = await tx
+      .select({ id: titleProgress.id })
+      .from(titleProgress)
+      .where(and(eq(titleProgress.userId, userId), gt(titleProgress.recordedAt, at), ofTitle))
+      .limit(1);
+    return row !== undefined;
+  }
+
   function flagOf(title: ProgressTitle, seriesId: string | null): FlagTitle {
     if (title.type !== 'episode') return { type: title.type, id: title.id };
     return { type: 'series', id: seriesId! };
@@ -338,8 +398,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     const rows = await tx
       .select({ id: tvEpisodes.id })
       .from(tvEpisodes)
-      .where(and(eq(tvEpisodes.seasonId, seasonId), ne(tvEpisodes.id, episodeId), or(...same)))
-      .for('key share');
+      .where(and(eq(tvEpisodes.seasonId, seasonId), ne(tvEpisodes.id, episodeId), or(...same)));
     return rows.map((row) => row.id);
   }
 
@@ -367,12 +426,17 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           played ? tvEpisodeHasFile() : undefined,
         ),
       )
+      // In the order of `hold`, which says why.
+      .orderBy(asc(tvEpisodes.id))
       .for('key share', { of: tvEpisodes });
     if (episodes.length === 0) return 'no_file';
     return { type: 'episode', ids: episodes.map((row) => row.id) };
   }
 
-  /** With `seriesId`, of that one, also when the user is not interested in it. */
+  /**
+   * Per series, the unfinished episode played last. With `seriesId`, of that
+   * one, also when the user is not interested in it.
+   */
   async function startedEpisodes(userId: string, seriesId?: string): Promise<ContinueEntry[]> {
     const rows = await db
       .select({ seriesId: tvSeasons.seriesId, episode: EPISODE, state: STATE })
@@ -398,13 +462,45 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
               )
             : eq(tvSeasons.seriesId, seriesId),
         ),
+      )
+      // Marking a series gives its episodes the same time: then the first one, specials last.
+      .orderBy(
+        desc(titleProgress.recordedAt),
+        sql`${tvSeasons.seasonNumber} = 0`,
+        asc(tvSeasons.seasonNumber),
+        EPISODE_ORDER,
+        EPISODE_TEXT,
       );
-    return rows.map((row) => ({
-      title: { type: 'series', id: row.seriesId },
-      episode: row.episode,
-      state: row.state,
-      at: row.state.recordedAt,
-    }));
+    const started = new Map<string, ContinueEntry>();
+    for (const { seriesId: id, episode, state } of rows) {
+      if (started.has(id)) continue;
+      started.set(id, { title: { type: 'series', id }, episode, state, at: state.recordedAt });
+    }
+    // The episode can be an old one, while the user went on with others.
+    for (const { id, at } of await lastFinished(userId, [...started.keys()])) {
+      const entry = started.get(id);
+      if (entry !== undefined && at !== null && at > entry.at) entry.at = at;
+    }
+    return [...started.values()];
+  }
+
+  /** When the user last finished an episode of each series, specials included. */
+  async function lastFinished(
+    userId: string,
+    seriesIds: readonly string[],
+  ): Promise<{ id: string; at: Date | null }[]> {
+    const found = await Promise.all(
+      chunks(seriesIds).map((chunk) =>
+        db
+          .select({ id: tvSeasons.seriesId, at: max(titleProgress.playedAt) })
+          .from(titleProgress)
+          .innerJoin(tvEpisodes, eq(tvEpisodes.id, titleProgress.episodeId))
+          .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+          .where(and(eq(titleProgress.userId, userId), inArray(tvSeasons.seriesId, chunk)))
+          .groupBy(tvSeasons.seriesId),
+      ),
+    );
+    return found.flat();
   }
 
   /**
@@ -495,7 +591,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       nextEpisodes(userId, seriesId),
     ]);
     const entries = new Map<string, ContinueEntry>();
-    for (const entry of [...started.sort(latestFirst), ...next]) {
+    for (const entry of [...started, ...next]) {
       if (!entries.has(entry.title.id)) entries.set(entry.title.id, entry);
     }
     return [...entries.values()];
@@ -563,20 +659,22 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
   return {
     report: (userId, title, reported, recordedAt) =>
       asUser(userId, async (tx) => {
-        const known = await findAndHold(tx, title);
-        if (known === null) return null;
         let position = reported;
         if ('positionMs' in position && position.durationMs === null) {
           position = { ...position, durationMs: await fileDuration(tx, title) };
         }
+        const isEnd = title.type === 'episode' && isPlayedAt(position);
+        const inSameFile = isEnd ? await episodesInSameFile(tx, title.id) : [];
+        const held = await hold(tx, title.type, [title.id, ...inSameFile]);
+        const known = held.has(title.id) ? await find(tx, title) : null;
+        if (known === null) return null;
         // Also when a newer position is there already: it was played after all.
         const flag = flagOf(title, known.seriesId);
         await tx
           .delete(titleNotInterested)
           .where(and(isFlag(userId, flag), lt(titleNotInterested.markedAt, recordedAt)));
 
-        const isEnd = title.type === 'episode' && isPlayedAt(position);
-        const others = isEnd ? await episodesInSameFile(tx, title.id) : [];
+        const others = inSameFile.filter((id) => held.has(id));
         const before = await states(tx, userId, title.type, [title.id, ...others]);
         const own = moveTo(before.get(title.id) ?? null, position, recordedAt);
         if (own === null) return { applied: false, state: before.get(title.id) ?? null };
@@ -599,8 +697,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         const changed = ids.flatMap((id) => {
           const old = before.get(id) ?? null;
           if (recordedAt !== null && old !== null && recordedAt <= old.recordedAt) return [];
-          const state = markPlayed(old, played, at);
-          return state === null ? [] : [{ id, before: old, state }];
+          return [{ id, before: old, state: markPlayed(old, played, at) }];
         });
         await write(tx, userId, type, changed);
         const rows = changed.map(({ id, before: old }) => ({ id, before: old }));
@@ -614,9 +711,10 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       const outcome = await asUser(userId, async (tx) => {
         if ((await findAndHold(tx, title)) === null) return 'not_found' as const;
         const before = await flaggedAt(tx, userId, title);
-        const after = notInterested ? new Date() : null;
+        const at = new Date();
+        const after = notInterested ? at : null;
         await writeFlag(tx, userId, title, after);
-        await remember({ kind: 'not-interested', title, before, after });
+        await remember({ kind: 'not-interested', title, at, before, after });
         return 'done' as const;
       });
       return outcome ?? 'not_found';
@@ -625,20 +723,24 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     async undo(userId, change) {
       await asUser(userId, async (tx) => {
         if (change.kind === 'not-interested') {
-          const { title, before, after } = change;
+          const { title, at, before, after } = change;
           // Deleted in the meantime: nothing to put back.
           if ((await findAndHold(tx, title)) === null) return;
           const current = await flaggedAt(tx, userId, title);
-          if (current?.getTime() === after?.getTime()) await writeFlag(tx, userId, title, before);
+          if (current?.getTime() !== after?.getTime()) return;
+          // Playing a title ends the flag, so do not bring it back after that.
+          if (before !== null && (await changedSince(tx, userId, title, at))) return;
+          await writeFlag(tx, userId, title, before);
           return;
         }
         const { type, at, rows } = change;
-        const current = await states(
+        // Without those that were removed in the meantime.
+        const held = await hold(
           tx,
-          userId,
           type,
           rows.map((row) => row.id),
         );
+        const current = await states(tx, userId, type, [...held]);
         const untouched = rows.filter(
           (row) => current.get(row.id)?.recordedAt.getTime() === at.getTime(),
         );

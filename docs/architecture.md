@@ -269,7 +269,8 @@ enqueues the affected module's regrade job.
 
 `/api/v1/progress` remembers what each user watched and read (#607). It belongs
 to Mediarr's own episode, movie, album or book and not to a file, so it survives
-a rescan and a better file.
+a rescan and a better file. When an import finds the files of a book or an album
+to be of another one and deletes the old title, the progress moves to the new one.
 
 | Route | What it does |
 |---|---|
@@ -284,10 +285,12 @@ a rescan and a better file.
   more. When a file holds several episodes, all of them count as played.
 - **Several devices:** each update says when it was recorded, and one that is
   older than what is stored is ignored. A time in the future counts as now.
+  Marking a title by hand counts as an update too, also when it changes nothing.
 - **To continue**, a series has its unfinished episode, or else the first one
   not played after the episode finished last. While that one has no file, the
   series is left out, even if a later episode is there. Specials are not part of
-  the order.
+  the order. The series takes its place in the list from what was played last,
+  also when that is not the unfinished episode.
 - **Not interested** also keeps a title from being featured on Home. The position
   is kept. Playing the title again ends it; a new episode does not.
 - **Undo** works for an hour. It leaves alone what was played in the meantime.

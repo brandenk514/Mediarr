@@ -3,10 +3,12 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import cookieParser from 'cookie-parser';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { createBooksImportStore, runBooksImport } from '@mediarr/module-books';
+import { createMusicImportStore, runMusicImport } from '@mediarr/module-music';
 import { replaceSeriesTmdbId } from '@mediarr/module-tv';
 import type {
   ProgressContinueDto,
@@ -86,6 +88,7 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     await db.delete(schema.musicArtists);
     await db.delete(schema.bookAuthors);
     await db.delete(schema.rootFolders);
+    await db.delete(schema.mediaServers);
     const users = await db
       .insert(schema.users)
       .values([
@@ -204,6 +207,42 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     return file!.id;
   }
 
+  /** Resolves when a statement of a request waits for a lock of the test's transaction. */
+  async function untilOneWaits() {
+    for (let i = 0; i < 200; i++) {
+      const [row] = await db.execute<{ waiting: boolean }>(
+        sql`select exists (select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock') as waiting`,
+      );
+      if (row?.waiting === true) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('no statement waits for a lock');
+  }
+
+  /** A media server item, as the walker leaves it. */
+  async function addItem(moduleId: 'books' | 'music', title: string, filePath: string) {
+    const [mediaServer] = await db
+      .insert(schema.mediaServers)
+      .values({ name: 'Server', type: 'jellyfin', url: 'http://server' })
+      .returning();
+    const contentType = moduleId === 'books' ? 'book' : 'audio';
+    const [library] = await db
+      .insert(schema.mediaLibraries)
+      .values({ mediaServerId: mediaServer!.id, externalId: '1', name: 'x', contentType, moduleId })
+      .returning();
+    const [item] = await db
+      .insert(schema.mediaItems)
+      .values({
+        ...{ mediaLibraryId: library!.id, externalId: '1', contentType, title },
+        details: { filePath, episodeNumber: 1 },
+      })
+      .returning();
+    return item!.id;
+  }
+  const editItem = (id: string, set: Partial<typeof schema.mediaItems.$inferInsert>) =>
+    db.update(schema.mediaItems).set(set).where(eq(schema.mediaItems.id, id));
+
   describe('saving a position', () => {
     it('remembers where each user stopped, apart from everyone else', async () => {
       const film = await addMovie();
@@ -283,6 +322,20 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       });
       await read(0.95, ago(1));
       expect(await titleOf(anna, 'book', book!.id)).toMatchObject({ place: null, played: true });
+      // Closer to 0 than the database can hold: that is the cover.
+      expect(await read(1e-50, ago(0))).toMatchObject({
+        ...{ status: 200, body: { applied: true, state: { place: null, progress: null } } },
+      });
+    });
+
+    it('knows a title by its id in capitals too', async () => {
+      const film = await addMovie();
+      await watch(anna, ['movie', film], 0.5, ago(10));
+      const late = await watch(anna, ['movie', film.toUpperCase()], 0.2, ago(60));
+      expect(late).toMatchObject({ status: 200, body: { applied: false } });
+      expect(await titleOf(anna, 'movie', film.toUpperCase())).toMatchObject({
+        positionMs: HOUR / 2,
+      });
     });
 
     it('refuses what makes no sense', async () => {
@@ -295,6 +348,9 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
         { recordedAt: 'yesterday' },
         { title: { type: 'album', id: film } },
         { title: { type: 'movie', id: '7' } },
+        // Postgres does not know this year.
+        { recordedAt: '0000-01-01T00:00:00Z' },
+        { title: { type: 'book', id: film }, fraction: 0.5, place: 'a\u0000b' },
       ]) {
         const res = await call(anna, 'POST', '', { ...good, ...wrong });
         expect(res, JSON.stringify(wrong)).toEqual({
@@ -364,6 +420,17 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       await watch(anna, show.episode('1x1'), 1, ago(15));
       await watch(anna, show.episode('0x2'), 1, ago(10));
       expect(await toContinue(anna)).toEqual(['Show 1x2']);
+    });
+
+    it('counts a series from what was played last, not from an old unfinished episode', async () => {
+      const film = await addMovie();
+      const show = await addSeries('Show', { 0: ['1'], 1: ['1', '2'] });
+      await watch(anna, show.episode('0x1'), 0.1, ago(90));
+      await watch(anna, ['movie', film], 0.5, ago(50));
+      expect(await toContinue(anna)).toEqual(['Film', 'Show 0x1']);
+      await watch(anna, show.episode('1x1'), 1, ago(10));
+      expect(await toContinue(anna)).toEqual(['Show 0x1', 'Film']);
+      expect(await toContinue(anna, '?limit=1')).toEqual(['Show 0x1']);
     });
 
     it('waits for a missing episode in between', async () => {
@@ -446,6 +513,47 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect(await titleOf(anna, 'movie', film)).toMatchObject({ played: true, positionMs: null });
     });
 
+    it('holds against an update from before, also for what was marked like that already', async () => {
+      const show = await addSeries('Show', { 1: ['1', '2'] });
+      await watch(anna, show.episode('1x1'), 1, ago(60));
+      await mark(anna, { type: 'series', id: show.id });
+      expect((await watch(anna, show.episode('1x1'), 0.4, ago(30))).body.applied).toBe(false);
+      expect(await toContinue(anna)).toEqual([]);
+
+      await db.delete(schema.tvSeries);
+      const other = await addSeries('Other', { 1: ['1'] });
+      await mark(anna, { type: 'series', id: other.id }, false);
+      expect((await watch(anna, other.episode('1x1'), 1, ago(30))).body.applied).toBe(false);
+      expect((await seriesOf(anna, other.id)).episodes).toEqual([]);
+    });
+
+    it('takes its locks in the order of the metadata refresh', async () => {
+      const show = await addSeries('Show', { 1: [] });
+      const [season] = await db.select().from(schema.tvSeasons);
+      const [low, high] = [`0${randomUUID().slice(1)}`, `f${randomUUID().slice(1)}`];
+      // The table has them the other way round.
+      for (const [id, episodeNumber] of [[high, '1'], [low, '2']] as const) {
+        const filePath = '/tv/both.mkv';
+        await db.insert(schema.tvEpisodes).values({ id, seasonId: season!.id, episodeNumber, filePath });
+      }
+      const lock = (tx: Pick<MediarrDb, 'select'>, id: string) =>
+        tx.select().from(schema.tvEpisodes).where(eq(schema.tvEpisodes.id, id)).for('update');
+      for (const request of [
+        () => call(anna, 'POST', '/played', { title: { type: 'series', id: show.id }, played: false }),
+        // It ends both episodes of the file.
+        () => watch(anna, ['episode', high], 1),
+      ]) {
+        const answer = await db.transaction(async (tx) => {
+          await lock(tx, low);
+          const waiting = request();
+          await untilOneWaits();
+          await lock(tx, high);
+          return { waiting };
+        });
+        expect((await answer.waiting).status).toBe(200);
+      }
+    });
+
     it('from a device that was offline does not beat newer progress', async () => {
       const film = await addMovie();
       await watch(anna, ['movie', film], 0.5, ago(10));
@@ -506,6 +614,19 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect([await undo(anna, marked), await undo(anna, flagged)]).toEqual([204, 204]);
     });
 
+    it('copes with a title that is being removed', async () => {
+      const film = await addMovie();
+      await watch(anna, ['movie', film], 0.5, ago(10));
+      const id = await mark(anna, { type: 'movie', id: film });
+      const { waiting } = await db.transaction(async (tx) => {
+        await tx.delete(schema.movies).where(eq(schema.movies.id, film));
+        const answer = undo(anna, id);
+        await untilOneWaits();
+        return { waiting: answer };
+      });
+      expect(await waiting).toBe(204);
+    });
+
     it('changes nothing when Undo could not be offered', async () => {
       const film = await addMovie();
       const store = createProgressStore(db);
@@ -563,6 +684,23 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       await undo(anna, cleared);
       expect(await toContinue(anna)).toEqual([]);
     });
+
+    it('does not come back with Undo after the title was played', async () => {
+      const film = await addMovie();
+      const show = await addSeries('Show', { 1: ['1'] });
+      for (const [type, id, video] of [
+        ['movie', film, ['movie', film]],
+        ['series', show.id, show.episode('1x1')],
+      ] as [string, string, [Video, string]][]) {
+        await notInterested(anna, type, id);
+        const cleared = await notInterested(anna, type, id, false);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await watch(anna, video, 0.5);
+        expect(await undo(anna, cleared)).toBe(204);
+        expect(await titleOf(anna, ...video)).toMatchObject({ notInterested: false });
+      }
+      expect(await toContinue(anna)).toEqual(['Show 1x1', 'Film']);
+    });
   });
 
   it('goes with the user, and with the title', async () => {
@@ -581,6 +719,76 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     expect(await db.select().from(schema.titleNotInterested)).toEqual([]);
     // A request of someone who was just deleted.
     expect((await watch(anna, ['movie', other], 0.6)).status).toBe(404);
+  });
+
+  describe('when an import finds the files to be of another title', () => {
+    const books = () => db.select().from(schema.bookBooks);
+    const path = '/books/Bram Stoker/Dracula/Bram Stoker - Dracula.epub';
+    const read = (user: string, id: string, fraction: number, recordedAt: string) =>
+      call(user, 'POST', '', { title: { type: 'book', id }, place: 'p', fraction, recordedAt });
+
+    it('takes the progress in a book along', async () => {
+      const item = await addItem('books', 'Dracula', path);
+      const store = createBooksImportStore(db);
+      await runBooksImport(store);
+      const [old] = await books();
+      await read(anna, old!.id, 0.6, ago(20));
+      await notInterested(ben, 'book', old!.id);
+      await editItem(item, { title: 'Dracula (Annotated)' });
+      expect((await runBooksImport(store)).booksPruned).toBe(1);
+      const [now] = await books();
+      expect(now!.id).not.toBe(old!.id);
+      expect(await titleOf(anna, 'book', now!.id)).toMatchObject({ place: 'p', progress: 0.6 });
+      expect(await titleOf(ben, 'book', now!.id)).toMatchObject({ notInterested: true });
+      expect(await toContinue(anna)).toEqual(['Dracula (Annotated)']);
+    });
+
+    it('takes it along from a book whose item was added again', async () => {
+      await addItem('books', 'Dracula', path);
+      const store = createBooksImportStore(db);
+      await runBooksImport(store);
+      const [old] = await books();
+      await read(anna, old!.id, 0.6, ago(20));
+      await db.delete(schema.mediaServers);
+      await addItem('books', 'Dracula (Annotated)', path);
+      expect((await runBooksImport(store)).booksPruned).toBe(1);
+      expect(await toContinue(anna)).toEqual(['Dracula (Annotated)']);
+    });
+
+    it('keeps the newer progress of a user who has both', async () => {
+      const item = await addItem('books', 'Dracula', path);
+      const store = createBooksImportStore(db);
+      await runBooksImport(store);
+      const [old] = await books();
+      const [other] = await db
+        .insert(schema.bookBooks)
+        .values({ authorId: old!.authorId, title: 'Dracula (Annotated)' })
+        .returning();
+      await read(anna, old!.id, 0.6, ago(20));
+      await read(anna, other!.id, 0.1, ago(50));
+      await read(ben, old!.id, 0.6, ago(50));
+      await read(ben, other!.id, 0.1, ago(20));
+      await editItem(item, { title: other!.title });
+      await runBooksImport(store);
+      expect((await books()).map((book) => book.id)).toEqual([other!.id]);
+      expect(await titleOf(anna, 'book', other!.id)).toMatchObject({ progress: 0.6 });
+      expect(await titleOf(ben, 'book', other!.id)).toMatchObject({ progress: 0.1 });
+    });
+
+    it('takes the marks of an album along', async () => {
+      const item = await addItem('music', 'Taxman', '/music/Band - Old - 01 - Taxman.mp3');
+      const store = createMusicImportStore(db);
+      await runMusicImport(store);
+      const [old] = await db.select().from(schema.musicAlbums);
+      await mark(anna, { type: 'album', id: old!.id });
+      await editItem(item, {
+        details: { filePath: '/music/Band - New - 01 - Taxman.mp3', episodeNumber: 1 },
+      });
+      expect((await runMusicImport(store)).albumsPruned).toBe(1);
+      const [now] = await db.select().from(schema.musicAlbums);
+      expect(now!.title).toBe('New');
+      expect(await titleOf(anna, 'album', now!.id)).toMatchObject({ played: true });
+    });
   });
 
   it('keeps the progress of the episodes that stay when a match is replaced', async () => {

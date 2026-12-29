@@ -8,13 +8,14 @@ import {
   PROGRESS_REPORT_RESPONSE_DTO,
   PROGRESS_SERIES_DTO,
   PROGRESS_TITLE_DTO,
+  PROGRESS_TITLE_ID,
   PROGRESS_TITLE_TYPE,
   PROGRESS_UNDO_DTO,
 } from '@mediarr/shared';
 import type { SessionData } from '../auth/sessions.js';
 import { ProgressError, type ProgressService } from './service.js';
 
-const ID = z.object({ id: z.string().uuid() });
+const ID = z.object({ id: PROGRESS_TITLE_ID });
 const TITLE = ID.extend({ type: PROGRESS_TITLE_TYPE });
 const UNDO = z.object({ undoId: z.string().uuid() });
 const CONTINUE_QUERY = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) });
