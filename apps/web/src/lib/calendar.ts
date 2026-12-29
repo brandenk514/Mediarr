@@ -98,10 +98,20 @@ function toRelease(key: string, first: CalendarItemDto, items: CalendarItemDto[]
   };
 }
 
+/** By season, with the specials last, then by number. That is text: "10", or "5-6" for two in one. */
+function byEpisode(a: CalendarItemDto, b: CalendarItemDto): number {
+  const season = ({ seasonNumber }: CalendarItemDto) => seasonNumber || Number.MAX_SAFE_INTEGER;
+  return (
+    season(a) - season(b) ||
+    (a.episodeNumber ?? '').localeCompare(b.episodeNumber ?? '', 'en', { numeric: true })
+  );
+}
+
 /**
  * The releases of each day, in the order of the API. It answers one entry per
  * episode, per edition of a book and per release date of a movie; here the
- * entries of one title share a release.
+ * entries of one title share a release. Only the episodes of a series are
+ * sorted again: the API has those of one day by their id, which is random.
  */
 export function releasesByDay(items: CalendarItemDto[]): Map<string, Release[]> {
   const days = new Map<string, Map<string, CalendarItemDto[]>>();
@@ -114,9 +124,11 @@ export function releasesByDay(items: CalendarItemDto[]): Map<string, Release[]> 
   return new Map(
     [...days].map(([date, titles]) => [
       date,
-      [...titles].flatMap(([key, [first, ...others]]) =>
-        first === undefined ? [] : [toRelease(key, first, [first, ...others])],
-      ),
+      [...titles].flatMap(([key, entries]) => {
+        const sorted = entries[0]?.mediaType === 'tv' ? [...entries].sort(byEpisode) : entries;
+        const [first] = sorted;
+        return first === undefined ? [] : [toRelease(key, first, sorted)];
+      }),
     ]),
   );
 }

@@ -64,6 +64,25 @@ describe('the releases of a day', () => {
     ]);
   });
 
+  it('puts the episodes of a series in order, with specials last', () => {
+    // The API sorts the episodes of one day by their id, which is random.
+    const releases = only([
+      calendarEpisode('one', '10', day),
+      calendarEpisode('one', '1', day, { id: 'special', seasonNumber: 0 }),
+      calendarEpisode('one', '1', day, { id: 'next-season', seasonNumber: 2 }),
+      calendarEpisode('one', '5-6', day),
+      calendarEpisode('one', '9', day),
+    ]);
+    expect(separateEpisodes(releases).map(({ getId }) => getId)).toEqual([
+      'one-5-6',
+      'one-9',
+      'one-10',
+      'next-season',
+      'special',
+    ]);
+    expect(releases[0]?.to).toBe('/tv/series/one?season=1');
+  });
+
   it('shows a book with two editions once, and as there when one of them is', () => {
     const edition = { mediaType: 'book', bookId: 'book-1', date: day } as const;
     const releases = only([

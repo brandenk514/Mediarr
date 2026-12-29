@@ -136,6 +136,26 @@ describe('the grid', () => {
     expect(day.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('moves the focus for a pick only, not when the picked day shows again', async () => {
+    // Without a book, so that the picked day is gone under Books.
+    const user = show([...NEW_YEAR.slice(0, 3), calendarEpisode('Space Patrol', '22', '2027-01-25')]);
+    await user.click(await screen.findByRole('button', { name: /^Friday, January 1: Robin Hood/ }));
+    expect(screen.getByRole('heading', { name: /^Friday, January 1 / })).toHaveFocus();
+
+    // Other weeks, another view and another media type, each there and back.
+    for (const [away, back] of [['Later', 'Earlier'], ['List', 'Month'], ['Books', 'Everything']] as const) {
+      await user.click(screen.getByRole('button', { name: away }));
+      if (away === 'Later') await dayBelow(/^Monday, January 25/);
+      await user.click(screen.getByRole('button', { name: back }));
+      await dayBelow(/^Friday, January 1 3 releases$/);
+      expect(screen.getByRole('button', { name: back })).toHaveFocus();
+    }
+
+    // The same release once more is a pick again.
+    await user.click(screen.getByRole('button', { name: /^Friday, January 1: Robin Hood/ }));
+    expect(screen.getByRole('heading', { name: /^Friday, January 1 / })).toHaveFocus();
+  });
+
   it('joins the episodes of a series, and lists them one by one below', async () => {
     show([
       calendarEpisode('Robin Hood', '7', '2026-12-29', { status: 'in_library' }),
@@ -218,6 +238,16 @@ describe('the missing episodes', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search missing episodes' }), 'harry');
     await waitFor(() => expect(url()).toBe('/calendar?from=2027-01-24&type=tv&q=harry'));
     expect(api.tvMissing).toHaveBeenLastCalledWith({ q: 'harry', limit: 50, offset: 0 });
+  });
+
+  it('do not undo what was chosen while the search waited for the typing to rest', async () => {
+    const user = show([]);
+    await user.type(await screen.findByRole('searchbox', { name: 'Search missing episodes' }), 'harry');
+    await user.click(screen.getByRole('button', { name: 'Later' }));
+    await user.click(screen.getByRole('button', { name: 'Movies' }));
+    // Still within the pause.
+    expect(url()).toBe('/calendar?from=2027-01-24&type=movie');
+    await waitFor(() => expect(url()).toBe('/calendar?from=2027-01-24&type=movie&q=harry'));
   });
 });
 

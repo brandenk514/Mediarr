@@ -9,6 +9,12 @@ export function ListSearch({ label }: { label: string }) {
   const isCovered = useIsCovered();
   const [text, setText] = useState(q);
   const lastSent = useRef(q);
+  // The pause outlasts renders, and the rest of the address can change
+  // meanwhile. An older `setQ` would bring back what it was.
+  const latestSetQ = useRef(setQ);
+  useEffect(() => {
+    latestSetQ.current = setQ;
+  });
 
   // Back, Forward and links change the search from outside. Our own update
   // arriving late must not undo what was typed since.
@@ -21,7 +27,7 @@ export function ListSearch({ label }: { label: string }) {
   function send(value: string) {
     if (value === lastSent.current) return;
     lastSent.current = value;
-    setQ(value);
+    latestSetQ.current(value);
   }
 
   useEffect(() => {

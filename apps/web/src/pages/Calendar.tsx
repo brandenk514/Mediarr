@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../components/Button';
@@ -42,27 +42,19 @@ function PickedDay({
   today,
   releases,
   picked,
+  headingRef,
 }: {
   day: string;
   today: string;
   releases: Release[];
   /** Null until the user picks something. */
   picked: Picked | null;
+  headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const { t } = useTranslation();
   const dayName = useDayName(today);
-  const sectionRef = useRef<HTMLElement>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-
-  // The day opens below the grid, maybe out of sight and many Tab stops away.
-  useEffect(() => {
-    if (picked === null) return;
-    headingRef.current?.focus({ preventScroll: true });
-    sectionRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [picked]);
-
   return (
-    <section ref={sectionRef} className="scroll-my-4 rounded-lg bg-surface px-5 pt-4 pb-3">
+    <section className="scroll-my-4 rounded-lg bg-surface px-5 pt-4 pb-3">
       <h2
         ref={headingRef}
         tabIndex={-1}
@@ -111,6 +103,17 @@ export default function Calendar() {
   const { start, view } = choice;
   const end = addDays(start, WINDOW_DAYS - 1);
   const [lastPicked, setPicked] = useState<Picked | null>(null);
+  const dayHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  // The day opens below the grid, maybe out of sight and many Tab stops away.
+  // Only for a pick: a picked day that shows again, such as after a look at
+  // other weeks, must leave the focus where it is.
+  useEffect(() => {
+    if (lastPicked === null) return;
+    const heading = dayHeadingRef.current;
+    heading?.focus({ preventScroll: true });
+    heading?.closest('section')?.scrollIntoView?.({ block: 'nearest' });
+  }, [lastPicked]);
 
   const visibility = useQuery({ queryKey: ['module-visibility'], queryFn: api.moduleVisibility });
   const hidden = visibility.data?.hidden ?? [];
@@ -230,6 +233,7 @@ export default function Calendar() {
               today={today}
               releases={days.get(shownDay) ?? []}
               picked={picked}
+              headingRef={dayHeadingRef}
             />
           )}
         </>
