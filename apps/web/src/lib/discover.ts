@@ -8,6 +8,7 @@ import type {
 } from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { dateText, utcDayKey } from './dates';
+import { errorCode } from './error-text';
 import { kindText, titleAddress } from './titles';
 
 /** Discover (#342): titles from TMDB, whether they are in the library or not. */
@@ -39,9 +40,12 @@ export function discoverAddress({ type, tmdbId, libraryId }: DiscoverTitleDto): 
     : titleAddress(type, libraryId);
 }
 
-/** The server has no TMDB key, so trying again won't help. */
+/**
+ * The server has no TMDB key, so trying again won't help. The status alone
+ * doesn't tell: a proxy answers 503 as well, while the server restarts.
+ */
 export function isUnconfigured(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 503;
+  return error instanceof ApiError && errorCode(error) === 'provider_not_configured';
 }
 
 function retry(failures: number, error: Error): boolean {

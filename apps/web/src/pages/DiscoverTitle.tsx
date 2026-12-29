@@ -53,7 +53,10 @@ export default function DiscoverTitle({
   const { id = '' } = useParams<{ id: string }>();
   const { state } = useLocation() as { state: unknown };
   const detail = useDiscoverTitle(type, id);
-  const title = detail.data;
+  // What was loaded before can name a library title that has another match by
+  // now, so only a fresh answer may lead there.
+  const isFresh = detail.isFetchedAfterMount && detail.isSuccess;
+  const title = isFresh || detail.data?.libraryId === null ? detail.data : undefined;
 
   const isHidden = useShownTypes()?.includes(type) === false;
   useEffect(() => {
