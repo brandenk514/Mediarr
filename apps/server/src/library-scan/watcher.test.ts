@@ -80,6 +80,16 @@ async function nap(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Waits for a condition a deferred scan eventually meets, with a deadline
+ * so a stuck watcher fails the test instead of hanging the suite. */
+async function waitFor(condition: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error('condition was not met in time');
+    await nap(10);
+  }
+}
+
 async function harness(
   options: { quietMs?: number; scanUnits?: Partial<Record<RootFolderModule, ScanUnitRule>> } = {},
 ) {
@@ -193,6 +203,65 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await settle();
     expect(h.trigger.scanFolder).toHaveBeenCalledOnce();
     expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+  });
+
+  it('waits for a folder that just appeared to be quiet before scanning it or the folder above (#647)', async () => {
+    // The acceptance: a film copied into a folder that just appeared is not
+    // read half-finished — the folder gets its watch at once, the copy feeds
+    // the debounce, and the root's scan waits for the quiet below it.
+    const dir = await tempTree();
+    const movie = join(dir, 'Slow Movie (2026)');
+    await mkdir(movie);
+    const h = await harness({ quietMs: 100 });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await h.watcher.setEnabled(true);
+    // The folder appears while the copy is about to start.
+    h.watches.get(dir)?.emit('Slow Movie (2026)');
+    for (let i = 0; i < 50 && !h.watches.has(movie); i++) await nap(5);
+    expect(h.watches.has(movie)).toBe(true);
+    // The copy runs: chunks arrive faster than the quiet period ends.
+    const filling = h.watches.get(movie);
+    filling?.emit('Slow Movie (2026).mkv');
+    await nap(30);
+    filling?.emit('Slow Movie (2026).mkv');
+    await nap(30);
+    filling?.emit('Slow Movie (2026).mkv');
+    // Nothing is scanned while the copy runs: the folder is not quiet, and
+    // the root's scan waits for the folder below it.
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    // The copy finishes: the folder is scanned once it is quiet…
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
+    expect(h.trigger.scanFolder).toHaveBeenCalledOnce();
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Slow Movie (2026)');
+    // …and the root's scan follows it, covering whatever the copy left
+    // above the film's folder.
+    await waitFor(() => h.trigger.scan.mock.calls.length > 0);
+    expect(h.trigger.scan).toHaveBeenCalledOnce();
+    expect(h.trigger.scan).toHaveBeenCalledWith(ROOT_ID);
+    expect(h.trigger.scanFolder.mock.invocationCallOrder[0] ?? 0).toBeLessThan(
+      h.trigger.scan.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('waits for a folder below a change before scanning the folder itself', async () => {
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show', 'Season 01'), { recursive: true });
+    const h = await harness({ quietMs: 100 });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    // A loose file in the series folder and one in the season folder, the
+    // season's collected first: its scan goes first, and the series folder's
+    // scan waits for the quiet below it instead of reading the episode
+    // half-finished (#647). A sibling or an ancestor never holds a scan.
+    h.watches.get(join(dir, 'Show', 'Season 01'))?.emit('e01.mkv');
+    await nap(30);
+    h.watches.get(join(dir, 'Show'))?.emit('Show - promo.mkv');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show/Season 01');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 1);
+    expect(h.trigger.scanFolder).toHaveBeenNthCalledWith(2, ROOT_ID, 'Show');
+    expect(h.trigger.scan).not.toHaveBeenCalled();
   });
 
   it('scans the whole root folder for a change at its top', async () => {

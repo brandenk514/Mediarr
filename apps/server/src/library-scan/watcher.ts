@@ -24,11 +24,12 @@ import type { ScanRootFolder } from './store.js';
  * remembered for a while, so they do not start a second scan of the folder
  * they landed in — the import asks for that one itself (#639).
  *
- * Directories are watched as they are found: a folder that appears gets its
- * own watch once the folder it landed in has been scanned, and the scan of
- * that folder covers whatever changed in the meantime. Symlinks to folders
- * are not followed into — a symlinked media mount is a valid root folder
- * (#604), and what is below one is the schedule's to find.
+ * Directories are watched as they appear: a folder named by a change gets
+ * its own watch at once, so a copy that fills it feeds the debounce, and
+ * the scan of the folder above it waits for that quiet — a film copied into
+ * a folder that just appeared is not read half-finished (#647). Symlinks to
+ * folders are not followed into — a symlinked media mount is a valid root
+ * folder (#604), and what is below one is the schedule's to find.
  */
 
 /** How long a folder must be quiet before its scan is queued (#647). */
@@ -229,13 +230,14 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     let full: string | null = null;
     if (filename !== null) {
       full = join(dir, filename);
-      // An import's own placement does not start a second scan (#647) — but
-      // a folder it named is watched from now on: the note keeps the
-      // import's scan out, never the watching of what comes after it.
-      if (isOwnWrite(full)) {
-        void watchNewFolders(root, generation, [full]);
-        return;
-      }
+      // Every named change gets its folder checked at once: a folder that
+      // appeared is watched before the first file lands in it, so a copy
+      // that is still running feeds the debounce its own quiet (#647) — and
+      // the scan of the folder above then waits for that quiet instead of
+      // reading the file half-finished. The note keeps an import's own
+      // writes out of the scan, never out of the watching.
+      void watchNewFolders(root, generation, [full]);
+      if (isOwnWrite(full)) return;
     }
     const unit = unitOf(root.moduleId, relativeTo(root.path, dir));
     const key = `${root.id}\u0000${unit}`;
@@ -250,6 +252,22 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     if (full !== null) entry.paths.add(full);
   }
 
+  /** Whether a folder below `unit` is still collecting changes (#647): a
+   * scan of `unit` would read what is still arriving there, so it waits for
+   * the quiet below first and runs after it — the scan of the folder below
+   * covers what landed, and this one then covers the rest. The root folder
+   * waits for every pending folder below it; a scan is never held by a
+   * sibling or an ancestor, so the waits always end. */
+  function isDeferred(rootId: string, unit: string): boolean {
+    for (const entryKey of pending.keys()) {
+      if (!entryKey.startsWith(`${rootId}\u0000`)) continue;
+      const below = entryKey.slice(rootId.length + 1);
+      if (below === unit) continue; // this entry's own key
+      if (unit === '' || below.startsWith(`${unit}/`)) return true;
+    }
+    return false;
+  }
+
   /** The quiet ended: queue the scan, then watch whatever new folders it
    * brought, so their own changes reach the watcher too. */
   async function fire(
@@ -258,6 +276,16 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     unit: string,
     key: string,
   ): Promise<void> {
+    // A folder below this one is still changing: the scan waits for the
+    // quiet below, then runs over everything that arrived (#647). The
+    // collected paths stay with the entry — they are part of this change.
+    if (isDeferred(root.id, unit)) {
+      const waiting = pending.get(key);
+      if (waiting !== undefined) {
+        waiting.timer = setTimeout(() => void fire(root, generation, unit, key), quietMs);
+      }
+      return;
+    }
     const entry = pending.get(key);
     pending.delete(key);
     if (entry === undefined) return;
