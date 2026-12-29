@@ -45,9 +45,9 @@ function fakeStore(state: Partial<FakeState> = {}): TvRefreshStore & { state: Fa
   let nextId = 1;
   const store: TvRefreshStore & { state: FakeState } = {
     state: full,
-    listMonitoredIdentifiedSeries: vi.fn(async () =>
+    listIdentifiedSeries: vi.fn(async () =>
       full.series
-        .filter((row) => row.monitored && row.tmdbId !== null)
+        .filter((row) => row.tmdbId !== null)
         .map((row) => ({ id: row.id, tmdbId: row.tmdbId as number })),
     ),
     listUnmatchedMonitoredSeries: vi.fn(async () =>
@@ -653,12 +653,14 @@ describe('runTvMetadataRefresh', () => {
     await expect(runTvMetadataRefresh(store, provider)).rejects.toThrow('bug in the store');
   });
 
-  it('never searches or refreshes unmonitored series, matched or not (#107)', async () => {
+  it('never searches for an unmonitored series without a match (#107)', async () => {
     const store = fakeStore();
-    store.state.series.push(
-      { id: 'series-unmonitored', title: 'Quiet', tmdbId: 333, monitored: false },
-      { id: 'series-unmonitored-titleless', title: 'Quieter', tmdbId: null, monitored: false },
-    );
+    store.state.series.push({
+      id: 'series-unmonitored-titleless',
+      title: 'Quieter',
+      tmdbId: null,
+      monitored: false,
+    });
     const provider = fakeProvider();
 
     const summary = await runTvMetadataRefresh(store, provider);

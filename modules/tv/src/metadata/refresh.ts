@@ -13,10 +13,14 @@ import type {
  * (#102) can show upcoming episodes and episodes that air without a file
  * become "missing" the moment they pass.
  *
- * Scope: monitored series with a provider id only — unmonitored or unmatched
- * series never burn provider quota. Provider values are write-through but
- * never destructive: a null from the provider leaves an existing value
- * alone. Episodes whose local row is a multi-episode range ("5-6") are
+ * Scope: every series with a provider id. An unmonitored one is refreshed too,
+ * after the monitored ones, because Discover (#341) says whether a series is
+ * complete, and only these rows tell which episodes have aired without a file.
+ * Its new episodes start unmonitored, so nothing searches for them or lists
+ * them as missing; monitoring the series again monitors them as well.
+ * Unmatched series are only matched while monitored. Provider values are
+ * write-through but never destructive: a null from the provider leaves an
+ * existing value alone. Episodes whose local row is a multi-episode range ("5-6") are
  * skipped rather than double-tracked as individual numbers; the import
  * engine owns range rows.
  *
@@ -298,7 +302,7 @@ export async function runTvMetadataRefresh(
     }
   }
 
-  const series = await store.listMonitoredIdentifiedSeries();
+  const series = await store.listIdentifiedSeries();
   for (const tracked of series) {
     try {
       const counts = await refreshTrackedSeries(store, provider, tracked);

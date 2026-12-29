@@ -23,11 +23,12 @@ modules/tv         TV module (Sonarr parity; complete in M3)
 modules/movies     Movies module (Radarr parity; M5 in flight)
 modules/music      Music module (Lidarr parity; M6 in flight)
 modules/books      Books module (Readarr parity; M7 in flight)
+modules/discover   Discover module: TMDB titles with their library status (M20)
 ```
 
 Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` →
-`module-tv` → `module-movies` → `module-music` → `module-books` → `server` →
-`web` (root `npm run build` encodes this).
+`module-tv` → `module-movies` → `module-music` → `module-books` →
+`module-discover` → `server` → `web` (root `npm run build` encodes this).
 
 ## Key design decisions
 
@@ -56,8 +57,9 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   URL builder, v3/v4 credentials, timeout, throttle queue, bounded TTL cache,
   static error codes. The server builds one transport per process from
   `TMDB_API_KEY` and injects it into the TV/movies providers (module routes,
-  worker jobs, MCP tools), so every caller shares one throttle and cache;
-  the modules keep their response schemas and domain mapping.
+  worker jobs, MCP tools), so every caller shares one throttle and cache.
+  Jobs use its `background` side, which waits where a user's lookup is
+  refused; the modules keep their response schemas and domain mapping.
 - **Media files (#604)**: whatever opens a media file, itself or through a
   program, first passes the stored path to `resolve()` in
   `apps/server/src/media-files/access.ts` and opens the path it returns.

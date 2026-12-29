@@ -12,7 +12,7 @@ type MonitoredTable =
 
 /** Writes an item's monitored flag; false when no such item exists. */
 export async function writeMonitored(
-  db: MediarrDb,
+  db: Pick<MediarrDb, 'update'>,
   table: MonitoredTable,
   id: string,
   monitored: boolean,

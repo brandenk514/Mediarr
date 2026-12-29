@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, lte, lt, ne, not, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, gte, lte, lt, ne, not, or, type SQL } from 'drizzle-orm';
 import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import { hasFile, libraryFileGone, tvEpisodeHasFile } from '../library/has-file.js';
 import {
@@ -49,7 +49,9 @@ export interface TvCalendarStore {
   /**
    * Episodes with an air date inside [start, end] (both bounds inclusive),
    * ordered by air date then series title. Episodes without an air date can
-   * be neither upcoming nor missing, so they never appear.
+   * be neither upcoming nor missing, so they never appear. Nor do the
+   * file-less episodes that the refresh adds to an unmonitored series: they
+   * are only there to tell whether it is complete (#341).
    */
   listEpisodesInWindow(start: Date, end: Date): Promise<TvCalendarEpisodeRow[]>;
   /**
@@ -187,7 +189,17 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
     async listEpisodesInWindow(start, end) {
       // gte/lte against a nullable column already excludes NULL air dates.
       const rows = await base()
-        .where(and(gte(schema.tvEpisodes.airDate, start), lte(schema.tvEpisodes.airDate, end)))
+        .where(
+          and(
+            gte(schema.tvEpisodes.airDate, start),
+            lte(schema.tvEpisodes.airDate, end),
+            or(
+              eq(schema.tvEpisodes.monitored, true),
+              eq(schema.tvSeasons.seasonNumber, 0),
+              tvEpisodeHasFile(),
+            ),
+          ),
+        )
         .orderBy(...order);
       return rows.map((row) => ({ ...row, airDate: row.airDate as Date }));
     },

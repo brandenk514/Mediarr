@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, ne, not, notExists } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, not, notExists, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { tvEpisodeHasFile } from '../library/has-file.js';
 
@@ -38,7 +38,7 @@ export interface TvEpisodeMetadataWrite {
    * episodes stay out of the purge.
    */
   providerCreated: boolean;
-  /** Defaults to true; specials (season 0) are inserted unmonitored (#297). */
+  /** Defaults to what the series has; specials (season 0) are inserted unmonitored (#297). */
   monitored?: boolean;
 }
 
@@ -60,8 +60,8 @@ export interface TvSeriesMetadataValues {
 }
 
 export interface TvRefreshStore {
-  /** Monitored series with a provider id — the only ones worth refreshing. */
-  listMonitoredIdentifiedSeries(): Promise<TvRefreshSeriesRow[]>;
+  /** Every series with a provider id, the monitored ones first. */
+  listIdentifiedSeries(): Promise<TvRefreshSeriesRow[]>;
   /**
    * Monitored series without a provider id (issue #107). Unmonitored
    * title-only series never search — same quota discipline as the sweep.
@@ -123,12 +123,12 @@ export interface TvRefreshStore {
 
 export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
   return {
-    async listMonitoredIdentifiedSeries() {
+    async listIdentifiedSeries() {
       const rows = await db
         .select({ id: schema.tvSeries.id, tmdbId: schema.tvSeries.tmdbId })
         .from(schema.tvSeries)
-        .where(and(isNotNull(schema.tvSeries.tmdbId), eq(schema.tvSeries.monitored, true)))
-        .orderBy(schema.tvSeries.title);
+        .where(isNotNull(schema.tvSeries.tmdbId))
+        .orderBy(desc(schema.tvSeries.monitored), schema.tvSeries.title);
       // The query filters tmdbId to non-null; the cast keeps the row type
       // honest without a runtime re-check on every row.
       return rows.map((row) => ({ id: row.id, tmdbId: row.tmdbId as number }));
@@ -223,7 +223,15 @@ export function createTvRefreshStore(db: MediarrDb): TvRefreshStore {
           airDate: row.airDate,
           stillUrl: row.stillUrl,
           providerCreated: row.providerCreated,
-          ...(row.monitored !== undefined ? { monitored: row.monitored } : {}),
+          // Read by the insert itself, under a lock: when an admin switches the
+          // series at this moment, the episode still ends up like the series.
+          monitored:
+            row.monitored ??
+            sql`(
+              select s.monitored from tv_series s
+              where s.id = (select se.series_id from tv_seasons se where se.id = ${row.seasonId})
+              for share
+            )`,
         })
         .onConflictDoNothing({
           target: [schema.tvEpisodes.seasonId, schema.tvEpisodes.episodeNumber],

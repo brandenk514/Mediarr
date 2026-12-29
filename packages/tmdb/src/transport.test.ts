@@ -379,4 +379,45 @@ describe('createTmdbTransport — throttling', () => {
       BODY,
     );
   });
+
+  it('lets background lookups wait their turn when the queue is full', async () => {
+    let time = 0;
+    const started: string[] = [];
+    const client = transport({
+      fetchImpl: async (url) => {
+        started.push(new URL(url).searchParams.get('query')!);
+        return { status: 200, json: async () => BODY };
+      },
+      now: () => time,
+      minRequestIntervalMs: 250,
+      sleep: async (ms) => {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        time += ms;
+      },
+    });
+    const burst = (name: string) =>
+      Array.from({ length: 30 }, (_, index) =>
+        client.getJson(['search', 'tv'], schema, { query: `${name}${index}` }),
+      );
+
+    const users = Promise.allSettled(burst('user'));
+    const job = client.background.getJson(['tv', 1], schema, { query: 'job' });
+    // The job took no place in the queue, which is still full.
+    await expectReason(
+      client.getJson(['search', 'tv'], schema, { query: 'late' }),
+      'rate_limited',
+    );
+
+    await expect(job).resolves.toEqual(BODY);
+    const refused = (await users).filter(({ status }) => status === 'rejected');
+    expect(refused).toHaveLength(10);
+    expect(started.at(-1)).toBe('job');
+    expect(time).toBe(20 * 250);
+
+    // One cache for both.
+    await client.getJson(['tv', 1], schema, { query: 'job' });
+    expect(started.filter((query) => query === 'job')).toHaveLength(1);
+  });
 });
