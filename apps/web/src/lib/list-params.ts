@@ -11,6 +11,22 @@ export const SEARCH_MAX_LENGTH = 200;
 /** How long typing has to rest before a search starts. */
 export const TYPING_PAUSE_MS = 300;
 
+/** The value that means "every media type"; it stays out of the URL. */
+export const ALL_MEDIA = 'all';
+
+/**
+ * The media switch of the Statistics page (#264), in the URL (#395's
+ * posture): a reload, a bookmark or the Back button brings the same view
+ * back. The default stays out of the URL, like a list's first view.
+ */
+export function useMediaParam(): [string, (media: string) => void] {
+  const [params, setParams] = useSearchParams();
+  return [
+    params.get('media') ?? ALL_MEDIA,
+    (next) => setParams(next === ALL_MEDIA ? {} : { media: next }),
+  ];
+}
+
 /** Which of a page's views is showing; the first is the default and stays out of the URL. */
 export function useViewParam<T extends string>(views: readonly [T, ...T[]]): [T, (view: T) => void] {
   const [params, setParams] = useSearchParams();
