@@ -37,9 +37,10 @@ export function ModuleVisibilityManager() {
     onSuccess: (saved) => {
       queryClient.setQueryData(['module-visibility'], saved);
       // The nav and the settings tabs all read this key — one invalidation
-      // refreshes every surface. Home comes filtered from the server; drop
-      // it, so a module that was just hidden doesn't flash by.
+      // refreshes every surface. Home and Discover come filtered from the
+      // server; drop them, so a module that was just hidden doesn't flash by.
       queryClient.removeQueries({ queryKey: ['home'] });
+      queryClient.removeQueries({ queryKey: ['discover'] });
       void queryClient.invalidateQueries({ queryKey: ['module-visibility'] });
     },
   });

@@ -1,0 +1,457 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import type {
+  DiscoverPageDto,
+  DiscoverTitleDetailDto,
+  DiscoverTitleDto,
+  MovieLibraryDetailDto,
+  UserDto,
+} from '@mediarr/shared';
+import App from '../App';
+import { api, ApiError } from '../lib/api';
+
+/** Discover, and its titles on the other pages (#342). */
+
+vi.mock('../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/api')>();
+  return {
+    ...actual,
+    api: {
+      me: vi.fn(),
+      moduleVisibility: vi.fn(),
+      home: vi.fn(),
+      search: vi.fn(),
+      movieLibrary: vi.fn(),
+      movieLibraryDetail: vi.fn(),
+      movieGrabs: vi.fn(),
+      movieQualityProfiles: vi.fn(),
+      movieMetadataSearch: vi.fn(),
+      identifyMovieTmdbId: vi.fn(),
+      wantedGets: vi.fn(),
+      getWanted: vi.fn(),
+      discoverTrending: vi.fn(),
+      discoverUpcoming: vi.fn(),
+      discoverBrowse: vi.fn(),
+      discoverSearch: vi.fn(),
+      discoverGenres: vi.fn(),
+      discoverTitle: vi.fn(),
+    },
+  };
+});
+
+let lastId = 0;
+
+function title(name: string, more: Partial<DiscoverTitleDto> = {}): DiscoverTitleDto {
+  lastId += 1;
+  return {
+    type: 'movie', tmdbId: lastId, title: name, overview: null, posterUrl: null, backdropUrl: null,
+    backdropUrlLarge: null, releaseDate: '1927-03-06', score: 8.1, status: 'not_in_library',
+    libraryId: null, ...more,
+  };
+}
+
+function detail(name: string, more: Partial<DiscoverTitleDetailDto> = {}): DiscoverTitleDetailDto {
+  return {
+    ...title(name), genres: [], runtimeMinutes: null, seasonCount: null, makers: [], cast: [],
+    trailerUrl: null, recommendations: [], ...more,
+  };
+}
+
+function page(...titles: DiscoverTitleDto[]): DiscoverPageDto {
+  return { page: 1, totalPages: 1, titles };
+}
+
+const METROPOLIS = title('Metropolis', { status: 'available', libraryId: 'metropolis' });
+const SUNRISE = title('Sunrise', { score: null });
+const DECOY = title('Decoy', { type: 'series', releaseDate: '1957-10-14', score: 7 });
+const LIBRARY_MOVIE = {
+  id: 'metropolis', title: 'Metropolis', tmdbId: 19, year: 1927, posterUrl: null, backdropUrl: null,
+  backdropUrlLarge: null, monitored: true, qualityProfileId: null, qualityProfileName: null,
+  filePath: '/movies/metropolis.mkv', released: true, quality: null, sortTitle: null, overview: null,
+  path: null, mediaItemId: null, createdAt: '2026-01-01T00:00:00.000Z', collectionId: null,
+  collectionName: null, collectionMonitored: null,
+} as MovieLibraryDetailDto;
+const UNCONFIGURED = new ApiError(503, { error: 'provider_not_configured' });
+const FAILED = new ApiError(502, { error: 'provider_unavailable' });
+/** A failed request is tried once more, after a second. */
+const RETRIED = { timeout: 3000 };
+
+function signIn(role: UserDto['role']) {
+  vi.mocked(api.me).mockResolvedValue({
+    user: { id: 'u1', username: 'sam', role, createdAt: '2026-01-01T00:00:00.000Z' },
+  });
+}
+
+/** The app keeps one cache for its whole life: here, for one test. */
+const mountCache = vi.spyOn(QueryClient.prototype, 'mount');
+afterEach(() => (mountCache.mock.contexts as QueryClient[]).forEach((client) => client.clear()));
+
+function openAt(address: string) {
+  window.history.pushState(null, '', address);
+  render(<App />);
+  return userEvent.setup();
+}
+
+const address = () => window.location.pathname + window.location.search;
+const row = (name: string) => screen.findByRole('region', { name });
+const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+const mainNav = () => screen.findByRole('navigation', { name: 'Main' });
+
+beforeEach(() => {
+  Object.values(api).forEach((call) => vi.mocked(call).mockReset());
+  signIn('user');
+  vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: [] });
+  vi.mocked(api.discoverTrending).mockResolvedValue(page(METROPOLIS, SUNRISE, DECOY));
+  vi.mocked(api.discoverUpcoming).mockResolvedValue(
+    page(title('Northlight', { type: 'series', releaseDate: '2999-01-08', score: null })),
+  );
+  vi.mocked(api.discoverBrowse).mockImplementation(async (type) =>
+    page(type === 'movie' ? title('The Gold Rush') : title('Dragnet', { type })),
+  );
+  vi.mocked(api.discoverSearch).mockResolvedValue(page());
+  vi.mocked(api.discoverGenres).mockResolvedValue({
+    movie: [{ id: 12, name: 'Adventure' }, { id: 18, name: 'Drama' }],
+    series: [{ id: 18, name: 'Drama' }],
+  });
+  vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [], total: 0 });
+  vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
+  vi.mocked(api.movieQualityProfiles).mockResolvedValue([]);
+  vi.mocked(api.wantedGets).mockResolvedValue({ items: [] });
+  vi.mocked(api.home).mockResolvedValue({ featured: null, rows: [], needsMediaServer: false });
+  vi.mocked(api.search).mockResolvedValue({ results: [], truncated: false });
+});
+
+describe('the Discover page', () => {
+  it('shows the rows, what the library has, and where the titles come from', async () => {
+    openAt('/discover');
+    expect(await heading('Discover')).toBeVisible();
+    const trending = within(await row('Trending this week'));
+    expect(trending.getByRole('link', { name: /^Metropolis/ })).toHaveAttribute('href', '/movies/metropolis');
+    expect(trending.getByText('In your library')).toBeVisible();
+    expect(trending.getByText('1927 movie, scored 8.1')).toBeVisible();
+    // No score, not "scored 0".
+    expect(trending.getByText('1927 movie')).toBeVisible();
+    expect(trending.getByRole('link', { name: /^Decoy/ })).toHaveAttribute('href', `/discover/series/${DECOY.tmdbId}`);
+    expect(within(await row('Coming soon')).getByText('New series, starts January 8, 2999')).toBeVisible();
+    expect(await row('Popular movies')).toBeVisible();
+    expect(await row('Popular series')).toBeVisible();
+    expect(screen.getByText(/not endorsed or certified by TMDB/)).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Adventure' })).toHaveAttribute(
+      'href', '/discover/browse?type=movie&genre=12',
+    );
+    expect(screen.getByRole('link', { name: 'See all: Trending this week' })).toHaveAttribute(
+      'href', '/discover/browse?type=movie&list=trending',
+    );
+  });
+
+  it('features a trending title that the library lacks, once', async () => {
+    const wide = { backdropUrlLarge: '/wide.jpg' };
+    vi.mocked(api.discoverTrending).mockResolvedValue(
+      page({ ...METROPOLIS, ...wide }, { ...DECOY, ...wide }, SUNRISE),
+    );
+    openAt('/discover');
+    expect(await screen.findByRole('heading', { level: 2, name: 'Decoy' })).toBeVisible();
+    expect(screen.getByText('Trending this week. 1957 series, scored 7.0')).toBeVisible();
+    expect(within(await row('Trending this week')).queryByText('Decoy')).toBeNull();
+  });
+
+  it('keeps to one type when asked', async () => {
+    const user = openAt('/discover');
+    await row('Popular movies');
+    await user.click(screen.getByRole('button', { name: 'TV' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Popular movies' })).toBeNull());
+    expect(await row('Popular series')).toBeVisible();
+    expect(api.discoverTrending).toHaveBeenLastCalledWith('series');
+    expect(await screen.findByRole('link', { name: 'Drama' })).toHaveAttribute(
+      'href', '/discover/browse?type=series&genre=18',
+    );
+  });
+
+  it('says that it is loading', async () => {
+    vi.mocked(api.discoverTrending).mockReturnValue(new Promise(() => {}));
+    openAt('/discover');
+    expect(await screen.findByText('Loading titles…')).toBeVisible();
+  });
+
+  it('says so when there is nothing', async () => {
+    vi.mocked(api.discoverTrending).mockResolvedValue(page());
+    vi.mocked(api.discoverUpcoming).mockResolvedValue(page());
+    vi.mocked(api.discoverBrowse).mockResolvedValue(page());
+    openAt('/discover');
+    expect(await screen.findByText('There is nothing to show here right now.')).toBeVisible();
+  });
+
+  it('keeps the other rows when one fails, and loads that one again', async () => {
+    vi.mocked(api.discoverUpcoming).mockRejectedValue(FAILED);
+    const user = openAt('/discover');
+    expect(await screen.findByText('Could not load the titles that are coming soon.', {}, RETRIED)).toBeVisible();
+    expect(await row('Popular movies')).toBeVisible();
+    vi.mocked(api.discoverUpcoming).mockResolvedValue(page(title('Paper Planets')));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(within(await row('Coming soon')).getByText('Paper Planets')).toBeVisible();
+  });
+
+  it('reports a failure of everything once, and loads it all again', async () => {
+    for (const load of [api.discoverTrending, api.discoverUpcoming, api.discoverBrowse, api.discoverGenres]) {
+      vi.mocked(load).mockRejectedValue(FAILED);
+    }
+    const user = openAt('/discover');
+    expect(await screen.findByText('Could not load these titles.', {}, RETRIED)).toBeVisible();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    vi.mocked(api.discoverTrending).mockResolvedValue(page(SUNRISE));
+    vi.mocked(api.discoverUpcoming).mockResolvedValue(page(title('Paper Planets')));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(within(await row('Trending this week')).getByText('Sunrise')).toBeVisible();
+    expect(await row('Coming soon')).toBeVisible();
+  });
+
+  it.each([
+    ['admin', /Set TMDB_API_KEY on the server/],
+    ['user', /Whoever runs the server can add a TMDB key/],
+  ] as const)('tells an %s once what is missing without a TMDB key', async (role, text) => {
+    signIn(role);
+    for (const load of [api.discoverTrending, api.discoverUpcoming, api.discoverBrowse, api.discoverGenres]) {
+      vi.mocked(load).mockRejectedValue(UNCONFIGURED);
+    }
+    openAt('/discover');
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Trying again can't help.
+    expect(api.discoverTrending).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take a proxy that cannot reach the server for a missing key', async () => {
+    signIn('admin');
+    for (const load of [api.discoverTrending, api.discoverUpcoming, api.discoverBrowse, api.discoverGenres]) {
+      vi.mocked(load).mockRejectedValue(new ApiError(503, null));
+    }
+    openAt('/discover');
+    expect(await screen.findByText('Could not load these titles.', {}, RETRIED)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(screen.queryByText(/TMDB_API_KEY/)).toBeNull();
+  });
+});
+
+describe('a hidden module', () => {
+  it.each([[['discover' as const]], [['tv' as const, 'movies' as const]]])(
+    'takes Discover off every page: %s',
+    async (hidden) => {
+      vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden });
+      openAt('/discover');
+      expect(await screen.findByText('Page not found')).toBeVisible();
+      expect(within(await mainNav()).queryByRole('link', { name: 'Discover' })).toBeNull();
+      expect(api.discoverTrending).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves only the other type', async () => {
+    vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['tv'] });
+    openAt('/discover');
+    expect(await row('Popular movies')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'TV' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Popular series' })).toBeNull();
+    expect(api.discoverBrowse).not.toHaveBeenCalledWith('series');
+  });
+});
+
+describe('the page with all titles of a kind', () => {
+  it('names the genre, and keeps it for the other type only when that has it', async () => {
+    const user = openAt('/discover/browse?type=movie&genre=18');
+    expect(await heading('Drama movies')).toBeVisible();
+    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', 18, 1);
+    await user.click(screen.getByRole('button', { name: 'Series' }));
+    expect(await heading('Drama series')).toBeVisible();
+    expect(address()).toBe('/discover/browse?type=series&genre=18');
+
+    await user.click(screen.getByRole('button', { name: 'Movies' }));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Genre' }), 'Adventure');
+    expect(await heading('Adventure movies')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Series' }));
+    expect(await heading('Popular series')).toBeVisible();
+    expect(address()).toBe('/discover/browse?type=series');
+  });
+
+  it('adds the next page, without a title that moved onto it', async () => {
+    const second = title('The Black Pirate');
+    vi.mocked(api.discoverTrending).mockImplementation(async (_type, number = 1) => ({
+      page: number, totalPages: 2, titles: number === 1 ? [SUNRISE] : [SUNRISE, second],
+    }));
+    const user = openAt('/discover/browse?type=movie&list=trending');
+    expect(await heading('Trending movies')).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('link', { name: /^The Black Pirate/ })).toBeVisible();
+    expect(screen.getAllByRole('link', { name: /^Sunrise/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  it('offers to try again when it fails', async () => {
+    vi.mocked(api.discoverBrowse).mockRejectedValue(FAILED);
+    openAt('/discover/browse?type=movie');
+    expect(await screen.findByText('Could not load these titles.', {}, RETRIED)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+});
+
+describe('the pop-up of a title', () => {
+  it('opens over the page with its facts, people, trailer and similar titles', async () => {
+    vi.mocked(api.discoverTitle).mockResolvedValue(
+      detail('Sunrise', {
+        overview: 'A song of two humans.', genres: [{ id: 18, name: 'Drama' }], runtimeMinutes: 94,
+        makers: [{ tmdbId: 1, name: 'F. W. Murnau', photoUrl: null }],
+        cast: [{ tmdbId: 2, name: 'Janet Gaynor', photoUrl: null, character: 'The Wife' }],
+        trailerUrl: 'https://www.youtube.com/watch?v=abc', recommendations: [METROPOLIS],
+      }),
+    );
+    const user = openAt('/discover');
+    await user.click(await screen.findByRole('link', { name: /^Sunrise/ }));
+    const popUp = within(await screen.findByRole('dialog', { name: 'Sunrise' }));
+    expect(address()).toBe(`/discover/movie/${SUNRISE.tmdbId}`);
+    for (const text of ['Not in your library yet', 'A song of two humans.', '1927 movie', 'Drama', '1 h 34 min',
+      'Scored 8.1 by TMDB users', 'Janet Gaynor', 'The Wife', 'F. W. Murnau', 'Director']) {
+      expect(popUp.getByText(text)).toBeVisible();
+    }
+    expect(popUp.getByRole('link', { name: /Watch trailer/ })).toHaveAttribute(
+      'href', 'https://www.youtube.com/watch?v=abc',
+    );
+    expect(popUp.getByRole('link', { name: /^Metropolis/ })).toHaveAttribute('href', '/movies/metropolis');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(address()).toBe('/discover'));
+  });
+
+  it('becomes the one of the library for a title that is in it', async () => {
+    vi.mocked(api.discoverTitle).mockResolvedValue(
+      detail('Metropolis', {
+        status: 'available', libraryId: 'metropolis',
+        makers: [{ tmdbId: 3, name: 'Fritz Lang', photoUrl: null }],
+      }),
+    );
+    vi.mocked(api.movieLibraryDetail).mockResolvedValue(LIBRARY_MOVIE);
+    openAt('/discover/movie/19');
+    const popUp = within(await screen.findByRole('dialog', { name: 'Metropolis' }));
+    await waitFor(() => expect(address()).toBe('/movies/metropolis'));
+    expect(await popUp.findByText('Fritz Lang')).toBeVisible();
+  });
+
+  it('says when it fails', async () => {
+    vi.mocked(api.discoverTitle).mockRejectedValue(FAILED);
+    openAt('/discover/movie/5');
+    expect(await screen.findByText('Could not load this title.', {}, RETRIED)).toBeVisible();
+  });
+});
+
+describe('a title that changes in the pop-up of the library', () => {
+  const inLibrary = { tmdbId: 19, libraryId: 'metropolis' };
+
+  beforeEach(() => {
+    signIn('admin');
+    vi.mocked(api.movieLibraryDetail).mockResolvedValue(LIBRARY_MOVIE);
+    vi.mocked(api.discoverTitle).mockResolvedValue(detail('Metropolis', { ...inLibrary, status: 'available' }));
+  });
+
+  it('is new again after its match went to another title, and opens as that', async () => {
+    vi.mocked(api.discoverTrending).mockResolvedValue(
+      page(title('Metropolis', { ...inLibrary, status: 'available' })),
+    );
+    vi.mocked(api.movieMetadataSearch).mockResolvedValue([
+      { tmdbId: 20, title: 'Metropolis Refound', overview: null, posterUrl: null, releaseDate: '2010-01-01' },
+    ]);
+    vi.mocked(api.identifyMovieTmdbId).mockImplementation(async () => {
+      vi.mocked(api.movieLibraryDetail).mockResolvedValue({ ...LIBRARY_MOVIE, tmdbId: 20 });
+      vi.mocked(api.discoverTrending).mockResolvedValue(page(title('Metropolis', { tmdbId: 19 })));
+      return { movieId: 'metropolis', tmdbId: 20 };
+    });
+    const user = openAt('/discover');
+    await user.click(await screen.findByRole('link', { name: /^Metropolis/ }));
+    await waitFor(() => expect(api.discoverTitle).toHaveBeenCalledWith('movie', '19'));
+    await user.click(await screen.findByRole('button', { name: 'Replace match' }));
+    await user.click(screen.getByRole('button', { name: 'Search TMDB' }));
+    await user.click(await screen.findByRole('button', { name: /^Use this/ }));
+    await user.click(
+      within(screen.getByRole('group', { name: /^Replace the match with/ })).getByRole('button', { name: 'Replace match' }),
+    );
+    expect(await screen.findByText(/^Match saved\./)).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: /^Metropolis/ })).toHaveAttribute('href', '/discover/movie/19'),
+    );
+
+    // What was loaded for the old match still names the library's movie.
+    let answer = (_: DiscoverTitleDetailDto) => {};
+    vi.mocked(api.discoverTitle).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await user.click(screen.getByRole('link', { name: /^Metropolis/ }));
+    expect(await screen.findByText('Loading title…')).toBeVisible();
+    expect(address()).toBe('/discover/movie/19');
+    answer(detail('Metropolis', { tmdbId: 19 }));
+    expect(await screen.findByText('Not in your library yet')).toBeVisible();
+    expect(address()).toBe('/discover/movie/19');
+  });
+
+  it('loads its status again once its download has started', async () => {
+    vi.mocked(api.movieLibraryDetail).mockResolvedValue({ ...LIBRARY_MOVIE, filePath: null });
+    vi.mocked(api.discoverTrending).mockResolvedValue(
+      page(title('Metropolis', { ...inLibrary, status: 'missing' })),
+    );
+    vi.mocked(api.getWanted).mockImplementation(async () => {
+      vi.mocked(api.wantedGets).mockResolvedValue({ items: [{ id: 'metropolis', state: 'grabbed', reason: null }] });
+      return { id: 'metropolis', state: 'searching', reason: null };
+    });
+    const user = openAt('/discover');
+    await user.click(await screen.findByRole('link', { name: /^Metropolis/ }));
+    await user.click(await screen.findByRole('button', { name: /^Get/ }));
+    const before = vi.mocked(api.discoverTrending).mock.calls.length;
+    // The state of a search is looked up every two seconds.
+    await waitFor(
+      () => expect(vi.mocked(api.discoverTrending).mock.calls.length).toBeGreaterThan(before),
+      { timeout: 4000 },
+    );
+  });
+});
+
+describe('titles that are not in the library, on the other pages', () => {
+  it('come after the series and movies on Home', async () => {
+    const item = { kind: 'movie' as const, id: 'm', title: 'Nosferatu', year: 1922, creator: null, artworkUrl: null, posterUrl: null };
+    vi.mocked(api.home).mockResolvedValue({
+      featured: null, needsMediaServer: false,
+      rows: [
+        { id: 'recent-movies', failed: false, items: [item] },
+        { id: 'recent-albums', failed: false, items: [{ ...item, kind: 'album' }] },
+      ],
+    });
+    openAt('/');
+    const news = await row('Discover something new');
+    expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label') ??
+      within(region).getByRole('heading').textContent)).toEqual([
+      'Recently added movies', 'Discover something new', 'Recently added albums',
+    ]);
+    expect(within(news).queryByText('Metropolis')).toBeNull();
+    expect(within(news).getByText('Sunrise')).toBeVisible();
+    expect(within(news).getByRole('link', { name: 'Discover more' })).toHaveAttribute('href', '/discover');
+  });
+
+  it('are found by the search, next to those in the library', async () => {
+    vi.mocked(api.discoverSearch).mockResolvedValue(page(METROPOLIS, SUNRISE));
+    openAt('/search?q=sun');
+    const found = within(await row('Not in your library yet'));
+    expect(found.getByText('Sunrise')).toBeVisible();
+    expect(found.queryByText('Metropolis')).toBeNull();
+    expect(vi.mocked(api.discoverSearch).mock.calls.map(([q]) => q)).toEqual(['sun']);
+  });
+
+  it('follow the movies, until those are searched', async () => {
+    const user = openAt('/movies');
+    expect(within(await row('Not in your library yet')).getByText('The Gold Rush')).toBeVisible();
+    await user.type(screen.getByRole('searchbox'), 'dune');
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Not in your library yet' })).toBeNull());
+  });
+
+  it('stay away without a TMDB key', async () => {
+    vi.mocked(api.discoverSearch).mockRejectedValue(UNCONFIGURED);
+    openAt('/search?q=sun');
+    await heading('Results for “sun”');
+    await waitFor(() => expect(api.discoverSearch).toHaveBeenCalled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Not in your library yet' })).toBeNull();
+  });
+});

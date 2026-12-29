@@ -17,10 +17,13 @@ export const TILE_WIDTH: Record<TileShape, string> = {
  */
 export function TileRow({
   title,
+  more,
   shape,
   children,
 }: {
   title: string;
+  /** A link next to the title, such as "See all". */
+  more?: ReactNode;
   /** Sets the width of the tiles. Without it each child brings its own, from `TILE_WIDTH`. */
   shape?: TileShape;
   children: ReactNode;
@@ -55,9 +58,12 @@ export function TileRow({
   return (
     <section aria-labelledby={titleId}>
       <div className="flex min-h-11 items-center justify-between gap-4 px-gutter">
-        <h2 id={titleId} className="text-[clamp(1.125rem,5vw,1.375rem)] leading-tight font-bold tracking-[-0.015em]">
-          {title}
-        </h2>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4">
+          <h2 id={titleId} className="text-[clamp(1.125rem,5vw,1.375rem)] leading-tight font-bold tracking-[-0.015em]">
+            {title}
+          </h2>
+          {more}
+        </div>
         {(room.back || room.forward) && (
           // aria-disabled, not disabled: reaching an end must not drop the
           // keyboard focus from the button that led there.
