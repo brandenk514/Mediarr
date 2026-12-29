@@ -9,7 +9,12 @@ import type { HomeService } from './service.js';
 export function homeRoute(service: HomeService): RequestHandler {
   return async (req, res, next) => {
     try {
-      res.json(await service.home(req.session?.role === 'admin'));
+      const { session } = req;
+      if (session === undefined) {
+        res.status(401).json({ error: 'unauthenticated' });
+        return;
+      }
+      res.json(await service.home({ userId: session.userId, isAdmin: session.role === 'admin' }));
     } catch (error) {
       next(error);
     }

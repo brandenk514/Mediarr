@@ -65,9 +65,15 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback` | mixed — health is public, `stats`, `home`, `search` and `playback` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `progress` | mixed — health is public, `stats`, `home`, `search`, `playback` and `progress` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
+
+Most of what any signed-in user may call only reads. **`progress` is the first
+that users write to**: it holds what each of them watched and read, across all
+modules. Its routes work on the signed-in user's own rows and take no user id,
+so nobody can read or change those of someone else, admins included. See
+[Progress](#progress).
 
 The tier split follows a **"two-or-more modules" rule**: a resource or
 setting needed by two or more modules — or by none — is **global**
@@ -248,6 +254,9 @@ enqueues the affected module's regrade job.
   `library_file_details` (what is inside each) and `library_scans` (the latest
   scan of each), and a generic `settings` table (key + jsonb value; keys are
   dot-namespaced per module).
+- **Per user:** `api_tokens`, `title_progress` (how far a user is in an episode,
+  movie, album or book, and whether it was played) and `title_not_interested`.
+  All of it is deleted with the user, and with the title.
 - **Per module:** series/seasons/episodes (TV), movies, artists/albums/
   tracks (music), authors/books/editions (books) — plus shared
   `quality_profiles` rows: one table with a `module` discriminator, not
@@ -255,6 +264,33 @@ enqueues the affected module's regrade job.
 - Schema changes ship as Drizzle migrations applied on startup. CI's
   `upgrade-path` job exercises the real upgrade from the latest release tag
   on every pull request.
+
+## Progress
+
+`/api/v1/progress` remembers what each user watched and read (#607). It belongs
+to Mediarr's own episode, movie, album or book and not to a file, so it survives
+a rescan and a better file.
+
+| Route | What it does |
+|---|---|
+| `POST /progress` | saves a position: a time for video, a place for a book |
+| `POST /progress/played` | marks a title, a season or a series as played or not played |
+| `POST /progress/not-interested` | takes a title off what to continue, or puts it back |
+| `POST /progress/undo/:undoId` | puts back exactly what one of the two marks changed |
+| `GET /progress/continue` | what to go on with, the latest first |
+| `GET /progress/:type/:id` | the user's progress in a title; `series` lists its episodes |
+
+- **Played** is set from 90 % on, or by hand. The title then has no position any
+  more. When a file holds several episodes, all of them count as played.
+- **Several devices:** each update says when it was recorded, and one that is
+  older than what is stored is ignored. A time in the future counts as now.
+- **To continue**, a series has its unfinished episode, or else the first one
+  not played after the episode finished last. While that one has no file, the
+  series is left out, even if a later episode is there. Specials are not part of
+  the order.
+- **Not interested** also keeps a title from being featured on Home. The position
+  is kept. Playing the title again ends it; a new episode does not.
+- **Undo** works for an hour. It leaves alone what was played in the meantime.
 
 ## Library scanner
 

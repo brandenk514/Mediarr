@@ -1,0 +1,85 @@
+import type { ProgressStateDto } from '@mediarr/shared';
+
+/** The rules of #607 for one title of one user. No database in here. */
+
+/** From here on a title counts as played: the rest is mostly credits. */
+const PLAYED_FROM = 0.9;
+
+/** What `title_progress` holds for a title. */
+export interface ProgressState {
+  positionMs: number | null;
+  durationMs: number | null;
+  place: string | null;
+  fraction: number | null;
+  playedAt: Date | null;
+  recordedAt: Date;
+}
+
+/** Where a user is, as a player or reader tells it. */
+export type Position =
+  | { positionMs: number; durationMs: number | null }
+  | { place: string; fraction: number };
+
+const NOWHERE = { positionMs: null, durationMs: null, place: null, fraction: null };
+
+export function isInTheMiddle(state: ProgressState): boolean {
+  return state.positionMs !== null || state.place !== null;
+}
+
+/** How much of the title is behind a position; null when its length is unknown. */
+function fractionOf(position: Position): number | null {
+  if ('place' in position) return Math.min(position.fraction, 1);
+  const { positionMs, durationMs } = position;
+  return durationMs === null ? null : Math.min(positionMs / durationMs, 1);
+}
+
+export function isPlayedAt(position: Position): boolean {
+  return (fractionOf(position) ?? 0) >= PLAYED_FROM;
+}
+
+/** The state after an update; null when it is not newer than what is there. */
+export function moveTo(
+  before: ProgressState | null,
+  position: Position,
+  recordedAt: Date,
+): ProgressState | null {
+  if (before !== null && recordedAt <= before.recordedAt) return null;
+  const playedAt = before?.playedAt ?? null;
+  if (isPlayedAt(position)) {
+    // A player goes on reporting through the credits, which is not playing it again.
+    const isSameTime = before !== null && playedAt !== null && !isInTheMiddle(before);
+    return { ...NOWHERE, playedAt: isSameTime ? playedAt : recordedAt, recordedAt };
+  }
+  if ('place' in position) {
+    const { place, fraction } = position;
+    // Opened on the cover: nothing to come back to.
+    if (fraction === 0) return { ...NOWHERE, playedAt, recordedAt };
+    return { ...NOWHERE, place, fraction, playedAt, recordedAt };
+  }
+  if (position.positionMs === 0) return { ...NOWHERE, playedAt, recordedAt };
+  const { positionMs, durationMs } = position;
+  return { ...NOWHERE, positionMs, durationMs, playedAt, recordedAt };
+}
+
+/** The state after marking by hand; null when that changes nothing. */
+export function markPlayed(
+  before: ProgressState | null,
+  played: boolean,
+  at: Date,
+): ProgressState | null {
+  if (played) {
+    if (before !== null && before.playedAt !== null && !isInTheMiddle(before)) return null;
+    return { ...NOWHERE, playedAt: at, recordedAt: at };
+  }
+  if (before === null || before.playedAt === null) return null;
+  return { ...before, playedAt: null, recordedAt: at };
+}
+
+export function toStateDto(state: ProgressState | null): ProgressStateDto {
+  if (state === null) {
+    return { positionMs: null, durationMs: null, place: null, progress: null, played: false };
+  }
+  const { positionMs, durationMs, place, fraction, playedAt } = state;
+  const progress = positionMs === null ? fraction : fractionOf({ positionMs, durationMs });
+  return { positionMs, durationMs, place, progress, played: playedAt !== null };
+}

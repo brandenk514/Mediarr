@@ -4,6 +4,7 @@ import {
   pgTable,
   bigint,
   boolean,
+  check,
   customType,
   date,
   index,
@@ -964,6 +965,83 @@ export const downloadGrabEpisodes = pgTable(
     unique().on(table.grabId, table.episodeId),
     // The in-flight dedupe queries by episode.
     index().on(table.episodeId),
+  ],
+);
+
+// How far each user is in what they watch and read (M22, issue #607). A row is
+// attached to Mediarr's own episode, movie, album or book, never to a file, so
+// it survives a rescan and a better file. Exactly one of the title columns is
+// set. A new kind, such as audiobooks (#417) and podcast episodes (#462), adds
+// a column of its own; bookmarks and listening sessions go in tables beside
+// this one. Only its own user may read or change a row, admins included.
+export const titleProgress = pgTable(
+  'title_progress',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    episodeId: uuid('episode_id').references(() => tvEpisodes.id, { onDelete: 'cascade' }),
+    movieId: uuid('movie_id').references(() => movies.id, { onDelete: 'cascade' }),
+    albumId: uuid('album_id').references(() => musicAlbums.id, { onDelete: 'cascade' }),
+    bookId: uuid('book_id').references(() => bookBooks.id, { onDelete: 'cascade' }),
+    // Where the user stopped, for what has a length in time. This and `place`
+    // are null for a title the user is not in the middle of: not started, or
+    // played to the end.
+    positionMs: integer('position_ms'),
+    durationMs: integer('duration_ms'),
+    // Where the user stopped in a book, in the reader's own terms (#440), and
+    // how far into the book that is, from 0 to 1.
+    place: text('place'),
+    fraction: real('fraction'),
+    // When the title was last finished or marked as played; null if it is not
+    // played. Someone who watches it again has a position as well.
+    playedAt: timestamp('played_at', { withTimezone: true }),
+    // When the device recorded what this row says. Older updates are ignored.
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    // The title comes first, so that deleting one finds its rows.
+    unique().on(table.episodeId, table.userId),
+    unique().on(table.movieId, table.userId),
+    unique().on(table.albumId, table.userId),
+    unique().on(table.bookId, table.userId),
+    index().on(table.userId),
+    check(
+      'title_progress_one_title',
+      sql`num_nonnulls(${table.episodeId}, ${table.movieId}, ${table.albumId}, ${table.bookId}) = 1`,
+    ),
+  ],
+);
+
+// The titles a user is not interested in (issue #607): they stay off what to
+// continue and off the top of Home, for this user only. Apart from the progress,
+// which is kept, and for a whole series instead of its episodes. New kinds add
+// a column, as in `title_progress`.
+export const titleNotInterested = pgTable(
+  'title_not_interested',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    seriesId: uuid('series_id').references(() => tvSeries.id, { onDelete: 'cascade' }),
+    movieId: uuid('movie_id').references(() => movies.id, { onDelete: 'cascade' }),
+    albumId: uuid('album_id').references(() => musicAlbums.id, { onDelete: 'cascade' }),
+    bookId: uuid('book_id').references(() => bookBooks.id, { onDelete: 'cascade' }),
+    // Playing the title after this moment removes the row.
+    markedAt: timestamp('marked_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    unique().on(table.seriesId, table.userId),
+    unique().on(table.movieId, table.userId),
+    unique().on(table.albumId, table.userId),
+    unique().on(table.bookId, table.userId),
+    index().on(table.userId),
+    check(
+      'title_not_interested_one_title',
+      sql`num_nonnulls(${table.seriesId}, ${table.movieId}, ${table.albumId}, ${table.bookId}) = 1`,
+    ),
   ],
 );
 

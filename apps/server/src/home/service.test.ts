@@ -24,7 +24,15 @@ function entry(
   };
 }
 
-function setup(store: Partial<HomeStore> = {}, hidden: string[] = [], modules = MODULES) {
+const USER = { userId: 'u', isAdmin: false };
+const ADMIN = { userId: 'a', isAdmin: true };
+
+function setup(
+  store: Partial<HomeStore> = {},
+  hidden: string[] = [],
+  modules = MODULES,
+  notInterested: (userId: string) => string[] = () => [],
+) {
   const error = vi.fn();
   const full: HomeStore = {
     recentSeries: vi.fn(async () => []),
@@ -38,6 +46,7 @@ function setup(store: Partial<HomeStore> = {}, hidden: string[] = [], modules = 
     store: full,
     registry: { list: () => modules },
     visibility: { getHidden: async () => hidden },
+    notInterested: async (userId) => new Set(notInterested(userId)),
     logger: { error },
   });
   return { service, store: full, error };
@@ -49,7 +58,7 @@ describe('home service (#587)', () => {
       recentBooks: async () => [entry('book', 'Dracula', 1)],
       recentSeries: async () => [entry('series', 'Sherlock Holmes', 2)],
     });
-    const home = await service.home(false);
+    const home = await service.home(USER);
     expect(home.rows.map((row) => [row.id, row.items.map((item) => item.title)])).toEqual([
       ['recent-series', ['Sherlock Holmes']],
       ['recent-books', ['Dracula']],
@@ -61,12 +70,26 @@ describe('home service (#587)', () => {
       recentSeries: async () => [entry('series', 'No picture', 9), entry('series', 'Older', 3, true)],
       recentMovies: async () => [entry('movie', 'Metropolis', 5, true)],
     });
-    expect((await service.home(false)).featured?.title).toBe('Metropolis');
+    expect((await service.home(USER)).featured?.title).toBe('Metropolis');
+  });
+
+  it('does not feature what this user is not interested in, and keeps it in its row (#607)', async () => {
+    const recentMovies = async () => [
+      entry('movie', 'Newest', 5, true),
+      entry('movie', 'Older', 3, true),
+    ];
+    const { service } = setup({ recentMovies }, [], MODULES, (userId) =>
+      userId === USER.userId ? ['Newest'] : [],
+    );
+    const home = await service.home(USER);
+    expect(home.featured?.title).toBe('Older');
+    expect(home.rows[0]?.items).toHaveLength(2);
+    expect((await service.home(ADMIN)).featured?.title).toBe('Newest');
   });
 
   it('features nothing when no title has a backdrop', async () => {
     const { service } = setup({ recentMovies: async () => [entry('movie', 'Metropolis', 5)] });
-    expect((await service.home(false)).featured).toBeNull();
+    expect((await service.home(USER)).featured).toBeNull();
   });
 
   it('gives a hidden module no row, and never features it', async () => {
@@ -77,7 +100,7 @@ describe('home service (#587)', () => {
       },
       ['movies'],
     );
-    const home = await service.home(false);
+    const home = await service.home(USER);
     expect(home.rows.map((row) => row.id)).toEqual(['recent-series']);
     expect(home.featured?.title).toBe('Shown');
     expect(store.recentMovies).not.toHaveBeenCalled();
@@ -89,7 +112,7 @@ describe('home service (#587)', () => {
       [],
       MODULES.filter((mod) => mod.id !== 'movies'),
     );
-    expect((await service.home(false)).rows).toEqual([]);
+    expect((await service.home(USER)).rows).toEqual([]);
   });
 
   it('keeps the page when a row fails, and logs why', async () => {
@@ -100,7 +123,7 @@ describe('home service (#587)', () => {
       },
       recentMovies: async () => [entry('movie', 'Metropolis', 5, true)],
     });
-    const home = await service.home(true);
+    const home = await service.home(ADMIN);
     expect(home.rows.map(({ id, failed }) => ({ id, failed }))).toEqual([
       { id: 'recent-series', failed: true },
       { id: 'recent-movies', failed: false },
@@ -114,11 +137,11 @@ describe('home service (#587)', () => {
 
   it('tells only an admin with an empty library that a media server is missing', async () => {
     const none = { hasMediaServer: async () => false };
-    expect((await setup(none).service.home(true)).needsMediaServer).toBe(true);
-    expect((await setup(none).service.home(false)).needsMediaServer).toBe(false);
-    expect((await setup().service.home(true)).needsMediaServer).toBe(false);
+    expect((await setup(none).service.home(ADMIN)).needsMediaServer).toBe(true);
+    expect((await setup(none).service.home(USER)).needsMediaServer).toBe(false);
+    expect((await setup().service.home(ADMIN)).needsMediaServer).toBe(false);
     // Titles that came in as downloads: the page isn't empty.
     const withTitles = { ...none, recentBooks: async () => [entry('book', 'Dracula', 1)] };
-    expect((await setup(withTitles).service.home(true)).needsMediaServer).toBe(false);
+    expect((await setup(withTitles).service.home(ADMIN)).needsMediaServer).toBe(false);
   });
 });
