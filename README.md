@@ -103,7 +103,7 @@ npm run preflight   # lint → build → typecheck → test → prod-dependency 
 | `LOGIN_LOCKOUT_MAX_SECONDS` | no | `3600` | Cap for the escalating lockout (doubles per extra attempt) |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first boot | — | Creates the initial admin when no users exist |
 | `CREDENTIAL_KEY` | yes (compose) | — | 64-hex-char (32-byte) key encrypting stored media-server credentials |
-| `TMDB_API_KEY` | no | — | TMDB API key (v3 key or v4 read token) for TV and movie metadata lookups; metadata routes stay disabled without it |
+| `TMDB_API_KEY` | no | — | TMDB API key (v3 key or v4 read token) for TV and movie metadata lookups and for Discover; both stay disabled without it |
 
 From `1.0.0` the variables above are a stability promise — names, meanings,
 and defaults stop changing within a major version. See the

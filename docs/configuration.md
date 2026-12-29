@@ -64,7 +64,7 @@ with your own TLS proxy in front.
 | `ADMIN_USERNAME` | first boot | `admin` (compose default) | Creates the initial admin when no users exist. 3–64 characters. |
 | `ADMIN_PASSWORD` | first boot | — | The initial admin's password. 8–1024 characters; compose refuses to start without it. |
 | `CREDENTIAL_KEY` | for media servers | — | 64-hex-char (32-byte) key — generate with `openssl rand -hex 32`. AES-256-GCM encryption of stored media-server credentials. Compose refuses to start without it. |
-| `TMDB_API_KEY` | no | — | TMDB API key (v3 key or v4 read token) for TV and movie metadata lookups. An empty value counts as unset. Without it, the metadata routes answer `provider_not_configured`. |
+| `TMDB_API_KEY` | no | — | TMDB API key (v3 key or v4 read token) for TV and movie metadata lookups and for Discover. An empty value counts as unset. Without it, the metadata routes answer `provider_not_configured`. |
 
 ## Compose-level variables
 

@@ -42,6 +42,7 @@ import {
   runBookRegrade,
   runBooksImport,
 } from '@mediarr/module-books';
+import { createDiscoverModule } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
 import { ConfigValidationError, loadConfig } from './config.js';
@@ -54,6 +55,7 @@ import {
   bootstrapDefaultQualityProfile,
 } from './db/bootstrap.js';
 import { createModuleRegistry } from './modules/registry.js';
+import { createModuleVisibilityStore } from './modules/visibility.js';
 import { createQualityProfileStore } from './quality-profiles/store.js';
 import {
   BOOKS_MODULE,
@@ -218,6 +220,14 @@ async function main(): Promise<void> {
   const tmdbProvider = tmdbTransport ? createTmdbClient({ transport: tmdbTransport }) : null;
   const movieTmdbProvider = tmdbTransport
     ? createTmdbMovieClient({ transport: tmdbTransport })
+    : null;
+  // The refresh jobs wait for their turn where a user's lookup is refused, so
+  // a busy Discover page never makes them skip a title.
+  const refreshTvProvider = tmdbTransport
+    ? createTmdbClient({ transport: tmdbTransport.background })
+    : null;
+  const refreshMovieProvider = tmdbTransport
+    ? createTmdbMovieClient({ transport: tmdbTransport.background })
     : null;
   const filenameAttributionStore = createFilenameAttributionStore(db);
   // One indexer store backs both the health sweep (worker) and the module
@@ -597,7 +607,7 @@ async function main(): Promise<void> {
     [JOB_NAMES.movieMetadataRefresh]: async () => {
       const result = await runMovieMetadataRefreshJob(
         createMovieRefreshStore(db),
-        movieTmdbProvider,
+        refreshMovieProvider,
         // Read per run (#519): a release-date-country change applies to
         // the next refresh without a restart.
         createMovieSettingsStore(db),
@@ -625,7 +635,7 @@ async function main(): Promise<void> {
       logger.info(summary, 'Books re-grade completed');
     },
     [JOB_NAMES.tvMetadataRefresh]: async () => {
-      const result = await runTvMetadataRefreshJob(createTvRefreshStore(db), tmdbProvider);
+      const result = await runTvMetadataRefreshJob(createTvRefreshStore(db), refreshTvProvider);
       if (result.status === 'refreshed') {
         logger.info(result.summary, 'TV metadata refresh completed');
       } else {
@@ -870,6 +880,12 @@ async function main(): Promise<void> {
   const booksMetadataProvider = createOpenLibraryClient();
   registry.register(createMusicModule({ metadataProvider: musicMetadataProvider }));
   registry.register(createBooksModule({ metadataProvider: booksMetadataProvider }));
+  registry.register(
+    createDiscoverModule({
+      transport: tmdbTransport ?? undefined,
+      hiddenModules: () => createModuleVisibilityStore(db).getHidden(),
+    }),
+  );
 
   const moduleCtx: ModuleContext = {
     db,

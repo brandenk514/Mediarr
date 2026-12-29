@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import {
   createTvRefreshStore,
@@ -61,7 +61,32 @@ export function createTvSeriesAdminStore(db: MediarrDb): TvSeriesAdminStore {
       return row ?? null;
     },
 
-    setMonitored: (id, monitored) => writeMonitored(db, schema.tvSeries, id, monitored),
+    setMonitored: (id, monitored) =>
+      db.transaction(async (tx) => {
+        if (!(await writeMonitored(tx, schema.tvSeries, id, monitored))) return false;
+        if (monitored) {
+          // Episodes that were added while the series was unmonitored are
+          // unmonitored too. Specials always are (#297).
+          await tx
+            .update(schema.tvEpisodes)
+            .set({ monitored: true })
+            .where(
+              and(
+                eq(schema.tvEpisodes.monitored, false),
+                inArray(
+                  schema.tvEpisodes.seasonId,
+                  tx
+                    .select({ id: schema.tvSeasons.id })
+                    .from(schema.tvSeasons)
+                    .where(
+                      and(eq(schema.tvSeasons.seriesId, id), ne(schema.tvSeasons.seasonNumber, 0)),
+                    ),
+                ),
+              ),
+            );
+        }
+        return true;
+      }),
 
     adoptSeriesTmdbId(id, tmdbId) {
       return refreshStore.adoptSeriesTmdbId(id, tmdbId);
