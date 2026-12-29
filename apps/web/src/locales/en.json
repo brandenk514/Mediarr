@@ -182,7 +182,7 @@
     "noTmdb": "TMDB is not set up on this server, so Mediarr can’t search for a match.",
     "profileGone": "That quality profile no longer exists.",
     "releaseQuery": "Search with 1 to 200 characters.",
-    "removeDownloading": "A download for this title is still running. Let it finish, or remove it in your download client and try again in a few minutes.",
+    "removeDownloading": "A download for this title is still running. Let it finish, or remove it in your download client and try again later: it can take up to an hour to notice. If you no longer use that client, remove it in Settings, under Infrastructure.",
     "removeHasFiles": "This title still has files, so it can’t be removed. Mediarr doesn’t delete media files.",
     "request": "Request failed (HTTP {{status}}).",
     "solverUnreachable": "The Cloudflare solver didn’t answer. Check it in Settings, under Infrastructure.",

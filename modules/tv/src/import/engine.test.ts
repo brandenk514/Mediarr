@@ -963,3 +963,50 @@ describe('runTvImport — files an import linked (#639)', () => {
     });
   });
 });
+
+describe('a series that is removed while the import runs (#521)', () => {
+  const items = ['Gone', 'Kept'].map((seriesTitle) =>
+    item(`mi-${seriesTitle}`, {
+      filePath: `/tv/${seriesTitle}/S01E01.mkv`,
+      seriesTitle,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    }),
+  );
+  const series = [
+    { id: 'gone', title: 'Gone', tmdbId: null },
+    { id: 'kept', title: 'Kept', tmdbId: null },
+  ];
+  const fail = async () => {
+    throw new Error('violates foreign key constraint');
+  };
+
+  it('is skipped when its season has nowhere to go', async () => {
+    const store = fakeStore({ items, series: [...series] });
+    vi.mocked(store.createSeason).mockImplementationOnce(async () => {
+      store.state.series.shift();
+      return fail();
+    });
+    expect(await runTvImport(store)).toMatchObject({
+      episodesWritten: 1,
+      unparsed: [{ itemId: 'mi-Gone', reason: 'no_series' }],
+    });
+    expect(store.state.episodes).toMatchObject([{ mediaItemId: 'mi-Kept' }]);
+  });
+
+  it('is skipped when its episode has nowhere to go', async () => {
+    const store = fakeStore({ items, series: [...series] });
+    vi.mocked(store.upsertEpisode).mockImplementationOnce(async () => {
+      store.state.series.shift();
+      return fail();
+    });
+    expect(await runTvImport(store)).toMatchObject({ episodesWritten: 1 });
+    expect(store.state.episodes).toMatchObject([{ mediaItemId: 'mi-Kept' }]);
+  });
+
+  it('still fails loudly when the series is there', async () => {
+    const store = fakeStore({ items, series: [...series] });
+    vi.mocked(store.upsertEpisode).mockImplementationOnce(fail);
+    await expect(runTvImport(store)).rejects.toThrow('foreign key');
+  });
+});

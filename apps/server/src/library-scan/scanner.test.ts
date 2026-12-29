@@ -267,7 +267,7 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
       const { ino } = await stat(join(root, 'New.mkv'), { bigint: true });
       const rows = await test.rows();
       await test.store.update(
-        rows.map((row) => ({ ...row, reason: null, inode: String(ino) })),
+        rows.map((row) => ({ ...row, readState: row.state, reason: null, inode: String(ino) })),
         old.lastSeenAt,
       );
       expect((await scan())?.counts).toMatchObject({ moved: 0, added: 1, missing: 1 });
@@ -294,7 +294,10 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
       await utimes(join(root, 'C/VIDEO_TS/VTS_01_1.VOB'), 2_000_000, 2_000_000);
       const { ino } = await stat(join(root, 'C/VIDEO_TS/VTS_01_1.VOB'), { bigint: true });
       const gone = await rowAt(old);
-      await test.store.update([{ ...gone, reason: null, inode: String(ino) }], gone.lastSeenAt);
+      await test.store.update(
+        [{ ...gone, readState: gone.state, reason: null, inode: String(ino) }],
+        gone.lastSeenAt,
+      );
       expect((await scan())?.counts).toMatchObject({ moved: 0, added: 1 });
       expect((await rowAt(old)).id).toBe(id);
     });
@@ -698,6 +701,36 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     await put('New.mkv');
     expect(await scan({}, scanner(during(() => test.removeRootFolder(folder.id))))).toBeNull();
     expect(await scan()).toBeNull();
+  });
+
+  it('does not undo what became of a file that is back, before that is written (#521)', async () => {
+    // An empty root folder would not mark anything.
+    await put('Alien.mkv');
+    await put('Heat.mkv');
+    await put('Dune.mkv');
+    await scan();
+    for (const path of ['Heat.mkv', 'Dune.mkv']) {
+      await test.setState((await rowAt(path)).id, 'identified');
+      await rename(join(root, path), join(base, path));
+    }
+    await scan();
+    await scan();
+    expect((await rowAt('Heat.mkv')).goneAt).not.toBeNull();
+    for (const path of ['Heat.mkv', 'Dune.mkv']) await rename(join(base, path), join(root, path));
+    // The title of the one is removed after the scan read its row.
+    const { id } = await rowAt('Heat.mkv');
+    await scan(
+      {},
+      scanner({
+        ...test.store,
+        update: async (files, seenAt) => {
+          if (files.length > 0) await test.setState(id, 'new');
+          await test.store.update(files, seenAt);
+        },
+      }),
+    );
+    expect(await rowAt('Heat.mkv')).toMatchObject({ state: 'new', goneAt: null });
+    expect(await rowAt('Dune.mkv')).toMatchObject({ state: 'identified', goneAt: null });
   });
 
   it('starts over with files whose root folder changed its module, except ignored ones', async () => {

@@ -224,6 +224,7 @@ describe('runTvMetadataRefresh', () => {
     expect(summary).toEqual({
       seriesRefreshed: 1,
       seriesFailed: 0,
+      seriesRemoved: 0,
       // The provider's status + first-air date backfill the series row (#123).
       seriesMetadataUpdated: 1,
       seriesMatched: 0,
@@ -668,6 +669,7 @@ describe('runTvMetadataRefresh', () => {
     expect(summary).toEqual({
       seriesRefreshed: 0,
       seriesFailed: 0,
+      seriesRemoved: 0,
       seriesMetadataUpdated: 0,
       seriesMatched: 0,
       seriesUnresolved: 0,
@@ -970,5 +972,39 @@ describe('series-metadata backfill (issue #123)', () => {
     expect(second.seriesMetadataUpdated).toBe(1);
     expect(store.state.seriesUpdates).toHaveLength(2);
     expect(store.state.seriesUpdates[1]?.values).toEqual(store.state.seriesUpdates[0]?.values);
+  });
+});
+
+describe('a series that is removed while the refresh runs (#521)', () => {
+  /** Three series; the write for the second one fails, as it does without its row. */
+  function setUp({ isRemoved }: { isRemoved: boolean }) {
+    const store = fakeStore();
+    for (const n of [1, 2, 3]) trackedSeries(store.state, `series-${n}`, n, `Series ${n}`);
+    const createSeason = store.createSeason;
+    store.createSeason = vi.fn(async (seriesId: string, seasonNumber: number) => {
+      if (seriesId !== 'series-2') return createSeason(seriesId, seasonNumber);
+      if (isRemoved) store.state.series = store.state.series.filter(({ id }) => id !== seriesId);
+      throw new Error('violates foreign key constraint');
+    });
+    const provider = fakeProvider({
+      getSeries: vi.fn(async (tmdbId: number) => metadataSeries({ tmdbId })),
+      getSeasonEpisodes: vi.fn().mockResolvedValue([metadataEpisode()]),
+    });
+    return { store, provider };
+  }
+
+  it('does not keep the others from their turn', async () => {
+    const { store, provider } = setUp({ isRemoved: true });
+    expect(await runTvMetadataRefresh(store, provider)).toMatchObject({
+      seriesRefreshed: 2,
+      seriesFailed: 0,
+      seriesRemoved: 1,
+    });
+    expect(store.state.seasons.map(({ seriesId }) => seriesId)).toEqual(['series-1', 'series-3']);
+  });
+
+  it('still fails loudly when the series is there', async () => {
+    const { store, provider } = setUp({ isRemoved: false });
+    await expect(runTvMetadataRefresh(store, provider)).rejects.toThrow('foreign key');
   });
 });

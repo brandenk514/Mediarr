@@ -33,8 +33,6 @@ export function RemoveTitleButton({
   const removal = useMutation({
     mutationFn: () => remove(id),
     onSuccess: () => {
-      setIsOpen(false);
-      closePopUp();
       void queryClient.invalidateQueries({ queryKey: ['home'] });
       void queryClient.invalidateQueries({ queryKey: ['search'] });
       void queryClient.invalidateQueries({ queryKey: ['discover'] });
@@ -47,6 +45,12 @@ export function RemoveTitleButton({
       void queryClient.invalidateQueries({ queryKey: [module], refetchType: 'none' });
     },
   });
+  // Handed to mutate(), whose callbacks are dropped once this is off the page:
+  // somebody who went back meanwhile must not be taken back a second time.
+  const close = () => {
+    setIsOpen(false);
+    closePopUp();
+  };
   // Too late to cancel once it is removing, and a refusal is shown here.
   const cancel = () => {
     if (!removal.isPending) setIsOpen(false);
@@ -86,7 +90,7 @@ export function RemoveTitleButton({
             <Button
               variant="destructive"
               aria-disabled={removal.isPending}
-              onClick={removal.isPending ? undefined : () => removal.mutate()}
+              onClick={removal.isPending ? undefined : () => removal.mutate(undefined, { onSuccess: close })}
             >
               {t('manage.remove.confirm')}
             </Button>

@@ -499,6 +499,25 @@ describe('removing a title from the library (#521)', () => {
     expect(api.movieLibraryDetail).toHaveBeenCalledTimes(lookups);
   });
 
+  it('does not go back again for somebody who left before it was done', async () => {
+    let finish = () => {};
+    vi.mocked(api.removeMovie).mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    const user = await askToRemove();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await back();
+    await noPopUp();
+    expect(address()).toBe('/movies');
+    const lists = vi.mocked(api.movieLibrary).mock.calls.length;
+
+    await act(async () => finish());
+    // The list is loaded again all the same.
+    await waitFor(() => expect(vi.mocked(api.movieLibrary).mock.calls.length).toBeGreaterThan(lists));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(address()).toBe('/movies');
+  });
+
   it('does nothing on Cancel', async () => {
     const user = await askToRemove();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));

@@ -2,8 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { createMovieAddStore } from '@mediarr/module-movies';
-import { createTvAddStore } from '@mediarr/module-tv';
+import {
+  createMovieAddStore,
+  createMovieImportStore,
+  identifyMovieFile,
+  linkImportedMovieFile,
+  type MovieImportStore,
+} from '@mediarr/module-movies';
+import {
+  createTvAddStore,
+  createTvRefreshStore,
+  runTvMetadataRefresh,
+  type TvMetadataProvider,
+} from '@mediarr/module-tv';
 import { openTestDatabase } from './library-scan/test-stores.js';
 import { createMovieManagementStore } from './movie-management/store.js';
 import { createTvSeriesAdminStore } from './tv-series/store.js';
@@ -59,7 +70,11 @@ describe.skipIf(databaseUrl === undefined)('removing a title', () => {
   const fileState = async (id: string) =>
     (await db.select().from(schema.libraryFiles).where(eq(schema.libraryFiles.id, id)))[0]?.state;
 
-  const addGrab = (of: { movieId: string } | { seriesId: string }, status: 'sent' | 'imported' | 'failed') =>
+  const addGrab = (
+    of: { movieId: string } | { seriesId: string },
+    status: 'sent' | 'imported' | 'failed',
+    more: { torrentId?: string; createdAt?: Date } = {},
+  ) =>
     db.insert(schema.downloadGrabs).values({
       moduleId: 'movieId' in of ? 'movies' : 'tv',
       ...of,
@@ -67,6 +82,7 @@ describe.skipIf(databaseUrl === undefined)('removing a title', () => {
       downloadUrl: 'magnet:?xt=1',
       clientId,
       status,
+      ...more,
     });
 
   async function addMovie(values: Partial<typeof schema.movies.$inferInsert> = {}) {
@@ -149,6 +165,60 @@ describe.skipIf(databaseUrl === undefined)('removing a title', () => {
       expect(await db.select().from(schema.downloadGrabs)).toHaveLength(1);
     });
 
+    it('is not held off for days by a grab whose torrent was never found', async () => {
+      const id = await addMovie();
+      await addGrab({ movieId: id }, 'sent', { torrentId: 'hash', createdAt: PAST });
+      expect(await remove(id)).toBe('download_running');
+      await db.delete(schema.downloadGrabs);
+      await addGrab({ movieId: id }, 'sent', { createdAt: PAST });
+      expect(await remove(id)).toBe('removed');
+    });
+
+    describe('while its file is being linked', () => {
+      /** Removes the movie at the last moment, just before the link is written. */
+      const removing = (id: string): MovieImportStore => {
+        const store = createMovieImportStore(db);
+        return {
+          ...store,
+          linkImportedFile: async (write) => (await remove(id), store.linkImportedFile(write)),
+          linkIdentifiedFile: async (write) => (await remove(id), store.linkIdentifiedFile(write)),
+        };
+      };
+      const filePath = '/media/Movie (2020).mkv';
+
+      it('an import leaves the file to identification, and settles it otherwise', async () => {
+        const libraryFileId = await addFile();
+        const link = { libraryFileId, filePath, releasePath: filePath, title: 'Movie', year: 2020 };
+        const gone = await addMovie();
+        expect(await linkImportedMovieFile(removing(gone), { ...link, movieId: gone })).toBe(false);
+        expect(await count()).toBe(0);
+        const movieId = await addMovie();
+        const store = createMovieImportStore(db);
+        expect(await linkImportedMovieFile(store, { ...link, movieId })).toBe(true);
+        // Again, which changes nothing.
+        expect(await linkImportedMovieFile(store, { ...link, movieId })).toBe(true);
+      });
+
+      it('identification does not settle the file', async () => {
+        const id = await addMovie({ year: 2020 });
+        await expect(
+          identifyMovieFile(
+            { store: removing(id), metadataProvider: null },
+            {
+              fileId: await addFile(),
+              filePath: 'Movie (2020).mkv',
+              absolutePath: filePath,
+              folderName: null,
+              fileName: 'Movie (2020).mkv',
+              nameIds: { tmdbId: 603, imdbId: null },
+              nfo: null,
+            },
+          ),
+        ).rejects.toThrow('removed');
+        expect(await count()).toBe(0);
+      });
+    });
+
     it('identifies files that are gone again if they come back, but not ignored ones', async () => {
       const main = await addFile({ gone: true });
       const version = await addFile({ gone: true });
@@ -201,6 +271,41 @@ describe.skipIf(databaseUrl === undefined)('removing a title', () => {
       expect(await createTvAddStore(db).findByTmdbId(1396)).toBeNull();
       await addSeries();
       expect(await count()).toBe(1);
+    });
+
+    it('does not end a metadata refresh that has yet to reach it', async () => {
+      const [first, , last] = await db
+        .insert(schema.tvSeries)
+        .values([1, 2, 3].map((n) => ({ tmdbId: n, title: `Series ${n}` })))
+        .returning();
+      const provider: TvMetadataProvider = {
+        searchSeries: async () => [],
+        getSeries: async (tmdbId) => {
+          const [second] = await db.select().from(schema.tvSeries).where(eq(schema.tvSeries.tmdbId, 2));
+          if (tmdbId === 2) expect(await remove(second!.id)).toBe('removed');
+          return {
+            tmdbId,
+            title: 'Series',
+            overview: null,
+            posterUrl: null,
+            backdropUrl: null,
+            backdropPath: null,
+            firstAiredAt: null,
+            status: 'Ended',
+            network: null,
+            seasons: [{ seasonNumber: 1, episodeCount: 1 }],
+          };
+        },
+        getSeasonEpisodes: async () => [
+          { seasonNumber: 1, episodeNumber: 1, title: null, overview: null, airDate: null, stillUrl: null },
+        ],
+      };
+      expect(await runTvMetadataRefresh(createTvRefreshStore(db), provider)).toMatchObject({
+        seriesRefreshed: 2,
+        seriesRemoved: 1,
+      });
+      const seasons = await db.select().from(schema.tvSeasons);
+      expect(seasons.map(({ seriesId }) => seriesId).sort()).toEqual([first!.id, last!.id].sort());
     });
 
     it('keeps one with a file for any episode', async () => {

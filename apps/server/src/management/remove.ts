@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, or } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { ManagementError } from './service.js';
 
@@ -26,10 +26,20 @@ export function removeTitle(
   };
 }
 
+/**
+ * How long a grab without a torrent id holds off a removal. qBittorrent gives
+ * no id for a .torrent link; the import sweep, every five minutes, finds the
+ * torrent by its name. Once it had many chances, there is no such torrent, or
+ * none that Mediarr can recognize. The grab itself stays `sent` for 30 days,
+ * which would lock a title whose download was deleted at once.
+ */
+export const UNLINKED_GRAB_MS = 60 * 60 * 1000;
+
 /** Whether the download client still has a download for the title. */
 export async function isDownloading(
   tx: Transaction,
   title: { movieId: string } | { seriesId: string },
+  now = new Date(),
 ): Promise<boolean> {
   const grabs = schema.downloadGrabs;
   const [running] = await tx
@@ -38,6 +48,10 @@ export async function isDownloading(
     .where(
       and(
         eq(grabs.status, 'sent'),
+        or(
+          isNotNull(grabs.torrentId),
+          gte(grabs.createdAt, new Date(now.getTime() - UNLINKED_GRAB_MS)),
+        ),
         'movieId' in title ? eq(grabs.movieId, title.movieId) : eq(grabs.seriesId, title.seriesId),
       ),
     )
