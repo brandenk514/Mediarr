@@ -4,17 +4,26 @@ import {
   LIBRARY_SCAN_LIST_RESPONSE,
   LIBRARY_SCAN_REASON,
   LIBRARY_SCAN_REQUEST,
+  LIBRARY_SCAN_SETTINGS_REQUEST,
   LIBRARY_SCAN_STARTED_RESPONSE,
   type LibraryScanDto,
+  type LibraryScanSettings,
 } from '@mediarr/shared';
 import type { RootFolderRow, RootFolderStore } from '../root-folders/store.js';
 import type { LibraryScanTrigger } from './jobs.js';
+import { mergeSettingsUpdate, type LibraryScanSettingsStore } from './settings.js';
 import type { LibraryScanRow, LibraryScanStore } from './store.js';
 
 export interface LibraryScanRouteDeps {
   rootFolderStore: Pick<RootFolderStore, 'list' | 'getById'>;
   store: Pick<LibraryScanStore, 'scans'>;
   trigger: LibraryScanTrigger;
+  /** The scan schedule and watching settings (#647). */
+  settings: LibraryScanSettingsStore;
+  /** Re-applies the Redis scheduler and the folder watcher from the settings
+   * (#647): the scheduler is answered for, the watcher's reconcile runs
+   * behind it — a large library's first watch pass must not hold the reply. */
+  syncSettings(settings: LibraryScanSettings): Promise<void>;
 }
 
 const ID_SCHEMA = z.string().uuid();
@@ -53,6 +62,38 @@ export function libraryScanRoutes(deps: LibraryScanRouteDeps): Router {
           scans: folders.map((folder) => toDto(folder, byFolder.get(folder.id))),
         }),
       );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The schedule and watching settings (#647): one schedule for every media
+  // type, and the switch that turns the folder watching off. GET answers the
+  // effective settings — the stored row, or the defaults.
+  router.get('/settings', async (_req, res, next) => {
+    try {
+      res.json(await deps.settings.getSettings());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Partial update (the backup schedule's #570 posture): omitted fields keep
+  // their stored value. The row is stored BEFORE the scheduler and the
+  // watcher are re-applied — the settings are the source of truth, so a
+  // Redis failure behind a 500 leaves the new settings to be reconciled at
+  // the next boot instead of lost.
+  router.put('/settings', async (req, res, next) => {
+    try {
+      const parsed = LIBRARY_SCAN_SETTINGS_REQUEST.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      const settings = mergeSettingsUpdate(await deps.settings.getSettings(), parsed.data);
+      await deps.settings.setSettings(settings);
+      await deps.syncSettings(settings);
+      res.json(settings);
     } catch (error) {
       next(error);
     }

@@ -738,6 +738,7 @@ async function buildContext(
       linkStores: deps.linkStores,
       libraryFiles: deps.libraryFiles,
       scanFolder: deps.scanFolder,
+      noteOwnWrite: deps.noteOwnWrite,
     },
     logger,
   };

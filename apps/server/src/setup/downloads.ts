@@ -130,6 +130,9 @@ export function setupDownloads(routes: Routes, deps: AppDeps): void {
             libraryFiles: createLibraryScanStore(deps.db),
             scanFolder: (rootFolderId, folder) =>
               deps.libraryScanTrigger.scanFolder(rootFolderId, folder),
+            // #647: the retried torrent's placement is the import's own
+            // write — the watcher must not scan the folder a second time.
+            noteOwnWrite: (path) => deps.libraryWatcher.noteWrite(path),
           },
           row,
           deps.logger,

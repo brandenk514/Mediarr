@@ -13,6 +13,7 @@ import {
 import type { Logger } from '../lib/logger.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
+import { createRootFolderStore } from '../root-folders/store.js';
 import {
   createLibraryScanTrigger,
   resumeLibraryScans,
@@ -20,6 +21,7 @@ import {
   type LibraryScanEnqueue,
   type LibraryScanTrigger,
 } from './jobs.js';
+import { runLibraryScanSweep } from './schedule.js';
 import { createLibraryScanner, type ScanRequest } from './scanner.js';
 import { createLibraryScanStore } from './store.js';
 
@@ -64,6 +66,7 @@ export async function startLibraryScans({
     logger.warn(describeJobFailure(undefined, error), 'Interrupted library scans did not start again');
   }
   const shutdown = new AbortController();
+  const rootFolders = createRootFolderStore(db);
   const worker = createWorker(
     connection,
     {
@@ -75,6 +78,12 @@ export async function startLibraryScans({
           signal: shutdown.signal,
         });
         await onScanned();
+      },
+      // The scheduled sweep (#647): a scan of every root folder, the way the
+      // manual trigger answers. The scheduler that fires it lives on this
+      // queue, re-applied from the settings at boot and after every change.
+      [JOB_NAMES.libraryScanSweep]: async () => {
+        await runLibraryScanSweep({ rootFolders, trigger, logger });
       },
     },
     // One at a time: the scanner relies on it, and most disks prefer it.

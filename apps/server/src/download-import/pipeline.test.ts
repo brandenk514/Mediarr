@@ -2510,10 +2510,18 @@ describe('runDownloadImport — library link (#639)', () => {
     expect(harness.links.scanFolderCalls).toEqual([
       { rootFolderId: 'rf-movies', folder: 'The Matrix (1999)' },
     ]);
+    // The watcher is told what the import wrote — the file and the folder it
+    // landed in — so the placement does not start a second scan (#647).
+    expect(harness.links.noteOwnWriteCalls).toEqual([
+      '/library/The Matrix (1999)/The Matrix (1999).mkv',
+      '/library/The Matrix (1999)',
+    ]);
     expect(harness.links.timeline).toEqual([
+      'note:/library/The Matrix (1999)/The Matrix (1999).mkv',
       'record:The Matrix (1999)/The Matrix (1999).mkv',
       'link:movie',
       'state:lf-1:identified',
+      'note:/library/The Matrix (1999)',
       'scan:The Matrix (1999)',
     ]);
   });

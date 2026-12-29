@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RootFolderModule, RootFolderState } from '@mediarr/shared';
 import {
   createRootFolderService,
@@ -345,5 +345,62 @@ describe('createRootFolderService save-time path check (issue #337)', () => {
     await expect(
       service.create({ moduleId: 'music', path: '/data/music' }),
     ).resolves.toMatchObject({ path: '/data/music' });
+  });
+});
+
+describe('createRootFolderService watcher notification (#647)', () => {
+  it('tells the watcher after a folder is added, moved or removed', async () => {
+    const onChanged = vi.fn();
+    const service = createRootFolderService({
+      store: createFakeStore([row('rf-1', 'tv', '/media/tv')]),
+      monitor: acceptAll,
+      onChanged,
+    });
+    await service.create({ moduleId: 'movies', path: '/media/movies' });
+    await service.update('rf-1', { moduleId: 'tv', path: '/media/tv-hd' });
+    await service.remove('rf-1');
+    expect(onChanged).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not tell the watcher about a save that failed', async () => {
+    const onChanged = vi.fn();
+    const service = createRootFolderService({
+      store: createFakeStore([row('rf-1', 'tv', '/media/tv')]),
+      monitor: acceptAll,
+      onChanged,
+    });
+    await expectError(
+      service.create({ moduleId: 'movies', path: '/media/tv' }),
+      409,
+      'path_conflict',
+    );
+    await expectError(service.remove('rf-9'), 404, 'not_found');
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('a watcher that cannot be told does not fail the save', async () => {
+    // Run-and-forgotten both ways: the callback throwing, and the reconcile
+    // it started failing later, are the watcher's problems, not the save's.
+    const service = createRootFolderService({
+      store: createFakeStore(),
+      monitor: acceptAll,
+      onChanged: () => {
+        throw new Error('watcher down');
+      },
+    });
+    await expect(
+      service.create({ moduleId: 'movies', path: '/media/movies' }),
+    ).resolves.toMatchObject({ path: '/media/movies' });
+
+    const rejecting = createRootFolderService({
+      store: createFakeStore(),
+      monitor: acceptAll,
+      onChanged: async () => {
+        throw new Error('reconcile failed');
+      },
+    });
+    await expect(
+      rejecting.create({ moduleId: 'movies', path: '/media/movies' }),
+    ).resolves.toMatchObject({ path: '/media/movies' });
   });
 });

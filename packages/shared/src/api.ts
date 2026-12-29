@@ -472,6 +472,61 @@ export const LIBRARY_SCAN_STARTED_RESPONSE = z.object({
 });
 export type LibraryScanStartedResponse = z.infer<typeof LIBRARY_SCAN_STARTED_RESPONSE>;
 
+/** When the scheduled library scan runs (issue #647): one schedule for every media type. */
+export const LIBRARY_SCAN_FREQUENCY = z.enum(['daily', 'every12hours', 'weekly']);
+export type LibraryScanFrequency = z.infer<typeof LIBRARY_SCAN_FREQUENCY>;
+
+/** 'HH:MM' on a 24-hour clock — the time of day a scheduled library scan runs. */
+export const LIBRARY_SCAN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * The library scan settings (issue #647), stored under 'library-scan.settings'
+ * in the settings table. Scheduled daily at 04:00 and watching on by default:
+ * file events are unreliable on NFS, SMB and some Docker hosts, so watching
+ * never replaces the schedule (#647).
+ */
+export const LIBRARY_SCAN_SETTINGS_DTO = z.object({
+  schedule: z.object({
+    /** False means manual only: an admin starts the scans from the API. */
+    enabled: z.boolean(),
+    frequency: LIBRARY_SCAN_FREQUENCY,
+    /** The time of day in the SERVER's timezone — the container's timezone,
+     * UTC unless the deployment sets TZ. Read for 'daily' and 'weekly';
+     * 'every12hours' runs on an interval and ignores it. */
+    time: z.string().regex(LIBRARY_SCAN_TIME_PATTERN),
+    /** 0 = Sunday … 6 = Saturday, cron numbering; only read when frequency
+     * is 'weekly'. */
+    dayOfWeek: z.number().int().min(0).max(6),
+  }),
+  watch: z.object({
+    /** Watching the media folders for changes. Off leaves the schedule alone
+     * to keep the library up to date. */
+    enabled: z.boolean(),
+  }),
+});
+export type LibraryScanSettings = z.infer<typeof LIBRARY_SCAN_SETTINGS_DTO>;
+
+/** The effective settings when no settings row exists yet (issue #647). */
+export const DEFAULT_LIBRARY_SCAN_SETTINGS: LibraryScanSettings = {
+  schedule: { enabled: true, frequency: 'daily', time: '04:00', dayOfWeek: 0 },
+  watch: { enabled: true },
+};
+
+/** Settings edit request; omitted fields keep their stored value (issue
+ * #647, the posture of the backup schedule's #570). */
+export const LIBRARY_SCAN_SETTINGS_REQUEST = z.object({
+  schedule: z
+    .object({
+      enabled: z.boolean().optional(),
+      frequency: LIBRARY_SCAN_FREQUENCY.optional(),
+      time: z.string().regex(LIBRARY_SCAN_TIME_PATTERN).optional(),
+      dayOfWeek: z.number().int().min(0).max(6).optional(),
+    })
+    .optional(),
+  watch: z.object({ enabled: z.boolean().optional() }).optional(),
+});
+export type LibraryScanSettingsRequest = z.infer<typeof LIBRARY_SCAN_SETTINGS_REQUEST>;
+
 /** A tracked series (issue #24). `tmdbId` stays null until the series is matched with the metadata provider (issue #23). */
 export const TV_SERIES_DTO = z.object({
   id: z.string(),
