@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
-import express from 'express';
+import express, { type ErrorRequestHandler } from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { createLibraryStatusStore } from '@mediarr/module-discover';
@@ -43,6 +43,8 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
   let closed: string[];
   /** What TMDB fails with, if it does. */
   let failure: 'timeout' | 'rate_limited' | null;
+  /** What breaks after a series is added, before its episodes are. */
+  let seasonFailure: Error | null;
   /** Runs while TMDB is asked for a title. */
   let meanwhile: () => Promise<unknown>;
 
@@ -85,12 +87,15 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
         seasons: [{ seasonNumber: 1, episodeCount: 1 }],
       };
     },
-    getSeasonEpisodes: async () => [
-      {
-        ...{ seasonNumber: 1, episodeNumber: 1, title: null, overview: null },
-        ...{ airDate: '2001-05-06', stillUrl: null },
-      },
-    ],
+    async getSeasonEpisodes() {
+      if (seasonFailure !== null) throw seasonFailure;
+      return [
+        {
+          ...{ seasonNumber: 1, episodeNumber: 1, title: null, overview: null },
+          ...{ airDate: '2001-05-06', stillUrl: null },
+        },
+      ];
+    },
   };
 
   beforeAll(async () => {
@@ -123,6 +128,9 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
     );
     app.use('/requests', mediaRequestRoutes(service(true)));
     app.use('/without-key', mediaRequestRoutes(service(false)));
+    app.use(((_error, _req, res, _next) => {
+      res.status(500).json({ error: 'internal_error' });
+    }) as ErrorRequestHandler);
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -137,6 +145,7 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
     hidden = [];
     closed = [];
     failure = null;
+    seasonFailure = null;
     meanwhile = async () => undefined;
     await db.delete(schema.users);
     await db.delete(schema.movies);
@@ -304,6 +313,23 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
       await asked(anna, 5);
       await asked(anna, 6);
       expect(await refusal(ask(anna, 7))).toEqual([409, 'request_limit_reached']);
+    });
+
+    it('does not count what waits in a module that the user cannot see', async () => {
+      await db.insert(schema.mediaRequests).values(
+        Array.from({ length: MEDIA_REQUEST_PENDING_LIMIT }, (_, index) => ({
+          ...{ module: 'tv' as const, providerId: String(100 + index), title: 'Series' },
+          requestedBy: anna,
+        })),
+      );
+      expect(await refusal(ask(anna, 1))).toEqual([409, 'request_limit_reached']);
+      hidden = ['tv'];
+      await asked(anna, 1);
+      hidden = [];
+      closed = ['tv'];
+      await asked(anna, 2);
+      closed = [];
+      expect(await refusal(ask(anna, 3))).toEqual([409, 'request_limit_reached']);
     });
 
     it('takes nothing from a user who was deleted', async () => {
@@ -512,6 +538,43 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
       expect(await movies()).toHaveLength(1);
     });
 
+    it('takes out a title whose approval was cut short after adding it', async () => {
+      const request = await asked(anna, 1, 'tv');
+      seasonFailure = new Error('connection lost');
+      expect((await change(ada, request, 'approve')).status).toBe(500);
+      seasonFailure = null;
+      expect(await db.select().from(schema.tvSeries)).toHaveLength(1);
+      expect((await list(anna)).requests[0]).toMatchObject({ status: 'pending' });
+      expect((await change(ada, request, 'approve')).body.status).toBe('approved');
+      expect(await db.select().from(schema.tvEpisodes)).toHaveLength(1);
+      expect((await change(ada, request, 'undo')).status).toBe(200);
+      expect(await db.select().from(schema.tvSeries)).toEqual([]);
+    });
+
+    it('approves again when the title of a cut short approval is another one now', async () => {
+      const request = await asked(anna, 1, 'tv');
+      seasonFailure = new Error('connection lost');
+      expect((await change(ada, request, 'approve')).status).toBe(500);
+      seasonFailure = null;
+      await db.update(schema.tvSeries).set({ tmdbId: 2, title: 'Series 2' });
+      expect((await change(ada, request, 'approve')).status).toBe(200);
+      expect((await change(ada, request, 'undo')).status).toBe(200);
+      expect(await db.select().from(schema.tvSeries)).toMatchObject([{ tmdbId: 2 }]);
+    });
+
+    it('keeps a decision about a title that the library got in another way since', async () => {
+      const declined = await decided('decline');
+      const approved = await asked(ben, 1);
+      await change(ada, approved, 'approve');
+      expect(await refusal(change(ada, declined, 'undo'))).toEqual([409, 'already_in_library']);
+      // The title that the first approval added is gone, and a second one added it again.
+      await db.delete(schema.movies);
+      await change(ada, await asked(ben, 1), 'approve');
+      expect(await refusal(change(ada, approved, 'undo'))).toEqual([409, 'already_in_library']);
+      expect((await list(ada, '?scope=all&status=pending')).total).toBe(0);
+      expect(await movies()).toHaveLength(1);
+    });
+
     it('leaves a title alone that somebody asked for again', async () => {
       const request = await decided('decline');
       await asked(ben, 1);
@@ -537,6 +600,17 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
         { status: 'approved', decidedBy: null, decidedAt: expect.any(String) },
       ]);
       expect((await change(axel, request, 'undo')).status).toBe(200);
+    });
+
+    it('approves the request when the admin goes while the title is added', async () => {
+      const request = await asked(anna, 1);
+      meanwhile = () => removeUser(ada);
+      expect((await change(ada, request, 'approve')).body).toMatchObject({
+        ...{ status: 'approved', decidedBy: null, decidedAt: expect.any(String) },
+      });
+      meanwhile = async () => undefined;
+      expect((await change(axel, request, 'undo')).status).toBe(200);
+      expect(await movies()).toEqual([]);
     });
 
     it('answers "not found" when they go while their request is approved', async () => {

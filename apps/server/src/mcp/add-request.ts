@@ -94,6 +94,11 @@ import type { MovieSettingsStore } from '../movie-settings/store.js';
 /** An add-tool input: the provider id. */
 export interface AddRequestInput {
   tmdbId: number;
+  /**
+   * The id for the library row, if this call creates it. Who stores it first
+   * can tell later which title it added, also when the add was cut short (#343).
+   */
+  newId?: string;
 }
 
 export type AddSeriesOutcome =
@@ -568,7 +573,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       ) {
         tracked = { id: unmatched.id };
       } else {
-        tracked = await deps.tvAddStore.insertTracked({ tmdbId, title: meta.title });
+        tracked = await deps.tvAddStore.insertTracked({ id: input.newId, tmdbId, title: meta.title });
         created = tracked !== null;
       }
       if (tracked === null) {
@@ -665,6 +670,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         return { status: 'tracked', created: false, detail };
       }
       const inserted = await deps.movieAddStore.insertTracked({
+        id: input.newId,
         tmdbId: input.tmdbId,
         title: meta.title,
         year,

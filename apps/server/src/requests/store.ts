@@ -1,4 +1,5 @@
-import { and, count, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { onPage, schema, type MediarrDb } from '@mediarr/db';
 import type { MediaRequestModule, MediaRequestStatus } from '@mediarr/shared';
@@ -42,6 +43,13 @@ export interface RequestFilter {
   offset?: number;
 }
 
+export interface RequestLimit {
+  /** How many of the user's requests can be pending. */
+  pending: number;
+  /** The modules that count: the user cannot see, or take back, what is in the others. */
+  modules: MediaRequestModule[];
+}
+
 export type CreateOutcome =
   | { status: 'created'; id: string }
   | { status: 'already_requested' }
@@ -55,6 +63,8 @@ export type UndoOutcome =
   | 'not_decided'
   /** The same title was requested again since. */
   | 'already_requested'
+  /** The library got the title in another way since. */
+  | 'already_in_library'
   /** The library had the title before the approval, or it is matched to another one now. */
   | 'title_not_added'
   | 'already_grabbed'
@@ -64,10 +74,16 @@ export interface MediaRequestStore {
   get(id: string): Promise<MediaRequestRow | null>;
   /** The newest first, and how many there are on all pages. */
   list(filter: RequestFilter): Promise<{ rows: MediaRequestRow[]; total: number }>;
-  /** `limit` is how many of the user's requests can be pending; null for no limit. */
-  create(request: NewMediaRequest, limit: number | null): Promise<CreateOutcome>;
+  /** `limit` is null for no limit. */
+  create(request: NewMediaRequest, limit: RequestLimit | null): Promise<CreateOutcome>;
   /** Deletes a request that is still pending; false when there is none. */
   removePending(id: string): Promise<boolean>;
+  /**
+   * Stores and answers the id that the title gets when a pending request is
+   * approved; null when there is no such request. If an approval that was cut
+   * short added the title already, that is the title's id.
+   */
+  reserveTitleId(id: string): Promise<string | null>;
   /** Decides a request that is still pending; false when there is none. */
   decide(
     id: string,
@@ -81,6 +97,19 @@ export interface MediaRequestStore {
   ): Promise<boolean>;
   /** Makes a decided request pending again, and removes the title that its approval added. */
   undo(id: string): Promise<UndoOutcome>;
+}
+
+/** The id of the title in the library, if it is there. */
+async function findTitle(
+  tx: Transaction,
+  { module, providerId }: typeof mediaRequests.$inferSelect,
+): Promise<string | null> {
+  const table = module === 'movies' ? movies : tvSeries;
+  const [title] = await tx
+    .select({ id: table.id })
+    .from(table)
+    .where(eq(table.tmdbId, Number(providerId)));
+  return title?.id ?? null;
 }
 
 /**
@@ -191,9 +220,10 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
               and(
                 eq(mediaRequests.requestedBy, request.requestedBy),
                 eq(mediaRequests.status, 'pending'),
+                inArray(mediaRequests.module, limit.modules),
               ),
             );
-          if ((pending?.total ?? 0) >= limit) return { status: 'request_limit_reached' };
+          if ((pending?.total ?? 0) >= limit.pending) return { status: 'request_limit_reached' };
         }
         const [created] = await tx
           .insert(mediaRequests)
@@ -214,10 +244,28 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
       return removed.length > 0;
     },
 
-    async decide(id, decision) {
+    reserveTitleId: (id) =>
+      db.transaction(async (tx) => {
+        const [request] = await tx.select().from(mediaRequests).where(isPending(id)).for('update');
+        if (request === undefined) return null;
+        const { addedTitleId } = request;
+        if (addedTitleId !== null && (await findTitle(tx, request)) === addedTitleId) {
+          return addedTitleId;
+        }
+        // Never one that was used before: that title may be matched to another one now.
+        const newId = randomUUID();
+        await tx.update(mediaRequests).set({ addedTitleId: newId }).where(eq(mediaRequests.id, id));
+        return newId;
+      }),
+
+    async decide(id, { decidedBy, ...decision }) {
       const decided = await db
         .update(mediaRequests)
-        .set(decision)
+        .set({
+          ...decision,
+          // Null when that admin was deleted while the title was added.
+          decidedBy: sql`(select ${users.id} from ${users} where ${users.id} = ${decidedBy})`,
+        })
         .where(isPending(id))
         .returning({ id: mediaRequests.id });
       return decided.length > 0;
@@ -244,6 +292,9 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
         if (again !== undefined) return 'already_requested';
         const refusal = request.status === 'approved' ? await removeAdded(tx, request) : null;
         if (refusal !== null) return refusal;
+        // Added for another request, by hand or by a scan. What is in the
+        // library cannot be requested.
+        if ((await findTitle(tx, request)) !== null) return 'already_in_library';
         await tx
           .update(mediaRequests)
           .set({ status: 'pending', decidedBy: null, decidedAt: null, addedTitleId: null })

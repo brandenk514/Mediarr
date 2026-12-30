@@ -16,6 +16,8 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * lookup — and is null for stand-alone movies.
  */
 export interface MovieTrackedInsert {
+  /** The id for the new row; a random one without it. */
+  id?: string;
   tmdbId: number;
   /** The provider's title — the wanted sweep matches releases against it. */
   title: string;
@@ -66,6 +68,7 @@ export function createMovieAddStore(db: MediarrDb): MovieAddStore {
       const [created] = await db
         .insert(schema.movies)
         .values({
+          id: row.id,
           tmdbId: row.tmdbId,
           title: row.title,
           year: row.year,

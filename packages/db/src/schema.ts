@@ -1106,8 +1106,9 @@ export const mediaRequests = pgTable(
     decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     // The movie or series that the approval added, for Undo to remove; null when
-    // it was in the library already. No reference: the kinds have tables of
-    // their own, and the title may be removed.
+    // it was in the library already. Written before the title is added, so a
+    // pending request can have the id of a title that is not there (yet). No
+    // reference: the kinds have tables of their own, and the title may be removed.
     addedTitleId: uuid('added_title_id'),
   },
   (table) => [

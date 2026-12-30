@@ -313,14 +313,17 @@ library, and admins decide (#343).
 | `POST /requests/:id/undo` | admins | makes a decided request pending again |
 
 - **One title** is pending only once, whoever asks. A title in the library cannot
-  be requested, with a file or without. A user can have 25 requests pending.
+  be requested, with a file or without. A user can have 25 requests pending, not
+  counting those of modules that are hidden.
 - **Approving** uses the same add flow as the MCP tools. When it fails, the
   request stays pending and the answer says why. `title_conflict` means that a
   title in the library without a TMDB match may be the same one: an admin has to
   identify that first. When an admin's own request cannot be approved at once,
   the answer has the reason in `approvalError`.
 - **Undo** of an approval removes the title again. It is refused when the title was
-  in the library before, has a file, or had anything grabbed for it.
+  in the library before, has a file, or had anything grabbed for it. A decision
+  cannot be undone either while the library has the title in another way, such as
+  through a later request.
 - **Whether it can be watched** is not stored: each request comes with the status
   that the library has now.
 

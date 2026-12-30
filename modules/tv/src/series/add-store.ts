@@ -11,6 +11,8 @@ import { schema, type MediarrDb } from '@mediarr/db';
 
 /** The columns an added series row carries: the provider key + display title. */
 export interface TvTrackedSeriesInsert {
+  /** The id for the new row; a random one without it. */
+  id?: string;
   tmdbId: number;
   /** The provider's title — the wanted sweep matches releases against it. */
   title: string;
@@ -59,7 +61,7 @@ export function createTvAddStore(db: MediarrDb): TvAddStore {
     async insertTracked(row) {
       const [created] = await db
         .insert(schema.tvSeries)
-        .values({ tmdbId: row.tmdbId, title: row.title, monitored: true })
+        .values({ id: row.id, tmdbId: row.tmdbId, title: row.title, monitored: true })
         .onConflictDoNothing({ target: schema.tvSeries.tmdbId })
         .returning({ id: schema.tvSeries.id });
       return created ?? null;
