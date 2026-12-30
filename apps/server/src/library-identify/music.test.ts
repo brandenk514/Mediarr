@@ -526,6 +526,105 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
     });
   });
 
+  describe('#714 second review', () => {
+    const track = (path: string, number: number, claims: Partial<MusicFileTags>) =>
+      [path, { tags: tags({ track: number, title: path, ...claims }) }] as const;
+    const scan = async (...files: Array<ReturnType<typeof track>>) => {
+      await add(files.map(([path]) => path));
+      await run(new Map(files));
+      return result();
+    };
+    const ids = (releaseGroup: string, artist: string) => ({
+      musicBrainz: { releaseGroup, release: null, artists: [], albumArtists: [artist] },
+    });
+
+    it('files every example under the right artist and album', async () => {
+      const hits = (artist: string, number: number) =>
+        track(`${artist}/Greatest Hits/${number}.mp3`, number, {
+          album: 'Greatest Hits',
+          albumArtist: artist,
+          compilation: true,
+        });
+      const now2 = "Now That's What I Call Music 2";
+      const bands = ['Blur', 'Oasis', 'Pulp'];
+      expect(
+        await scan(
+          hits('ABBA', 1),
+          hits('Queen', 1),
+          hits('Queen', 2),
+          track('Jay-Z/Hits/1.mp3', 1, { album: 'Hits', artist: 'Jay-Z feat. Rihanna' }),
+          track('Jay-Z/Hits/2.mp3', 2, { album: 'Hits', artist: 'Jay-Z' }),
+          ...bands.map((artist, index) =>
+            track(`Various Artists/Now 1/${artist}.mp3`, index + 1, { album: 'Now 1', artist }),
+          ),
+          ...bands.map((artist, index) =>
+            track(`Compilations/Now 2/${artist}.mp3`, index + 1, { album: now2, artist }),
+          ),
+          ...[1, 2].map((disc) =>
+            track(`The Wall/Disc ${disc}/1.mp3`, 1, {
+              album: `The Wall (Disc ${disc})`,
+              albumArtist: 'Pink Floyd',
+            }),
+          ),
+        ),
+      ).toEqual({
+        'ABBA/Greatest Hits/1.mp3': 'ABBA/Greatest Hits[-]',
+        'Queen/Greatest Hits/1.mp3': 'Queen/Greatest Hits[-]',
+        'Queen/Greatest Hits/2.mp3': 'Queen/Greatest Hits[-]',
+        'Jay-Z/Hits/1.mp3': 'Jay-Z/Hits[-]',
+        'Jay-Z/Hits/2.mp3': 'Jay-Z/Hits[-]',
+        ...Object.fromEntries(
+          bands.flatMap((artist) => [
+            [`Various Artists/Now 1/${artist}.mp3`, 'Various Artists/Now 1[-]'],
+            [`Compilations/Now 2/${artist}.mp3`, `Various Artists/${now2}[-]`],
+          ]),
+        ),
+        'The Wall/Disc 1/1.mp3': 'Pink Floyd/The Wall[-]',
+        'The Wall/Disc 2/1.mp3': 'Pink Floyd/The Wall[-]',
+      });
+      // Nobody lost a number, and the Wall has two discs.
+      const rows = await database.db.select().from(musicTracks);
+      expect(rows.every((row) => row.trackNumber !== null)).toBe(true);
+      expect(rows.filter((row) => row.discNumber === 2)).toHaveLength(1);
+      expect(await database.db.select().from(musicAlbums)).toHaveLength(6);
+    });
+
+    it('gives a synced library the ids in its tags, for files with the same paths', async () => {
+      const artistId = await seedArtist('Radiohead');
+      const albumId = await seedAlbum(artistId, 'Kid A');
+      const paths = Array.from({ length: 12 }, (_, index) => `Radiohead/Kid A/${index + 1}.mp3`);
+      await database.db.insert(musicTracks).values(
+        paths.map((path, index) => ({
+          albumId,
+          discNumber: 1,
+          trackNumber: index + 1,
+          title: path,
+          filePath: `/media/music/${path}`,
+        })),
+      );
+      await scan(
+        ...paths.map((path, index) =>
+          track(path, index + 1, {
+            album: 'Kid A',
+            albumArtist: 'Radiohead',
+            ...ids('grp-kid-a', 'mbid-radiohead'),
+          }),
+        ),
+      );
+      const [artist] = await database.db.select().from(musicArtists);
+      expect(artist?.artistMbid).toBe('mbid-radiohead');
+      const [album] = await database.db.select().from(musicAlbums);
+      expect(album?.releaseGroupId).toBe('grp-kid-a');
+      expect(await database.db.select().from(musicTracks)).toHaveLength(12);
+    });
+
+    it('finds "The Beatles" under "Beatles, The"', async () => {
+      await seedArtist('Beatles, The');
+      await scan(track('x/Help!/1.mp3', 1, { album: 'Help!', albumArtist: 'The Beatles' }));
+      expect(await database.db.select().from(musicArtists)).toHaveLength(1);
+    });
+  });
+
   /* eslint-disable security/detect-non-literal-fs-filename -- paths inside the throwaway temp directory the generated files live in */
   describe.skipIf(!hasFfmpeg)('real audio files on disk (#642)', () => {
     // The acceptance criterion's own shape: small generated MP3, FLAC and
@@ -727,7 +826,7 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
       ]);
     });
 
-    it('attributes a compilation in real files to Various Artists, over its artist id', async () => {
+    it('believes the album artist of real files over the compilation flag', async () => {
       await plant('Soundtrack/Hits 2026/01 - Song.mp3', 'mp3', {
         title: 'Song',
         artist: 'Some Track Artist',
@@ -742,14 +841,13 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
       });
       const summary = await run(new Map(), realReader());
       expect(summary).toMatchObject({ linked: 1, created: 1 });
-      // The flag outranks any id on the file: the album keeps its release
-      // group, but the artist is Various Artists.
+      // The flag decides only without an album artist (#714 second review).
       expect(await result()).toEqual({
-        'Soundtrack/Hits 2026/01 - Song.mp3': `Various Artists/Hits[${mbid(30)}]`,
+        'Soundtrack/Hits 2026/01 - Song.mp3': `Radiohead/Hits[${mbid(30)}]`,
       });
       const [artist] = await database.db.select().from(musicArtists);
-      expect(artist?.name).toBe('Various Artists');
-      expect(artist?.artistMbid).toBeNull();
+      expect(artist?.name).toBe('Radiohead');
+      expect(artist?.artistMbid).toBe(mbid(31));
     });
 
     it('keeps the scan going with a very long value, an accent and many artist ids', async () => {

@@ -3,7 +3,7 @@ import {
   type LibraryFileCandidates,
   type LibraryFileReason,
 } from '@mediarr/shared';
-import { readsLike } from '../matching.js';
+import { articleFirst, creditLeads, readsLike } from '../matching.js';
 import { isBetterQuality } from '../quality/grade.js';
 import {
   discFolderNumber,
@@ -11,8 +11,10 @@ import {
   musicFolderKey,
   parseMusicQuality,
   parseMusicTrackPath,
+  splitDiscSuffix,
 } from './filename.js';
-import type { MusicIdentifyStore, MusicNamedAlbumRow } from './identify-store.js';
+import { decideFolderArtists, type FolderArtist, type TrackClaim } from './folder-artists.js';
+import type { MusicAlbumIdsRow, MusicIdentifyStore, MusicNamedAlbumRow } from './identify-store.js';
 import { resolveByTitle } from './link.js';
 import type { MusicAlbumRow } from './store.js';
 
@@ -47,9 +49,10 @@ import type { MusicAlbumRow } from './store.js';
  * several albums (#714 review).
  *
  * Compilations go under "Various Artists" rather than one artist per
- * track: the compilation tag or an album-artist that reads like the name
- * attributes the album to a find-or-create "Various Artists" — the
- * compilation signal wins over any MusicBrainz id the tags carry, and the
+ * track. The album artist in the tags decides, that name or another. Without
+ * one, the compilation tag or an artist folder of that name does, and else the
+ * files of the folder together: see folder-artists.ts (#714 second review).
+ * The compilation signal wins over any MusicBrainz id the tags carry, and the
  * per-track artist lives in the tags alone (no slot persists it, like the
  * books module's language facts). Recording- and release-level MusicBrainz
  * ids are read but not persisted: the schema has no slot for them, and a
@@ -113,8 +116,11 @@ export type MusicIdentifyOutcome =
    * lists it again, and it takes the track once that file is gone (TV's rule).
    */
   | { outcome: 'version'; albumId: string }
-  /** Only when the caller said it can come back: see MusicIdentifyOptions. */
-  | { outcome: 'later' }
+  /**
+   * Only when the caller said it can come back: see MusicIdentifyOptions. The
+   * files whose tags name an album come back first: the others join theirs.
+   */
+  | { outcome: 'later'; isAlbumTagged: boolean }
   | {
       outcome: 'unidentified';
       reason: Extract<LibraryFileReason, 'no_clear_match'>;
@@ -124,8 +130,9 @@ export type MusicIdentifyOutcome =
 export interface MusicIdentifyOptions {
   /**
    * The caller asks again, at the end of the run, for a file that is answered
-   * with `later`: one whose tags name no album, in a folder that has none yet.
-   * The files after it may name the folder's album (#714 review).
+   * with `later`: one whose tags name no album, in a folder that has none yet,
+   * or whose tags name only an artist that is not the folder's. The files after
+   * it may name the folder's album, or show whose it is (#714 review).
    */
   canComeBack?: boolean;
 }
@@ -142,8 +149,9 @@ const MAX_CANDIDATES = 5;
 /** The artist compilations are attributed to (#642). */
 const VARIOUS_ARTISTS = 'Various Artists';
 
-/** The folded form the album-artist comparison matches against. */
-const FOLDED_VARIOUS_ARTISTS = foldTitle(VARIOUS_ARTISTS);
+function isVariousArtists(name: string | null): boolean {
+  return name !== null && readsLike(name, VARIOUS_ARTISTS);
+}
 
 /** One album of a folder, with the names its row and its files know it by. */
 interface AlbumMemory {
@@ -151,17 +159,22 @@ interface AlbumMemory {
   titles: string[];
   artistNames: string[];
   releaseGroupId: string | null;
+  /** Its artist was decided by all files with this title, so a file it left out is no part. */
+  isDecided: boolean;
 }
 
 function toMemory(
   album: MusicNamedAlbumRow,
-  claimed?: { album: string; artistName: string | null },
+  claimed?: { album: string; artistName: string | null; isDecided: boolean },
 ): AlbumMemory {
   return {
     albumId: album.albumId,
     titles: claimed === undefined ? [album.title] : [album.title, claimed.album],
-    artistNames: [album.artistName, claimed?.artistName ?? null].filter((name) => name !== null),
+    artistNames: [articleFirst(album.artistName), claimed?.artistName ?? null].filter(
+      (name) => name !== null,
+    ),
     releaseGroupId: album.releaseGroupId,
+    isDecided: claimed?.isDecided ?? false,
   };
 }
 
@@ -216,13 +229,16 @@ interface MusicIdentity {
   /** Who the tags name: the album's artist, or only the track's. */
   albumArtist: string | null;
   trackArtist: string | null;
-  pathArtist: string | null;
+  /** The artist the folders name. */
+  folderArtist: string | null;
   artistMbid: string | null;
   title: string | null;
   /** Every year the file is known by, the album's own first. */
   years: number[];
   track: number | null;
   disc: number | null;
+  /** The disc is a folder that the path alone takes for an album ("The Wall/CD2"). */
+  isDiscFolder: boolean;
   compilation: boolean;
   releaseGroupId: string | null;
   releaseId: string | null;
@@ -233,7 +249,7 @@ interface MusicIdentity {
  * track artist's id belongs to the album's artist only when both are the same
  * name, and one id out of several names one of them, not the whole credit.
  */
-function readArtistMbid(tags: MusicFileTags | null): string | null {
+function readArtistMbid(tags: MusicFileTags | null, artistName: string | null): string | null {
   if (tags === null) {
     return null;
   }
@@ -242,8 +258,16 @@ function readArtistMbid(tags: MusicFileTags | null): string | null {
     return albumArtists.length === 1 ? (albumArtists[0] ?? null) : null;
   }
   const isAlbumsArtist =
-    tags.artist !== null && (tags.albumArtist === null || readsLike(tags.albumArtist, tags.artist));
+    tags.artist !== null &&
+    artistName !== null &&
+    readsLike(articleFirst(tags.artist), artistName);
   return isAlbumsArtist && artists.length === 1 ? (artists[0] ?? null) : null;
+}
+
+/** An artist's name from the tags or the path, "Beatles, The" the right way round. */
+function firstArtist(...values: Array<string | null | undefined>): string | null {
+  const name = firstText(...values);
+  return name === null ? null : articleFirst(name);
 }
 
 /**
@@ -258,7 +282,29 @@ function readIdentity(
 ): MusicIdentity {
   const tags = evidence.tags;
   const path = parseMusicTrackPath(evidence.filePath, { folderNumbers });
-  const albumTag = firstText(tags?.album);
+  const segments = evidence.filePath.split('/').slice(0, -1);
+  // The folders alone: a file name can name the artist of its track.
+  const folderArtist = firstArtist(parseMusicTrackPath([...segments, '_'].join('/')).artist);
+  const tagged = firstText(tags?.album);
+  const { album: albumTag, disc: albumTagDisc } =
+    tagged === null ? { album: null, disc: null } : splitDiscSuffix(tagged);
+  // "The Wall/CD2" reads as the album "CD2" by The Wall, unless the tags name
+  // the album: then the folder is the disc (#714 second review).
+  const lastFolder = segments.at(-1) ?? '';
+  const isDiscFolder =
+    path.discNumber === null &&
+    discFolderNumber(lastFolder) !== null &&
+    albumTag !== null &&
+    !readsLike(albumTag, lastFolder);
+  const albumArtist = firstArtist(tags?.albumArtist);
+  const trackArtist = firstArtist(tags?.artist);
+  // The folder's artist with guests is still the folder's artist, spelled as
+  // the tags do: a folder cannot be called "AC/DC".
+  const lead =
+    trackArtist === null || folderArtist === null
+      ? undefined
+      : creditLeads(trackArtist).find((name) => readsLike(name, folderArtist));
+  const artistName = albumArtist ?? lead ?? trackArtist ?? firstArtist(path.artist);
   const years = [
     parseYear(tags?.originalDate ?? null),
     parseYear(tags?.date ?? null),
@@ -270,19 +316,24 @@ function readIdentity(
     pathAlbum: path.album,
     // The album artist is the album's identity; the track artist fills only
     // a single-artist file that carries no album-artist tag.
-    artistName: firstText(tags?.albumArtist, tags?.artist, path.artist),
-    albumArtist: firstText(tags?.albumArtist),
-    trackArtist: firstText(tags?.artist),
-    pathArtist: path.artist,
-    artistMbid: readArtistMbid(tags),
+    artistName,
+    albumArtist,
+    trackArtist: lead ?? trackArtist,
+    folderArtist,
+    artistMbid: readArtistMbid(tags, artistName),
     title: firstText(tags?.title, path.title),
     years: [...new Set(years)],
     track: tags?.track ?? path.trackNumber,
-    disc: tags?.disc ?? path.discNumber,
-    // The compilation signal, or an album-artist that reads like the name.
+    disc:
+      tags?.disc ??
+      albumTagDisc ??
+      (isDiscFolder ? discFolderNumber(lastFolder) : path.discNumber),
+    isDiscFolder,
+    // A named album artist is the album's, flag or not (#714 second review).
     compilation:
-      tags?.compilation === true ||
-      foldTitle(tags?.albumArtist ?? '') === FOLDED_VARIOUS_ARTISTS,
+      albumArtist === null
+        ? tags?.compilation === true || isVariousArtists(folderArtist)
+        : isVariousArtists(albumArtist),
     releaseGroupId: tags?.musicBrainz.releaseGroup ?? null,
     releaseId: tags?.musicBrainz.release ?? null,
   };
@@ -324,7 +375,8 @@ function belongsTo(memory: AlbumMemory, identity: MusicIdentity): boolean {
   }
   const isCompilation = isArtist(VARIOUS_ARTISTS);
   if (identity.compilation) {
-    return isCompilation;
+    // A file without a word about it takes the folder's album, whoever's it is.
+    return isCompilation || (!identity.isAlbumTagged && identity.trackArtist === null);
   }
   if (identity.albumArtist !== null) {
     return isArtist(identity.albumArtist);
@@ -332,7 +384,31 @@ function belongsTo(memory: AlbumMemory, identity: MusicIdentity): boolean {
   if (identity.trackArtist === null || isCompilation) {
     return true;
   }
-  return isArtist(identity.trackArtist) || isArtist(identity.pathArtist) || isTitle(identity.pathAlbum);
+  return (
+    isArtist(identity.trackArtist) ||
+    isArtist(identity.folderArtist) ||
+    (isTitle(identity.pathAlbum) && !(memory.isDecided && identity.isAlbumTagged))
+  );
+}
+
+/**
+ * Whether the tags name an artist of the track that need not be the album's:
+ * not the folder's, and nothing says whose album it is (#714 second review).
+ */
+function isArtistOpen(evidence: MusicFileEvidence, identity: MusicIdentity): boolean {
+  return (
+    !identity.compilation &&
+    identity.albumArtist === null &&
+    (evidence.tags?.musicBrainz.albumArtists ?? []).length === 0 &&
+    identity.trackArtist !== null &&
+    (identity.folderArtist === null || !readsLike(identity.trackArtist, identity.folderArtist))
+  );
+}
+
+/** The files of one folder that name one album and leave its artist open. */
+interface OpenAlbum {
+  claims: Map<string, TrackClaim>;
+  decide: ((claim: TrackClaim) => FolderArtist) | null;
 }
 
 /** The guesses an ambiguous tracked match leaves for #645's person (#642). */
@@ -483,7 +559,8 @@ async function resolveAlbum(
  * album folder links without re-resolving, and the disc subfolders of one
  * album are one unit. A file whose tags claim an album the folder does not
  * hold yet resolves on its own claim and adds to it; a file whose tags claim
- * none takes the folder's first.
+ * none takes the folder's first. It also remembers the files it answered with
+ * `later`, because they decide together whose album theirs is.
  */
 export function createMusicIdentifier(
   deps: MusicIdentifyDeps,
@@ -492,6 +569,9 @@ export function createMusicIdentifier(
   options?: MusicIdentifyOptions,
 ) => Promise<MusicIdentifyOutcome> {
   const folders = new Map<string, AlbumMemory[]>();
+  const openAlbums = new Map<string, OpenAlbum>();
+  /** The ids of the albums that files with ids were added to. */
+  const idsOfAlbums = new Map<string, MusicAlbumIdsRow>();
   /** The numbers the last asked folder's files start with: files come by folder. */
   let numbered: { folder: string; numbers: ReadonlySet<number> | undefined } | null = null;
   const now = deps.now ?? (() => new Date());
@@ -517,34 +597,50 @@ export function createMusicIdentifier(
       (row) => row.libraryFileId === null && row.filePath === evidence.absolutePath,
     );
     if (byPath !== undefined) {
-      const adopted = await store.adoptTrackFile({
-        trackId: byPath.id,
-        libraryFileId: evidence.fileId,
+      const { albumId } = byPath;
+      await withIds(albumId, readIdentity(evidence, undefined), async (tx) => {
+        const adopted = await tx.adoptTrackFile({
+          trackId: byPath.id,
+          libraryFileId: evidence.fileId,
+        });
+        if (!adopted) {
+          // The row gained a link meanwhile — another run's answer stands.
+          throw new Error('The track was linked to another file meanwhile');
+        }
       });
-      if (!adopted) {
-        // The row gained a link meanwhile — another run's answer stands.
-        throw new Error('The track was linked to another file meanwhile');
-      }
-      return { outcome: 'linked', albumId: byPath.albumId, created: false };
+      return { outcome: 'linked', albumId, created: false };
     }
 
-    const identity = readIdentity(evidence, await folderNumbers(evidence));
+    const own = readIdentity(evidence, await folderNumbers(evidence));
     const folder = albumFolderOf(evidence.filePath);
 
     // 2. An album the folder already holds, in this run or an earlier one,
     // when the file's own claims do not say otherwise.
     const memories = await albumsOf(folder, evidence);
-    const memory = memories.find((album) => belongsTo(album, identity));
+    const memory = memories.find((album) => belongsTo(album, own));
     if (memory !== undefined) {
-      return store.transaction((tx) => settleLink(tx, evidence, memory.albumId, false, identity));
+      return joinAlbum(evidence, memory, own);
     }
 
-    // 3. No album in the tags: the files after this one may still name the
-    // folder's. Without any claim there is nothing to go on — recorded
-    // unidentified with no guesses, the way a nameless file is (#642).
-    if (!identity.isAlbumTagged && canComeBack && folder !== '') {
-      return { outcome: 'later' };
+    // 3. The files after this one may still name the folder's album, or show
+    // whose it is.
+    const isOpen = folder !== '' && isArtistOpen(evidence, own);
+    if (canComeBack && folder !== '' && (!own.isAlbumTagged || isOpen)) {
+      if (isOpen) {
+        holdOpen(evidence, own);
+      }
+      return { outcome: 'later', isAlbumTagged: own.isAlbumTagged };
     }
+    const decided = isOpen ? decideOpen(evidence, own) : null;
+    const identity = decided ?? own;
+    if (identity.artistName !== own.artistName) {
+      const joined = memories.find((album) => belongsTo(album, identity));
+      if (joined !== undefined) {
+        return joinAlbum(evidence, joined, identity);
+      }
+    }
+    // Without any claim there is nothing to go on — recorded unidentified with
+    // no guesses, the way a nameless file is (#642).
     const album = identity.album;
     if (album === null) {
       return { outcome: 'unidentified', reason: 'no_clear_match', candidates: [] };
@@ -577,9 +673,120 @@ export function createMusicIdentifier(
     if (settled !== null) {
       // Only now: the transaction may have failed.
       const artistName = identity.compilation ? null : identity.artistName;
-      memories.push(toMemory(settled, { album, artistName }));
+      memories.push(toMemory(settled, { album, artistName, isDecided: decided !== null }));
     }
     return outcome;
+  }
+
+  /** Adds a file to an album its folder holds. */
+  async function joinAlbum(
+    evidence: MusicFileEvidence,
+    memory: AlbumMemory,
+    identity: MusicIdentity,
+  ): Promise<MusicIdentifyOutcome> {
+    const { albumId } = memory;
+    const outcome = await withIds(albumId, identity, (tx) =>
+      settleLink(tx, evidence, albumId, false, identity),
+    );
+    // A file with another release group is no part of it from now on.
+    memory.releaseGroupId ??= idsOfAlbums.get(albumId)?.releaseGroupId ?? null;
+    return outcome;
+  }
+
+  /**
+   * Does `work` for a file of an album that is there already, and gives the
+   * album and its artist the ids in the file's tags where they have none and
+   * no other row has them (#714 second review): a synced library has no ids,
+   * and nothing else would give its artists one. The artist's only when it is
+   * the one the tags name. One look per album, not one per file.
+   */
+  async function withIds<T>(
+    albumId: string,
+    identity: MusicIdentity,
+    work: (tx: MusicIdentifyStore) => Promise<T>,
+  ): Promise<T> {
+    const { releaseGroupId, artistName } = identity;
+    // Various Artists is nobody MusicBrainz could tell anything about.
+    const artistMbid = identity.compilation ? null : identity.artistMbid;
+    if (releaseGroupId === null && artistMbid === null) {
+      return deps.store.transaction(work);
+    }
+    const { result, ids } = await deps.store.transaction(async (tx) => {
+      const result = await work(tx);
+      const known = idsOfAlbums.get(albumId) ?? (await tx.albumIds(albumId));
+      if (known === null) {
+        return { result, ids: null };
+      }
+      // One try each, whatever comes of it.
+      const ids = { ...known };
+      if (releaseGroupId !== null && ids.releaseGroupId === null) {
+        ids.releaseGroupId = releaseGroupId;
+        if ((await tx.findAlbumByReleaseGroupId(releaseGroupId)) === null) {
+          await tx.backfillAlbumReleaseGroupId(albumId, releaseGroupId);
+        }
+      }
+      if (
+        artistMbid !== null &&
+        ids.artistMbid === null &&
+        artistName !== null &&
+        readsLike(articleFirst(ids.artistName), artistName)
+      ) {
+        ids.artistMbid = artistMbid;
+        await tx.backfillArtistMbid(ids.artistId, artistMbid);
+      }
+      return { result, ids };
+    });
+    if (ids !== null) {
+      idsOfAlbums.set(albumId, ids);
+    }
+    return result;
+  }
+
+  /** The files that decide together: those of one folder and its discs, with one album title. */
+  function openAlbumOf(evidence: MusicFileEvidence, identity: MusicIdentity): OpenAlbum {
+    const folder = albumFolderOf(evidence.filePath);
+    const unit = identity.isDiscFolder ? folder.split('/').slice(0, -1).join('/') : folder;
+    const root = evidence.absolutePath.slice(0, -evidence.filePath.length);
+    const title = identity.album ?? '';
+    const key = JSON.stringify([root, unit, foldTitle(title) || title.trim()]);
+    const open = openAlbums.get(key) ?? { claims: new Map(), decide: null };
+    openAlbums.set(key, open);
+    return open;
+  }
+
+  function claimOf(identity: MusicIdentity): TrackClaim {
+    return {
+      trackArtist: identity.trackArtist ?? '',
+      artistMbid: identity.artistMbid,
+      disc: identity.disc ?? 1,
+      track: identity.track,
+      releaseGroupId: identity.releaseGroupId,
+    };
+  }
+
+  function holdOpen(evidence: MusicFileEvidence, identity: MusicIdentity): void {
+    openAlbumOf(evidence, identity).claims.set(evidence.fileId, claimOf(identity));
+  }
+
+  /** Whose album it is, by all files that were held for it; null when this one was not. */
+  function decideOpen(
+    evidence: MusicFileEvidence,
+    identity: MusicIdentity,
+  ): MusicIdentity | null {
+    const open = openAlbumOf(evidence, identity);
+    if (!open.claims.has(evidence.fileId)) {
+      return null;
+    }
+    open.decide ??= decideFolderArtists([...open.claims.values()]);
+    const artist = open.decide(claimOf(identity));
+    return artist.kind === 'various'
+      ? { ...identity, compilation: true, artistName: VARIOUS_ARTISTS, artistMbid: null }
+      : {
+          ...identity,
+          albumArtist: artist.name,
+          artistName: artist.name,
+          artistMbid: artist.artistMbid,
+        };
   }
 
   /**

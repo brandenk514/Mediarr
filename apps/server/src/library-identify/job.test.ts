@@ -638,7 +638,7 @@ describe('runLibraryIdentify', () => {
         musicIdentify: async ({ filePath }, { canComeBack }) => {
           asked.push([filePath, canComeBack]);
           return filePath === 'x/a.flac' && canComeBack === true
-            ? { outcome: 'later' }
+            ? { outcome: 'later', isAlbumTagged: true }
             : { outcome: 'linked', albumId: 'album-1', created: false };
         },
       }),
@@ -649,6 +649,22 @@ describe('runLibraryIdentify', () => {
       ['x/a.flac', false],
     ]);
     expect(summary).toMatchObject({ processed: 2, linked: 2 });
+    expect(states.map((state) => state.id)).toEqual(['lf-b', 'lf-a']);
+  });
+
+  it('comes back to files with an album in their tags before the others (#714 second review)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'x/a.flac', { module: 'music' }),
+      fileRow('lf-b', 'x/b.flac', { module: 'music' }),
+    ]);
+    await runLibraryIdentify(
+      depsFor(store, {
+        musicIdentify: async ({ filePath }, { canComeBack }) =>
+          canComeBack === true
+            ? { outcome: 'later', isAlbumTagged: filePath === 'x/b.flac' }
+            : { outcome: 'linked', albumId: 'album-1', created: false },
+      }),
+    );
     expect(states.map((state) => state.id)).toEqual(['lf-b', 'lf-a']);
   });
 });

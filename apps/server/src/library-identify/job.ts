@@ -156,7 +156,7 @@ export async function runLibraryIdentify({
   }
 
   /** Music files that wait for the others of their folder (#714 review). */
-  let later: PendingFileRow[] = [];
+  let later: Array<{ file: PendingFileRow; isAlbumTagged: boolean }> = [];
 
   async function identifyMusic(
     file: PendingFileRow,
@@ -193,7 +193,7 @@ export async function runLibraryIdentify({
               ? await identifyMusic(file, { canComeBack })
               : await identifyMovie(file);
       if (outcome.outcome === 'later') {
-        later.push(file);
+        later.push({ file, isAlbumTagged: outcome.isAlbumTagged });
         return null;
       }
       summary.processed += 1;
@@ -269,9 +269,12 @@ export async function runLibraryIdentify({
         const last = files.at(-1)!;
         after = { rootFolderId: last.rootFolderId, path: last.path };
       }
-      const comingBack = later;
+      const comingBack = [
+        ...later.filter((held) => held.isAlbumTagged),
+        ...later.filter((held) => !held.isAlbumTagged),
+      ];
       later = [];
-      for (const file of comingBack) {
+      for (const { file } of comingBack) {
         signal.throwIfAborted();
         await identifyOne(file, { canComeBack: false });
       }

@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { foldTitle, matchPlacedName, type MusicFileQuality } from '@mediarr/shared';
+import { articleFirst } from '../matching.js';
 import { parseMusicFileQualityOrNull } from '../library/store.js';
 import {
   createMusicImportStore,
@@ -36,6 +37,14 @@ export interface MusicNamedAlbumRow {
   albumId: string;
   title: string;
   artistName: string;
+  releaseGroupId: string | null;
+}
+
+/** The MusicBrainz ids an album and its artist have so far (#714 second review). */
+export interface MusicAlbumIdsRow {
+  artistId: string;
+  artistName: string;
+  artistMbid: string | null;
   releaseGroupId: string | null;
 }
 
@@ -94,13 +103,15 @@ export interface MusicIdentifyStore {
   /**
    * The artist with this name: written the same, or else the only one that
    * reads like it in a path, or else the only one that reads like it at all
-   * ("Guns N’ Roses" for "Guns N' Roses", #714 review). An artist with another
+   * ("Guns N’ Roses" for "Guns N' Roses", "The Beatles" for "Beatles, The",
+   * #714 review). An artist with another
    * MusicBrainz id than `artistMbid` is someone else.
    */
   findArtistByName(name: string, artistMbid: string | null): Promise<MusicArtistRow | null>;
   createArtist(row: { name: string; artistMbid: string | null }): Promise<MusicArtistRow>;
   backfillArtistMbid(artistId: string, artistMbid: string): Promise<boolean>;
   findAlbumByReleaseGroupId(releaseGroupId: string): Promise<MusicNamedAlbumRow | null>;
+  albumIds(albumId: string): Promise<MusicAlbumIdsRow | null>;
   /** The artist's albums with this title, or else those that read like it. */
   findAlbumsByTitle(artistId: string, title: string): Promise<MusicAlbumRow[]>;
   createAlbum(row: {
@@ -252,7 +263,7 @@ export function createMusicIdentifyStore(db: MediarrDb): MusicIdentifyStore {
         return exact;
       }
       const placed = matchPlacedName(artists, name, (artist) => artist.name);
-      const alike = placed.length > 0 ? placed : matchFolded(artists, name, (artist) => artist.name);
+      const alike = placed.length > 0 ? placed : matchFolded(artists, articleFirst(name), (artist) => articleFirst(artist.name));
       return alike.length === 1 ? (alike[0] ?? null) : null;
     },
     createArtist(row) {
@@ -274,6 +285,19 @@ export function createMusicIdentifyStore(db: MediarrDb): MusicIdentifyStore {
         .where(eq(musicAlbums.releaseGroupId, releaseGroupId))
         .orderBy(asc(musicAlbums.createdAt), asc(musicAlbums.id))
         .limit(1);
+      return row ?? null;
+    },
+    async albumIds(albumId) {
+      const [row] = await db
+        .select({
+          artistId: musicArtists.id,
+          artistName: musicArtists.name,
+          artistMbid: musicArtists.artistMbid,
+          releaseGroupId: musicAlbums.releaseGroupId,
+        })
+        .from(musicAlbums)
+        .innerJoin(musicArtists, eq(musicArtists.id, musicAlbums.artistId))
+        .where(eq(musicAlbums.id, albumId));
       return row ?? null;
     },
     async findAlbumsByTitle(artistId, title) {

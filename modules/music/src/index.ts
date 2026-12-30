@@ -90,6 +90,7 @@ export {
 export { linkImportedMusicFile, type ImportedMusicFileLink } from './import/link.js';
 export {
   createMusicIdentifyStore,
+  type MusicAlbumIdsRow,
   type MusicFolderAlbumRow,
   type MusicIdentifyStore,
   type MusicNamedAlbumRow,

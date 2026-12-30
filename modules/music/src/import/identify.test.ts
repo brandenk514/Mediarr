@@ -4,6 +4,7 @@ import {
   matchPlacedName,
   type MusicFileQuality,
 } from '@mediarr/shared';
+import { articleFirst } from '../matching.js';
 import {
   createMusicIdentifier,
   type MusicFileEvidence,
@@ -98,10 +99,10 @@ function fakeStore(
   // The placed form first, then the fold, as the real store goes.
   const alike = <T>(rows: T[], name: string, nameOf: (row: T) => string): T[] => {
     const placed = matchPlacedName(rows, name, nameOf);
-    const folded = foldTitle(name);
+    const folded = foldTitle(articleFirst(name));
     return placed.length > 0 || folded === ''
       ? placed
-      : rows.filter((row) => foldTitle(nameOf(row)) === folded);
+      : rows.filter((row) => foldTitle(articleFirst(nameOf(row))) === folded);
   };
   const named = (album: FakeAlbum) => ({
     albumId: album.id,
@@ -137,6 +138,18 @@ function fakeStore(
           ? []
           : [{ ...named(album), folder: folderOf(path) }];
       });
+    },
+    async albumIds(albumId) {
+      const album = full.albums.find((row) => row.id === albumId);
+      const artist = full.artists.find((row) => row.id === album?.artistId);
+      return album === undefined || artist === undefined
+        ? null
+        : {
+            artistId: artist.id,
+            artistName: artist.name,
+            artistMbid: artist.artistMbid,
+            releaseGroupId: album.releaseGroupId,
+          };
     },
     async filesInFolder({ folder }) {
       return [...full.files.values()].filter((path) => folderOf(path) === folder);
@@ -1106,7 +1119,10 @@ describe('createMusicIdentifier — files whose tags name no album (#714 review)
     const store = fakeStore();
     const identify = createMusicIdentifier(depsFor(store));
     const untagged = fileAt(`${folder}/01.mp3`);
-    expect(await identify(untagged, { canComeBack: true })).toEqual({ outcome: 'later' });
+    expect(await identify(untagged, { canComeBack: true })).toEqual({
+      outcome: 'later',
+      isAlbumTagged: false,
+    });
     expect(store.state.albums).toEqual([]);
     await identify(fileAt(`${folder}/02.mp3`, tagged), { canComeBack: true });
     await identify(untagged, { canComeBack: false });
@@ -1147,5 +1163,252 @@ describe('createMusicIdentifier — files whose tags name no album (#714 review)
       [null, null],
       [null, null],
     ]);
+  });
+});
+
+/** A whole run, as the job does one: those that wait come back at the end, album tags first. */
+async function runAll(store: ReturnType<typeof fakeStore>, files: MusicFileEvidence[]) {
+  const identify = createMusicIdentifier(depsFor(store));
+  const later: Array<{ file: MusicFileEvidence; isAlbumTagged: boolean }> = [];
+  for (const file of files) {
+    const outcome = await identify(file, { canComeBack: true });
+    if (outcome.outcome === 'later') {
+      later.push({ file, isAlbumTagged: outcome.isAlbumTagged });
+    }
+  }
+  for (const isAlbumTagged of [true, false]) {
+    for (const held of later.filter((entry) => entry.isAlbumTagged === isAlbumTagged)) {
+      await identify(held.file);
+    }
+  }
+  return library(store.state);
+}
+
+const song = (path: string, track: number, claims: Partial<MusicFileTags>) =>
+  fileAt(path, { track, title: path, ...claims });
+const ids = (own: Partial<MusicFileTags['musicBrainz']>) => ({
+  musicBrainz: { releaseGroup: null, release: null, artists: [], albumArtists: [], ...own },
+});
+
+describe('createMusicIdentifier — the album artist (#714 second review)', () => {
+  it('believes a named album artist over the compilation flag', async () => {
+    const store = fakeStore();
+    const files = ['ABBA', 'Queen'].flatMap((albumArtist) =>
+      [1, 2].map((track) =>
+        song(`${albumArtist}/Greatest Hits/${albumArtist} ${track}.mp3`, track, {
+          album: 'Greatest Hits',
+          albumArtist,
+          artist: albumArtist,
+          compilation: true,
+        }),
+      ),
+    );
+    expect(await runAll(store, files)).toEqual({
+      'ABBA/Greatest Hits': ['ABBA 1.mp3', 'ABBA 2.mp3'],
+      'Queen/Greatest Hits': ['Queen 1.mp3', 'Queen 2.mp3'],
+    });
+    expect(store.state.links.map((link) => link.trackNumber)).toEqual([1, 2, 1, 2]);
+  });
+
+  it('takes the folder’s artist for the album of a track with guests', async () => {
+    for (const guests of ['Jay-Z feat. Rihanna', 'Jay-Z ft. Rihanna', 'Jay-Z & Rihanna', 'Jay-Z, Rihanna', 'Jay-Z (feat. Rihanna)']) {
+      const store = fakeStore();
+      const library = await runAll(store, [
+        song('Jay-Z/Hits/1.mp3', 1, { album: 'Hits', artist: guests, ...ids({ artists: ['one-of-them'] }) }),
+        song('Jay-Z/Hits/2.mp3', 2, { album: 'Hits', artist: 'Jay-Z', ...ids({ artists: ['jay'] }) }),
+      ]);
+      expect(library).toEqual({ 'Jay-Z/Hits': ['1.mp3', '2.mp3'] });
+      // The id is that of the track that is by the artist alone.
+      expect(store.state.artists).toEqual([{ id: 'artist-1', name: 'Jay-Z', artistMbid: 'jay' }]);
+    }
+  });
+
+  it('leaves a band with "&" and "," in its name whole', async () => {
+    const store = fakeStore();
+    const files = [1, 2].map((track) =>
+      song(`Earth, Wind & Fire/Gratitude/${track}.mp3`, track, {
+        album: 'Gratitude',
+        artist: track === 1 ? 'Earth, Wind & Fire' : 'Earth, Wind & Fire feat. The Emotions',
+      }),
+    );
+    expect(await runAll(store, files)).toEqual({ 'Earth, Wind & Fire/Gratitude': ['1.mp3', '2.mp3'] });
+  });
+
+  const bands = ['Blur', 'Oasis', 'Pulp'];
+  const now = (folder: string, album: string, artists = bands) =>
+    artists.map((artist, index) =>
+      song(`${folder}/${artist}.mp3`, index + 1, { album, artist }),
+    );
+
+  it('counts a folder called "Various Artists" as the compilation flag', async () => {
+    expect(await runAll(fakeStore(), now('Various Artists/Now 1', 'Now 1'))).toEqual({
+      'Various Artists/Now 1': ['Blur.mp3', 'Oasis.mp3', 'Pulp.mp3'],
+    });
+  });
+
+  it('makes one album of files with one album tag and several artists', async () => {
+    const title = "Now That's What I Call Music 2";
+    const files = now('Compilations/Now 2', title);
+    // One without any tag sorts first, and joins the others all the same.
+    const untagged = fileAt('Compilations/Now 2/00 - Intro.mp3');
+    expect(await runAll(fakeStore(), [untagged, ...files])).toEqual({
+      [`Various Artists/${title}`]: ['Blur.mp3', 'Oasis.mp3', 'Pulp.mp3', '00 - Intro.mp3'],
+    });
+  });
+
+  it('keeps two albums with one title in one folder apart', async () => {
+    const file = (folder: string, artist: string, track: number) =>
+      song(`${folder}/${artist} ${track}.mp3`, track, { album: 'Greatest Hits', artist });
+    for (const folder of ['Unsorted', 'Unsorted/Greatest Hits']) {
+      // Queen's has a track more than ABBA's.
+      const files = [file(folder, 'ABBA', 1), file(folder, 'ABBA', 2)].concat(
+        [1, 2, 3].map((track) => file(folder, 'Queen', track)),
+      );
+      expect(await runAll(fakeStore(), files)).toEqual({
+        'ABBA/Greatest Hits': ['ABBA 1.mp3', 'ABBA 2.mp3'],
+        'Queen/Greatest Hits': ['Queen 1.mp3', 'Queen 2.mp3', 'Queen 3.mp3'],
+      });
+    }
+  });
+
+  it('knows one artist with changing guests in a folder of another name', async () => {
+    const store = fakeStore();
+    const files = ['Jay-Z feat. Rihanna', 'Jay-Z feat. Alicia Keys', 'Jay-Z'].map((artist, index) =>
+      song(`Downloads/Hits/${index}.mp3`, index + 1, {
+        album: 'Hits',
+        artist,
+        ...(artist === 'Jay-Z' ? ids({ artists: ['jay'] }) : {}),
+      }),
+    );
+    expect(await runAll(store, files)).toEqual({ 'Jay-Z/Hits': ['0.mp3', '1.mp3', '2.mp3'] });
+    expect(store.state.artists[0]?.artistMbid).toBe('jay');
+  });
+
+  it('lets the release group decide before the track numbers', async () => {
+    const group = (path: string, artist: string, releaseGroup: string, track: number) =>
+      song(path, track, { album: 'Hits', artist, ...ids({ releaseGroup }) });
+    // Two discs of one release, without a disc number anywhere.
+    expect(
+      await runAll(fakeStore(), [
+        group('X/Y/1.mp3', 'Blur', 'one', 1),
+        group('X/Y/2.mp3', 'Oasis', 'one', 1),
+      ]),
+    ).toEqual({ 'Various Artists/Hits': ['1.mp3', '2.mp3'] });
+    expect(
+      await runAll(fakeStore(), [
+        group('X/Y/1.mp3', 'Blur', 'one', 1),
+        group('X/Y/2.mp3', 'Oasis', 'two', 2),
+      ]),
+    ).toEqual({ 'Blur/Hits': ['1.mp3'], 'Oasis/Hits': ['2.mp3'] });
+  });
+
+  it('takes "Beatles, The" and "The Beatles" for one artist', async () => {
+    for (const names of [['Beatles, The', 'The Beatles'], ['The Beatles', 'Beatles, The']]) {
+      const files = names.map((albumArtist, index) =>
+        song(`${index}/x/${index}.mp3`, 1, { album: `Album ${index}`, albumArtist }),
+      );
+      const store = fakeStore();
+      await runAll(store, files);
+      expect(store.state.artists.map((artist) => artist.name)).toEqual(['The Beatles']);
+    }
+    const synced = fakeStore({ artists: [{ id: 'a', name: 'Beatles, The', artistMbid: null }] });
+    await runAll(synced, [song('x/y/1.mp3', 1, { album: 'Help!', albumArtist: 'The Beatles' })]);
+    expect(synced.state.artists).toHaveLength(1);
+  });
+});
+
+describe('createMusicIdentifier — discs (#714 second review)', () => {
+  const positions = (state: FakeState) =>
+    state.links.map((link) => [link.discNumber, link.trackNumber]);
+
+  it('reads the disc at the end of an album tag', async () => {
+    for (const folder of ['The Wall', 'Pink Floyd/The Wall']) {
+      for (const [one, two] of [
+        ['The Wall (Disc 1)', 'The Wall (Disc 2)'],
+        ['The Wall [CD 1]', 'The Wall [CD 2]'],
+        ['The Wall, Disc 1', 'The Wall, Disc 2'],
+      ]) {
+        const store = fakeStore();
+        const claims = { albumArtist: 'Pink Floyd', title: null };
+        const library = await runAll(store, [
+          song(`${folder}/Disc 1/1.mp3`, 1, { ...claims, album: one! }),
+          song(`${folder}/Disc 2/2.mp3`, 1, { ...claims, album: two! }),
+        ]);
+        expect(library).toEqual({ 'Pink Floyd/The Wall': ['1.mp3', '2.mp3'] });
+        expect(positions(store.state)).toEqual([[1, 1], [2, 1]]);
+      }
+    }
+  });
+
+  it('takes the folder for the disc when the tags name the album', async () => {
+    const claims = { album: 'The Wall', albumArtist: 'Pink Floyd', title: null };
+    const store = fakeStore();
+    const library = await runAll(store, [
+      song('The Wall/CD1/1.mp3', 1, claims),
+      song('The Wall/CD2/2.mp3', 1, claims),
+    ]);
+    expect(library).toEqual({ 'Pink Floyd/The Wall': ['1.mp3', '2.mp3'] });
+    expect(positions(store.state)).toEqual([[1, 1], [2, 1]]);
+
+    // An album that has the folder's name is not its own disc.
+    const named = fakeStore();
+    await runAll(named, [song('Someone/CD2/1.mp3', 1, { album: 'CD2', albumArtist: 'Someone' })]);
+    expect(positions(named.state)).toEqual([[1, 1]]);
+  });
+});
+
+describe('createMusicIdentifier — the ids of a synced library (#714 second review)', () => {
+  const PATHS = ['Radiohead/Kid A/1.mp3', 'Radiohead/Kid A/2.mp3'];
+  const synced = (artist: Partial<FakeState['artists'][number]> = {}, album: Partial<FakeAlbum> = {}) =>
+    fakeStore({
+      artists: [
+        { id: 'a', name: 'Radiohead', artistMbid: null, ...artist },
+        { id: 'z', name: 'Other', artistMbid: 'taken' },
+      ],
+      albums: [
+        seeded('b', 'a', { title: 'Kid A', ...album }),
+        seeded('y', 'z', { title: 'Other', releaseGroupId: 'taken' }),
+      ],
+      tracks: PATHS.map((path, index) => ({
+        id: `t${index}`,
+        albumId: 'b',
+        libraryFileId: null,
+        filePath: `${ROOT}/${path}`,
+      })),
+    });
+  const files = (releaseGroup: string, artistMbid: string, albumArtist = 'Radiohead') =>
+    PATHS.map((path, index) =>
+      song(path, index + 1, {
+        album: 'Kid A',
+        albumArtist,
+        ...ids({ releaseGroup, albumArtists: [artistMbid] }),
+      }),
+    );
+  const idsOf = ({ state }: ReturnType<typeof fakeStore>) => [
+    state.artists[0]?.artistMbid,
+    state.albums[0]?.releaseGroupId,
+  ];
+
+  it('fills them in from the tags of the files it takes over', async () => {
+    const store = synced();
+    await runAll(store, files('kid-a', 'radiohead'));
+    expect(idsOf(store)).toEqual(['radiohead', 'kid-a']);
+    expect(store.state.tracks.map((track) => track.libraryFileId)).toEqual(PATHS);
+  });
+
+  it('keeps those that are there, and takes none that another row has', async () => {
+    const complete = synced({ artistMbid: 'old' }, { releaseGroupId: 'old' });
+    await runAll(complete, files('kid-a', 'radiohead'));
+    expect(idsOf(complete)).toEqual(['old', 'old']);
+
+    const taken = synced();
+    await runAll(taken, files('taken', 'taken'));
+    expect(idsOf(taken)).toEqual([null, null]);
+  });
+
+  it('gives the artist none when the tags name another album artist', async () => {
+    const store = synced();
+    await runAll(store, files('kid-a', 'thom', 'Thom Yorke'));
+    expect(idsOf(store)).toEqual([null, 'kid-a']);
   });
 });

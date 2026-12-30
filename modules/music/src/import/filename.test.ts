@@ -5,6 +5,7 @@ import {
   parseMusicQuality,
   parseMusicReleaseQuality,
   parseMusicTrackPath,
+  splitDiscSuffix,
 } from './filename.js';
 
 describe('parseMusicTrackPath — filenames', () => {
@@ -366,5 +367,30 @@ describe('parseMusicReleaseQuality (#161 wanted album sweep)', () => {
 
   it('prefers bracketed format tags over matching words in the album title (#300)', () => {
     expect(parseMusicReleaseQuality('Eric Prydz - Opus (2016) [FLAC]')?.format).toBe('flac');
+  });
+});
+
+describe('splitDiscSuffix (#714 second review)', () => {
+  it.each([
+    ['The Wall (Disc 2)', 'The Wall', 2],
+    ['The Wall [CD 2]', 'The Wall', 2],
+    ['The Wall [cd02]', 'The Wall', 2],
+    ['The Wall, Disc 2', 'The Wall', 2],
+    ['OK Computer (Deluxe)', 'OK Computer (Deluxe)', null],
+    ['Greatest Hits Vol. 2', 'Greatest Hits Vol. 2', null],
+    ['Hits (Disc Two)', 'Hits (Disc Two)', null],
+    ['Hits (Bonus Disc)', 'Hits (Bonus Disc)', null],
+    ['Compact Disc 2', 'Compact Disc 2', null],
+    ['(Disc 2)', '(Disc 2)', null],
+  ])('reads "%s"', (tag, album, disc) => {
+    expect(splitDiscSuffix(tag)).toEqual({ album, disc });
+  });
+
+  it('is quick with a very long tag', () => {
+    const started = performance.now();
+    for (const tag of [' '.repeat(300_000), '(disc '.repeat(50_000), ', '.repeat(150_000)]) {
+      splitDiscSuffix(`x${tag}y`);
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
