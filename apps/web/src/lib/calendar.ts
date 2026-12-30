@@ -70,6 +70,12 @@ export interface Release {
   items: CalendarItemDto[];
 }
 
+/** What plays when a release comes out; null when that is no video. */
+export function videoType(kind: Release['kind']): 'episode' | 'movie' | null {
+  if (kind === 'series') return 'episode';
+  return kind === 'movie' ? 'movie' : null;
+}
+
 /** One edition in the library is enough; one episode is not. */
 const STATUS_ORDER = {
   episodes: ['missing', 'not_out_yet', 'untracked', 'in_library'],

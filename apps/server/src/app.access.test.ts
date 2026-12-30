@@ -44,6 +44,7 @@ const SIGNED_IN = [
   'POST /progress/not-interested',
   'POST /progress/undo/:undoId',
   'GET /progress/continue',
+  'GET /progress/lookup',
   'GET /progress/series/:id',
   'GET /progress/:type/:id',
   'GET /modules/sample/things',

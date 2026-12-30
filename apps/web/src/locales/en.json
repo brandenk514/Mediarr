@@ -312,6 +312,13 @@
     "title": "Grab history"
   },
   "home": {
+    "continue": {
+      "episodeLeft": "{{episode}}, {{timeLeft}}",
+      "episodeOf": "{{title}}, S{{season}} E{{episode}}",
+      "error": "Could not load what you left off.",
+      "nextUp": "Next up, {{episode}}",
+      "title": "Pick up where you left off"
+    },
     "empty": {
       "addMediaServer": "Add a media server",
       "noMediaServer": "Mediarr fills your library from Plex or Jellyfin. Connect a media server in Settings to get started.",
@@ -404,6 +411,34 @@
     },
     "search": "Search"
   },
+  "marks": {
+    "dismiss": "Dismiss",
+    "failed": "Could not save this. Try again.",
+    "interestedAgain": "Interested again",
+    "markedRead": "Marked as read",
+    "markPlayed": "Mark as played",
+    "markPlayedNamed": "Mark {{name}} as played",
+    "markRead": "Mark as read",
+    "markReadNamed": "Mark {{name}} as read",
+    "markSeriesPlayed": "Mark series as played",
+    "markUnplayed": "Mark as unplayed",
+    "markUnplayedNamed": "Mark {{name}} as unplayed",
+    "markUnread": "Mark as unread",
+    "notInterested": "Not interested",
+    "notInterestedKept": "Not interested, your place is kept",
+    "notInterestedNamed": "Not interested in {{name}}",
+    "nowInterested": "{{name}} can show up in “Pick up where you left off” again.",
+    "nowNotInterested": "{{name}} won’t show up in “Pick up where you left off”. Your place is kept.",
+    "nowPlayed": "{{name}} marked as played.",
+    "nowRead": "{{name}} marked as read.",
+    "nowUnplayed": "{{name}} is no longer marked as played.",
+    "nowUnread": "{{name}} is no longer marked as read.",
+    "played": "Played",
+    "undo": "Undo",
+    "undoFailed": "Could not undo this.",
+    "undoNamed": "Undo: {{text}}",
+    "undone": "Undone."
+  },
   "movie": {
     "collection": {
       "monitor": "Monitor collection",
@@ -488,6 +523,8 @@
     "fill": "Fill the screen",
     "fit": "Show the whole picture",
     "fullScreen": "Full screen",
+    "hoursAndMinutesLeft": "{{hours}} h {{minutes}} min left",
+    "hoursLeft": "{{hours}} h left",
     "leaveFullScreen": "Leave full screen",
     "loading": "Loading…",
     "mute": "Mute",

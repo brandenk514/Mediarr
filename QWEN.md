@@ -111,6 +111,13 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   with `hold`. Code that merges two titles calls `moveTitleProgress` of
   `@mediarr/db` before it deletes one. No route takes a user
   id: keep it that way.
+- **Progress in the web app (#614)**: draw a title of the library with
+  `LibraryTile`, which adds its progress bar or check mark; `useTileProgress`
+  asks for many titles in one request. "Mark as played" and "Not interested"
+  come from `lib/marks.ts`. What changes progress calls `refreshProgress` of
+  `lib/progress.ts`, which also refreshes Home. Short messages, with or without
+  Undo, go through `useShowToast` of `lib/toast.ts`: a message outside an open
+  pop-up can be neither clicked nor heard, so each pop-up shows them itself.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared

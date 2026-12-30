@@ -680,9 +680,13 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
           // watch belonged to the folder that changed either way, and it
           // stops — the next reconcile and the changes that name the
           // folder take the folder that is there again (#647 review).
-          dropWatchesUnder(dir);
+          if (isCurrent(root, generation)) dropWatchesUnder(dir);
           return;
         }
+        // A reconcile that ran while the drive answered has taken the watch
+        // of the folder that is there now: closing that one would leave the
+        // folder without any.
+        if (!isCurrent(root, generation)) return;
         // The watch that belonged to the folder that is gone stops here,
         // and the folder that is there now gets one of its own (#647
         // review): the one below it with it, whatever it is now.

@@ -27,6 +27,8 @@ export type PopUpTitle = (WideArtwork | Cover) & {
   title: string;
   /** The one main action, such as Play or Get. */
   action?: ReactNode;
+  /** Mark as played, Not interested. */
+  marks?: ReactNode;
   /** On another site; opens in a new tab. */
   trailerUrl?: string | null;
   /** What became of the action, below it. */
@@ -162,16 +164,21 @@ export function TitlePopUp({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                 {title.action}
                 <p className="font-semibold">{title.status}</p>
-                {title.trailerUrl && (
-                  <a
-                    href={title.trailerUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`${buttonClass()} sm:ml-auto`}
-                  >
-                    {t('title.watchTrailer')}
-                    <span className="sr-only">{t('title.newTab')}</span>
-                  </a>
+                {(title.marks || title.trailerUrl) && (
+                  <div className="flex flex-wrap gap-1.5 sm:ml-auto">
+                    {title.marks}
+                    {title.trailerUrl && (
+                      <a
+                        href={title.trailerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={buttonClass()}
+                      >
+                        {t('title.watchTrailer')}
+                        <span className="sr-only">{t('title.newTab')}</span>
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
               {title.actionNote}

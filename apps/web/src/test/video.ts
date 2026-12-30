@@ -70,4 +70,5 @@ export const NO_PROGRESS = {
   progress: null,
   played: false,
   notInterested: false,
+  hasFile: true,
 };

@@ -11,7 +11,8 @@ import { ArtworkImage } from './ArtworkImage';
 import { BackToList } from './ListLink';
 import { MonitoredSwitch, QualityProfileSelect } from './ManagementControls';
 import { ErrorMessage } from './Message';
-import { PosterTile } from './PosterTile';
+import { LibraryTile } from './LibraryTile';
+import type { PosterTile } from './PosterTile';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { TileGrid } from './TileGrid';
 import { TitleDetails } from './TitleDetails';
@@ -112,7 +113,7 @@ function CreatorBody({
       ) : (
         <TileGrid tiles="narrow">
           {creator.titles.map(({ id, ...tile }) => (
-            <PosterTile key={id} {...tile} />
+            <LibraryTile key={id} id={id} {...tile} />
           ))}
         </TileGrid>
       )}

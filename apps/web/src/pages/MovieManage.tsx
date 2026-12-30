@@ -5,6 +5,7 @@ import type { MovieLibraryDetailDto } from '@mediarr/shared';
 import { api } from '../lib/api';
 import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
+import { refreshProgress } from '../lib/progress';
 import { GrabHistory } from '../components/GrabHistory';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
@@ -43,7 +44,7 @@ export function MovieManage({
 
   function refreshMovies() {
     // The movie, and whichever page is showing below its pop-up.
-    void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void refreshProgress(queryClient);
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
     void queryClient.invalidateQueries({ queryKey: ['discover'] });

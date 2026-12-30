@@ -2,6 +2,8 @@ import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import {
   PROGRESS_CONTINUE_DTO,
+  PROGRESS_LOOKUP_DTO,
+  PROGRESS_LOOKUP_QUERY,
   PROGRESS_NOT_INTERESTED_REQUEST,
   PROGRESS_PLAYED_REQUEST,
   PROGRESS_REPORT_REQUEST,
@@ -82,6 +84,12 @@ export function progressRoutes(service: ProgressService): Router {
     '/continue',
     route(CONTINUE_QUERY, 'query', async ({ limit }, session) =>
       PROGRESS_CONTINUE_DTO.parse(await service.toContinue(limit, session)),
+    ),
+  );
+  router.get(
+    '/lookup',
+    route(PROGRESS_LOOKUP_QUERY, 'query', async ({ titles }, session) =>
+      PROGRESS_LOOKUP_DTO.parse(await service.lookUp(titles, session)),
     ),
   );
   router.get(

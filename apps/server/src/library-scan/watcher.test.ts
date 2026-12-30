@@ -98,6 +98,8 @@ async function harness(
      * one cannot show a dead watch, and the review asked for real folders
      * and the real fs.watch. */
     realWatch?: boolean;
+    /** Runs after the drive answered, before the watcher hears of it. */
+    afterAnswer?: () => Promise<void>;
   } = {},
 ) {
   const { watches, closedDirs, factory } = fakeWatchDirectory();
@@ -122,7 +124,9 @@ async function harness(
     gate: {
       run: async (_folder: string, task: () => Promise<unknown>) => {
         gateRuns.count += 1;
-        return task();
+        const answer = await task();
+        await options.afterAnswer?.();
+        return answer;
       },
     } as unknown as FsGate,
     rootFolders,
@@ -666,6 +670,38 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await h.watcher.setEnabled(true);
     expect(h.watches.size).toBe(0);
   });
+
+  it('keeps the watch a reconcile took while a re-take waited for the drive', async () => {
+    const dir = await tempTree();
+    let isSlow = false;
+    let waiting = 0;
+    let goOn = () => {};
+    const slowAnswer = new Promise<void>((resolve) => (goOn = resolve));
+    const h = await harness({
+      afterAnswer: async () => {
+        if (!isSlow) return;
+        waiting += 1;
+        await slowAnswer;
+      },
+    });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    // Another folder is there now; the old one keeps its inode to itself.
+    await rename(dir, `${dir}-old`);
+    tempRoots.push(`${dir}-old`);
+    await mkdir(dir);
+    isSlow = true;
+    h.watches.get(dir)?.emit(basename(dir));
+    await waitFor(() => waiting === 1);
+    isSlow = false;
+    await h.watcher.sync();
+    const taken = h.watches.get(dir);
+    expect(taken).toBeDefined();
+    goOn();
+    await settle();
+    expect(h.watches.get(dir)).toBe(taken);
+    expect(taken?.closed).toBe(false);
+  });
 });
 
 /**
@@ -738,6 +774,11 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     // The reconcile the schedule rides on: the folder that is there now
     // gets the watch, even though the row says nothing changed.
     await h.watcher.sync();
+    // The removal can be noticed too, and then queues a scan of the whole
+    // root folder. A folder made before that one has run is part of it and
+    // gets no scan of its own, so let it pass: what counts is that a later
+    // change reaches the watch of the new folder.
+    await nap(SETTLE_MS + REAL_QUIET_MS);
     await mkdir(join(dir, 'Show'));
     await writeFile(join(dir, 'Show', 'e01.mkv'), 'x');
     await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);

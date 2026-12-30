@@ -518,6 +518,22 @@ describe('removing a title from the library (#521)', () => {
     expect(address()).toBe('/movies');
   });
 
+  it('does not go back again when it is done just as somebody leaves', async () => {
+    let finish = () => {};
+    vi.mocked(api.removeMovie).mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    const user = await askToRemove();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    // The address has changed by then, and the pop-up is still on the page.
+    window.addEventListener('popstate', () => finish(), { once: true });
+    await back();
+    await waitFor(() => expect(address()).toBe('/movies'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await noPopUp();
+    expect(address()).toBe('/movies');
+  });
+
   it('does nothing on Cancel', async () => {
     const user = await askToRemove();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));

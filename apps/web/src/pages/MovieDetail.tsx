@@ -10,13 +10,15 @@ import { useGetButton } from '../components/GetButton';
 import { PlayLink } from '../components/PlayLink';
 import { TitleDetails } from '../components/TitleDetails';
 import { TitleExtras } from '../components/TitleExtras';
+import { markTexts, TitleMarks } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { manageErrorText } from '../lib/error-text';
 import { qualityBadgeText } from '../lib/media-helpers';
-import { timeLeftText } from '../lib/play-time';
+import { markState, timeLeftText } from '../lib/play-time';
 import { useTitleExtras } from '../lib/discover';
+import { useTitleProgress } from '../lib/progress';
 import { kindText } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { MovieManage } from './MovieManage';
@@ -29,6 +31,7 @@ function statusText(
   const parts = [movie.filePath === null ? t('movie.noFile') : t('title.inLibrary')];
   const timeLeft = timeLeftText(t, progress);
   if (timeLeft !== null) parts.unshift(timeLeft);
+  parts.unshift(...markTexts(t, 'movie', markState(progress)));
   if (movie.tmdbId === null) parts.push(t('title.needsIdentify'));
   if (!movie.monitored) parts.push(t('title.notMonitored'));
   return parts.join(' · ');
@@ -130,18 +133,15 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
     movie?.filePath === null && movie.mediaItemId === null;
 
   const hasFile = movie !== undefined && movie.filePath !== null;
-  const progress = useQuery({
-    queryKey: ['progress', 'movie', id],
-    queryFn: () => api.titleProgress('movie', id),
-    enabled: hasFile,
-  });
+  const progress = useTitleProgress('movie', id, movie !== undefined && !isMissing);
+  const marks = markState(progress.data);
   // Not before it is known which of the two it says.
   const play = hasFile && !progress.isPending && (
     <PlayLink
       title={{ type: 'movie', id }}
       name={movie.title}
       isStarted={(progress.data?.positionMs ?? null) !== null}
-      isMain
+      look="main"
     />
   );
 
@@ -158,6 +158,9 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
           poster: movie.posterUrl,
           action: isMissing ? get.button : play,
           actionNote: isMissing && get.note,
+          marks: marks?.hasFile && (
+            <TitleMarks title={{ type: 'movie', id }} name={movie.title} state={marks} />
+          ),
           trailerUrl: extras?.trailerUrl,
           status: statusText(t, movie, progress.data),
           overview: movie.overview,

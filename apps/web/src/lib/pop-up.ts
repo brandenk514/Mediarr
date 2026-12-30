@@ -56,6 +56,17 @@ export function useClosePopUp(): () => void {
   useEffect(() => {
     isClosing.current = false;
   }, [location.key]);
+  // With Back, the address changes a moment before the page does. What closes
+  // the pop-up in between must not go back further either. Back from the player
+  // leads to the pop-up, which was there all along and can close again.
+  const { pathname } = location;
+  useEffect(() => {
+    const onMove = () => {
+      isClosing.current = window.location.pathname !== pathname;
+    };
+    window.addEventListener('popstate', onMove);
+    return () => window.removeEventListener('popstate', onMove);
+  }, [pathname]);
   return () => {
     const current = popUpAt(location);
     // Going back takes a moment; a second Escape must not go back further.
