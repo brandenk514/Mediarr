@@ -8,7 +8,7 @@ import type {
   RootFolderModule,
 } from '@mediarr/shared';
 
-const { libraryFiles, rootFolders, tvEpisodes } = schema;
+const { libraryFiles, musicTracks, rootFolders, tvEpisodes } = schema;
 
 /**
  * Siblings a folder may hold before the one-book stem check gives up and
@@ -42,7 +42,8 @@ export interface LibraryIdentifyStore {
    * Files waiting for identification: `new`, and the `unidentified` files an
    * import left behind (#639) — identification is what settles those. For TV
    * also those whose episode was not certain, and those that no episode uses
-   * (#641), or that may fill in for a gone one. Gone
+   * (#641), or that may fill in for a gone one; for music those that no track
+   * uses (#714 review). Gone
    * files are out; a file that is merely missing can still be identified by
    * its name. Ordered by root folder, then by the bytes of their paths — the
    * scan's own order — so a run that is cut off leaves the rest waiting and
@@ -104,6 +105,15 @@ const waitingTvFile = or(
   ),
 );
 
+/**
+ * Music files to look at again (#714 review): one that no track points at is a
+ * second copy of a track, and takes its place once that file is gone.
+ */
+const waitingMusicFile = and(
+  eq(libraryFiles.state, 'identified'),
+  sql`not exists (select 1 from ${musicTracks} where ${musicTracks.libraryFileId} = ${libraryFiles.id})`,
+);
+
 export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore {
   return {
     async pending({ module, after, limit }) {
@@ -113,6 +123,7 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
         // identification is what settles them.
         and(eq(libraryFiles.state, 'unidentified'), eq(libraryFiles.reason, 'no_tracked_match')),
         module === 'tv' ? waitingTvFile : undefined,
+        module === 'music' ? waitingMusicFile : undefined,
       );
       const cursor =
         after === null

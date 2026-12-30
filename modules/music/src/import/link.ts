@@ -53,8 +53,11 @@ function conflicts(a: number | null, b: number | null): boolean {
  * edition of another year is another album. Several matches under one
  * artist share the title by design; the known year breaks the tie or the
  * file stays unmatched.
+ *
+ * Exported for the identification rules (#642), which resolve a file's
+ * album by the same rules the import engine uses.
  */
-function resolveByTitle(candidates: MusicAlbumRow[], year: number | null): string | null {
+export function resolveByTitle(candidates: MusicAlbumRow[], year: number | null): string | null {
   if (candidates.length === 1) {
     const candidate = candidates[0] ?? null;
     if (candidate !== null && !conflicts(year, candidate.year)) {

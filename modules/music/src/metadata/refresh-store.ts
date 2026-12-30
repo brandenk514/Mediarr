@@ -1,4 +1,4 @@
-import { and, eq, gte, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { DatePrecision } from '@mediarr/shared';
 
@@ -13,6 +13,19 @@ export interface MusicRefreshRow {
   id: string;
   /** Non-null by construction — the store lists matched albums only. */
   releaseGroupId: string;
+}
+
+/**
+ * An album row the release-group backfill (#642) can work with: the names
+ * it searches MusicBrainz by — the artist's name as the library spells it,
+ * the album's title — and the tracked year the clear-match rule breaks
+ * ties with.
+ */
+export interface MusicUnmatchedAlbumRow {
+  id: string;
+  title: string;
+  artistName: string;
+  year: number | null;
 }
 
 /**
@@ -47,6 +60,20 @@ export interface MusicRefreshStore {
     releaseGroupId: string,
     values: AlbumReleaseDateValues,
   ): Promise<boolean>;
+  /**
+   * Every album WITHOUT a release-group id, in title order (#642): the
+   * albums identification filled from tags and MusicBrainz has not keyed
+   * yet. The backfill takes a daily run's share from it.
+   */
+  listAlbumsWithoutReleaseGroup(): Promise<MusicUnmatchedAlbumRow[]>;
+  /**
+   * Gives an album its release-group id, only when it carries none and no
+   * other album holds it (#642's conflict guard, the artist form of it):
+   * the column is indexed, not unique, and two rows sharing an id would
+   * make the by-id lookup a coin flip. Resolves true when THIS call wrote
+   * the id.
+   */
+  setAlbumReleaseGroup(albumId: string, releaseGroupId: string): Promise<boolean>;
 }
 
 export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
@@ -99,6 +126,50 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
             eq(schema.musicAlbums.id, albumId),
             eq(schema.musicAlbums.releaseGroupId, releaseGroupId),
           ),
+        )
+        .returning({ id: schema.musicAlbums.id });
+      return updated !== undefined;
+    },
+
+    async listAlbumsWithoutReleaseGroup() {
+      return db
+        .select({
+          id: schema.musicAlbums.id,
+          title: schema.musicAlbums.title,
+          artistName: schema.musicArtists.name,
+          year: schema.musicAlbums.year,
+        })
+        .from(schema.musicAlbums)
+        .innerJoin(
+          schema.musicArtists,
+          eq(schema.musicAlbums.artistId, schema.musicArtists.id),
+        )
+        .where(isNull(schema.musicAlbums.releaseGroupId))
+        .orderBy(schema.musicAlbums.title);
+    },
+
+    async setAlbumReleaseGroup(albumId, releaseGroupId) {
+      // The conflict check first (#642): another album already holding the
+      // id is this album's match stale or the id mis-attributed, and a
+      // second row with it would make the by-id lookup a coin flip.
+      const [conflict] = await db
+        .select({ id: schema.musicAlbums.id })
+        .from(schema.musicAlbums)
+        .where(
+          and(
+            eq(schema.musicAlbums.releaseGroupId, releaseGroupId),
+            ne(schema.musicAlbums.id, albumId),
+          ),
+        )
+        .limit(1);
+      if (conflict !== undefined) {
+        return false;
+      }
+      const [updated] = await db
+        .update(schema.musicAlbums)
+        .set({ releaseGroupId })
+        .where(
+          and(eq(schema.musicAlbums.id, albumId), isNull(schema.musicAlbums.releaseGroupId)),
         )
         .returning({ id: schema.musicAlbums.id });
       return updated !== undefined;

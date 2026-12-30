@@ -38,6 +38,9 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
     linkAlbumMediaItem: vi.fn(() => never()),
     backfillArtistMbid: vi.fn(() => never()),
     backfillAlbumReleaseGroupId: vi.fn(() => never()),
+    replaceArtistMbid: vi.fn(() => never()),
+    findLinkedTracks: vi.fn(() => never()),
+    linkTrackItem: vi.fn(() => never()),
     findArtistByMbid: vi.fn(() => never()),
     findArtistByName: vi.fn(async (name: string) => {
       const match = full.artists.find((artist) => artist.name === name);

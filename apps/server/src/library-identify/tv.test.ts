@@ -177,9 +177,11 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
         },
       }),
       bookIdentify: () => Promise.reject(new Error('no books here')),
+      musicIdentify: () => Promise.reject(new Error('no music here')),
       promoteVersions: async () => 0,
       readNfo: async () => null,
       readBook: async () => ({ sidecar: null, file: null, fileStatus: 'ok' }),
+      readMusic: async () => ({ tags: null }),
       logger: { info: vi.fn(), warn: vi.fn() } as unknown as Pick<Logger, 'info' | 'warn'>,
       signal: new AbortController().signal,
     });

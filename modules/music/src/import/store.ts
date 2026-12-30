@@ -91,6 +91,24 @@ export interface MusicTrackFileLinkWrite {
   filePath: string;
 }
 
+/** A track an import or identification linked to a library file (#714 review). */
+export interface MusicLinkedTrackRow {
+  trackId: string;
+  artist: MusicArtistRow;
+  album: MusicAlbumRow;
+}
+
+/** What the sync knows about the file of a linked track. */
+export interface MusicTrackItemWrite {
+  trackId: string;
+  discNumber: number;
+  /** Null when neither the server nor the path gives one. */
+  trackNumber: number | null;
+  title: string;
+  durationMs: number | null;
+  mediaItemId: string;
+}
+
 export interface MusicImportStore {
   /** Every audio item under libraries mapped to the 'music' module. */
   listMusicAudioItems(): Promise<MusicImportItemRow[]>;
@@ -120,6 +138,11 @@ export interface MusicImportStore {
    * is left there; resolves true when THIS call wrote the id.
    */
   backfillArtistMbid(artistId: string, artistMbid: string): Promise<boolean>;
+  /**
+   * Corrects an artist's MusicBrainz id, whatever it is now (#714 review): only
+   * a person asks for that. False when the artist is gone or another has the id.
+   */
+  replaceArtistMbid(artistId: string, artistMbid: string): Promise<boolean>;
   /** Set-when-null release-group backfill (issue #173); same contract. */
   backfillAlbumReleaseGroupId(albumId: string, releaseGroupId: string): Promise<boolean>;
   findArtistByMbid(artistMbid: string): Promise<MusicArtistRow | null>;
@@ -140,6 +163,20 @@ export interface MusicImportStore {
     year: number | null;
     releaseGroupId: string | null;
   }): Promise<MusicAlbumRow>;
+  /**
+   * The linked tracks whose files the media server knows by these paths, by
+   * path (#714 review). The server can see the same folders under another
+   * mount, so a path that ends like a library file's does as well. A path that
+   * fits several tracks fits none.
+   */
+  findLinkedTracks(paths: readonly string[]): Promise<Map<string, MusicLinkedTrackRow>>;
+  /**
+   * Gives a linked track its media-server item, title and length. A track on
+   * no position takes the server's when that is free. Resolves the position.
+   */
+  linkTrackItem(
+    write: MusicTrackItemWrite,
+  ): Promise<{ discNumber: number; trackNumber: number | null }>;
   /** Insert-or-update by (albumId, discNumber, trackNumber); re-imports
    *  refresh the file link instead of duplicating rows. */
   upsertTrack(write: MusicTrackWrite): Promise<void>;
@@ -173,7 +210,7 @@ export interface MusicImportStore {
     mediaItemId: string,
     albumId: string,
     discNumber: number,
-    trackNumber: number,
+    trackNumber: number | null,
   ): Promise<string[]>;
   /**
    * Deletes an album that has no track rows left (#293); true when it was
@@ -182,6 +219,26 @@ export interface MusicImportStore {
    * users played and marked (#607) goes to the album its tracks moved to.
    */
   deleteAlbumIfEmpty(albumId: string, movedToAlbumId: string): Promise<boolean>;
+}
+
+const PATH_BATCH_SIZE = 500;
+
+/**
+ * What a path can be relative to a root folder, the longest first. Never the
+ * bare file name: "01 - Intro.flac" is in many folders.
+ */
+function relativeEnds(path: string): string[] {
+  const parts = path.split('/').filter((part) => part !== '');
+  return parts.slice(0, -1).map((_, index) => parts.slice(index).join('/'));
+}
+
+function groupBy<K, T>(rows: readonly T[], keyOf: (row: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return groups;
 }
 
 export function createMusicImportStore(db: MediarrDb): MusicImportStore {
@@ -308,6 +365,22 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
       return updated.length > 0;
     },
 
+    async replaceArtistMbid(artistId, artistMbid) {
+      const { musicArtists } = schema;
+      // In the statement itself, so the unique index has nothing to refuse.
+      const updated = await db
+        .update(musicArtists)
+        .set({ artistMbid })
+        .where(
+          and(
+            eq(musicArtists.id, artistId),
+            sql`not exists (select 1 from music_artists other where other.artist_mbid = ${artistMbid} and other.id <> ${artistId})`,
+          ),
+        )
+        .returning({ id: musicArtists.id });
+      return updated.length > 0;
+    },
+
     async backfillAlbumReleaseGroupId(albumId, releaseGroupId) {
       const updated = await db
         .update(schema.musicAlbums)
@@ -414,6 +487,84 @@ export function createMusicImportStore(db: MediarrDb): MusicImportStore {
         throw new Error('Music album insert returned no row');
       }
       return created;
+    },
+
+    async findLinkedTracks(paths) {
+      const { libraryFiles, musicAlbums, musicArtists, musicTracks } = schema;
+      const found = new Map<string, MusicLinkedTrackRow>();
+      for (let i = 0; i < paths.length; i += PATH_BATCH_SIZE) {
+        const batch = paths.slice(i, i + PATH_BATCH_SIZE);
+        const ends = [...new Set(batch.flatMap(relativeEnds))];
+        const rows = await db
+          .select({
+            trackId: musicTracks.id,
+            filePath: musicTracks.filePath,
+            libraryPath: libraryFiles.path,
+            artist: { id: musicArtists.id, name: musicArtists.name },
+            album: {
+              id: musicAlbums.id,
+              artistId: musicAlbums.artistId,
+              title: musicAlbums.title,
+              year: musicAlbums.year,
+              releaseGroupId: musicAlbums.releaseGroupId,
+              mediaItemId: musicAlbums.mediaItemId,
+            },
+          })
+          .from(musicTracks)
+          .innerJoin(
+            libraryFiles,
+            and(eq(libraryFiles.id, musicTracks.libraryFileId), isNull(libraryFiles.goneAt)),
+          )
+          .innerJoin(musicAlbums, eq(musicAlbums.id, musicTracks.albumId))
+          .innerJoin(musicArtists, eq(musicArtists.id, musicAlbums.artistId))
+          .where(
+            or(
+              inArray(musicTracks.filePath, batch),
+              ends.length === 0 ? undefined : inArray(libraryFiles.path, ends),
+            ),
+          );
+        const byFilePath = groupBy(rows, (row) => row.filePath);
+        const byLibraryPath = groupBy(rows, (row) => row.libraryPath);
+        for (const path of batch) {
+          const end = relativeEnds(path).find((candidate) => byLibraryPath.has(candidate));
+          const matches =
+            byFilePath.get(path) ?? (end === undefined ? [] : (byLibraryPath.get(end) ?? []));
+          const [only, ...others] = matches;
+          if (only !== undefined && others.length === 0) {
+            found.set(path, { trackId: only.trackId, artist: only.artist, album: only.album });
+          }
+        }
+      }
+      return found;
+    },
+
+    async linkTrackItem({ trackId, discNumber, trackNumber, title, durationMs, mediaItemId }) {
+      const { musicTracks } = schema;
+      if (trackNumber !== null) {
+        await db
+          .update(musicTracks)
+          .set({ discNumber, trackNumber })
+          .where(
+            and(
+              eq(musicTracks.id, trackId),
+              isNull(musicTracks.trackNumber),
+              sql`not exists (
+                select 1 from music_tracks other
+                where other.album_id = ${musicTracks.albumId}
+                  and other.disc_number = ${discNumber} and other.track_number = ${trackNumber}
+              )`,
+            ),
+          );
+      }
+      const [row] = await db
+        .update(musicTracks)
+        .set({ title, durationMs, mediaItemId })
+        .where(eq(musicTracks.id, trackId))
+        .returning({
+          discNumber: musicTracks.discNumber,
+          trackNumber: musicTracks.trackNumber,
+        });
+      return row ?? { discNumber, trackNumber };
     },
 
     async upsertTrack(write) {

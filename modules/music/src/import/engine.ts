@@ -239,6 +239,12 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
     items.flatMap((item) => asString(item.details?.filePath) ?? []),
   );
 
+  // The files an import or identification linked already (#714 review): their
+  // album came from the grab or the tags, and the folder can name it otherwise.
+  const linkedTracks = await store.findLinkedTracks(
+    items.flatMap((item) => asString(item.details?.filePath) ?? []),
+  );
+
   // No releaseFolder: in a library the parent folder is the artist.
   const parsePath = (
     filePath: string,
@@ -323,127 +329,134 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
     const discNumber =
       typeof details.seasonNumber === 'number' ? details.seasonNumber : (parsed.discNumber ?? 1);
     const trackNumber = walkerTrack ?? parsed.trackNumber;
-    if (trackNumber === null) {
+    const linkedTrack = linkedTracks.get(filePath);
+    if (trackNumber === null && linkedTrack === undefined) {
       unparsed.push({ itemId: item.id, reason: 'no_track_number' });
       continue;
     }
 
-    // Artist: provider MBID first, exact name second, create as last
-    // resort. A provider id without any recoverable name can't create a
-    // row (name is not-null) — it reports `no_artist` instead of guessing.
-    const artistMbid = providerMbid(details.providerIds, ARTIST_MBID_KEYS);
-    const artistName = parsed.artist;
-    let artist: MusicArtistRow | null = null;
-    if (artistMbid !== null) {
-      if (!artistByMbid.has(artistMbid)) {
-        artistByMbid.set(artistMbid, await store.findArtistByMbid(artistMbid));
-      }
-      artist = artistByMbid.get(artistMbid) ?? null;
-    }
-    if (artist === null && artistName !== null) {
-      if (!artistByName.has(artistName)) {
-        artistByName.set(artistName, await store.findArtistByName(artistName));
-      }
-      artist = artistByName.get(artistName) ?? null;
-    }
-    if (artist === null) {
-      if (artistName === null) {
-        unparsed.push({ itemId: item.id, reason: 'no_artist' });
-        continue;
-      }
-      artist = await store.createArtist({ name: artistName, artistMbid });
-      artistsCreated += 1;
-      artistByName.set(artistName, artist);
-      if (artistMbid !== null) {
-        artistByMbid.set(artistMbid, artist);
-      }
-    } else {
-      artistsMatched += 1;
-    }
-
-    // Album: provider release-group MBID first, then exact (artist, title);
-    // editions share artist+title, so a surviving tie is `ambiguous_title`
-    // with the known year breaking it — matching is never a coin flip.
-    const releaseGroupId = providerMbid(details.providerIds, ALBUM_MBID_KEYS);
     const albumContainer = longestPathContainer(filePath, albumContainers);
-    const albumTitle = parsed.album;
+    let artist: MusicArtistRow | null = null;
     let album: MusicAlbumRow | null = null;
-    let titleCandidates: MusicAlbumRow[] = [];
-    if (releaseGroupId !== null) {
-      if (!albumByReleaseGroup.has(releaseGroupId)) {
-        albumByReleaseGroup.set(
-          releaseGroupId,
-          await store.findAlbumByReleaseGroupId(releaseGroupId),
-        );
-      }
-      album = albumByReleaseGroup.get(releaseGroupId) ?? null;
-    }
-    if (album === null && albumTitle !== null) {
-      const titleKey = `${artist.id}:${albumTitle}`;
-      if (!albumsByTitle.has(titleKey)) {
-        albumsByTitle.set(titleKey, await store.findAlbumsByTitle(artist.id, albumTitle));
-      }
-      titleCandidates = albumsByTitle.get(titleKey) ?? [];
-      const years = folderYears.get(albumFolderKey(filePath, parsed)) ?? new Set<number>();
-      if (titleCandidates.length === 1) {
-        const candidate = titleCandidates[0] ?? null;
-        // A lone title match is not proof of identity when both sides carry
-        // a year or release-group MBID and they disagree (#276) — unless the
-        // row is already linked to the folder this track sits in.
-        const linked =
-          candidate !== null &&
-          albumContainer !== null &&
-          candidate.mediaItemId === albumContainer.id;
-        const yearsConflict =
-          candidate !== null &&
-          candidate.year !== null &&
-          years.size > 0 &&
-          !years.has(candidate.year);
-        if (
-          candidate !== null &&
-          (linked || (!yearsConflict && !releaseGroupsConflict(details.providerIds, candidate)))
-        ) {
-          album = candidate;
+    if (linkedTrack !== undefined) {
+      ({ artist, album } = linkedTrack);
+      artistsMatched += 1;
+      albumsMatched += 1;
+    } else {
+      // Artist: provider MBID first, exact name second, create as last
+      // resort. A provider id without any recoverable name can't create a
+      // row (name is not-null) — it reports `no_artist` instead of guessing.
+      const artistMbid = providerMbid(details.providerIds, ARTIST_MBID_KEYS);
+      const artistName = parsed.artist;
+      if (artistMbid !== null) {
+        if (!artistByMbid.has(artistMbid)) {
+          artistByMbid.set(artistMbid, await store.findArtistByMbid(artistMbid));
         }
-      } else if (titleCandidates.length > 1) {
-        // The folder's years narrow the tie first; when several candidates
-        // fit, the album-directory year decides, then this track's own.
-        const inFolder = titleCandidates.filter(
-          (candidate) => candidate.year !== null && years.has(candidate.year),
-        );
-        const tieYears = [parsed.albumYear, item.year].filter((year) => year !== null);
-        album =
-          [inFolder, ...tieYears.map((year) => inFolder.filter((row) => row.year === year))].find(
-            (matches) => matches.length === 1,
-          )?.[0] ?? null;
-        if (album === null) {
-          unparsed.push({ itemId: item.id, reason: 'ambiguous_title' });
+        artist = artistByMbid.get(artistMbid) ?? null;
+      }
+      if (artist === null && artistName !== null) {
+        if (!artistByName.has(artistName)) {
+          artistByName.set(artistName, await store.findArtistByName(artistName));
+        }
+        artist = artistByName.get(artistName) ?? null;
+      }
+      if (artist === null) {
+        if (artistName === null) {
+          unparsed.push({ itemId: item.id, reason: 'no_artist' });
           continue;
         }
+        artist = await store.createArtist({ name: artistName, artistMbid });
+        artistsCreated += 1;
+        artistByName.set(artistName, artist);
+        if (artistMbid !== null) {
+          artistByMbid.set(artistMbid, artist);
+        }
+      } else {
+        artistsMatched += 1;
       }
-    }
-    if (album === null) {
-      if (albumTitle === null) {
-        unparsed.push({ itemId: item.id, reason: 'no_album' });
-        continue;
-      }
-      const year = item.year ?? parsed.albumYear;
-      album = await store.createAlbum({
-        artistId: artist.id,
-        title: albumTitle,
-        year,
-        releaseGroupId,
-      });
-      albumsCreated += 1;
-      if (item.year === null && parsed.albumYear !== null) {
-        albumsYearFromPath += 1;
-      }
-      albumsByTitle.set(`${artist.id}:${albumTitle}`, [...titleCandidates, album]);
+
+      // Album: provider release-group MBID first, then exact (artist, title);
+      // editions share artist+title, so a surviving tie is `ambiguous_title`
+      // with the known year breaking it — matching is never a coin flip.
+      const releaseGroupId = providerMbid(details.providerIds, ALBUM_MBID_KEYS);
+      const albumTitle = parsed.album;
+      let titleCandidates: MusicAlbumRow[] = [];
       if (releaseGroupId !== null) {
-        albumByReleaseGroup.set(releaseGroupId, album);
+        if (!albumByReleaseGroup.has(releaseGroupId)) {
+          albumByReleaseGroup.set(
+            releaseGroupId,
+            await store.findAlbumByReleaseGroupId(releaseGroupId),
+          );
+        }
+        album = albumByReleaseGroup.get(releaseGroupId) ?? null;
       }
-    } else {
-      albumsMatched += 1;
+      if (album === null && albumTitle !== null) {
+        const titleKey = `${artist.id}:${albumTitle}`;
+        if (!albumsByTitle.has(titleKey)) {
+          albumsByTitle.set(titleKey, await store.findAlbumsByTitle(artist.id, albumTitle));
+        }
+        titleCandidates = albumsByTitle.get(titleKey) ?? [];
+        const years = folderYears.get(albumFolderKey(filePath, parsed)) ?? new Set<number>();
+        if (titleCandidates.length === 1) {
+          const candidate = titleCandidates[0] ?? null;
+          // A lone title match is not proof of identity when both sides carry
+          // a year or release-group MBID and they disagree (#276) — unless the
+          // row is already linked to the folder this track sits in.
+          const linked =
+            candidate !== null &&
+            albumContainer !== null &&
+            candidate.mediaItemId === albumContainer.id;
+          const yearsConflict =
+            candidate !== null &&
+            candidate.year !== null &&
+            years.size > 0 &&
+            !years.has(candidate.year);
+          if (
+            candidate !== null &&
+            (linked || (!yearsConflict && !releaseGroupsConflict(details.providerIds, candidate)))
+          ) {
+            album = candidate;
+          }
+        } else if (titleCandidates.length > 1) {
+          // The folder's years narrow the tie first; when several candidates
+          // fit, the album-directory year decides, then this track's own.
+          const inFolder = titleCandidates.filter(
+            (candidate) => candidate.year !== null && years.has(candidate.year),
+          );
+          const tieYears = [parsed.albumYear, item.year].filter((year) => year !== null);
+          album =
+            [inFolder, ...tieYears.map((year) => inFolder.filter((row) => row.year === year))].find(
+              (matches) => matches.length === 1,
+            )?.[0] ?? null;
+          if (album === null) {
+            unparsed.push({ itemId: item.id, reason: 'ambiguous_title' });
+            continue;
+          }
+        }
+      }
+      if (album === null) {
+        if (albumTitle === null) {
+          unparsed.push({ itemId: item.id, reason: 'no_album' });
+          continue;
+        }
+        const year = item.year ?? parsed.albumYear;
+        album = await store.createAlbum({
+          artistId: artist.id,
+          title: albumTitle,
+          year,
+          releaseGroupId,
+        });
+        albumsCreated += 1;
+        if (item.year === null && parsed.albumYear !== null) {
+          albumsYearFromPath += 1;
+        }
+        albumsByTitle.set(`${artist.id}:${albumTitle}`, [...titleCandidates, album]);
+        if (releaseGroupId !== null) {
+          albumByReleaseGroup.set(releaseGroupId, album);
+        }
+      } else {
+        albumsMatched += 1;
+      }
     }
 
     // Quality (issue #41): the extension maps to the shared format
@@ -524,16 +537,28 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
       }
     }
 
-    await store.upsertTrack({
-      albumId: album.id,
-      discNumber,
-      trackNumber,
+    const facts = {
       title: item.title,
       durationMs: durationFromTicks(details.runTicks),
-      quality,
       mediaItemId: item.id,
-      filePath,
-    });
+    };
+    let position: { discNumber: number; trackNumber: number | null };
+    if (linkedTrack !== undefined) {
+      const { trackId } = linkedTrack;
+      position = await store.linkTrackItem({ trackId, discNumber, trackNumber, ...facts });
+    } else if (trackNumber !== null) {
+      position = { discNumber, trackNumber };
+      await store.upsertTrack({
+        albumId: album.id,
+        discNumber,
+        trackNumber,
+        ...facts,
+        quality,
+        filePath,
+      });
+    } else {
+      continue;
+    }
     tracksWritten += 1;
     if (quality !== null) {
       tracksGraded += 1;
@@ -545,8 +570,8 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
     const staleAlbumIds = await store.deleteStaleTracksForItem(
       item.id,
       album.id,
-      discNumber,
-      trackNumber,
+      position.discNumber,
+      position.trackNumber,
     );
     staleTracksRemoved += staleAlbumIds.length;
     for (const albumId of staleAlbumIds) {

@@ -25,6 +25,13 @@ export function qualityRank(quality: MusicFileQuality): number | null {
   return QUALITY_RANK.get(quality.format) ?? null;
 }
 
+/** Whether the grade beats the other; an ungraded file beats nothing. */
+export function isBetterQuality(a: MusicFileQuality | null, b: MusicFileQuality | null): boolean {
+  const rank = a === null ? null : qualityRank(a);
+  const other = b === null ? null : qualityRank(b);
+  return rank !== null && (other === null || rank < other);
+}
+
 /** True when the graded quality is on the profile's allow-list. */
 export function meetsProfile(
   quality: MusicFileQuality | null,
