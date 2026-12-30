@@ -109,8 +109,11 @@ export interface LibraryFolderWatcher {
   sync(): Promise<void>;
   /** Records a path Mediarr itself wrote, with the state it has: its events
    * stay out of the watcher while they still look like the import's own
-   * write (#647). */
-  noteWrite(path: string): void;
+   * write (#647). A note taken before a write must be awaited before the
+   * write starts: it resolves once the state is read, and a write that
+   * overtakes the reading is taken for what was there before. Never
+   * rejects. */
+  noteWrite(path: string): Promise<void>;
   /** Ends watching and forgets the scans it had not queued yet. For the
    * shutdown. */
   close(): Promise<void>;
@@ -282,7 +285,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     pathChecks.delete(rootId);
   }
 
-  function noteWrite(path: string): void {
+  async function noteWrite(path: string): Promise<void> {
     const now = Date.now();
     for (const [written, note] of ownWrites) {
       if (now >= note.expires) ownWrites.delete(written);
@@ -294,18 +297,22 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     // (#647 review). The note can come before the write — the partial copy
     // name, a folder still to be created — and then the capture finds
     // nothing and stays empty, which reads as the import's own until the
-    // path is next seen. The lstat rides the import's own disk activity:
-    // the import's fs ops are not gated either, and the disk answered them
-    // a moment ago.
-    void lstat(path) // eslint-disable-line security/detect-non-literal-fs-filename -- an import path, under a root folder the import just wrote to
-      .then((stats) => {
-        // A re-note while the capture ran owns the path now.
-        if (ownWrites.get(path) !== note) return;
-        note.size = stats.size;
-        note.mtimeMs = stats.mtimeMs;
-        note.isDirectory = stats.isDirectory();
-      })
-      .catch(() => undefined);
+    // path is next seen. That holds only while the write waits for the
+    // capture: a write that overtakes it leaves its own first state in the
+    // note, and the import's next change then reads as a real one. The
+    // lstat rides the import's own disk activity: the import's fs ops are
+    // not gated either, and the disk answered them a moment ago.
+    let stats: Stats;
+    try {
+      stats = await lstat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- an import path, under a root folder the import writes to
+    } catch {
+      return;
+    }
+    // A re-note while the capture ran owns the path now.
+    if (ownWrites.get(path) !== note) return;
+    note.size = stats.size;
+    note.mtimeMs = stats.mtimeMs;
+    note.isDirectory = stats.isDirectory();
   }
 
   /** Whether a collected change is the import's own write (#647 review):
