@@ -1,7 +1,17 @@
 /** Real files over real HTTP, with the request log and the traffic figures in front. */
 import { randomBytes } from 'node:crypto';
 import { fstatSync } from 'node:fs';
-import { mkdtemp, readdir, realpath, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  truncate,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { get as httpGet, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -11,7 +21,7 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_COOKIE } from '@mediarr/shared';
+import { SESSION_COOKIE, type PlaybackPreferences } from '@mediarr/shared';
 import { requireAuth } from '../auth/middleware.js';
 import {
   bumpAuthEpoch,
@@ -28,6 +38,7 @@ import { ConversionError, type Conversion } from './conversions.js';
 import { playbackRoutes } from './routes.js';
 import { createPlaybackService } from './service.js';
 import { createPlaybackSessions } from './sessions.js';
+import { createSubtitleReader } from './subtitles.js';
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
@@ -45,6 +56,7 @@ let store: SessionStore;
 let lines: string[];
 let allowed: boolean;
 let conversion: Conversion;
+let preferences: Map<string, PlaybackPreferences>;
 let traffic: ReturnType<typeof createApiTrafficMetrics>;
 
 /** Part of a conversion; as slow as asked, so that a stream of it stays open. */
@@ -65,6 +77,7 @@ beforeEach(async () => {
   film = join(folder, 'Film.mp4');
   await writeFile(film, CONTENT);
   allowed = true;
+  preferences = new Map();
   conversion = {
     startMs: 0,
     playlist: async () => '#EXTM3U\n',
@@ -126,10 +139,13 @@ beforeEach(async () => {
         access,
         sessions,
         conversions: { start: async () => conversion },
+        preferences: { get: async (userId) => preferences.get(userId) ?? {} },
         mayOpenModule,
       }),
       sessions,
       access,
+      subtitles: createSubtitleReader({ access }),
+      preferences: { update: async (userId, changes) => void preferences.set(userId, changes) },
       mayOpenModule,
       logger,
       recheckMs: 20,
@@ -458,5 +474,55 @@ describe('a stream in segments', () => {
     const full = await stream(streamUrl, cookie);
     expect(full.status).toBe(507);
     expect(await full.json()).toEqual({ error: 'disk_full' });
+  });
+});
+
+describe('subtitles', () => {
+  const NAME = 'Film.en.srt';
+  async function startWithSubtitles(cookie: string) {
+    await writeFile(join(folder, NAME), '1\n00:00:01,000 --> 00:00:02,000\n<b>Hi</b> <script>\n');
+    const { id, subtitles } = (await start(cookie)) as unknown as { id: string; subtitles: { id: string }[] };
+    return `/api/v1/playback/sessions/${id}/subtitles/${subtitles[0]!.id}`;
+  }
+
+  it('sends the text of a file next to the video, to its own user alone', async () => {
+    const { cookie } = await signIn();
+    const url = await startWithSubtitles(cookie);
+    const res = await call('GET', `${url}?fromMs=5`, cookie);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      cues: [{ startMs: 1_000, endMs: 2_000, text: 'Hi <script>' }],
+      untilMs: null,
+    });
+    const other = await signIn('ben');
+    expect((await call('GET', url, other.cookie)).status).toBe(404);
+    expect((await call('GET', url)).status).toBe(401);
+    expect((await call('GET', url.replace(/[^/]+$/, 'file-0'), cookie)).status).toBe(404);
+    expect((await call('GET', url.replace(/[^/]+$/, '..%2FFilm.mp4'), cookie)).status).toBe(404);
+    expect((await call('GET', `${url}?fromMs=-1`, cookie)).status).toBe(400);
+    allowed = false;
+    expect((await call('GET', url, cookie)).status).toBe(404);
+  });
+
+  it('does not follow a link out of the media folder', async () => {
+    const { cookie } = await signIn();
+    const url = await startWithSubtitles(cookie);
+    await rm(join(folder, NAME));
+    await symlink('/etc/passwd', join(folder, NAME));
+    const res = await call('GET', url, cookie);
+    expect(res.status).toBe(503);
+    await expect(res.json()).resolves.toEqual({ error: 'file_unreachable' });
+  });
+});
+
+describe('preferences', () => {
+  it('keeps those of the signed-in user', async () => {
+    const { cookie } = await signIn();
+    const subtitles = { language: 'pt-BR', forced: false, hearingImpaired: false };
+    const put = (body: unknown) => call('PUT', '/api/v1/playback/preferences', cookie, body);
+    expect((await put({ subtitles, userId: 'ben' })).status).toBe(204);
+    expect([...preferences]).toEqual([['anna', { subtitles }]]);
+    expect((await put({ subtitles: { ...subtitles, language: '<b>' } })).status).toBe(400);
+    expect((await put(null)).status).toBe(400);
   });
 });

@@ -10,6 +10,7 @@ import {
   index,
   integer,
   jsonb,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -1112,3 +1113,19 @@ export const settings = pgTable('settings', {
   value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// What a user chose for themselves (issue #611), such as the language of
+// subtitles. `value` is an object, checked where it is read. A new preference
+// gets a key, not a table. Only its own user may read or change a row.
+export const userPreferences = pgTable(
+  'user_preferences',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    value: jsonb('value').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.key] })],
+);

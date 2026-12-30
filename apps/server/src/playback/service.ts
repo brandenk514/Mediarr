@@ -1,22 +1,34 @@
 import type {
   PlaybackContainer,
   PlaybackNextEpisodeDto,
+  PlaybackPreferences,
   PlaybackSessionDto,
   PlaybackStartRequest,
   PlaybackTitleType,
   RootFolderModule,
 } from '@mediarr/shared';
 import { API_PREFIX } from '@mediarr/shared';
+import { basename, dirname } from 'node:path';
 import type { SessionData } from '../auth/sessions.js';
-import type { FileDetails } from '../library-details/details.js';
+import type { AudioTrack, FileDetails } from '../library-details/details.js';
 import type { FileReader } from '../library-details/reader.js';
 import { MediaFileError, type MediaFile, type MediaFileAccess } from '../media-files/access.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
+import { findSubtitleFiles, type SubtitleFile } from '../media-files/subtitle-files.js';
 import { ConversionError, type Conversion, type Conversions } from './conversions.js';
-import { contentType, playbackContainer } from './formats.js';
-import { comparePlans, planPlayback, type Plan } from './plan.js';
+import { contentType, mainAudio, playbackContainer } from './formats.js';
+import { canConvertPicture, comparePlans, planPlayback, type Plan } from './plan.js';
+import type { PlaybackPreferencesStore } from './preferences.js';
 import type { PlaybackSessions } from './sessions.js';
 import type { PlaybackFile, PlaybackStore } from './store.js';
+import {
+  chooseAudio,
+  chooseSubtitles,
+  listSubtitles,
+  readTracks,
+  type SubtitleChoice,
+  type Subtitles,
+} from './tracks.js';
 
 const KEEP_ALIVE_SECONDS = 60;
 /** Below `/playback/sessions/:id/hls`; the playlist names its files relative to it. */
@@ -51,7 +63,8 @@ export type ModuleAccess = (session: SessionData, moduleId: RootFolderModule) =>
 export interface PlaybackServiceDeps {
   store: PlaybackStore;
   reader: FileReader;
-  access: Pick<MediaFileAccess, 'resolve'>;
+  access: Pick<MediaFileAccess, 'resolve' | 'filesBeside'>;
+  preferences: Pick<PlaybackPreferencesStore, 'get'>;
   sessions: Pick<PlaybackSessions, 'start' | 'end'>;
   conversions: Pick<Conversions, 'start'>;
   mayOpenModule: ModuleAccess;
@@ -73,6 +86,16 @@ interface Candidate {
   details: FileDetails;
   /** Null when no browser plays it. */
   container: PlaybackContainer | null;
+  subtitleFiles: SubtitleFile[];
+}
+
+/** One way to play a file. */
+interface Way extends Candidate {
+  plan: Plan;
+  audio: AudioTrack | undefined;
+  /** All to choose from. */
+  subtitles: Subtitles[];
+  choice: SubtitleChoice;
 }
 
 /** What says nothing about the other files of the title. */
@@ -96,8 +119,41 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
       ? await deps.reader.details(row.id)
       : await deps.reader.read(row, { background: false });
     if (result === null || 'error' in result) return null;
-    const { details } = result;
-    return { storedPath, file, details, container: playbackContainer(details, row.path) };
+    const details = readTracks(result.details);
+    // Without the folder's list, the video plays all the same.
+    const names =
+      details.video === null ? [] : await deps.access.filesBeside(storedPath).catch(() => []);
+    return {
+      ...{ storedPath, file, details, container: playbackContainer(details, row.path) },
+      subtitleFiles: findSubtitleFiles(basename(storedPath), names),
+    };
+  }
+
+  /** The best way to play a file, and one to fall back on. None when it does not play. */
+  function waysToPlay(
+    candidate: Candidate,
+    { audio: askedAudio, subtitles: askedSubtitles, ...wishes }: PlaybackStartRequest,
+    preferences: PlaybackPreferences,
+  ): Way[] {
+    const { details, container, storedPath, subtitleFiles } = candidate;
+    const canDraw = canConvertPicture(details, wishes);
+    const subtitles = listSubtitles(details, subtitleFiles, dirname(storedPath), canDraw);
+    function plan(audio: AudioTrack | undefined, withSubtitles = true): Way[] {
+      const choice = withSubtitles
+        ? chooseSubtitles(subtitles, askedSubtitles, preferences.subtitles, audio)
+        : { chosen: null, forced: null };
+      const picture = (choice.chosen ?? choice.forced)?.picture ?? null;
+      const own = planPlayback(details, container, wishes, { audio, subtitles: picture });
+      return own === null ? [] : [{ ...candidate, plan: own, audio, subtitles, choice }];
+    }
+    const wanted = chooseAudio(details, askedAudio, preferences.audio);
+    const [best] = plan(wanted);
+    // A browser that plays only whole files plays only their main audio.
+    if (best === undefined) return plan(mainAudio(details));
+    // Unless the user picked them for this title, drawing subtitles is no reason
+    // for not playing it, such as when the server is converting enough already.
+    const draws = (best.choice.chosen ?? best.choice.forced)?.picture != null;
+    return draws && askedSubtitles == null ? [best, ...plan(wanted, false)] : [best];
   }
 
   /** The files that can be opened. Throws when there is none. */
@@ -120,9 +176,9 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
 
   /** The first that can start. Throws why the best one could not when none can. */
   async function startFirst(
-    planned: readonly (Candidate & { plan: Plan })[],
+    planned: readonly Way[],
     positionMs: number,
-  ): Promise<Candidate & { plan: Plan; conversion: Conversion | undefined }> {
+  ): Promise<Way & { conversion: Conversion | undefined }> {
     let reason: unknown = new PlaybackError(409, 'format_not_supported');
     for (const [index, candidate] of planned.entries()) {
       const { plan, storedPath, file, details } = candidate;
@@ -154,7 +210,8 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
       return next;
     },
 
-    async start({ title, positionMs, replaces, ...wishes }, session) {
+    async start(request, session) {
+      const { title, positionMs, replaces } = request;
       // First of all: a conversion that ends makes room for the next one.
       if (replaces != null) deps.sessions.end(replaces, session.userId);
       const moduleId = MODULES[title.type];
@@ -165,21 +222,27 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
       const present = rows.filter(({ gone }) => !gone);
       if (present.length === 0) throw new PlaybackError(404, 'file_gone');
 
+      const preferences =
+        title.type === 'track' ? {} : await deps.preferences.get(session.userId);
       const planned = (await candidates(present))
-        .flatMap((candidate) => {
-          const plan = planPlayback(candidate.details, candidate.container, wishes);
-          return plan === null ? [] : [{ ...candidate, plan }];
-        })
-        .sort(comparePlans);
+        .map((candidate) => waysToPlay(candidate, request, preferences))
+        .filter((ways) => ways.length > 0)
+        .sort(([a], [b]) => comparePlans(a!, b!))
+        .flat();
       const started = await startFirst(planned, positionMs ?? 0);
 
       const { storedPath, file, details, container, plan, conversion } = started;
       const version = { path: storedPath, size: file.size, modifiedAt: file.modifiedAt };
       const type =
         conversion !== undefined || container === null ? HLS_TYPE : contentType(container, details);
-      const source = { userId: session.userId, moduleId, ...version, contentType: type, conversion };
+      const { subtitles, choice } = started;
+      const source = {
+        ...{ userId: session.userId, moduleId, ...version, contentType: type, conversion },
+        subtitles: new Map(
+          subtitles.flatMap(({ dto, source: from }) => (from === null ? [] : [[dto.id, from]])),
+        ),
+      };
       const id = deps.sessions.start(source);
-      const { video, audio, subtitles } = details;
       return {
         id,
         streamUrl: `${API_PREFIX}/playback/sessions/${id}/${conversion === undefined ? 'stream' : `hls/${HLS_PLAYLIST}`}`,
@@ -196,9 +259,14 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
         durationMs: details.durationMs,
         keepAliveSeconds: KEEP_ALIVE_SECONDS,
         container,
-        video,
-        audio,
-        subtitles,
+        video: details.video,
+        audio: details.audio,
+        subtitles: subtitles.map(({ dto }) => dto),
+        selection: {
+          audio: started.audio?.index ?? null,
+          subtitles: choice.chosen?.dto.id ?? null,
+          forcedSubtitles: choice.forced?.dto.id ?? null,
+        },
       };
     },
   };

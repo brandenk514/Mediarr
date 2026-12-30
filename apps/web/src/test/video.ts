@@ -62,6 +62,7 @@ export function sessionFixture(id: string): PlaybackSessionDto {
     video: null,
     audio: [],
     subtitles: [],
+    selection: { audio: null, subtitles: null, forcedSubtitles: null },
   };
 }
 
@@ -74,3 +75,48 @@ export const NO_PROGRESS = {
   notInterested: false,
   hasFile: true,
 };
+
+/** jsdom has no text tracks. This one shows what a browser would at `video.currentTime`. */
+export function fakeTextTracks() {
+  class FakeCue {
+    constructor(
+      readonly startTime: number,
+      readonly endTime: number,
+      readonly text: string,
+    ) {}
+  }
+  vi.stubGlobal('VTTCue', FakeCue);
+  const cues = new Set<FakeCue>();
+  const track = Object.assign(new EventTarget(), {
+    mode: 'disabled',
+    activeCues: [] as FakeCue[],
+    addCue: (cue: FakeCue) => void cues.add(cue),
+    removeCue: (cue: FakeCue) => void cues.delete(cue),
+  });
+  HTMLMediaElement.prototype.addTextTrack = () => track as unknown as TextTrack;
+  return {
+    track,
+    /** In seconds of the video, as the browser has them. */
+    cues: () => [...cues].map(({ startTime, endTime, text }) => [startTime, endTime, text]),
+    playTo(video: HTMLMediaElement, seconds: number) {
+      video.currentTime = seconds;
+      track.activeCues = [...cues].filter(
+        ({ startTime, endTime }) => startTime <= seconds && endTime > seconds,
+      );
+      track.dispatchEvent(new Event('cuechange'));
+      video.dispatchEvent(new Event('timeupdate'));
+    },
+  };
+}
+
+type Session = PlaybackSessionDto;
+export const audioFixture = (index: number, language: string | null, more: Partial<Session['audio'][number]> = {}) => ({
+  ...{ index, language, name: null, default: false, commentary: false },
+  ...{ codec: 'aac', channels: 2, audioDescription: false },
+  ...more,
+});
+export const subtitlesFixture = (id: string, language: string | null, more: Partial<Session['subtitles'][number]> = {}) => ({
+  ...{ id, language, name: null, default: false, commentary: false },
+  ...{ forced: false, hearingImpaired: false, isPicture: false },
+  ...more,
+});

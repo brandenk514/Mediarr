@@ -84,7 +84,9 @@ import type {
   MovieNamingPreviewDto,
   MovieQualityProfileDto,
   MovieWantedResponse,
+  PlaybackCuesDto,
   PlaybackNextEpisodeDto,
+  PlaybackPreferences,
   PlaybackSessionDto,
   PlaybackSettings,
   PlaybackStartRequest,
@@ -846,6 +848,14 @@ export const api = {
     }),
   keepPlaybackAlive: (id: string) =>
     request<void>(`/api/v1/playback/sessions/${id}/keep-alive`, { method: 'POST' }),
+  /** The subtitles from a place on that are text (#611). */
+  subtitleCues: (sessionId: string, id: string, fromMs: number, signal: AbortSignal) =>
+    request<PlaybackCuesDto>(
+      `/api/v1/playback/sessions/${sessionId}/subtitles/${encodeURIComponent(id)}?fromMs=${fromMs}`,
+      { signal },
+    ),
+  savePlaybackPreferences: (body: PlaybackPreferences) =>
+    request<void>('/api/v1/playback/preferences', { method: 'PUT', body: JSON.stringify(body) }),
   /** Throws what the server has to say about a stream that does not go on (#609). */
   checkStream: (url: string) => request<unknown>(url),
   nextEpisode: (id: string) =>

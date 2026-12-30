@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { RootFolderModule } from '@mediarr/shared';
 import type { Conversion } from './conversions.js';
+import type { SubtitleSource } from './tracks.js';
 
 /**
  * Who is playing what (issue #606). Kept in memory: a restart ends every
@@ -33,6 +34,8 @@ export interface PlaybackSource {
   contentType: string;
   /** For a title that does not play as it is (issue #609); ends with the session. */
   conversion?: Conversion;
+  /** The subtitles that are text, by the id that the player knows (issue #611). */
+  subtitles: ReadonlyMap<string, SubtitleSource>;
 }
 
 export interface PlaybackStream {
