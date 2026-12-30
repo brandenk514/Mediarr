@@ -15,8 +15,33 @@ in your library or not. Each one says when the library has it already.
   **coming soon** (the next 90 days) and **popular**.
 - **Everything**, **Movies** or **TV** at the top chooses the type.
 - **See all** and the **genres** lead to a page with all titles of a kind.
-  There you can change the genre, switch between movies and series, and hide
-  what is in the library.
+  There you can filter and sort them, switch between movies and series, and
+  hide what is in the library.
+
+## Filters and sorting
+
+The page with all titles combines any of these. They are in its address, so a
+filtered page can be bookmarked, and the back button undoes a change.
+
+- Always there: genre, year, original language, length, score, streaming service
+  and the order.
+- Under **More filters**: exact dates, lengths and scores, the number of votes, the
+  studio, keywords to include and to leave out, the age rating (movies) and the
+  status (series). TMDB cannot filter series by age rating.
+- Each filter in use has a button that takes it off, next to the number of titles.
+  That number is TMDB's, so it includes titles that are hidden.
+- The pop-up of a title links to all titles of its **studios**, **networks** and
+  **keywords**.
+
+Good to know:
+
+- Without a choice of its own, the language follows the settings below. Age ratings
+  are those of the region for release dates.
+- Only titles with at least 100 votes count when you filter or sort by score, unless
+  you choose another number of votes.
+- **Newest first** leaves out what is still to come, unless you choose dates for it.
+- Several keywords to include mean titles that have all of them.
+- The streaming data comes from [JustWatch](https://www.justwatch.com), through TMDB.
 
 ## What it shows
 
@@ -26,8 +51,8 @@ Admins choose this for everyone under **Settings → Discover**:
   its release in cinemas there, or its digital release if it has no other. TMDB
   has no dates by region for series. The same region decides when a movie in your
   library counts as released, from the next refresh of its details on.
-- **Region for streaming services** is kept for the filter by streaming service,
-  which is still to come.
+- **Region for streaming services** decides which services the filter offers, and
+  what is on them.
 - **Original languages** limits every list to titles made in these languages.
 - **Hide titles that are in the library**, with a file or without.
 - **Hide titles that are already requested**: those that wait for approval, and

@@ -3,15 +3,20 @@ import { TmdbError, type TmdbTransport } from '@mediarr/tmdb';
 import {
   backdropUrlsFor,
   DISCOVER_MAX_PAGE,
+  DISCOVER_SCORED_VOTES,
   tmdbImageUrlAt,
   type DiscoverCastDto,
   type DiscoverCollectionDto,
   type DiscoverCreditsDto,
   type DiscoverEpisodesDto,
+  type DiscoverFilters,
   type DiscoverFoundPersonDto,
   type DiscoverGenreDto,
+  type DiscoverNamedDto,
   type DiscoverPageDto,
   type DiscoverPersonDetailDto,
+  type DiscoverSeriesStatus,
+  type DiscoverSort,
   type DiscoverTitleDetailDto,
   type DiscoverTitleDto,
   type DiscoverTitleType,
@@ -23,6 +28,15 @@ export type TmdbTitle = Omit<DiscoverTitleDto, 'status' | 'libraryId'> & {
   originalLanguage: string | null;
 };
 export type TmdbPage = Omit<DiscoverPageDto, 'titles'> & { titles: TmdbTitle[] };
+export type TmdbBrowsePage = TmdbPage & { totalTitles: number | null };
+/** What a user's settings add to the filters. */
+export interface BrowseSettings {
+  /** The original languages when no filter names one; none means all of them. */
+  languages: string[];
+  releaseRegion: string;
+  streamingRegion: string;
+  today: string;
+}
 export type TmdbTitleDetail = TmdbTitle &
   Omit<DiscoverTitleDetailDto, keyof DiscoverTitleDto | 'recommendations' | 'similar'> & {
     recommendations: TmdbTitle[];
@@ -54,13 +68,19 @@ export interface DiscoverProvider {
     languages: string[],
     page: number,
   ): Promise<TmdbPage>;
-  /** The most popular titles, of one genre or of all. No languages means all of them. */
+  /** The titles that match all filters, the most popular first unless they say otherwise. */
   browse(
     type: DiscoverTitleType,
-    genreId: number | null,
-    languages: string[],
+    filters: DiscoverFilters,
+    settings: BrowseSettings,
     page: number,
-  ): Promise<TmdbPage>;
+  ): Promise<TmdbBrowsePage>;
+  /** The streaming services of a region, most used first. */
+  services(type: DiscoverTitleType, region: string): Promise<DiscoverNamedDto[]>;
+  /** The age ratings of movies in a region, mildest first; none where TMDB has no list. */
+  ratings(region: string): Promise<string[]>;
+  searchNames(kind: 'keyword' | 'studio', query: string): Promise<DiscoverNamedDto[]>;
+  named(kind: 'keyword' | 'studio' | 'network', tmdbId: number): Promise<DiscoverNamedDto>;
   /** Titles and people by name; without a type, movies and series together. */
   search(type: DiscoverTitleType | null, query: string, page: number): Promise<TmdbSearch>;
   /** The titles of these types with this id: TMDB numbers movies and series separately. */
@@ -138,9 +158,11 @@ function listOf<T>(schema: z.ZodType<T>) {
 const pageSchema = z.object({
   page: z.number().int(),
   total_pages: z.number().int(),
+  total_results: number,
   results: listOf(titleSchema),
 });
 
+/** Also for studios, networks and keywords. */
 const genreSchema = z.object({ id: z.number().int(), name: z.string() });
 const personSchema = z.object({ id: z.number().int(), name: z.string(), profile_path: text });
 
@@ -162,6 +184,13 @@ const detailSchema = titleSchema.extend({
   seasons: listOf(z.object({ season_number: z.number().int(), episode_count: number })).nullish(),
   belongs_to_collection: z.object({ id: z.number().int(), name: z.string() }).nullish().catch(null),
   created_by: listOf(personSchema).nullish(),
+  production_companies: listOf(genreSchema).nullish(),
+  networks: listOf(genreSchema).nullish(),
+  // `keywords` for a movie, `results` for a series.
+  keywords: z
+    .object({ keywords: listOf(genreSchema).nullish(), results: listOf(genreSchema).nullish() })
+    .nullish()
+    .catch(null),
   credits: z
     .object({
       cast: listOf(personSchema.extend({ character: text })).nullish(),
@@ -241,6 +270,108 @@ const findSchema = z.object({
  * order matters: TMDB answers with the date of the first of these that a movie has.
  */
 const RELEASE_TYPES = [3, 2, 4];
+
+/** TMDB calls a studio a company. */
+const NAMED_PATHS = { keyword: 'keyword', studio: 'company', network: 'network' };
+
+const servicesSchema = z.object({
+  results: listOf(
+    z.object({
+      provider_id: z.number().int(),
+      provider_name: z.string(),
+      display_priority: number,
+      display_priorities: z.record(z.string(), z.number()).nullish().catch(null),
+    }),
+  ),
+});
+
+const ratingsSchema = z.object({
+  certifications: z.record(
+    z.string(),
+    listOf(z.object({ certification: z.string().min(1), order: number })),
+  ),
+});
+
+const STATUS_NUMBERS: Record<DiscoverSeriesStatus, number> = {
+  returning: 0,
+  planned: 1,
+  in_production: 2,
+  ended: 3,
+  canceled: 4,
+  pilot: 5,
+};
+
+/** TMDB's names for what it sorts by; only these two differ between movies and series. */
+function sortField(type: DiscoverTitleType, sort: DiscoverSort): string {
+  const [field, direction] = sort.split('.');
+  const names = new Map([
+    ['date', type === 'movie' ? 'primary_release_date' : 'first_air_date'],
+    ['title', type === 'movie' ? 'title' : 'name'],
+    ['score', 'vote_average'],
+  ]);
+  return `${names.get(field!) ?? field}.${direction}`;
+}
+
+/** Before the first film, and further off than anything that is announced. */
+const FIRST_DATE = '1870-01-01';
+const LAST_DATE = '2100-01-01';
+
+/** The first release anywhere, which is also the date on the titles. Both ends or neither. */
+function dateFilter(
+  type: DiscoverTitleType,
+  { from, to, sort }: DiscoverFilters,
+  today: string,
+): Record<string, string> {
+  // "Newest" is what came out last, not a film that is announced for years from now.
+  const isNewest = sort === 'date.desc' && to === undefined && (from === undefined || from <= today);
+  // Those without a date would come first.
+  const isOldest = sort === 'date.asc';
+  if (from === undefined && to === undefined && !isNewest && !isOldest) return {};
+  const field = type === 'movie' ? 'primary_release_date' : 'first_air_date';
+  return {
+    [`${field}.gte`]: from ?? FIRST_DATE,
+    [`${field}.lte`]: to ?? (isNewest ? today : LAST_DATE),
+  };
+}
+
+/** Everything that TMDB filters by. A value that is undefined is left out. */
+function browseQuery(
+  type: DiscoverTitleType,
+  filters: DiscoverFilters,
+  { languages, releaseRegion, streamingRegion, today }: BrowseSettings,
+): Record<string, string | number> {
+  const { sort = 'popularity.desc', minRuntime, maxRuntime, minScore, maxScore, status } = filters;
+  const isScored = minScore !== undefined || maxScore !== undefined || sort.startsWith('score.');
+  const query = {
+    with_genres: filters.genre,
+    ...languageFilter(filters.language === undefined ? languages : [filters.language]),
+    ...dateFilter(type, filters, today),
+    // A length of 0 is one that TMDB doesn't know.
+    'with_runtime.gte': maxRuntime === undefined ? minRuntime : Math.max(minRuntime ?? 1, 1),
+    'with_runtime.lte': maxRuntime,
+    'vote_average.gte': minScore,
+    'vote_average.lte': maxScore,
+    'vote_count.gte': filters.minVotes ?? (isScored ? DISCOVER_SCORED_VOTES : undefined),
+    ...(filters.rating !== undefined && {
+      certification: filters.rating,
+      certification_country: releaseRegion,
+    }),
+    // A comma stands for "and".
+    with_keywords: filters.keywords?.join(','),
+    without_keywords: filters.withoutKeywords?.join(','),
+    with_companies: filters.studio,
+    with_networks: filters.network,
+    ...(filters.service !== undefined && {
+      with_watch_providers: filters.service,
+      watch_region: streamingRegion,
+    }),
+    with_status: status && STATUS_NUMBERS[status],
+    sort_by: sortField(type, sort),
+  };
+  return Object.fromEntries(
+    Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
+  );
+}
 
 /** Part of the address, and so of the key in the transport's cache. */
 const languageFilter = (languages: string[]) =>
@@ -409,11 +540,12 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
     path: readonly string[],
     type: DiscoverTitleType | null,
     query: Record<string, string | number>,
-  ): Promise<TmdbPage> {
+  ): Promise<TmdbBrowsePage> {
     const body = await transport.getJson(path, pageSchema, query);
     return {
       page: body.page,
       totalPages: Math.min(body.total_pages, DISCOVER_MAX_PAGE),
+      totalTitles: body.total_results,
       titles: toTitles(body.results, type),
     };
   }
@@ -423,7 +555,7 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
     const credits = type === 'movie' ? 'credits' : 'aggregate_credits';
     const dates = type === 'movie' ? ',release_dates' : '';
     const raw = await transport.getJson([tmdbType(type), tmdbId], detailSchema, {
-      append_to_response: `${credits},videos,recommendations,similar${dates}`,
+      append_to_response: `${credits},videos,recommendations,similar,keywords${dates}`,
     });
     const title = toTitle(raw, type);
     return title && { raw, title };
@@ -467,14 +599,49 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
       return { ...found, titles };
     },
 
-    browse: (type, genreId, languages, page) =>
+    browse: (type, filters, settings, page) =>
       list(['discover', tmdbType(type)], type, {
-        ...(genreId !== null && { with_genres: genreId }),
-        ...languageFilter(languages),
-        sort_by: 'popularity.desc',
+        ...browseQuery(type, filters, settings),
         include_adult: 'false',
         page,
       }),
+
+    async services(type, region) {
+      const body = await transport.getJson(['watch', 'providers', tmdbType(type)], servicesSchema, {
+        watch_region: region,
+      });
+      return body.results
+        .map(({ provider_id, provider_name, display_priority, display_priorities }) => ({
+          id: provider_id,
+          name: provider_name,
+          place:
+            new Map(Object.entries(display_priorities ?? {})).get(region) ??
+            display_priority ??
+            Number.MAX_SAFE_INTEGER,
+        }))
+        .sort((a, b) => a.place - b.place || a.name.localeCompare(b.name));
+    },
+
+    async ratings(region) {
+      const { certifications } = await transport.getJson(
+        ['certification', 'movie', 'list'],
+        ratingsSchema,
+      );
+      return (new Map(Object.entries(certifications)).get(region) ?? [])
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        .map(({ certification }) => certification);
+    },
+
+    async searchNames(kind, query) {
+      const body = await transport.getJson(
+        ['search', NAMED_PATHS[kind]],
+        z.object({ results: listOf(genreSchema) }),
+        { query, page: 1 },
+      );
+      return body.results;
+    },
+
+    named: (kind, tmdbId) => transport.getJson([NAMED_PATHS[kind], tmdbId], genreSchema),
 
     async search(type, query, page) {
       if (type !== null) {
@@ -569,6 +736,9 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
             ? { tmdbId: raw.belongs_to_collection.id, name: raw.belongs_to_collection.name }
             : null,
         seasons: type === 'series' ? seasonsOf(raw) : [],
+        studios: raw.production_companies ?? [],
+        networks: raw.networks ?? [],
+        keywords: raw.keywords?.keywords ?? raw.keywords?.results ?? [],
         recommendations,
         similar: toTitles(raw.similar?.results ?? [], type)
           .filter((other) => !recommended.has(other.tmdbId))

@@ -201,13 +201,13 @@ beforeEach(() => {
   const page = async () => ({ page: 1, totalPages: 1, titles: titles.map(shown) });
   vi.mocked(api.discoverTrending).mockImplementation(page);
   vi.mocked(api.discoverUpcoming).mockResolvedValue({ page: 1, totalPages: 1, titles: [] });
-  vi.mocked(api.discoverBrowse).mockResolvedValue({ page: 1, totalPages: 1, titles: [] });
+  vi.mocked(api.discoverBrowse).mockResolvedValue({ page: 1, totalPages: 1, totalTitles: 0, titles: [] });
   vi.mocked(api.discoverGenres).mockResolvedValue({ movie: [], series: [] });
   vi.mocked(api.discoverTitle).mockImplementation(
     async (_type, id): Promise<DiscoverTitleDetailDto> => ({
       ...shown(titles.find(({ tmdbId }) => String(tmdbId) === id)!),
       genres: [], runtimeMinutes: null, seasonCount: null, makers: [], cast: [], trailerUrl: null,
-      collection: null, seasons: [], recommendations: [], similar: [],
+      collection: null, seasons: [], recommendations: [], similar: [], studios: [], networks: [], keywords: [],
     }),
   );
   const profiles = [

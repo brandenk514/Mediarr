@@ -228,7 +228,7 @@ describe('the button in a pop-up (#533)', () => {
       ...{ overview: null, posterUrl: null, backdropUrl: null, backdropUrlLarge: null },
       ...{ releaseDate: null, score: null, genres: [], runtimeMinutes: null, seasonCount: 1 },
       ...{ trailerUrl: null, seasons: [], cast: [], makers: [], collection: null },
-      ...{ recommendations: [], similar: [] },
+      ...{ recommendations: [], similar: [], studios: [], networks: [], keywords: [] },
     } as DiscoverTitleDetailDto);
     saved = [DECOY];
     show(

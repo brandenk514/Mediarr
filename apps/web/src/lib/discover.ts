@@ -1,8 +1,11 @@
+import { useLayoutEffect, useRef } from 'react';
 import { useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useSearchParams } from 'react-router-dom';
 import {
   DISCOVER_SEARCH_MAX_LENGTH,
+  type DiscoverBrowseDto,
+  type DiscoverFilters,
   type DiscoverLibraryStatus,
   type DiscoverPageDto,
   type DiscoverTitleDetailDto,
@@ -10,6 +13,7 @@ import {
 } from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { dateText, utcDayKey } from './dates';
+import { filterEntries, readFilters } from './discover-filters';
 import { errorCode } from './error-text';
 import { kindText, titleAddress } from './titles';
 
@@ -23,9 +27,13 @@ export type VideoType = 'movie' | 'series';
 
 export const DISCOVER_PATH = '/discover';
 
-function browseParams({ type, genre, trending, hideInLibrary }: BrowseChoice): URLSearchParams {
-  const params = new URLSearchParams({ type });
-  if (genre !== undefined) params.set('genre', String(genre));
+function browseParams({
+  type,
+  filters = {},
+  trending,
+  hideInLibrary,
+}: BrowseChoice): URLSearchParams {
+  const params = new URLSearchParams([['type', type], ...filterEntries(filters)]);
   if (trending) params.set('list', 'trending');
   if (hideInLibrary !== undefined) params.set('hide', String(hideInLibrary));
   return params;
@@ -128,11 +136,11 @@ const MAX_PAGES = { row: 2, list: 5 };
  * One page, and those after it while too many titles on them are hidden (#522).
  * The number is that of the last page in it, so the next one comes after that.
  */
-async function filledPage(
+async function filledPage<T extends DiscoverPageDto>(
   place: keyof typeof MAX_PAGES,
-  load: (page: number) => Promise<DiscoverPageDto>,
+  load: (page: number) => Promise<T>,
   first = 1,
-): Promise<DiscoverPageDto> {
+): Promise<T> {
   let result = await load(first);
   for (let count = 1; count < MAX_PAGES[place]; count += 1) {
     const { page, totalPages, titles } = result;
@@ -224,47 +232,93 @@ export function useTitleExtras(
   return useDiscoverTitle(type, String(tmdbId), typeof tmdbId === 'number').data;
 }
 
-/** What the browse page shows: a genre, the trending titles, or else the popular ones. */
+/** The streaming services that a title can be on, in the user's region. */
+export function useServices(type: VideoType) {
+  return useDiscoverQuery(['services', type], () => api.discoverServices(type));
+}
+
+/** The age ratings of movies in the user's region. */
+export function useRatings(enabled: boolean) {
+  return useDiscoverQuery(['ratings'], () => api.discoverRatings(), enabled);
+}
+
+/** Keywords or studios by name (#523); nothing is asked for a blank name. */
+export function useNameSearch(kind: 'keyword' | 'studio', query: string) {
+  const q = query.slice(0, DISCOVER_SEARCH_MAX_LENGTH);
+  return useDiscoverQuery(
+    ['names', kind, q],
+    () => (kind === 'keyword' ? api.discoverKeywords(q) : api.discoverStudios(q)),
+    q !== '',
+  );
+}
+
+/** What the browse page shows: titles that match filters, the trending ones, or else the popular ones. */
 export interface BrowseChoice {
   type: VideoType;
-  genre?: number;
+  filters?: DiscoverFilters;
+  /** TMDB can't filter or sort these. */
   trending?: boolean;
   /** Without it, the setting of the server counts (#522). */
   hideInLibrary?: boolean;
 }
 
-/** The choice in the address; what makes no sense there is left out. */
-export function useBrowseChoice(): [BrowseChoice, (choice: BrowseChoice) => void] {
-  const [params, setParams] = useSearchParams();
-  const rawGenre = params.get('genre') ?? '';
+type FullChoice = BrowseChoice & { filters: DiscoverFilters };
+
+function readChoice(params: URLSearchParams): FullChoice {
   const hide = params.get('hide');
-  const genre = /^[1-9]\d{0,8}$/.test(rawGenre) ? Number(rawGenre) : undefined;
+  const type = params.get('type') === 'series' ? 'series' : 'movie';
+  const filters = readFilters(type, params);
+  return {
+    type,
+    filters,
+    trending: Object.keys(filters).length === 0 && params.get('list') === 'trending',
+    hideInLibrary: hide === 'true' ? true : hide === 'false' ? false : undefined,
+  };
+}
+
+/**
+ * The choice in the address; what makes no sense there is left out. A change
+ * gets the latest choice, because the page can be drawn a moment after the
+ * address has changed: two quick changes would lose the first one otherwise.
+ */
+export function useBrowseChoice(): [
+  FullChoice,
+  (change: (latest: FullChoice) => FullChoice) => void,
+] {
+  const [params, setParams] = useSearchParams();
+  const latest = useRef(params);
+  useLayoutEffect(() => {
+    latest.current = params;
+  }, [params]);
   return [
-    {
-      type: params.get('type') === 'series' ? 'series' : 'movie',
-      genre,
-      trending: genre === undefined && params.get('list') === 'trending',
-      hideInLibrary: hide === 'true' ? true : hide === 'false' ? false : undefined,
+    readChoice(params),
+    (change) => {
+      latest.current = browseParams(change(readChoice(latest.current)));
+      setParams(latest.current);
     },
-    (choice) => setParams(browseParams(choice)),
   ];
 }
 
 /** All titles of a choice, a page at a time. */
-export function useBrowse({ type, genre, trending = false, hideInLibrary }: BrowseChoice) {
+export function useBrowse(
+  { type, filters = {}, trending = false, hideInLibrary }: BrowseChoice,
+  enabled: boolean,
+) {
+  const query = Object.fromEntries(filterEntries(filters));
   return useInfiniteQuery({
-    queryKey: ['discover', 'browse', type, genre, trending, hideInLibrary],
+    queryKey: ['discover', 'browse', type, query, trending, hideInLibrary],
     queryFn: ({ pageParam }) =>
-      filledPage(
+      filledPage<DiscoverPageDto & Partial<DiscoverBrowseDto>>(
         'list',
         (page) =>
           trending
             ? api.discoverTrending(type, page, hideInLibrary)
-            : api.discoverBrowse(type, genre, page, hideInLibrary),
+            : api.discoverBrowse(type, query, page, hideInLibrary),
         pageParam,
       ),
     initialPageParam: 1,
     getNextPageParam: ({ page, totalPages }) => (page < totalPages ? page + 1 : undefined),
+    enabled,
     retry,
   });
 }
