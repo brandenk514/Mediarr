@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CONVERTED_HEIGHT,
   PLAYBACK_HEIGHTS,
   type PlaybackContainer,
   type PlaybackSessionDto,
@@ -25,12 +26,6 @@ export interface Plan {
   conversion: ConversionPlan | null;
   quality: PlaybackSessionDto['quality'];
 }
-
-/**
- * Converting a larger picture without a graphics card is slower than playing
- * it on most servers, so it takes a user who asks for it.
- */
-const DEFAULT_CONVERTED_HEIGHT = 1080;
 
 /** From other containers, such as AVI, the pictures come without usable times. */
 const COPYABLE_CONTAINERS = ['matroska', 'mp4', 'mpegts'];

@@ -220,7 +220,6 @@ const CONVERSION_STATUS: Record<ConversionError['code'], number> = {
   conversion_folder: 503,
   disk_full: 507,
   file_changed: 409,
-  tool_missing: 503,
 };
 
 function signedIn(req: Request, res: Response): SessionData | null {

@@ -47,6 +47,15 @@ beforeAll(async () => {
   // A whole picture every 10 seconds.
   const h264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '240', '-sc_threshold', '0'];
   generate('dolby.mkv', ...inputs, ...h264, '-c:a', 'eac3');
+  // As television is recorded.
+  const stereo = ['-c:a', 'aac', '-ac', '2'];
+  generate('aac.mkv', ...inputs, ...h264, ...stereo);
+  generate('aac.ts', ...inputs, ...h264, ...stereo);
+  generate(
+    'dvd.mkv',
+    ...['-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=2', '-vf', 'setsar=64/45'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast'],
+  );
   generate('song.mka', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'ac3');
   generate(
     'hdr.mkv',
@@ -100,13 +109,18 @@ async function detailsOf(name: string): Promise<FileDetails> {
 }
 
 /** `height` null keeps the picture. */
-async function request(name: string, height: number | null = null, positionMs = 0) {
+async function request(
+  name: string,
+  height: number | null = null,
+  positionMs = 0,
+  convert = true,
+) {
   const path = join(media, name);
   const { size, mtime } = await stat(path);
   const { video, audio, durationMs } = await detailsOf(name);
   const plan: ConversionPlan = {
     picture: video === null ? null : { track: video, height },
-    sound: audio[0] === undefined ? null : { track: audio[0], convert: true },
+    sound: audio[0] === undefined ? null : { track: audio[0], convert },
   };
   return { path, size, modifiedAt: mtime, durationMs, plan, positionMs };
 }
@@ -142,6 +156,21 @@ async function delivered(conversion: Conversion): Promise<FileDetails> {
   return detailsOf('delivered.mp4');
 }
 
+/** When each track of what a player gets begins, in seconds. */
+async function startsOf(conversion: Conversion): Promise<{ video: number; audio: number }> {
+  await delivered(conversion);
+  const args = ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'json'];
+  const { stdout } = spawnSync('ffprobe', [...args, join(media, 'delivered.mp4')], {
+    encoding: 'utf8',
+  });
+  const { streams } = JSON.parse(stdout) as {
+    streams: { codec_type: string; start_time: string }[];
+  };
+  const start = (type: string) =>
+    Number(streams.find(({ codec_type: codecType }) => codecType === type)!.start_time);
+  return { video: start('video'), audio: start('audio') };
+}
+
 describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
   it('converts only the sound, and keeps the picture', async () => {
     const conversion = await create().start(await request('dolby.mkv'));
@@ -155,8 +184,8 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
 
   it('begins where the picture allows it, and says where that is', async () => {
     const conversion = await create().start(await request('dolby.mkv', null, 35_000));
-    // The whole picture before it, a little later because of the order of pictures.
-    expect(conversion.startMs).toBeGreaterThanOrEqual(30_000);
+    // The whole picture before it, give or take the sound next to it.
+    expect(conversion.startMs).toBeGreaterThan(29_800);
     expect(conversion.startMs).toBeLessThan(30_200);
     const durations = [...(await whole(conversion)).matchAll(/#EXTINF:([\d.]+)/g)];
     const total = durations.reduce((sum, [, value]) => sum + Number(value), 0);
@@ -170,6 +199,39 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     const playlist = await whole(conversion);
     // Cut every 4 seconds, wherever the file has its whole pictures.
     expect(segmentsOf(playlist)).toHaveLength(7);
+  });
+
+  it('begins with the sound at the same place when only the picture is converted', async () => {
+    const conversion = await create().start(await request('aac.mkv', 180, 35_000, false));
+    expect(conversion.startMs).toBe(35_000);
+    const { video, audio } = await startsOf(conversion);
+    expect(video).toBeLessThan(0.1);
+    expect(audio).toBeLessThan(0.1);
+  });
+
+  it('packs the sound of a recording anew, whatever happens to the picture', async () => {
+    for (const height of [null, 180]) {
+      const conversion = await create().start(await request('aac.ts', height, 0, false));
+      expect(await delivered(conversion)).toMatchObject({
+        ...{ video: { codec: 'h264' }, audio: [{ codec: 'aac', channels: 2 }] },
+      });
+    }
+  });
+
+  it.each([true, false])('knows where a recording begins (converts sound: %s)', async (convert) => {
+    const conversion = await create().start(await request('aac.ts', null, 35_000, convert));
+    const { video } = await startsOf(conversion);
+    // There is a whole picture every 10 seconds, and one is there when it is needed.
+    const shownMs = conversion.startMs + video * 1000;
+    expect(shownMs).toBeGreaterThan(29_800);
+    expect(shownMs).toBeLessThan(30_200);
+  });
+
+  it('makes the pixels of a DVD square', async () => {
+    const wide = await create().start(await request('dvd.mkv', 576));
+    expect((await delivered(wide)).video).toMatchObject({ width: 1024, height: 576 });
+    const small = await create().start(await request('dvd.mkv', 480));
+    expect((await delivered(small)).video).toMatchObject({ width: 854, height: 480 });
   });
 
   it('makes a picture smaller, with normal colors', async () => {
@@ -187,7 +249,9 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
   });
 
   it('waits when it is far ahead, goes on when the player follows, and deletes what was seen', async () => {
-    const conversion = await create({ aheadMs: 8_000 }).start(await request('dolby.mkv', 180));
+    const conversion = await create({ aheadMs: 8_000, behindMs: 0 }).start(
+      await request('dolby.mkv', 180),
+    );
     const count = async () => segmentsOf((await conversion.playlist(signal))!).length;
     await vi.waitFor(async () => expect(await count()).toBeGreaterThanOrEqual(2), 10_000);
     await sleep(300);
@@ -205,6 +269,33 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     expect(await contentOf(conversion, '0.m4s')).toBeNull();
     const [own] = await readdir(folder);
     expect(await readdir(join(folder, own!))).not.toContain('0.m4s');
+  });
+
+  it('keeps what the player still shows, unless there is no space for it', async () => {
+    for (const hasSpace of [true, false]) {
+      settings.maxDiskGb = hasSpace ? 10 : 1e-6;
+      const conversion = await create({ aheadMs: 8_000, behindMs: 30_000 }).start(
+        await request('dolby.mkv', 180),
+      );
+      for (let number = 0; number <= 10; number += 1) {
+        await vi.waitFor(() => expect(contentOf(conversion, `${number}.m4s`)).resolves.not.toBeNull(), 10_000);
+      }
+      const first = () => conversion.playlist(signal).then((text) => segmentsOf(text!)[0]);
+      // 10 was asked for, and each one lasts 4 seconds.
+      await vi.waitFor(async () => expect(await first()).toBe(hasSpace ? '2.m4s' : '6.m4s'), 5_000);
+      conversion.stop();
+    }
+  });
+
+  it('tells a player to begin at the beginning, also while there is more to come', async () => {
+    const conversion = await create().start(await request('dolby.mkv', 180));
+    expect(await conversion.playlist(signal)).toContain('#EXT-X-START:TIME-OFFSET=0\n');
+  });
+
+  it('makes its folder again when something deleted it', async () => {
+    const conversions = create();
+    await rm(folder, { recursive: true });
+    await whole(await conversions.start(await request('dolby.mkv')));
   });
 
   it('gives out nothing but its own files', async () => {
@@ -258,8 +349,9 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     await chmod(failing, 0o755);
     const conversion = await create({}, failing).start(await request('dolby.mkv', 180));
     await expect(conversion.playlist(signal)).rejects.toMatchObject({ code: 'conversion_failed' });
-    const missing = await create({}, join(media, 'nowhere')).start(await request('dolby.mkv', 180));
-    await expect(missing.playlist(signal)).rejects.toMatchObject({ code: 'tool_missing' });
+    const missing = create({}, join(media, 'nowhere')).start(await request('dolby.mkv', 180));
+    await expect(missing).rejects.toMatchObject({ code: 'tool_missing' });
+    expect(await readdir(folder)).toHaveLength(1);
   });
 
   it('plays a file that breaks off up to there, and does not call that the end', async () => {

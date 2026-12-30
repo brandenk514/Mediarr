@@ -486,6 +486,36 @@ describe('a title that the server converts', () => {
     expect(asked().maxHeight).toBe(720);
   });
 
+  it('takes the best quality of one title for no limit, unless it has to be asked for', async () => {
+    convert();
+    await openAndPlay();
+    player.setMaxHeight(720);
+    await settle();
+    // The server's own choice for this title, which is less than others have.
+    player.setMaxHeight(1080);
+    await settle();
+    expect(asked().maxHeight).toBeNull();
+    expect(localStorage).toHaveLength(0);
+
+    vi.mocked(api.startPlayback).mockResolvedValue({
+      ...sessionFixture('4k'),
+      quality: { options: [2160, 1080], current: 1080 },
+    });
+    player.retry();
+    await settle();
+    player.setMaxHeight(2160);
+    await settle();
+    expect(asked().maxHeight).toBe(2160);
+  });
+
+  it('begins at the beginning of a stream, wherever the browser would', async () => {
+    convert();
+    await open(0);
+    video.currentTime = 50;
+    loaded(video, 60);
+    expect(video.currentTime).toBe(0);
+  });
+
   it('has everything converted when the browser cannot play what it said it can', async () => {
     vi.mocked(playableSegments).mockReturnValue(SEGMENTS);
     await openAndPlay();

@@ -4062,6 +4062,12 @@ const PLAYBACK_HEIGHT = z.number().int().min(1).max(10_000);
 /** The lower qualities to choose from (issue #609). */
 export const PLAYBACK_HEIGHTS = [1080, 720, 480] as const;
 
+/**
+ * Converting a larger picture without a graphics card is slower than playing
+ * it on most servers, so it takes a user who asks for it.
+ */
+export const DEFAULT_CONVERTED_HEIGHT = 1080;
+
 export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track']);
 export type PlaybackTitleType = z.infer<typeof PLAYBACK_TITLE_TYPE>;
 

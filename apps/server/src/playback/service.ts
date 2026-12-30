@@ -10,9 +10,10 @@ import type { SessionData } from '../auth/sessions.js';
 import type { FileDetails } from '../library-details/details.js';
 import type { FileReader } from '../library-details/reader.js';
 import { MediaFileError, type MediaFile, type MediaFileAccess } from '../media-files/access.js';
-import type { Conversions } from './conversions.js';
+import { ToolMissingError } from '../media-files/run-tool.js';
+import { ConversionError, type Conversion, type Conversions } from './conversions.js';
 import { contentType, playbackContainer } from './formats.js';
-import { comparePlans, planPlayback } from './plan.js';
+import { comparePlans, planPlayback, type Plan } from './plan.js';
 import type { PlaybackSessions } from './sessions.js';
 import type { PlaybackFile, PlaybackStore } from './store.js';
 
@@ -71,6 +72,15 @@ interface Candidate {
   container: PlaybackContainer | null;
 }
 
+/** What says nothing about the other files of the title. */
+function isAboutOneFile(error: unknown): boolean {
+  return (
+    error instanceof ConversionError ||
+    error instanceof MediaFileError ||
+    error instanceof ToolMissingError
+  );
+}
+
 export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackService {
   /** Null when the file is damaged. */
   async function inspect(row: PlaybackFile): Promise<Candidate | null> {
@@ -105,6 +115,32 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
     throw unreachable ?? new PlaybackError(409, 'file_unreadable');
   }
 
+  /** The first that can start. Throws why the best one could not when none can. */
+  async function startFirst(
+    planned: readonly (Candidate & { plan: Plan })[],
+    positionMs: number,
+  ): Promise<Candidate & { plan: Plan; conversion: Conversion | undefined }> {
+    let reason: unknown = new PlaybackError(409, 'format_not_supported');
+    for (const [index, candidate] of planned.entries()) {
+      const { plan, storedPath, file, details } = candidate;
+      if (plan.conversion === null) return { ...candidate, conversion: undefined };
+      try {
+        const conversion = await deps.conversions.start({
+          ...{ path: storedPath, size: file.size, modifiedAt: file.modifiedAt },
+          durationMs: details.durationMs,
+          plan: plan.conversion,
+          positionMs,
+        });
+        return { ...candidate, conversion };
+      } catch (error) {
+        // Another one may need no conversion, or less of it.
+        if (!isAboutOneFile(error)) throw error;
+        if (index === 0) reason = error;
+      }
+    }
+    throw reason;
+  }
+
   return {
     async start({ title, positionMs, replaces, ...wishes }, session) {
       // First of all: a conversion that ends makes room for the next one.
@@ -117,25 +153,16 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
       const present = rows.filter(({ gone }) => !gone);
       if (present.length === 0) throw new PlaybackError(404, 'file_gone');
 
-      const [best] = (await candidates(present))
+      const planned = (await candidates(present))
         .flatMap((candidate) => {
           const plan = planPlayback(candidate.details, candidate.container, wishes);
           return plan === null ? [] : [{ ...candidate, plan }];
         })
         .sort(comparePlans);
-      if (best === undefined) throw new PlaybackError(409, 'format_not_supported');
+      const started = await startFirst(planned, positionMs ?? 0);
 
-      const { storedPath, file, details, container, plan } = best;
+      const { storedPath, file, details, container, plan, conversion } = started;
       const version = { path: storedPath, size: file.size, modifiedAt: file.modifiedAt };
-      const conversion =
-        plan.conversion === null
-          ? undefined
-          : await deps.conversions.start({
-              ...version,
-              durationMs: details.durationMs,
-              plan: plan.conversion,
-              positionMs: positionMs ?? 0,
-            });
       const type =
         conversion !== undefined || container === null ? HLS_TYPE : contentType(container, details);
       const source = { userId: session.userId, moduleId, ...version, contentType: type, conversion };

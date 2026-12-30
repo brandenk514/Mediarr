@@ -40,12 +40,13 @@ function toNormalColors({ hdr, dolbyVision }: VideoTrack): string[] {
 
 function pictureArgs(track: VideoTrack, height: number): string[] {
   const width = Math.round((height * 16) / 9);
+  // Square pixels, which DVDs do not have, and never larger than it is.
+  const share = `min(1,min(${width}/(iw*sar),${height}/ih))`;
+  const even = (length: string) => `'max(2,round(${length}*${share}/2)*2)'`;
   const [, kilobits] = MAX_KILOBITS.find(([limit]) => height <= limit)!;
   const filters = [
     ...(track.interlaced ? ['bwdif'] : []),
-    // Never larger than it is, and with square pixels, which DVDs do not have.
-    `scale=w='min(iw*sar,${width})':h='min(ih,${height})'` +
-      ':force_original_aspect_ratio=decrease:force_divisible_by=2',
+    `scale=w=${even('iw*sar')}:h=${even('ih')}`,
     'setsar=1',
     ...toNormalColors(track),
     'format=yuv420p',
@@ -67,6 +68,16 @@ function soundArgs(channels: number | null): string[] {
   return [
     ...['-af', `aformat=channel_layouts=${layout}:sample_rates=48000`],
     ...['-c:a', 'aac', '-b:a', `${kilobits}k`],
+  ];
+}
+
+function copiedSoundArgs(codec: string | null, keepsPicture: boolean): string[] {
+  return [
+    ...['-c:a', 'copy'],
+    // MPEG-TS packs it in a way that MP4 does not know. Does nothing to any other.
+    ...(codec === 'aac' ? ['-bsf:a', 'aac_adtstoasc'] : []),
+    // Else it begins at the whole picture before, and a converted picture later.
+    ...(keepsPicture ? [] : ['-copypriorss:a', '0']),
   ];
 }
 
@@ -92,7 +103,7 @@ export function conversionArgs({ picture, sound }: ConversionPlan, positionMs: n
       ? []
       : sound.convert
         ? soundArgs(sound.track.channels)
-        : ['-c:a', 'copy']),
+        : copiedSoundArgs(sound.track.codec, keepsPicture)),
     ...['-f', 'hls', '-hls_time', String(SEGMENT_SECONDS), '-hls_list_size', '0'],
     ...['-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', INIT_FILE],
     ...['-hls_segment_filename', '%d.m4s'],
@@ -101,22 +112,46 @@ export function conversionArgs({ picture, sound }: ConversionPlan, positionMs: n
   ];
 }
 
-/** Asks for the first picture that `conversionArgs` would start with, and prints its time. */
-export function firstPictureArgs(track: VideoTrack, positionMs: number): string[] {
+/**
+ * Asks where `conversionArgs` would start with a picture that is kept: prints
+ * the time of the first picture, and of all sound up to there. A limit for the
+ * sound as well would end it before a picture that comes later.
+ */
+export function firstTimesArgs({ picture, sound }: ConversionPlan, positionMs: number): string[] {
+  const tracks = [picture, sound].flatMap((kept) => (kept === null ? [] : [kept.track.index]));
   return [
     ...QUIET,
     ...INPUT_LIMITS,
     ...['-copyts', '-start_at_zero', '-noaccurate_seek', '-ss', seconds(positionMs)],
     ...INPUT_FILE,
-    ...['-map', `0:${track.index}`, '-c', 'copy', '-frames:v', '1', '-f', 'framecrc', 'pipe:1'],
+    ...tracks.flatMap((index) => ['-map', `0:${index}`]),
+    ...['-c', 'copy', '-frames:v', '1', '-f', 'framecrc', 'pipe:1'],
   ];
 }
 
+export interface FirstTimes {
+  /** When the first picture is shown. */
+  pictureMs: number;
+  /** Where the stream begins: with the sound, when that comes first. */
+  startMs: number;
+}
+
 /** Null when there was no picture. */
-export function parseFirstPicture(output: string): number | null {
-  const base = /^#tb 0: (\d+)\/(\d+)$/m.exec(output);
-  const time = /^0,\s*-?\d+,\s*(-?\d+),/m.exec(output);
-  if (base === null || time === null) return null;
-  const ms = Math.round((Number(time[1]) * Number(base[1]) * 1000) / Number(base[2]));
-  return Number.isSafeInteger(ms) ? Math.max(0, ms) : null;
+export function parseFirstTimes(output: string): FirstTimes | null {
+  const units = new Map<string, number>();
+  for (const [, track, over, under] of output.matchAll(/^#tb (\d+): (\d+)\/(\d+)$/gm)) {
+    units.set(track!, (Number(over) * 1000) / Number(under));
+  }
+  let pictureMs: number | null = null;
+  let startMs = Infinity;
+  for (const [, track, decoded, shown] of output.matchAll(/^(\d+),\s*(-?\d+),\s*(-?\d+),/gm)) {
+    const unit = units.get(track!) ?? NaN;
+    if (track === '0') pictureMs ??= Math.round(Number(shown) * unit);
+    // ffmpeg counts from when the first one is decoded, a little before it is shown.
+    startMs = Math.min(startMs, Math.round(Number(decoded) * unit));
+  }
+  if (pictureMs === null || !Number.isSafeInteger(pictureMs) || !Number.isSafeInteger(startMs)) {
+    return null;
+  }
+  return { pictureMs, startMs: Math.max(0, startMs) };
 }

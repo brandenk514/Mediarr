@@ -1,4 +1,4 @@
-import type { PlaybackSessionDto } from '@mediarr/shared';
+import { DEFAULT_CONVERTED_HEIGHT, type PlaybackSessionDto } from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { errorCode } from './error-text';
 import { storedMaxHeight, storeMaxHeight } from './device-quality';
@@ -432,7 +432,10 @@ export function createVideoPlayer(
         }
         const { positionMs, durationMs } = state;
         const startMs = Math.min(positionMs ?? 0, durationMs ?? Infinity) - offsetMs();
-        if (startMs > 0) video.currentTime = startMs / 1000;
+        // Safari starts a stream that is still being made near its end.
+        if (startMs > 0 || session.conversion !== null) {
+          video.currentTime = Math.max(0, startMs) / 1000;
+        }
         change({ phase: 'ready' });
         if (state.isPlaying) startVideo();
       },
@@ -585,8 +588,11 @@ export function createVideoPlayer(
       if (state.positionMs !== null) seek(state.positionMs + ms);
     },
     setMaxHeight(height) {
-      maxHeight = height;
-      storeMaxHeight(height);
+      // The best of this title is no limit for the ones after it, unless it is
+      // more than the server converts to without being asked.
+      const isBest = height === state.quality?.options[0];
+      maxHeight = isBest && (height ?? 0) <= DEFAULT_CONVERTED_HEIGHT ? null : height;
+      storeMaxHeight(maxHeight);
       void open();
     },
     retry,

@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import type { PlaybackSettings } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import type { MediaFileAccess, OpenMediaFile } from '../media-files/access.js';
-import { runTool, startTool, ToolMissingError, type LongTool } from '../media-files/run-tool.js';
+import { runTool, startTool, type LongTool } from '../media-files/run-tool.js';
 import {
   conversionArgs,
-  firstPictureArgs,
+  firstTimesArgs,
   INIT_FILE,
-  parseFirstPicture,
+  parseFirstTimes,
   PLAYLIST_FILE,
   segmentFile,
 } from './ffmpeg-args.js';
@@ -27,7 +27,7 @@ import type { SendableFile } from './send-file.js';
  * goes elsewhere in the film gets a new conversion.
  */
 
-export type ConversionFailure = 'conversion_failed' | 'disk_full' | 'tool_missing';
+export type ConversionFailure = 'conversion_failed' | 'disk_full';
 
 export class ConversionError extends Error {
   constructor(readonly code: ConversionFailure | 'conversion_busy' | 'conversion_folder' | 'file_changed') {
@@ -65,13 +65,14 @@ export interface Conversion {
 }
 
 export interface Conversions {
+  /** Throws ConversionError, MediaFileError or ToolMissingError. */
   start(request: ConversionRequest): Promise<Conversion>;
   /** Ends all of them at once, for when the process exits. */
   stopAll(): void;
 }
 
 export interface ConversionsDeps {
-  /** Exists, and belongs to this process alone. */
+  /** Belongs to this process alone. Made when it is not there. */
   folder: string;
   access: Pick<MediaFileAccess, 'open'>;
   settings: { get(): Promise<PlaybackSettings> };
@@ -83,6 +84,8 @@ export interface ConversionsDeps {
 export interface ConversionLimits {
   /** How far it works ahead of the last segment that the player asked for. */
   aheadMs: number;
+  /** How much it keeps before that segment. */
+  behindMs: number;
   /** Always left free on the disk, which others may use too. */
   reservedBytes: number;
   /** With less for each conversion, there is no point in starting one more. */
@@ -95,6 +98,10 @@ export interface ConversionLimits {
 const GIGABYTE = 1024 ** 3;
 const LIMITS: ConversionLimits = {
   aheadMs: 90_000,
+  // The browser asks a minute ahead of what it shows, and keeps the minute
+  // before that. What it shows has to stay in the playlist: hls.js takes a
+  // viewer who is outside of it for one who fell behind, and moves them on.
+  behindMs: 150_000,
   reservedBytes: GIGABYTE,
   leastBytes: GIGABYTE / 4,
   playlistWaitMs: 40_000,
@@ -102,8 +109,10 @@ const LIMITS: ConversionLimits = {
 };
 /** It goes on when only so much of `aheadMs` is left. */
 const RESUME_BELOW = 0.7;
-/** The player may ask for a segment again. */
+/** Kept even without the disk space for `behindMs`: the player may ask again. */
 const KEPT_BEHIND = 4;
+/** A place where the file has no picture yet is looked for so much earlier. */
+const STEP_BACK_MS = 10_000;
 /** With fewer, the player runs dry before it asks what else there is... */
 const ENOUGH_TO_START = 3;
 /** ...but on a slow server, it is better than waiting. */
@@ -184,22 +193,37 @@ export function createConversions({
     }
   }
 
-  async function findStart(request: ConversionRequest): Promise<number> {
-    const { plan, positionMs } = request;
-    const { picture } = plan;
+  /** What to ask ffmpeg for, and where in the title the stream then begins. */
+  async function findStart(
+    request: ConversionRequest,
+    positionMs: number,
+  ): Promise<{ seekMs: number; startMs: number }> {
+    const { plan } = request;
+    const asked = { seekMs: positionMs, startMs: positionMs };
     // Only a picture that is kept has to begin where the file allows it.
-    if (picture === null || picture.height !== null || positionMs === 0) return positionMs;
-    const { stdout } = await withFile(request, (fd) =>
-      runTool({
-        command,
-        args: firstPictureArgs(picture.track, positionMs),
-        inputFd: fd,
-        timeoutMs: FIRST_PICTURE_TIMEOUT_MS,
-        maxOutputBytes: 100_000,
-        background: false,
-      }),
-    );
-    return parseFirstPicture(stdout) ?? positionMs;
+    if (plan.picture === null || plan.picture.height !== null || positionMs === 0) return asked;
+    async function look(seekMs: number) {
+      const { stdout } = await withFile(request, (fd) =>
+        runTool({
+          command,
+          args: firstTimesArgs(plan, seekMs),
+          inputFd: fd,
+          timeoutMs: FIRST_PICTURE_TIMEOUT_MS,
+          maxOutputBytes: 1_000_000,
+          background: false,
+        }),
+      );
+      const times = parseFirstTimes(stdout);
+      return times === null ? null : { seekMs, ...times };
+    }
+    const found = await look(positionMs);
+    // Without any, the file breaks off before, and an earlier place would not help.
+    if (found === null || found.pictureMs <= positionMs) return found ?? asked;
+    // MPEG-TS has no list of its whole pictures, and ffmpeg takes the next one.
+    const earlierMs = Math.max(0, positionMs - STEP_BACK_MS);
+    const earlier = await look(earlierMs);
+    if (earlier !== null && earlier.pictureMs <= positionMs) return earlier;
+    return found;
   }
 
   /** Looks after a program that has started; `own` is the folder it writes to. */
@@ -221,6 +245,8 @@ export function createConversions({
     let isComplete = false;
     let failure: ConversionFailure | null = null;
     let checkedSpaceAt = performance.now();
+    /** Little is free on the disk, whatever the settings allow. */
+    let isShort = false;
     let isPolling = false;
 
     function stop(): void {
@@ -258,8 +284,15 @@ export function createConversions({
 
     /** Deletes what the viewer has seen. */
     async function tidy(): Promise<void> {
+      let behindMs = 0;
+      for (const { durationMs } of segments.slice(first, Math.max(first, asked))) {
+        behindMs += durationMs;
+      }
       while (first < asked - KEPT_BEHIND) {
         const number = first;
+        behindMs -= segments[number]?.durationMs ?? 0; // eslint-disable-line security/detect-object-injection -- a number of our own
+        // Rather a short past than nothing to go on with.
+        if (!isShort && behindMs < limits.behindMs && entry.bytes < share(running.size)) return;
         first += 1;
         entry.bytes -= segments[number]?.bytes ?? 0; // eslint-disable-line security/detect-object-injection -- a number of our own
         await unlink(join(own, segmentFile(number))).catch(() => undefined);
@@ -291,7 +324,9 @@ export function createConversions({
         keepPace();
         if (performance.now() - checkedSpaceAt >= FREE_SPACE_EVERY_MS) {
           checkedSpaceAt = performance.now();
-          if ((await freeBytes(folder)) < limits.reservedBytes) fail('disk_full');
+          const free = await freeBytes(folder);
+          isShort = free < limits.reservedBytes * 2;
+          if (free < limits.reservedBytes) fail('disk_full');
         }
       } catch (error) {
         if (!isStopped) {
@@ -325,9 +360,7 @@ export function createConversions({
       const isFull = (await freeBytes(folder).catch(() => 0)) < limits.reservedBytes;
       fail(isFull ? 'disk_full' : 'conversion_failed');
     }
-    tool.ended.then(onEnd).catch((error: unknown) => {
-      fail(error instanceof ToolMissingError ? 'tool_missing' : 'conversion_failed');
-    });
+    tool.ended.then(onEnd).catch(() => fail('conversion_failed'));
 
     function isEnough(): boolean {
       if (segments.length === 0) return false;
@@ -347,6 +380,8 @@ export function createConversions({
         `#EXT-X-TARGETDURATION:${Math.ceil(longest / 1000)}`,
         `#EXT-X-MEDIA-SEQUENCE:${first}`,
         '#EXT-X-INDEPENDENT-SEGMENTS',
+        // A player without hls.js would begin near the end of what there is so far.
+        '#EXT-X-START:TIME-OFFSET=0',
         `#EXT-X-MAP:URI="${INIT_FILE}"`,
         ...segments.flatMap(({ durationMs }, number) =>
           number < first
@@ -386,6 +421,8 @@ export function createConversions({
   return {
     async start(request) {
       const { maxVideos, maxDiskGb } = await settings.get();
+      // Whatever tidies up the system's temporary folder may have deleted it.
+      await mkdir(folder, { recursive: true, mode: 0o700 }).catch(() => undefined);
       const free = await freeBytes(folder).catch(() => {
         throw new ConversionError('conversion_folder');
       });
@@ -409,12 +446,12 @@ export function createConversions({
           0,
           Math.min(request.positionMs, durationMs === null ? Infinity : durationMs - 1000),
         );
-        const startMs = await findStart({ ...request, positionMs });
+        const { seekMs, startMs } = await findStart(request, positionMs);
         await mkdir(own, { mode: 0o700 }).catch(() => {
           throw new ConversionError('conversion_folder');
         });
         const tool = await withFile(request, (fd) =>
-          startTool({ command, args: conversionArgs(request.plan, positionMs), inputFd: fd, cwd: own }),
+          startTool({ command, args: conversionArgs(request.plan, seekMs), inputFd: fd, cwd: own }),
         );
         return follow(request, startMs, entry, tool, own);
       } catch (error) {

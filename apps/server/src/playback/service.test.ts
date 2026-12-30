@@ -5,7 +5,8 @@ import type { FileDetails } from '../library-details/details.js';
 import type { ProbeResult } from '../library-details/ffprobe.js';
 import { MediaFileError } from '../media-files/access.js';
 import { createPlaybackService } from './service.js';
-import type { Conversion, ConversionRequest } from './conversions.js';
+import { ToolMissingError } from '../media-files/run-tool.js';
+import { ConversionError, type Conversion, type ConversionRequest } from './conversions.js';
 import { createPlaybackSessions, type PlaybackSource } from './sessions.js';
 import type { PlaybackFile } from './store.js';
 
@@ -38,12 +39,15 @@ function setup({
   unreachable = [],
   size = 10,
   allowed = true,
+  refuse,
 }: {
   files: PlaybackFile[] | null;
   details?: Record<string, ProbeResult>;
   unreachable?: string[];
   size?: number;
   allowed?: boolean;
+  /** Why a file cannot be converted now. */
+  refuse?: (request: ConversionRequest) => Error | null;
 }) {
   const started: PlaybackSource[] = [];
   const converted: ConversionRequest[] = [];
@@ -71,6 +75,8 @@ function setup({
     conversions: {
       async start(request) {
         converted.push(request);
+        const reason = refuse?.(request) ?? null;
+        if (reason !== null) throw reason;
         return conversion;
       },
     },
@@ -127,6 +133,43 @@ describe('createPlaybackService', () => {
     await start({ replaces: other });
     expect(sessions.keepAlive(id, 'anna')).toBe(false);
     expect(sessions.keepAlive(other, 'bert')).toBe(true);
+  });
+
+  const segments = { video: [{ codec: 'h264', maxBitDepth: 8 }], audio: [] };
+
+  it.each([
+    new ConversionError('conversion_busy'),
+    new ToolMissingError('ffmpeg'),
+    new MediaFileError('file_io_error'),
+  ])('plays a smaller file when the best one cannot be converted: %s', async (error) => {
+    const { start, started, converted } = setup({
+      files: [row('large'), row('small')],
+      details: { large: video('hevc', 1080), small: video('h264', 720) },
+      refuse: () => error,
+    });
+    expect(await start({ segments })).toMatchObject({ conversion: null, contentType: 'video/mp4' });
+    expect(converted).toHaveLength(1);
+    expect(started).toMatchObject([{ path: '/movies/small.mp4' }]);
+  });
+
+  it('says why the best file cannot be converted when no other one plays', async () => {
+    const { start, started } = setup({
+      files: [row('small'), row('large')],
+      details: { large: video('hevc', 1080), small: video('hevc', 720) },
+      refuse: ({ path }) =>
+        new ConversionError(path.includes('large') ? 'conversion_busy' : 'file_changed'),
+    });
+    await expect(start({ segments })).rejects.toMatchObject({ code: 'conversion_busy' });
+    expect(started).toEqual([]);
+  });
+
+  it('does not hide a bug behind another file', async () => {
+    const { start } = setup({
+      files: [row('large'), row('small')],
+      details: { large: video('hevc', 1080), small: video('h264', 720) },
+      refuse: () => new TypeError('a bug'),
+    });
+    await expect(start({ segments })).rejects.toThrow('a bug');
   });
 
   it('uses another version when one is damaged or out of reach', async () => {

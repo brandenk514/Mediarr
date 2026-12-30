@@ -138,12 +138,20 @@ export interface LongTool {
   resume(): void;
   /** Also ends one that is paused. */
   kill(): void;
-  /** Whether it says that all went well. Rejects when it could not be started. */
+  /** Whether it says that all went well. */
   ended: Promise<boolean>;
 }
 
-/** Starts a program that writes files. The caller has to end it: there is no time limit. */
-export function startTool({ command, args, inputFd, cwd }: LongToolRequest): LongTool {
+/**
+ * Starts a program that writes files. The caller has to end it: there is no time
+ * limit. Throws ToolMissingError when it is not installed.
+ */
+export async function startTool({
+  command,
+  args,
+  inputFd,
+  cwd,
+}: LongToolRequest): Promise<LongTool> {
   const child = spawn(command, args, {
     cwd,
     env: { PATH: process.env.PATH },
@@ -157,16 +165,18 @@ export function startTool({ command, args, inputFd, cwd }: LongToolRequest): Lon
       // It has ended already, or the system does not allow it.
     }
   }
+  const ended = new Promise<boolean>((resolve) => child.on('exit', (code) => resolve(code === 0)));
+  await new Promise<void>((resolve, reject) => {
+    child.on('spawn', resolve);
+    // Stays, because a program that runs reports it here when killing it fails.
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      reject(error.code === 'ENOENT' ? new ToolMissingError(command) : error);
+    });
+  });
   return {
     pause: () => void child.kill('SIGSTOP'),
     resume: () => void child.kill('SIGCONT'),
     kill: () => void child.kill('SIGKILL'),
-    ended: new Promise((resolve, reject) => {
-      child.on('error', (error: NodeJS.ErrnoException) => {
-        if (child.pid !== undefined) return;
-        reject(error.code === 'ENOENT' ? new ToolMissingError(command) : error);
-      });
-      child.on('exit', (code) => resolve(code === 0));
-    }),
+    ended,
   };
 }
