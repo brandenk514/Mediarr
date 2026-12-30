@@ -142,6 +142,8 @@ beforeEach(async () => {
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
+    libraryWatcher: {} as AppDeps['libraryWatcher'],
+    syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as AppDeps['backupService'],

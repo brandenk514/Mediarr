@@ -74,6 +74,8 @@ export const JOB_NAMES = {
   backupCreate: 'backup.create',
   statsSnapshot: 'stats.snapshot',
   rootFolderScan: 'root-folder.scan',
+  /** The scheduled sweep (#647): a scan of every root folder, on its schedule. */
+  libraryScanSweep: 'library-scan.sweep',
   mediaFileRead: 'media-file.read',
   wantedGet: 'wanted.get',
   libraryFileIdentify: 'library-file.identify',

@@ -1,5 +1,5 @@
 import type { Express, RequestHandler } from 'express';
-import { API_PREFIX, type BackupSchedule } from '@mediarr/shared';
+import { API_PREFIX, type BackupSchedule, type LibraryScanSettings } from '@mediarr/shared';
 import type { createQueue, JobName } from '@mediarr/queue';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { MediarrDb } from '@mediarr/db';
@@ -9,6 +9,7 @@ import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
 import type { LibraryScanTrigger } from '../library-scan/jobs.js';
+import type { LibraryFolderWatcher } from '../library-scan/watcher.js';
 import type { MetadataRefreshEnqueue } from '../metadata-refresh/worker.js';
 import type { McpToolDeps } from '../mcp/tools.js';
 import type { ModuleRegistry } from '../modules/registry.js';
@@ -57,6 +58,13 @@ export interface AppDeps {
   rootFolderMonitor: RootFolderMonitor;
   /** Starts scans of root folders (#637), on their own queue. */
   libraryScanTrigger: LibraryScanTrigger;
+  /** Watches the media folders for changes and re-scans the folder that
+   * changed (#647); the root-folder service and the settings routes drive it. */
+  libraryWatcher: LibraryFolderWatcher;
+  /** Re-applies the scheduled-scan scheduler and the folder watcher from the
+   * settings (#647): the settings row is the source of truth, as with the
+   * backup schedule (#570). */
+  syncLibraryScanSettings(settings: LibraryScanSettings): Promise<void>;
   /**
    * The process's shared filesystem gate (#604): the root-folder monitor
    * and the storage collector (#513) check through the same instance, so a

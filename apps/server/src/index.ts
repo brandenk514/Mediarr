@@ -8,6 +8,7 @@ import {
   createWorker,
   JOB_NAMES,
 } from '@mediarr/queue';
+import type { LibraryScanSettings } from '@mediarr/shared';
 import {
   createTmdbClient,
   createTvImportStore,
@@ -110,7 +111,10 @@ import { startFileReading } from './library-details/worker.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
 import { createTvMetadataRefreshTrigger } from './tv-refresh/routes.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
+import { syncLibraryScanSchedule } from './library-scan/schedule.js';
+import { createLibraryScanSettingsStore } from './library-scan/settings.js';
 import { createLibraryScanStore } from './library-scan/store.js';
+import { createLibraryFolderWatcher, type LibraryFolderWatcher } from './library-scan/watcher.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createRootFolderMonitor } from './root-folders/monitor.js';
@@ -392,9 +396,21 @@ async function main(): Promise<void> {
   // measures the root folders through the same instance.
   const fsGate = createFsGate();
   const rootFolderMonitor = createRootFolderMonitor({ gate: fsGate });
+  // Built further down, once the scans' trigger exists (#647); the closures
+  // below read it at call time, long after startup — and the initial root
+  // folder check may run before it exists, so this cannot be a const there.
+  // eslint-disable-next-line prefer-const -- the one assignment sits a few hundred lines below, behind the scans' trigger
+  let libraryWatcher: LibraryFolderWatcher | undefined;
   const checkRootFolders = async () => {
     const summary = await runRootFolderCheck(createRootFolderStore(db), rootFolderMonitor, logger);
     logger.info(summary, 'Root folder check completed');
+    // The five-minute check is also the watcher's reconcile heartbeat
+    // (#647): a folder that comes back on a remount is watched again within
+    // one cycle, without a restart. The settings and the root-folder saves
+    // reconcile it sooner.
+    await libraryWatcher?.sync().catch((error: unknown) => {
+      logger.warn({ err: error, code: 'watch_sync_failed' }, 'The media folder watcher could not reconcile');
+    });
   };
   const downloadImportDeps: DownloadImportDeps = {
     importLock,
@@ -435,6 +451,11 @@ async function main(): Promise<void> {
     },
     libraryFiles: createLibraryScanStore(db),
     scanFolder: (rootFolderId, folder) => libraryScans.trigger.scanFolder(rootFolderId, folder),
+    // #647: the placement is the import's own write — the watcher must not
+    // start a second scan of the folder it landed in.
+    noteOwnWrite: (path) => {
+      libraryWatcher?.noteWrite(path);
+    },
   };
   const downloadImportSweep = createDownloadImportSweep(downloadImportDeps, logger);
   // One of each for the sweeps and Get (#595), which must know of each other.
@@ -889,6 +910,46 @@ async function main(): Promise<void> {
       await libraryIdentify.start();
     },
   });
+  // The schedule and the watching settings (#647): one row for every media
+  // type, the source of truth for the Redis scheduler and the folder
+  // watcher, the way the backup schedule's is (#570).
+  const libraryScanSettings = createLibraryScanSettingsStore(db);
+  // Watching the media folders (#647): the folder that changed is re-scanned
+  // once it has been quiet for a while. The schedule is what keeps the
+  // library up to date when file events do not arrive (NFS, SMB, Docker).
+  libraryWatcher = createLibraryFolderWatcher({
+    gate: fsGate,
+    rootFolders: createRootFolderStore(db),
+    trigger: libraryScans.trigger,
+    logger,
+  });
+  const syncLibraryScanSettings = async (settings: LibraryScanSettings): Promise<void> => {
+    // The scheduler is answered for — a Redis failure here is the caller's
+    // to see, and the next boot re-applies the settings (#570's posture).
+    // The watcher's first pass over a large library takes as long as it
+    // takes, so it runs behind the reply (#647).
+    await syncLibraryScanSchedule(libraryScans.queue, settings);
+    void libraryWatcher
+      ?.setEnabled(settings.watch.enabled)
+      .catch((error: unknown) => {
+        logger.warn(
+          { err: error, code: 'watch_start_failed' },
+          'The media folder watcher could not start',
+        );
+      });
+  };
+  // Boot (#647): re-apply the scheduler from the settings — a queue that is
+  // down warns and waits for the next boot or settings change — and start
+  // the watching behind startup, which must not wait for a first pass over
+  // a large library.
+  try {
+    await syncLibraryScanSettings(await libraryScanSettings.getSettings());
+  } catch (error) {
+    logger.warn(
+      { err: error, code: 'library_scan_schedule_unsynced' },
+      'Could not re-apply the library scan schedule',
+    );
+  }
   // Get, Upgrade and Get all (#595) have a queue and worker of their own as well.
   const wantedGets = startWantedGets({
     modules: {
@@ -982,6 +1043,8 @@ async function main(): Promise<void> {
     importLock,
     rootFolderMonitor,
     libraryScanTrigger: libraryScans.trigger,
+    libraryWatcher,
+    syncLibraryScanSettings,
     fsGate,
     wantedGets: wantedGets.gets,
     backupService,
@@ -1005,6 +1068,9 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down');
     server.close();
+    // The watcher stops first (#647): no new scan is queued while the scans
+    // close, and the shutdown leaves nothing watching a media folder.
+    await libraryWatcher?.close();
     // The metadata refresh aborts first (#596 review): its worker stops a
     // running sweep between two titles instead of letting it hold the
     // process through the whole run — Docker kills it after ten seconds.
