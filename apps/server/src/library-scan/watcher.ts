@@ -223,11 +223,11 @@ interface PathCheckState {
 }
 
 /** Per root: the folders whose new watch may have started late, each with the
- * names known in it — listed when it got its watch, or named by a change
- * since — and the timer of the second listing. */
+ * names that were listed when it got its watch and the names that a change
+ * brought since, and the timer of the second listing. */
 interface LateWatches {
   timer?: NodeJS.Timeout;
-  known: Map<string, Set<string>>;
+  folders: Map<string, { listed: ReadonlySet<string>; named: Set<string> }>;
 }
 
 export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): LibraryFolderWatcher {
@@ -416,7 +416,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   ): void {
     if (!enabled || closed || exhausted || !isCurrent(root, generation)) return;
     if (filename !== null) {
-      lateWatches.get(root.id)?.known.get(dir)?.add(filename);
+      lateWatches.get(root.id)?.folders.get(dir)?.named.add(filename);
       const full = join(dir, filename);
       // A change that names the watched folder itself is the folder's own
       // deletion, rename or making-again — the watch belongs to the folder
@@ -803,44 +803,46 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     root: ScanRootFolder,
     generation: number,
     dir: string,
-    names: Set<string>,
+    listed: ReadonlySet<string>,
   ): void {
     if (!isCurrent(root, generation)) return;
-    const late: LateWatches = lateWatches.get(root.id) ?? { known: new Map() };
+    const late: LateWatches = lateWatches.get(root.id) ?? { folders: new Map() };
     lateWatches.set(root.id, late);
-    late.known.set(dir, names);
+    late.folders.set(dir, { listed, named: new Set() });
     clearTimeout(late.timer);
     late.timer = setTimeout(() => {
       void findMissedChanges(root, generation, late);
     }, quietMs);
   }
 
-  /** Reports what appeared in a folder before its watch was running, as the
-   * lost change would have. Above all a folder: without a watch of its own it
-   * would hide every later change in it too. A file that was changed or removed
-   * in that moment is left to the schedule. */
+  /** Reports what appeared in a folder or left it before its watch was
+   * running, as the lost change would have. Above all a new folder: without a
+   * watch of its own it would hide every later change in it too. A file that
+   * only changed in that moment is left to the schedule. */
   async function findMissedChanges(
     root: ScanRootFolder,
     generation: number,
     late: LateWatches,
   ): Promise<void> {
     // A copy: a folder that gets its watch meanwhile waits for the next timer.
-    for (const [dir, names] of [...late.known]) {
+    for (const [dir, folder] of [...late.folders]) {
       if (!isCurrent(root, generation)) return;
-      let found: string[];
+      let found: ReadonlySet<string>;
       try {
-        found = await deps.gate.run(root.path, () =>
+        const names = await deps.gate.run(root.path, () =>
           readdir(dir), // eslint-disable-line security/detect-non-literal-fs-filename -- a watched folder inside a configured root folder
         );
+        found = new Set(names);
       } catch {
         // Gone or unreadable now: the next change or the schedule covers it.
-        found = [];
+        found = folder.listed;
       }
       // Watched again meanwhile: that watch has a listing of its own coming.
-      if (late.known.get(dir) !== names) continue;
-      late.known.delete(dir);
-      for (const name of found) {
-        if (!names.has(name)) onEvent(root, generation, dir, name);
+      if (late.folders.get(dir) !== folder) continue;
+      late.folders.delete(dir);
+      for (const name of new Set([...folder.listed, ...found])) {
+        if (folder.listed.has(name) === found.has(name) || folder.named.has(name)) continue;
+        onEvent(root, generation, dir, name);
       }
     }
   }
