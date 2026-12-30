@@ -25,6 +25,7 @@ import {
   SkipForwardIcon,
   SoundIcon,
   SpeedIcon,
+  SubtitlesIcon,
 } from '../components/player-icons';
 import { hasModifier, SeekSlider, useSeek } from '../components/SeekSlider';
 import { api, ApiError } from '../lib/api';
@@ -38,6 +39,7 @@ import { UnplayableError } from '../lib/unplayable-error';
 import { createVideoPlayer, type VideoPlayer, type VideoState } from '../lib/video-player';
 import { useCloseWatch, useSwitchEpisode, type WatchedTitle } from '../lib/watch';
 import { WatchEpisodes } from './WatchEpisodes';
+import { SubtitleText, WatchTracks } from './WatchTracks';
 
 const SKIP_MS = 10_000;
 const VOLUME_STEP = 0.05;
@@ -452,7 +454,7 @@ function NextUp({
   );
 }
 
-type Menu = 'episodes' | 'speed' | 'quality';
+type Menu = 'episodes' | 'speed' | 'quality' | 'tracks';
 
 const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
@@ -465,11 +467,13 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const speedButtonRef = useRef<HTMLButtonElement>(null);
   const qualityButtonRef = useRef<HTMLButtonElement>(null);
   const episodesButtonRef = useRef<HTMLButtonElement>(null);
+  const tracksButtonRef = useRef<HTMLButtonElement>(null);
   const isMouse = useRef(true);
   const mouseAt = useRef('');
   const speedMenuId = useId();
   const qualityMenuId = useId();
   const episodesMenuId = useId();
+  const tracksMenuId = useId();
 
   const text = useTitleText(title);
   const name = text === undefined ? t('play.video') : [text.title, text.detail].filter(Boolean).join(', ');
@@ -486,6 +490,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const phase = state?.phase ?? 'loading';
   const isPlaying = state?.isPlaying ?? true;
   const quality = state?.quality ?? null;
+  const hasTracks = state !== null && (state.subtitles.length > 0 || state.audio.length > 1);
   const { isShown, wake, hide } = useControls(
     phase !== 'ready' || !isPlaying || openMenu !== null,
   );
@@ -570,8 +575,13 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const closeWatch = useCloseWatch();
   function closeMenu(): void {
     setOpenMenu(null);
-    if (openMenu === 'episodes') episodesButtonRef.current?.focus();
-    else (openMenu === 'speed' ? speedButtonRef : qualityButtonRef).current?.focus();
+    const buttons = {
+      episodes: episodesButtonRef,
+      quality: qualityButtonRef,
+      speed: speedButtonRef,
+      tracks: tracksButtonRef,
+    };
+    if (openMenu !== null) buttons[openMenu].current?.focus(); // eslint-disable-line security/detect-object-injection -- one of our own names
   }
   function toggleMenu(menu: Menu): void {
     if (openMenu === menu) closeMenu();
@@ -686,7 +696,6 @@ export default function Watch({ title }: { title: WatchedTitle }) {
           }
         }}
       >
-        {/* Subtitles come with #611. */}
         <video
           ref={videoRef}
           playsInline
@@ -703,6 +712,9 @@ export default function Watch({ title }: { title: WatchedTitle }) {
           }}
         />
 
+        {state !== null && phase !== 'failed' && (
+          <SubtitleText state={state} isRaised={isShown} />
+        )}
         {phase === 'failed' && (
           <Notice>
             <p role="alert">{playbackErrorText(t, state?.error)}</p>
@@ -830,7 +842,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                       />
                     )}
                   </div>
-                  <div className="relative ml-auto flex items-center gap-0.5">
+                  <div className="relative ml-auto flex items-center gap-0.5 max-sm:gap-0">
                     {openMenu === 'speed' && (
                       <ChoiceMenu
                         id={speedMenuId}
@@ -853,6 +865,15 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                         }))}
                         value={quality.current}
                         onPick={(height) => player.current?.setMaxHeight(height)}
+                      />
+                    )}
+                    {openMenu === 'tracks' && state !== null && hasTracks && (
+                      <WatchTracks
+                        id={tracksMenuId}
+                        state={state}
+                        onSubtitles={(id) => player.current?.setSubtitles(id)}
+                        onAudio={(index) => player.current?.setAudio(index)}
+                        onShift={(ms) => player.current?.shiftSubtitles(ms)}
                       />
                     )}
                     {openMenu === 'episodes' && isEpisode && (
@@ -885,6 +906,18 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                         className={`${BAR_BUTTON} ${openMenu === 'episodes' ? 'bg-white/25' : ''}`}
                       >
                         <EpisodesIcon />
+                      </IconButton>
+                    )}
+                    {hasTracks && (
+                      <IconButton
+                        ref={tracksButtonRef}
+                        label={t('play.tracks')}
+                        aria-expanded={openMenu === 'tracks'}
+                        aria-controls={tracksMenuId}
+                        onClick={() => toggleMenu('tracks')}
+                        className={`${BAR_BUTTON} ${openMenu === 'tracks' ? 'bg-white/25' : ''}`}
+                      >
+                        <SubtitlesIcon />
                       </IconButton>
                     )}
                     {quality !== null && quality.options.length > 1 && (

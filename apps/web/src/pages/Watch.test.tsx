@@ -4,7 +4,17 @@ import userEvent from '@testing-library/user-event';
 import type { MovieLibraryDetailDto, TvSeriesSeasonDto, TvSeriesSummaryDto } from '@mediarr/shared';
 import App from '../App';
 import { api, ApiError } from '../lib/api';
-import { breakDown, fakePlayback, loaded, NO_PROGRESS, playTo, sessionFixture } from '../test/video';
+import {
+  audioFixture,
+  breakDown,
+  fakePlayback,
+  fakeTextTracks,
+  loaded,
+  NO_PROGRESS,
+  playTo,
+  sessionFixture,
+  subtitlesFixture,
+} from '../test/video';
 
 /** The video player over a title's pop-up (#608). */
 
@@ -26,6 +36,8 @@ vi.mock('../lib/api', async (importOriginal) => ({
     seriesProgress: vi.fn(),
     reportProgress: vi.fn(),
     nextEpisode: vi.fn(),
+    subtitleCues: vi.fn(),
+    savePlaybackPreferences: vi.fn(),
   },
 }));
 
@@ -533,5 +545,58 @@ describe('the episodes of a series (#612)', () => {
     await start();
     expect(screen.queryByRole('button', { name: /^(Next episode|Episodes)$/ })).toBeNull();
     expect(api.nextEpisode).not.toHaveBeenCalled();
+  });
+});
+
+describe('subtitles and audio', () => {
+  beforeEach(() => {
+    fakeTextTracks();
+    vi.mocked(api.savePlaybackPreferences).mockResolvedValue(undefined);
+    vi.mocked(api.subtitleCues).mockResolvedValue({
+      cues: [{ startMs: 0, endMs: 600_000, text: '<img src=x onerror=alert(1)>\nLine two' }],
+      untilMs: null,
+    });
+    vi.mocked(api.startPlayback).mockImplementation(async ({ audio = 1, subtitles = null }) => ({
+      ...sessionFixture('s1'),
+      audio: [audioFixture(1, 'en'), audioFixture(2, null)],
+      subtitles: [subtitlesFixture('3', 'en'), subtitlesFixture('4', 'de', { isPicture: true })],
+      selection: { audio, subtitles, forcedSubtitles: null },
+    }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('picks both in one menu, and shifts the text', async () => {
+    const user = openAt('/watch/movie/dune');
+    await start();
+    const button = screen.getByRole('button', { name: 'Subtitles and audio' });
+    await user.click(button);
+    const menu = screen.getByRole('group', { name: 'Subtitles and audio' });
+    expect(within(menu).getByRole('radio', { name: 'Off' })).toHaveFocus();
+    expect(within(menu).queryByText('Timing')).toBeNull();
+
+    await user.click(within(menu).getByRole('radio', { name: 'English' }));
+    const text = await screen.findByText(/Line two/);
+    // As it was written, and not as markup.
+    expect(text.textContent).toBe('<img src=x onerror=alert(1)>\nLine two');
+    expect(text.parentElement).toHaveAttribute('lang', 'en');
+    await user.click(within(menu).getByRole('button', { name: 'Show subtitles 0.5 s later' }));
+    expect(within(menu).getByText('0.5 s later')).toBeInTheDocument();
+
+    await user.click(within(menu).getByRole('radio', { name: 'Unknown language, stereo' }));
+    await waitFor(() =>
+      expect(api.startPlayback).toHaveBeenLastCalledWith(expect.objectContaining({ audio: 2, subtitles: '3' })),
+    );
+    // Part of the picture, so there is nothing to shift.
+    await user.click(within(menu).getByRole('radio', { name: 'German' }));
+    await waitFor(() => expect(within(menu).queryByText('Timing')).toBeNull());
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(button).toHaveFocus();
+  });
+
+  it('has no button when there is nothing to choose', async () => {
+    vi.mocked(api.startPlayback).mockResolvedValue({ ...sessionFixture('s1'), audio: [audioFixture(1, 'en')] });
+    openAt('/watch/movie/dune');
+    await start();
+    expect(screen.queryByRole('button', { name: 'Subtitles and audio' })).toBeNull();
   });
 });

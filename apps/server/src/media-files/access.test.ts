@@ -52,6 +52,16 @@ async function codeOf(promise: Promise<unknown>): Promise<string> {
 }
 
 describe('createMediaFileAccess', () => {
+  it('lists the files next to one, but only inside a root folder', async () => {
+    await mkdir(join(media, 'Show', 'Extras'));
+    await writeFile(join(media, 'Show', 'S01E01.en.srt'), '');
+    const access = accessTo(media);
+    const names = await access.filesBeside(join(media, 'Show', 'S01E01.mkv'));
+    expect(names.sort()).toEqual(['S01E01.en.srt', 'S01E01.mkv']);
+    const outside = access.filesBeside(join(base, 'media-private', 'secret.txt'));
+    await expect(codeOf(outside)).resolves.toBe('file_outside_root_folder');
+  });
+
   it('reads a part of an open file, in the turn of its root folder', async () => {
     const folders: string[] = [];
     let broken = false;

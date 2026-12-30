@@ -1,6 +1,13 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { PLAYBACK_NEXT_EPISODE_DTO, PLAYBACK_SESSION_DTO, PLAYBACK_START_REQUEST } from '@mediarr/shared';
+import {
+  PLAYBACK_CUES_DTO,
+  PLAYBACK_CUES_QUERY,
+  PLAYBACK_NEXT_EPISODE_DTO,
+  PLAYBACK_PREFERENCES,
+  PLAYBACK_SESSION_DTO,
+  PLAYBACK_START_REQUEST,
+} from '@mediarr/shared';
 import type { SessionData } from '../auth/sessions.js';
 import type { Logger } from '../lib/logger.js';
 import {
@@ -11,6 +18,7 @@ import {
 } from '../media-files/access.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
 import { ConversionError, type ConversionFile } from './conversions.js';
+import type { PlaybackPreferencesStore } from './preferences.js';
 import { sendFile } from './send-file.js';
 import {
   HLS_PLAYLIST,
@@ -20,6 +28,7 @@ import {
   type PlaybackService,
 } from './service.js';
 import type { PlaybackSessions, PlaybackStream } from './sessions.js';
+import { SubtitleError, type SubtitleReader } from './subtitles.js';
 
 /** How long a stream may go on after its user signed out or lost access. */
 const RECHECK_MS = 5_000;
@@ -30,6 +39,8 @@ export interface PlaybackRouteDeps {
   service: PlaybackService;
   sessions: PlaybackSessions;
   access: Pick<MediaFileAccess, 'open'>;
+  subtitles: SubtitleReader;
+  preferences: Pick<PlaybackPreferencesStore, 'update'>;
   mayOpenModule: ModuleAccess;
   logger: Pick<Logger, 'warn'>;
   recheckMs?: number;
@@ -40,7 +51,7 @@ const ID_SCHEMA = z.string().uuid();
 
 /** Playing titles (issue #606); for every signed-in user. No answer holds a path. */
 export function playbackRoutes(deps: PlaybackRouteDeps): Router {
-  const { service, sessions, access, mayOpenModule, logger } = deps;
+  const { service, sessions, access, subtitles, preferences, mayOpenModule, logger } = deps;
   const { recheckMs = RECHECK_MS, recheckTimeoutMs = RECHECK_TIMEOUT_MS } = deps;
   const router = Router();
 
@@ -95,6 +106,22 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
       res.json(PLAYBACK_NEXT_EPISODE_DTO.parse(await service.nextEpisode(id.data, user)));
     } catch (error) {
       respondError(req, res, next, error);
+    }
+  });
+
+  router.put('/preferences', async (req, res, next) => {
+    try {
+      const user = signedIn(req, res);
+      if (user === null) return;
+      const parsed = PLAYBACK_PREFERENCES.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      await preferences.update(user.userId, parsed.data);
+      res.status(204).end();
+    } catch (error) {
+      next(error);
     }
   });
 
@@ -222,6 +249,43 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
     }
   });
 
+  /** The text of subtitles, a piece at a time (issue #611). */
+  router.get('/sessions/:id/subtitles/:subtitlesId', async (req, res, next) => {
+    const user = signedIn(req, res);
+    if (user === null) return;
+    const query = PLAYBACK_CUES_QUERY.safeParse(req.query);
+    if (!query.success) {
+      res.status(400).json({ error: 'invalid_request' });
+      return;
+    }
+    const id = ID_SCHEMA.safeParse(req.params.id);
+    // It holds an open file for as long as it reads, so it counts as a stream.
+    const stream = id.success ? sessions.openStream(id.data, user.userId) : null;
+    const source = stream?.source.subtitles.get(req.params.subtitlesId);
+    if (stream === null || source === undefined) {
+      stream?.close();
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    res.on('close', stream.stop);
+    try {
+      if (!(await mayOpenModule(user, stream.source.moduleId))) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      const { fromMs } = query.data;
+      const answer = await subtitles.cues(stream.source, source, fromMs, stream.signal);
+      stream.signal.throwIfAborted();
+      res.set('Cache-Control', 'private, no-store').json(PLAYBACK_CUES_DTO.parse(answer));
+    } catch (error) {
+      if (res.destroyed) return;
+      if (stream.signal.aborted) res.status(404).json({ error: 'not_found' });
+      else respondError(req, res, next, error);
+    } finally {
+      stream.close();
+    }
+  });
+
   return router;
 }
 
@@ -249,6 +313,8 @@ function respondError(req: Request, res: Response, next: NextFunction, error: un
     res.status(503).json(mediaFileErrorBody(error, req.session?.role ?? 'user'));
   } else if (error instanceof ConversionError) {
     res.status(CONVERSION_STATUS[error.code]).json({ error: error.code });
+  } else if (error instanceof SubtitleError) {
+    res.status(409).json({ error: error.code });
   } else if (error instanceof ToolMissingError) {
     res.status(503).json({ error: error.code });
   } else {

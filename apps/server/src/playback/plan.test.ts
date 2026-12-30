@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlaybackFormat } from '@mediarr/shared';
-import type { AudioTrack, FileDetails, VideoTrack } from '../library-details/details.js';
+import type { AudioTrack, FileDetails, SubtitleTrack, VideoTrack } from '../library-details/details.js';
 import { comparePlans, nominalHeight, planPlayback, type Wishes } from './plan.js';
 
 const VIDEO: VideoTrack = {
@@ -99,6 +99,26 @@ describe('planPlayback', () => {
   it('does not convert Dolby Vision without a fallback, whose colors would be wrong', () => {
     const dolbyVision = { profile: 5, fallback: null };
     expect(plan({ video: { ...HEVC_4K, dolbyVision } }, SAFARI)).toBeNull();
+  });
+
+  it('packs the file anew for another audio track, which a browser cannot choose', () => {
+    const main = { ...SOUND, default: true };
+    const german = { ...SOUND, index: 2, language: 'ger' };
+    const file = details({ audio: [german, main] });
+    expect(planPlayback(file, 'matroska', CHROME, { audio: main })?.conversion).toBeNull();
+    expect(planPlayback(file, 'matroska', CHROME, { audio: german })?.conversion).toMatchObject({
+      picture: { height: null },
+      sound: { track: german, convert: false },
+    });
+    expect(planPlayback(file, 'matroska', { formats: CHROME.formats }, { audio: german })).toBeNull();
+  });
+
+  it('makes another picture to draw subtitles into it', () => {
+    const subtitles = { index: 3, codec: 'hdmv_pgs_subtitle' } as SubtitleTrack;
+    expect(planPlayback(details(), 'matroska', CHROME, { subtitles })).toMatchObject({
+      conversion: { picture: { height: 1080, subtitles }, sound: { convert: false } },
+      quality: { options: [1080, 720, 480], current: 1080 },
+    });
   });
 
   it('converts music, and films without sound', () => {

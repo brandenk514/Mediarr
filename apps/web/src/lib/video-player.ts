@@ -1,4 +1,8 @@
-import { DEFAULT_CONVERTED_HEIGHT, type PlaybackSessionDto } from '@mediarr/shared';
+import {
+  DEFAULT_CONVERTED_HEIGHT,
+  type PlaybackPreferences,
+  type PlaybackSessionDto,
+} from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { errorCode } from './error-text';
 import { storedMaxHeight, storeMaxHeight } from './device-quality';
@@ -6,6 +10,7 @@ import { release, takeOver } from './now-playing';
 import { playableAudioFormats, playableVideoFormats } from './playback-formats';
 import { loadSegments, playableSegments } from './segment-stream';
 import { recordedNow } from './server-clock';
+import { createSubtitles } from './subtitles';
 import { UnplayableError } from './unplayable-error';
 
 /**
@@ -60,6 +65,16 @@ export interface VideoState {
   quality: PlaybackSessionDto['quality'] | null;
   /** The server makes another picture while it plays, which may take it too long. */
   isConverted: boolean;
+  /** Empty until the server has answered. */
+  audio: PlaybackSessionDto['audio'];
+  subtitles: PlaybackSessionDto['subtitles'];
+  /** What the user picked shows here at once, also before it is there. */
+  selection: PlaybackSessionDto['selection'];
+  /** What the subtitles say now, unless they are part of the picture. */
+  subtitleTexts: string[];
+  subtitlesFailed: boolean;
+  /** Below zero when they come earlier than the file says. */
+  subtitleDelayMs: number;
   error: unknown;
 }
 
@@ -73,6 +88,12 @@ export interface VideoPlayer {
   skip(ms: number): void;
   /** One of `VideoState.quality`, kept for the titles after this one. */
   setMaxHeight(height: number | null): void;
+  /** By `index`. The language is kept for the titles after this one. */
+  setAudio(index: number): void;
+  /** By `id`, null for none; the language is kept too. */
+  setSubtitles(id: string | null): void;
+  /** Shows them later by so much, or earlier; for this title only. */
+  shiftSubtitles(ms: number): void;
   retry(): void;
   /** Stops everything. The promise settles once the position is saved, or can't be. */
   close(): Promise<void>;
@@ -120,6 +141,12 @@ export function createVideoPlayer(
     durationMs: null,
     quality: null,
     isConverted: false,
+    audio: [],
+    subtitles: [],
+    selection: { audio: null, subtitles: null, forcedSubtitles: null },
+    subtitleTexts: [],
+    subtitlesFailed: false,
+    subtitleDelayMs: 0,
     error: null,
   };
   let session: PlaybackSessionDto | null = null;
@@ -135,6 +162,12 @@ export function createVideoPlayer(
   /** Takes the stream out of the video. */
   let detach = () => {};
   let maxHeight = storedMaxHeight();
+  /** What the user picked for this title. Without it, the server goes by the titles before. */
+  let picked: { audio?: number; subtitles?: string | null } = {};
+  /** The file that `picked` is about, as far as the server has told. */
+  let fileId: string | null = null;
+  /** The last pick, until the server has a stream with it. */
+  let newPick: { before: typeof picked; preferences: PlaybackPreferences | null } | null = null;
   /** The browser broke on what it said it can play, so the server converts everything. */
   let isCautious = false;
   /** Counts the attempts to open the title; only the last one matters. */
@@ -163,6 +196,28 @@ export function createVideoPlayer(
   function change(changes: Partial<VideoState>): void {
     state = { ...state, ...changes };
     if (!isClosed) onChange(state);
+  }
+
+  const subtitles = createSubtitles(video, ({ texts, hasFailed }) =>
+    change({ subtitleTexts: texts, subtitlesFailed: hasFailed }),
+  );
+
+  /** The subtitles on the screen; without any, those for foreign speech. */
+  function shownSubtitles(): PlaybackSessionDto['subtitles'][number] | undefined {
+    const id = state.selection.subtitles ?? state.selection.forcedSubtitles;
+    return state.subtitles.find((track) => track.id === id);
+  }
+
+  function showSubtitles(): void {
+    const shown = shownSubtitles();
+    if (session === null) return;
+    const isText = shown !== undefined && !shown.isPicture;
+    subtitles.show(isText ? { sessionId: session.id, fileId: session.fileId, id: shown.id } : null, offsetMs());
+  }
+
+  function savePreferences(preferences: PlaybackPreferences | null): void {
+    // The next title then starts with the ones from before, which is no reason to stop this one.
+    if (preferences !== null) api.savePlaybackPreferences(preferences).catch(() => undefined);
   }
 
   /** The server is told with the next request, so that it never has both at once. */
@@ -224,6 +279,9 @@ export function createVideoPlayer(
   function fail(error: unknown): void {
     window.clearTimeout(stallTimer);
     void endSession();
+    // It played with what there was before, and does so again with `retry`.
+    if (newPick !== null) picked = newPick.before;
+    newPick = null;
     change({ phase: 'failed', isWaiting: false, error });
     // It would go on behind the message with what it has loaded.
     unload();
@@ -242,6 +300,8 @@ export function createVideoPlayer(
             segments,
           }),
       maxHeight,
+      ...picked,
+      ...(fileId !== null && { fileId }),
       positionMs: state.positionMs,
       replaces: oldSessionId,
     });
@@ -311,9 +371,21 @@ export function createVideoPlayer(
         durationMs: started.durationMs,
         quality: started.quality,
         isConverted: started.conversion?.picture ?? false,
+        audio: started.audio,
+        subtitles: started.subtitles,
+        selection: started.selection,
         error: null,
       });
+      savePreferences(newPick?.preferences ?? null);
+      newPick = null;
+      // The title got another file, where the numbers are about other tracks.
+      if (fileId !== null && fileId !== started.fileId) {
+        picked = picked.subtitles === null ? { subtitles: null } : {};
+      }
+      fileId = started.fileId;
       load(started);
+      subtitles.follow(state.positionMs ?? 0);
+      showSubtitles();
       watchStall();
     } catch (error) {
       if (isOutdated()) return;
@@ -494,6 +566,7 @@ export function createVideoPlayer(
           retries = 0;
         }
         change({ positionMs });
+        subtitles.follow(positionMs);
       },
     ],
     [
@@ -619,11 +692,26 @@ export function createVideoPlayer(
   function seek(positionMs: number): void {
     const target = Math.min(Math.max(positionMs, 0), state.durationMs ?? Infinity);
     change({ positionMs: Math.round(target), hasEnded: false });
+    subtitles.follow(state.positionMs ?? 0);
     const isConversion = (session?.conversion ?? null) !== null;
     if (isConversion && !(isReady() && hasLoaded(target))) moveSoon();
     else if (isReady()) video.currentTime = (target - offsetMs()) / 1000;
     // Only this one spot may be damaged.
     else if (state.phase === 'failed' && state.error instanceof UnplayableError) retry();
+  }
+
+  /** Starts the title again with another pick, from where the user is. */
+  function openWith(pick: typeof picked, preferences: PlaybackPreferences | null): void {
+    // Several in a row fall back on what played last.
+    newPick = {
+      before: newPick?.before ?? picked,
+      preferences:
+        preferences === null && newPick === null
+          ? null
+          : { ...newPick?.preferences, ...preferences },
+    };
+    picked = { ...picked, ...pick };
+    void open();
   }
 
   return {
@@ -646,9 +734,41 @@ export function createVideoPlayer(
       storeMaxHeight(maxHeight);
       void open();
     },
+    setAudio(index) {
+      const track = state.audio.find((one) => one.index === index);
+      if (track === undefined || index === state.selection.audio) return;
+      change({ selection: { ...state.selection, audio: index } });
+      const { language, audioDescription, commentary } = track;
+      // Nobody wants the commentary of every film.
+      openWith({ audio: index }, commentary ? null : { audio: { language, audioDescription } });
+    },
+    setSubtitles(id) {
+      const track = state.subtitles.find((one) => one.id === id);
+      if ((id !== null && track === undefined) || id === state.selection.subtitles) return;
+      const before = shownSubtitles();
+      change({ selection: { ...state.selection, subtitles: id } });
+      let preferences: PlaybackPreferences | null = { subtitles: null };
+      if (track !== undefined) {
+        const { language, forced, hearingImpaired, commentary } = track;
+        preferences = commentary ? null : { subtitles: { language, forced, hearingImpaired } };
+      }
+      const isDrawn = before?.isPicture || shownSubtitles()?.isPicture;
+      if (isDrawn || session === null) {
+        openWith({ subtitles: id }, preferences);
+        return;
+      }
+      picked = { ...picked, subtitles: id };
+      savePreferences(preferences);
+      showSubtitles();
+    },
+    shiftSubtitles(ms) {
+      change({ subtitleDelayMs: state.subtitleDelayMs + ms });
+      subtitles.setDelay(state.subtitleDelayMs);
+    },
     retry,
     async close() {
       isClosed = true;
+      subtitles.close();
       window.clearInterval(saveTimer);
       window.clearTimeout(retryTimer);
       window.clearTimeout(stallTimer);

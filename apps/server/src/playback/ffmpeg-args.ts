@@ -1,4 +1,4 @@
-import type { VideoTrack } from '../library-details/details.js';
+import type { SubtitleTrack, VideoTrack } from '../library-details/details.js';
 import { INPUT_FILE, INPUT_LIMITS } from '../media-files/tool-input.js';
 import type { ConversionPlan } from './plan.js';
 
@@ -38,7 +38,36 @@ function toNormalColors({ hdr, dolbyVision }: VideoTrack): string[] {
   ];
 }
 
-function pictureArgs(track: VideoTrack, height: number): string[] {
+/** Goes with DVDs, whose pictures have pixels that are not square. */
+const SUBTITLES_LIKE_THE_PICTURE = ['dvb_subtitle', 'dvd_subtitle', 'xsub'];
+
+/**
+ * Draws subtitles that are pictures (issue #611). They were made for the whole
+ * screen, and black bars may have been cut off the video since, so they are as
+ * wide as the video and end where it ends.
+ */
+function withSubtitles(
+  { track, subtitles }: { track: VideoTrack; subtitles: SubtitleTrack },
+  filters: string,
+  width: number,
+  height: number,
+): string {
+  const video = `[0:${track.index}]`;
+  const own = `[0:${subtitles.index}]`;
+  const overlay = 'overlay=x=(W-w)/2:y=H-h:eof_action=pass:format=yuv420';
+  const [ownWidth, ownHeight] = [track.width ?? 1920, track.height ?? 1080];
+  if (SUBTITLES_LIKE_THE_PICTURE.includes(subtitles.codec ?? '')) {
+    return `${own}scale=w=${ownWidth}:h=-2[s];${video}[s]${overlay}[p];[p]${filters}[v]`;
+  }
+  const share = Math.min(1, width / ownWidth, height / ownHeight);
+  const shownWidth = Math.max(2, Math.round((ownWidth * share) / 2) * 2);
+  return (
+    `${video}${filters}[p];${own}scale=w=${shownWidth}:h=-2[s];` +
+    `[p][s]${overlay},format=yuv420p[v]`
+  );
+}
+
+function pictureArgs(track: VideoTrack, height: number, subtitles: SubtitleTrack | null): string[] {
   const width = Math.round((height * 16) / 9);
   // Square pixels, which DVDs do not have, and never larger than it is.
   const share = `min(1,min(${width}/(iw*sar),${height}/ih))`;
@@ -50,9 +79,14 @@ function pictureArgs(track: VideoTrack, height: number): string[] {
     'setsar=1',
     ...toNormalColors(track),
     'format=yuv420p',
-  ];
+  ].join(',');
   return [
-    ...['-vf', filters.join(',')],
+    ...(subtitles === null
+      ? ['-map', `0:${track.index}`, '-vf', filters]
+      : [
+          ...['-filter_complex', withSubtitles({ track, subtitles }, filters, width, height)],
+          ...['-map', '[v]'],
+        ]),
     ...['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-crf', '22'],
     ...['-maxrate', `${kilobits}k`, '-bufsize', `${kilobits * 2}k`],
     // A segment can only begin with a whole picture.
@@ -90,20 +124,22 @@ export function conversionArgs({ picture, sound }: ConversionPlan, positionMs: n
     ...(keepsPicture ? ['-noaccurate_seek'] : []),
     ...['-ss', seconds(positionMs)],
     ...INPUT_FILE,
-    ...(picture === null ? [] : ['-map', `0:${picture.track.index}`]),
-    ...(sound === null ? [] : ['-map', `0:${sound.track.index}`]),
-    ...['-map_metadata', '-1', '-map_chapters', '-1'],
     ...(picture === null
       ? []
       : picture.height === null
         ? // Safari plays HEVC under this name only.
-          ['-c:v', 'copy', ...(picture.track.codec === 'hevc' ? ['-tag:v', 'hvc1'] : [])]
-        : pictureArgs(picture.track, picture.height)),
+          [
+            ...['-map', `0:${picture.track.index}`, '-c:v', 'copy'],
+            ...(picture.track.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
+          ]
+        : pictureArgs(picture.track, picture.height, picture.subtitles)),
+    ...(sound === null ? [] : ['-map', `0:${sound.track.index}`]),
     ...(sound === null
       ? []
       : sound.convert
         ? soundArgs(sound.track.channels)
         : copiedSoundArgs(sound.track.codec, keepsPicture)),
+    ...['-map_metadata', '-1', '-map_chapters', '-1'],
     ...['-f', 'hls', '-hls_time', String(SEGMENT_SECONDS), '-hls_list_size', '0'],
     ...['-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', INIT_FILE],
     ...['-hls_segment_filename', '%d.m4s'],
@@ -154,4 +190,30 @@ export function parseFirstTimes(output: string): FirstTimes | null {
     return null;
   }
   return { pictureMs, startMs: Math.max(0, startMs) };
+}
+
+/**
+ * Asks for the text of subtitles from a place on (issue #611), as ASS on its
+ * output. What is on its standard error is for `timeOfPicture`.
+ */
+export function subtitleArgs(index: number, videoIndex: number, fromMs: number): string[] {
+  return [
+    ...QUIET,
+    ...INPUT_LIMITS,
+    ...['-copyts', '-start_at_zero', '-noaccurate_seek', '-ss', seconds(fromMs)],
+    ...INPUT_FILE,
+    ...['-map', `0:${index}`, '-c:s', 'ass', '-f', 'ass', 'pipe:1'],
+    ...['-map', `0:${videoIndex}`, '-c:v', 'copy', '-f', 'framecrc', 'pipe:2'],
+  ];
+}
+
+/** Reads one line after the other; for each picture, says when it comes. */
+export function timeOfPicture(): (line: string) => number | null {
+  let unit: number | null = null;
+  return (line) => {
+    const [, over, under] = /^#tb 0: (\d+)\/(\d+)$/.exec(line) ?? [];
+    if (over !== undefined) unit = (Number(over) * 1000) / Number(under);
+    const [, decoded] = /^0,\s*(-?\d+),/.exec(line) ?? [];
+    return decoded === undefined || unit === null ? null : Number(decoded) * unit;
+  };
 }
