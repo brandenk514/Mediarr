@@ -28,7 +28,7 @@ import {
   toMusicArtistDto,
   toMusicLibraryAlbumDto,
   toMusicLibraryArtistDto,
-  toMusicTrackDto,
+  toMusicAlbumTrackDto,
   toMusicWantedTrackDto,
   type MusicLibraryStore,
 } from './library/store.js';
@@ -99,6 +99,7 @@ export {
   toMusicAlbumDto,
   toMusicArtistDto,
   toMusicLibraryAlbumDto,
+  toMusicAlbumTrackDto,
   toMusicTrackDto,
   toMusicWantedTrackDto,
   type MusicAlbumLibraryRow,
@@ -290,7 +291,7 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
             album: toMusicAlbumDto(detail.album),
             artistName: detail.artistName,
             qualityProfileName: detail.qualityProfileName,
-            tracks: detail.tracks.map(toMusicTrackDto),
+            tracks: detail.tracks.map(toMusicAlbumTrackDto),
           }),
         );
       });

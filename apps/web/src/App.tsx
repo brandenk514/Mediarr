@@ -8,6 +8,7 @@ import {
   useLocation,
   useNavigationType,
 } from 'react-router-dom';
+import { AudioPlayerProvider } from './components/AudioPlayer';
 import { ToastProvider } from './components/Toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApiError } from './lib/api';
@@ -162,7 +163,9 @@ export default function App() {
                 element={
                   <RequireAuth>
                     <ToastProvider>
-                      <Pages />
+                      <AudioPlayerProvider>
+                        <Pages />
+                      </AudioPlayerProvider>
                     </ToastProvider>
                   </RequireAuth>
                 }

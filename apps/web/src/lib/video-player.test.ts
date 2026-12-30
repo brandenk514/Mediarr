@@ -568,7 +568,9 @@ describe('the player after this one', () => {
   const next = () => {
     const first = player;
     void first.close();
-    player = createVideoPlayer(video, { type: 'movie', id: 'm2' }, (now) => (state = now), first.released());
+    player = createVideoPlayer(video, { type: 'movie', id: 'm2' }, (now) => (state = now), {
+      before: first.released(),
+    });
   };
 
   it('asks for its title once the session before has ended', async () => {

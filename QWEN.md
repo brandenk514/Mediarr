@@ -113,6 +113,14 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   `released` of the one before, whose conversion takes up room until then.
   Link to the player with `PlayLink`. Every player calls
   `takeOver` of `lib/now-playing.ts` when it starts, so that only one plays.
+- **Music player (#613)**: `lib/audio-player.ts` is the queue. It plays each item
+  with `createVideoPlayer` and loads the next one ahead in a second `<audio>`.
+  `AudioPlayerProvider` holds it around all pages; reach it with `useAudio` and
+  `useAudioState` of `lib/audio.ts`. An open `<dialog>` makes the page behind it
+  inert, so `Dialog` draws an `AudioBar` of its own. What sticks to the bottom of
+  the window leaves room with `var(--audio-bar)`. A track can be played when
+  `canPlay` is true, which takes a `library_file_id`. For audiobooks and podcasts,
+  add a `type` to `AudioItem` and `AudioList`.
 - **Progress (#607)**: `apps/server/src/progress/` holds what each user watched
   and read, under `/api/v1/progress`. The rules for one title are in `rules.ts`;
   what to continue is SQL in `store.ts`. A row belongs to a title, never to a

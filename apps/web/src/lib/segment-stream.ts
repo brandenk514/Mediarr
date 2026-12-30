@@ -16,7 +16,7 @@ function mediaSource(): MediaSourceType | undefined {
 }
 
 /** What can be in the segments. Null when this browser cannot play any. */
-export function playableSegments(video: HTMLVideoElement): NonNullable<PlaybackStartRequest['segments']> | null {
+export function playableSegments(video: HTMLMediaElement): NonNullable<PlaybackStartRequest['segments']> | null {
   const source = mediaSource();
   if (source !== undefined) return playableCodecs((type) => source.isTypeSupported(type));
   if (video.canPlayType('application/vnd.apple.mpegurl') === '') return null;
@@ -36,7 +36,7 @@ const PLAYLIST_POLICY = {
 /** So close to its end, a browser waits for more. */
 const RUN_OUT_SECONDS = 0.5;
 
-function hasRunOut({ buffered, currentTime }: HTMLVideoElement): boolean {
+function hasRunOut({ buffered, currentTime }: HTMLMediaElement): boolean {
   for (let index = 0; index < buffered.length; index += 1) {
     // Streams begin a moment after 0, so a place just before counts as well.
     const isIn = currentTime >= buffered.start(index) - RUN_OUT_SECONDS;
@@ -46,7 +46,7 @@ function hasRunOut({ buffered, currentTime }: HTMLVideoElement): boolean {
 }
 
 /** Calls `then` once the video has played what it has loaded. Returns how to stop that. */
-function whenRunOut(video: HTMLVideoElement, then: () => void): () => void {
+function whenRunOut(video: HTMLMediaElement, then: () => void): () => void {
   const events = ['timeupdate', 'waiting', 'ended'];
   const stop = () => {
     for (const event of events) video.removeEventListener(event, check);
@@ -67,7 +67,7 @@ function whenRunOut(video: HTMLVideoElement, then: () => void): () => void {
  * The returned function takes the stream out again.
  */
 export function loadSegments(
-  video: HTMLVideoElement,
+  video: HTMLMediaElement,
   url: string,
   startSeconds: number,
   onFail: () => void,
