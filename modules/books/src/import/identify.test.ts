@@ -14,7 +14,12 @@ import {
   type BookFileEvidence,
   type BookIdentifyDeps,
 } from './identify.js';
-import { foldAuthorName, type BookIdentifyStore } from './identify-store.js';
+import {
+  foldAuthorName,
+  matchAuthorByFold,
+  turnPlacedName,
+  type BookIdentifyStore,
+} from './identify-store.js';
 import type { BookEditionFileLinkWrite, BookRefByIsbn } from './store.js';
 
 /**
@@ -170,12 +175,8 @@ function fakeStore(
       if (placed.length === 1) {
         return placed[0] ?? null;
       }
-      // The real store's folded comparison (#643 review): dots, spacing
-      // and "Last, First" are one author — a lone folded match wins, and
-      // a tie stays null, never a coin flip.
-      const folded = foldAuthorName(name);
-      const foldedMatches = full.authors.filter((author) => foldAuthorName(author.name) === folded);
-      return foldedMatches.length === 1 ? (foldedMatches[0] ?? null) : null;
+      // The real store's folded comparison (#643 review).
+      return matchAuthorByFold(full.authors, name);
     },
     async createAuthor(row) {
       const author: FakeAuthor = { id: createdAuthorId(), name: row.name, key: null };
@@ -1204,6 +1205,59 @@ describe('identifyBookFile — step 5: the OpenLibrary search', () => {
     });
   });
 
+  it('takes a "Last, First" claim to the author the fold names (#707 second review, point 2)', async () => {
+    // #707 second review: "Herbert, Frank" without an ISBN matched nothing —
+    // scaleHits compared with the title fold, which reads the comma as two
+    // names. The author fold reads them as one, and the hit stands: the
+    // book is born under the tracked author's name, no second author made.
+    // #713 review, point 2: the search asks for the turned-around name —
+    // the index reads a quoted phrase as written, and "Herbert, Frank" in
+    // the other order may find nothing there.
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'Frank Herbert', key: null }],
+    });
+    const provider = fakeProvider({
+      searchBooks: vi.fn(async () => [hit({ workKey: '/works/OL1W' })]),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        sidecar: details({ title: 'Dune', authors: ['Herbert, Frank'] }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Frank Herbert"');
+    // The tracked author stands; the book is born under his name.
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.books[0]).toMatchObject({
+      authorId: 'author-1',
+      title: 'Dune',
+      year: 1965,
+      workKey: '/works/OL1W',
+    });
+  });
+
+  it('saves a new author under the name the search result gives (#713 review, point 2)', async () => {
+    // #713 review: the file's "Herbert, Frank" claim was saved as the new
+    // author's name — a row no lookup of its own finds. The search asks
+    // for the turned-around name, and the row is born under the result's
+    // own spelling.
+    const store = fakeStore();
+    const provider = fakeProvider({
+      searchBooks: vi.fn(async () => [hit({ workKey: '/works/OL1W' })]),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        sidecar: details({ title: 'Dune', authors: ['Herbert, Frank'] }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Frank Herbert"');
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.authors[0]?.name).toBe('Frank Herbert');
+  });
+
   it('breaks hit years the way the shared rule does — the same year wins', async () => {
     const store = fakeStore();
     const provider = fakeProvider({
@@ -1442,8 +1496,144 @@ describe('foldAuthorName (#643 review: one author, many spellings)', () => {
   it('lowercases and collapses, and swaps only a full "Last, First"', () => {
     expect(foldAuthorName('Frank Herbert')).toBe('frank herbert');
     expect(foldAuthorName('  Frank   Herbert ')).toBe('frank herbert');
-    // A comma with nothing on one side is no swap — the name stays as written.
-    expect(foldAuthorName('Dune,')).toBe('dune,');
+    // A comma with nothing on one side is no swap — the name stays as
+    // written, and the fold leaves its comma no more than the title fold.
+    expect(foldAuthorName('Dune,')).toBe('dune');
+  });
+
+  it('folds the accents, apostrophes and hyphens the title fold evened out (#713 review, point 1)', () => {
+    // #713 review: the fold that reads the comma stopped even out what
+    // the title fold did — these EPUBs identified on main and ended as
+    // no_clear_match here. The fold is the placement turn-around and then
+    // the title fold, so both spellings land on one name.
+    expect(foldAuthorName('Gabriel Garcia Marquez')).toBe(foldAuthorName('Gabriel García Márquez'));
+    expect(foldAuthorName("Tim O'Brien")).toBe(foldAuthorName('Tim O’Brien'));
+    expect(foldAuthorName('Jean Paul Sartre')).toBe(foldAuthorName('Jean-Paul Sartre'));
+  });
+});
+
+describe('turnPlacedName (#713 review, point 2)', () => {
+  it('turns "Last, First" around and leaves every other spelling as written', () => {
+    // The search asks for the turned-around name: a quoted phrase the
+    // index reads in the other order may find nothing, and the turned
+    // name does not depend on that.
+    expect(turnPlacedName('Herbert, Frank')).toBe('Frank Herbert');
+    expect(turnPlacedName('  Herbert, Frank  ')).toBe('Frank Herbert');
+    expect(turnPlacedName('Frank Herbert')).toBe('Frank Herbert');
+    expect(turnPlacedName('J.R.R. Tolkien')).toBe('J.R.R. Tolkien');
+    // A comma with nothing on one side is no placement.
+    expect(turnPlacedName('Dune,')).toBe('Dune,');
+    expect(turnPlacedName('')).toBe('');
+  });
+
+  it('does not take a suffix for a first name', () => {
+    for (const name of [
+      'Martin Luther King, Jr.',
+      'William Strunk, Jr',
+      'Henry Louis Gates, III',
+      'Oliver Sacks, M.D.',
+      'Jane Roe, PhD',
+    ]) {
+      expect(turnPlacedName(name)).toBe(name);
+    }
+    expect(foldAuthorName('Martin Luther King, Jr.')).toBe(foldAuthorName('Martin Luther King Jr.'));
+    // Behind a last name alone, "M.D." is a pair of initials.
+    expect(turnPlacedName('Smith, M.D.')).toBe('M.D. Smith');
+    // Both at once: the name turns around and the suffix stays last.
+    expect(turnPlacedName('King, Martin Luther, Jr.')).toBe('Martin Luther King Jr.');
+  });
+});
+
+describe('matchAuthorByFold', () => {
+  const plain = { name: 'Gabriel Garcia Marquez' };
+  const accented = { name: 'Gabriel García Márquez' };
+
+  it('takes the only author the fold names', () => {
+    expect(matchAuthorByFold([accented], 'Garcia Marquez, Gabriel')).toBe(accented);
+    expect(matchAuthorByFold([accented], 'Frank Herbert')).toBeNull();
+  });
+
+  it('settles a tie by the spelling, and says so when it cannot', () => {
+    const rows = [plain, accented];
+    expect(matchAuthorByFold(rows, 'Garcia Marquez, Gabriel')).toBe(plain);
+    expect(matchAuthorByFold(rows, 'García Márquez, Gabriel')).toBe(accented);
+    expect(matchAuthorByFold(rows, 'Gabriel García Marquez')).toBe('tied');
+  });
+
+  it('matches nobody for a name that folds to nothing', () => {
+    expect(matchAuthorByFold([{ name: '????????' }], '???? ??????')).toBeNull();
+  });
+});
+
+describe('identifyBookFile — author names that are unreadable, tied or carry a suffix', () => {
+  const edition = {
+    editionKey: 'OL9M',
+    title: 'Another Book',
+    publishDate: '1990',
+    publishers: [],
+    isbn10: [],
+    isbn13: ['9780441013593'],
+    coverImageUrl: null,
+    workKey: null,
+    authors: [],
+  };
+
+  it('does not put a book under another unreadable author', async () => {
+    const store = fakeStore({ authors: [{ id: 'author-1', name: '????????', key: null }] });
+    const provider = fakeProvider({ getEditionByIsbn: vi.fn(async () => edition) });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ sidecar: details({ authors: ['???? ??????'], isbn13: '9780441013593' }) }),
+    );
+    expect(outcome).toMatchObject({ outcome: 'linked', created: true });
+    expect(store.state.books[0]?.authorId).not.toBe('author-1');
+    expect(store.state.authors).toHaveLength(2);
+  });
+
+  it('creates nothing beside authors it cannot tell apart', async () => {
+    const store = fakeStore({
+      authors: [
+        { id: 'author-1', name: 'Gabriel Garcia Marquez', key: null },
+        { id: 'author-2', name: 'Gabriel García Márquez', key: null },
+      ],
+    });
+    const provider = fakeProvider({ getEditionByIsbn: vi.fn(async () => edition) });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        sidecar: details({
+          title: 'Another Book',
+          authors: ['Gabriel García Marquez'],
+          isbn13: '9780441013593',
+        }),
+      }),
+    );
+    expect(outcome).toMatchObject({ outcome: 'unidentified', reason: 'no_clear_match' });
+    expect(store.state.authors).toHaveLength(2);
+    expect(store.state.books).toHaveLength(0);
+  });
+
+  it('finds "Martin Luther King, Jr." in the search', async () => {
+    const store = fakeStore();
+    const provider = fakeProvider({
+      searchBooks: vi.fn(async () => [
+        hit({
+          title: 'Strength to Love',
+          authorNames: ['Martin Luther King Jr.'],
+          workKey: 'OL7W',
+        }),
+      ]),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        sidecar: details({ title: 'Strength to Love', authors: ['Martin Luther King, Jr.'] }),
+      }),
+    );
+    expect(outcome).toMatchObject({ outcome: 'linked', created: true });
+    expect(provider.searchBooks).toHaveBeenCalledWith(
+      'title:"Strength to Love" author:"Martin Luther King, Jr."',
+    );
   });
 });
 
@@ -1720,7 +1910,7 @@ describe('identifyBookFile — #643 review: the PDF path gets its turn', () => {
     expect(provider.searchBooks).toHaveBeenCalledWith('title:"dune_final" author:"Administrator"');
   });
 
-  it('keeps the first answer when the retry waits on the provider', async () => {
+  it('lets a waiting retry stand, so the file waits for the next run', async () => {
     let searches = 0;
     const store = fakeStore();
     const searchBooks = vi.fn(async (): Promise<BookMetadataSearchHit[]> => {
@@ -1739,9 +1929,12 @@ describe('identifyBookFile — #643 review: the PDF path gets its turn', () => {
         file: details({ title: 'dune_final', authors: ['Administrator'], source: 'pdf' }),
       }),
     );
-    // The retry waited on the provider: the first pass's settled answer
-    // stands — a waiting retry never overrides it.
-    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
+    // The retry waited on the provider, and so the file waits (#707 second
+    // review, point 3): recording the first pass's no_clear_match would
+    // settle the file for good — later runs never look at it again — while
+    // the path's turn was only cut short by an outage. The file keeps
+    // waiting, and the next run gives the path its turn.
+    expect(outcome).toEqual({ outcome: 'waiting', reason: 'unreachable' });
     expect(searches).toBe(2);
   });
 

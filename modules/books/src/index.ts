@@ -78,6 +78,7 @@ export {
 } from './import/identify.js';
 export {
   createBookIdentifyStore,
+  foldAuthorName,
   type BookEditionFileRow,
   type BookIdentifyStore,
 } from './import/identify-store.js';
@@ -102,6 +103,7 @@ export {
   type PdfDetails,
 } from './reading/pdf.js';
 export {
+  bookFileStem,
   parseBookFormat,
   parseBookPath,
   parseBookQuality,

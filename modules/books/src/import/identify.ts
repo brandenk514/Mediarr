@@ -13,7 +13,7 @@ import {
   type BooksMetadataProvider,
 } from '../metadata/types.js';
 import { parseBookFormat, parseBookPath, parseBookQuality } from './filename.js';
-import type { BookIdentifyStore } from './identify-store.js';
+import { foldAuthorName, turnPlacedName, type BookIdentifyStore } from './identify-store.js';
 import { resolveByTitle } from './link.js';
 import type { BookRow } from './store.js';
 
@@ -250,7 +250,10 @@ function searchQuery(title: string, author: string): string {
  * A search hit scored under the fold (#643): the shared clear-match rule
  * compares titles as given, so the fold is applied here — and the author
  * filter is #643's own: the hit's title must fold to the claim's AND one
- * of its author names must fold to the claimed author's.
+ * of its author names must name the claimed author. Authors fold with
+ * foldAuthorName, the fold the library's own author lookup uses (#707
+ * second review, point 2): "Herbert, Frank" and "Frank Herbert" are one
+ * author, and a title fold reads their comma as two names.
  */
 interface ScaledHit {
   title: string;
@@ -264,11 +267,15 @@ function scaleHits(
   foldedAuthor: string,
 ): ScaledHit[] {
   const scaled: ScaledHit[] = [];
+  if (foldedAuthor === '') {
+    // "????" folds to nothing: it names nobody, so no hit carries it.
+    return scaled;
+  }
   for (const hit of hits) {
     if (foldTitle(hit.title) !== foldedTitle) {
       continue;
     }
-    if (!hit.authorNames.some((name) => foldTitle(name) === foldedAuthor)) {
+    if (!hit.authorNames.some((name) => foldAuthorName(name) === foldedAuthor)) {
       continue;
     }
     scaled.push({ title: foldedTitle, year: hit.firstPublishYear, hit });
@@ -307,8 +314,8 @@ async function settleLink(
 
 /**
  * What the look-before-create answered (#643 review): the book was born
- * here, the library already tracks it, or the titles under the author tie
- * and the caller's rules go on.
+ * here, the library already tracks it, or the author or the titles under it
+ * tie and the caller's rules go on.
  */
 type AuthorAndBook =
   | { kind: 'created'; book: BookRow }
@@ -347,7 +354,13 @@ async function createAuthorAndBook(
     }
   }
   if (author === null) {
-    author = await store.findAuthorByName(authorName);
+    const byName = await store.findAuthorByName(authorName);
+    if (byName === 'tied') {
+      // The library tracks this author more than once: one more row would
+      // only add to that. A person chooses.
+      return { kind: 'ambiguous' };
+    }
+    author = byName;
   }
   if (author === null) {
     author = await store.createAuthor({ name: authorName });
@@ -456,8 +469,7 @@ export async function identifyBookFile(
   // Dune.epub in "Frank Herbert/Dune (1965)/" names nothing, while the
   // path names the book. When a PDF's details led to no match and no
   // sidecar spoke, the path gets its turn before the file is given up on:
-  // two formats in one folder become one book. A retry that waits on the
-  // provider keeps the first pass's settled answer.
+  // two formats in one folder become one book.
   if (
     outcome.outcome === 'unidentified' &&
     outcome.reason === 'no_clear_match' &&
@@ -466,11 +478,14 @@ export async function identifyBookFile(
   ) {
     const pathOnly: BookFileEvidence = { ...evidence, sidecar: null, file: null };
     const retry = await identifyWith(deps, pathOnly, readIdentity(pathOnly));
-    if (retry.outcome === 'linked' || retry.outcome === 'unidentified') {
-      // The path's answer — a link, or guesses from the file's own folder
-      // and name — replaces the container's dead end (#645's candidates).
-      return retry;
-    }
+    // The path's answer — a link, or guesses from the file's own folder
+    // and name — replaces the container's dead end (#645's candidates).
+    // A retry that waits on the provider waits too (#707 second review,
+    // point 3): recording the first pass's no_clear_match would settle the
+    // file for good — later runs never look at it again — while the path's
+    // turn was only cut short by an outage. The file keeps waiting, and
+    // the next run gives the path its turn.
+    return retry;
   }
   return outcome;
 }
@@ -565,7 +580,7 @@ async function identifyWith(
   const trackedRows: BookRow[] = [];
   for (const authorName of identity.authors) {
     const author = await store.findAuthorByName(authorName);
-    if (author === null) {
+    if (author === null || author === 'tied') {
       continue;
     }
     const titleMatches = await store.findBooksByTitle(author.id, title);
@@ -588,8 +603,12 @@ async function identifyWith(
   const authorName = identity.authors[0] ?? null;
   const searchedHits: BookMetadataSearchHit[] = [];
   if (authorName !== null) {
+    // The search asks for the author turned around (#713 review, point 2):
+    // "Herbert, Frank" is sent as "Frank Herbert" — a quoted phrase the
+    // index reads in the other order may find nothing, and the turned
+    // name does not depend on that.
     const search = await providerCall(() =>
-      provider.searchBooks(searchQuery(title, authorName)),
+      provider.searchBooks(searchQuery(title, turnPlacedName(authorName))),
     );
     if ('waiting' in search) {
       return { outcome: 'waiting', reason: search.waiting };
@@ -597,7 +616,7 @@ async function identifyWith(
     const hits = search.value ?? [];
     searchedHits.push(...hits);
     const foldedTitle = foldTitle(title);
-    const foldedAuthor = foldTitle(authorName);
+    const foldedAuthor = foldAuthorName(authorName);
     const scaled = scaleHits(hits, foldedTitle, foldedAuthor);
     // The edition's year must not rule out the only match by title and
     // author (#643 review): the clear-match rule's year tiebreak exists to
@@ -636,9 +655,14 @@ async function identifyWith(
           ].slice(0, MAX_CANDIDATES),
         };
       }
+      // The author the row is born under is the search result's own name
+      // (#713 review, point 2): the file may claim "Herbert, Frank", and a
+      // row saved as such is a name no lookup of its own finds.
+      const hitAuthor =
+        hit.authorNames.find((name) => foldAuthorName(name) === foldedAuthor) ?? authorName;
       const settled = await createAuthorAndBook(
         store,
-        authorName,
+        hitAuthor,
         null,
         hit.title,
         // The work's year, never the file's claim (#643 review) — a hit
