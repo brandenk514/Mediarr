@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   DISCOVER_SEARCH_MAX_LENGTH,
   type DiscoverLibraryStatus,
+  type DiscoverPageDto,
   type DiscoverTitleDetailDto,
   type DiscoverTitleDto,
 } from '@mediarr/shared';
@@ -22,10 +23,11 @@ export type VideoType = 'movie' | 'series';
 
 export const DISCOVER_PATH = '/discover';
 
-function browseParams({ type, genre, trending }: BrowseChoice): URLSearchParams {
+function browseParams({ type, genre, trending, hideInLibrary }: BrowseChoice): URLSearchParams {
   const params = new URLSearchParams({ type });
   if (genre !== undefined) params.set('genre', String(genre));
   if (trending) params.set('list', 'trending');
+  if (hideInLibrary !== undefined) params.set('hide', String(hideInLibrary));
   return params;
 }
 
@@ -113,18 +115,65 @@ export async function refreshLibraryStatus(queryClient: QueryClient): Promise<vo
   ]);
 }
 
+/** Fewer look like the end of a list. TMDB has 20 on a page. */
+const ENOUGH_TITLES = 10;
+/**
+ * Each is a request to TMDB, and the user waits for all of them. The server
+ * sends only four a second for everyone together, so a page with several rows
+ * gets fewer for each than a list that is on its own.
+ */
+const MAX_PAGES = { row: 2, list: 5 };
+
+/**
+ * One page, and those after it while too many titles on them are hidden (#522).
+ * The number is that of the last page in it, so the next one comes after that.
+ */
+async function filledPage(
+  place: keyof typeof MAX_PAGES,
+  load: (page: number) => Promise<DiscoverPageDto>,
+  first = 1,
+): Promise<DiscoverPageDto> {
+  let result = await load(first);
+  for (let count = 1; count < MAX_PAGES[place]; count += 1) {
+    const { page, totalPages, titles } = result;
+    if (titles.length >= ENOUGH_TITLES || page >= totalPages) break;
+    try {
+      const next = await load(page + 1);
+      result = { ...next, titles: [...titles, ...next.titles] };
+    } catch (error) {
+      // What is there already is better than nothing.
+      if (titles.length === 0) throw error;
+      break;
+    }
+  }
+  // The list moves between two requests, so a title can come twice.
+  const unique = new Map(result.titles.map((title) => [`${title.type} ${title.tmdbId}`, title]));
+  return { ...result, titles: [...unique.values()] };
+}
+
 /** Movies and series together, without a type. */
 export function useTrending(type?: VideoType) {
-  return useDiscoverQuery(['trending', type], () => api.discoverTrending(type));
+  return useDiscoverQuery(['trending', type], () =>
+    filledPage('row', (page) => api.discoverTrending(type, page)),
+  );
 }
 
 /** What comes out in the next months; movies and series together, without a type. */
 export function useUpcoming(type?: VideoType) {
-  return useDiscoverQuery(['upcoming', type], () => api.discoverUpcoming(type));
+  return useDiscoverQuery(['upcoming', type], async () => {
+    const found = await filledPage('row', (page) => api.discoverUpcoming(type, page));
+    // Each page is in order, but not one after the other.
+    const dateOf = ({ releaseDate }: DiscoverTitleDto) => releaseDate ?? '9';
+    return { ...found, titles: found.titles.sort((a, b) => dateOf(a).localeCompare(dateOf(b))) };
+  });
 }
 
 export function usePopular(type: VideoType, enabled = true) {
-  return useDiscoverQuery(['popular', type], () => api.discoverBrowse(type), enabled);
+  return useDiscoverQuery(
+    ['popular', type],
+    () => filledPage('row', (page) => api.discoverBrowse(type, undefined, page)),
+    enabled,
+  );
 }
 
 export function useGenres() {
@@ -180,31 +229,40 @@ export interface BrowseChoice {
   type: VideoType;
   genre?: number;
   trending?: boolean;
+  /** Without it, the setting of the server counts (#522). */
+  hideInLibrary?: boolean;
 }
 
 /** The choice in the address; what makes no sense there is left out. */
 export function useBrowseChoice(): [BrowseChoice, (choice: BrowseChoice) => void] {
   const [params, setParams] = useSearchParams();
   const rawGenre = params.get('genre') ?? '';
+  const hide = params.get('hide');
   const genre = /^[1-9]\d{0,8}$/.test(rawGenre) ? Number(rawGenre) : undefined;
   return [
     {
       type: params.get('type') === 'series' ? 'series' : 'movie',
       genre,
       trending: genre === undefined && params.get('list') === 'trending',
+      hideInLibrary: hide === 'true' ? true : hide === 'false' ? false : undefined,
     },
     (choice) => setParams(browseParams(choice)),
   ];
 }
 
 /** All titles of a choice, a page at a time. */
-export function useBrowse({ type, genre, trending = false }: BrowseChoice) {
+export function useBrowse({ type, genre, trending = false, hideInLibrary }: BrowseChoice) {
   return useInfiniteQuery({
-    queryKey: ['discover', 'browse', type, genre, trending],
+    queryKey: ['discover', 'browse', type, genre, trending, hideInLibrary],
     queryFn: ({ pageParam }) =>
-      trending
-        ? api.discoverTrending(type, pageParam)
-        : api.discoverBrowse(type, genre, pageParam),
+      filledPage(
+        'list',
+        (page) =>
+          trending
+            ? api.discoverTrending(type, page, hideInLibrary)
+            : api.discoverBrowse(type, genre, page, hideInLibrary),
+        pageParam,
+      ),
     initialPageParam: 1,
     getNextPageParam: ({ page, totalPages }) => (page < totalPages ? page + 1 : undefined),
     retry,

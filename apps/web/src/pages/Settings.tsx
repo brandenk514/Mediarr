@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { hasModuleSettings } from './settings/module-config';
+import { hasModuleSettings, settingsOrder } from './settings/module-config';
 
 export default function Settings() {
   const { t } = useTranslation();
@@ -26,6 +26,7 @@ export default function Settings() {
   // entry gets no tab (games will need one when M15 registers it).
   const moduleTabs = (modules.data ?? [])
     .filter((mod) => hasModuleSettings(mod.id) && !visibility.data?.hidden.includes(mod.id))
+    .sort((a, b) => settingsOrder(a.id) - settingsOrder(b.id))
     .map((mod) => ({ path: mod.id, label: mod.name }));
 
   const sections = [

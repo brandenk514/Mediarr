@@ -25,9 +25,11 @@ const DEFAULT_MIN_REQUEST_INTERVAL_MS = 250;
 const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
 /**
  * Lookups allowed to wait for a throttle slot: enough for a few people who
- * open Discover at once, at about six lookups each. At the default interval
- * the last one starts within ~5 s, inside DEFAULT_TIMEOUT_MS; any more are
- * refused as rate_limited rather than left hanging.
+ * open Discover at once, with up to seven lookups waiting for each. A row that
+ * needs a second page asks for it after the first, so that adds time but no
+ * more waiting at once. At the default interval the last one starts within
+ * ~5 s, inside DEFAULT_TIMEOUT_MS; any more are refused as rate_limited rather
+ * than left hanging.
  */
 const MAX_QUEUED_REQUESTS = 20;
 /**

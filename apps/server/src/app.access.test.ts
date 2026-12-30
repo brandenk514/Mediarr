@@ -39,6 +39,8 @@ const SIGNED_IN = [
   'POST /playback/sessions',
   'POST /playback/sessions/:id/keep-alive',
   'GET /playback/sessions/:id/subtitles/:subtitlesId',
+  'GET /discover/preferences',
+  'PUT /discover/preferences',
   'PUT /playback/preferences',
   'DELETE /playback/sessions/:id',
   'GET /playback/sessions/:id/stream',

@@ -35,8 +35,8 @@ export interface MovieSettingsStore {
 /**
  * The movie-module settings (#519): the country whose TMDB release dates
  * the metadata refresh stores, in the generic `settings` table under the
- * module namespace (#522 reuses the key when it adds the Settings-area
- * controls). Read per refresh run, so a change applies without a restart.
+ * module namespace (the settings of Discover, #522, use the same key). Read
+ * per refresh run, so a change applies without a restart.
  */
 export function createMovieSettingsStore(db: MediarrDb): MovieSettingsStore {
   return {

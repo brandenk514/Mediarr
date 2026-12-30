@@ -19,7 +19,9 @@ import {
 } from '@mediarr/shared';
 
 /** A title as TMDB knows it, before the library status is added. */
-export type TmdbTitle = Omit<DiscoverTitleDto, 'status' | 'libraryId'>;
+export type TmdbTitle = Omit<DiscoverTitleDto, 'status' | 'libraryId'> & {
+  originalLanguage: string | null;
+};
 export type TmdbPage = Omit<DiscoverPageDto, 'titles'> & { titles: TmdbTitle[] };
 export type TmdbTitleDetail = TmdbTitle &
   Omit<DiscoverTitleDetailDto, keyof DiscoverTitleDto | 'recommendations' | 'similar'> & {
@@ -42,17 +44,37 @@ export type TmdbCollection = Omit<DiscoverCollectionDto, 'titles'> & { titles: T
 export interface DiscoverProvider {
   /** This week's trending titles; without a type, movies and series together. */
   trending(type: DiscoverTitleType | null, page: number): Promise<TmdbPage>;
-  /** The most popular titles that come out between the two dates, both included. */
-  upcoming(type: DiscoverTitleType, from: string, to: string, page: number): Promise<TmdbPage>;
-  /** The most popular titles, of one genre or of all. */
-  browse(type: DiscoverTitleType, genreId: number | null, page: number): Promise<TmdbPage>;
+  /**
+   * The most popular titles that come out between the two dates, both included.
+   * Movies go by their release in the region; TMDB has no such date for series.
+   */
+  upcoming(
+    type: DiscoverTitleType,
+    range: { from: string; to: string; region: string },
+    languages: string[],
+    page: number,
+  ): Promise<TmdbPage>;
+  /** The most popular titles, of one genre or of all. No languages means all of them. */
+  browse(
+    type: DiscoverTitleType,
+    genreId: number | null,
+    languages: string[],
+    page: number,
+  ): Promise<TmdbPage>;
   /** Titles and people by name; without a type, movies and series together. */
   search(type: DiscoverTitleType | null, query: string, page: number): Promise<TmdbSearch>;
   /** The titles of these types with this id: TMDB numbers movies and series separately. */
   findById(types: DiscoverTitleType[], search: TitleIdSearch): Promise<TmdbTitle[]>;
   genres(type: DiscoverTitleType): Promise<DiscoverGenreDto[]>;
-  /** Null when TMDB has no such title, or it is an adult one. */
-  title(type: DiscoverTitleType, tmdbId: number): Promise<TmdbTitleDetail | null>;
+  /**
+   * Null when TMDB has no such title, or it is an adult one. A movie that is
+   * still to come has its date in the region, as in `upcoming`.
+   */
+  title(
+    type: DiscoverTitleType,
+    tmdbId: number,
+    at: { region: string; today: string },
+  ): Promise<TmdbTitleDetail | null>;
   /** Everyone who worked on a title; null as for `title`. */
   credits(type: DiscoverTitleType, tmdbId: number): Promise<TmdbCredits | null>;
   /** The episodes of one season; null as for `title`. */
@@ -92,6 +114,7 @@ const titleSchema = z.object({
   title: text,
   name: text,
   overview: text,
+  original_language: text,
   poster_path: text,
   backdrop_path: text,
   release_date: text,
@@ -168,6 +191,18 @@ const detailSchema = titleSchema.extend({
     .nullish(),
   recommendations: z.object({ results: listOf(titleSchema).nullish() }).nullish(),
   similar: z.object({ results: listOf(titleSchema).nullish() }).nullish(),
+  // Of every country, only for movies.
+  release_dates: z
+    .object({
+      results: listOf(
+        z.object({
+          iso_3166_1: text,
+          release_dates: listOf(z.object({ type: number, release_date: text })).nullish(),
+        }),
+      ).nullish(),
+    })
+    .nullish()
+    .catch(null),
 });
 type RawDetail = z.infer<typeof detailSchema>;
 
@@ -201,6 +236,16 @@ const findSchema = z.object({
   tv_results: listOf(titleSchema).nullish(),
 });
 
+/**
+ * In cinemas, in a few cinemas, or digitally: not a premiere, a disc or TV. The
+ * order matters: TMDB answers with the date of the first of these that a movie has.
+ */
+const RELEASE_TYPES = [3, 2, 4];
+
+/** Part of the address, and so of the key in the transport's cache. */
+const languageFilter = (languages: string[]) =>
+  languages.length > 0 && { with_original_language: languages.join('|') };
+
 const tmdbType = (type: DiscoverTitleType) => (type === 'movie' ? 'movie' : 'tv');
 
 function typeOf(raw: RawTitle): DiscoverTitleType | null {
@@ -210,6 +255,23 @@ function typeOf(raw: RawTitle): DiscoverTitleType | null {
 
 function toDate(value: string | null): string | null {
   return value !== null && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
+
+/** The date that `upcoming` has for a movie in this region; null without one. */
+function regionalDate(raw: RawDetail, region: string): string | null {
+  const releases = (raw.release_dates?.results ?? [])
+    .filter((country) => country.iso_3166_1 === region)
+    .flatMap((country) => country.release_dates ?? []);
+  for (const wanted of RELEASE_TYPES) {
+    const [first] = releases
+      // Here TMDB adds a time, which is always midnight.
+      .flatMap(({ type, release_date }) =>
+        type === wanted ? (toDate(release_date?.slice(0, 10) ?? null) ?? []) : [],
+      )
+      .sort();
+    if (first !== undefined) return first;
+  }
+  return null;
 }
 
 /** Null for what Discover leaves out: people, adult titles, and entries without a name. */
@@ -227,6 +289,7 @@ function toTitle(raw: RawTitle, type: DiscoverTitleType | null): TmdbTitle | nul
     releaseDate: toDate(date),
     // Without votes TMDB says 0, which would read as a terrible title.
     score: raw.vote_count ? raw.vote_average : null,
+    originalLanguage: raw.original_language,
   };
 }
 
@@ -358,8 +421,9 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
   /** The same request for the pop-up and for the credits, so that the transport's cache has it. */
   async function detail(type: DiscoverTitleType, tmdbId: number) {
     const credits = type === 'movie' ? 'credits' : 'aggregate_credits';
+    const dates = type === 'movie' ? ',release_dates' : '';
     const raw = await transport.getJson([tmdbType(type), tmdbId], detailSchema, {
-      append_to_response: `${credits},videos,recommendations,similar`,
+      append_to_response: `${credits},videos,recommendations,similar${dates}`,
     });
     const title = toTitle(raw, type);
     return title && { raw, title };
@@ -386,20 +450,27 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
 
     // TMDB's own lists differ from this: "upcoming" has movies that are out
     // already, and "on the air" has series that started long ago.
-    upcoming(type, from, to, page) {
-      const date = type === 'movie' ? 'primary_release_date' : 'first_air_date';
-      return list(['discover', tmdbType(type)], type, {
+    async upcoming(type, { from, to, region }, languages, page) {
+      const date = type === 'movie' ? 'release_date' : 'first_air_date';
+      const found = await list(['discover', tmdbType(type)], type, {
         [`${date}.gte`]: from,
         [`${date}.lte`]: to,
+        ...(type === 'movie' && { region, with_release_type: RELEASE_TYPES.join('|') }),
+        ...languageFilter(languages),
         sort_by: 'popularity.desc',
         include_adult: 'false',
         page,
       });
+      // A movie that ran in cinemas matches again when it comes out digitally,
+      // but it has the date of the cinemas then.
+      const titles = found.titles.filter(({ releaseDate }) => releaseDate === null || releaseDate >= from);
+      return { ...found, titles };
     },
 
-    browse: (type, genreId, page) =>
+    browse: (type, genreId, languages, page) =>
       list(['discover', tmdbType(type)], type, {
         ...(genreId !== null && { with_genres: genreId }),
+        ...languageFilter(languages),
         sort_by: 'popularity.desc',
         include_adult: 'false',
         page,
@@ -466,10 +537,14 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
       return body.genres;
     },
 
-    async title(type, tmdbId) {
+    async title(type, tmdbId, { region, today }) {
       const found = await detail(type, tmdbId);
       if (found === null) return null;
       const { raw, title } = found;
+      const regional = regionalDate(raw, region);
+      // One that is out everywhere keeps its first date: a classic is as old as
+      // that, however late it came to the region.
+      const isComing = [regional, title.releaseDate].some((date) => date !== null && date > today);
       const makers =
         type === 'movie'
           ? (raw.credits?.crew ?? []).filter(({ job }) => job === 'Director')
@@ -481,6 +556,7 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
       const recommended = new Set(recommendations.map((other) => other.tmdbId));
       return {
         ...title,
+        releaseDate: isComing ? (regional ?? title.releaseDate) : title.releaseDate,
         genres: raw.genres ?? [],
         // TMDB says 0 while a movie's length is unknown.
         runtimeMinutes: type === 'movie' ? raw.runtime || null : null,

@@ -6,7 +6,7 @@ import type { TFunction } from 'i18next';
 type AudioTrack = PlaybackSessionDto['audio'][number];
 type Subtitles = PlaybackSessionDto['subtitles'][number];
 
-function languageName(language: string, locale: string): string {
+export function languageName(language: string, locale: string): string {
   const name = new Intl.DisplayNames(locale, { type: 'language' }).of(language) ?? language;
   // Many languages write them in lower case, except at the beginning.
   return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);

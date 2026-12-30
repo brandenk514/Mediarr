@@ -30,7 +30,10 @@ import type {
   DiscoverGenresDto,
   DiscoverPageDto,
   DiscoverPersonDetailDto,
+  DiscoverPreferences,
+  DiscoverPreferencesDto,
   DiscoverSearchDto,
+  DiscoverSettings,
   DiscoverTitleDetailDto,
   DiscoverTitleType,
   DownloadAcquisitionDefaults,
@@ -231,7 +234,7 @@ function listParams({ q, limit, offset }: ListQuery): string {
 
 function discoverPath(
   path: string,
-  query: Record<string, string | number | undefined> = {},
+  query: Record<string, string | number | boolean | undefined> = {},
 ): string {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
@@ -249,12 +252,12 @@ export const api = {
   search: (q: string, signal?: AbortSignal) =>
     request<SearchResponseDto>(`/api/v1/search?${new URLSearchParams({ q })}`, { signal }),
   /** Titles from TMDB, in the library or not (#341). Without a type, movies and series. */
-  discoverTrending: (type?: DiscoverTitleType, page = 1) =>
-    request<DiscoverPageDto>(discoverPath('trending', { type, page })),
-  discoverUpcoming: (type?: DiscoverTitleType) =>
-    request<DiscoverPageDto>(discoverPath('upcoming', { type })),
-  discoverBrowse: (type: DiscoverTitleType, genre?: number, page = 1) =>
-    request<DiscoverPageDto>(discoverPath('browse', { type, genre, page })),
+  discoverTrending: (type?: DiscoverTitleType, page = 1, hideInLibrary?: boolean) =>
+    request<DiscoverPageDto>(discoverPath('trending', { type, page, hideInLibrary })),
+  discoverUpcoming: (type?: DiscoverTitleType, page = 1) =>
+    request<DiscoverPageDto>(discoverPath('upcoming', { type, page })),
+  discoverBrowse: (type: DiscoverTitleType, genre?: number, page = 1, hideInLibrary?: boolean) =>
+    request<DiscoverPageDto>(discoverPath('browse', { type, genre, page, hideInLibrary })),
   discoverSearch: (q: string, signal?: AbortSignal) =>
     request<DiscoverSearchDto>(discoverPath('search', { q }), { signal }),
   discoverGenres: () => request<DiscoverGenresDto>(discoverPath('genres')),
@@ -275,6 +278,19 @@ export const api = {
     request<DiscoverPersonDetailDto>(discoverPath(`people/${encodeURIComponent(tmdbId)}`)),
   discoverCollection: (tmdbId: string) =>
     request<DiscoverCollectionDto>(discoverPath(`collections/${encodeURIComponent(tmdbId)}`)),
+  /** What Discover shows (#522): for everyone, by an admin, and for oneself. */
+  discoverSettings: () => request<DiscoverSettings>('/api/v1/discover/settings'),
+  setDiscoverSettings: (body: DiscoverSettings) =>
+    request<DiscoverSettings>('/api/v1/discover/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  discoverPreferences: () => request<DiscoverPreferencesDto>('/api/v1/discover/preferences'),
+  setDiscoverPreferences: (body: DiscoverPreferences) =>
+    request<DiscoverPreferencesDto>('/api/v1/discover/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   me: () => request<{ user: UserDto }>(ME_PATH),
   login: (body: LoginRequest) =>
     request<{ user: UserDto }>('/api/v1/auth/login', {

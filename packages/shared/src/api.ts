@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isCountryCode } from './countries.js';
+import { isLanguageCode, LANGUAGE_CODES } from './languages.js';
 
 export const API_PREFIX = '/api/v1';
 export const SESSION_COOKIE = 'mediarr_session';
@@ -4807,6 +4808,49 @@ export const DISCOVER_COLLECTION_DTO = z.object({
   titles: z.array(DISCOVER_TITLE_DTO),
 });
 export type DiscoverCollectionDto = z.infer<typeof DISCOVER_COLLECTION_DTO>;
+
+const DISCOVER_REGION = z.string().refine(isCountryCode);
+/** Original languages; an empty list means all of them. */
+const DISCOVER_LANGUAGES = z
+  .array(z.string().refine(isLanguageCode))
+  .max(LANGUAGE_CODES.size)
+  .transform((codes) => [...new Set(codes)].sort());
+
+/** What Discover shows (#522): the admin's choice, which holds for everyone. */
+export const DISCOVER_SETTINGS = z.object({
+  /** Whose release dates count. The same setting as `releaseDateCountry` of the movies (#519). */
+  releaseRegion: DISCOVER_REGION,
+  /** Whose streaming services count. */
+  streamingRegion: DISCOVER_REGION,
+  languages: DISCOVER_LANGUAGES,
+  /** Leaves out titles that the library has, with a file or without. */
+  hideInLibrary: z.boolean(),
+  /** Leaves out titles that were asked for and are not there yet. */
+  hideRequested: z.boolean(),
+});
+export type DiscoverSettings = z.infer<typeof DISCOVER_SETTINGS>;
+
+export const DEFAULT_DISCOVER_SETTINGS: DiscoverSettings = {
+  releaseRegion: 'US',
+  streamingRegion: 'US',
+  languages: [],
+  hideInLibrary: false,
+  hideRequested: false,
+};
+
+/** What users can choose for themselves; null follows the admin's choice, also when it changes. */
+export const DISCOVER_PREFERENCES = z.object({
+  releaseRegion: DISCOVER_REGION.nullable(),
+  streamingRegion: DISCOVER_REGION.nullable(),
+  languages: DISCOVER_LANGUAGES.nullable(),
+});
+export type DiscoverPreferences = z.infer<typeof DISCOVER_PREFERENCES>;
+
+export const DISCOVER_PREFERENCES_DTO = z.object({
+  own: DISCOVER_PREFERENCES,
+  defaults: DISCOVER_SETTINGS,
+});
+export type DiscoverPreferencesDto = z.infer<typeof DISCOVER_PREFERENCES_DTO>;
 
 /** Requests for titles that are not in the library (#343). Music and books come with #616. */
 export const MEDIA_REQUEST_MODULE = z.enum(['movies', 'tv']);

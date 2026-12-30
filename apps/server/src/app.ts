@@ -12,6 +12,7 @@ import { setupAuth } from './setup/auth.js';
 import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
 import { setupCalendar } from './setup/calendar.js';
+import { setupDiscover } from './setup/discover.js';
 import { setupDownloads } from './setup/downloads.js';
 import { setupErrors } from './setup/errors.js';
 import { setupHome } from './setup/home.js';
@@ -78,6 +79,7 @@ export function createApp(deps: AppDeps): Express {
   setupMcp(routes, deps, addRequest);
   setupRequests(routes, deps, addRequest);
   setupWatchlist(routes, deps);
+  setupDiscover(routes, deps);
   setupMediaServers(routes, deps);
   setupIndexers(routes, deps);
   setupDownloads(routes, deps);

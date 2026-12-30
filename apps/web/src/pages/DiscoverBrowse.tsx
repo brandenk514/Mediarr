@@ -5,6 +5,7 @@ import { CompactSelect } from '../components/fields';
 import { LibraryHeader } from '../components/LibraryHeader';
 import { BackToList } from '../components/ListLink';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { Switch } from '../components/Switch';
 import { TileGrid } from '../components/TileGrid';
 import { TmdbNotice } from '../components/TmdbNotice';
 import {
@@ -16,6 +17,7 @@ import {
   useShownTypes,
   type BrowseChoice,
 } from '../lib/discover';
+import { useDiscoverPreferences } from '../lib/discover-settings';
 import { usePageTitle } from '../lib/page-title';
 import NotFound from './NotFound';
 
@@ -44,6 +46,7 @@ function Titles({ choice }: { choice: BrowseChoice }) {
   const isLoadingMore = query.isFetchingNextPage;
   return (
     <div className="space-y-8">
+      {titles.size === 0 && <EmptyState>{t('discover.browse.allHidden')}</EmptyState>}
       <TileGrid>
         {[...titles.values()].map((title) => (
           <DiscoverTile key={title.tmdbId} title={title} />
@@ -74,6 +77,8 @@ export default function DiscoverBrowse() {
   const shown = useShownTypes();
   const [choice, choose] = useBrowseChoice();
   const { type, genre, trending } = choice;
+  const preferences = useDiscoverPreferences();
+  const hides = choice.hideInLibrary ?? preferences.data?.defaults.hideInLibrary;
   const genres = useGenres().data;
   const isMovie = type === 'movie';
   const ofType = (isMovie ? genres?.movie : genres?.series) ?? [];
@@ -115,28 +120,43 @@ export default function DiscoverBrowse() {
           // Movies and series share only some of the genres.
           const others = (next === 'movie' ? genres?.movie : genres?.series) ?? [];
           const isShared = others.some(({ id }) => id === genre);
-          choose({ type: next, genre: isShared ? genre : undefined, trending });
+          choose({ ...choice, type: next, genre: isShared ? genre : undefined });
         }}
       />
-      {ofType.length > 0 && (
-        <CompactSelect
-          label={t('discover.browse.genre')}
-          showLabel="above"
-          value={genreName === undefined ? '' : String(genre)}
-          onChange={({ target }) =>
-            choose({ type, genre: target.value === '' ? undefined : Number(target.value) })
-          }
-        >
-          <option value="">{t('discover.browse.anyGenre')}</option>
-          {ofType.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </CompactSelect>
-      )}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        {ofType.length > 0 && (
+          <CompactSelect
+            label={t('discover.browse.genre')}
+            showLabel="above"
+            value={genreName === undefined ? '' : String(genre)}
+            onChange={({ target }) =>
+              choose({
+                ...choice,
+                genre: target.value === '' ? undefined : Number(target.value),
+                trending: false,
+              })
+            }
+          >
+            <option value="">{t('discover.browse.anyGenre')}</option>
+            {ofType.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </CompactSelect>
+        )}
+        <div className="sm:ml-auto">
+          <Switch
+            label={t('discover.browse.hideInLibrary')}
+            checked={hides ?? false}
+            // Until it is known what the server does by itself.
+            disabled={hides === undefined && preferences.isPending}
+            onChange={(hideInLibrary) => choose({ ...choice, hideInLibrary })}
+          />
+        </div>
+      </div>
       {/* Another choice is another list, which starts at its first page. */}
-      <Titles key={`${type} ${genre} ${trending}`} choice={choice} />
+      <Titles key={`${type} ${genre} ${trending} ${choice.hideInLibrary}`} choice={choice} />
       <TmdbNotice />
     </div>
   );

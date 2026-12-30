@@ -27,6 +27,7 @@ import DiscoverTitle from './pages/DiscoverTitle';
 import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
 import BooksTab from './pages/settings/BooksTab';
+import DiscoverTab from './pages/settings/DiscoverTab';
 import GeneralTab from './pages/settings/GeneralTab';
 import InfrastructureTab from './pages/settings/InfrastructureTab';
 import MoviesTab from './pages/settings/MoviesTab';
@@ -131,6 +132,7 @@ function Pages() {
               <Route path="activity" element={<ActivityTab />} />
               <Route path="backups" element={<BackupsTab />} />
               <Route path="users" element={<UsersTab />} />
+              <Route path="discover" element={<DiscoverTab />} />
               <Route path="tv" element={<TvTab />} />
               <Route path="movies" element={<MoviesTab />} />
               <Route path="music" element={<MusicTab />} />
