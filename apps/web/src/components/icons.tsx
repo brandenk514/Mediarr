@@ -97,6 +97,14 @@ export function CheckIcon() {
   );
 }
 
+export function BookmarkIcon({ filled }: { filled: boolean }) {
+  return (
+    <LineIcon>
+      <path d="M5 3H15V17L10 13.5L5 17Z" fill={filled ? 'currentColor' : undefined} />
+    </LineIcon>
+  );
+}
+
 export function NotInterestedIcon() {
   return (
     <LineIcon>

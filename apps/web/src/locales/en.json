@@ -1480,5 +1480,24 @@
     "upgrades": "Better version available",
     "upgradesCount": "Better version available, {{total}}",
     "upgradesPages": "Better version pages"
+  },
+  "watchlist": {
+    "add": "Add to watchlist",
+    "added": "{{name}} added to your watchlist.",
+    "addNamed": "Add {{name}} to your watchlist",
+    "empty": "Nothing is on your watchlist yet. Use the bookmark on a movie or series to add it.",
+    "error": "Could not load your watchlist.",
+    "full_one": "Your watchlist is full. It can hold {{count}} title.",
+    "full_other": "Your watchlist is full. It can hold {{count}} titles.",
+    "loading": "Loading your watchlist…",
+    "note": "Titles you want to remember. Only you can see this list, and nothing on it is requested until you ask.",
+    "noTmdb": "TMDB is not set up on this server, so only titles in your library can be added.",
+    "onList": "On your watchlist",
+    "pages": "Watchlist pages",
+    "removed": "{{name}} removed from your watchlist.",
+    "removeNamed": "Remove {{name}} from your watchlist",
+    "search": "Search your watchlist",
+    "title": "Watchlist",
+    "toDiscover": "Go to Discover"
   }
 }

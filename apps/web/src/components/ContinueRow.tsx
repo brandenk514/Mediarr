@@ -10,6 +10,7 @@ import { tileProgress } from './LibraryTile';
 import { PlayLink } from './PlayLink';
 import { PosterTile } from './PosterTile';
 import { TILE_WIDTH, TileRow } from './TileRow';
+import { COVER_BUTTON_CLASS } from './WatchlistButton';
 
 type Item = HomeContinueDto['items'][number];
 
@@ -26,8 +27,7 @@ function captionText(t: TFunction, item: Item): string | undefined {
   return timeLeft ?? title.creator ?? undefined;
 }
 
-const ROUND_CLASS =
-  'grid size-11 cursor-pointer place-items-center rounded-full bg-canvas/85 text-white hover:bg-control aria-disabled:cursor-default aria-disabled:opacity-60';
+const ROUND_CLASS = `${COVER_BUTTON_CLASS} text-white`;
 
 function ContinueTile({ item }: { item: Item }) {
   const { t } = useTranslation();
@@ -59,6 +59,7 @@ function ContinueTile({ item }: { item: Item }) {
         kind={kind}
         shape={shape}
         title={name}
+        tmdbId={title.tmdbId}
         artwork={title.artworkUrl}
         poster={title.posterUrl}
         to={titleAddress(kind, id)}

@@ -35,7 +35,11 @@ export function browseAddress(choice: BrowseChoice): string {
 }
 
 /** A title in the library has its own pop-up there. */
-export function discoverAddress({ type, tmdbId, libraryId }: DiscoverTitleDto): string {
+export function discoverAddress({
+  type,
+  tmdbId,
+  libraryId,
+}: Pick<DiscoverTitleDto, 'type' | 'tmdbId' | 'libraryId'>): string {
   return libraryId === null
     ? `${DISCOVER_PATH}/${type}/${tmdbId}`
     : titleAddress(type, libraryId);
@@ -99,12 +103,13 @@ function useDiscoverQuery<T>(
 
 /**
  * After a title came into the library or left it, got another match or a file:
- * Discover and the requests (#344) both say what the library has of a title.
+ * Discover, the requests (#344) and the watchlist (#533) say what the library has of a title.
  */
 export async function refreshLibraryStatus(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['requests'] }),
     queryClient.invalidateQueries({ queryKey: ['discover'] }),
+    queryClient.invalidateQueries({ queryKey: ['watchlist', 'list'] }),
   ]);
 }
 
@@ -207,7 +212,7 @@ export function useBrowse({ type, genre, trending = false }: BrowseChoice) {
 }
 
 /** Not in the library, requested or not. */
-export function isNew({ libraryId }: DiscoverTitleDto): boolean {
+export function isNew({ libraryId }: Pick<DiscoverTitleDto, 'libraryId'>): boolean {
   return libraryId === null;
 }
 
@@ -242,7 +247,11 @@ export function scoreText(score: number, language: string): string {
 }
 
 /** "1927 movie, scored 8.1", or when it comes out. */
-export function captionText(t: TFunction, language: string, title: DiscoverTitleDto): string {
+export function captionText(
+  t: TFunction,
+  language: string,
+  title: Pick<DiscoverTitleDto, 'type' | 'releaseDate' | 'score'>,
+): string {
   const coming = comingOn(title);
   if (coming !== null) {
     const date = dateText(coming, language);

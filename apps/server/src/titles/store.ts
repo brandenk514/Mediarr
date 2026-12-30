@@ -69,6 +69,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
       const rows = await db
         .select({
           id: tvSeries.id,
+          tmdbId: tvSeries.tmdbId,
           title: tvSeries.title,
           overview: tvSeries.overview,
           posterUrl: tvSeries.posterUrl,
@@ -91,6 +92,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: {
             kind: 'series',
             id: row.id,
+            tmdbId: row.tmdbId,
             title: row.title,
             year: row.firstAiredAt?.getUTCFullYear() ?? null,
             creator: null,
@@ -109,6 +111,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
       const rows = await db
         .select({
           id: movies.id,
+          tmdbId: movies.tmdbId,
           title: movies.title,
           overview: movies.overview,
           posterUrl: movies.posterUrl,
@@ -128,6 +131,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: {
             kind: 'movie',
             id: row.id,
+            tmdbId: row.tmdbId,
             title: row.title,
             year: row.year,
             creator: null,
@@ -159,6 +163,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
         title: {
           kind: 'artist',
           id: row.id,
+          tmdbId: null,
           title: row.name,
           year: null,
           creator: null,
@@ -189,6 +194,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
         title: {
           kind: 'album',
           id: row.id,
+          tmdbId: null,
           title: row.title,
           year: row.year,
           creator: row.artist,
@@ -214,6 +220,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
         title: {
           kind: 'author',
           id: row.id,
+          tmdbId: null,
           title: row.name,
           year: null,
           creator: null,
@@ -256,6 +263,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: {
             kind: 'book',
             id: row.id,
+            tmdbId: null,
             title: row.title,
             year: row.year,
             creator: row.author,

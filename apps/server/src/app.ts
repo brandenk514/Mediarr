@@ -31,6 +31,7 @@ import { setupSearch } from './setup/search.js';
 import { setupStats } from './setup/stats.js';
 import { setupTv } from './setup/tv.js';
 import { setupWanted } from './setup/wanted.js';
+import { setupWatchlist } from './setup/watchlist.js';
 
 export type { AppDeps } from './setup/context.js';
 
@@ -76,6 +77,7 @@ export function createApp(deps: AppDeps): Express {
   const addRequest = createAddRequest(deps);
   setupMcp(routes, deps, addRequest);
   setupRequests(routes, deps, addRequest);
+  setupWatchlist(routes, deps);
   setupMediaServers(routes, deps);
   setupIndexers(routes, deps);
   setupDownloads(routes, deps);

@@ -1,5 +1,4 @@
 import {
-  MEDIA_REQUEST_MODULE,
   MEDIA_REQUEST_PENDING_LIMIT,
   type CreateMediaRequest,
   type CreateMediaRequestResponse,
@@ -9,40 +8,24 @@ import {
   type MediaRequestModule,
 } from '@mediarr/shared';
 import type { LibraryStatusStore } from '@mediarr/module-discover';
-import {
-  MovieMetadataError,
-  toReleaseYear,
-  type MovieMetadataProvider,
-} from '@mediarr/module-movies';
-import { TvMetadataError, type TvMetadataProvider } from '@mediarr/module-tv';
 import type { SessionData } from '../auth/sessions.js';
+import { CodedError } from '../lib/coded-error.js';
 import type { KeyedQueue } from '../lib/keyed-queue.js';
 import type { AddRequestService } from '../mcp/add-request.js';
-import type { ModuleVisibilityStore } from '../modules/visibility.js';
-import type { ModuleAccess } from '../playback/service.js';
+import {
+  fromTmdb,
+  lookUpTitle,
+  typeOf,
+  type TitleProviders,
+} from '../titles/lookup.js';
+import { createShownModules, type ShownModulesDeps } from '../titles/shown-modules.js';
 import type { MediaRequestRow, MediaRequestStore, UndoOutcome } from './store.js';
 
-/** Static error codes only. */
-export class MediaRequestError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-  ) {
-    super(code);
-    this.name = 'MediaRequestError';
-  }
-}
-
-export interface MediaRequestServiceDeps {
+export interface MediaRequestServiceDeps extends TitleProviders, ShownModulesDeps {
   store: MediaRequestStore;
   library: LibraryStatusStore;
   /** The add flow of #218. An approval adds nothing by itself. */
   addRequest: Pick<AddRequestService, 'addMovie' | 'addSeries'>;
-  /** Null without a TMDB key. */
-  movieMetadataProvider: Pick<MovieMetadataProvider, 'getMovie'> | null;
-  tvMetadataProvider: Pick<TvMetadataProvider, 'getSeries'> | null;
-  visibility: Pick<ModuleVisibilityStore, 'getHidden'>;
-  mayOpenModule: ModuleAccess;
   queue: KeyedQueue;
   now?: () => Date;
 }
@@ -61,34 +44,11 @@ export interface MediaRequestService {
 }
 
 const isAdmin = ({ role }: SessionData) => role === 'admin';
-const typeOf = (module: MediaRequestModule) => (module === 'movies' ? 'movie' : 'series');
-
-/** Runs a lookup or an add, and turns the failures of TMDB into codes. */
-async function fromTmdb<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } catch (error) {
-    if (!(error instanceof MovieMetadataError || error instanceof TvMetadataError)) throw error;
-    if (error.reason === 'not_found') throw new MediaRequestError(404, 'title_not_found');
-    throw new MediaRequestError(error.reason === 'rate_limited' ? 429 : 502, error.reason);
-  }
-}
 
 export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaRequestService {
   const { store } = deps;
   const now = deps.now ?? (() => new Date());
-
-  /** The modules that this user sees. */
-  async function shownModules(session: SessionData): Promise<MediaRequestModule[]> {
-    const hidden = await deps.visibility.getHidden();
-    const shown: MediaRequestModule[] = [];
-    for (const module of MEDIA_REQUEST_MODULE.options) {
-      if (!hidden.includes(module) && (await deps.mayOpenModule(session, module))) {
-        shown.push(module);
-      }
-    }
-    return shown;
-  }
+  const shownModules = createShownModules(deps);
 
   async function toDtos(rows: MediaRequestRow[], session: SessionData): Promise<MediaRequestDto[]> {
     const at = now();
@@ -114,7 +74,7 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
 
   async function find(id: string): Promise<MediaRequestRow> {
     const row = await store.get(id);
-    if (row === null) throw new MediaRequestError(404, 'not_found');
+    if (row === null) throw new CodedError(404, 'not_found');
     return row;
   }
 
@@ -132,23 +92,6 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
     work: () => Promise<T>,
   ) => deps.queue(`${module}:${tmdbId}`, work);
 
-  /** The title as TMDB has it now. */
-  async function lookUp(module: MediaRequestModule, tmdbId: number) {
-    const found = await fromTmdb(async () => {
-      if (module === 'movies') {
-        if (deps.movieMetadataProvider === null) return undefined;
-        const movie = await deps.movieMetadataProvider.getMovie(tmdbId);
-        return movie && { ...movie, date: movie.releaseDate };
-      }
-      if (deps.tvMetadataProvider === null) return undefined;
-      const series = await deps.tvMetadataProvider.getSeries(tmdbId);
-      return series && { ...series, date: series.firstAiredAt };
-    });
-    if (found === undefined) throw new MediaRequestError(503, 'provider_not_configured');
-    if (found === null) throw new MediaRequestError(404, 'title_not_found');
-    return { title: found.title, year: toReleaseYear(found.date), posterUrl: found.posterUrl };
-  }
-
   /**
    * Adds the title and answers its id, if this request is what added it. The id
    * is stored before the title is added: when an approval is cut short after
@@ -156,7 +99,7 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
    */
   async function add({ id, module, tmdbId }: MediaRequestRow): Promise<string | null> {
     const newId = await store.reserveTitleId(id);
-    if (newId === null) throw new MediaRequestError(404, 'not_found');
+    if (newId === null) throw new CodedError(404, 'not_found');
     const outcome = await fromTmdb(async () => {
       if (module === 'tv') {
         const added = await deps.addRequest.addSeries({ tmdbId, newId });
@@ -169,11 +112,11 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
       case 'tracked':
         return outcome.id === newId ? newId : null;
       case 'provider_not_configured':
-        throw new MediaRequestError(503, 'provider_not_configured');
+        throw new CodedError(503, 'provider_not_configured');
       case 'not_found':
-        throw new MediaRequestError(404, 'title_not_found');
+        throw new CodedError(404, 'title_not_found');
       case 'title_conflict':
-        throw new MediaRequestError(409, 'title_conflict');
+        throw new CodedError(409, 'title_conflict');
     }
   }
 
@@ -184,11 +127,11 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
     session: SessionData,
   ): Promise<void> {
     const request = await find(id);
-    if (request.status !== 'pending') throw new MediaRequestError(409, 'already_decided');
+    if (request.status !== 'pending') throw new CodedError(409, 'already_decided');
     const addedTitleId = status === 'approved' ? await add(request) : null;
     const decision = { status, decidedBy: session.userId, decidedAt: now(), addedTitleId };
     // Nobody else decides it meanwhile, but it goes away with the user who made it.
-    if (!(await store.decide(id, decision))) throw new MediaRequestError(404, 'not_found');
+    if (!(await store.decide(id, decision))) throw new CodedError(404, 'not_found');
   }
 
   async function decideAndAnswer(
@@ -202,7 +145,7 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
 
   return {
     async list({ scope, ...filter }, session) {
-      if (scope === 'all' && !isAdmin(session)) throw new MediaRequestError(403, 'forbidden');
+      if (scope === 'all' && !isAdmin(session)) throw new CodedError(403, 'forbidden');
       const { rows, total } = await store.list({
         ...filter,
         modules: await shownModules(session),
@@ -216,25 +159,26 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
       const modules = await shownModules(session);
       // As on Discover, a title of a hidden module does not exist.
       if (!modules.includes(module)) {
-        throw new MediaRequestError(404, 'title_not_found');
+        throw new CodedError(404, 'title_not_found');
       }
       return forTitle(request, async () => {
         const known = await deps.library.statuses(typeOf(module), [tmdbId], now());
         const status = known.get(tmdbId)?.status;
-        if (status === 'requested') throw new MediaRequestError(409, 'already_requested');
-        if (status !== undefined) throw new MediaRequestError(409, 'already_in_library');
+        if (status === 'requested') throw new CodedError(409, 'already_requested');
+        if (status !== undefined) throw new CodedError(409, 'already_in_library');
+        const { title, year, posterUrl } = await lookUpTitle(deps, request);
         const created = await store.create(
-          { module, tmdbId, ...(await lookUp(module, tmdbId)), requestedBy: session.userId },
+          { module, tmdbId, title, year, posterUrl, requestedBy: session.userId },
           isAdmin(session) ? null : { pending: MEDIA_REQUEST_PENDING_LIMIT, modules },
         );
-        if (created.status === 'no_user') throw new MediaRequestError(401, 'unauthenticated');
-        if (created.status !== 'created') throw new MediaRequestError(409, created.status);
+        if (created.status === 'no_user') throw new CodedError(401, 'unauthenticated');
+        if (created.status !== 'created') throw new CodedError(409, created.status);
         let approvalError: string | null = null;
         if (isAdmin(session)) {
           try {
             await decide(created.id, 'approved', session);
           } catch (error) {
-            if (!(error instanceof MediaRequestError)) throw error;
+            if (!(error instanceof CodedError)) throw error;
             approvalError = error.code;
           }
         }
@@ -245,9 +189,9 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
     async cancel(id, session) {
       const request = await find(id);
       // As if it did not exist: nobody learns what others asked for.
-      if (request.requestedBy.id !== session.userId) throw new MediaRequestError(404, 'not_found');
+      if (request.requestedBy.id !== session.userId) throw new CodedError(404, 'not_found');
       await forTitle(request, async () => {
-        if (!(await store.removePending(id))) throw new MediaRequestError(409, 'already_decided');
+        if (!(await store.removePending(id))) throw new CodedError(409, 'already_decided');
       });
     },
 
@@ -256,7 +200,7 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
 
     async undo(id, session) {
       const outcome: UndoOutcome = await forTitle(await find(id), () => store.undo(id));
-      if (outcome !== 'undone') throw new MediaRequestError(409, outcome);
+      if (outcome !== 'undone') throw new CodedError(409, outcome);
       return answer(id, session);
     },
   };

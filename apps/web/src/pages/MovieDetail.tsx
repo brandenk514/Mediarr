@@ -12,6 +12,7 @@ import { TitleDetails } from '../components/TitleDetails';
 import { TitleExtras } from '../components/TitleExtras';
 import { markTexts, TitleMarks } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
+import { WatchlistButton } from '../components/WatchlistButton';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { manageErrorText } from '../lib/error-text';
@@ -158,8 +159,15 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
           poster: movie.posterUrl,
           action: isMissing ? get.button : play,
           actionNote: isMissing && get.note,
-          marks: marks?.hasFile && (
-            <TitleMarks title={{ type: 'movie', id }} name={movie.title} state={marks} />
+          marks: (marks?.hasFile || movie.tmdbId !== null) && (
+            <>
+              {marks?.hasFile && (
+                <TitleMarks title={{ type: 'movie', id }} name={movie.title} state={marks} />
+              )}
+              {movie.tmdbId !== null && (
+                <WatchlistButton title={{ type: 'movie', tmdbId: movie.tmdbId, title: movie.title }} />
+              )}
+            </>
           ),
           trailerUrl: extras?.trailerUrl,
           status: statusText(t, movie, progress.data),

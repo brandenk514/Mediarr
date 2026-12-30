@@ -16,7 +16,7 @@ vi.mock('../lib/api', async (importOriginal) => {
 
 function title(kind: SearchTitleDto['kind'], name: string, more: Partial<SearchTitleDto> = {}) {
   return {
-    kind, id: `${kind}-1`, title: name, year: null, creator: null,
+    kind, id: `${kind}-1`, tmdbId: null, title: name, year: null, creator: null,
     artworkUrl: null, posterUrl: null, ...more,
   };
 }

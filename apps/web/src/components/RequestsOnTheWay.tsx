@@ -56,6 +56,7 @@ export function RequestsOnTheWay() {
           kind={requestKind(request)}
           shape="wide"
           title={request.title}
+          tmdbId={request.tmdbId}
           artwork={null}
           poster={request.posterUrl}
           to={requestAddress(request, hasDiscover) ?? REQUESTS_PATH}

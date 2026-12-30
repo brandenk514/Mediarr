@@ -72,9 +72,22 @@ Every movie and series that is not in the library has a **Request** button.
 
 The rules behind it are in the [architecture](/architecture#requests).
 
+## Watchlist
+
+The bookmark on a movie or series puts it on your watchlist, whether it is in the
+library or not. It is on the covers, in the pop-ups and on the large picture of Home
+and Discover. With a mouse it shows when you point at a cover, and it stays while the
+title is on the list. The same button takes the title off again, and both can be undone.
+
+- **Watchlist**, in the account menu, lists the titles with what the library has of
+  each, and has a search.
+- Only you can see your list. Admins cannot see it either.
+- Adding a title does not request it. The page has a **Request** button for each title
+  that is not in the library.
+- A series is saved as a whole. A title that is not matched to TMDB has no bookmark.
+- The list shows the year and pictures from when you added the title.
+
 ## Hiding it
 
 An admin can hide Discover in the settings, like the other modules. Hiding
 TV or Movies takes that type out of Discover too, and hiding both hides it.
-
-A watchlist is not built yet.
