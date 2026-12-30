@@ -18,6 +18,7 @@ export default tseslint.config(
   // files here as they are converted, and new components from the start.
   {
     files: [
+      'apps/web/src/components/AccountMenu.tsx',
       'apps/web/src/components/AudioBar.tsx',
       'apps/web/src/components/AudioFull.tsx',
       'apps/web/src/components/AudioItemButton.tsx',
@@ -44,6 +45,9 @@ export default tseslint.config(
       'apps/web/src/components/ReleaseGrid.tsx',
       'apps/web/src/components/ReleaseRows.tsx',
       'apps/web/src/components/RemoveTitle.tsx',
+      'apps/web/src/components/RequestButton.tsx',
+      'apps/web/src/components/RequestRow.tsx',
+      'apps/web/src/components/RequestsOnTheWay.tsx',
       'apps/web/src/components/SearchForm.tsx',
       'apps/web/src/components/SeasonList.tsx',
       'apps/web/src/components/SeekSlider.tsx',
@@ -82,6 +86,7 @@ export default tseslint.config(
       'apps/web/src/pages/Movies.tsx',
       'apps/web/src/pages/Music.tsx',
       'apps/web/src/pages/ReleaseSearchPanel.tsx',
+      'apps/web/src/pages/Requests.tsx',
       'apps/web/src/pages/Search.tsx',
       'apps/web/src/pages/SignIn.tsx',
       'apps/web/src/pages/Statistics.tsx',

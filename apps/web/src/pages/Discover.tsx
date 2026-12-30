@@ -5,6 +5,7 @@ import { buttonClass } from '../components/Button';
 import { DiscoverRow } from '../components/DiscoverRow';
 import { InfoIcon } from '../components/icons';
 import { LibraryHeader } from '../components/LibraryHeader';
+import { RequestButton } from '../components/RequestButton';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TitleLink } from '../components/TitleLink';
 import { TmdbNotice } from '../components/TmdbNotice';
@@ -24,11 +25,13 @@ import {
 } from '../lib/discover';
 import { useViewParam } from '../lib/list-params';
 import { usePageTitle } from '../lib/page-title';
+import { useTitleRequest } from '../lib/requests';
 import NotFound from './NotFound';
 
 /** One trending title, large. The layers over the picture keep the text readable. */
 function Featured({ title }: { title: DiscoverTitleDto }) {
   const { t, i18n } = useTranslation();
+  const { requestedText } = useTitleRequest(title);
   return (
     <section className="relative mx-gutter flex min-h-[clamp(20rem,30vw,30rem)] items-end overflow-hidden rounded-lg px-5 pt-24 pb-6 md:px-10 md:pb-10">
       <img
@@ -50,10 +53,15 @@ function Featured({ title }: { title: DiscoverTitleDto }) {
         <p className="font-semibold">
           {t('discover.trending.featured', { facts: captionText(t, i18n.language, title) })}
         </p>
-        <TitleLink to={discoverAddress(title)} className={buttonClass('neutral', 'large')}>
-          <InfoIcon />
-          {t('home.featured.moreInfo')}
-        </TitleLink>
+        <div className="flex flex-wrap items-center gap-3">
+          {/* By its title: the next one must not be requested by a second click. */}
+          <RequestButton key={`${title.type} ${title.tmdbId}`} title={title} look="main" />
+          {requestedText !== null && <p className="font-semibold">{requestedText}</p>}
+          <TitleLink to={discoverAddress(title)} className={buttonClass('neutral', 'large')}>
+            <InfoIcon />
+            {t('home.featured.moreInfo')}
+          </TitleLink>
+        </div>
       </div>
     </section>
   );

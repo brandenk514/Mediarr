@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import type { DiscoverTitleDetailDto } from '@mediarr/shared';
+import { RequestButton } from '../components/RequestButton';
 import { SeasonList } from '../components/SeasonList';
 import { TitleExtras } from '../components/TitleExtras';
 import { TitlePopUp } from '../components/TitlePopUp';
@@ -17,6 +18,7 @@ import {
   yearOf,
   type VideoType,
 } from '../lib/discover';
+import { useTitleRequest } from '../lib/requests';
 import { kindText, titleAddress } from '../lib/titles';
 
 function runtimeText(t: TFunction, total: number): string {
@@ -59,6 +61,8 @@ export default function DiscoverTitle({
   const isFresh = detail.isFetchedAfterMount && detail.isSuccess;
   const title = isFresh || detail.data?.libraryId === null ? detail.data : undefined;
 
+  const { requestedText } = useTitleRequest(title);
+
   const isHidden = useShownTypes()?.includes(type) === false;
   useEffect(() => {
     if (isHidden) onUnknown();
@@ -79,7 +83,8 @@ export default function DiscoverTitle({
           artwork: title.backdropUrlLarge,
           poster: title.posterUrl,
           trailerUrl: title.trailerUrl,
-          status: statusText(t, title.status),
+          action: <RequestButton title={title} look="main" />,
+          status: requestedText ?? statusText(t, title.status),
           overview: title.overview,
           facts: facts(t, i18n.language, title),
         }

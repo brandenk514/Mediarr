@@ -21,6 +21,8 @@ import type {
   ClientDownloadDto,
   CreateApiTokenRequest,
   CreateApiTokenResponse,
+  CreateMediaRequest,
+  CreateMediaRequestResponse,
   CreateUserRequest,
   DiscoverCollectionDto,
   DiscoverCreditsDto,
@@ -54,6 +56,9 @@ import type {
   ListQuery,
   LoginRequest,
   MediaLibraryDto,
+  MediaRequestDto,
+  MediaRequestListDto,
+  MediaRequestListQuery,
   MediaServerDto,
   MediaServerRequest,
   MediaServerTestResult,
@@ -474,6 +479,26 @@ export const api = {
   triggerMediaServerSync: (id: string) =>
     request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
   // What comes out when, of every media type (#596); both days are YYYY-MM-DD and included.
+  // Requests for titles that are not in the library (#343, #344).
+  requests: ({ scope, status, limit, offset = 0 }: MediaRequestListQuery) => {
+    const params = new URLSearchParams({ scope, offset: String(offset) });
+    if (status !== undefined) params.set('status', status);
+    if (limit !== undefined) params.set('limit', String(limit));
+    return request<MediaRequestListDto>(`/api/v1/requests?${params}`);
+  },
+  createRequest: (body: CreateMediaRequest) =>
+    request<CreateMediaRequestResponse>('/api/v1/requests', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  cancelRequest: (id: string) =>
+    request<void>(`/api/v1/requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  approveRequest: (id: string) =>
+    request<MediaRequestDto>(`/api/v1/requests/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  declineRequest: (id: string) =>
+    request<MediaRequestDto>(`/api/v1/requests/${encodeURIComponent(id)}/decline`, { method: 'POST' }),
+  undoRequest: (id: string) =>
+    request<MediaRequestDto>(`/api/v1/requests/${encodeURIComponent(id)}/undo`, { method: 'POST' }),
   calendar: (start: string, end: string) =>
     request<CalendarResponse>(
       `/api/v1/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,

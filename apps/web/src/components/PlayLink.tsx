@@ -9,6 +9,8 @@ const LOOK_CLASS = {
   main: buttonClass('play', 'large'),
   /** One of many in a list. */
   row: `${buttonClass()} min-w-26`,
+  /** The same in white, where Play is the only thing to do. */
+  whiteRow: `${buttonClass('play')} min-w-26`,
   /** Below a tile, as wide as that. */
   tile: buttonClass(),
   /** On a cover, with only the icon. */

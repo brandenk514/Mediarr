@@ -172,6 +172,8 @@ describe('Shell account menu', () => {
     const { user } = await openMenu();
     expect(screen.getByText('Signed in as admin')).toBeInTheDocument();
     await user.tab();
+    expect(screen.getByRole('link', { name: 'Requests' })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole('link', { name: 'Account settings' })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'Sign out' })).toHaveFocus();

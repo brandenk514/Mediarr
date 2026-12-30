@@ -2,8 +2,9 @@ import { useTranslation } from 'react-i18next';
 import type { DiscoverTitleDto } from '@mediarr/shared';
 import { captionText, discoverAddress, isNew, statusText } from '../lib/discover';
 import { PosterTile } from './PosterTile';
+import { RequestControl } from './RequestButton';
 
-/** A title from TMDB (#342). Says below it when the library has it already, or someone requested it. */
+/** A title from TMDB (#342). Below it is the Request button, or that the library has it already. */
 export function DiscoverTile({
   title,
   note,
@@ -15,7 +16,6 @@ export function DiscoverTile({
   const { t, i18n } = useTranslation();
   const { status } = title;
   const hasFiles = status === 'available' || status === 'partly_available';
-  const showStatus = status !== 'not_in_library';
   return (
     <PosterTile
       kind={title.type}
@@ -28,16 +28,16 @@ export function DiscoverTile({
       captionHasKind
       dimmed={!isNew(title) && !hasFiles}
       action={
-        (note || showStatus) && (
-          <div className="space-y-1 px-0.5 text-sm">
-            {note && <p className="wrap-anywhere text-ink-soft">{note}</p>}
-            {showStatus && (
-              <p className={`font-semibold ${hasFiles ? 'text-good' : 'text-ink-soft'}`}>
-                {statusText(t, status)}
-              </p>
-            )}
-          </div>
-        )
+        <div className="space-y-1 text-sm">
+          {note && <p className="px-0.5 wrap-anywhere text-ink-soft">{note}</p>}
+          {isNew(title) ? (
+            <RequestControl title={title} />
+          ) : (
+            <p className={`px-0.5 font-semibold ${hasFiles ? 'text-good' : 'text-ink-soft'}`}>
+              {statusText(t, status)}
+            </p>
+          )}
+        </div>
       }
     />
   );

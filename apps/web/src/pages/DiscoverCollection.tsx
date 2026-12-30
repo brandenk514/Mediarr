@@ -5,13 +5,16 @@ import { ArtworkImage } from '../components/ArtworkImage';
 import { DiscoverSubPage, PAGE_HEADING_CLASS } from '../components/DiscoverSubPage';
 import { ListRow, ROW_LINK_CLASS, RowList } from '../components/ListRow';
 import { PosterInWideTile, SMALL_INITIAL_CLASS } from '../components/PosterTile';
+import { RequestButton } from '../components/RequestButton';
 import { EmptyState } from '../components/states';
 import { TitleLink } from '../components/TitleLink';
+import { useTitleRequest } from '../lib/requests';
 import { captionText, discoverAddress, isNew, statusText, useCollection } from '../lib/discover';
 
 function Movie({ movie }: { movie: DiscoverTitleDto }) {
   const { t, i18n } = useTranslation();
   const { title, posterUrl, status } = movie;
+  const { requestedText } = useTitleRequest(movie);
   return (
     <ListRow
       media={
@@ -31,9 +34,10 @@ function Movie({ movie }: { movie: DiscoverTitleDto }) {
       }
       detail={captionText(t, i18n.language, movie)}
       status={{
-        text: statusText(t, status),
+        text: requestedText ?? statusText(t, status),
         tone: status === 'available' ? 'good' : 'plain',
       }}
+      actions={isNew(movie) && <RequestButton title={movie} look="row" />}
     />
   );
 }

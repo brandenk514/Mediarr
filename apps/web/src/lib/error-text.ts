@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { WANTED_GET_REASON, type WantedGetReason } from '@mediarr/shared';
+import { MEDIA_REQUEST_PENDING_LIMIT, WANTED_GET_REASON, type WantedGetReason } from '@mediarr/shared';
 import { ApiError } from './api';
 import { UnplayableError } from './unplayable-error';
 
@@ -125,6 +125,57 @@ export function removeErrorText(t: TFunction, error: unknown): string {
     if (error.status === 404) return t('errors.gone');
   }
   return otherErrorText(t, error);
+}
+
+/** Why something could not be requested, approved, declined or taken back (#344). */
+export function requestErrorText(t: TFunction, error: unknown): string {
+  const code = error instanceof ApiError ? errorCode(error) : null;
+  return (code === null ? null : requestReasonText(t, code)) ?? otherErrorText(t, error);
+}
+
+/** The same for a reason code by itself; null for one that is not known here. */
+export function requestReasonText(t: TFunction, code: string): string | null {
+  switch (code) {
+    case 'already_requested':
+      return t('requests.failed.alreadyRequested');
+    case 'already_in_library':
+      return t('requests.failed.inLibrary');
+    case 'request_limit_reached':
+      return t('requests.failed.limit', { count: MEDIA_REQUEST_PENDING_LIMIT });
+    case 'title_not_found':
+      return t('requests.failed.unknownTitle');
+    case 'title_conflict':
+      return t('requests.failed.titleConflict');
+    case 'not_found':
+      return t('requests.failed.gone');
+    case 'already_decided':
+      return t('requests.failed.decided');
+    case 'not_decided':
+      return t('requests.failed.notDecided');
+    case 'title_not_added':
+      return t('requests.failed.notAdded');
+    case 'already_grabbed':
+      return t('requests.failed.grabbed');
+    case 'has_file':
+      return t('requests.failed.hasFile');
+    case 'download_running':
+      return t('requests.failed.downloading');
+    case 'provider_not_configured':
+      return t('requests.failed.noTmdb');
+    case 'rate_limited':
+      return t('requests.failed.tmdbBusy');
+    case 'upstream':
+    case 'timeout':
+    case 'unreachable':
+    case 'invalid_response':
+      return t('requests.failed.tmdbDown');
+    case 'unauthorized':
+      return t('requests.failed.tmdbKey');
+    case 'forbidden':
+      return t('requests.failed.adminsOnly');
+    default:
+      return null;
+  }
 }
 
 export function releaseSearchErrorText(t: TFunction, error: unknown): string {
