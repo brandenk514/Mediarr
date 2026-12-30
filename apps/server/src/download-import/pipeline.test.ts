@@ -2574,6 +2574,56 @@ describe('runDownloadImport — library link (#639)', () => {
     expect(calls.indexOf(partial)).toBeLessThan(calls.indexOf(target));
   });
 
+  /** Answers each note late, and records whether anything was at the path
+   * by then: what the watcher would have read there. */
+  function recordWhatNotesFind(harness: ReturnType<typeof createHarness>): Map<string, boolean> {
+    const found = new Map<string, boolean>();
+    harness.links.onNote = async (path) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (!found.has(path)) found.set(path, harness.fs.get(path) !== undefined);
+    };
+    return found;
+  }
+
+  const partialOfE02 = `/library/Show/Season 01/.mediarr-${createHash('sha256')
+    .update('Show - S01E02.mkv')
+    .digest('hex')
+    .slice(0, 16)}.partial`;
+
+  it('writes nothing before the watcher has read the note (#647)', async () => {
+    // A folder or a copy that is there before the watcher has looked is
+    // remembered half done, and the import's next change to it then starts
+    // a scan of its own.
+    const harness = tvHarness();
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+    harness.fs.knobs.linkFailCode = 'EXDEV';
+    const found = recordWhatNotesFind(harness);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
+    expect(Object.fromEntries(found)).toEqual({
+      '/library/Show': false,
+      '/library/Show/Season 01': false,
+      [partialOfE02]: false,
+      // The placed file is noted once it is there.
+      '/library/Show/Season 01/Show - S01E02.mkv': true,
+    });
+  });
+
+  it('clears what a crashed copy left before it notes the partial name (#647)', async () => {
+    const harness = tvHarness();
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+    harness.fs.addFile(partialOfE02, 1);
+    harness.fs.knobs.linkFailCode = 'EXDEV';
+    const found = recordWhatNotesFind(harness);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
+    expect(found.get(partialOfE02)).toBe(false);
+  });
+
   it('leaves the file unidentified when nothing tracked matches', async () => {
     const harness = createHarness({
       clients: [

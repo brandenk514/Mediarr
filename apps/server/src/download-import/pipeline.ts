@@ -319,9 +319,10 @@ async function copyFile(
   // copy takes minutes, and the watcher must not read its events as changes
   // to the folder — the import asks for that folder's scan itself. Noting
   // only when the placement is done is too late: the events landed minutes
-  // ago.
-  noteOwnWrite?.(partial);
+  // ago. What a crashed copy left goes first, so the note finds nothing
+  // under the name and never keeps the state of the old copy.
   await fsOps.remove(partial);
+  await noteOwnWrite?.(partial);
   try {
     await fsOps.copy(source, partial);
     // A copy can take minutes, and rename replaces silently.
@@ -347,12 +348,12 @@ async function copyFile(
  * not read as a change of the whole root folder. The set keeps a
  * multi-file torrent from noting the same folder again.
  */
-function noteCreatedFolders(
+async function noteCreatedFolders(
   noteOwnWrite: PlacementLinkDeps['noteOwnWrite'],
   rootPath: string,
   directory: string,
   noted: Set<string>,
-): void {
+): Promise<void> {
   const prefix = `${rootPath}/`;
   // planTarget builds every target under the root; a stray path is the
   // watcher's schedule's to cover, never a folder noted by accident.
@@ -362,7 +363,7 @@ function noteCreatedFolders(
     current = joinPath(current, segment);
     if (noted.has(current)) continue;
     noted.add(current);
-    noteOwnWrite?.(current);
+    await noteOwnWrite?.(current);
   }
 }
 
@@ -635,7 +636,7 @@ async function importTorrent(
       // The folders the mkdir creates are the import's own change, noted
       // before they are created (#647 review): the watcher must not read a
       // new series folder as a change of the whole root folder.
-      noteCreatedFolders(
+      await noteCreatedFolders(
         context.placement.noteOwnWrite,
         rootFolder.path,
         target.directory,
