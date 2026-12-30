@@ -774,18 +774,15 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     // The reconcile the schedule rides on: the folder that is there now
     // gets the watch, even though the row says nothing changed.
     await h.watcher.sync();
+    // The removal can be noticed too, and then queues a scan of the whole
+    // root folder. A folder made before that one has run is part of it and
+    // gets no scan of its own, so let it pass: what counts is that a later
+    // change reaches the watch of the new folder.
+    await nap(SETTLE_MS + REAL_QUIET_MS);
     await mkdir(join(dir, 'Show'));
     await writeFile(join(dir, 'Show', 'e01.mkv'), 'x');
-    // A new folder can have the inode of the one that is gone. The watch is
-    // then taken again only when the deletion is reported, which can be after
-    // the show was made: the scan of the whole root folder covers it.
-    const { scan, scanFolder } = h.trigger;
-    await waitFor(() => scan.mock.calls.length + scanFolder.mock.calls.length > 0, 10_000);
-    // From then on, a change in the show is noticed by itself.
-    scanFolder.mockClear();
-    await writeFile(join(dir, 'Show', 'e02.mkv'), 'x');
-    await waitFor(() => scanFolder.mock.calls.length > 0, 10_000);
-    expect(scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
   }, 20_000);
 
   it('keeps the folders an import creates out of its scans', async () => {
