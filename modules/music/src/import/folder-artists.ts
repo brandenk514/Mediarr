@@ -31,8 +31,11 @@ function keyOf(name: string): string {
  *
  * - one artist, with or without guests: the album is by that artist;
  * - several artists: one album by various artists;
- * - several artists that have the same track numbers: these are albums of
- *   their own that share a title, each by its artist.
+ * - several artists that have the same track numbers, and either several tracks
+ *   each or a single each: these are albums of their own that share a title,
+ *   each by its artist. The numbers alone do not show that: they also come
+ *   twice in a compilation of two discs without disc tags, or with one wrong
+ *   number (#714 third review).
  *
  * Release groups that differ are different albums, and files that share one are
  * one album whatever their numbers say.
@@ -91,7 +94,9 @@ function decideOneAlbum(claims: readonly TrackClaim[]): (claim: TrackClaim) => F
   const isOneRelease = claims.every(
     ({ releaseGroupId }) => releaseGroupId !== null && releaseGroupId === claims[0]?.releaseGroupId,
   );
-  if (leads.size > 1 && (isOneRelease || !isTwice)) {
+  // Two albums: each artist has several tracks, or each file is a single.
+  const isSeveral = isTwice && (claims.length >= 2 * leads.size || holders.size === 1);
+  if (leads.size > 1 && (isOneRelease || !isSeveral)) {
     return () => ({ kind: 'various' });
   }
   return (claim) => {

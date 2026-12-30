@@ -1271,6 +1271,31 @@ describe('createMusicIdentifier — the album artist (#714 second review)', () =
     }
   });
 
+  const six = ['Blur', 'Oasis', 'Pulp', 'Suede', 'Elastica', 'Supergrass'];
+  it.each([
+    ['two discs without disc tags', [1, 2, 3, 1, 2, 3]],
+    ['one wrong number', [1, 2, 3, 4, 4, 6]],
+  ])('keeps a compilation together with %s', async (_, numbers) => {
+    const store = fakeStore();
+    const files = six.map((artist, index) =>
+      song(`Compilations/Britpop/${artist}.mp3`, numbers[index]!, { album: 'Britpop', artist }),
+    );
+    expect(await runAll(store, files)).toEqual({
+      'Various Artists/Britpop': six.map((artist) => `${artist}.mp3`),
+    });
+    expect(store.state.artists).toHaveLength(1);
+  });
+
+  it('keeps two singles with one title in one folder apart', async () => {
+    const files = ['Adele', 'Lionel Richie'].map((artist) =>
+      song(`Singles/Pop/${artist}.mp3`, 1, { album: 'Hello', artist }),
+    );
+    expect(await runAll(fakeStore(), files)).toEqual({
+      'Adele/Hello': ['Adele.mp3'],
+      'Lionel Richie/Hello': ['Lionel Richie.mp3'],
+    });
+  });
+
   it('knows one artist with changing guests in a folder of another name', async () => {
     const store = fakeStore();
     const files = ['Jay-Z feat. Rihanna', 'Jay-Z feat. Alicia Keys', 'Jay-Z'].map((artist, index) =>
