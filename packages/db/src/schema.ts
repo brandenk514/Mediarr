@@ -15,6 +15,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -39,6 +40,12 @@ export const libraryScanStatusEnum = pgEnum('library_scan_status', [
   'running',
   'completed',
   'stopped',
+]);
+// Mirrors MEDIA_REQUEST_STATUS from @mediarr/shared (issue #343); keep in sync.
+export const mediaRequestStatusEnum = pgEnum('media_request_status', [
+  'pending',
+  'approved',
+  'declined',
 ]);
 // Mirrors INDEXER_PROTOCOL from @mediarr/shared (issue #76; 'rss' added by
 // M17 slice C, #243, 'scraper' by M17 slice D, #244); keep in sync.
@@ -1070,6 +1077,48 @@ export const titleNotInterested = pgTable(
       'title_not_interested_one_title',
       sql`num_nonnulls(${table.seriesId}, ${table.movieId}, ${table.albumId}, ${table.bookId}) = 1`,
     ),
+  ],
+);
+
+// What users asked for (M20, issue #343), one row per request. It is apart from
+// the library: a request outlives the title that its approval added, and
+// whether the title can be watched is read from the library.
+export const mediaRequests = pgTable(
+  'media_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    module: rootFolderModuleEnum('module').notNull(),
+    // The id at the module's metadata provider: TMDB's number for a movie or a
+    // series. Text, for the ids of MusicBrainz and OpenLibrary (#616).
+    providerId: text('provider_id').notNull(),
+    // As the provider had them when the request was made.
+    title: text('title').notNull(),
+    year: integer('year'),
+    posterUrl: text('poster_url'),
+    // The seasons that were asked for (#526); null for all of them.
+    seasons: integer('seasons').array(),
+    requestedBy: uuid('requested_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    status: mediaRequestStatusEnum('status').notNull().default('pending'),
+    // Null while the request is pending, and when that admin was deleted.
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    // The movie or series that the approval added, for Undo to remove; null when
+    // it was in the library already. Written before the title is added, so a
+    // pending request can have the id of a title that is not there (yet). No
+    // reference: the kinds have tables of their own, and the title may be removed.
+    addedTitleId: uuid('added_title_id'),
+  },
+  (table) => [
+    // One title is pending only once, whoever asks.
+    uniqueIndex()
+      .on(table.module, table.providerId)
+      .where(sql`${table.status} = 'pending'`),
+    index().on(table.requestedBy),
+    index().on(table.decidedBy),
+    index().on(table.requestedAt),
   ],
 );
 

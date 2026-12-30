@@ -453,6 +453,17 @@ describe('titles that are not in the library, on the other pages', () => {
     expect(vi.mocked(api.discoverSearch).mock.calls.map(([q]) => q)).toEqual(['sun']);
   });
 
+  it('say when someone requested them, and are still not in the library', async () => {
+    const requested = title('Nosferatu', { status: 'requested' });
+    vi.mocked(api.discoverSearch).mockResolvedValue(searchResult([requested]));
+    openAt('/search?q=nos');
+    const found = within(await row('Not in your library yet'));
+    expect(found.getByRole('link', { name: /^Nosferatu/ })).toHaveAttribute(
+      'href', `/discover/movie/${requested.tmdbId}`,
+    );
+    expect(found.getByText('Requested')).toBeVisible();
+  });
+
   it('follow the movies, until those are searched', async () => {
     const user = openAt('/movies');
     expect(within(await row('Not in your library yet')).getByText('The Gold Rush')).toBeVisible();

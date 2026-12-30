@@ -53,10 +53,12 @@ not matched to TMDB yet shows as not in your library.
 | Partly in your library | A series with some of its episodes |
 | In your library, no file yet | Tracked, with nothing to play |
 | In your library, not released yet | Tracked, and still to come out |
+| Requested | Not in your library, and waiting for an admin's approval |
 
 ## Hiding it
 
 An admin can hide Discover in the settings, like the other modules. Hiding
 TV or Movies takes that type out of Discover too, and hiding both hides it.
 
-Requesting titles and a watchlist are not built yet.
+The server takes requests already ([API](/architecture#requests)). The button for
+them and a watchlist are not built yet.

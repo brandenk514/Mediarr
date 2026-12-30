@@ -87,12 +87,18 @@ import {
   type BookLibraryBookDto,
   type MusicMetadataSearchHit,
 } from '@mediarr/shared';
+import { createKeyedQueue } from '../lib/keyed-queue.js';
 import type { Logger } from '../lib/logger.js';
 import type { MovieSettingsStore } from '../movie-settings/store.js';
 
 /** An add-tool input: the provider id. */
 export interface AddRequestInput {
   tmdbId: number;
+  /**
+   * The id for the library row, if this call creates it. Who stores it first
+   * can tell later which title it added, also when the add was cut short (#343).
+   */
+  newId?: string;
 }
 
 export type AddSeriesOutcome =
@@ -261,25 +267,12 @@ function looseTitle(title: string): string {
 }
 
 export function createAddRequestService(deps: AddRequestDeps): AddRequestService {
-  /** The last seeding queued per artist or author. */
-  const seedings = new Map<string, Promise<unknown>>();
-
   /**
    * Runs one seeding per artist or author at a time. A seeding reads what is
    * there and then inserts what is not; two at once (an agent that retries)
    * would both insert the same albums.
    */
-  async function oneAtATime<T>(id: string, seed: () => Promise<T>): Promise<T> {
-    const run = (seedings.get(id) ?? Promise.resolve()).then(seed, seed);
-    seedings.set(id, run);
-    try {
-      return await run;
-    } finally {
-      if (seedings.get(id) === run) {
-        seedings.delete(id);
-      }
-    }
-  }
+  const oneAtATime = createKeyedQueue();
 
   /**
    * Series whose seeding is running or was cut short, so a re-add knows to
@@ -580,7 +573,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       ) {
         tracked = { id: unmatched.id };
       } else {
-        tracked = await deps.tvAddStore.insertTracked({ tmdbId, title: meta.title });
+        tracked = await deps.tvAddStore.insertTracked({ id: input.newId, tmdbId, title: meta.title });
         created = tracked !== null;
       }
       if (tracked === null) {
@@ -677,6 +670,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         return { status: 'tracked', created: false, detail };
       }
       const inserted = await deps.movieAddStore.insertTracked({
+        id: input.newId,
         tmdbId: input.tmdbId,
         title: meta.title,
         year,

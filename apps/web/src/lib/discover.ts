@@ -195,8 +195,9 @@ export function useBrowse({ type, genre, trending = false }: BrowseChoice) {
   });
 }
 
-export function isNew({ status }: DiscoverTitleDto): boolean {
-  return status === 'not_in_library';
+/** Not in the library, requested or not. */
+export function isNew({ libraryId }: DiscoverTitleDto): boolean {
+  return libraryId === null;
 }
 
 export function statusText(t: TFunction, status: DiscoverLibraryStatus): string {
@@ -209,6 +210,8 @@ export function statusText(t: TFunction, status: DiscoverLibraryStatus): string 
       return t('discover.status.missing');
     case 'not_released':
       return t('discover.status.notReleased');
+    case 'requested':
+      return t('discover.status.requested');
     case 'not_in_library':
       return t('discover.status.new');
   }

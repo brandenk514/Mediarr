@@ -65,6 +65,25 @@ describe.skipIf(databaseUrl === undefined)('createLibraryStatusStore', () => {
     expect(await statusOf('movie', [])).toEqual({});
   });
 
+  it('says what is requested, unless the library has it', async () => {
+    const [user] = await database.db
+      .insert(schema.users)
+      .values({ username: 'anna', passwordHash: 'x' })
+      .returning();
+    await database.db.insert(schema.movies).values({ tmdbId: 23, title: 'Requested and added' });
+    await database.db.insert(schema.mediaRequests).values(
+      ([['20', 'pending'], ['21', 'approved'], ['22', 'declined'], ['23', 'pending']] as const).map(
+        ([providerId, status]) => ({
+          ...{ module: 'movies' as const, providerId, status, title: 'Movie' },
+          requestedBy: user!.id,
+        }),
+      ),
+    );
+    expect(await statusOf('movie', [20, 21, 22, 23])).toEqual({ 20: 'requested', 23: 'missing' });
+    expect((await store.statuses('movie', [20], NOW)).get(20)!.libraryId).toBeNull();
+    expect(await statusOf('series', [20])).toEqual({});
+  });
+
   type Episode = [season: number, airDate: Date | null, filePath?: string];
   async function addSeries(
     tmdbId: number,
