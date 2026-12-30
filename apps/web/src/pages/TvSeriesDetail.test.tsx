@@ -7,6 +7,7 @@ import TvSeriesDetail from './TvSeriesDetail';
 import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import type {
+  ProgressSeriesDto,
   TvMetadataSearchHit,
   TvQualityProfileDto,
   TvSeriesSeasonDto,
@@ -36,6 +37,8 @@ vi.mock('../lib/api', async (importOriginal) => {
       qualityProfiles: vi.fn(),
       moduleVisibility: vi.fn(),
       discoverTitle: vi.fn(),
+      seriesProgress: vi.fn(),
+      setPlayed: vi.fn(),
     },
   };
 });
@@ -117,6 +120,19 @@ function season(seasonNumber: number, episodes: TvSeriesSeasonEpisodeDto[]): TvS
   return { seasonNumber, episodes };
 }
 
+/** Of someone who is at this episode, and has played others. */
+function progress(
+  current: TvSeriesSeasonEpisodeDto | null,
+  played: string[] = [],
+): ProgressSeriesDto {
+  const at = current && { ...current, id: current.episodeId };
+  const state = { positionMs: null, durationMs: null, place: null, progress: null, played: true };
+  return {
+    ...{ notInterested: false, hasFile: true, played: false, current: at, play: at },
+    episodes: played.map((episodeId) => ({ ...state, episodeId })),
+  };
+}
+
 function renderDetail() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onUnknown = vi.fn();
@@ -184,6 +200,8 @@ beforeEach(() => {
   // Defaults: signed-in admin, a loaded detail, empty profile list and hits.
   vi.mocked(api.moduleVisibility).mockReset().mockResolvedValue({ hidden: [] });
   vi.mocked(api.discoverTitle).mockReset().mockRejectedValue(new ApiError(404, { error: 'not_found' }));
+  vi.mocked(api.seriesProgress).mockReset().mockResolvedValue(progress(null));
+  vi.mocked(api.setPlayed).mockReset().mockResolvedValue({ undoId: 'undo' });
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture());
   vi.mocked(api.tvSeriesSeason).mockResolvedValue(season(1, [episode('1'), episode('2')]));
@@ -321,6 +339,64 @@ describe('the Episodes tab (#590)', () => {
     await user.click(screen.getByRole('tab', { name: 'Manage' }));
     await user.click(screen.getByRole('tab', { name: 'Episodes' }));
     expect(screen.getByRole('combobox', { name: 'Season' })).toHaveDisplayValue('Specials');
+  });
+
+  it('opens on the season and the episode where the user is (#612)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(
+      detailFixture({
+        seasons: [
+          { seasonNumber: 1, episodes: 39, missing: 0 },
+          { seasonNumber: 2, episodes: 8, missing: 0 },
+        ],
+        newestSeason: 2,
+      }),
+    );
+    const episodes = Array.from({ length: 39 }, (_, index) => episode(String(index + 1)));
+    vi.mocked(api.tvSeriesSeason).mockResolvedValue(season(1, episodes));
+    vi.mocked(api.seriesProgress).mockResolvedValue(progress(episodes[19]!));
+    renderDetail();
+
+    await screen.findByText('Title 20');
+    expect(api.tvSeriesSeason).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('combobox', { name: 'Season' })).toHaveDisplayValue('Season 1');
+    expect(episodeRows()).toHaveLength(10);
+    expect(episodeRows()[0]).toHaveTextContent('Title 19');
+    await user.click(screen.getByRole('button', { name: 'Show more episodes' }));
+    expect(episodeRows()).toHaveLength(21);
+    expect(episodeRows()[10]).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Show earlier episodes' }));
+    expect(episodeRows()).toHaveLength(39);
+    expect(episodeRows()[0]).toHaveFocus();
+  });
+
+  it('marks a season as played, and stays on it (#612)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(
+      detailFixture({
+        seasons: [
+          { seasonNumber: 1, episodes: 3, missing: 1 },
+          { seasonNumber: 2, episodes: 1, missing: 0 },
+        ],
+        newestSeason: 2,
+      }),
+    );
+    const first = [episode('1'), episode('2'), episode('3', { state: 'missing', hasFile: false })];
+    const second = episode('1', { episodeId: 'later', seasonNumber: 2 });
+    vi.mocked(api.tvSeriesSeason).mockImplementation(async (_id, number) =>
+      season(number, number === 1 ? first : [second]),
+    );
+    vi.mocked(api.seriesProgress).mockResolvedValue(progress(first[1]!, ['ep-1']));
+    renderDetail();
+    const mark = await screen.findByRole('button', { name: 'Mark season as played' });
+    vi.mocked(api.seriesProgress).mockResolvedValue(progress(second, ['ep-1', 'ep-2']));
+    await user.click(mark);
+    expect(api.setPlayed).toHaveBeenCalledWith({
+      title: { type: 'series', id: 'series-1', seasonNumber: 1 },
+      played: true,
+    });
+    expect(await screen.findByRole('button', { name: 'Mark season as unplayed' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Season' })).toHaveDisplayValue('Season 1');
   });
 
   it('shows the start of a long season, and the rest on request', async () => {

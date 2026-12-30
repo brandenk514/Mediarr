@@ -84,6 +84,7 @@ export default tseslint.config(
       'apps/web/src/pages/TvSeriesDetail.tsx',
       'apps/web/src/pages/TvSeriesManage.tsx',
       'apps/web/src/pages/Watch.tsx',
+      'apps/web/src/pages/WatchEpisodes.tsx',
       'apps/web/src/pages/settings/ActivityDownloads.tsx',
       'apps/web/src/pages/settings/ActivityImports.tsx',
       'apps/web/src/pages/settings/ActivityJobs.tsx',
