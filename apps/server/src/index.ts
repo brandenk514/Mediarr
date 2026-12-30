@@ -457,8 +457,8 @@ async function main(): Promise<void> {
     scanFolder: (rootFolderId, folder) => libraryScans.trigger.scanFolder(rootFolderId, folder),
     // #647: the placement is the import's own write — the watcher must not
     // start a second scan of the folder it landed in.
-    noteOwnWrite: async (path) => {
-      await libraryWatcher?.noteWrite(path);
+    noteOwnWrite: (path) => {
+      libraryWatcher?.noteWrite(path);
     },
   };
   const downloadImportSweep = createDownloadImportSweep(downloadImportDeps, logger);

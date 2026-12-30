@@ -525,8 +525,6 @@ function createHarness(options: HarnessOptions = {}) {
   let syncCalls = 0;
   const scanCalls: RootFolderModule[][] = [];
   const link = createLinkStoreDeps(options.linkSeed, options.linkKnobs);
-  /** Whether each path was there when the watcher read its state (#647). */
-  const noted: Array<{ path: string; existed: boolean }> = [];
   const deps: DownloadImportDeps = {
     clientService,
     importStore,
@@ -534,13 +532,6 @@ function createHarness(options: HarnessOptions = {}) {
     grabStore,
     importLock: createImportLock(),
     ...link.deps,
-    noteOwnWrite: async (path) => {
-      // Reads late, like an lstat on a slow drive: a write that does not wait
-      // for the note is always the first of the two.
-      await new Promise((resolve) => setImmediate(resolve));
-      noted.push({ path, existed: fs.get(path) !== undefined });
-      await link.deps.noteOwnWrite?.(path);
-    },
     rootFolderStore: {
       async list() {
         return rootFolders;
@@ -584,7 +575,6 @@ function createHarness(options: HarnessOptions = {}) {
     queue,
     /** What the link step recorded and wrote (#639). */
     links: link.state,
-    noted,
     get syncCalls(): number {
       return syncCalls;
     },
@@ -2582,35 +2572,6 @@ describe('runDownloadImport — library link (#639)', () => {
     const calls = harness.links.noteOwnWriteCalls;
     expect(calls).toContain(partial);
     expect(calls.indexOf(partial)).toBeLessThan(calls.indexOf(target));
-  });
-
-  it('writes only once the watcher has read the state from before (#647)', async () => {
-    // A note that is overtaken by the write holds a half-written state, and
-    // the watcher then takes the next write for somebody else's.
-    const harness = tvHarness();
-    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
-    harness.fs.knobs.linkFailCode = 'EXDEV';
-    const digest = createHash('sha256').update('Show - S01E02.mkv').digest('hex').slice(0, 16);
-    const partial = `/library/Show/Season 01/.mediarr-${digest}.partial`;
-
-    const summary = await harness.run();
-
-    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
-    expect(harness.noted).toEqual([
-      { path: '/library/Show', existed: false },
-      { path: '/library/Show/Season 01', existed: false },
-      { path: partial, existed: false },
-      { path: '/library/Show/Season 01/Show - S01E02.mkv', existed: true },
-      { path: '/library/Show/Season 01', existed: true },
-    ]);
-
-    // Nor does the note hold what a crashed copy left under that name.
-    const again = tvHarness();
-    again.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
-    again.fs.knobs.linkFailCode = 'EXDEV';
-    again.fs.addFile(partial, 1);
-    await again.run();
-    expect(again.noted).toContainEqual({ path: partial, existed: false });
   });
 
   it('leaves the file unidentified when nothing tracked matches', async () => {

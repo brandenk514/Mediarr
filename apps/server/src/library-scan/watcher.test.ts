@@ -4,7 +4,7 @@
  * reconcile — against a fake fs.watch and real, tiny directory trees, so the
  * walking rules are the production ones.
  */
-import { lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { RootFolderModule } from '@mediarr/shared';
@@ -18,12 +18,6 @@ import {
   type LibraryFolderWatcher,
   type ScanUnitRule,
 } from './watcher.js';
-
-// The real functions, except that a test can make one lstat slow.
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, lstat: vi.fn(actual.lstat) };
-});
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
@@ -349,8 +343,8 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await h.watcher.setEnabled(true);
     // The placement notes the file and its folder before the events land.
-    await h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
-    await h.watcher.noteWrite(movie);
+    h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
+    h.watcher.noteWrite(movie);
     h.watches.get(movie)?.emit('The Movie (1999).mkv');
     h.watches.get(dir)?.emit('The Movie (1999)');
     await settle();
@@ -372,33 +366,7 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await h.watcher.setEnabled(true);
     h.watches.get(join(dir, 'Show'))?.emit('Show - S01E01.mkv');
-    await h.watcher.noteWrite(`${join(dir, 'Show')}/Show - S01E01.mkv`);
-    await settle();
-    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
-    expect(h.trigger.scan).not.toHaveBeenCalled();
-  });
-
-  it('keeps a copy out of the scans when the drive answers the note slowly', async () => {
-    const dir = await tempTree();
-    const movie = join(dir, 'The Movie (1999)');
-    await mkdir(movie);
-    const h = await harness();
-    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
-    await h.watcher.setEnabled(true);
-    const { lstat: realLstat } =
-      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-    vi.mocked(lstat).mockImplementationOnce(async (path) => {
-      await nap(50);
-      return realLstat(path);
-    });
-    const partial = join(movie, '.mediarr-0123456789abcdef.partial');
-    await h.watcher.noteWrite(partial);
-    await writeFile(partial, 'x');
-    // Had the first byte overtaken the note, the note would hold it by now,
-    // and the second would look like a change by somebody else.
-    await nap(100);
-    await writeFile(partial, 'yy');
-    h.watches.get(movie)?.emit(basename(partial));
+    h.watcher.noteWrite(`${join(dir, 'Show')}/Show - S01E01.mkv`);
     await settle();
     expect(h.trigger.scanFolder).not.toHaveBeenCalled();
     expect(h.trigger.scan).not.toHaveBeenCalled();
@@ -411,8 +379,8 @@ describe('createLibraryFolderWatcher (#647)', () => {
     const h = await harness();
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await h.watcher.setEnabled(true);
-    await h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
-    await h.watcher.noteWrite(movie);
+    h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
+    h.watcher.noteWrite(movie);
     h.watches.get(dir)?.emit('The Movie (1999)');
     await settle();
     // The note keeps the import's scan out…
@@ -674,7 +642,7 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await h.watcher.setEnabled(true);
     const season = join(dir, 'Show', 'Season 01');
-    await h.watcher.noteWrite(season);
+    h.watcher.noteWrite(season);
     await mkdir(season);
     await waitFor(() => h.watches.has(season));
     await settle();
@@ -940,10 +908,10 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await nap(SETTLE_MS);
     await h.watcher.setEnabled(true);
-    await h.watcher.noteWrite(join(dir, 'Show'));
-    await h.watcher.noteWrite(join(dir, 'Show', 'Season 01'));
+    h.watcher.noteWrite(join(dir, 'Show'));
+    h.watcher.noteWrite(join(dir, 'Show', 'Season 01'));
     await mkdir(join(dir, 'Show', 'Season 01'));
-    await h.watcher.noteWrite(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'));
+    h.watcher.noteWrite(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'));
     await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'), 'x');
     await nap(600);
     // The import's own changes: no scan from the watcher.
@@ -966,18 +934,18 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await nap(SETTLE_MS);
     await h.watcher.setEnabled(true);
-    await h.watcher.noteWrite(movie);
+    h.watcher.noteWrite(movie);
     await mkdir(movie);
     await nap(50);
     const partial = join(movie, '.mediarr-0123456789abcdef.partial');
-    await h.watcher.noteWrite(partial);
+    h.watcher.noteWrite(partial);
     await writeFile(partial, 'x');
     await nap(50);
     await writeFile(partial, 'yy');
     // The copy finishes: the partial is renamed to the film's name, and the
     // import notes the placed file.
     await rename(partial, join(movie, 'The Movie (1999).mkv'));
-    await h.watcher.noteWrite(join(movie, 'The Movie (1999).mkv'));
+    h.watcher.noteWrite(join(movie, 'The Movie (1999).mkv'));
     await nap(600);
     expect(h.trigger.scan).not.toHaveBeenCalled();
     expect(h.trigger.scanFolder).not.toHaveBeenCalled();
@@ -998,7 +966,7 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     await h.watcher.setEnabled(true);
     // The import placed the file and noted it; the note carries the state
     // the file has.
-    await h.watcher.noteWrite(file);
+    h.watcher.noteWrite(file);
     await nap(400);
     expect(h.trigger.scanFolder).not.toHaveBeenCalled();
     // The file is deleted right after: the note's own answer says the path

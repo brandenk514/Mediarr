@@ -315,15 +315,13 @@ async function copyFile(
   const slash = target.lastIndexOf('/');
   const digest = createHash('sha256').update(target.slice(slash + 1)).digest('hex').slice(0, 16);
   const partial = joinPath(target.slice(0, slash), `.mediarr-${digest}.partial`);
-  // Removed before the note, which would otherwise hold the state of what a
-  // crashed copy left, and the new copy does not match that.
-  await fsOps.remove(partial);
   // The copy's own name is noted before a byte is written (#647 review): a
   // copy takes minutes, and the watcher must not read its events as changes
   // to the folder — the import asks for that folder's scan itself. Noting
   // only when the placement is done is too late: the events landed minutes
   // ago.
-  await noteOwnWrite?.(partial);
+  noteOwnWrite?.(partial);
+  await fsOps.remove(partial);
   try {
     await fsOps.copy(source, partial);
     // A copy can take minutes, and rename replaces silently.
@@ -349,12 +347,12 @@ async function copyFile(
  * not read as a change of the whole root folder. The set keeps a
  * multi-file torrent from noting the same folder again.
  */
-async function noteCreatedFolders(
+function noteCreatedFolders(
   noteOwnWrite: PlacementLinkDeps['noteOwnWrite'],
   rootPath: string,
   directory: string,
   noted: Set<string>,
-): Promise<void> {
+): void {
   const prefix = `${rootPath}/`;
   // planTarget builds every target under the root; a stray path is the
   // watcher's schedule's to cover, never a folder noted by accident.
@@ -364,7 +362,7 @@ async function noteCreatedFolders(
     current = joinPath(current, segment);
     if (noted.has(current)) continue;
     noted.add(current);
-    await noteOwnWrite?.(current);
+    noteOwnWrite?.(current);
   }
 }
 
@@ -637,7 +635,7 @@ async function importTorrent(
       // The folders the mkdir creates are the import's own change, noted
       // before they are created (#647 review): the watcher must not read a
       // new series folder as a change of the whole root folder.
-      await noteCreatedFolders(
+      noteCreatedFolders(
         context.placement.noteOwnWrite,
         rootFolder.path,
         target.directory,
