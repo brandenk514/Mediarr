@@ -15,7 +15,31 @@ in your library or not. Each one says when the library has it already.
   **coming soon** (the next 90 days) and **popular**.
 - **Everything**, **Movies** or **TV** at the top chooses the type.
 - **See all** and the **genres** lead to a page with all titles of a kind.
-  There you can change the genre and switch between movies and series.
+  There you can change the genre, switch between movies and series, and hide
+  what is in the library.
+
+## What it shows
+
+Admins choose this for everyone under **Settings → Discover**:
+
+- **Region for release dates** decides what is coming soon: a movie counts from
+  its release in cinemas there, or its digital release if it has no other. TMDB
+  has no dates by region for series. The same region decides when a movie in your
+  library counts as released, from the next refresh of its details on.
+- **Region for streaming services** is kept for the filter by streaming service,
+  which is still to come.
+- **Original languages** limits every list to titles made in these languages.
+- **Hide titles that are in the library**, with a file or without.
+- **Hide titles that are already requested**: those that wait for approval, and
+  those in the library that have no file yet.
+
+Everyone can choose their own two regions and languages under **Settings → Users**,
+which is called **Account** for those who are not admins. What you don't choose
+follows the admin's choice.
+
+All of this is for the rows and the pages behind them. The search always finds
+every title. A list that has little left goes on with its next pages by itself,
+up to five at a time.
 
 ## The pop-up of a title
 

@@ -19,7 +19,9 @@ import {
 } from '@mediarr/shared';
 
 /** A title as TMDB knows it, before the library status is added. */
-export type TmdbTitle = Omit<DiscoverTitleDto, 'status' | 'libraryId'>;
+export type TmdbTitle = Omit<DiscoverTitleDto, 'status' | 'libraryId'> & {
+  originalLanguage: string | null;
+};
 export type TmdbPage = Omit<DiscoverPageDto, 'titles'> & { titles: TmdbTitle[] };
 export type TmdbTitleDetail = TmdbTitle &
   Omit<DiscoverTitleDetailDto, keyof DiscoverTitleDto | 'recommendations' | 'similar'> & {
@@ -42,10 +44,23 @@ export type TmdbCollection = Omit<DiscoverCollectionDto, 'titles'> & { titles: T
 export interface DiscoverProvider {
   /** This week's trending titles; without a type, movies and series together. */
   trending(type: DiscoverTitleType | null, page: number): Promise<TmdbPage>;
-  /** The most popular titles that come out between the two dates, both included. */
-  upcoming(type: DiscoverTitleType, from: string, to: string, page: number): Promise<TmdbPage>;
-  /** The most popular titles, of one genre or of all. */
-  browse(type: DiscoverTitleType, genreId: number | null, page: number): Promise<TmdbPage>;
+  /**
+   * The most popular titles that come out between the two dates, both included.
+   * Movies go by their release in the region; TMDB has no such date for series.
+   */
+  upcoming(
+    type: DiscoverTitleType,
+    range: { from: string; to: string; region: string },
+    languages: string[],
+    page: number,
+  ): Promise<TmdbPage>;
+  /** The most popular titles, of one genre or of all. No languages means all of them. */
+  browse(
+    type: DiscoverTitleType,
+    genreId: number | null,
+    languages: string[],
+    page: number,
+  ): Promise<TmdbPage>;
   /** Titles and people by name; without a type, movies and series together. */
   search(type: DiscoverTitleType | null, query: string, page: number): Promise<TmdbSearch>;
   /** The titles of these types with this id: TMDB numbers movies and series separately. */
@@ -92,6 +107,7 @@ const titleSchema = z.object({
   title: text,
   name: text,
   overview: text,
+  original_language: text,
   poster_path: text,
   backdrop_path: text,
   release_date: text,
@@ -201,6 +217,16 @@ const findSchema = z.object({
   tv_results: listOf(titleSchema).nullish(),
 });
 
+/**
+ * In cinemas, in a few cinemas, or digitally: not a premiere, a disc or TV. The
+ * order matters: TMDB answers with the date of the first of these that a movie has.
+ */
+const RELEASE_TYPES = '3|2|4';
+
+/** Part of the address, and so of the key in the transport's cache. */
+const languageFilter = (languages: string[]) =>
+  languages.length > 0 && { with_original_language: languages.join('|') };
+
 const tmdbType = (type: DiscoverTitleType) => (type === 'movie' ? 'movie' : 'tv');
 
 function typeOf(raw: RawTitle): DiscoverTitleType | null {
@@ -227,6 +253,7 @@ function toTitle(raw: RawTitle, type: DiscoverTitleType | null): TmdbTitle | nul
     releaseDate: toDate(date),
     // Without votes TMDB says 0, which would read as a terrible title.
     score: raw.vote_count ? raw.vote_average : null,
+    originalLanguage: raw.original_language,
   };
 }
 
@@ -386,20 +413,27 @@ export function createDiscoverProvider(transport: TmdbTransport): DiscoverProvid
 
     // TMDB's own lists differ from this: "upcoming" has movies that are out
     // already, and "on the air" has series that started long ago.
-    upcoming(type, from, to, page) {
-      const date = type === 'movie' ? 'primary_release_date' : 'first_air_date';
-      return list(['discover', tmdbType(type)], type, {
+    async upcoming(type, { from, to, region }, languages, page) {
+      const date = type === 'movie' ? 'release_date' : 'first_air_date';
+      const found = await list(['discover', tmdbType(type)], type, {
         [`${date}.gte`]: from,
         [`${date}.lte`]: to,
+        ...(type === 'movie' && { region, with_release_type: RELEASE_TYPES }),
+        ...languageFilter(languages),
         sort_by: 'popularity.desc',
         include_adult: 'false',
         page,
       });
+      // A movie that ran in cinemas matches again when it comes out digitally,
+      // but it has the date of the cinemas then.
+      const titles = found.titles.filter(({ releaseDate }) => releaseDate === null || releaseDate >= from);
+      return { ...found, titles };
     },
 
-    browse: (type, genreId, page) =>
+    browse: (type, genreId, languages, page) =>
       list(['discover', tmdbType(type)], type, {
         ...(genreId !== null && { with_genres: genreId }),
+        ...languageFilter(languages),
         sort_by: 'popularity.desc',
         include_adult: 'false',
         page,

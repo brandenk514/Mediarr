@@ -156,6 +156,7 @@ import {
 } from './book-wanted/search.js';
 import { createEpisodeNamingStore } from './episode-naming/store.js';
 import { createMovieNamingStore } from './movie-naming/store.js';
+import { createDiscoverSettingsStore } from './discover/settings.js';
 import { createMovieSettingsStore } from './movie-settings/store.js';
 import { createMusicNamingStore } from './music-naming/store.js';
 import { createBookNamingStore } from './book-naming/store.js';
@@ -990,10 +991,12 @@ async function main(): Promise<void> {
   // (#217) share one instance of each.
   registry.register(createMusicModule({ metadataProvider: musicMetadataProvider }));
   registry.register(createBooksModule({ metadataProvider: booksMetadataProvider }));
+  const discoverSettings = createDiscoverSettingsStore(db);
   registry.register(
     createDiscoverModule({
       transport: tmdbTransport ?? undefined,
       hiddenModules: () => createModuleVisibilityStore(db).getHidden(),
+      settings: ({ session }) => discoverSettings.forUser(session?.userId),
     }),
   );
 

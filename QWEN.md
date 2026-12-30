@@ -174,6 +174,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   cover is drawn. What undoes itself through a message uses `useMark` of `lib/marks.ts`.
   Routes about the signed-in user are built with `sessionRoute` of
   `lib/session-route.ts`, which answers a `CodedError` with its code.
+- **What Discover shows (#522)**: `apps/server/src/discover/settings.ts` merges a
+  user's own regions and languages with the admin's; the module gets the result
+  through its `settings` option. What TMDB filters goes into the address of the
+  request, which is the key of the cache; what belongs to one user or the library is
+  applied after it. In the web app, a list of titles is loaded with `filledPage` of
+  `lib/discover.ts`, which goes on when most of a page is hidden.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared

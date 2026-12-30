@@ -3,7 +3,11 @@ import type { AddressInfo } from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModuleContext } from '@mediarr/module-api';
-import type { DiscoverPageDto } from '@mediarr/shared';
+import {
+  DEFAULT_DISCOVER_SETTINGS,
+  type DiscoverPageDto,
+  type DiscoverSettings,
+} from '@mediarr/shared';
 import { createTmdbTransport } from '@mediarr/tmdb';
 import type { LibraryStatusStore } from './library-status.js';
 import { createDiscoverModule, type DiscoverModuleOptions } from './index.js';
@@ -256,8 +260,10 @@ describe('lists', () => {
     const query = (path: string) =>
       Object.fromEntries(requests.find((url) => url.pathname.endsWith(path))!.searchParams);
     expect(query('/discover/movie')).toMatchObject({
-      'primary_release_date.gte': '2026-12-30',
-      'primary_release_date.lte': '2027-03-29',
+      'release_date.gte': '2026-12-30',
+      'release_date.lte': '2027-03-29',
+      region: 'US',
+      with_release_type: '3|2|4',
     });
     expect(query('/discover/tv')).toMatchObject({
       'first_air_date.gte': '2026-12-30',
@@ -266,10 +272,139 @@ describe('lists', () => {
   });
 });
 
+describe('settings (#522)', () => {
+  const set = (settings: Partial<DiscoverSettings>) => ({
+    settings: async () => ({ ...DEFAULT_DISCOVER_SETTINGS, ...settings }),
+  });
+  const ids = (body: DiscoverPageDto) => body.titles.map(({ tmdbId }) => tmdbId);
+
+  it('leaves out a movie that ran in the region before, and now comes out digitally', async () => {
+    const { get } = await start({
+      'discover/movie': pageWith(
+        { ...MOVIE, id: 1, release_date: '2026-10-02' },
+        { ...MOVIE, id: 2, release_date: '2027-01-15' },
+        { ...MOVIE, id: 3, release_date: '' },
+      ),
+    });
+    const { body } = await get('/upcoming?type=movie');
+    expect(ids(body)).toEqual([2, 3]);
+    expect(body.totalPages).toBe(500);
+  });
+
+  it('asks TMDB for the chosen languages, and picks them out of the trending titles itself', async () => {
+    const { get, requests } = await start(
+      {
+        'discover/movie': pageWith(),
+        'discover/tv': pageWith(),
+        'trending/all/week': pageWith(
+          { ...MOVIE, id: 1, media_type: 'movie', original_language: 'en' },
+          { ...MOVIE, id: 2, media_type: 'movie', original_language: 'ko' },
+          { ...SERIES, id: 3, media_type: 'tv', original_language: 'da' },
+          { ...SERIES, id: 4, media_type: 'tv' },
+        ),
+        'search/multi': pageWith({ ...MOVIE, media_type: 'movie', original_language: 'ko' }),
+      },
+      set({ languages: ['da', 'en'] }),
+    );
+    expect(ids((await get('/trending')).body)).toEqual([1, 3]);
+    expect(ids((await get('/search?q=a')).body)).toEqual([603]);
+    requests.length = 0;
+    await get('/browse?type=movie');
+    await get('/upcoming');
+    expect(requests).toHaveLength(3);
+    for (const { searchParams } of requests) {
+      expect(searchParams.get('with_original_language')).toBe('da|en');
+    }
+  });
+
+  it('never answers one user with what was cached for another', async () => {
+    const REGIONS: Record<string, string> = { anna: 'DE', ben: 'GB' };
+    const { get, requests } = await start(
+      { 'discover/movie': pageWith() },
+      {
+        settings: async ({ query }) => ({
+          ...DEFAULT_DISCOVER_SETTINGS,
+          releaseRegion: REGIONS[String(query.user)]!,
+          languages: query.user === 'anna' ? ['de'] : [],
+        }),
+      },
+    );
+    for (const user of ['anna', 'ben', 'anna', 'ben']) await get(`/upcoming?type=movie&user=${user}`);
+    for (const user of ['anna', 'ben', 'anna', 'ben']) await get(`/browse?type=movie&user=${user}`);
+    // One request for each of them; the second time comes from the cache.
+    expect(
+      requests.map(({ searchParams }) => [
+        searchParams.get('region'),
+        searchParams.get('with_original_language'),
+      ]),
+    ).toEqual([['DE', 'de'], ['GB', null], [null, 'de'], [null, null]]);
+  });
+
+  describe('hiding', () => {
+    const STATUSES = ['available', 'partly_available', 'missing', 'not_released', 'requested'] as const;
+    const statusStore: LibraryStatusStore = {
+      statuses: async (type) =>
+        new Map(
+          type === 'series'
+            ? []
+            : STATUSES.map((status, index) => [
+                index + 1,
+                status === 'requested' ? { status, libraryId: null } : { status, libraryId: `m${index}` },
+              ]),
+        ),
+    };
+    const list = pageWith(
+      ...[1, 2, 3, 4, 5, 6].map((id) => ({
+        ...MOVIE, id, media_type: 'movie', release_date: '2027-01-15',
+      })),
+    );
+    const ANSWERS = {
+      'trending/movie/week': list,
+      'discover/movie': list,
+      'search/multi': list,
+    };
+    const LISTS = ['/trending?type=movie', '/upcoming?type=movie', '/browse?type=movie'];
+
+    it.each([
+      [{}, [1, 2, 3, 4, 5, 6]],
+      [{ hideInLibrary: true }, [5, 6]],
+      // An approved request is in the library, without a file.
+      [{ hideRequested: true }, [1, 2, 6]],
+      [{ hideInLibrary: true, hideRequested: true }, [6]],
+    ])('with %j leaves %j in every list, and everything in the search', async (settings, left) => {
+      const { get } = await start(ANSWERS, { ...set(settings), statusStore });
+      for (const route of LISTS) expect(ids((await get(route)).body)).toEqual(left);
+      expect(ids((await get('/search?q=a')).body)).toHaveLength(6);
+    });
+
+    it('does what a list asks for instead of the setting', async () => {
+      const { get } = await start(ANSWERS, { ...set({ hideInLibrary: true }), statusStore });
+      const other = await start(ANSWERS, { statusStore });
+      for (const route of LISTS) {
+        expect(ids((await get(`${route}&hideInLibrary=false`)).body)).toHaveLength(6);
+        expect(ids((await other.get(`${route}&hideInLibrary=true`)).body)).toEqual([5, 6]);
+        expect((await get(`${route}&hideInLibrary=1`)).status).toBe(400);
+      }
+    });
+
+    it('answers a page where everything is hidden with its number, not as the end', async () => {
+      const { get } = await start(
+        { 'discover/movie': { ...pageWith({ ...MOVIE, id: 1 }), page: 4 } },
+        { ...set({ hideInLibrary: true }), statusStore },
+      );
+      expect((await get('/browse?type=movie&page=4')).body).toEqual({
+        page: 4,
+        totalPages: 500,
+        titles: [],
+      });
+    });
+  });
+});
+
 describe('hidden modules', () => {
   const ANSWERS = {
     'trending/movie/week': pageWith(MOVIE),
-    'discover/movie': pageWith(MOVIE),
+    'discover/movie': pageWith({ ...MOVIE, release_date: '2027-01-15' }),
     'search/movie': pageWith(MOVIE),
     'search/person': pageWith({ id: 6384, name: 'Keanu Reeves' }),
     'genre/movie/list': { genres: [{ id: 12, name: 'Adventure' }] },

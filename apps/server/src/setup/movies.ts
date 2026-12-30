@@ -108,6 +108,6 @@ export function setupMovies(routes: Routes, deps: AppDeps): void {
   );
   // Movie-module settings (#519): the release-date country the metadata
   // refresh stores — admin-only like the rest of the /movies config
-  // surface; #522 reuses the key when it adds the Settings-area controls.
+  // surface; the settings of Discover (#522) use the same key.
   routes.admin('/movies', movieSettingsRoutes({ store: createMovieSettingsStore(deps.db) }));
 }

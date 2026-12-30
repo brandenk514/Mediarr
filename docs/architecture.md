@@ -349,6 +349,27 @@ or change someone else's, admins included.
 - **A list** holds up to 1,000 titles. Those of a hidden module are left out of
   `GET /watchlist` until it is shown again.
 
+## Discover settings
+
+What Discover shows is configured under `/api/v1/discover` (#522). The titles
+themselves are on `/api/v1/modules/discover`.
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET`, `PUT /discover/settings` | admins | the regions, languages and what is hidden, for everyone |
+| `GET`, `PUT /discover/preferences` | everyone | one's own regions and languages, where null follows the admin's, together with the admin's |
+
+- **Stored** in `settings` under `discover.*`, and in `user_preferences` under
+  `discover.titles`. The region for release dates is `movies.release-date-country`,
+  which the metadata refresh reads as well (#519).
+- **Unknown codes** answer 400. One that is stored anyway counts as not set.
+- **The cache** of TMDB's answers goes by the address, which holds the region and
+  the languages, so no user gets a list made for another. Trending has no filter
+  by language at TMDB; the server applies it to the answer.
+- **Hiding** happens after the cache. A page keeps its number and the number of
+  pages, so an empty one is not the end of the list. `hideInLibrary=true` or
+  `false` on a list goes before the setting.
+
 ## Library scanner
 
 Mediarr is moving to a library of its own that needs no media server (#636).

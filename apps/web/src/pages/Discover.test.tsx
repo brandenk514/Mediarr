@@ -5,7 +5,9 @@ import { QueryClient } from '@tanstack/react-query';
 import type {
   DiscoverPageDto,
   DiscoverPersonDetailDto,
+  DiscoverPreferencesDto,
   DiscoverSearchDto,
+  DiscoverSettings,
   DiscoverTitleDetailDto,
   DiscoverTitleDto,
   MovieLibraryDetailDto,
@@ -33,6 +35,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       identifyMovieTmdbId: vi.fn(),
       wantedGets: vi.fn(),
       getWanted: vi.fn(),
+      discoverPreferences: vi.fn(),
       discoverTrending: vi.fn(),
       discoverUpcoming: vi.fn(),
       discoverBrowse: vi.fn(),
@@ -67,6 +70,16 @@ function detail(name: string, more: Partial<DiscoverTitleDetailDto> = {}): Disco
 
 function page(...titles: DiscoverTitleDto[]): DiscoverPageDto {
   return { page: 1, totalPages: 1, titles };
+}
+
+function preferences(defaults: Partial<DiscoverSettings> = {}): DiscoverPreferencesDto {
+  return {
+    own: { releaseRegion: null, streamingRegion: null, languages: null },
+    defaults: {
+      releaseRegion: 'US', streamingRegion: 'US', languages: [], hideInLibrary: false,
+      hideRequested: false, ...defaults,
+    },
+  };
 }
 
 function searchResult(titles: DiscoverTitleDto[] = [], people: DiscoverSearchDto['people'] = []): DiscoverSearchDto {
@@ -117,6 +130,7 @@ beforeEach(() => {
   Object.values(api).forEach((call) => vi.mocked(call).mockReset());
   signIn('user');
   vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: [] });
+  vi.mocked(api.discoverPreferences).mockResolvedValue(preferences());
   vi.mocked(api.discoverTrending).mockResolvedValue(page(METROPOLIS, SUNRISE, DECOY));
   vi.mocked(api.discoverUpcoming).mockResolvedValue(
     page(title('Northlight', { type: 'series', releaseDate: '2999-01-08', score: null })),
@@ -177,7 +191,7 @@ describe('the Discover page', () => {
     await user.click(screen.getByRole('button', { name: 'TV' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Popular movies' })).toBeNull());
     expect(await row('Popular series')).toBeVisible();
-    expect(api.discoverTrending).toHaveBeenLastCalledWith('series');
+    expect(api.discoverTrending).toHaveBeenLastCalledWith('series', 1);
     expect(await screen.findByRole('link', { name: 'Drama' })).toHaveAttribute(
       'href', '/discover/browse?type=series&genre=18',
     );
@@ -260,21 +274,100 @@ describe('a hidden module', () => {
     },
   );
 
+  it('fills its rows from the next pages, in the order of the dates', async () => {
+    const coming = (name: string, releaseDate: string) => title(name, { releaseDate });
+    vi.mocked(api.discoverUpcoming).mockImplementation(async (_type, number = 1) => ({
+      page: number, totalPages: 2,
+      titles: number === 1 ? [coming('Third', '2999-03-01')] : [coming('First', '2999-01-01'), coming('Second', '2999-02-01')],
+    }));
+    openAt('/discover');
+    const links = within(await row('Coming soon')).getAllByRole('link', { name: /^(First|Second|Third)/ });
+    expect(links.map((link) => link.textContent?.match(/First|Second|Third/)?.[0])).toEqual(['First', 'Second', 'Third']);
+  });
+
   it('leaves only the other type', async () => {
     vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['tv'] });
     openAt('/discover');
     expect(await row('Popular movies')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'TV' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Popular series' })).toBeNull();
-    expect(api.discoverBrowse).not.toHaveBeenCalledWith('series');
+    expect(vi.mocked(api.discoverBrowse).mock.calls.map(([type]) => type)).not.toContain('series');
   });
 });
 
 describe('the page with all titles of a kind', () => {
+  /** As many as a page needs to be shown without the next one. */
+  const TEN = Array.from({ length: 10 }, (_, index) => title(`Reel ${index}`));
+
+  it('hides what is in the library when asked to, and keeps that in the address', async () => {
+    vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, _page, hide) =>
+      page(...(hide ? [SUNRISE] : [METROPOLIS, SUNRISE])),
+    );
+    const user = openAt('/discover/browse?type=movie&genre=18');
+    expect(await screen.findByRole('link', { name: /^Metropolis/ })).toBeVisible();
+    const hide = () => screen.getByRole('switch', { name: 'Hide what’s in the library' });
+    expect(hide()).not.toBeChecked();
+    await user.click(hide());
+    await waitFor(() => expect(screen.queryByRole('link', { name: /^Metropolis/ })).toBeNull());
+    expect(await screen.findByRole('link', { name: /^Sunrise/ })).toBeVisible();
+    expect(hide()).toBeChecked();
+    expect(address()).toBe('/discover/browse?type=movie&genre=18&hide=true');
+
+    await user.click(screen.getByRole('button', { name: 'Series' }));
+    expect(await heading('Drama series')).toBeVisible();
+    expect(address()).toBe('/discover/browse?type=series&genre=18&hide=true');
+    await user.click(hide());
+    expect(address()).toBe('/discover/browse?type=series&genre=18&hide=false');
+  });
+
+  it('starts the switch from the setting of the server', async () => {
+    vi.mocked(api.discoverPreferences).mockResolvedValue(preferences({ hideInLibrary: true }));
+    openAt('/discover/browse?type=movie');
+    const hide = await screen.findByRole('switch', { name: 'Hide what’s in the library' });
+    await waitFor(() => expect(hide).toBeChecked());
+    // The server knows its own setting.
+    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', undefined, 1, undefined);
+  });
+
+  it('goes on to the next page by itself when everything on one is hidden', async () => {
+    vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, number = 1) => ({
+      page: number, totalPages: 9, titles: number === 3 ? TEN : number === 4 ? [SUNRISE] : [],
+    }));
+    const user = openAt('/discover/browse?type=movie');
+    expect(await screen.findByRole('link', { name: /^Reel 9/ })).toBeVisible();
+    expect(vi.mocked(api.discoverBrowse).mock.calls.map(([, , number]) => number)).toEqual([1, 2, 3]);
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('link', { name: /^Sunrise/ })).toBeVisible();
+    // No page is asked for twice, and none is left out.
+    expect(vi.mocked(api.discoverBrowse).mock.calls.map(([, , number]) => number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('says that everything is hidden so far, and still offers more', async () => {
+    vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, number = 1) => ({
+      page: number, totalPages: 7, titles: number === 7 ? [SUNRISE] : [],
+    }));
+    const user = openAt('/discover/browse?type=movie');
+    expect(await screen.findByText(/^Everything up to here is hidden/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('link', { name: /^Sunrise/ })).toBeVisible();
+    expect(screen.queryByText(/^Everything up to here is hidden/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  it('keeps what it has when a page after it fails', async () => {
+    vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, number = 1) => {
+      if (number === 2) throw FAILED;
+      return { page: number, totalPages: 5, titles: [SUNRISE] };
+    });
+    openAt('/discover/browse?type=movie');
+    expect(await screen.findByRole('link', { name: /^Sunrise/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeVisible();
+  });
+
   it('names the genre, and keeps it for the other type only when that has it', async () => {
     const user = openAt('/discover/browse?type=movie&genre=18');
     expect(await heading('Drama movies')).toBeVisible();
-    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', 18, 1);
+    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', 18, 1, undefined);
     await user.click(screen.getByRole('button', { name: 'Series' }));
     expect(await heading('Drama series')).toBeVisible();
     expect(address()).toBe('/discover/browse?type=series&genre=18');
@@ -290,7 +383,7 @@ describe('the page with all titles of a kind', () => {
   it('adds the next page, without a title that moved onto it', async () => {
     const second = title('The Black Pirate');
     vi.mocked(api.discoverTrending).mockImplementation(async (_type, number = 1) => ({
-      page: number, totalPages: 2, titles: number === 1 ? [SUNRISE] : [SUNRISE, second],
+      page: number, totalPages: 2, titles: number === 1 ? [...TEN, SUNRISE] : [SUNRISE, second],
     }));
     const user = openAt('/discover/browse?type=movie&list=trending');
     expect(await heading('Trending movies')).toBeVisible();

@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
 import {
+  DEFAULT_DISCOVER_SETTINGS,
   DISCOVER_COLLECTION_DTO,
   DISCOVER_CREDITS_DTO,
   DISCOVER_EPISODES_DTO,
@@ -15,6 +16,7 @@ import {
   DISCOVER_TITLE_TYPE,
   ERROR_RESPONSE,
   parseTitleIdSearch,
+  type DiscoverSettings,
   type DiscoverTitleDto,
   type DiscoverTitleType,
 } from '@mediarr/shared';
@@ -40,6 +42,8 @@ export interface DiscoverModuleOptions {
   transport?: TmdbTransport;
   /** The ids of the hidden modules (#166); titles of a hidden one are left out. */
   hiddenModules?: () => Promise<readonly string[]>;
+  /** What to show to the user of this request (#522); without it, the defaults. */
+  settings?: (req: Request) => Promise<DiscoverSettings>;
   /** Test seam: use this instead of reading ctx.db. */
   statusStore?: LibraryStatusStore;
   now?: () => Date;
@@ -60,8 +64,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TMDB_ID = z.coerce.number().int().positive().max(MAX_TMDB_ID);
 const PAGE = z.coerce.number().int().min(1).max(DISCOVER_MAX_PAGE).default(1);
-const MIXED_QUERY = z.object({ type: DISCOVER_TITLE_TYPE.optional(), page: PAGE });
-const BROWSE_QUERY = z.object({ type: DISCOVER_TITLE_TYPE, genre: TMDB_ID.optional(), page: PAGE });
+/** Instead of the setting, for this list. */
+const HIDE_IN_LIBRARY = z
+  .enum(['true', 'false'])
+  .transform((value) => value === 'true')
+  .optional();
+const LIST_QUERY = z.object({ page: PAGE, hideInLibrary: HIDE_IN_LIBRARY });
+const MIXED_QUERY = LIST_QUERY.extend({ type: DISCOVER_TITLE_TYPE.optional() });
+const BROWSE_QUERY = LIST_QUERY.extend({ type: DISCOVER_TITLE_TYPE, genre: TMDB_ID.optional() });
 const SEARCH_QUERY = z.object({ q: z.string().trim().min(1).max(DISCOVER_SEARCH_MAX_LENGTH), page: PAGE });
 const TITLE_PARAMS = z.object({ type: DISCOVER_TITLE_TYPE, tmdbId: TMDB_ID });
 const ID_PARAMS = z.object({ tmdbId: TMDB_ID });
@@ -74,6 +84,15 @@ const SEASON_PARAMS = z.object({
 const NO_TITLES: TmdbPage = { page: 1, totalPages: 0, titles: [] };
 
 class InvalidInput extends Error {}
+
+type Hiding = Pick<DiscoverSettings, 'hideInLibrary' | 'hideRequested'>;
+
+function isHidden({ status, libraryId }: DiscoverTitleDto, hiding: Hiding): boolean {
+  if (libraryId !== null && hiding.hideInLibrary) return true;
+  // An approved request is a title of the library that has no file yet.
+  const isAwaited = status === 'requested' || status === 'missing' || status === 'not_released';
+  return isAwaited && hiding.hideRequested;
+}
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input);
@@ -159,39 +178,72 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
         });
       }
 
-      const pageOf = async (page: TmdbPage) =>
-        DISCOVER_PAGE_DTO.parse({ ...page, titles: await withStatus(page.titles) });
+      /** `hideInLibrary` is what this list was asked for, instead of the setting. */
+      async function settingsOf(req: Request, hideInLibrary?: boolean): Promise<DiscoverSettings> {
+        const settings = (await options.settings?.(req)) ?? DEFAULT_DISCOVER_SETTINGS;
+        return { ...settings, hideInLibrary: hideInLibrary ?? settings.hideInLibrary };
+      }
+
+      /**
+       * One page of a list, without what is hidden (#522). It keeps its number
+       * and the number of pages: a short or empty page is not the end.
+       */
+      async function pageOf(page: TmdbPage, hiding: Hiding) {
+        const titles = await withStatus(page.titles);
+        return DISCOVER_PAGE_DTO.parse({
+          ...page,
+          titles: titles.filter((title) => !isHidden(title, hiding)),
+        });
+      }
 
       get('/trending', async (tmdb, req) => {
-        const { type, page } = parse(MIXED_QUERY, req.query);
-        return pageOf(await mixed(type, (shown) => tmdb.trending(shown, page)));
+        const { type, page, hideInLibrary } = parse(MIXED_QUERY, req.query);
+        const settings = await settingsOf(req, hideInLibrary);
+        const { languages } = settings;
+        const found = await mixed(type, (shown) => tmdb.trending(shown, page));
+        // TMDB can filter every list by language but this one.
+        const titles = found.titles.filter(
+          ({ originalLanguage }) =>
+            languages.length === 0 || languages.includes(originalLanguage ?? ''),
+        );
+        return pageOf({ ...found, titles }, settings);
       });
 
       // Soonest first within a page; which titles are on it goes by popularity.
       get('/upcoming', async (tmdb, req) => {
-        const { type, page } = parse(MIXED_QUERY, req.query);
+        const { type, page, hideInLibrary } = parse(MIXED_QUERY, req.query);
+        const settings = await settingsOf(req, hideInLibrary);
         const day = (days: number) =>
           new Date(now().getTime() + days * DAY_MS).toISOString().slice(0, 10);
+        const range = { from: day(1), to: day(COMING_SOON_DAYS), region: settings.releaseRegion };
         const pages = await Promise.all(
           (await shownTypes(type)).map((shown) =>
-            tmdb.upcoming(shown, day(1), day(COMING_SOON_DAYS), page),
+            tmdb.upcoming(shown, range, settings.languages, page),
           ),
         );
-        return pageOf({
-          page,
-          totalPages: Math.max(0, ...pages.map(({ totalPages }) => totalPages)),
-          titles: pages
-            .flatMap(({ titles }) => titles)
-            .sort((a, b) => (a.releaseDate ?? '9').localeCompare(b.releaseDate ?? '9')),
-        });
+        return pageOf(
+          {
+            page,
+            totalPages: Math.max(0, ...pages.map(({ totalPages }) => totalPages)),
+            titles: pages
+              .flatMap(({ titles }) => titles)
+              .sort((a, b) => (a.releaseDate ?? '9').localeCompare(b.releaseDate ?? '9')),
+          },
+          settings,
+        );
       });
 
       // The most popular titles, of one genre or of all.
       get('/browse', async (tmdb, req) => {
-        const { type, genre, page } = parse(BROWSE_QUERY, req.query);
-        return pageOf(await mixed(type, () => tmdb.browse(type, genre ?? null, page)));
+        const { type, genre, page, hideInLibrary } = parse(BROWSE_QUERY, req.query);
+        const settings = await settingsOf(req, hideInLibrary);
+        return pageOf(
+          await mixed(type, () => tmdb.browse(type, genre ?? null, settings.languages, page)),
+          settings,
+        );
       });
 
+      // Nothing is hidden here: someone who looks for a title by name should find it.
       get('/search', async (tmdb, req) => {
         const { q, page } = parse(SEARCH_QUERY, req.query);
         const types = await shownTypes();
