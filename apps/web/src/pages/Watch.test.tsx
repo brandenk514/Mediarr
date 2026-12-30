@@ -118,6 +118,26 @@ describe('Play in the pop-up of a movie', () => {
     expect(screen.getByText('6 min left · In your library · Needs identify')).toBeInTheDocument();
   });
 
+  it.each(['Back', 'Forward and Back'])('lets the pop-up close after %s', async (way) => {
+    const user = openAt('/movies/dune');
+    await user.click(await screen.findByRole('link', { name: 'Play Dune' }));
+    const leavePlayer = async () => {
+      await start();
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await waitFor(() => expect(document.querySelector('video')).toBeNull());
+      expect(address()).toBe('/movies/dune');
+    };
+    await leavePlayer();
+    if (way !== 'Back') {
+      act(() => window.history.forward());
+      await waitFor(() => expect(address()).toBe('/watch/movie/dune'));
+      await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+      await leavePlayer();
+    }
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(address()).toBe('/movies'));
+  });
+
   it('is not there without a file', async () => {
     vi.mocked(api.movieLibraryDetail).mockResolvedValue({ ...MOVIE, filePath: null });
     openAt('/movies/dune');
