@@ -1,7 +1,8 @@
 /**
  * MCP tools: the read-only surface agents use before any mutation (issue
  * #217, M16 slice C) — library search and detail, the TV calendar and
- * missing views, provider metadata search, and the indexer release fan-out
+ * missing views, provider metadata search, the indexer release fan-out,
+ * and the library statistics of M18's stretch (#265)
  * — the add-new mutations of slice D (issue #218), which track a provider
  * item as a monitored library row, the manage mutations of slice E
  * (issue #220) — the library toggles, the quality-profile assignments and
@@ -52,6 +53,11 @@ import {
   MUSIC_LIBRARY_DETAIL_DTO,
   MUSIC_METADATA_SEARCH_HIT,
   MUSIC_QUALITY_PROFILE_DTO,
+  STATS_BOOKS_MODULE_DTO,
+  STATS_MOVIES_MODULE_DTO,
+  STATS_MUSIC_MODULE_DTO,
+  STATS_OVERVIEW_RESPONSE_DTO,
+  STATS_TV_MODULE_DTO,
   SYNC_JOB_DTO,
   TV_METADATA_SEARCH_HIT,
   TV_QUALITY_PROFILE_DTO,
@@ -93,6 +99,7 @@ import type { Logger } from '../lib/logger.js';
 import { ManagementError } from '../management/service.js';
 import { redactPaths } from '../media-files/redact-paths.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
+import { StatsError, type StatsService } from '../stats/service.js';
 import type { LibrarySearch } from '../library-search/library-search.js';
 import type {
   AddArtistOutcome,
@@ -129,6 +136,9 @@ export interface McpToolDeps {
   grab: McpGrabService;
   /** The release-handle store (#504): search_releases mints, grab_release consumes. */
   releaseHandles: ReleaseHandleStore;
+  /** The stats service (M18 stretch, #265) behind get_library_stats — the
+   * same service the REST /stats routes run. */
+  stats: Pick<StatsService, 'overview' | 'moduleStats'>;
   logger: Logger;
 }
 
@@ -336,6 +346,26 @@ function grabToolError(error: unknown): ToolErrorCode | null {
 }
 
 /**
+ * The codes the stats service's errors can carry (#265): the registry 404
+ * today — the engine answers an id it has no stat set for the same way
+ * /stats/:module does (#262). The whitelist keeps the tool vocabulary
+ * closed: any other code escapes to the guard instead.
+ */
+const STATS_ERROR_CODES: readonly string[] = ['not_found'];
+
+/**
+ * Map a stats-service failure to its static reason code — the REST error
+ * mapper's discipline, minus the status (the MCP envelope carries codes
+ * only). Anything unmapped escapes to the tool guard.
+ */
+function statsToolError(error: unknown): ToolErrorCode | null {
+  if (error instanceof StatsError) {
+    return STATS_ERROR_CODES.includes(error.code) ? (error.code as ToolErrorCode) : null;
+  }
+  return null;
+}
+
+/**
  * Run one provider search: validate the hits against the shared hit DTO,
  * answer provider failures with their reason code, let anything else
  * escape. The call is deferred so the provider-null checks stay at the
@@ -396,6 +426,13 @@ const SEARCH_RELEASES_INPUT = z.object({
   query: RELEASE_QUERY_SCHEMA,
   module: MODULE_SCHEMA,
   limit: RELEASE_LIMIT_SCHEMA.optional(),
+});
+// The stats tool's inputs (#265): module picks the module mode; a missing
+// module answers the cross-module overview. The enum is the engine's own
+// capability — STATS_MODULE_IDS — closed like the other tools' module
+// inputs.
+const GET_LIBRARY_STATS_INPUT = z.object({
+  module: MODULE_SCHEMA.optional(),
 });
 // Matches the module routes' TMDB id bounds (issues #23/#34). There is no
 // title input: the tracked title is what the wanted sweeps match releases
@@ -464,6 +501,14 @@ const MODULE_PROFILE_DTO = {
   movies: MOVIE_QUALITY_PROFILE_DTO,
   music: MUSIC_QUALITY_PROFILE_DTO,
   books: BOOK_QUALITY_PROFILE_DTO,
+} as const;
+
+/** The per-module stat DTO the module mode validates its answer against (#265). */
+const STATS_MODULE_DTO = {
+  tv: STATS_TV_MODULE_DTO,
+  movies: STATS_MOVIES_MODULE_DTO,
+  music: STATS_MUSIC_MODULE_DTO,
+  books: STATS_BOOKS_MODULE_DTO,
 } as const;
 
 /** Default search_library cap per entity type; the REST grids paginate none. */
@@ -734,6 +779,46 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             truncated,
           }),
         );
+      },
+    },
+    {
+      name: 'get_library_stats',
+      description:
+        'Library statistics — the figures the Statistics page shows, through ' +
+        'the same service the REST routes run. Without module it answers the ' +
+        'cross-module overview: every visible module\'s shared stat set (have, ' +
+        'missing, percent complete, monitored, titles, added-per-month, decades, ' +
+        'quality distribution, and the 30-day grab/import pipeline), the pipeline ' +
+        'totals, and the libraries list — which admin tokens only, like the REST ' +
+        'route. With module it answers that module\'s full stat set: the shared ' +
+        'figures plus its own (series, seasons, episodes and per-series completion ' +
+        'for tv; movies and collections for movies; artists, albums, tracks and ' +
+        'playtime for music; authors, books and editions for books). A hidden ' +
+        'module is left out of the overview and still answers here, like ' +
+        '/stats/:module. Answers not_found for a module id the registry does not ' +
+        'know.',
+      inputSchema: GET_LIBRARY_STATS_INPUT.shape,
+      annotations: { readOnlyHint: true },
+      run: async (args, ctx) => {
+        const input = GET_LIBRARY_STATS_INPUT.parse(args);
+        try {
+          if (input.module === undefined) {
+            // The overview's libraries section is admin-only information (the
+            // /libraries route's posture, #63), so the role goes to the service
+            // exactly like the REST route passes it (#628's rule); a missing
+            // context fails closed to the user view.
+            const overview = await deps.stats.overview(ctx?.role === 'admin');
+            return toolResult(STATS_OVERVIEW_RESPONSE_DTO.parse(overview));
+          }
+          const moduleStats = await deps.stats.moduleStats(input.module);
+          return toolResult(STATS_MODULE_DTO[input.module].parse(moduleStats));
+        } catch (error) {
+          const reason = statsToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
       },
     },
     {

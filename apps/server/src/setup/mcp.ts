@@ -20,6 +20,9 @@ import { createQualityProfileStore } from '../quality-profiles/store.js';
 import { createRegradeTrigger } from '../regrade/routes.js';
 import { createTvSeriesService } from '../tv-series/service.js';
 import { createTvSeriesAdminStore } from '../tv-series/store.js';
+import { createModuleVisibilityStore } from '../modules/visibility.js';
+import { createStatsService } from '../stats/service.js';
+import { createStatsStore } from '../stats/store.js';
 import { mcpAuthContext } from '../mcp/auth.js';
 import { mcpRoutes } from '../mcp/routes.js';
 import { createMcpServer } from '../mcp/server.js';
@@ -46,8 +49,10 @@ export function setupMcp(routes: Routes, deps: AppDeps, addRequest: AddRequestSe
   // E) go through the manage service below, built over the REST surface's
   // own services and trigger factories. The grab tool (#504) goes through
   // the grab service below, built over the same grab machinery the REST
-  // grab routes mount. Built once; the endpoint's per-request servers
-  // register the same stateless tools against them.
+  // grab routes mount, and the stats tool (#265) through the stats service
+  // below, built over the same store the REST /stats routes run. Built once;
+  // the endpoint's per-request servers register the same stateless tools
+  // against them.
   // The manage service (slice E, #220) over the REST surface's own
   // services: the four management services behind set_monitored, the four
   // per-module quality-profile services behind assign_quality_profile and
@@ -150,6 +155,15 @@ export function setupMcp(routes: Routes, deps: AppDeps, addRequest: AddRequestSe
     manage: mcpManageService,
     grab: mcpGrabService,
     releaseHandles: mcpReleaseHandles,
+    // The stats service (#265) over the same store, visibility and Redis the
+    // REST /stats routes run — one more stateless instance; the overview
+    // cache is shared through its Redis keys.
+    stats: createStatsService({
+      store: createStatsStore(deps.db),
+      redis: deps.redis,
+      registry: deps.registry,
+      visibility: createModuleVisibilityStore(deps.db),
+    }),
     logger: deps.logger,
   };
   routes.signedIn(

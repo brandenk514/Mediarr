@@ -15,7 +15,7 @@ import type { Server } from 'node:http';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
-import { SESSION_COOKIE } from '@mediarr/shared';
+import { SESSION_COOKIE, type StatsOverviewResponseDto } from '@mediarr/shared';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -27,6 +27,7 @@ import { SERVER_VERSION } from '../version.js';
 import { createMcpServer, MCP_INSTRUCTIONS, MCP_SERVER_NAME } from './server.js';
 import { mcpAuthContext } from './auth.js';
 import type { ReleaseHandleStore } from './release-handle.js';
+import type { StatsModuleResponseDto } from '../stats/service.js';
 import type { McpToolDeps } from './tools.js';
 import { mcpRoutes } from './routes.js';
 
@@ -102,6 +103,88 @@ function fakeReleaseHandleStore(): ReleaseHandleStore {
   };
 }
 
+/** The neutral stats answers (#265): empty-but-valid payloads the shared
+ * DTOs accept, shaped per module like the service's — tools.test.ts carries
+ * the same pair; the duplication is the pattern its neutral stubs set. */
+function neutralStatsOverview(): StatsOverviewResponseDto {
+  return {
+    modules: [],
+    totals: {
+      grabbed: 0,
+      imported: 0,
+      downloading: 0,
+      failed: 0,
+      grabbedBytes: 0,
+      grabbedUnknownSize: 0,
+      imports: { succeeded: 0, failed: 0, filesImported: 0, filesSkipped: 0 },
+    },
+    libraries: [],
+  };
+}
+
+function neutralModuleStats(moduleId: string): StatsModuleResponseDto {
+  const shared = {
+    moduleId,
+    have: 0,
+    missing: 0,
+    percent: null,
+    monitored: 0,
+    titles: 0,
+    unmatched: 0,
+    addedPerMonth: [],
+    decades: [],
+    titlesWithoutYear: 0,
+    quality: [],
+    pipeline: {
+      grabbed: 0,
+      imported: 0,
+      downloading: 0,
+      failed: 0,
+      grabbedBytes: 0,
+      grabbedUnknownSize: 0,
+      imports: { succeeded: 0, failed: 0, filesImported: 0, filesSkipped: 0 },
+    },
+  };
+  switch (moduleId) {
+    case 'tv':
+      return {
+        ...shared,
+        unit: 'episodes',
+        series: 0,
+        seasons: 0,
+        episodes: 0,
+        episodesAiringInNext7Days: 0,
+        perSeriesCompletion: [],
+      };
+    case 'movies':
+      return {
+        ...shared,
+        unit: 'movies',
+        movies: 0,
+        collections: 0,
+        monitoredCollections: 0,
+      };
+    case 'music':
+      return {
+        ...shared,
+        unit: 'albums',
+        artists: 0,
+        albums: 0,
+        tracks: 0,
+        playtimeMs: 0,
+      };
+    default:
+      return {
+        ...shared,
+        unit: 'books',
+        authors: 0,
+        books: 0,
+        editions: 0,
+        booksWithoutFiles: 0,
+      };
+  }
+}
+
 /**
  * Neutral tool deps for the registration-level assertions: every store
  * answers empty, the unconfigured providers are null, and the manage and
@@ -163,6 +246,10 @@ function stubToolDeps(): McpToolDeps {
     },
     grab: { grab: async () => neutralGrabOutcome() },
     releaseHandles: fakeReleaseHandleStore(),
+    stats: {
+      overview: async () => neutralStatsOverview(),
+      moduleStats: async (moduleId) => neutralModuleStats(moduleId),
+    },
     logger: { error: vi.fn() } as unknown as Logger,
   };
 }
@@ -264,6 +351,7 @@ describe('MCP endpoint (issue #216)', () => {
       'get_missing',
       'search_metadata',
       'search_releases',
+      'get_library_stats',
       'add_series',
       'add_movie',
       'add_artist',
@@ -285,6 +373,7 @@ describe('MCP endpoint (issue #216)', () => {
       'get_missing',
       'search_metadata',
       'search_releases',
+      'get_library_stats',
       'list_quality_profiles',
     ]);
     // The trigger tools queue work per call — not idempotent in effect,
@@ -316,6 +405,12 @@ describe('MCP endpoint (issue #216)', () => {
         tools.tools.find((tool) => tool.name === 'search_library')?.inputSchema?.properties ?? {},
       ),
     ).toEqual(['query', 'module', 'limit']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'get_library_stats')?.inputSchema?.properties ??
+          {},
+      ),
+    ).toEqual(['module']);
     expect(
       Object.keys(
         tools.tools.find((tool) => tool.name === 'add_series')?.inputSchema?.properties ?? {},
@@ -356,6 +451,11 @@ describe('MCP endpoint (issue #216)', () => {
     // The bearer path reaches real tool execution end to end.
     const missing = await client.callTool({ name: 'get_missing', arguments: {} });
     expect(jsonText(missing)).toEqual({ episodes: [], total: 0, truncated: false });
+
+    // The stats tool (#265) answers the same way: the neutral stub's empty
+    // overview comes back through the wire and the DTO validation intact.
+    const stats = await client.callTool({ name: 'get_library_stats', arguments: {} });
+    expect(jsonText(stats)).toEqual(neutralStatsOverview());
 
     await client.close();
   });
