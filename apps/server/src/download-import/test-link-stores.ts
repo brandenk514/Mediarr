@@ -265,7 +265,7 @@ export function createLinkStoreDeps(
       scanFolder,
       // The watcher is told what the import wrote (#647): the events stay
       // out of it, so the placement does not start a second scan.
-      noteOwnWrite: (path: string) => {
+      noteOwnWrite: async (path: string) => {
         state.noteOwnWriteCalls.push(path);
         state.timeline.push(`note:${path}`);
       },
