@@ -83,7 +83,9 @@ recover access, the users table in Postgres is the source of truth — see
    work; without it those routes answer `provider_not_configured`.
 3. **Put it behind TLS.** Mediarr is *not* designed to be exposed directly
    to the internet — run it behind a reverse proxy on a trusted network.
-   See [deployment](/operations/deployment).
+   See [deployment](/operations/deployment). On a home network without a
+   certificate, other devices can sign in only with
+   [`ALLOW_INSECURE_HTTP`](/operations/deployment#without-https).
 4. **Take a backup.** Before anything else, back up Postgres and your
    `.env`: [backups & restore](/operations/backups).
 

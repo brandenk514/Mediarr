@@ -200,6 +200,28 @@ Two more details worth knowing:
   the [configuration reference](/configuration#reverse-proxies).
 - No WebSocket configuration is needed — the UI talks plain REST.
 
+## Without HTTPS
+
+Browsers keep Mediarr's session cookie only over HTTPS or on `localhost`. At a
+plain address such as `http://192.168.1.20:8080`, signing in ends with "Your
+password is right, but your browser didn't keep you signed in".
+
+HTTPS is the better fix. If you cannot use it, set this in `.env` and run
+`docker compose up -d`:
+
+```bash
+ALLOW_INSECURE_HTTP=true
+```
+
+::: warning Only on a network you trust
+Passwords and sessions then cross the network unencrypted. Anyone who can
+listen in can read a password or take over a session, an admin's too. Never
+combine this with a port that is open to the internet.
+:::
+
+Leave it `false` behind a TLS proxy: it applies to every address, so it would
+take the protection away from the HTTPS one as well.
+
 ## Hardening checklist
 
 - [ ] **Never expose Mediarr directly to the internet.** This is a design

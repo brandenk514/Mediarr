@@ -40,7 +40,9 @@ address on their GitHub profile instead, and say that it is a security report.
   only in a MAJOR release, so stored credentials and sessions keep working
   across upgrades.
 - Mediarr is **not designed to be exposed directly to the internet**. It should
-  run behind a reverse proxy with TLS on a trusted network.
+  run behind a reverse proxy with TLS on a trusted network. The session cookie
+  is `Secure` by default; `ALLOW_INSECURE_HTTP=true` turns that off for home
+  networks without a certificate, and is off unless someone sets it.
 - Request access logs redact the `cookie` and `authorization` headers, so
   session tokens never reach `docker logs` or a log aggregator. Tokens logged
   by deployments updated before this fix expire with the session TTL (7 days).

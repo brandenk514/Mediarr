@@ -43,6 +43,7 @@ services:
       CREDENTIAL_KEY: ${CREDENTIAL_KEY:?CREDENTIAL_KEY must be set in .env (openssl rand -hex 32)}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-false}
     volumes:
       # Your media and downloads: set MEDIARR_DATA_DIR in .env to the host
       # directory that holds both, and mount it into your download client at

@@ -189,7 +189,7 @@ contract is inventoried in the
 ## Auth and sessions
 
 - Signing in sets the `mediarr_session` cookie: httpOnly, `sameSite=lax`,
-  secure in production, 7-day TTL. The token is 32 random bytes; sessions
+  secure in production unless `ALLOW_INSECURE_HTTP` is on, 7-day TTL. The token is 32 random bytes; sessions
   live in Redis.
 - Two roles: `admin` and `user`. Every signed-in user gets module reads
   (libraries, metadata lookups, release search); everything that changes

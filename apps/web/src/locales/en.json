@@ -1387,10 +1387,10 @@
       "pausedMinutes_other": "Too many tries, so sign-in is paused. Try again in {{count}} minutes.",
       "pausedSeconds_one": "Too many tries, so sign-in is paused. Try again in {{count}} second.",
       "pausedSeconds_other": "Too many tries, so sign-in is paused. Try again in {{count}} seconds.",
-      "sessionNotKept": "Your password is right, but your browser didn’t keep you signed in. Check that it accepts cookies and that you opened Mediarr over HTTPS.",
+      "sessionNotKept": "Your password is right, but your browser didn’t keep you signed in. Check that it accepts cookies and that you opened Mediarr over HTTPS. If your server has no HTTPS, an admin can set ALLOW_INSECURE_HTTP.",
       "wrongPassword": "Wrong username or password. After too many tries, sign-in pauses for a while."
     },
-    "insecureConnection": "This connection isn’t encrypted, so your browser may not keep you signed in. Open Mediarr over HTTPS to fix that.",
+    "insecureConnection": "This connection isn’t encrypted, so others on your network could read your password.",
     "password": "Password",
     "submit": "Sign in",
     "submitting": "Signing in…",

@@ -91,12 +91,13 @@ npm run preflight   # lint → build → typecheck → test → prod-dependency 
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `NODE_ENV` | no | `development` | `production` enables secure cookies |
+| `NODE_ENV` | no | `development` | `production` enables secure cookies, unless `ALLOW_INSECURE_HTTP` is on |
 | `PORT` | no | `3001` | API listen port |
 | `DATABASE_URL` | yes (compose sets it) | `postgres://mediarr:mediarr@localhost:5432/mediarr` | Postgres connection |
 | `REDIS_URL` | yes (compose sets it) | `redis://localhost:6379` | Redis connection |
 | `LOG_LEVEL` | no | `info` | pino log level |
 | `TRUST_PROXY_HOPS` | no | `1` | Number of reverse proxies in front of the server, counting the bundled nginx; set `2` behind your own TLS proxy. Must match the real number: see [Reverse proxy and TLS](docs/operations/deployment.md#reverse-proxy-and-tls) |
+| `ALLOW_INSECURE_HTTP` | no | `false` | `true` lets people sign in at a plain `http://` address. Only for a network you trust: see [Without HTTPS](docs/operations/deployment.md#without-https) |
 | `LOGIN_RATE_LIMIT_MAX` | no | `10` | Max login attempts per IP *and* per username |
 | `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | no | `900` | Rate-limit window length |
 | `LOGIN_LOCKOUT_BASE_SECONDS` | no | `60` | Initial username lockout once the limit is exceeded |

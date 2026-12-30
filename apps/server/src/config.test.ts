@@ -11,6 +11,7 @@ describe('loadConfig', () => {
       redisUrl: 'redis://localhost:6379',
       logLevel: 'info',
       trustProxyHops: 1,
+      allowInsecureHttp: false,
       loginRateLimitMax: 10,
       loginRateLimitWindowSeconds: 900,
       loginLockoutBaseSeconds: 60,
@@ -66,6 +67,18 @@ describe('loadConfig', () => {
     for (const value of ['0', '-1', '1.5', 'true', '']) {
       expect(configProblems({ TRUST_PROXY_HOPS: value })).toEqual([
         'TRUST_PROXY_HOPS: must be an integer of at least 1',
+      ]);
+    }
+  });
+
+  it('allows plain HTTP only when told so in full', () => {
+    expect(loadConfig({ ALLOW_INSECURE_HTTP: 'true' }).allowInsecureHttp).toBe(true);
+    for (const value of ['false', '']) {
+      expect(loadConfig({ ALLOW_INSECURE_HTTP: value }).allowInsecureHttp).toBe(false);
+    }
+    for (const value of ['1', 'yes', 'TRUE', ' ']) {
+      expect(configProblems({ ALLOW_INSECURE_HTTP: value })).toEqual([
+        'ALLOW_INSECURE_HTTP: must be true or false',
       ]);
     }
   });

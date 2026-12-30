@@ -29,6 +29,7 @@ const CONFIG: ServerConfig = {
   redisUrl: 'redis://unused-in-tests',
   logLevel: 'fatal',
   trustProxyHops: 1,
+  allowInsecureHttp: false,
   loginRateLimitMax: MAX_ATTEMPTS,
   loginRateLimitWindowSeconds: WINDOW_SECONDS,
   loginLockoutBaseSeconds: 60,
