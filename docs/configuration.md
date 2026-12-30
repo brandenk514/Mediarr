@@ -45,6 +45,7 @@ with your own TLS proxy in front.
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `DATABASE_URL` | yes | `postgres://mediarr:mediarr@localhost:5432/mediarr` | Postgres connection string. Compose builds it from `POSTGRES_PASSWORD`. |
+| `CONVERSION_DIR` | no | the system's temporary folder | Where the server keeps parts of the videos that it converts while someone watches. Mediarr makes a folder of its own in it and empties it again. See the [resource notes](/operations/deployment#resource-notes). |
 | `BACKUP_DIR` | no | `/var/backups/mediarr` | Directory the server writes database backups into. Compose mounts the `backups` volume there. An install whose `compose.yml` predates that volume must add it, or backups stay inside the container and disappear on the next upgrade. |
 | `REDIS_URL` | yes | `redis://localhost:6379` | Redis connection string — sessions, job queues, and caches. Compose points it at the Redis service. |
 

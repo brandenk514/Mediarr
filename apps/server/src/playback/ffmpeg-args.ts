@@ -1,0 +1,157 @@
+import type { VideoTrack } from '../library-details/details.js';
+import { INPUT_FILE, INPUT_LIMITS } from '../media-files/tool-input.js';
+import type { ConversionPlan } from './plan.js';
+
+/** What to tell ffmpeg (issue #609). It runs inside the folder that it writes to. */
+
+export const PLAYLIST_FILE = 'index.m3u8';
+export const INIT_FILE = 'init.mp4';
+export const segmentFile = (number: number) => `${number}.m4s`;
+
+/** A picture that is not converted can only be cut where one starts, so later. */
+const SEGMENT_SECONDS = 4;
+
+/** Up to so many kilobits a second for each height; still pictures need far less. */
+const MAX_KILOBITS: [height: number, kilobits: number][] = [
+  [480, 1_800],
+  [720, 4_500],
+  [1080, 9_000],
+  [1440, 16_000],
+  [Infinity, 28_000],
+];
+
+const QUIET = ['-nostdin', '-v', 'quiet'];
+const seconds = (ms: number) => (ms / 1000).toFixed(3);
+
+/** Brings bright HDR colors into the range of normal screens. */
+function toNormalColors({ hdr, dolbyVision }: VideoTrack): string[] {
+  const kind = hdr === 'dolby_vision' ? dolbyVision?.fallback : hdr;
+  if (kind !== 'hdr10' && kind !== 'hlg') return [];
+  const transfer = kind === 'hdr10' ? 'smpte2084' : 'arib-std-b67';
+  return [
+    // Said explicitly, because many files leave a part of it out.
+    `zscale=tin=${transfer}:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100`,
+    'format=gbrpf32le',
+    'zscale=p=bt709',
+    'tonemap=hable:desat=0',
+    'zscale=t=bt709:m=bt709:r=tv',
+  ];
+}
+
+function pictureArgs(track: VideoTrack, height: number): string[] {
+  const width = Math.round((height * 16) / 9);
+  // Square pixels, which DVDs do not have, and never larger than it is.
+  const share = `min(1,min(${width}/(iw*sar),${height}/ih))`;
+  const even = (length: string) => `'max(2,round(${length}*${share}/2)*2)'`;
+  const [, kilobits] = MAX_KILOBITS.find(([limit]) => height <= limit)!;
+  const filters = [
+    ...(track.interlaced ? ['bwdif'] : []),
+    `scale=w=${even('iw*sar')}:h=${even('ih')}`,
+    'setsar=1',
+    ...toNormalColors(track),
+    'format=yuv420p',
+  ];
+  return [
+    ...['-vf', filters.join(',')],
+    ...['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-crf', '22'],
+    ...['-maxrate', `${kilobits}k`, '-bufsize', `${kilobits * 2}k`],
+    // A segment can only begin with a whole picture.
+    ...['-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_SECONDS})`],
+  ];
+}
+
+function soundArgs(channels: number | null): string[] {
+  // 5.1 is the most that every browser takes. Told apart by name, because
+  // ffmpeg has a second 5.1 that browsers refuse.
+  const [layout, kilobits] =
+    channels === 1 ? ['mono', 96] : (channels ?? 2) < 6 ? ['stereo', 192] : ['5.1', 384];
+  return [
+    ...['-af', `aformat=channel_layouts=${layout}:sample_rates=48000`],
+    ...['-c:a', 'aac', '-b:a', `${kilobits}k`],
+  ];
+}
+
+function copiedSoundArgs(codec: string | null, keepsPicture: boolean): string[] {
+  return [
+    ...['-c:a', 'copy'],
+    // MPEG-TS packs it in a way that MP4 does not know. Does nothing to any other.
+    ...(codec === 'aac' ? ['-bsf:a', 'aac_adtstoasc'] : []),
+    // Else it begins at the whole picture before, and a converted picture later.
+    ...(keepsPicture ? [] : ['-copypriorss:a', '0']),
+  ];
+}
+
+export function conversionArgs({ picture, sound }: ConversionPlan, positionMs: number): string[] {
+  const keepsPicture = picture !== null && picture.height === null;
+  return [
+    ...QUIET,
+    ...INPUT_LIMITS,
+    // A picture that is kept starts earlier than asked; the sound then has to as well.
+    ...(keepsPicture ? ['-noaccurate_seek'] : []),
+    ...['-ss', seconds(positionMs)],
+    ...INPUT_FILE,
+    ...(picture === null ? [] : ['-map', `0:${picture.track.index}`]),
+    ...(sound === null ? [] : ['-map', `0:${sound.track.index}`]),
+    ...['-map_metadata', '-1', '-map_chapters', '-1'],
+    ...(picture === null
+      ? []
+      : picture.height === null
+        ? // Safari plays HEVC under this name only.
+          ['-c:v', 'copy', ...(picture.track.codec === 'hevc' ? ['-tag:v', 'hvc1'] : [])]
+        : pictureArgs(picture.track, picture.height)),
+    ...(sound === null
+      ? []
+      : sound.convert
+        ? soundArgs(sound.track.channels)
+        : copiedSoundArgs(sound.track.codec, keepsPicture)),
+    ...['-f', 'hls', '-hls_time', String(SEGMENT_SECONDS), '-hls_list_size', '0'],
+    ...['-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', INIT_FILE],
+    ...['-hls_segment_filename', '%d.m4s'],
+    // Under another name until it is complete.
+    ...['-hls_flags', 'temp_file', PLAYLIST_FILE],
+  ];
+}
+
+/**
+ * Asks where `conversionArgs` would start with a picture that is kept: prints
+ * the time of the first picture, and of all sound up to there. A limit for the
+ * sound as well would end it before a picture that comes later.
+ */
+export function firstTimesArgs({ picture, sound }: ConversionPlan, positionMs: number): string[] {
+  const tracks = [picture, sound].flatMap((kept) => (kept === null ? [] : [kept.track.index]));
+  return [
+    ...QUIET,
+    ...INPUT_LIMITS,
+    ...['-copyts', '-start_at_zero', '-noaccurate_seek', '-ss', seconds(positionMs)],
+    ...INPUT_FILE,
+    ...tracks.flatMap((index) => ['-map', `0:${index}`]),
+    ...['-c', 'copy', '-frames:v', '1', '-f', 'framecrc', 'pipe:1'],
+  ];
+}
+
+export interface FirstTimes {
+  /** When the first picture is shown. */
+  pictureMs: number;
+  /** Where the stream begins: with the sound, when that comes first. */
+  startMs: number;
+}
+
+/** Null when there was no picture. */
+export function parseFirstTimes(output: string): FirstTimes | null {
+  const units = new Map<string, number>();
+  for (const [, track, over, under] of output.matchAll(/^#tb (\d+): (\d+)\/(\d+)$/gm)) {
+    units.set(track!, (Number(over) * 1000) / Number(under));
+  }
+  let pictureMs: number | null = null;
+  let startMs = Infinity;
+  for (const [, track, decoded, shown] of output.matchAll(/^(\d+),\s*(-?\d+),\s*(-?\d+),/gm)) {
+    const unit = units.get(track!) ?? NaN;
+    if (track === '0') pictureMs ??= Math.round(Number(shown) * unit);
+    // ffmpeg counts from when the first one is decoded, a little before it is shown.
+    startMs = Math.min(startMs, Math.round(Number(decoded) * unit));
+  }
+  if (pictureMs === null || !Number.isSafeInteger(pictureMs) || !Number.isSafeInteger(startMs)) {
+    return null;
+  }
+  return { pictureMs, startMs: Math.max(0, startMs) };
+}

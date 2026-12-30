@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { z } from 'zod';
 
 const EnvSchema = z.object({
@@ -40,6 +41,9 @@ const EnvSchema = z.object({
   // dedicated volume here; an install without it still starts — the backup
   // routes answer a clear storage-unavailable code until one appears.
   BACKUP_DIR: z.string().min(1).default('/var/backups/mediarr'),
+  // Where videos that are converted while someone watches are kept for the
+  // moment (#609). Mediarr makes a folder of its own in it.
+  CONVERSION_DIR: z.string().min(1).default(tmpdir()),
 });
 
 export interface ServerConfig {
@@ -58,6 +62,7 @@ export interface ServerConfig {
   credentialKey?: string;
   tmdbApiKey?: string;
   backupDir: string;
+  conversionDir: string;
 }
 
 export class ConfigValidationError extends Error {
@@ -105,6 +110,8 @@ function fixHintFor(variable: string): string {
       return 'TMDB_API_KEY: must be 1-256 characters';
     case 'BACKUP_DIR':
       return 'BACKUP_DIR: must be a non-empty path';
+    case 'CONVERSION_DIR':
+      return 'CONVERSION_DIR: must be a non-empty path';
     default:
       return 'invalid value — see docs/configuration.md';
   }
@@ -134,5 +141,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     credentialKey: e.CREDENTIAL_KEY,
     tmdbApiKey: e.TMDB_API_KEY,
     backupDir: e.BACKUP_DIR,
+    conversionDir: e.CONVERSION_DIR,
   };
 }

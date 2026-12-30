@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { RootFolderModule } from '@mediarr/shared';
+import type { Conversion } from './conversions.js';
 
 /**
  * Who is playing what (issue #606). Kept in memory: a restart ends every
@@ -30,6 +31,8 @@ export interface PlaybackSource {
   size: number;
   modifiedAt: Date;
   contentType: string;
+  /** For a title that does not play as it is (issue #609); ends with the session. */
+  conversion?: Conversion;
 }
 
 export interface PlaybackStream {
@@ -51,6 +54,8 @@ export interface PlaybackSessions {
   /** Stops its streams too. False when there is no such session. */
   end(id: string, userId: string): boolean;
   openStream(id: string, userId: string): PlaybackStream | null;
+  /** Null as well for a session that plays the file as it is. */
+  conversion(id: string, userId: string): { source: PlaybackSource; conversion: Conversion } | null;
 }
 
 interface Session {
@@ -95,6 +100,7 @@ export function createPlaybackSessions({
     if (session === undefined) return;
     sessions.delete(id);
     clearTimeout(session.timer);
+    session.source.conversion?.stop();
     for (const stream of [...streams]) if (stream.session === session) stop(stream);
   }
 
@@ -133,6 +139,13 @@ export function createPlaybackSessions({
       if (find(id, userId) === null) return false;
       remove(id);
       return true;
+    },
+
+    conversion(id, userId) {
+      const session = find(id, userId);
+      if (session?.source.conversion === undefined) return null;
+      use(id, session);
+      return { source: session.source, conversion: session.source.conversion };
     },
 
     openStream(id, userId) {

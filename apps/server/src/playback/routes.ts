@@ -10,8 +10,15 @@ import {
   type OpenMediaFile,
 } from '../media-files/access.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
+import { ConversionError, type ConversionFile } from './conversions.js';
 import { sendFile } from './send-file.js';
-import { PlaybackError, type ModuleAccess, type PlaybackService } from './service.js';
+import {
+  HLS_PLAYLIST,
+  HLS_TYPE,
+  PlaybackError,
+  type ModuleAccess,
+  type PlaybackService,
+} from './service.js';
 import type { PlaybackSessions, PlaybackStream } from './sessions.js';
 
 /** How long a stream may go on after its user signed out or lost access. */
@@ -71,7 +78,9 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
       }
       // Parsing keeps what the DTO does not name out of the answer.
       const started = PLAYBACK_SESSION_DTO.parse(await service.start(parsed.data, user));
-      res.status(201).json(started);
+      // Nobody is left to end it, and a conversion would go on for minutes.
+      if (res.destroyed) sessions.end(started.id, user.userId);
+      else res.status(201).json(started);
     } catch (error) {
       respondError(req, res, next, error);
     }
@@ -149,8 +158,69 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
     }
   });
 
+  /**
+   * A stream in segments (issue #609). Each file is a request of its own, so
+   * each one is checked, and nothing has to watch over it.
+   */
+  router.get('/sessions/:id/hls/:name', async (req, res, next) => {
+    const user = signedIn(req, res);
+    if (user === null) return;
+    const id = ID_SCHEMA.safeParse(req.params.id);
+    const found = id.success ? sessions.conversion(id.data, user.userId) : null;
+    if (found === null) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const { source, conversion } = found;
+    let stream: PlaybackStream | null = null;
+    let file: ConversionFile | null = null;
+    try {
+      if (!(await mayOpenModule(user, source.moduleId))) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      if (req.params.name === HLS_PLAYLIST) {
+        const left = new AbortController();
+        res.on('close', () => left.abort());
+        const playlist = await conversion.playlist(left.signal);
+        if (left.signal.aborted) return;
+        res.set({ 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no' });
+        if (playlist === null) res.status(503).json({ error: 'conversion_slow' });
+        else res.type(HLS_TYPE).send(playlist);
+        return;
+      }
+      // Holds an open file while the client takes its time, so it counts as a stream.
+      stream = sessions.openStream(id.data!, user.userId);
+      file = stream === null ? null : await conversion.open(req.params.name);
+      if (stream === null || file === null) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      stream.signal.throwIfAborted();
+      const { signal, active } = stream;
+      await sendFile(req, res, { file, contentType: 'video/mp4', signal, onRead: active });
+    } catch (error) {
+      // Too late for an answer: the client left, or it was stopped halfway.
+      if (res.headersSent || res.destroyed) res.destroy();
+      else if (stream?.signal.aborted) res.status(404).json({ error: 'not_found' });
+      else respondError(req, res, next, error);
+    } finally {
+      stream?.close();
+      file?.close().catch(() => undefined);
+    }
+  });
+
   return router;
 }
+
+/** The disk that is full is the server's own, which `507` is made for. */
+const CONVERSION_STATUS: Record<ConversionError['code'], number> = {
+  conversion_busy: 503,
+  conversion_failed: 409,
+  conversion_folder: 503,
+  disk_full: 507,
+  file_changed: 409,
+};
 
 function signedIn(req: Request, res: Response): SessionData | null {
   if (req.session === undefined) {
@@ -165,6 +235,8 @@ function respondError(req: Request, res: Response, next: NextFunction, error: un
     res.status(error.status).json({ error: error.code });
   } else if (error instanceof MediaFileError) {
     res.status(503).json(mediaFileErrorBody(error, req.session?.role ?? 'user'));
+  } else if (error instanceof ConversionError) {
+    res.status(CONVERSION_STATUS[error.code]).json({ error: error.code });
   } else if (error instanceof ToolMissingError) {
     res.status(503).json({ error: error.code });
   } else {
