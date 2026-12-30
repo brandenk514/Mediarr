@@ -71,6 +71,7 @@ const CONFIG = {
   nodeEnv: 'test',
   logLevel: 'fatal',
   trustProxyHops: 1,
+  allowInsecureHttp: false,
   loginRateLimitMax: 1000,
   loginRateLimitWindowSeconds: 900,
   loginLockoutBaseSeconds: 60,

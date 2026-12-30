@@ -189,6 +189,11 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config);
   logger.info({ version: SERVER_VERSION, env: config.nodeEnv }, 'Starting Mediarr server');
+  if (config.allowInsecureHttp) {
+    logger.warn(
+      'ALLOW_INSECURE_HTTP is on: passwords and sessions can be read on the network. Use it only on a network you trust.',
+    );
+  }
 
   const db = createDb(config.databaseUrl);
   await runMigrations(db);

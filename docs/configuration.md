@@ -21,7 +21,7 @@ mirrors it for humans.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `NODE_ENV` | no | `development` | `production` enables secure cookies. |
+| `NODE_ENV` | no | `development` | `production` enables secure cookies, unless `ALLOW_INSECURE_HTTP` is on. |
 | `PORT` | no | `3001` | API listen port. The compose stack does not publish it — nginx in the web container proxies `/api` to it. |
 | `LOG_LEVEL` | no | `info` | pino level: `fatal`, `error`, `warn`, `info`, `debug`, `trace`. Request logs redact the `cookie` and `authorization` headers, so session tokens never reach your log aggregator. |
 
@@ -39,6 +39,15 @@ with your own TLS proxy in front.
 - **Too high:** clients can forge their IP through `X-Forwarded-For` and dodge
   the per-IP login limit. The same applies to anyone who can reach
   `MEDIARR_PORT` directly instead of going through your proxy.
+
+### Plain HTTP
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `ALLOW_INSECURE_HTTP` | no | `false` | `true` lets browsers keep people signed in at a plain `http://` address. Takes only `true` or `false`. |
+
+Leave it off when you use HTTPS. What it costs and when to use it:
+[Without HTTPS](/operations/deployment#without-https).
 
 ### Database and cache
 

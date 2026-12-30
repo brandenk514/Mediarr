@@ -30,6 +30,17 @@ request, upgrades it with the current code, boots the server against the
 result, and verifies the health endpoint, an admin login round-trip, and the
 migration journal.
 
+### Updating compose.yml
+
+`docker compose pull` updates the images, not your `compose.yml`. The server
+sees only the variables that file lists, so a setting added in a newer release
+does nothing in `.env` until you update the file as well:
+
+- **From a clone:** run `git pull` before the two commands above.
+- **From a copied file:** replace it with the `compose.yml` of the release you
+  run. Keep changes of your own in a `compose.override.yml`, so that they
+  survive this.
+
 ## Pinning versions
 
 `MEDIARR_VERSION` in `.env` pins the image tag the stack runs (default:

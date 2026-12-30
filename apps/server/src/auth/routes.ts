@@ -38,7 +38,8 @@ function cookieOptions(config: ServerConfig): CookieOptions {
   return {
     httpOnly: true,
     sameSite: 'lax',
-    secure: config.nodeEnv === 'production',
+    // Browsers drop a Secure cookie that arrives over plain HTTP.
+    secure: config.nodeEnv === 'production' && !config.allowInsecureHttp,
     maxAge: SESSION_TTL_SECONDS * 1000,
     path: '/',
   };

@@ -15,6 +15,13 @@ const EnvSchema = z.object({
   // entries from the end of X-Forwarded-For. Too low and every user shares
   // the outer proxy's address; too high and clients can forge theirs.
   TRUST_PROXY_HOPS: z.coerce.number().int().min(1).default(1),
+  // Lets browsers keep the session without HTTPS, for a home network that has
+  // no trusted certificate. "true" or "false" only, so that a typo cannot
+  // weaken sign-in; compose exports an empty value as well.
+  ALLOW_INSECURE_HTTP: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(['true', 'false']).default('false'),
+  ),
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
   LOGIN_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).default(900),
   // Escalating username lockout (issue #15): the first attempt beyond
@@ -53,6 +60,7 @@ export interface ServerConfig {
   redisUrl: string;
   logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
   trustProxyHops: number;
+  allowInsecureHttp: boolean;
   loginRateLimitMax: number;
   loginRateLimitWindowSeconds: number;
   loginLockoutBaseSeconds: number;
@@ -92,6 +100,8 @@ function fixHintFor(variable: string): string {
       return 'LOG_LEVEL: must be one of fatal, error, warn, info, debug, or trace';
     case 'TRUST_PROXY_HOPS':
       return 'TRUST_PROXY_HOPS: must be an integer of at least 1';
+    case 'ALLOW_INSECURE_HTTP':
+      return 'ALLOW_INSECURE_HTTP: must be true or false';
     case 'LOGIN_RATE_LIMIT_MAX':
       return 'LOGIN_RATE_LIMIT_MAX: must be an integer of at least 1';
     case 'LOGIN_RATE_LIMIT_WINDOW_SECONDS':
@@ -132,6 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     redisUrl: e.REDIS_URL,
     logLevel: e.LOG_LEVEL,
     trustProxyHops: e.TRUST_PROXY_HOPS,
+    allowInsecureHttp: e.ALLOW_INSECURE_HTTP === 'true',
     loginRateLimitMax: e.LOGIN_RATE_LIMIT_MAX,
     loginRateLimitWindowSeconds: e.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
     loginLockoutBaseSeconds: e.LOGIN_LOCKOUT_BASE_SECONDS,

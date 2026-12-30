@@ -119,6 +119,7 @@ beforeEach(async () => {
       nodeEnv: 'test',
       logLevel: 'trace',
       trustProxyHops: 1,
+      allowInsecureHttp: false,
       loginRateLimitMax: MAX_ATTEMPTS,
       loginRateLimitWindowSeconds: 900,
       loginLockoutBaseSeconds: 60,

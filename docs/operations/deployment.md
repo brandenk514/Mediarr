@@ -200,6 +200,49 @@ Two more details worth knowing:
   the [configuration reference](/configuration#reverse-proxies).
 - No WebSocket configuration is needed — the UI talks plain REST.
 
+## Without HTTPS
+
+Browsers keep Mediarr's session cookie only over HTTPS or on `localhost`. At a
+plain address such as `http://192.168.1.20:8080`, signing in ends with "Your
+password is right, but your browser didn't keep you signed in".
+
+HTTPS is the better fix. If you cannot use it, set this in `.env` and run
+`docker compose up -d`:
+
+```bash
+ALLOW_INSECURE_HTTP=true
+```
+
+The server gets the setting only if your `compose.yml` passes it on. A file from
+an earlier release does not, and nothing warns you about it:
+[update it first](/operations/upgrades#updating-compose-yml). To check that the
+setting arrived, run this. It prints `true`:
+
+```bash
+docker compose exec server printenv ALLOW_INSECURE_HTTP
+```
+
+::: warning Only on a network you trust
+Passwords and sessions then cross the network unencrypted. Anyone who can
+listen in can read a password or take over a session, an admin's too. Never
+combine this with a port that is open to the internet.
+:::
+
+Leave it `false` behind a TLS proxy: it applies to every address, so it would
+take the protection away from the HTTPS one as well.
+
+### Going back to HTTPS
+
+Setting it back to `false` protects only new sign-ins. A browser that signed in
+before keeps its unprotected cookie for up to 7 days, and still sends it to a
+plain `http://` address. Once HTTPS works and the setting is off:
+
+1. Have everyone sign out on each of their devices, then sign in again over
+   HTTPS. Signing out ends the session on the server too.
+2. If someone may have listened in, change the passwords after that. Changing
+   your own password signs out your other devices but keeps the session you do
+   it from, so sign out there first.
+
 ## Hardening checklist
 
 - [ ] **Never expose Mediarr directly to the internet.** This is a design

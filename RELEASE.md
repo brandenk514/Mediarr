@@ -45,7 +45,7 @@ treatment.
 
 - Every environment variable documented in the README configuration table
   keeps its name, meaning, and default: `NODE_ENV`, `PORT`, `DATABASE_URL`,
-  `REDIS_URL`, `LOG_LEVEL`, `TRUST_PROXY_HOPS`, the four `LOGIN_*`
+  `REDIS_URL`, `LOG_LEVEL`, `TRUST_PROXY_HOPS`, `ALLOW_INSECURE_HTTP`, the four `LOGIN_*`
   throttling variables, `ADMIN_USERNAME`/`ADMIN_PASSWORD`, `CREDENTIAL_KEY`
   (64-hex-char), and `TMDB_API_KEY`. Renaming, removing, or changing the
   default of an existing variable is a MAJOR change; new variables are always optional

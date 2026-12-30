@@ -53,6 +53,7 @@ const CONFIG: ServerConfig = {
   redisUrl: 'redis://unused-in-tests',
   logLevel: 'warn',
   trustProxyHops: 1,
+  allowInsecureHttp: false,
   loginRateLimitMax: OPTIONS.maxAttempts,
   loginRateLimitWindowSeconds: OPTIONS.windowSeconds,
   loginLockoutBaseSeconds: OPTIONS.lockoutBaseSeconds,
@@ -144,7 +145,7 @@ function mixedCaseRow(): Record<string, unknown> {
 
 const servers: Server[] = [];
 
-async function mount(): Promise<{
+async function mount(config: ServerConfig = CONFIG): Promise<{
   url: string;
   throttleStore: ReturnType<typeof createFakeThrottleStore>;
 }> {
@@ -165,7 +166,7 @@ async function mount(): Promise<{
     authRoutes({
       db: fakeDb([mixedCaseRow()]),
       store: sessionStore,
-      config: CONFIG,
+      config,
       logger: { warn: vi.fn() } as unknown as Logger,
       onLoginSuccess: (who) => throttle.recordSuccess(who),
       users: { changeOwnPassword: vi.fn(), get: vi.fn() },
@@ -227,5 +228,21 @@ describe('login throttle success clearing (issue #290)', () => {
     // could reset the throttle between batches of guesses at `admin`.
     expect(throttleStore.keys.has('login-throttle:user:Admin')).toBe(false);
     expect(throttleStore.keys.get('login-throttle:user:admin')?.value).toBe('2');
+  });
+});
+
+describe('the session cookie without HTTPS', () => {
+  it.each([
+    { nodeEnv: 'production', allowInsecureHttp: false, secure: true },
+    { nodeEnv: 'production', allowInsecureHttp: true, secure: false },
+    { nodeEnv: 'development', allowInsecureHttp: false, secure: false },
+  ] as const)('$nodeEnv, allowed: $allowInsecureHttp', async ({ secure, ...overrides }) => {
+    const { url } = await mount({ ...CONFIG, ...overrides });
+
+    const cookie = (await login(url, 'Admin')).headers.get('set-cookie') ?? '';
+
+    expect(/; Secure/i.test(cookie)).toBe(secure);
+    expect(cookie).toMatch(/; HttpOnly/i);
+    expect(cookie).toMatch(/; SameSite=Lax/i);
   });
 });
