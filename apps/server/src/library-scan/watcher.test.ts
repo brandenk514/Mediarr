@@ -21,6 +21,24 @@ import {
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
+/** The next lstat of a path in here waits for `released` and reports when it
+ * is `answered`: a disk slow enough for a write to overtake the note. */
+const heldLstats = vi.hoisted(
+  () => new Map<string, { released: Promise<void>; answered: () => void }>(),
+);
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const lstat = async (path: string) => {
+    const held = heldLstats.get(path);
+    if (held === undefined) return real.lstat(path);
+    heldLstats.delete(path);
+    await held.released;
+    return real.lstat(path).finally(held.answered);
+  };
+  return { ...real, lstat };
+});
+
 const ROOT_ID = 'root-1';
 const AT = new Date('2026-12-27T00:00:00Z');
 
@@ -152,6 +170,31 @@ async function harness(
       roots = next;
     },
   };
+}
+
+type Harness = Awaited<ReturnType<typeof harness>>;
+
+/** Notes a path and then writes it, the way the import does, while the disk
+ * is slow to answer the note. A write that does not wait for the note gets
+ * its time to land first, so it overtakes the note every time. */
+async function noteThenWriteOnSlowDisk(
+  watcher: LibraryFolderWatcher,
+  path: string,
+  write: () => Promise<unknown>,
+): Promise<void> {
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const answered = new Promise<void>((resolve) => {
+    heldLstats.set(path, { released, answered: resolve });
+  });
+  const written = (async () => {
+    await watcher.noteWrite(path);
+    await write();
+  })();
+  await Promise.race([written, nap(100)]);
+  release();
+  await answered;
+  await written;
 }
 
 const errno = (code: string): Error => Object.assign(new Error(`watch failed: ${code}`), { code });
@@ -343,8 +386,8 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await h.watcher.setEnabled(true);
     // The placement notes the file and its folder before the events land.
-    h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
-    h.watcher.noteWrite(movie);
+    await h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
+    await h.watcher.noteWrite(movie);
     h.watches.get(movie)?.emit('The Movie (1999).mkv');
     h.watches.get(dir)?.emit('The Movie (1999)');
     await settle();
@@ -366,10 +409,52 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await h.watcher.setEnabled(true);
     h.watches.get(join(dir, 'Show'))?.emit('Show - S01E01.mkv');
-    h.watcher.noteWrite(`${join(dir, 'Show')}/Show - S01E01.mkv`);
+    await h.watcher.noteWrite(`${join(dir, 'Show')}/Show - S01E01.mkv`);
     await settle();
     expect(h.trigger.scanFolder).not.toHaveBeenCalled();
     expect(h.trigger.scan).not.toHaveBeenCalled();
+  });
+
+  it('knows a folder the import creates when the disk is slow to answer the note', async () => {
+    const dir = await tempTree();
+    const movie = join(dir, 'The Movie (1999)');
+    const file = join(movie, 'The Movie (1999).mkv');
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await h.watcher.setEnabled(true);
+    await noteThenWriteOnSlowDisk(h.watcher, movie, () => mkdir(movie));
+    // The file lands in the folder a moment later, which changes the
+    // folder's own time: a note that kept the empty folder's state would
+    // take that for somebody else's change.
+    await nap(20);
+    await writeFile(file, 'x');
+    await h.watcher.noteWrite(file);
+    h.watches.get(dir)?.emit('The Movie (1999)');
+    await settle();
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+  });
+
+  it('knows the copy’s partial name when the disk is slow to answer the note', async () => {
+    const dir = await tempTree();
+    const movie = join(dir, 'The Movie (1999)');
+    const partial = join(movie, '.mediarr-0123456789abcdef.partial');
+    const file = join(movie, 'The Movie (1999).mkv');
+    await mkdir(movie);
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await h.watcher.setEnabled(true);
+    await noteThenWriteOnSlowDisk(h.watcher, partial, () => writeFile(partial, 'x'));
+    h.watches.get(movie)?.emit(basename(partial));
+    // The copy finishes: the name that is gone is the import's own rename,
+    // not a file somebody deleted.
+    await rename(partial, file);
+    h.watches.get(movie)?.emit(basename(partial));
+    h.watches.get(movie)?.emit(basename(file));
+    await h.watcher.noteWrite(file);
+    await settle();
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
   });
 
   it('watches a folder the import created even though the import scans it', async () => {
@@ -379,8 +464,8 @@ describe('createLibraryFolderWatcher (#647)', () => {
     const h = await harness();
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await h.watcher.setEnabled(true);
-    h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
-    h.watcher.noteWrite(movie);
+    await h.watcher.noteWrite(`${movie}/The Movie (1999).mkv`);
+    await h.watcher.noteWrite(movie);
     h.watches.get(dir)?.emit('The Movie (1999)');
     await settle();
     // The note keeps the import's scan out…
@@ -600,6 +685,103 @@ describe('createLibraryFolderWatcher (#647)', () => {
       clearInterval(copying);
     }
     expect(h.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Arrived Movie (2026)']]);
+  });
+
+  describe('while a copy into another folder keeps running', () => {
+    /** A root folder with a copy that names its file faster than the quiet
+     * period ends, until the test stops it. */
+    async function whileCopying(run: (dir: string, h: Harness) => Promise<void>): Promise<void> {
+      const dir = await tempTree();
+      await mkdir(join(dir, 'Copying Movie (2026)'));
+      await mkdir(join(dir, 'Old Movie (2025)'));
+      const h = await harness({ quietMs: 60 });
+      h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+      await h.watcher.setEnabled(true);
+      const copy = () => h.watches.get(join(dir, 'Copying Movie (2026)'))?.emit('copy.mkv');
+      copy();
+      const copying = setInterval(copy, 10);
+      try {
+        await run(dir, h);
+      } finally {
+        clearInterval(copying);
+      }
+    }
+
+    it('scans a new folder that had its file before its watch', async () => {
+      await whileCopying(async (dir, h) => {
+        const film = join(dir, 'Arrived Movie (2026)');
+        await mkdir(film);
+        await writeFile(join(film, 'Arrived Movie (2026).mkv'), 'x');
+        // The only change there is: no watch saw the file arrive.
+        h.watches.get(dir)?.emit('Arrived Movie (2026)');
+        await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
+        // Once, however long the other copy still takes.
+        await settle();
+        expect(h.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Arrived Movie (2026)']]);
+        expect(h.trigger.scan).not.toHaveBeenCalled();
+      });
+    });
+
+    it('does not scan a new folder that is still being copied into', async () => {
+      await whileCopying(async (dir, h) => {
+        const film = join(dir, 'Arriving Movie (2026)');
+        await mkdir(join(film, 'Disc 1'), { recursive: true });
+        h.watches.get(dir)?.emit('Arriving Movie (2026)');
+        await waitFor(() => h.watches.has(join(film, 'Disc 1')));
+        const arriving = setInterval(() => h.watches.get(join(film, 'Disc 1'))?.emit('a.mkv'), 10);
+        try {
+          await settle();
+          await settle();
+          expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+        } finally {
+          clearInterval(arriving);
+        }
+        await waitFor(() =>
+          h.trigger.scanFolder.mock.calls.some((call) => call[1] === 'Arriving Movie (2026)'),
+        );
+        expect(h.trigger.scan).not.toHaveBeenCalled();
+      });
+    });
+
+    it('scans a renamed folder at once and the root folder after the copy', async () => {
+      let watched: Harness | undefined;
+      await whileCopying(async (dir, h) => {
+        watched = h;
+        await rename(join(dir, 'Old Movie (2025)'), join(dir, 'New Movie (2025)'));
+        h.watches.get(dir)?.emit('Old Movie (2025)');
+        h.watches.get(dir)?.emit('New Movie (2025)');
+        await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
+        await settle();
+        // The gone name needs the whole root folder, which holds the copy.
+        expect(h.trigger.scan).not.toHaveBeenCalled();
+      });
+      await waitFor(() => (watched?.trigger.scan.mock.calls.length ?? 0) > 0);
+      await settle();
+      expect(watched?.trigger.scan).toHaveBeenCalledOnce();
+      expect(watched?.trigger.scanFolder.mock.calls.map((call) => call[1])).toEqual([
+        'New Movie (2025)',
+        'Copying Movie (2026)',
+      ]);
+    });
+
+    it('keeps a folder of the import out of the scans', async () => {
+      let watched: Harness | undefined;
+      await whileCopying(async (dir, h) => {
+        watched = h;
+        const film = join(dir, 'Imported Movie (2026)');
+        await h.watcher.noteWrite(film);
+        await mkdir(film);
+        await writeFile(join(film, 'Imported Movie (2026).mkv'), 'x');
+        h.watches.get(dir)?.emit('Imported Movie (2026)');
+        await settle();
+        await settle();
+        expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+      });
+      await waitFor(() => (watched?.trigger.scanFolder.mock.calls.length ?? 0) > 0);
+      await settle();
+      expect(watched?.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Copying Movie (2026)']]);
+      expect(watched?.trigger.scan).not.toHaveBeenCalled();
+    });
   });
 
   it('finds a rename that happened before the watch above it was running', async () => {
@@ -908,10 +1090,10 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await nap(SETTLE_MS);
     await h.watcher.setEnabled(true);
-    h.watcher.noteWrite(join(dir, 'Show'));
-    h.watcher.noteWrite(join(dir, 'Show', 'Season 01'));
+    await h.watcher.noteWrite(join(dir, 'Show'));
+    await h.watcher.noteWrite(join(dir, 'Show', 'Season 01'));
     await mkdir(join(dir, 'Show', 'Season 01'));
-    h.watcher.noteWrite(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'));
+    await h.watcher.noteWrite(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'));
     await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'), 'x');
     await nap(600);
     // The import's own changes: no scan from the watcher.
@@ -934,18 +1116,18 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await nap(SETTLE_MS);
     await h.watcher.setEnabled(true);
-    h.watcher.noteWrite(movie);
+    await h.watcher.noteWrite(movie);
     await mkdir(movie);
     await nap(50);
     const partial = join(movie, '.mediarr-0123456789abcdef.partial');
-    h.watcher.noteWrite(partial);
+    await h.watcher.noteWrite(partial);
     await writeFile(partial, 'x');
     await nap(50);
     await writeFile(partial, 'yy');
     // The copy finishes: the partial is renamed to the film's name, and the
     // import notes the placed file.
     await rename(partial, join(movie, 'The Movie (1999).mkv'));
-    h.watcher.noteWrite(join(movie, 'The Movie (1999).mkv'));
+    await h.watcher.noteWrite(join(movie, 'The Movie (1999).mkv'));
     await nap(600);
     expect(h.trigger.scan).not.toHaveBeenCalled();
     expect(h.trigger.scanFolder).not.toHaveBeenCalled();
@@ -966,7 +1148,7 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     await h.watcher.setEnabled(true);
     // The import placed the file and noted it; the note carries the state
     // the file has.
-    h.watcher.noteWrite(file);
+    await h.watcher.noteWrite(file);
     await nap(400);
     expect(h.trigger.scanFolder).not.toHaveBeenCalled();
     // The file is deleted right after: the note's own answer says the path

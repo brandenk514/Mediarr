@@ -109,8 +109,11 @@ export interface LibraryFolderWatcher {
   sync(): Promise<void>;
   /** Records a path Mediarr itself wrote, with the state it has: its events
    * stay out of the watcher while they still look like the import's own
-   * write (#647). */
-  noteWrite(path: string): void;
+   * write (#647). A note taken before a write must be awaited before the
+   * write starts: it resolves once the state is read, and a write that
+   * overtakes the reading is taken for what was there before. Never
+   * rejects. */
+  noteWrite(path: string): Promise<void>;
   /** Ends watching and forgets the scans it had not queued yet. For the
    * shutdown. */
   close(): Promise<void>;
@@ -210,6 +213,12 @@ interface OwnWriteNote {
   isDirectory?: boolean;
 }
 
+/** A scan that waits for quiet, with the paths its changes named. */
+interface PendingScan {
+  timer: NodeJS.Timeout;
+  paths: Set<string>;
+}
+
 /** Per root: the change paths found not to be directories, checked once
  * until the folder is quiet (#647 review — one 3 GB copy made about 22,000
  * lstat calls through the gate), and the checks running right now, so an
@@ -242,7 +251,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
    * (#647 review). */
   const watches = new Map<string, WatchRecord>();
   /** Pending scans, by root and unit folder, with the paths collected. */
-  const pending = new Map<string, { timer: NodeJS.Timeout; paths: Set<string> }>();
+  const pending = new Map<string, PendingScan>();
   /** Paths Mediarr wrote, with the state they had and how long the note
    * keeps (#647). */
   const ownWrites = new Map<string, OwnWriteNote>();
@@ -282,7 +291,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     pathChecks.delete(rootId);
   }
 
-  function noteWrite(path: string): void {
+  async function noteWrite(path: string): Promise<void> {
     const now = Date.now();
     for (const [written, note] of ownWrites) {
       if (now >= note.expires) ownWrites.delete(written);
@@ -294,18 +303,22 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     // (#647 review). The note can come before the write — the partial copy
     // name, a folder still to be created — and then the capture finds
     // nothing and stays empty, which reads as the import's own until the
-    // path is next seen. The lstat rides the import's own disk activity:
-    // the import's fs ops are not gated either, and the disk answered them
-    // a moment ago.
-    void lstat(path) // eslint-disable-line security/detect-non-literal-fs-filename -- an import path, under a root folder the import just wrote to
-      .then((stats) => {
-        // A re-note while the capture ran owns the path now.
-        if (ownWrites.get(path) !== note) return;
-        note.size = stats.size;
-        note.mtimeMs = stats.mtimeMs;
-        note.isDirectory = stats.isDirectory();
-      })
-      .catch(() => undefined);
+    // path is next seen. That holds only while the write waits for the
+    // capture: a write that overtakes it leaves its own first state in the
+    // note, and the import's next change then reads as a real one. The
+    // lstat rides the import's own disk activity: the import's fs ops are
+    // not gated either, and the disk answered them a moment ago.
+    let stats: Stats;
+    try {
+      stats = await lstat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- an import path, under a root folder the import writes to
+    } catch {
+      return;
+    }
+    // A re-note while the capture ran owns the path now.
+    if (ownWrites.get(path) !== note) return;
+    note.size = stats.size;
+    note.mtimeMs = stats.mtimeMs;
+    note.isDirectory = stats.isDirectory();
   }
 
   /** Whether a collected change is the import's own write (#647 review):
@@ -497,9 +510,10 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   /** Whether a unit folder is still collecting changes (#647): a scan of
    * `unit` would read what is still arriving there, so it waits for the
    * quiet below first and runs after it — the scan of the folder below
-   * covers what landed, and this one then covers the rest. The root folder
-   * waits for every pending folder below it; a scan is never held by a
-   * sibling or an ancestor, so the waits always end. */
+   * covers what landed, and this one then covers the rest. The scan of the
+   * whole root folder waits for every pending folder below it, but a new
+   * folder it named does not (see `queueQuietFolders`); a scan is never held
+   * by a sibling or an ancestor, so the waits always end. */
   function isDeferred(rootId: string, unit: string): boolean {
     for (const entryKey of pending.keys()) {
       if (!entryKey.startsWith(`${rootId}\u0000`)) continue;
@@ -508,6 +522,11 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       if (unit === '' || below.startsWith(`${unit}/`)) return true;
     }
     return false;
+  }
+
+  /** Whether a unit folder, or a folder below it, is still collecting changes. */
+  function isChanging(rootId: string, unit: string): boolean {
+    return pending.has(`${rootId}\u0000${unit}`) || isDeferred(rootId, unit);
   }
 
   /** The quiet ended: queue the scan, then watch whatever new folders it
@@ -523,7 +542,11 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     // collected paths stay with the entry — they are part of this change.
     if (isDeferred(root.id, unit)) {
       const waiting = pending.get(key);
-      if (waiting !== undefined) {
+      if (waiting === undefined) return;
+      const timer = waiting.timer;
+      if (unit === '') await queueQuietFolders(root, key, waiting);
+      // A change that came meanwhile has started the wait again.
+      if (pending.get(key) === waiting && waiting.timer === timer) {
         waiting.timer = setTimeout(() => void fire(root, generation, unit, key), quietMs);
       }
       return;
@@ -564,6 +587,51 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     // paths are checked once again (#647 review — the check budget is per
     // window, one per path).
     if (!hasPendingFor(root.id)) clearPathChecks(root.id);
+  }
+
+  /** Queues the scans of the new folders that are quiet themselves, while the
+   * root folder's own scan waits for a copy elsewhere. A film whose file was
+   * there before its folder got a watch — a hard link, a move — has no other
+   * change that names it, and would wait for that copy too. What needs the
+   * scan of the whole root folder, and what is still changing, stays. */
+  async function queueQuietFolders(
+    root: ScanRootFolder,
+    key: string,
+    entry: PendingScan,
+  ): Promise<void> {
+    const timer = entry.timer;
+    for (const path of [...entry.paths]) {
+      const checks = pathChecks.get(root.id);
+      // Known to be a file, or its folders are still getting their watches.
+      if (checks?.done.has(path) || checks?.running.has(path)) continue;
+      const unit = unitOf(root.moduleId, relativeTo(root.path, path));
+      if (unit === '' || isChanging(root.id, unit)) continue;
+      let stats: Stats;
+      try {
+        stats = await deps.gate.run(root.path, () =>
+          lstat(path), // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
+        );
+      } catch {
+        // Gone or unreadable: the root folder's scan covers what it held.
+        continue;
+      }
+      // Without a watch on the folder that is there now, nothing says that it
+      // is quiet.
+      if (!stats.isDirectory() || watches.get(path)?.identity !== identityOf(stats)) continue;
+      const own = await isOwnWrite(root, path);
+      // The root folder changed while the drive answered: its next quiet
+      // looks again.
+      if (pending.get(key) !== entry || entry.timer !== timer) return;
+      if (isChanging(root.id, unit)) continue;
+      entry.paths.delete(path);
+      if (entry.paths.size === 0) {
+        // Nothing is left to wait for; an entry without paths would read as
+        // an unnamed change.
+        pending.delete(key);
+        if (!hasPendingFor(root.id)) clearPathChecks(root.id);
+      }
+      if (!own) await queueScan(root, unit);
+    }
   }
 
   /** Queues the scans a change at the root folder adds up to (#647 review):
