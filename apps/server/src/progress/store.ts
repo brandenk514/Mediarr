@@ -188,7 +188,8 @@ const STATE = {
   recordedAt: titleProgress.recordedAt,
 };
 
-const EPISODE = {
+/** The columns of a `ProgressEpisodeDto`. */
+export const EPISODE = {
   id: tvEpisodes.id,
   seasonNumber: tvSeasons.seasonNumber,
   episodeNumber: tvEpisodes.episodeNumber,
@@ -206,15 +207,15 @@ function chunks<T>(items: readonly T[]): T[][] {
 }
 
 /** SQL of `compareEpisodeNumbers` in the TV module: "5-6" sorts as 5, the rest last. */
-const EPISODE_ORDER = sql`coalesce(substring(${tvEpisodes.episodeNumber} from '^[0-9]{1,9}')::int, 2147483647)`;
-const EPISODE_TEXT = sql`${tvEpisodes.episodeNumber} collate "C"`;
+export const EPISODE_ORDER = sql`coalesce(substring(${tvEpisodes.episodeNumber} from '^[0-9]{1,9}')::int, 2147483647)`;
+export const EPISODE_TEXT = sql`${tvEpisodes.episodeNumber} collate "C"`;
 
 /**
  * Whether a player of Mediarr can open the file: it plays only what a scan
  * found and is still there, as `playback/store.ts` does. That is less than
  * having a file, which an item of a media server is enough for.
  */
-function canPlayFile({ libraryFileId }: typeof tvEpisodes | typeof movies): SQL<boolean> {
+export function canPlayFile({ libraryFileId }: typeof tvEpisodes | typeof movies): SQL<boolean> {
   return sql<boolean>`exists (select 1 from library_files lf where lf.id = ${libraryFileId} and lf.gone_at is null)`;
 }
 

@@ -134,3 +134,20 @@ export function QualityIcon() {
     </PlayerIcon>
   );
 }
+
+export function NextIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M6 5L16 12L6 19Z" fill="currentColor" />
+      <path d="M18.5 5V19" />
+    </PlayerIcon>
+  );
+}
+
+export function EpisodesIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M4 6H20M4 12H20M4 18H14" />
+    </PlayerIcon>
+  );
+}

@@ -1,5 +1,6 @@
 import type {
   PlaybackContainer,
+  PlaybackNextEpisodeDto,
   PlaybackSessionDto,
   PlaybackStartRequest,
   PlaybackTitleType,
@@ -62,6 +63,8 @@ export interface PlaybackService {
    * ConversionError when it would have to be converted, and that is not possible.
    */
   start(request: PlaybackStartRequest, session: SessionData): Promise<PlaybackSessionDto>;
+  /** Throws PlaybackError. */
+  nextEpisode(id: string, session: SessionData): Promise<PlaybackNextEpisodeDto>;
 }
 
 interface Candidate {
@@ -142,6 +145,15 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
   }
 
   return {
+    async nextEpisode(id, session) {
+      if (!(await deps.mayOpenModule(session, MODULES.episode))) {
+        throw new PlaybackError(404, 'not_found');
+      }
+      const next = await deps.store.nextEpisode(id);
+      if (next === null) throw new PlaybackError(404, 'not_found');
+      return next;
+    },
+
     async start({ title, positionMs, replaces, ...wishes }, session) {
       // First of all: a conversion that ends makes room for the next one.
       if (replaces != null) deps.sessions.end(replaces, session.userId);

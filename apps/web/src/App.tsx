@@ -13,7 +13,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
 import { CoveredContext, NewEntryContext, popUpAt } from './lib/pop-up';
-import { watchAt } from './lib/watch';
+import { playerKey, watchAt } from './lib/watch';
 import Shell from './pages/Shell';
 import Home from './pages/Home';
 import Discover from './pages/Discover';
@@ -144,7 +144,7 @@ function Pages() {
           </Routes>
         )}
       </CoveredContext>
-      {watch && <Watch key={watch.title.id} title={watch.title} />}
+      {watch && <Watch key={playerKey(watch.title)} title={watch.title} />}
     </NewEntryContext>
   );
 }

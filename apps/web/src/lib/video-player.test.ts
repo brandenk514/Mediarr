@@ -563,3 +563,18 @@ describe('a title that the server converts', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('the end', () => {
+  it('is said once it is there, until the user goes back', async () => {
+    await openAndPlay();
+    playTo(video, 600);
+    video.pause();
+    video.dispatchEvent(new Event('ended'));
+    expect(state).toMatchObject({ hasEnded: true, isPlaying: false });
+    player.seek(100_000);
+    expect(state.hasEnded).toBe(false);
+    video.dispatchEvent(new Event('ended'));
+    player.play();
+    expect(state.hasEnded).toBe(false);
+  });
+});
