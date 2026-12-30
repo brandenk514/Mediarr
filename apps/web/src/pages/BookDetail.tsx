@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { BookBookDetailDto, ProgressTitleDto } from '@mediarr/shared';
+import { PlayLink } from '../components/PlayLink';
 import { Tabs } from '../components/Tabs';
 import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
@@ -12,7 +13,7 @@ import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { markState } from '../lib/play-time';
-import { useTitleProgress } from '../lib/progress';
+import { useReadingBook, useTitleProgress } from '../lib/progress';
 import { titleAddress } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { BookManage } from './BookManage';
@@ -53,7 +54,7 @@ function Details({ detail }: { detail: BookBookDetailDto }) {
 }
 
 /** Editions, and Manage for admins or Details for everyone else. */
-function BookTabs({ detail }: { detail: BookBookDetailDto }) {
+function BookTabs({ detail, readable }: { detail: BookBookDetailDto; readable: string[] }) {
   const { t } = useTranslation();
   const isAdmin = useAuth().user?.role === 'admin';
   const [tab, setTab] = useState<'editions' | 'manage'>('editions');
@@ -66,7 +67,13 @@ function BookTabs({ detail }: { detail: BookBookDetailDto }) {
         {
           id: 'editions',
           label: t('book.editions.title'),
-          content: <BookEditions editions={detail.editions} />,
+          content: (
+            <BookEditions
+              name={detail.book.title}
+              editions={detail.editions}
+              readable={readable}
+            />
+          ),
         },
         {
           id: 'manage',
@@ -97,6 +104,16 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
   const detail = query.data;
   const progress = useTitleProgress('book', id);
   const marks = markState(progress.data);
+  const editions = useReadingBook(id, detail !== undefined).data?.editions ?? [];
+  // Not before it is known which of the two it says.
+  const read = editions.length > 0 && marks !== undefined && (
+    <PlayLink
+      title={{ type: 'book', id }}
+      name={detail?.book.title ?? ''}
+      isStarted={marks.isStarted}
+      look="main"
+    />
+  );
   useFollowGets('books');
   const get = useGetButton({ module: 'books', id, name: detail?.book.title ?? '' }, 'accent');
   const isMissing =
@@ -111,7 +128,7 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
           title: detail.book.title,
           cover: detail.coverUrl,
           shape: 'book',
-          action: isMissing && get.button,
+          action: isMissing ? get.button : read,
           actionNote: isMissing && get.note,
           marks: marks?.hasFile && (
             <TitleMarks
@@ -140,7 +157,7 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
       errorText={t('book.error')}
       onUnknown={onUnknown}
     >
-      {detail && <BookTabs detail={detail} />}
+      {detail && <BookTabs detail={detail} readable={editions.map((edition) => edition.id)} />}
     </TitlePopUp>
   );
 }

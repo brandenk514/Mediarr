@@ -7,6 +7,7 @@ import {
   gt,
   inArray,
   isNotNull,
+  isNull,
   lt,
   max,
   ne,
@@ -21,11 +22,13 @@ import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile } from '@mediarr/module-music';
 import { libraryFilePlays, tvEpisodeHasFile } from '@mediarr/module-tv';
 import type { HomeTitleKind, ProgressEpisodeDto, ProgressTitleType } from '@mediarr/shared';
+import { bookCanBeRead } from '../reading/store.js';
 import {
   isInTheMiddle,
   isPlayedAt,
   markPlayed,
   moveTo,
+  PLAYED_FROM,
   type Position,
   type ProgressState,
 } from './rules.js';
@@ -701,9 +704,16 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     );
   }
 
-  /** Those of the titles whose file a player of Mediarr can open: so far video only. */
+  /** Those of the titles whose file the video player or the reader can open. */
   async function playable(type: ProgressTitleType, ids: readonly string[]): Promise<Set<string>> {
-    if (type !== 'episode' && type !== 'movie') return new Set();
+    if (type === 'album') return new Set();
+    if (type === 'book') {
+      const books = await db
+        .select({ id: bookBooks.id })
+        .from(bookBooks)
+        .where(and(inArray(bookBooks.id, [...ids]), bookCanBeRead(db)));
+      return new Set(books.map((row) => row.id));
+    }
     const table = type === 'episode' ? tvEpisodes : movies;
     const rows = await db
       .select({ id: table.id })
@@ -743,13 +753,19 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
 
   async function startedBooks(userId: string): Promise<ContinueEntry[]> {
     const rows = await db
-      .select({ id: bookBooks.id, state: STATE })
+      .select({
+        id: bookBooks.id,
+        state: STATE,
+        canPlay: sql<boolean>`${bookCanBeRead(db)}`,
+      })
       .from(titleProgress)
       .innerJoin(bookBooks, eq(bookBooks.id, titleProgress.bookId))
       .where(
         and(
           eq(titleProgress.userId, userId),
           isNotNull(titleProgress.place),
+          // As `isInTheMiddle` has it. The column holds fewer digits than a plain 0.9.
+          or(isNull(titleProgress.playedAt), sql`${titleProgress.fraction} < ${PLAYED_FROM}::real`),
           bookHasFile(db),
           notExists(
             db
@@ -764,12 +780,11 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           ),
         ),
       );
-    return rows.map(({ id, state }) => ({
+    return rows.map(({ id, state, canPlay }) => ({
       title: { type: 'book', id },
       episode: null,
       state,
-      // There is no reader yet (#440).
-      canPlay: false,
+      canPlay,
       at: state.recordedAt,
     }));
   }

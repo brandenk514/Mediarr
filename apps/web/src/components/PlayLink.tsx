@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
-import { watchAddress, type WatchedTitle, type WatchState } from '../lib/watch';
+import { watchAddress, type ReadTitle, type WatchedTitle, type WatchState } from '../lib/watch';
 import { buttonClass } from './Button';
 import { PlayIcon } from './icons';
 
@@ -16,14 +16,14 @@ const LOOK_CLASS = {
     'grid size-11 place-items-center rounded-full bg-play text-on-play hover:bg-ink-soft [&>svg]:size-4.5',
 };
 
-/** Play, or Resume: opens the video player over the current page (#608). */
+/** Play, Resume or Read: opens the video player (#608) or the reader (#440) over the current page. */
 export function PlayLink({
   title,
   name,
   isStarted,
   look = 'row',
 }: {
-  title: WatchedTitle;
+  title: WatchedTitle | ReadTitle;
   /** For screen readers, which hear many of these. */
   name: string;
   /** The user is in the middle of it. */
@@ -32,12 +32,19 @@ export function PlayLink({
 }) {
   const { t } = useTranslation();
   const state: WatchState = { below: useLocation() };
-  const text = isStarted ? t('play.resume') : t('play.play');
+  const [text, label] =
+    title.type === 'book'
+      ? isStarted
+        ? [t('read.goOn'), t('read.goOnNamed', { name })]
+        : [t('read.read'), t('read.readNamed', { name })]
+      : isStarted
+        ? [t('play.resume'), t('play.resumeNamed', { name })]
+        : [t('play.play'), t('play.playNamed', { name })];
   return (
     <Link
       to={watchAddress(title)}
       state={state}
-      aria-label={isStarted ? t('play.resumeNamed', { name }) : t('play.playNamed', { name })}
+      aria-label={label}
       title={look === 'cover' ? text : undefined}
       className={LOOK_CLASS[look]}
       onClick={(event) => {

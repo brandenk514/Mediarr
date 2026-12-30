@@ -65,7 +65,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `progress` | mixed — health is public, `stats`, `home`, `search`, `playback` and `progress` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `reading`, `progress` | mixed — health is public, `stats`, `home`, `search`, `playback`, `reading` and `progress` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -283,7 +283,8 @@ to be of another one and deletes the old title, the progress moves to the new on
 | `GET /progress/:type/:id` | the user's progress in a title; `series` lists its episodes |
 
 - **Played** is set from 90 % on, or by hand. The title then has no position any
-  more. When a file holds several episodes, all of them count as played.
+  more, except for a book: it counts as read, but keeps its place until the last
+  page. When a file holds several episodes, all of them count as played.
 - **Several devices:** each update says when it was recorded, and one that is
   older than what is stored is ignored. A time in the future counts as now.
   Marking a title by hand counts as an update too, also when it changes nothing.

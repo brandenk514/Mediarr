@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { HomeContinueDto } from '@mediarr/shared';
 import { episodeToMark, useNotInterestedButton, usePlayedButton } from '../lib/marks';
-import { timeLeftText } from '../lib/play-time';
+import { isStarted, timeLeftText } from '../lib/play-time';
 import { KIND_SHAPE, titleAddress } from '../lib/titles';
 import { watchedTitle } from '../lib/watch';
 import { CheckIcon, NotInterestedIcon } from './icons';
@@ -31,7 +31,7 @@ const ROUND_CLASS =
 
 function ContinueTile({ item }: { item: Item }) {
   const { t } = useTranslation();
-  const { title, episode, positionMs, progress, canPlay } = item;
+  const { title, episode, progress, canPlay } = item;
   const { kind, id, title: name } = title;
   const shape = KIND_SHAPE[kind];
   const isBook = kind === 'book';
@@ -67,7 +67,7 @@ function ContinueTile({ item }: { item: Item }) {
         quick={
           <>
             {watched && (
-              <PlayLink title={watched} name={marked} isStarted={positionMs !== null} look="cover" />
+              <PlayLink title={watched} name={marked} isStarted={isStarted(item)} look="cover" />
             )}
             <button
               type="button"

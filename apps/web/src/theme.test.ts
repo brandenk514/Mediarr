@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import css from './index.css?raw';
+import { READER_THEMES } from './lib/reader/themes';
 
 const colors = new Map(
   [...css.matchAll(/--color-([a-z-]+):\s*(#[0-9a-f]{6});/g)].map((m) => [m[1]!, m[2]!]),
 );
 
+/** Of a color such as #ffffff, or of the token with that name. */
 function luminance(token: string): number {
-  const hex = colors.get(token);
+  const hex = token.startsWith('#') ? token : colors.get(token);
   if (!hex) throw new Error(`No color token named ${token}`);
   const [r, g, b] = [1, 3, 5].map((at) => {
     const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -44,5 +46,10 @@ describe('theme colors meet WCAG AA', () => {
 
   it.each(backgrounds)('control edges on %s', (bg) => {
     expect(contrast('line-control', bg)).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(Object.entries(READER_THEMES))('the %s theme of the reader', (_, theme) => {
+    expect(contrast(theme.text, theme.background)).toBeGreaterThanOrEqual(7);
+    expect(contrast(theme.dim, theme.background)).toBeGreaterThanOrEqual(4.5);
   });
 });

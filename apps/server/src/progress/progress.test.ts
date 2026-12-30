@@ -327,7 +327,15 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect(await titleOf(anna, 'book', book!.id)).toMatchObject({
         ...{ place: 'epubcfi(/6/4)', progress: 0.5 },
       });
-      await read(0.95, ago(1));
+      // Read, but the rest of it is not credits: the place is still there.
+      await read(0.9, ago(3));
+      expect(await titleOf(anna, 'book', book!.id)).toMatchObject({
+        ...{ place: 'epubcfi(/6/4)', progress: null, played: true },
+      });
+      expect(await toContinue(anna)).toEqual([]);
+      await call(anna, 'POST', '/played', { title, played: false, recordedAt: ago(2) });
+      expect(await toContinue(anna)).toEqual(['Dracula']);
+      await read(1, ago(1));
       expect(await titleOf(anna, 'book', book!.id)).toMatchObject({ place: null, played: true });
       // Closer to 0 than the database can hold: that is the cover.
       expect(await read(1e-50, ago(0))).toMatchObject({
