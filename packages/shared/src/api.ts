@@ -4787,6 +4787,11 @@ export const MEDIA_REQUEST_LIST_QUERY = LIST_QUERY.pick({ limit: true, offset: t
   /** Everyone's requests, for admins only. */
   scope: z.enum(['own', 'all']).default('own'),
   status: MEDIA_REQUEST_STATUS.optional(),
+  /**
+   * Only requests whose title is in the library: `on_the_way` while it has
+   * nothing to watch, `ready` once at least some of it can be watched.
+   */
+  library: z.enum(['on_the_way', 'ready']).optional(),
 });
 export type MediaRequestListQuery = z.infer<typeof MEDIA_REQUEST_LIST_QUERY>;
 

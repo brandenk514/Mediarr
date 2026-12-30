@@ -104,7 +104,7 @@ export function PosterTile({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="group/tile relative">
+    <div data-tile className="group/tile relative">
       <TitleLink
         to={to}
         state={state}

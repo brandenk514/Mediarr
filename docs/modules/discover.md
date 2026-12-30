@@ -55,10 +55,26 @@ not matched to TMDB yet shows as not in your library.
 | In your library, not released yet | Tracked, and still to come out |
 | Requested | Not in your library, and waiting for an admin's approval |
 
+## Requests
+
+Every movie and series that is not in the library has a **Request** button.
+
+- A request of a user waits until an admin approves it. Until then the user can
+  cancel it. An admin's own request is approved at once.
+- **Requests**, in the account menu, lists what waits for approval, what is on
+  the way and what can be watched. Users see their own requests, admins everyone's.
+- Admins see the number of waiting requests on the account button. They approve
+  or decline each one, or approve all, and can undo a decision until they leave
+  the page.
+- Approving adds the title to the library, monitored and with the default quality
+  profile. If that fails, the request stays in the list and says why.
+- **Home** shows what is waiting or approved but has no file yet.
+
+The rules behind it are in the [architecture](/architecture#requests).
+
 ## Hiding it
 
 An admin can hide Discover in the settings, like the other modules. Hiding
 TV or Movies takes that type out of Discover too, and hiding both hides it.
 
-The server takes requests already ([API](/architecture#requests)). The button for
-them and a watchlist are not built yet.
+A watchlist is not built yet.

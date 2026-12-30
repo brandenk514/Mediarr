@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { WantedGetDto, WantedGetListResponse, WantedModule } from '@mediarr/shared';
 import { api } from './api';
 import { useAuth } from './auth';
+import { refreshLibraryStatus } from './discover';
 import { refreshProgress } from './progress';
 
 const queryKey = (module: WantedModule) => ['wanted-gets', module];
@@ -46,7 +47,7 @@ export function useFollowGets(module: WantedModule): void {
     if (last === undefined || last === grabbed) return;
     void refreshProgress(queryClient);
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
-    void queryClient.invalidateQueries({ queryKey: ['discover'] });
+    void refreshLibraryStatus(queryClient);
     void queryClient.invalidateQueries({ queryKey: [module] });
   }, [grabbed, module, queryClient]);
 }

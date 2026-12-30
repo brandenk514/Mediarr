@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   HomeContinueDto,
   HomeResponseDto,
+  MediaRequestDto,
   MovieLibraryDetailDto,
   ProgressLookupTitleDto,
   WantedGetDto,
@@ -19,6 +20,7 @@ import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import { releasesByDay } from '../lib/calendar';
 import { useTitleProgress } from '../lib/progress';
+import { useRequestsOnTheWay } from '../lib/requests';
 import { useFollowGets } from '../lib/wanted-gets';
 import { calendarItem } from '../test/calendar-item';
 import Home from './Home';
@@ -38,6 +40,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       setPlayed: vi.fn(),
       setNotInterested: vi.fn(),
       undoMark: vi.fn(),
+      requests: vi.fn(),
     },
   };
 });
@@ -388,11 +391,13 @@ describe('when a download ends', () => {
     const queryClient = useQueryClient();
     useFollowGets('books');
     const progress = useTitleProgress('book', 'b');
+    const requests = useRequestsOnTheWay();
     const setGets = (items: WantedGetDto[]) =>
       queryClient.setQueryData(['wanted-gets', 'books'], { items });
     return (
       <>
         <p>{progress.data?.hasFile ? 'has a file' : 'no file'}</p>
+        <p>{requests.data?.length} on the way</p>
         <button onClick={() => setGets([])}>imported</button>
       </>
     );
@@ -408,11 +413,18 @@ describe('when a download ends', () => {
     vi.mocked(api.titleProgress)
       .mockResolvedValueOnce({ ...NEW, notInterested: false, hasFile: false })
       .mockResolvedValue({ ...NEW, notInterested: false, hasFile: true });
+    vi.mocked(api.requests).mockResolvedValue({
+      requests: [{ id: 'r' } as MediaRequestDto],
+      total: 1,
+    });
     const user = show(<Followed />);
+    await screen.findByText('1 on the way');
     await screen.findByText('no file');
     await waitFor(() => expect(api.wantedGets).toHaveBeenCalled());
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    vi.mocked(api.requests).mockResolvedValue({ requests: [], total: 0 });
     await user.click(screen.getByRole('button', { name: 'imported' }));
     expect(await screen.findByText('has a file')).toBeInTheDocument();
+    expect(await screen.findByText('0 on the way')).toBeInTheDocument();
   });
 });

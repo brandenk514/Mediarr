@@ -1,13 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { UserDto } from '@mediarr/shared';
 import { posterInitial } from '../lib/media-helpers';
+import { REQUESTS_PATH, usePendingCount } from '../lib/requests';
 
 const ITEM =
   'flex min-h-11 w-full cursor-pointer items-center rounded-md px-3.5 text-left text-base text-ink hover:bg-control';
 
 /** The button with the user's initial, and what opens below it. */
 export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () => void }) {
+  const { t } = useTranslation();
+  const waiting = usePendingCount();
+  const { username: name, role } = user;
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -53,15 +58,27 @@ export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () 
       <button
         ref={buttonRef}
         type="button"
-        aria-label={`Account, signed in as ${user.username}`}
+        aria-label={
+          waiting > 0
+            ? t('account.buttonWaiting', { name, count: waiting })
+            : t('account.button', { name })
+        }
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(!open)}
-        className="group grid size-11 cursor-pointer place-items-center rounded-md"
+        className="group relative grid size-11 cursor-pointer place-items-center rounded-md"
       >
         <span className="grid size-8.5 place-items-center rounded-md bg-control text-[17px] font-bold text-ink group-hover:bg-line-control/50 motion-safe:transition-colors">
-          {posterInitial(user.username)}
+          {posterInitial(name)}
         </span>
+        {waiting > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-px -right-0.75 h-5 min-w-5 rounded-full bg-accent px-1.25 text-center text-[13px] leading-5 font-bold text-on-accent"
+          >
+            {waiting > 99 ? '99+' : waiting}
+          </span>
+        )}
       </button>
       {open && (
         <div
@@ -69,18 +86,28 @@ export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () 
           className="absolute top-full right-0 z-10 mt-2 w-58 rounded-lg bg-raised p-2 shadow-2xl shadow-black/60"
         >
           <p className="px-3.5 pt-2 text-[15px] text-ink-muted wrap-anywhere">
-            Signed in as {user.username}
+            {t('account.signedInAs', { name })}
           </p>
-          <p className="px-3.5 pb-2 text-sm text-ink-muted">Role: {user.role}</p>
+          <p className="px-3.5 pb-2 text-sm text-ink-muted">
+            {role === 'admin' ? t('account.roleAdmin') : t('account.roleUser')}
+          </p>
           <ul>
             <li>
+              <Link to={REQUESTS_PATH} onClick={close} className={ITEM}>
+                {t('requests.title')}{' '}
+                {waiting > 0 && (
+                  <span className="ml-auto pl-6 font-bold text-accent-ink">{waiting}</span>
+                )}
+              </Link>
+            </li>
+            <li>
               <Link to="/settings/users" onClick={close} className={ITEM}>
-                Account settings
+                {t('account.settings')}
               </Link>
             </li>
             <li>
               <button type="button" onClick={onSignOut} className={ITEM}>
-                Sign out
+                {t('account.signOut')}
               </button>
             </li>
           </ul>

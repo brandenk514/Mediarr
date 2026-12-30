@@ -162,6 +162,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   runs in `forTitle`, one at a time per title, because an approval waits for TMDB
   in the middle. "Requested" is a library status of Discover
   (`library-status.ts`); whether a title can be watched is never stored.
+- **Requests in the web app (#344)**: `RequestButton` is the button for any title of
+  Discover; `lib/requests.ts` knows who asked for it. Discover's own status only says
+  that someone did. What changes a request calls `refreshRequests`; what
+  changes what the library has of a title calls `refreshLibraryStatus`. The page keeps
+  what was just decided in its place (`lib/request-decisions.ts`). If a button goes
+  away when it is used, `watchFocus` of `lib/lost-focus.ts` finds the focus a place.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared

@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, exists, inArray, ne, not, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { onPage, schema, type MediarrDb } from '@mediarr/db';
-import type { MediaRequestModule, MediaRequestStatus } from '@mediarr/shared';
+import { movieHasFile } from '@mediarr/module-movies';
+import { tvEpisodeHasFile } from '@mediarr/module-tv';
+import type {
+  MediaRequestListQuery,
+  MediaRequestModule,
+  MediaRequestStatus,
+} from '@mediarr/shared';
 import type { RemovalOutcome, Transaction } from '../management/remove.js';
 import { removeMovie } from '../movie-management/store.js';
 import { removeSeries } from '../tv-series/store.js';
 
-const { mediaRequests, users, movies, tvSeries, downloadGrabs } = schema;
+const { mediaRequests, users, movies, tvSeries, tvSeasons, tvEpisodes, downloadGrabs } = schema;
 const deciders = alias(users, 'deciders');
 
 interface RequestUser {
@@ -39,6 +45,7 @@ export interface RequestFilter {
   /** Only the requests of this user. */
   requestedBy?: string;
   status?: MediaRequestStatus;
+  library?: MediaRequestListQuery['library'];
   limit?: number;
   offset?: number;
 }
@@ -147,6 +154,49 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
   const isPending = (id: string) =>
     and(eq(mediaRequests.id, id), eq(mediaRequests.status, 'pending'));
 
+  /**
+   * The title is in the library, with something to watch or without: the same
+   * line that `library-status.ts` of Discover draws, where specials don't count.
+   */
+  function inLibrary(library: 'on_the_way' | 'ready'): SQL | undefined {
+    const withFile = (hasFile: SQL) => (library === 'ready' ? hasFile : not(hasFile));
+    const seriesHasFile = exists(
+      db
+        .select({ id: tvEpisodes.id })
+        .from(tvEpisodes)
+        .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
+        .where(
+          and(
+            eq(tvSeasons.seriesId, tvSeries.id),
+            ne(tvSeasons.seasonNumber, 0),
+            tvEpisodeHasFile(),
+          ),
+        ),
+    );
+    return or(
+      and(
+        eq(mediaRequests.module, 'movies'),
+        inArray(
+          mediaRequests.providerId,
+          db
+            .select({ id: sql<string>`${movies.tmdbId}::text` })
+            .from(movies)
+            .where(withFile(movieHasFile())),
+        ),
+      ),
+      and(
+        eq(mediaRequests.module, 'tv'),
+        inArray(
+          mediaRequests.providerId,
+          db
+            .select({ id: sql<string>`${tvSeries.tmdbId}::text` })
+            .from(tvSeries)
+            .where(withFile(seriesHasFile)),
+        ),
+      ),
+    );
+  }
+
   function select(where: SQL | undefined) {
     return db
       .select({
@@ -190,11 +240,12 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
       return row === undefined ? null : toRow(row);
     },
 
-    async list({ modules, requestedBy, status, ...page }) {
+    async list({ modules, requestedBy, status, library, ...page }) {
       const where = and(
         inArray(mediaRequests.module, modules),
         requestedBy === undefined ? undefined : eq(mediaRequests.requestedBy, requestedBy),
         status === undefined ? undefined : eq(mediaRequests.status, status),
+        library === undefined ? undefined : inLibrary(library),
       );
       const [rows, [all]] = await Promise.all([
         onPage(select(where), page),
