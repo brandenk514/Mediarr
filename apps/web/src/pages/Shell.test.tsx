@@ -174,6 +174,8 @@ describe('Shell account menu', () => {
     await user.tab();
     expect(screen.getByRole('link', { name: 'Requests' })).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole('link', { name: 'Watchlist' })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole('link', { name: 'Account settings' })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'Sign out' })).toHaveFocus();

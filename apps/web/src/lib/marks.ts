@@ -6,8 +6,12 @@ import { api } from './api';
 import { refreshProgress } from './progress';
 import { useShowToast } from './toast';
 
+/** Takes a change back. */
+type TakeBack = () => Promise<unknown>;
+
 interface Change {
-  save: () => Promise<ProgressUndoDto>;
+  /** Answers how to take it back, if there is something to take back. */
+  save: () => Promise<TakeBack | undefined>;
   /** Said once it is saved. */
   text: string;
   returnTo: string | undefined;
@@ -21,36 +25,63 @@ export interface MarkButtonProps {
   'data-mark': string;
 }
 
-function useMark(mark: string) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
+/** A button that changes something about a title at once, with an Undo in the message about it. */
+export function useMark(
+  mark: string,
+  {
+    refresh,
+    errorText,
+  }: {
+    /** Resolves when the page shows the change. */
+    refresh: () => Promise<void>;
+    errorText: (error: unknown) => string;
+  },
+) {
   const show = useShowToast();
   const mutation = useMutation({
     mutationFn: ({ save }: Change) => save(),
-    onSuccess: ({ undoId }, { text, returnTo }) => {
+    onSuccess: (takeBack, { text, returnTo }) => {
       show({
         text,
         returnTo,
-        undo: async () => {
-          await api.undoMark(undoId);
-          await refreshProgress(queryClient);
-        },
+        undo:
+          takeBack &&
+          (async () => {
+            await takeBack();
+            await refresh();
+          }),
       });
       // Until then the button shows the old state, and must not be used again.
-      return refreshProgress(queryClient);
+      return refresh();
     },
-    onError: () => show({ text: t('marks.failed') }),
+    onError: (error) => show({ text: errorText(error) }),
   });
   return (change: Omit<Change, 'returnTo'>, { keepsFocus = false } = {}): MarkButtonProps => ({
     'data-mark': mark,
     'aria-disabled': mutation.isPending,
     onClick: (event) => {
-      if (mutation.isPending) return;
+      // By the second click of a double click, the next title can be in this place.
+      if (mutation.isPending || event.detail > 1) return;
       // A click by keyboard counts no presses of a mouse button.
       const isByKeyboard = event.detail === 0;
       mutation.mutate({ ...change, returnTo: isByKeyboard && !keepsFocus ? mark : undefined });
     },
   });
+}
+
+/** For what changes the progress of the user. */
+function useProgressMark(mark: string) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  return useMark(mark, {
+    refresh: () => refreshProgress(queryClient),
+    errorText: () => t('marks.failed'),
+  });
+}
+
+async function saveMark(saved: Promise<ProgressUndoDto>): Promise<TakeBack> {
+  const { undoId } = await saved;
+  return () => api.undoMark(undoId);
 }
 
 export function episodeToMark(id: string): ProgressPlayedRequest['title'] {
@@ -89,8 +120,8 @@ export function usePlayedButton(
       : played
         ? t('marks.nowUnplayed', { name })
         : t('marks.nowPlayed', { name });
-  return useMark(`played ${markId}`)(
-    { save: () => api.setPlayed({ title, played: !played }), text },
+  return useProgressMark(`played ${markId}`)(
+    { save: () => saveMark(api.setPlayed({ title, played: !played })), text },
     { keepsFocus },
   );
 }
@@ -103,8 +134,8 @@ export function useNotInterestedButton(
   { name, notInterested }: { name: string; notInterested: boolean },
 ): MarkButtonProps {
   const { t } = useTranslation();
-  return useMark(`not interested ${title.id}`)({
-    save: () => api.setNotInterested({ title, notInterested: !notInterested }),
+  return useProgressMark(`not interested ${title.id}`)({
+    save: () => saveMark(api.setNotInterested({ title, notInterested: !notInterested })),
     text: notInterested ? t('marks.nowInterested', { name }) : t('marks.nowNotInterested', { name }),
   });
 }

@@ -159,6 +159,21 @@ function stripExtension(name: string): string {
 }
 
 /**
+ * A file's own name with ITS extension off (#643's "<stem>.opf" sidecar
+ * name), and the stem a multi-format folder shares: files that differ
+ * only in their extension are one book (#707 second review, point 1) —
+ * the stem is how the folder's files are told one book from two.
+ */
+export function bookFileStem(filePath: string): string {
+  const segments = splitPath(filePath);
+  const stem = stripExtension(segments[segments.length - 1] ?? '');
+  // Kobo's double extension: "Dune.kepub.epub" is "Dune.epub" beside it,
+  // not a book of its own (#713 review, the smaller point) — the .kepub
+  // marker comes off with the extension, and the folder's one book stands.
+  return stem.toLowerCase().endsWith('.kepub') ? stem.slice(0, -'.kepub'.length) : stem;
+}
+
+/**
  * Two-token "<author> - <title>" — the lazy author group keeps the FIRST
  * " - " split canonical. Original case is preserved so exact-name matching
  * works against tracked rows.

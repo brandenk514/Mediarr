@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bookFileStem,
   parseBookFormat,
   parseBookPath,
   parseBookQuality,
@@ -158,6 +159,34 @@ describe('parseBookFormat', () => {
     expect(parseBookFormat('/books/a/file.docx')).toBeNull();
     expect(parseBookFormat('/books/a/file')).toBeNull();
     expect(parseBookFormat('/books/a/.epub')).toBeNull();
+  });
+});
+
+describe('bookFileStem', () => {
+  it('cuts the file\'s own extension, keeping the name as written', () => {
+    expect(bookFileStem('/books/Herbert/Dune.epub')).toBe('Dune');
+    expect(bookFileStem('/books/Herbert/The Dune Chronicles.PDF')).toBe('The Dune Chronicles');
+    expect(bookFileStem('bare.epub')).toBe('bare');
+  });
+
+  it('makes files that differ only in their extension one stem (#707 second review, point 1)', () => {
+    // The stem is how a folder's files are told one book from two: the
+    // same name in another format is the same book, and a name that
+    // differs is another book.
+    expect(bookFileStem('/books/Herbert/Dune.epub')).toBe(bookFileStem('/books/Herbert/Dune.pdf'));
+    expect(bookFileStem('/books/Herbert/Dune.epub')).not.toBe(
+      bookFileStem('/books/Herbert/Dune (1965).epub'),
+    );
+  });
+
+  it('takes Kobo\'s .kepub marker off with the extension (#713 review)', () => {
+    // "Dune.kepub.epub" is "Dune.epub" beside it, not a book of its own:
+    // the marker comes off with the extension and the folder's one book
+    // stands. The marker is the stem's suffix, case-insensitively —
+    // ".kepubz" is not ".kepub".
+    expect(bookFileStem('/books/Herbert/Dune.kepub.epub')).toBe('Dune');
+    expect(bookFileStem('/books/Herbert/Dune.KEPUB.epub')).toBe('Dune');
+    expect(bookFileStem('/books/Herbert/Dune.kepubz.epub')).toBe('Dune.kepubz');
   });
 });
 

@@ -7,6 +7,7 @@ import { CheckIcon } from './icons';
 import { MediaTypeBadge } from './MediaTypeBadge';
 import { ProgressTrack } from './ProgressBar';
 import { TitleLink } from './TitleLink';
+import { ON_HOVER_CLASS, WatchlistCoverButton } from './WatchlistButton';
 
 /**
  * `wide` for TV and movies, `square` for albums, audiobooks and podcasts,
@@ -76,6 +77,7 @@ export function PosterTile({
   dimmed = false,
   progress,
   played = false,
+  tmdbId = null,
   quick,
   action,
 }: Caption & {
@@ -94,15 +96,16 @@ export function PosterTile({
   progress?: { percent: number; of: 'watched' | 'listened' | 'read' | 'downloaded' };
   /** The user has watched, heard or read it: a check mark on the cover. */
   played?: boolean;
-  /**
-   * Round buttons on the cover. With a mouse, they show when it is over the
-   * tile. Until then a tap goes through them: a laptop can have a touch screen.
-   */
+  /** Of a movie or series that has its match: adds the watchlist button (#533). */
+  tmdbId?: number | null;
+  /** More round buttons on the cover, which show like that one. */
   quick?: ReactNode;
   /** A button below the tile, such as Request. */
   action?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const isVideo = kind === 'movie' || kind === 'series';
+  const saved = isVideo && tmdbId !== null ? { type: kind, tmdbId, title } : null;
   return (
     <div data-tile className="group/tile relative">
       <TitleLink
@@ -162,9 +165,12 @@ export function PosterTile({
           )}
         </span>
       </TitleLink>
-      {quick && (
-        <div className="absolute top-1.5 right-1.5 flex gap-1 motion-safe:transition-opacity [@media(hover:hover)]:not-focus-within:not-group-hover/tile:pointer-events-none [@media(hover:hover)]:not-focus-within:not-group-hover/tile:opacity-0">
-          {quick}
+      {(quick || saved) && (
+        <div
+          className={`pointer-events-none absolute top-1.5 flex gap-1 ${played ? 'right-10.5' : 'right-1.5'}`}
+        >
+          {quick && <div className={`flex gap-1 ${ON_HOVER_CLASS}`}>{quick}</div>}
+          {saved && <WatchlistCoverButton title={saved} />}
         </div>
       )}
       {action && <div className="mt-2 grid">{action}</div>}

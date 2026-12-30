@@ -26,7 +26,9 @@ export const REQUESTS_PATH = '/requests';
 
 export type RequestedTitle = Pick<DiscoverTitleDto, 'type' | 'tmdbId' | 'title' | 'status' | 'libraryId'>;
 
-const moduleOf = (type: VideoType) => (type === 'movie' ? 'movies' : 'tv');
+export function moduleOf(type: VideoType): MediaRequestDto['module'] {
+  return type === 'movie' ? 'movies' : 'tv';
+}
 
 export function requestKind({ module }: Pick<MediaRequestDto, 'module'>): VideoType {
   return module === 'movies' ? 'movie' : 'series';

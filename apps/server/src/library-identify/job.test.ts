@@ -69,6 +69,7 @@ function fakeStore(all: PendingFileRow[]): {
       states.push({ id, state, reason, candidates });
     },
     isAloneInFolder: async () => true,
+    isAloneBookInFolder: async () => true,
   };
   return { store, states, pendingCalls: () => pending };
 }

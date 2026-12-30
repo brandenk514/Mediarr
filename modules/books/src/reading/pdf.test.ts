@@ -66,6 +66,36 @@ describe('parsePdfDetails', () => {
     expect(parsePdfDetails(window(head), window(tail))?.title).toBe('Head Title');
   });
 
+  it('reads the /Info from the head window when the tail names none', () => {
+    // The linearized PDF (#707 second review, point 4, and #713 review,
+    // point 3): saved for fast web view, the /Info-naming trailer sits at
+    // the file's START and the file-end trailer names none. A file within
+    // one scan window is the same text in both windows — reading the
+    // window's last trailer alone missed the title on every small file,
+    // and the walk back to the trailer that names /Info is what answers.
+    const whole =
+      `${PDF}${infoObject(info('Dune', 'Frank Herbert'))}${TRAILER}` +
+      'xref\ntrailer\n<< /Size 2 >>\nstartxref\n0\n%%EOF\n';
+    expect(parsePdfDetails(window(whole), window(whole))).toEqual({
+      title: 'Dune',
+      author: 'Frank Herbert',
+    });
+  });
+
+  it('keeps the tail trailer over the head when both name /Info', () => {
+    // The incremental update (#707 second review, point 4): the trailer at
+    // the end rewrites the /Info, so it wins even though the head carries
+    // a trailer of its own — the head's turn is only for a tail that names
+    // no /Info at all.
+    const head =
+      `${PDF}1 0 obj\n${info('Head Title', null)}\nendobj\n` +
+      'trailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n10\n%%EOF\n';
+    const tail =
+      `2 0 obj\n${info('Tail Title', null)}\nendobj\n` +
+      'trailer\n<< /Size 3 /Info 2 0 R >>\nstartxref\n20\n%%EOF\n';
+    expect(parsePdfDetails(window(head), window(tail))?.title).toBe('Tail Title');
+  });
+
   it('reads /Title only from the object the trailer names', () => {
     // The bookmark case (#643 review): /Title is also a bookmark's key, so
     // the outline dictionaries that carry it name nothing — the object the
@@ -263,6 +293,20 @@ describe('parsePdfDetails', () => {
     const elapsed = Date.now() - started;
     expect(details).toEqual({ title: null, author: null });
     expect(elapsed).toBeLessThan(5000);
+  }, 30_000);
+
+  // "trailers" and "trailerstartxre" also hold the start of "startxref": a
+  // search for it on to the window's end took 18 s a window.
+  it.each(['trailer\n', 'trailers', 'trailerstartxre'])('walks a 512KB window full of %j in one pass', (unit) => {
+    // The backward walk (#713 review, point 3) reads every trailer's
+    // region once, each capped by the trailer after it: a window that
+    // names no /Info is bounded work whatever the keyword count.
+    const noise = `${PDF}${unit.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / unit.length))}`;
+    const started = Date.now();
+    const details = parsePdfDetails(window(noise), window(noise));
+    const elapsed = Date.now() - started;
+    expect(details).toEqual({ title: null, author: null });
+    expect(elapsed).toBeLessThan(2000);
   }, 30_000);
 
   it('caps the windows the reader reads', () => {

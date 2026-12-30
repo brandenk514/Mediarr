@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { foldTitle } from '@mediarr/shared';
 import { createBooksAddStore } from '../add-store.js';
 import {
   createBooksImportStore,
@@ -59,10 +60,12 @@ export interface BookIdentifyStore {
   }): Promise<boolean>;
   /**
    * The author with this exact name, or else the only one that reads like
-   * it in a path (#175), or else the only one its fold names (#643 review:
-   * dot, spacing and "Last, First" differences are one author).
+   * it in a path (#175), or else the one its fold names (#643 review: dot,
+   * spacing and "Last, First" differences are one author). `tied` when
+   * several do: the library tracks the author, and nothing says which row
+   * it is, so a caller must not create one more.
    */
-  findAuthorByName(name: string): Promise<BookAuthorRow | null>;
+  findAuthorByName(name: string): Promise<BookAuthorRow | 'tied' | null>;
   createAuthor(row: { name: string }): Promise<BookAuthorRow>;
   /** All title matches under one author, exact ones or else those that read like this in a path (#175). */
   findBooksByTitle(authorId: string, title: string): Promise<BookRow[]>;
@@ -83,24 +86,89 @@ export interface BookIdentifyStore {
   linkEditionFile(write: BookEditionFileLinkWrite): Promise<boolean>;
 }
 
+/** What follows a comma without being a first name: "Martin Luther King, Jr." */
+const GENERATION_SUFFIX = /^(?:jr|sr|ii|iii|iv)\.?$/i;
+/** The same, but "Smith, M.D." may be initials: only behind a full name. */
+const FULL_NAME_SUFFIX = /^(?:junior|senior|esq|m\.?\s?d|ph\.?\s?d)\.?$/i;
+
+function isNameSuffix(text: string, nameBefore: string): boolean {
+  return (
+    GENERATION_SUFFIX.test(text) || (/\s/.test(nameBefore) && FULL_NAME_SUFFIX.test(text))
+  );
+}
+
 /**
- * An author name folded to its identity (#643 review): lowercased, dots
- * turned into spaces, whitespace collapsed, and a "Last, First" spelling
- * turned around — "J.R.R. Tolkien", "J. R. R. Tolkien" and "Tolkien,
- * J.R.R." all fold to "j r r tolkien". Exported for the tests: the fold
- * is the rule, and the rule is tested on its own.
+ * A "Last, First" spelling turned around, the rest of the name untouched
+ * (#713 review, point 2): the search asks OpenLibrary for "Frank Herbert"
+ * rather than "Herbert, Frank" — a quoted phrase the index reads in the
+ * other order may find nothing, and the turned-around name does not
+ * depend on that. A comma with nothing on one side is no placement, and
+ * neither is one before a suffix ("Martin Luther King, Jr."): the name
+ * stays as written. "King, Martin Luther, Jr." keeps its suffix last.
  */
-export function foldAuthorName(name: string): string {
-  const spaced = name.replaceAll('.', ' ').replaceAll(/\s+/g, ' ').trim();
-  const comma = spaced.indexOf(',');
-  if (comma !== -1) {
-    const last = spaced.slice(0, comma).trim();
-    const first = spaced.slice(comma + 1).trim();
-    if (last !== '' && first !== '') {
-      return `${first} ${last}`.toLowerCase();
+export function turnPlacedName(name: string): string {
+  const trimmed = name.trim();
+  const comma = trimmed.indexOf(',');
+  if (comma === -1) {
+    return trimmed;
+  }
+  const last = trimmed.slice(0, comma).trim();
+  const first = trimmed.slice(comma + 1).trim();
+  if (last === '' || first === '' || isNameSuffix(first, last)) {
+    return trimmed;
+  }
+  const suffixComma = first.lastIndexOf(',');
+  if (suffixComma !== -1) {
+    const given = first.slice(0, suffixComma).trim();
+    const suffix = first.slice(suffixComma + 1).trim();
+    if (given !== '' && isNameSuffix(suffix, `${given} ${last}`)) {
+      return `${given} ${last} ${suffix}`;
     }
   }
-  return spaced.toLowerCase();
+  return `${first} ${last}`;
+}
+
+/**
+ * An author name folded to its identity (#643 review, extended by #713
+ * review, point 1): a "Last, First" spelling turned around and then folded
+ * with the title fold — "J.R.R. Tolkien", "J. R. R. Tolkien" and
+ * "Tolkien, J.R.R." all fold to "j r r tolkien", and the accents,
+ * apostrophes and hyphens the title fold evened out go the same way here:
+ * "Gabriel García Márquez" is "Gabriel Garcia Marquez", "Tim O'Brien" is
+ * "Tim O'Brien", and "Jean-Paul Sartre" is "Jean Paul Sartre". Exported
+ * for the tests: the fold is the rule, and the rule is tested on its own.
+ */
+export function foldAuthorName(name: string): string {
+  return foldTitle(turnPlacedName(name));
+}
+
+/** The name with only case, dots, spacing and placement evened out: accents still count. */
+function spellAuthorName(name: string): string {
+  return turnPlacedName(name).replaceAll('.', ' ').replaceAll(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * The one author a name folds to. Several rows can share a fold — a library
+ * may hold "Gabriel Garcia Marquez" beside "Gabriel García Márquez" — and
+ * then the one that is also spelled like the name wins; without one it is
+ * `tied`. A name that folds to nothing ("????", what a bad conversion
+ * leaves) names nobody: every such name would be the same author.
+ */
+export function matchAuthorByFold<T extends { name: string }>(
+  rows: readonly T[],
+  name: string,
+): T | 'tied' | null {
+  const folded = foldAuthorName(name);
+  if (folded === '') {
+    return null;
+  }
+  const matches = rows.filter((row) => foldAuthorName(row.name) === folded);
+  if (matches.length <= 1) {
+    return matches[0] ?? null;
+  }
+  const spelling = spellAuthorName(name);
+  const spelled = matches.filter((row) => spellAuthorName(row.name) === spelling);
+  return spelled.length === 1 ? (spelled[0] ?? null) : 'tied';
 }
 
 export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {
@@ -170,13 +238,11 @@ export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {
       // The folded comparison (#643 review): "J.R.R. Tolkien", "J. R. R.
       // Tolkien" and "Tolkien, J.R.R." are one author — the exact name and
       // the placed-name layer both miss a spelling difference the fold
-      // erases. One folded match wins; a tie stays null, never a coin flip.
+      // erases. A tie is never a coin flip.
       const rows = await db
         .select({ id: schema.bookAuthors.id, name: schema.bookAuthors.name })
         .from(schema.bookAuthors);
-      const folded = foldAuthorName(name);
-      const matches = rows.filter((row) => foldAuthorName(row.name) === folded);
-      return matches.length === 1 ? (matches[0] ?? null) : null;
+      return matchAuthorByFold(rows, name);
     },
 
     createAuthor(row) {

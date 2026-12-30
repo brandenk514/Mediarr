@@ -1,4 +1,5 @@
 import {
+  bookFileStem,
   EPUB_ZIP_LIMITS,
   findEndOfCentralDirectory,
   hasOpfFacts,
@@ -29,11 +30,12 @@ import { WAITING_READ_CODES } from './nfo-reader.js';
  * PDF's /Info and XMP details, and the metadata.opf / <stem>.opf sidecars
  * Calibre and the user's own tooling write beside the file. metadata.opf
  * speaks for the folder, not the file: it is read only when the folder
- * holds this one book (#687's movie.nfo rule, #643 review), while
- * <stem>.opf carries the file's own name and is always the file's. MOBI
- * and AZW3 carry no header reader in this slice — the documented decision
- * on identify.ts — and go on with their path, as every format without a
- * reader does.
+ * holds one book — and files that differ only in their extension are one
+ * book (#707 second review, point 1; the movies' movie.nfo keeps its
+ * file-count rule, #687) — while <stem>.opf carries the file's own name
+ * and is always the file's. MOBI and AZW3 carry no header reader in this
+ * slice — the documented decision on identify.ts — and go on with their
+ * path, as every format without a reader does.
  *
  * The reads go through the one gate of the process (#604), and every read
  * is capped before it happens: the tail window and the central directory
@@ -75,8 +77,8 @@ export function createBookReader({
 }: {
   access: MediaFileAccess;
   logger: Pick<Logger, 'warn'>;
-  /** Whether the folder holds one book — the metadata.opf rule (#687's). */
-  store: Pick<LibraryIdentifyStore, 'isAloneInFolder'>;
+  /** Whether the folder holds one book — the metadata.opf rule (#707's). */
+  store: Pick<LibraryIdentifyStore, 'isAloneBookInFolder'>;
 }): ReadBook {
   return async (row) => {
     const sidecar = await readSidecar(row);
@@ -297,10 +299,12 @@ export function createBookReader({
    * first — the issue's own ask — then the user's `<stem>.opf`
    * convention. metadata.opf speaks for the folder, not the file: one
    * beside two books in one folder names both the same book, so it is
-   * read only when the folder holds this one file (#687's movie.nfo
-   * rule, #643 review) — <stem>.opf carries the file's own name and is
-   * always the file's. An OPF that parsed but says nothing matchable
-   * (#640's rule): the next candidate may.
+   * read only when the folder holds one book — files that differ only in
+   * their extension are one book (#707 second review, point 1; the
+   * movies' movie.nfo keeps its file-count rule, #687) — <stem>.opf
+   * carries the file's own name and is always the file's. An OPF that
+   * parsed but says nothing matchable (#640's rule): the next candidate
+   * may.
    */
   async function readSidecar(row: PendingFileRow): Promise<BookFileDetails | null> {
     const cut = row.path.lastIndexOf('/');
@@ -311,15 +315,15 @@ export function createBookReader({
     const fileName = cut === -1 ? row.path : row.path.slice(cut + 1);
     const dot = fileName.lastIndexOf('.');
     const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-    const alone = await store.isAloneInFolder(row);
-    const candidates =
-      dir === ''
-        ? alone
-          ? ['metadata.opf', `${stem}.opf`]
-          : [`${stem}.opf`]
-        : alone
-          ? [`${dir}/metadata.opf`, `${dir}/${stem}.opf`]
-          : [`${dir}/${stem}.opf`];
+    const alone = await store.isAloneBookInFolder(row);
+    // "Dune.kepub.epub" has its own "Dune.kepub.opf" first, then the
+    // "Dune.opf" of the book it is a format of.
+    const names = new Set([
+      ...(alone ? ['metadata.opf'] : []),
+      `${stem}.opf`,
+      `${bookFileStem(row.path)}.opf`,
+    ]);
+    const candidates = [...names].map((name) => (dir === '' ? name : `${dir}/${name}`));
     for (const candidate of candidates) {
       const text = await readSidecarText(row, candidate);
       if (text === null) {

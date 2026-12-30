@@ -14,7 +14,7 @@ function entry(
   day: number,
   hasBackdrop = false,
 ): HomeEntry {
-  const shared = { id: title, title, year: null };
+  const shared = { id: title, tmdbId: null, title, year: null };
   return {
     addedAt: new Date(Date.UTC(2026, 11, day)),
     title: { ...shared, kind, creator: null, artworkUrl: null, posterUrl: null },

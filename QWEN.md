@@ -168,6 +168,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   changes what the library has of a title calls `refreshLibraryStatus`. The page keeps
   what was just decided in its place (`lib/request-decisions.ts`). If a button goes
   away when it is used, `watchFocus` of `lib/lost-focus.ts` finds the focus a place.
+- **Watchlist (#533)**: `apps/server/src/watchlist/`, under `/api/v1/watchlist`. No
+  route takes a user id: keep it that way. In the web app, `PosterTile` adds the
+  bookmark itself to a movie or series when it gets a `tmdbId`, so pass it wherever a
+  cover is drawn. What undoes itself through a message uses `useMark` of `lib/marks.ts`.
+  Routes about the signed-in user are built with `sessionRoute` of
+  `lib/session-route.ts`, which answers a `CodedError` with its code.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared
