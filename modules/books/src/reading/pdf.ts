@@ -245,17 +245,16 @@ function trailerInfoObject(text: string): number | null {
     if (at === -1) {
       return null;
     }
-    const startxref = text.indexOf('startxref', at + 'trailer'.length);
     // The region runs from the trailer to the cross-reference pointer — or
-    // to the trailer after it, so the walk stays one pass when a window is
-    // full of the keyword and names nothing.
-    const stop = Math.min(startxref === -1 ? text.length : startxref, ceiling);
-    if (stop > at) {
-      const match = INFO_REF.exec(text.slice(at, stop));
-      if (match !== null) {
-        const objectNum = Number(match[1]);
-        return Number.isSafeInteger(objectNum) ? objectNum : null;
-      }
+    // to the trailer after it. The pointer is sought inside that region
+    // only: a search on to the window's end from every trailer would make a
+    // window full of the keyword quadratic.
+    const region = text.slice(at, ceiling);
+    const startxref = region.indexOf('startxref');
+    const match = INFO_REF.exec(startxref === -1 ? region : region.slice(0, startxref));
+    if (match !== null) {
+      const objectNum = Number(match[1]);
+      return Number.isSafeInteger(objectNum) ? objectNum : null;
     }
     if (at === 0) {
       // The window's first trailer, and it names no /Info. (lastIndexOf's

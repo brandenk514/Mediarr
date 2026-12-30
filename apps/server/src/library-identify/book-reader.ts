@@ -312,16 +312,18 @@ export function createBookReader({
     // The stem is the file's own name with ITS extension off — the movies
     // module's baseStem only cuts video extensions, so ebook files would
     // keep theirs and the "<stem>.opf" candidate would never resolve.
-    const stem = bookFileStem(row.path);
+    const fileName = cut === -1 ? row.path : row.path.slice(cut + 1);
+    const dot = fileName.lastIndexOf('.');
+    const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
     const alone = await store.isAloneBookInFolder(row);
-    const candidates =
-      dir === ''
-        ? alone
-          ? ['metadata.opf', `${stem}.opf`]
-          : [`${stem}.opf`]
-        : alone
-          ? [`${dir}/metadata.opf`, `${dir}/${stem}.opf`]
-          : [`${dir}/${stem}.opf`];
+    // "Dune.kepub.epub" has its own "Dune.kepub.opf" first, then the
+    // "Dune.opf" of the book it is a format of.
+    const names = new Set([
+      ...(alone ? ['metadata.opf'] : []),
+      `${stem}.opf`,
+      `${bookFileStem(row.path)}.opf`,
+    ]);
+    const candidates = [...names].map((name) => (dir === '' ? name : `${dir}/${name}`));
     for (const candidate of candidates) {
       const text = await readSidecarText(row, candidate);
       if (text === null) {

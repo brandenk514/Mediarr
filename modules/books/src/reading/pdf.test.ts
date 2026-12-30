@@ -295,16 +295,18 @@ describe('parsePdfDetails', () => {
     expect(elapsed).toBeLessThan(5000);
   }, 30_000);
 
-  it('walks a 512KB window full of trailer keywords in one pass', () => {
+  // "trailers" and "trailerstartxre" also hold the start of "startxref": a
+  // search for it on to the window's end took 18 s a window.
+  it.each(['trailer\n', 'trailers', 'trailerstartxre'])('walks a 512KB window full of %j in one pass', (unit) => {
     // The backward walk (#713 review, point 3) reads every trailer's
     // region once, each capped by the trailer after it: a window that
     // names no /Info is bounded work whatever the keyword count.
-    const noise = `${PDF}${'trailer\n'.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / 8))}`;
+    const noise = `${PDF}${unit.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / unit.length))}`;
     const started = Date.now();
     const details = parsePdfDetails(window(noise), window(noise));
     const elapsed = Date.now() - started;
     expect(details).toEqual({ title: null, author: null });
-    expect(elapsed).toBeLessThan(5000);
+    expect(elapsed).toBeLessThan(2000);
   }, 30_000);
 
   it('caps the windows the reader reads', () => {

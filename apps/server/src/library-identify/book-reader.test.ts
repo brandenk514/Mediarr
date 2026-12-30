@@ -450,6 +450,17 @@ describe('createBookReader — the sidecars', () => {
     expect(result.sidecar).toEqual(sidecarDetails('Stem Sidecar', 'Stemmer'));
   });
 
+  it("reads a Kobo file's own sidecar before the one of the book beside it", async () => {
+    const own = [`${ROOT}/Dune.kepub.opf`, fakeFileBytes(enc(sidecarOpf('Kobo', 'Own')))] as const;
+    const book = [`${ROOT}/Dune.opf`, fakeFileBytes(enc(sidecarOpf('Book', 'Shared')))] as const;
+    const read = async (files: Map<string, OpenMediaFile>) => {
+      const reader = readerFor(fakeAccess(files), vi.fn(), oneBookInFolder(false));
+      return (await reader(bookIn('Dune.kepub.epub'))).sidecar;
+    };
+    expect(await read(new Map([own, book]))).toEqual(sidecarDetails('Kobo', 'Own'));
+    expect(await read(new Map([book]))).toEqual(sidecarDetails('Book', 'Shared'));
+  });
+
   it('prefers metadata.opf over the stem sidecar', async () => {
     const reader = readerFor(
       fakeAccess(

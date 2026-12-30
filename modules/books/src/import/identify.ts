@@ -267,6 +267,10 @@ function scaleHits(
   foldedAuthor: string,
 ): ScaledHit[] {
   const scaled: ScaledHit[] = [];
+  if (foldedAuthor === '') {
+    // "????" folds to nothing: it names nobody, so no hit carries it.
+    return scaled;
+  }
   for (const hit of hits) {
     if (foldTitle(hit.title) !== foldedTitle) {
       continue;
@@ -310,8 +314,8 @@ async function settleLink(
 
 /**
  * What the look-before-create answered (#643 review): the book was born
- * here, the library already tracks it, or the titles under the author tie
- * and the caller's rules go on.
+ * here, the library already tracks it, or the author or the titles under it
+ * tie and the caller's rules go on.
  */
 type AuthorAndBook =
   | { kind: 'created'; book: BookRow }
@@ -350,7 +354,13 @@ async function createAuthorAndBook(
     }
   }
   if (author === null) {
-    author = await store.findAuthorByName(authorName);
+    const byName = await store.findAuthorByName(authorName);
+    if (byName === 'tied') {
+      // The library tracks this author more than once: one more row would
+      // only add to that. A person chooses.
+      return { kind: 'ambiguous' };
+    }
+    author = byName;
   }
   if (author === null) {
     author = await store.createAuthor({ name: authorName });
@@ -570,7 +580,7 @@ async function identifyWith(
   const trackedRows: BookRow[] = [];
   for (const authorName of identity.authors) {
     const author = await store.findAuthorByName(authorName);
-    if (author === null) {
+    if (author === null || author === 'tied') {
       continue;
     }
     const titleMatches = await store.findBooksByTitle(author.id, title);
