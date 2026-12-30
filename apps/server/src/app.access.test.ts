@@ -51,6 +51,9 @@ const SIGNED_IN = [
   'GET /progress/lookup',
   'GET /progress/series/:id',
   'GET /progress/:type/:id',
+  'GET /requests',
+  'POST /requests',
+  'DELETE /requests/:id',
   'GET /modules/sample/things',
 ];
 

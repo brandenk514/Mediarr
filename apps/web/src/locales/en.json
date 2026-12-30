@@ -221,7 +221,8 @@
       "missing": "In your library, no file yet",
       "new": "Not in your library yet",
       "notReleased": "In your library, not released yet",
-      "partly": "Partly in your library"
+      "partly": "Partly in your library",
+      "requested": "Requested"
     },
     "title": "Discover",
     "tmdb": "Titles, pictures and scores come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",

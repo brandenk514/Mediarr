@@ -65,7 +65,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `progress` | mixed — health is public, `stats`, `home`, `search`, `playback` and `progress` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `progress`, `requests` | mixed — health is public, `stats`, `home`, `search`, `playback`, `progress` and `requests` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -257,6 +257,8 @@ enqueues the affected module's regrade job.
 - **Per user:** `api_tokens`, `title_progress` (how far a user is in an episode,
   movie, album or book, and whether it was played) and `title_not_interested`.
   All of it is deleted with the user, and with the title.
+- **Requests:** `media_requests`, what users asked for and what an admin decided.
+  They are deleted with the user who asked, but not with the title.
 - **Per module:** series/seasons/episodes (TV), movies, artists/albums/
   tracks (music), authors/books/editions (books) — plus shared
   `quality_profiles` rows: one table with a `module` discriminator, not
@@ -295,6 +297,35 @@ to be of another one and deletes the old title, the progress moves to the new on
 - **Not interested** also keeps a title from being featured on Home. The position
   is kept. Playing the title again ends it; a new episode does not.
 - **Undo** works for an hour. It leaves alone what was played in the meantime.
+
+## Requests
+
+With `/api/v1/requests`, users ask for a movie or series that is not in the
+library, and admins decide (#343).
+
+| Route | Who | What it does |
+|---|---|---|
+| `POST /requests` | everyone | asks for a title, by `module` and `tmdbId`; an admin's own request is approved at once |
+| `GET /requests` | everyone | one's own requests, the newest first; `scope=all` lists everyone's, for admins only; `status`, `limit` and `offset` narrow it |
+| `DELETE /requests/:id` | everyone | takes back one's own request while it is pending |
+| `POST /requests/:id/approve` | admins | adds the title to the library, monitored |
+| `POST /requests/:id/decline` | admins | declines it; the title can be requested again |
+| `POST /requests/:id/undo` | admins | makes a decided request pending again |
+
+- **One title** is pending only once, whoever asks. A title in the library cannot
+  be requested, with a file or without. A user can have 25 requests pending, not
+  counting those of modules that are hidden.
+- **Approving** uses the same add flow as the MCP tools. When it fails, the
+  request stays pending and the answer says why. `title_conflict` means that a
+  title in the library without a TMDB match may be the same one: an admin has to
+  identify that first. When an admin's own request cannot be approved at once,
+  the answer has the reason in `approvalError`.
+- **Undo** of an approval removes the title again. It is refused when the title was
+  in the library before, has a file, or had anything grabbed for it. A decision
+  cannot be undone either while the library has the title in another way, such as
+  through a later request.
+- **Whether it can be watched** is not stored: each request comes with the status
+  that the library has now.
 
 ## Library scanner
 

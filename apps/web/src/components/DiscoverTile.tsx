@@ -3,7 +3,7 @@ import type { DiscoverTitleDto } from '@mediarr/shared';
 import { captionText, discoverAddress, isNew, statusText } from '../lib/discover';
 import { PosterTile } from './PosterTile';
 
-/** A title from TMDB (#342). Says below it when the library has it already. */
+/** A title from TMDB (#342). Says below it when the library has it already, or someone requested it. */
 export function DiscoverTile({
   title,
   note,
@@ -15,6 +15,7 @@ export function DiscoverTile({
   const { t, i18n } = useTranslation();
   const { status } = title;
   const hasFiles = status === 'available' || status === 'partly_available';
+  const showStatus = status !== 'not_in_library';
   return (
     <PosterTile
       kind={title.type}
@@ -27,10 +28,10 @@ export function DiscoverTile({
       captionHasKind
       dimmed={!isNew(title) && !hasFiles}
       action={
-        (note || !isNew(title)) && (
+        (note || showStatus) && (
           <div className="space-y-1 px-0.5 text-sm">
             {note && <p className="wrap-anywhere text-ink-soft">{note}</p>}
-            {!isNew(title) && (
+            {showStatus && (
               <p className={`font-semibold ${hasFiles ? 'text-good' : 'text-ink-soft'}`}>
                 {statusText(t, status)}
               </p>
