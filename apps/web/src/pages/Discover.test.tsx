@@ -550,6 +550,66 @@ describe('the filters of that page (#523)', () => {
     expect(longest).toHaveValue('');
   });
 
+  it('applies a refused end of a range once the other end fits', async () => {
+    const user = openAt('/discover/browse?type=movie&from=1990-01-01&to=1999-12-31');
+    const more = await openMore(user);
+    const [from, to] = [more.getByLabelText('Released from'), more.getByLabelText('Released until')];
+    fireEvent.change(from, { target: { value: '2005-01-01' } });
+    fireEvent.blur(from);
+    expect(await more.findByText('The start of this range is after its end.')).toBeVisible();
+    expect(asked()).toEqual({ from: '1990-01-01', to: '1999-12-31' });
+
+    fireEvent.change(to, { target: { value: '2010-12-31' } });
+    fireEvent.blur(to);
+    await waitFor(() => expect(asked()).toEqual({ from: '2005-01-01', to: '2010-12-31' }));
+    expect(more.queryByRole('alert')).toBeNull();
+    expect(from).toHaveValue('2005-01-01');
+  });
+
+  it('forgets a refused end when the filters are cleared', async () => {
+    const user = openAt('/discover/browse?type=movie&minRuntime=90');
+    const more = await openMore(user);
+    const longest = more.getByRole('textbox', { name: 'Longest, in minutes' });
+    await user.type(longest, '60{Enter}');
+    expect(await more.findByRole('alert')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(longest).toHaveValue(''));
+    expect(more.queryByRole('alert')).toBeNull();
+  });
+
+  it('adds no step for the back button when nothing changes', async () => {
+    const user = openAt('/discover/browse?type=movie&minRuntime=90&maxRuntime=120');
+    const more = await openMore(user);
+    const steps = window.history.length;
+    const shortest = more.getByRole('textbox', { name: 'Shortest, in minutes' });
+    await user.clear(shortest);
+    await user.type(shortest, '200{Enter}');
+    await user.tab();
+    expect(await more.findByRole('alert')).toBeVisible();
+    // The type that is on already keeps the length, which another one would not.
+    await user.click(screen.getByRole('button', { name: 'Movies' }));
+    expect(address()).toBe('/discover/browse?type=movie&minRuntime=90&maxRuntime=120');
+    expect(window.history.length).toBe(steps);
+  });
+
+  it('takes no more keywords than the address can have', async () => {
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const user = openAt(`/discover/browse?type=movie&withoutKeywords=${ids.join(',')}`);
+    const more = await openMore(user);
+    const picker = more.getByRole('searchbox', { name: 'Leave out a keyword' });
+    await user.type(picker, 'novel');
+    await user.click(await more.findByRole('button', { name: 'heist' }));
+    await waitFor(() => expect(asked()).toEqual({ withoutKeywords: [...ids, 10].join(',') }));
+    expect(await more.findByText('10 keywords are the most. Take one off to add another.')).toBeVisible();
+    expect(picker).toHaveFocus();
+    await user.type(picker, 'novel');
+    expect(picker).toHaveValue('');
+    expect(more.getByRole('searchbox', { name: 'Add a keyword' })).not.toHaveAttribute('readonly');
+
+    await user.click(screen.getByRole('button', { name: 'Remove filter: Without heist' }));
+    await waitFor(() => expect(picker).not.toHaveAttribute('readonly'));
+  });
+
   it('finds keywords to include and to leave out', async () => {
     const user = openAt('/discover/browse?type=movie');
     const more = await openMore(user);

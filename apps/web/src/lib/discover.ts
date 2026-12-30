@@ -293,8 +293,12 @@ export function useBrowseChoice(): [
   return [
     readChoice(params),
     (change) => {
-      latest.current = browseParams(change(readChoice(latest.current)));
-      setParams(latest.current);
+      const current = readChoice(latest.current);
+      const next = browseParams(change(current));
+      // The same address again would be a step of the back button that does nothing.
+      if (next.toString() === browseParams(current).toString()) return;
+      latest.current = next;
+      setParams(next);
     },
   ];
 }

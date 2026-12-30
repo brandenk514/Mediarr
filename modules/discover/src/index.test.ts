@@ -355,7 +355,7 @@ describe('filters (#523)', () => {
       certification: '12',
       certification_country: 'DE',
       with_keywords: '10,818',
-      without_keywords: '3,5',
+      without_keywords: '3|5',
       with_companies: '3',
       with_watch_providers: '8',
       watch_region: 'GB',

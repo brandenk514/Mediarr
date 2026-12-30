@@ -217,6 +217,8 @@ export default function DiscoverBrowse() {
         value={type}
         onChange={(next) =>
           choose((latest) => {
+            // The button of the type that is on can be pressed as well.
+            if (next === latest.type) return latest;
             // Movies and series share only some of the genres, and the length of
             // an episode is another thing than that of a movie.
             const others = (next === 'movie' ? genres?.movie : genres?.series) ?? [];

@@ -4679,12 +4679,14 @@ const DISCOVER_SCORE = z
   .regex(/^\d{1,2}(\.\d)?$/)
   .transform(Number)
   .pipe(z.number().max(10));
+/** So many keywords can be included, and as many left out. */
+export const DISCOVER_MAX_KEYWORDS = 10;
 /** "9715,818". The order means nothing, and is always the same for the cache. */
 const DISCOVER_IDS = z
   .string()
   .max(200)
   .transform((ids) => ids.split(','))
-  .pipe(z.array(DISCOVER_ID).max(10))
+  .pipe(z.array(DISCOVER_ID).max(DISCOVER_MAX_KEYWORDS))
   .transform((ids) => [...new Set(ids)].sort((a, b) => a - b));
 
 /**

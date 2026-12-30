@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  DISCOVER_MAX_KEYWORDS,
   DISCOVER_SCORED_VOTES,
   type DiscoverFilters,
   type DiscoverGenreDto,
@@ -216,69 +217,98 @@ export function MainFilters({
 
 type RangeName = 'from' | 'to' | 'minRuntime' | 'maxRuntime' | 'minScore' | 'maxScore';
 
+interface RangeEnd {
+  name: RangeName;
+  label: string;
+}
+
+/** What is in a field and is not the filter, or not yet. */
+interface Draft {
+  text: string;
+  error?: string;
+  /** Set when only the order of both ends is wrong: it counts once the other end fits. */
+  refused?: { value: DiscoverFilters[RangeName] };
+}
+
 /**
- * One end of a range, which counts once the field is left or Enter is pressed:
+ * Both ends of a range. One counts once its field is left or Enter is pressed:
  * every digit on the way there would be another list.
  */
-function RangeEnd({
-  name,
-  label,
+function RangeFields({
+  ends,
   isDate = false,
   invalidText,
   filters,
   onChange,
 }: Omit<FilterProps, 'type'> & {
-  name: RangeName;
-  label: string;
-  /** Otherwise a number. */
+  ends: [RangeEnd, RangeEnd];
+  /** Otherwise numbers. */
   isDate?: boolean;
   /** For something that is no such value. */
   invalidText: string;
 }) {
   const { t } = useTranslation();
-  const value = String(new Map(Object.entries(filters)).get(name) ?? '');
-  const [text, setText] = useState(value);
-  const [error, setError] = useState<string>();
-  // The filter was changed somewhere else, such as with its button.
-  const [lastValue, setLastValue] = useState(value);
-  if (value !== lastValue) {
-    setLastValue(value);
-    setText(value);
-    setError(undefined);
+  const [drafts, setDrafts] = useState<ReadonlyMap<RangeName, Draft>>(new Map());
+  const [first, last] = ends;
+  const values = new Map([
+    [first.name, filters[first.name]],
+    [last.name, filters[last.name]],
+  ]);
+  // A filter was changed, here or somewhere else, such as with its button.
+  const applied = [...values.values()].join(' ');
+  const [lastApplied, setLastApplied] = useState(applied);
+  if (applied !== lastApplied) {
+    setLastApplied(applied);
+    setDrafts(new Map());
   }
 
-  function commit(input: HTMLInputElement) {
-    // The browser says "" for half a date.
-    if (input.validity.badInput) {
-      setError(invalidText);
-      return;
-    }
+  const keep = (name: RangeName, draft: Draft) =>
+    setDrafts((current) => new Map(current).set(name, draft));
+  const drop = (name: RangeName) =>
+    setDrafts((current) => new Map([...current].filter(([other]) => other !== name)));
+
+  function commit(name: RangeName, other: RangeName, input: HTMLInputElement) {
+    const text = input.value;
     // "7,5" is how many languages write it.
-    const entered = input.value.trim().replace(',', '.');
+    const entered = text.trim().replace(',', '.');
     const parsed = entered === '' ? undefined : parseFilter(name, entered);
-    if (parsed && !parsed.success) {
-      setError(invalidText);
+    // The browser says "" for half a date.
+    if (input.validity.badInput || parsed?.success === false) {
+      keep(name, { text, error: invalidText });
       return;
     }
-    const isSame = String(parsed?.data ?? '') === value;
-    const fits = isSame || onChange({ [name]: parsed?.data });
-    setError(fits ? undefined : t('discover.filters.invalid.order'));
+    const value = parsed?.data as DiscoverFilters[RangeName];
+    const refused = drafts.get(other)?.refused;
+    const otherValue = refused ? refused.value : values.get(other);
+    const isSame = value === values.get(name);
+    if (isSame && otherValue === values.get(other)) {
+      drop(name);
+    } else if (!onChange({ [name]: value, [other]: otherValue })) {
+      // Back to what it was, only the other end is still wrong.
+      if (isSame) drop(name);
+      else keep(name, { text, error: t('discover.filters.invalid.order'), refused: { value } });
+    }
   }
 
-  return (
-    <TextField
-      type={isDate ? 'date' : 'text'}
-      inputMode={isDate ? undefined : 'decimal'}
-      label={label}
-      error={error}
-      value={text}
-      onChange={({ target }) => setText(target.value)}
-      onBlur={({ target }) => commit(target)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') commit(event.currentTarget);
-      }}
-    />
-  );
+  return ends.map(({ name, label }) => {
+    const other = name === first.name ? last.name : first.name;
+    const draft = drafts.get(name);
+    return (
+      <TextField
+        key={name}
+        type={isDate ? 'date' : 'text'}
+        inputMode={isDate ? undefined : 'decimal'}
+        label={label}
+        error={draft?.error}
+        value={draft?.text ?? String(values.get(name) ?? '')}
+        onChange={({ target }) => keep(name, { ...draft, text: target.value })}
+        onBlur={({ target }) => commit(name, other, target)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit(name, other, event.currentTarget);
+        }}
+      />
+    );
+  });
 }
 
 /** Finds a keyword or a studio by name. What is chosen shows among the filters in use. */
@@ -286,12 +316,15 @@ function NamePicker({
   kind,
   label,
   chosen,
+  isFull = false,
   onPick,
 }: {
   kind: 'keyword' | 'studio';
   label: string;
   /** Left out of what is found. */
   chosen: number[];
+  /** No more can be chosen. */
+  isFull?: boolean;
   onPick: (item: DiscoverNamedDto) => void;
 }) {
   const { t } = useTranslation();
@@ -308,6 +341,7 @@ function NamePicker({
   const found = isCurrent ? search.data.items.filter(({ id }) => !chosen.includes(id)) : [];
 
   function status(): string {
+    if (isFull) return t('discover.filters.names.full', { max: DISCOVER_MAX_KEYWORDS });
     if (search.isError && query === text.trim()) return t('discover.filters.names.error');
     if (!isCurrent) return t('discover.filters.names.searching');
     return found.length === 0
@@ -324,13 +358,15 @@ function NamePicker({
         label={label}
         placeholder=""
         maxLength={100}
+        // Not disabled: the focus is still on it after the last one.
+        readOnly={isFull}
         value={text}
         onChange={({ target }) => setText(target.value)}
       />
-      <p role="status" className={isOpen ? 'text-sm text-ink-muted' : 'sr-only'}>
-        {isOpen && status()}
+      <p role="status" className={isOpen || isFull ? 'text-sm text-ink-muted' : 'sr-only'}>
+        {(isOpen || isFull) && status()}
       </p>
-      {isOpen && found.length > 0 && (
+      {isOpen && !isFull && found.length > 0 && (
         <ul className="max-h-56 overflow-y-auto rounded-md border border-line">
           {found.map((item) => (
             <li key={item.id}>
@@ -370,16 +406,6 @@ export function MoreFilters({
   const { minVotes, keywords = [], withoutKeywords = [] } = filters;
   const isMovie = type === 'movie';
   const range = { filters, onChange };
-  const dates = {
-    ...range,
-    isDate: true,
-    invalidText: t('discover.filters.invalid.date'),
-  };
-  const minutes = {
-    ...range,
-    invalidText: t('discover.filters.invalid.minutes'),
-  };
-  const scores = { ...minutes, invalidText: t('discover.filters.invalid.score') };
   const votes = [...new Set([...VOTES, ...(minVotes === undefined ? [] : [minVotes])])].sort(
     (a, b) => a - b,
   );
@@ -394,20 +420,37 @@ export function MoreFilters({
       aria-label={t('discover.filters.more')}
       className="grid grid-cols-[repeat(auto-fill,minmax(min(14rem,100%),1fr))] items-start gap-x-3.5 gap-y-5 rounded-lg border border-line p-4 sm:p-5"
     >
-      <RangeEnd
-        {...dates}
-        name="from"
-        label={isMovie ? t('discover.filters.releasedFrom') : t('discover.filters.firstAiredFrom')}
+      <RangeFields
+        {...range}
+        isDate
+        invalidText={t('discover.filters.invalid.date')}
+        ends={[
+          {
+            name: 'from',
+            label: isMovie ? t('discover.filters.releasedFrom') : t('discover.filters.firstAiredFrom'),
+          },
+          {
+            name: 'to',
+            label: isMovie ? t('discover.filters.releasedTo') : t('discover.filters.firstAiredTo'),
+          },
+        ]}
       />
-      <RangeEnd
-        {...dates}
-        name="to"
-        label={isMovie ? t('discover.filters.releasedTo') : t('discover.filters.firstAiredTo')}
+      <RangeFields
+        {...range}
+        invalidText={t('discover.filters.invalid.minutes')}
+        ends={[
+          { name: 'minRuntime', label: t('discover.filters.minLength') },
+          { name: 'maxRuntime', label: t('discover.filters.maxLength') },
+        ]}
       />
-      <RangeEnd {...minutes} name="minRuntime" label={t('discover.filters.minLength')} />
-      <RangeEnd {...minutes} name="maxRuntime" label={t('discover.filters.maxLength')} />
-      <RangeEnd {...scores} name="minScore" label={t('discover.filters.minScore')} />
-      <RangeEnd {...scores} name="maxScore" label={t('discover.filters.maxScore')} />
+      <RangeFields
+        {...range}
+        invalidText={t('discover.filters.invalid.score')}
+        ends={[
+          { name: 'minScore', label: t('discover.filters.minScore') },
+          { name: 'maxScore', label: t('discover.filters.maxScore') },
+        ]}
+      />
       <SelectField
         label={t('discover.filters.votes')}
         value={minVotes ?? ANY}
@@ -474,12 +517,14 @@ export function MoreFilters({
         kind="keyword"
         label={t('discover.filters.keywordFind')}
         chosen={[...keywords, ...withoutKeywords]}
+        isFull={keywords.length >= DISCOVER_MAX_KEYWORDS}
         onPick={(item) => onChange({ keywords: add(keywords, item) })}
       />
       <NamePicker
         kind="keyword"
         label={t('discover.filters.keywordWithout')}
         chosen={[...keywords, ...withoutKeywords]}
+        isFull={withoutKeywords.length >= DISCOVER_MAX_KEYWORDS}
         onPick={(item) => onChange({ withoutKeywords: add(withoutKeywords, item) })}
       />
     </section>

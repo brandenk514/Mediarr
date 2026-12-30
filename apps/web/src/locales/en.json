@@ -257,6 +257,7 @@
         "error": "Could not search TMDB.",
         "found_one": "{{count}} found",
         "found_other": "{{count}} found",
+        "full": "{{max, number}} keywords are the most. Take one off to add another.",
         "searching": "Searching…"
       },
       "network": "Network",

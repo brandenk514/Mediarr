@@ -356,9 +356,9 @@ function browseQuery(
       certification: filters.rating,
       certification_country: releaseRegion,
     }),
-    // A comma stands for "and".
+    // A comma stands for "and", and "|" for "or": one of them is enough to leave a title out.
     with_keywords: filters.keywords?.join(','),
-    without_keywords: filters.withoutKeywords?.join(','),
+    without_keywords: filters.withoutKeywords?.join('|'),
     with_companies: filters.studio,
     with_networks: filters.network,
     ...(filters.service !== undefined && {
