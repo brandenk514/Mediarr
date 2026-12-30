@@ -306,10 +306,21 @@ function resolveRootFolder(
  * server never sees half a file; that name is stable per target and not a
  * media extension, so a crashed copy is replaced by the next attempt.
  */
-async function copyFile(fsOps: FsOps, source: string, target: string): Promise<void> {
+async function copyFile(
+  fsOps: FsOps,
+  source: string,
+  target: string,
+  noteOwnWrite: PlacementLinkDeps['noteOwnWrite'],
+): Promise<void> {
   const slash = target.lastIndexOf('/');
   const digest = createHash('sha256').update(target.slice(slash + 1)).digest('hex').slice(0, 16);
   const partial = joinPath(target.slice(0, slash), `.mediarr-${digest}.partial`);
+  // The copy's own name is noted before a byte is written (#647 review): a
+  // copy takes minutes, and the watcher must not read its events as changes
+  // to the folder — the import asks for that folder's scan itself. Noting
+  // only when the placement is done is too late: the events landed minutes
+  // ago.
+  noteOwnWrite?.(partial);
   await fsOps.remove(partial);
   try {
     await fsOps.copy(source, partial);
@@ -328,11 +339,39 @@ async function copyFile(fsOps: FsOps, source: string, target: string): Promise<v
   }
 }
 
+/**
+ * Tells the watcher about every folder from the root folder down to
+ * `directory` (#647 review): the folders the import creates appear one
+ * event each, and each is the import's own change — noted before they are
+ * created, they stay out of the watcher's scans, and a new series folder is
+ * not read as a change of the whole root folder. The set keeps a
+ * multi-file torrent from noting the same folder again.
+ */
+function noteCreatedFolders(
+  noteOwnWrite: PlacementLinkDeps['noteOwnWrite'],
+  rootPath: string,
+  directory: string,
+  noted: Set<string>,
+): void {
+  const prefix = `${rootPath}/`;
+  // planTarget builds every target under the root; a stray path is the
+  // watcher's schedule's to cover, never a folder noted by accident.
+  if (!directory.startsWith(prefix)) return;
+  let current = rootPath;
+  for (const segment of directory.slice(prefix.length).split('/')) {
+    current = joinPath(current, segment);
+    if (noted.has(current)) continue;
+    noted.add(current);
+    noteOwnWrite?.(current);
+  }
+}
+
 async function placeFile(
   fsOps: FsOps,
   source: string,
   target: string,
   mode: DownloadImportMode,
+  noteOwnWrite: PlacementLinkDeps['noteOwnWrite'],
 ): Promise<void> {
   try {
     await (mode === 'move' ? fsOps.rename(source, target) : fsOps.link(source, target));
@@ -345,7 +384,7 @@ async function placeFile(
       throw error;
     }
   }
-  await copyFile(fsOps, source, target);
+  await copyFile(fsOps, source, target, noteOwnWrite);
   if (mode === 'move') {
     try {
       await fsOps.remove(source);
@@ -496,6 +535,9 @@ async function importTorrent(
    * re-run finds it as a duplicate and links it there.
    */
   const placed: PlacedFileLinkInput[] = [];
+  /** The folders the placement noted for the watcher (#647 review), so a
+   * multi-file torrent notes each one once. */
+  const notedFolders = new Set<string>();
   /**
    * Set when placement died half way (#639 review): the verdict is the
    * placement failure, but the files that landed before it are recorded
@@ -590,8 +632,23 @@ async function importTorrent(
       if ((await context.fsOps.stat(file.path)) === null) {
         throw new Error('Source file is missing');
       }
+      // The folders the mkdir creates are the import's own change, noted
+      // before they are created (#647 review): the watcher must not read a
+      // new series folder as a change of the whole root folder.
+      noteCreatedFolders(
+        context.placement.noteOwnWrite,
+        rootFolder.path,
+        target.directory,
+        notedFolders,
+      );
       await context.fsOps.mkdir(target.directory);
-      await placeFile(context.fsOps, file.path, targetPath, context.settings.mode);
+      await placeFile(
+        context.fsOps,
+        file.path,
+        targetPath,
+        context.settings.mode,
+        context.placement.noteOwnWrite,
+      );
       if (context.settings.fileMode !== null) {
         try {
           // Hardlinked files share an inode: the chmod also touches the

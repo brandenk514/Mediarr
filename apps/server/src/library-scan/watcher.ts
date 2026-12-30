@@ -1,4 +1,4 @@
-import { watch as watchFs, type FSWatcher } from 'node:fs';
+import { watch as watchFs, type FSWatcher, type Stats } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import type { RootFolderModule } from '@mediarr/shared';
 import { errnoCode } from '../download-import/fsops.js';
@@ -15,21 +15,30 @@ import type { ScanRootFolder } from './store.js';
  * waits until its folder has been quiet for a while, so a file that is still
  * being copied is not read half-finished, and then the folder is scanned —
  * and only that folder, unless a module's rule says its files belong
- * together in a wider one.
+ * together in a wider one. A watch belongs to the folder that is there now:
+ * a folder deleted and made again, a disk mounted again at the same path,
+ * get the watch of the folder that is there, never the one of the folder
+ * that is gone.
  *
  * Watching is best effort and never replaces the schedule (#647): file
  * events are unreliable on NFS, SMB and some Docker hosts, and the schedule
  * is what keeps the library up to date either way. Paths Mediarr itself
  * writes (an import placing files, and later subtitles and tags) are
  * remembered for a while, so they do not start a second scan of the folder
- * they landed in — the import asks for that one itself (#639).
+ * they landed in — the import asks for that one itself (#639). The memory
+ * is of the import's own write, not of the path: a change that is gone or
+ * that stopped looking like the import's work is a real change (#647
+ * review).
  *
  * Directories are watched as they appear: a folder named by a change gets
  * its own watch at once, so a copy that fills it feeds the debounce, and
  * the scan of the folder above it waits for that quiet — a film copied into
- * a folder that just appeared is not read half-finished (#647). Symlinks to
- * folders are not followed into — a symlinked media mount is a valid root
- * folder (#604), and what is below one is the schedule's to find.
+ * a folder that just appeared is not read half-finished (#647). The check
+ * of a named change is one per path until the folder is quiet: a copy names
+ * the same file thousands of times, and one lstat per window is enough
+ * (#647 review). Symlinks to folders are not followed into — a symlinked
+ * media mount is a valid root folder (#604), and what is below one is the
+ * schedule's to find.
  */
 
 /** How long a folder must be quiet before its scan is queued (#647). */
@@ -61,6 +70,9 @@ export type DirectoryWatchFactory = (
  * answer must be the folder itself or one of its parents; anything else,
  * and every module without a rule, keeps the changed folder itself: a season
  * folder is not one unit, its episodes are found one folder at a time.
+ *
+ * No module passes a rule yet — the hook is here, and #406 brings the first
+ * rule (#647 review).
  */
 export type ScanUnitRule = (folder: string) => string;
 
@@ -81,11 +93,13 @@ export interface LibraryFolderWatcher {
    * turning it on retries a watching that ran out of file watchers. */
   setEnabled(enabled: boolean): Promise<void>;
   /** Reconciles the watches with the root-folder list: follows folders added,
-   * moved or removed, and retries the ones that could not be watched. A
-   * no-op while watching is off or has run out of file watchers. */
+   * moved, removed or replaced under a path, and retries the ones that could
+   * not be watched. A no-op while watching is off or has run out of file
+   * watchers. */
   sync(): Promise<void>;
-  /** Records a path Mediarr itself wrote: its events stay out of the watcher
-   * for a while (#647). */
+  /** Records a path Mediarr itself wrote, with the state it has: its events
+   * stay out of the watcher while they still look like the import's own
+   * write (#647). */
   noteWrite(path: string): void;
   /** Ends watching and forgets the scans it had not queued yet. For the
    * shutdown. */
@@ -153,6 +167,42 @@ function isUsableUnit(unit: string, folder: string): boolean {
     );
 }
 
+/** The identity of a folder: its device and inode — the watch belongs to
+ * the folder that is there now, so a folder deleted and made again gets the
+ * watch of the folder that is there, not of the one that is gone (#647
+ * review). */
+function identityOf(stats: Stats): string {
+  return `${stats.dev}:${stats.ino}`;
+}
+
+/** One watched directory: the fs.watch handle, and the identity of the
+ * folder the watch was taken on. */
+interface WatchRecord {
+  handle: DirectoryWatch;
+  identity: string;
+}
+
+/** What the import wrote to a path: the state the path had when the note
+ * was taken, and how long the note keeps (#647). A note taken before the
+ * write — the partial copy name, a folder still to be created — carries no
+ * state: the write it names is what the import is doing, and its events
+ * stay out of the scans until the path is next seen. */
+interface OwnWriteNote {
+  expires: number;
+  size?: number;
+  mtimeMs?: number;
+  isDirectory?: boolean;
+}
+
+/** Per root: the change paths found not to be directories, checked once
+ * until the folder is quiet (#647 review — one 3 GB copy made about 22,000
+ * lstat calls through the gate), and the checks running right now, so an
+ * event storm for one path queues one check, not thousands. */
+interface PathCheckState {
+  done: Set<string>;
+  running: Set<string>;
+}
+
 export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): LibraryFolderWatcher {
   const quietMs = deps.quietMs ?? QUIET_MS;
   const watchDirectory = deps.watchDirectory ?? systemWatch;
@@ -161,12 +211,17 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   const roots = new Map<string, ScanRootFolder>();
   /** Bumped per root on every change, so a walk of the old one stops. */
   const generations = new Map<string, number>();
-  /** Absolute directory → its watch. */
-  const watches = new Map<string, DirectoryWatch>();
+  /** Absolute directory → its watch, with the identity of the folder
+   * (#647 review). */
+  const watches = new Map<string, WatchRecord>();
   /** Pending scans, by root and unit folder, with the paths collected. */
   const pending = new Map<string, { timer: NodeJS.Timeout; paths: Set<string> }>();
-  /** Paths Mediarr wrote, until their expiry (#647). */
-  const ownWrites = new Map<string, number>();
+  /** Paths Mediarr wrote, with the state they had and how long the note
+   * keeps (#647). */
+  const ownWrites = new Map<string, OwnWriteNote>();
+  /** Per root id, the change-path checks of the current quiet window
+   * (#647 review). */
+  const pathChecks = new Map<string, PathCheckState>();
   /** Roots whose watching failed; the next sync retries them. */
   const failedRoots = new Set<string>();
 
@@ -183,22 +238,91 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     return roots.get(root.id) === root && (generations.get(root.id) ?? 0) === generation && !closed;
   }
 
-  function isOwnWrite(path: string): boolean {
-    const expiry = ownWrites.get(path);
-    if (expiry === undefined) return false;
-    if (Date.now() >= expiry) {
-      ownWrites.delete(path);
-      return false;
+  function hasPendingFor(rootId: string): boolean {
+    for (const key of pending.keys()) {
+      if (key.startsWith(`${rootId}\u0000`)) return true;
     }
-    return true;
+    return false;
+  }
+
+  function clearPathChecks(rootId: string): void {
+    pathChecks.delete(rootId);
   }
 
   function noteWrite(path: string): void {
     const now = Date.now();
-    for (const [written, expiry] of ownWrites) {
-      if (now >= expiry) ownWrites.delete(written);
+    for (const [written, note] of ownWrites) {
+      if (now >= note.expires) ownWrites.delete(written);
     }
-    ownWrites.set(path, now + OWN_WRITE_TTL_MS);
+    const note: OwnWriteNote = { expires: now + OWN_WRITE_TTL_MS };
+    ownWrites.set(path, note);
+    // The state the path has right now is the import's own write, kept with
+    // the path: a change that stopped looking like it is a real change
+    // (#647 review). The note can come before the write — the partial copy
+    // name, a folder still to be created — and then the capture finds
+    // nothing and stays empty, which reads as the import's own until the
+    // path is next seen. The lstat rides the import's own disk activity:
+    // the import's fs ops are not gated either, and the disk answered them
+    // a moment ago.
+    void lstat(path) // eslint-disable-line security/detect-non-literal-fs-filename -- an import path, under a root folder the import just wrote to
+      .then((stats) => {
+        // A re-note while the capture ran owns the path now.
+        if (ownWrites.get(path) !== note) return;
+        note.size = stats.size;
+        note.mtimeMs = stats.mtimeMs;
+        note.isDirectory = stats.isDirectory();
+      })
+      .catch(() => undefined);
+  }
+
+  /** Whether a collected change is the import's own write (#647 review):
+   * only the import's own change stays out. A path the note recorded and
+   * that is now gone is a real change — the film the import placed is
+   * deleted — and so is one that no longer looks like what the import
+   * wrote. A note taken before the write (the path did not exist yet) reads
+   * as the import's own: the partial copy's rename-away is the import's own
+   * change, and a folder the import was told to expect is captured from now
+   * on, so a change to it after that is real. */
+  async function isOwnWrite(root: ScanRootFolder, path: string): Promise<boolean> {
+    const note = ownWrites.get(path);
+    if (note === undefined) return false;
+    if (Date.now() >= note.expires) {
+      ownWrites.delete(path);
+      return false;
+    }
+    let stats: Stats;
+    try {
+      stats = await deps.gate.run(root.path, () =>
+        lstat(path), // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
+      );
+    } catch (error) {
+      const code = errnoCode(error);
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        // Gone: a note that never captured was renamed away by the import
+        // itself (the copy's partial name); one that captured is the real
+        // change — the path the import wrote is gone.
+        return note.size === undefined;
+      }
+      // The gate refused, or the drive did not answer: the change stays
+      // in — a scan of a folder that did not change costs a read, and
+      // missing a real one costs the library (#647).
+      return false;
+    }
+    if (note.size === undefined) {
+      if (stats.isDirectory()) {
+        // The folder the note was taken for is there: its state from now
+        // on is compared, and a change to it is a real change.
+        note.size = stats.size;
+        note.mtimeMs = stats.mtimeMs;
+        note.isDirectory = true;
+      }
+      return true;
+    }
+    return (
+      stats.isDirectory() === note.isDirectory &&
+      stats.size === note.size &&
+      stats.mtimeMs === note.mtimeMs
+    );
   }
 
   function unitOf(moduleId: RootFolderModule, folder: string): string {
@@ -209,14 +333,40 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     return isUsableUnit(unit, folder) ? unit : folder;
   }
 
-  function ensureWatch(root: ScanRootFolder, generation: number, dir: string): void {
-    if (watches.has(dir) || !isCurrent(root, generation)) return;
+  /** Queues one scan; a queue that does not answer costs this change its
+   * early scan, never its scan — the schedule is the safety net (#647). */
+  async function queueScan(root: ScanRootFolder, unit: string): Promise<void> {
+    try {
+      if (unit === '') {
+        await deps.trigger.scan(root.id);
+      } else {
+        await deps.trigger.scanFolder(root.id, unit);
+      }
+    } catch {
+      deps.logger.warn(
+        { rootFolderId: root.id, folder: unit, code: 'scan_queue_failed' },
+        'Change-triggered library scan could not be queued',
+      );
+    }
+  }
+
+  function ensureWatch(root: ScanRootFolder, generation: number, dir: string, identity: string): void {
+    if (!isCurrent(root, generation)) return;
+    const existing = watches.get(dir);
+    if (existing !== undefined) {
+      if (existing.identity === identity) return;
+      // The folder was replaced — deleted and made again, the way a film is
+      // put back: the watch belonged to the folder that is gone, and the
+      // changes that named it would never reach the new one (#647 review).
+      existing.handle.close();
+      watches.delete(dir);
+    }
     const handle = watchDirectory(
       dir,
       (filename) => onEvent(root, generation, dir, filename),
       (error) => onWatchError(root, dir, error),
     );
-    watches.set(dir, handle);
+    watches.set(dir, { handle, identity });
   }
 
   /** Queues the scan of the folder a change belongs to, once it is quiet. */
@@ -227,17 +377,17 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     filename: string | null,
   ): void {
     if (!enabled || closed || exhausted || !isCurrent(root, generation)) return;
-    let full: string | null = null;
     if (filename !== null) {
-      full = join(dir, filename);
+      const full = join(dir, filename);
       // Every named change gets its folder checked at once: a folder that
       // appeared is watched before the first file lands in it, so a copy
       // that is still running feeds the debounce its own quiet (#647) — and
       // the scan of the folder above then waits for that quiet instead of
-      // reading the file half-finished. The note keeps an import's own
-      // writes out of the scan, never out of the watching.
-      void watchNewFolders(root, generation, [full]);
-      if (isOwnWrite(full)) return;
+      // reading the file half-finished. The check is one per path until the
+      // folder is quiet: a copy names the same file thousands of times
+      // (#647 review). The import's own writes stay out of the scans at the
+      // quiet's end — the note keeps them out of the watching never.
+      checkChangedPath(root, generation, full);
     }
     const unit = unitOf(root.moduleId, relativeTo(root.path, dir));
     const key = `${root.id}\u0000${unit}`;
@@ -249,7 +399,25 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       clearTimeout(entry.timer);
       entry.timer = setTimeout(() => void fire(root, generation, unit, key), quietMs);
     }
-    if (full !== null) entry.paths.add(full);
+    if (filename !== null) entry.paths.add(join(dir, filename));
+  }
+
+  /** Runs the folder check of one named change once per path until the
+   * folder is quiet (#647 review): a check running stands in for itself
+   * against the event storm a copy makes, and a path found not to be a
+   * directory is not checked again until the window ends. */
+  function checkChangedPath(root: ScanRootFolder, generation: number, path: string): void {
+    let state = pathChecks.get(root.id);
+    if (state === undefined) {
+      state = { done: new Set(), running: new Set() };
+      pathChecks.set(root.id, state);
+    }
+    if (state.done.has(path) || state.running.has(path)) return;
+    const running = state.running;
+    running.add(path);
+    void watchNewFolders(root, generation, [path])
+      .catch(() => undefined)
+      .finally(() => running.delete(path));
   }
 
   /** Whether a unit folder is provably gone: it is not there (ENOENT,
@@ -273,17 +441,17 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
    * gone, and the changes that named it are covered by the scan above it
    * (#647). The place it went to is watched by the changes that named that. */
   function dropWatchesUnder(dir: string): void {
-    for (const [watched, handle] of watches) {
+    for (const [watched, record] of watches) {
       if (watched === dir || watched.startsWith(`${dir}/`)) {
-        handle.close();
+        record.handle.close();
         watches.delete(watched);
       }
     }
   }
 
-  /** Whether a folder below `unit` is still collecting changes (#647): a
-   * scan of `unit` would read what is still arriving there, so it waits for
-   * the quiet below first and runs after it — the scan of the folder below
+  /** Whether a unit folder is still collecting changes (#647): a scan of
+   * `unit` would read what is still arriving there, so it waits for the
+   * quiet below first and runs after it — the scan of the folder below
    * covers what landed, and this one then covers the rest. The root folder
    * waits for every pending folder below it; a scan is never held by a
    * sibling or an ancestor, so the waits always end. */
@@ -320,8 +488,13 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     if (entry === undefined) return;
     // Paths written since the event was collected — an import that placed
     // files while they were arriving — stay out of the scan too: the import
-    // asks for that one itself (#647).
-    const paths = [...entry.paths].filter((path) => !isOwnWrite(path));
+    // asks for that one itself (#647). A note is verified against what the
+    // import wrote: a path that is gone, or that stopped looking like the
+    // import's write, is a real change (#647 review).
+    const paths: string[] = [];
+    for (const path of entry.paths) {
+      if (!(await isOwnWrite(root, path))) paths.push(path);
+    }
     // An unnamed change is scanned; a named one is scanned unless every path
     // it named was the import's own.
     if (entry.paths.size === 0 || paths.length > 0) {
@@ -332,46 +505,77 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
         // and the stale watches below the gone folder are dropped with it
         // (#647: a rename causes one scan, not one per folder it passed).
         dropWatchesUnder(join(root.path, unit));
+      } else if (unit === '') {
+        await queueRootChanges(root, paths);
       } else {
-        try {
-          if (unit === '') {
-            await deps.trigger.scan(root.id);
-          } else {
-            await deps.trigger.scanFolder(root.id, unit);
-          }
-        } catch {
-          // The schedule is the safety net; a queue that does not answer costs
-          // this change its early scan, never its scan.
-          deps.logger.warn(
-            { rootFolderId: root.id, folder: unit, code: 'scan_queue_failed' },
-            'Change-triggered library scan could not be queued',
-          );
-        }
+        await queueScan(root, unit);
       }
     }
     // Every folder among the changes gets a watch of its own — including one
     // the import itself created: the note keeps the import's scan from
     // starting a second one, but the folder must be watched from then on.
     await watchNewFolders(root, generation, [...entry.paths]);
+    // The quiet window ended: the next change starts a fresh one, and its
+    // paths are checked once again (#647 review — the check budget is per
+    // window, one per path).
+    if (!hasPendingFor(root.id)) clearPathChecks(root.id);
   }
 
-  /** Gives the folders among the changes that are directories a watch of
-   * their own (#647): a folder that appeared is watched from then on. */
+  /** Queues the scans a change at the root folder adds up to (#647 review):
+   * only the folder that changed is scanned. A named folder is scanned
+   * itself — a new film does not read the whole root folder, and titles do
+   * not wait for each other — while a file or a gone folder is the root
+   * folder's own change: its scan is the one that covers it, and a series
+   * renamed away ends with nothing missing. */
+  async function queueRootChanges(root: ScanRootFolder, paths: readonly string[]): Promise<void> {
+    if (paths.length === 0) {
+      // An unnamed change is the root folder's own.
+      await queueScan(root, '');
+      return;
+    }
+    let scanRoot = false;
+    const folders = new Set<string>();
+    for (const path of paths) {
+      let stats: Stats;
+      try {
+        stats = await deps.gate.run(root.path, () =>
+          lstat(path), // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
+        );
+      } catch {
+        // Gone or unreadable: the root folder's scan covers what it held.
+        scanRoot = true;
+        continue;
+      }
+      if (!stats.isDirectory()) {
+        scanRoot = true;
+        continue;
+      }
+      const unit = unitOf(root.moduleId, relativeTo(root.path, path));
+      if (unit === '') scanRoot = true;
+      else folders.add(unit);
+    }
+    for (const unit of folders) {
+      await queueScan(root, unit);
+    }
+    if (scanRoot) await queueScan(root, '');
+  }
+
+  /** Gives the folders among the changes a watch of their own (#647): a
+   * folder that appeared is watched from then on, and a folder that was
+   * replaced — deleted and made again, the way a film is put back — gets
+   * its watch from the folder that is there now (#647 review): the old watch
+   * belonged to the folder that is gone, and the changes that named it would
+   * never reach the new one. */
   async function watchNewFolders(
     root: ScanRootFolder,
     generation: number,
     paths: readonly string[],
   ): Promise<void> {
     for (const path of paths) {
-      if (watches.has(path) || !isCurrent(root, generation)) continue;
+      if (!isCurrent(root, generation)) continue;
+      let stats: Stats;
       try {
-        const stats = await deps.gate.run(root.path, () => lstat(path)); // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
-        if (stats.isDirectory()) {
-          // The folder's own depth below the root, the way the scan's walk
-          // counts it, so the skip rules below it are the scan's (#637).
-          const depth = relativeTo(root.path, path).split('/').length;
-          await watchTree(root, generation, path, depth);
-        }
+        stats = await deps.gate.run(root.path, () => lstat(path)); // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
       } catch (error) {
         const code = errnoCode(error);
         // Gone again before it could be watched: the next change names it
@@ -382,19 +586,66 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
             'A changed media folder could not be watched',
           );
         }
+        continue;
       }
+      const existing = watches.get(path);
+      if (stats.isDirectory()) {
+        if (existing !== undefined) {
+          if (existing.identity === identityOf(stats)) continue;
+          // The folder that is there now is not the one watched (#647
+          // review): the watch is replaced by the folder's own.
+          existing.handle.close();
+          watches.delete(path);
+        }
+        // The folder's own depth below the root, the way the scan's walk
+        // counts it, so the skip rules below it are the scan's (#637).
+        const depth = relativeTo(root.path, path).split('/').length;
+        await watchTree(root, generation, path, depth, identityOf(stats));
+        continue;
+      }
+      // Not a directory: no watch of its own — and no check again until the
+      // folder is quiet (#647 review). A file where a folder was watched
+      // leaves the old watch to the next change that names the path.
+      if (existing !== undefined) {
+        existing.handle.close();
+        watches.delete(path);
+      }
+      pathChecks.get(root.id)?.done.add(path);
     }
   }
 
-  /** Watches `dir` and everything below it, one gate turn per listing. */
+  /** Watches `dir` and everything below it, one gate turn per listing. The
+   * identity is the folder's device and inode, taken with the listing when
+   * it is not known yet: the watch belongs to the folder that is there now
+   * (#647 review). */
   async function watchTree(
     root: ScanRootFolder,
     generation: number,
     dir: string,
     depth: number,
+    knownIdentity?: string,
   ): Promise<void> {
     if (!isCurrent(root, generation)) return;
-    ensureWatch(root, generation, dir);
+    let identity = knownIdentity;
+    if (identity === undefined) {
+      let stats: Stats;
+      try {
+        stats = await deps.gate.run(root.path, () =>
+          lstat(dir), // eslint-disable-line security/detect-non-literal-fs-filename -- inside a configured root folder
+        );
+      } catch (error) {
+        if (dir === root.path) {
+          // The root folder itself could not be listed: the walk failed, and
+          // the caller marks the root for the next sync to retry.
+          throw error;
+        }
+        // A folder below it: unreadable now. The root-folder check logs the
+        // state, and the schedule covers what the watch would have seen.
+        return;
+      }
+      identity = identityOf(stats);
+    }
+    ensureWatch(root, generation, dir, identity);
     let entries;
     try {
       entries = await deps.gate.run(root.path, () =>
@@ -423,9 +674,9 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   }
 
   function onWatchError(root: ScanRootFolder, dir: string, error: Error): void {
-    const handle = watches.get(dir);
-    if (handle !== undefined) {
-      handle.close();
+    const existing = watches.get(dir);
+    if (existing !== undefined) {
+      existing.handle.close();
       watches.delete(dir);
     }
     const code = errnoCode(error);
@@ -444,7 +695,8 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       return;
     }
     // A watched directory that went away: its parent's scan marks what it
-    // held, and the next sync watches whatever replaced it.
+    // held, and the next sync watches whatever replaced it — a root folder
+    // included, whose watch the reconcile re-takes (#647 review).
     deps.logger.warn(
       { rootFolderId: root.id, code: code ?? 'watch_failed' },
       'Watching a media folder stopped',
@@ -453,9 +705,9 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
 
   function unwatchRoot(root: ScanRootFolder): void {
     const prefix = `${root.path}/`;
-    for (const [dir, handle] of watches) {
+    for (const [dir, record] of watches) {
       if (dir === root.path || dir.startsWith(prefix)) {
-        handle.close();
+        record.handle.close();
         watches.delete(dir);
       }
     }
@@ -465,15 +717,37 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
         pending.delete(key);
       }
     }
+    clearPathChecks(root.id);
   }
 
   function halt(): void {
-    for (const handle of watches.values()) handle.close();
+    for (const record of watches.values()) record.handle.close();
     watches.clear();
     for (const entry of pending.values()) clearTimeout(entry.timer);
     pending.clear();
     roots.clear();
     failedRoots.clear();
+    pathChecks.clear();
+  }
+
+  /** Whether a configured root's watch no longer belongs to the folder that
+   * is there: nothing is watching it, or it is watching a folder that is
+   * gone. A disk unmounted and mounted again keeps its row and its path,
+   * but the folder below the path is a new one, and the five-minute check
+   * is the reconcile this rides on (#647 review). A gate that does not
+   * answer is no answer: the watch stands until the next reconcile. */
+  async function rootWatchIsStale(root: ScanRootFolder): Promise<boolean> {
+    const existing = watches.get(root.path);
+    if (existing === undefined) return true;
+    let stats: Stats;
+    try {
+      stats = await deps.gate.run(root.path, () =>
+        lstat(root.path), // eslint-disable-line security/detect-non-literal-fs-filename -- a configured root folder
+      );
+    } catch {
+      return false;
+    }
+    return identityOf(stats) !== existing.identity;
   }
 
   async function doSync(): Promise<void> {
@@ -491,13 +765,23 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       }
     }
     // Folders added, moved or changed module — and the ones whose watching
-    // failed before: watch them again.
+    // failed before: watch them again. So does a root whose watch no longer
+    // belongs to the folder that is there now (#647 review): a disk mounted
+    // again is watched again, within one cycle of the five-minute check.
     const walked: Array<Promise<void>> = [];
     for (const root of list) {
       const known = roots.get(root.id);
-      const changed =
+      let changed =
         known === undefined || known.path !== root.path || known.moduleId !== root.moduleId;
+      if (!changed && !failedRoots.has(root.id)) {
+        changed = await rootWatchIsStale(root);
+      }
       if (!changed && !failedRoots.has(root.id)) continue;
+      if (changed && known !== undefined) {
+        // The watch belonged to the folder that is gone: it stops here, and
+        // the folder that is there now gets one of its own (#647 review).
+        unwatchRoot(known);
+      }
       roots.set(root.id, root);
       failedRoots.delete(root.id);
       if (changed) generations.set(root.id, (generations.get(root.id) ?? 0) + 1);
@@ -537,8 +821,11 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
         return;
       }
       // A settings turn-on is the retry after a watching ran out of file
-      // watchers (#647).
+      // watchers (#647). It gets its own word to say, so a limit still too
+      // low stops watching again — and says so again, instead of stopping
+      // in silence (#647 review).
       exhausted = false;
+      exhaustionLogged = false;
       enabled = true;
       await queueSync();
     },

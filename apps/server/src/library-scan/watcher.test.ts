@@ -4,7 +4,7 @@
  * reconcile — against a fake fs.watch and real, tiny directory trees, so the
  * walking rules are the production ones.
  */
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RootFolderModule } from '@mediarr/shared';
@@ -91,7 +91,14 @@ async function waitFor(condition: () => boolean, timeoutMs = 2_000): Promise<voi
 }
 
 async function harness(
-  options: { quietMs?: number; scanUnits?: Partial<Record<RootFolderModule, ScanUnitRule>> } = {},
+  options: {
+    quietMs?: number;
+    scanUnits?: Partial<Record<RootFolderModule, ScanUnitRule>>;
+    /** The production fs.watch instead of the fake (#647 review): the fake
+     * one cannot show a dead watch, and the review asked for real folders
+     * and the real fs.watch. */
+    realWatch?: boolean;
+  } = {},
 ) {
   const { watches, closedDirs, factory } = fakeWatchDirectory();
   const trigger = {
@@ -106,16 +113,22 @@ async function harness(
     // The store's rows carry a creation time the watcher never reads.
     list: async () => roots.map((root) => ({ ...root, createdAt: AT })),
   };
+  /** Every gate turn the watcher took — the one-check-per-path rule is
+   * counted with it (#647 review). */
+  const gateRuns = { count: 0 };
   const watcher: LibraryFolderWatcher = createLibraryFolderWatcher({
     // The gate is a pass-through in the tests: the directory listings run
     // directly, which is all the walking rules need.
     gate: {
-      run: async (_folder: string, task: () => Promise<unknown>) => task(),
+      run: async (_folder: string, task: () => Promise<unknown>) => {
+        gateRuns.count += 1;
+        return task();
+      },
     } as unknown as FsGate,
     rootFolders,
     trigger,
     logger,
-    watchDirectory: factory,
+    ...(options.realWatch === true ? {} : { watchDirectory: factory }),
     quietMs: options.quietMs ?? 25,
     ...(options.scanUnits === undefined ? {} : { scanUnits: options.scanUnits }),
   });
@@ -126,6 +139,7 @@ async function harness(
     closedDirs,
     trigger,
     logger,
+    gateRuns,
     setRoots(next: ScanRootFolder[]) {
       roots = next;
     },
@@ -232,16 +246,14 @@ describe('createLibraryFolderWatcher (#647)', () => {
     expect(h.trigger.scan).not.toHaveBeenCalled();
     // The copy finishes: the folder is scanned once it is quiet…
     await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
-    expect(h.trigger.scanFolder).toHaveBeenCalledOnce();
     expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Slow Movie (2026)');
-    // …and the root's scan follows it, covering whatever the copy left
-    // above the film's folder.
-    await waitFor(() => h.trigger.scan.mock.calls.length > 0);
-    expect(h.trigger.scan).toHaveBeenCalledOnce();
-    expect(h.trigger.scan).toHaveBeenCalledWith(ROOT_ID);
-    expect(h.trigger.scanFolder.mock.invocationCallOrder[0] ?? 0).toBeLessThan(
-      h.trigger.scan.mock.invocationCallOrder[0] ?? 0,
-    );
+    // …and the root's entry for the folder that appeared waits for the
+    // quiet below it, then scans the folder itself — the queue's dedupe
+    // folds the two asks into one job. The whole root folder is never read
+    // for one new folder (#647 review: only the folder that changed).
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 1);
+    expect(h.trigger.scanFolder).toHaveBeenNthCalledWith(2, ROOT_ID, 'Slow Movie (2026)');
+    expect(h.trigger.scan).not.toHaveBeenCalled();
   });
 
   it('waits for a folder below a change before scanning the folder itself', async () => {
@@ -307,10 +319,12 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.watches.get(join(dir, 'Show A', 'Season 01'))?.emit('e01.mkv');
     h.watches.get(join(dir, 'Show B', 'Season 01'))?.emit('e01.mkv');
     await settle();
-    expect(h.trigger.scanFolder.mock.calls).toEqual([
-      [ROOT_ID, 'Show A/Season 01'],
-      [ROOT_ID, 'Show B/Season 01'],
-    ]);
+    // Two folders, two scans, nothing else — the changes stay apart. Which
+    // folder is queued first is not part of the contract: siblings never
+    // wait for each other, and the two quiet windows end interleaved.
+    expect(h.trigger.scanFolder).toHaveBeenCalledTimes(2);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show A/Season 01');
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show B/Season 01');
   });
 
   it('keeps the import’s own writes out of the watcher', async () => {
@@ -335,8 +349,11 @@ describe('createLibraryFolderWatcher (#647)', () => {
   it('filters the paths collected before the note landed', async () => {
     // The event is collected while the import is still placing: the note
     // comes before the quiet ends, and the scan it collected stays out.
+    // The note carries the state the placed file has (#647 review), so the
+    // check at the quiet's end matches it instead of guessing.
     const dir = await tempTree();
     await mkdir(join(dir, 'Show'));
+    await writeFile(join(dir, 'Show', 'Show - S01E01.mkv'), 'x');
     const h = await harness({ quietMs: 80 });
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await h.watcher.setEnabled(true);
@@ -425,9 +442,11 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await h.watcher.setEnabled(true);
     expect(h.watches.has(dir)).toBe(true);
     expect(h.watches.has(join(dir, 'Show'))).toBe(true);
-    // A second exhaustion says nothing again — one warning per watcher.
+    // The turn-on gave the warning its own word to say (#647 review): a
+    // limit still too low stops watching again — and says so again, instead
+    // of stopping in silence. One warning per turn-on.
     h.watches.get(dir)?.fail(errno('EMFILE'));
-    expect(h.logger.warn).toHaveBeenCalledOnce();
+    expect(h.logger.warn).toHaveBeenCalledTimes(2);
   });
 
   it('lets a queue that does not answer cost the change its early scan', async () => {
@@ -516,7 +535,10 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await mkdir(join(dir, 'New Show', 'Season 01'), { recursive: true });
     h.watches.get(dir)?.emit('New Show');
     await settle();
-    expect(h.trigger.scan).toHaveBeenCalledWith(ROOT_ID);
+    // The folder that appeared is scanned itself — the whole root folder is
+    // not read for one new folder (#647 review).
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'New Show');
+    expect(h.trigger.scan).not.toHaveBeenCalled();
     expect(h.watches.has(join(dir, 'New Show'))).toBe(true);
     expect(h.watches.has(join(dir, 'New Show', 'Season 01'))).toBe(true);
     // Changes below the new folder reach the watcher from then on.
@@ -545,6 +567,35 @@ describe('createLibraryFolderWatcher (#647)', () => {
     expect(h.watches.has(join(missing, 'Show'))).toBe(true);
   });
 
+  it('re-establishes a root watch that stopped on the next reconcile', async () => {
+    // A watch error takes the root's watch down, and the row stays the
+    // same: nothing in the store says the folder changed. The reconcile the
+    // five-minute check rides on is what notices the watch is gone and
+    // takes it again — the way a disk mounted again is watched again
+    // (#647 review).
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show'));
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    expect(h.watches.has(dir)).toBe(true);
+    h.watches.get(dir)?.fail(errno('EIO'));
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { rootFolderId: ROOT_ID, code: 'EIO' },
+      'Watching a media folder stopped',
+    );
+    expect(h.watches.has(dir)).toBe(false);
+    // The row is the same and the folder is the same — only the reconcile
+    // notices the watch is gone.
+    await h.watcher.sync();
+    expect(h.watches.has(dir)).toBe(true);
+    expect(h.watches.has(join(dir, 'Show'))).toBe(true);
+    // Changes reach the watcher from then on.
+    h.watches.get(join(dir, 'Show'))?.emit('e02.mkv');
+    await settle();
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+  });
+
   it('forgets the scans it had not queued yet when it closes', async () => {
     const dir = await tempTree();
     await mkdir(join(dir, 'Show'));
@@ -561,4 +612,293 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await h.watcher.setEnabled(true);
     expect(h.watches.size).toBe(0);
   });
+});
+
+/**
+ * The review's own ask (#647): real folders and the real fs.watch — the
+ * fake one cannot show a dead watch. Every test here drives the filesystem
+ * and waits for the scan the production watcher queues from the events a
+ * real watch delivers. The platforms differ — FSEvents on macOS, inotify on
+ * the CI's Linux — and a watch that survives a deleted path on one does not
+ * on the other, so the waits carry a real deadline and the tests assert the
+ * outcome, never the platform's way of getting there.
+ */
+describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => {
+  const REAL_QUIET_MS = 300;
+
+  /** A pause before the watch starts: on macOS FSEvents hands a watch that
+   * begins right after a folder was made the recent history of that folder,
+   * and the setup folders are not the change these tests are about. In
+   * production the folders long predate the watcher; the pause stands in
+   * for that. Where the watch delivers only what happens after it, the
+   * pause is dead time and nothing more. */
+  const SETTLE_MS = 400;
+
+  /** The production fs.watch on real temp folders. */
+  async function realHarness() {
+    return harness({ quietMs: REAL_QUIET_MS, realWatch: true });
+  }
+
+  it('watches a folder that was deleted and made again', async () => {
+    // Point 1 of the review: a folder deleted and made again within the
+    // quiet time keeps its old, dead watch — the watch has to belong to the
+    // folder that is there now.
+    const dir = await tempTree();
+    const film = join(dir, 'Film');
+    await mkdir(film);
+    await writeFile(join(film, 'first.mkv'), 'x');
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    // The folder is gone and made again under the same path: the watch that
+    // belonged to the folder that is gone belongs to nothing now.
+    await rm(film, { recursive: true });
+    await mkdir(film);
+    await nap(50);
+    // A change inside the folder that is there now reaches the scanner —
+    // the dead watch is gone, and the new folder is watched.
+    await writeFile(join(film, 'second.mkv'), 'x');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Film');
+    // The new folder stays watched: a later change is noticed too.
+    await writeFile(join(film, 'later.mkv'), 'x');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 1, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenLastCalledWith(ROOT_ID, 'Film');
+    // Only the folder that changed is scanned — never the whole root.
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it('watches a root folder remounted under the same path', async () => {
+    // Point 2 of the review: a disk mounted again is not watched again —
+    // the row never changes, and the five-minute check's sync is what has
+    // to re-establish the watch. The test stands in for the mount: the
+    // folder under the path is gone and a new one is there.
+    const dir = await tempTree();
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    await rm(dir, { recursive: true });
+    await mkdir(dir);
+    // The reconcile the schedule rides on: the folder that is there now
+    // gets the watch, even though the row says nothing changed.
+    await h.watcher.sync();
+    await mkdir(join(dir, 'Show'));
+    await writeFile(join(dir, 'Show', 'e01.mkv'), 'x');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+  }, 20_000);
+
+  it('keeps the folders an import creates out of its scans', async () => {
+    // Point 3 of the review: every folder the import creates is noted
+    // before it is created — a new series folder is not read as a change of
+    // the whole root folder, and the import asks for the scan itself (#639).
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show'));
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    h.watcher.noteWrite(join(dir, 'Show'));
+    h.watcher.noteWrite(join(dir, 'Show', 'Season 01'));
+    await mkdir(join(dir, 'Show', 'Season 01'));
+    h.watcher.noteWrite(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'));
+    await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'), 'x');
+    await nap(600);
+    // The import's own changes: no scan from the watcher.
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+    // A change that is not the import's own is still noticed.
+    await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E02.mkv'), 'x');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show/Season 01');
+  }, 20_000);
+
+  it('keeps the copy’s partial name out of its scans', async () => {
+    // Point 3 of the review: the partial name is noted before the copy
+    // writes a byte — the watcher must not read the copy as a change of the
+    // film folder, and the rename away from the partial name is the
+    // import's own.
+    const dir = await tempTree();
+    const movie = join(dir, 'The Movie (1999)');
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    h.watcher.noteWrite(movie);
+    await mkdir(movie);
+    await nap(50);
+    const partial = join(movie, '.mediarr-0123456789abcdef.partial');
+    h.watcher.noteWrite(partial);
+    await writeFile(partial, 'x');
+    await nap(50);
+    await writeFile(partial, 'yy');
+    // The copy finishes: the partial is renamed to the film's name, and the
+    // import notes the placed file.
+    await rename(partial, join(movie, 'The Movie (1999).mkv'));
+    h.watcher.noteWrite(join(movie, 'The Movie (1999).mkv'));
+    await nap(600);
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it('notices a change soon after the import noted the path', async () => {
+    // Point 4 of the review: the import's own write is ignored by its
+    // state, not by the path — a change that is gone is a real change, and
+    // the library does not wait for the schedule.
+    const dir = await tempTree();
+    const movie = join(dir, 'The Movie (1999)');
+    const file = join(movie, 'The Movie (1999).mkv');
+    await mkdir(movie);
+    await writeFile(file, 'x');
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    // The import placed the file and noted it; the note carries the state
+    // the file has.
+    h.watcher.noteWrite(file);
+    await nap(400);
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+    // The file is deleted right after: the note's own answer says the path
+    // is gone — a real change, not the import's write.
+    await rm(file);
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'The Movie (1999)');
+    // And the file is put back, changed: the note no longer matches what
+    // is there — also a real change.
+    await writeFile(file, 'a longer file than before');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 1, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenLastCalledWith(ROOT_ID, 'The Movie (1999)');
+  }, 20_000);
+
+  it('scans a new film folder itself, not the whole root folder', async () => {
+    // Point 5 of the review: a new film does not read the whole root
+    // folder — the folder that appeared is scanned itself.
+    const dir = await tempTree();
+    for (const name of [
+      'Movie One (2020)',
+      'Movie Two (2020)',
+      'Movie Three (2020)',
+      'Movie Four (2020)',
+      'Movie Five (2020)',
+    ]) {
+      await mkdir(join(dir, name));
+    }
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    await mkdir(join(dir, 'Arrived Movie (2026)'));
+    await nap(50);
+    await writeFile(join(dir, 'Arrived Movie (2026)', 'Arrived Movie (2026).mkv'), 'x');
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Arrived Movie (2026)');
+    // The whole root folder is never read for one new folder.
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it('scans a title that finished while another is still copying', async () => {
+    // Point 5 of the review: titles do not wait for each other — a film
+    // that finished is scanned while the copy of another is still running.
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Copying Movie (2026)'));
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    // A copy is running in the background: chunks land faster than the
+    // quiet period ends, so the copying folder is never quiet while it
+    // runs. The copy keeps running while the test below watches what the
+    // watcher does — a blocked loop would stop the chunks and let the
+    // copying folder's quiet end.
+    const copying = join(dir, 'Copying Movie (2026)', 'copy.mkv');
+    const copyingDone = (async () => {
+      try {
+        for (let i = 0; i < 20; i += 1) {
+          await writeFile(copying, 'x'.repeat(i + 1));
+          await nap(60);
+        }
+      } catch {
+        // An assertion below ended the test early: the copy stops where it
+        // stands, and the cleanup removes the folder underneath it.
+      }
+    })();
+    // Midway, another film arrives whole.
+    await nap(200);
+    await mkdir(join(dir, 'Arrived Movie (2026)'));
+    await nap(50);
+    await writeFile(join(dir, 'Arrived Movie (2026)', 'Arrived Movie (2026).mkv'), 'x');
+    // The arrived film is scanned while the copy is still running…
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Arrived Movie (2026)');
+    // …and the copying folder is not scanned while its copy runs: the copy
+    // feeds its debounce, and the quiet never ends.
+    expect(
+      h.trigger.scanFolder.mock.calls.some((call) => call[1] === 'Copying Movie (2026)'),
+    ).toBe(false);
+    // The copy finishes: the folder is scanned once it is quiet.
+    await copyingDone;
+    await waitFor(
+      () => h.trigger.scanFolder.mock.calls.some((call) => call[1] === 'Copying Movie (2026)'),
+      10_000,
+    );
+  }, 20_000);
+
+  it('scans the renamed folder itself, so nothing is missing', async () => {
+    // Point 5 of the review: the rename of a series must still end with
+    // nothing missing — the folder that is there now is scanned itself, and
+    // the root folder's scan covers the rename's other side.
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show', 'Season 01'), { recursive: true });
+    await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E01.mkv'), 'x');
+    await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E02.mkv'), 'x');
+    await writeFile(join(dir, 'Show', 'Season 01', 'Show - S01E03.mkv'), 'x');
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    await rename(join(dir, 'Show'), join(dir, 'Show (2)'));
+    // The folder that is there now is scanned itself…
+    await waitFor(
+      () => h.trigger.scanFolder.mock.calls.some((call) => call[1] === 'Show (2)'),
+      10_000,
+    );
+    // …and the root folder's scan covers the rename's other side: the gone
+    // folder's contents are not lost (#647).
+    await waitFor(() => h.trigger.scan.mock.calls.length > 0, 10_000);
+    expect(h.trigger.scan).toHaveBeenCalledWith(ROOT_ID);
+    // The folder that is there now stays watched from its new name: a
+    // change below it is noticed.
+    await nap(150);
+    await writeFile(join(dir, 'Show (2)', 'Season 01', 'Show - S01E04.mkv'), 'x');
+    await waitFor(
+      () => h.trigger.scanFolder.mock.calls.some((call) => call[1] === 'Show (2)/Season 01'),
+      10_000,
+    );
+  }, 20_000);
+
+  it('checks a changed path once until the folder is quiet', async () => {
+    // The review's count: one 3 GB copy made about 22,000 lstat calls
+    // through the gate. One check per path until the folder is quiet is
+    // enough — a copy that names one file thousands of times gets one
+    // check per quiet window, not one per event.
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show'));
+    const h = await realHarness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await nap(SETTLE_MS);
+    await h.watcher.setEnabled(true);
+    const afterEnable = h.gateRuns.count;
+    const file = join(dir, 'Show', 'e01.mkv');
+    for (let i = 0; i < 30; i += 1) {
+      await writeFile(file, 'x');
+    }
+    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
+    await nap(200);
+    // The window's checks: one per path, plus the folder's own checks at
+    // the quiet's end — bounded, never one per event.
+    expect(h.gateRuns.count - afterEnable).toBeLessThanOrEqual(9);
+  }, 20_000);
 });
