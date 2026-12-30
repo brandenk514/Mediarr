@@ -36,6 +36,49 @@ export function PauseIcon() {
   );
 }
 
+export function PreviousIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M18 5L8 12L18 19Z" fill="currentColor" />
+      <path d="M5.5 5V19" />
+    </PlayerIcon>
+  );
+}
+
+export function NextIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M6 5L16 12L6 19Z" fill="currentColor" />
+      <path d="M18.5 5V19" />
+    </PlayerIcon>
+  );
+}
+
+export function ShuffleIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M3 7H7L17 17H21M3 17H7L10 14M14 10L17 7H21M18.5 4.5L21 7L18.5 9.5M18.5 14.5L21 17L18.5 19.5" />
+    </PlayerIcon>
+  );
+}
+
+export function RepeatIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M17 3L20 6L17 9M4 12V9A3 3 0 0 1 7 6H20M7 21L4 18L7 15M20 12V15A3 3 0 0 1 17 18H4" />
+    </PlayerIcon>
+  );
+}
+
+/** Makes the player small again. */
+export function ShrinkIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M5 9L12 16L19 9" />
+    </PlayerIcon>
+  );
+}
+
 function Ten({ x }: { x: number }) {
   return (
     <text x={x} y="16.6" fontSize="8" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none">

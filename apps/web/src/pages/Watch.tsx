@@ -24,8 +24,9 @@ import {
   SoundIcon,
   SpeedIcon,
 } from '../components/player-icons';
+import { hasModifier, SeekSlider, useSeek } from '../components/SeekSlider';
 import { api } from '../lib/api';
-import { storedVolume, storeVolume, type Volume } from '../lib/device-volume';
+import { canSetVolume, storedVolume, storeVolume, type Volume } from '../lib/device-volume';
 import { isWorthRetrying, playbackErrorText } from '../lib/error-text';
 import { useModalDialog } from '../lib/modal-dialog';
 import { usePageTitle } from '../lib/page-title';
@@ -36,13 +37,10 @@ import { createVideoPlayer, type VideoPlayer, type VideoState } from '../lib/vid
 import { useCloseWatch, type WatchedTitle } from '../lib/watch';
 
 const SKIP_MS = 10_000;
-const PAGE_MS = 60_000;
 const VOLUME_STEP = 0.05;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 /** The controls hide after so long without a movement, touch or key. */
 const HIDE_AFTER_MS = 3_000;
-/** Dragging the seek bar passes many places; only one where it rests is loaded. */
-const SEEK_AFTER_MS = 200;
 
 const BAR_BUTTON = 'size-12! rounded-lg! hover:bg-white/25!';
 
@@ -115,15 +113,6 @@ function usePlayer(
     };
   }, [videoRef, type, id, queryClient]);
   return { player, state };
-}
-
-/** On an iPhone, only the buttons on its side change the volume. */
-function canSetVolume(video: HTMLVideoElement): boolean {
-  const before = video.volume;
-  video.volume = before > 0.5 ? 0.25 : 0.75;
-  const isChanged = video.volume !== before;
-  video.volume = before;
-  return isChanged;
 }
 
 function useVolume(videoRef: RefObject<HTMLVideoElement | null>) {
@@ -282,62 +271,15 @@ function useMediaKeys(
 }
 
 function SeekBar({ state, onSeek }: { state: VideoState | null; onSeek: (ms: number) => void }) {
-  const { t } = useTranslation();
-  /** Where the handle is while it moves; the video follows when it rests. */
-  const [draggedMs, setDraggedMs] = useState<number | null>(null);
-  const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
   const durationMs = state?.durationMs ?? 0;
-  const positionMs = Math.min(draggedMs ?? state?.positionMs ?? 0, durationMs);
-  const position = clockText(positionMs);
-
-  function moveTo(ms: number): void {
-    const target = Math.min(Math.max(ms, 0), durationMs);
-    setDraggedMs(target);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      onSeek(target);
-      setDraggedMs(null);
-    }, SEEK_AFTER_MS);
-  }
-
+  const { shownMs, moveTo } = useSeek(state?.positionMs ?? 0, durationMs, onSeek);
   return (
     <div className="flex items-center gap-3.5 font-semibold tabular-nums">
-      <span aria-hidden="true">{position}</span>
-      <input
-        type="range"
-        aria-label={t('play.position')}
-        aria-valuetext={t('play.positionOf', { position, duration: clockText(durationMs) })}
-        min={0}
-        max={Math.floor(durationMs / 1000)}
-        value={Math.floor(positionMs / 1000)}
-        disabled={durationMs === 0}
-        onChange={(event) => moveTo(Number(event.target.value) * 1000)}
-        onKeyDown={(event) => {
-          // One second at a time, as the browser would, goes nowhere.
-          const steps = new Map([
-            ['ArrowLeft', -SKIP_MS],
-            ['ArrowDown', -SKIP_MS],
-            ['PageDown', -PAGE_MS],
-            ['ArrowRight', SKIP_MS],
-            ['ArrowUp', SKIP_MS],
-            ['PageUp', PAGE_MS],
-          ]);
-          const step = steps.get(event.key);
-          if (step === undefined || hasModifier(event)) return;
-          event.preventDefault();
-          moveTo(positionMs + step);
-        }}
-        className="h-8 min-w-0 flex-1 cursor-pointer accent-accent"
-      />
-      <span aria-hidden="true">-{clockText(durationMs - positionMs)}</span>
+      <span aria-hidden="true">{clockText(shownMs)}</span>
+      <SeekSlider positionMs={shownMs} durationMs={durationMs} onMove={moveTo} className="flex-1" />
+      <span aria-hidden="true">-{clockText(durationMs - shownMs)}</span>
     </div>
   );
-}
-
-function hasModifier(event: { ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean {
-  return event.ctrlKey || event.altKey || event.metaKey;
 }
 
 /** A short list above its button. */

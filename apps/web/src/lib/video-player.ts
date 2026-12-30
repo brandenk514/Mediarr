@@ -3,7 +3,7 @@ import { api, ApiError } from './api';
 import { errorCode } from './error-text';
 import { storedMaxHeight, storeMaxHeight } from './device-quality';
 import { release, takeOver } from './now-playing';
-import { playableVideoFormats } from './playback-formats';
+import { playableAudioFormats, playableVideoFormats } from './playback-formats';
 import { loadSegments, playableSegments } from './segment-stream';
 import { recordedNow } from './server-clock';
 import { UnplayableError } from './unplayable-error';
@@ -14,11 +14,22 @@ import { UnplayableError } from './unplayable-error';
  * from there when the connection or the session is lost. A title that the server
  * converts (#609) comes as a stream that begins near the position, and a new one
  * is started for places that it has not reached.
+ *
+ * It plays the sound of a track in an `<audio>` as well (#613). The queue
+ * around it is in `audio-player.ts`.
  */
 
 export interface VideoTitle {
-  type: 'movie' | 'episode';
+  /** The server keeps no position for a track. */
+  type: 'movie' | 'episode' | 'track';
   id: string;
+}
+
+export interface VideoStart {
+  /** False to load it only. */
+  isPlaying?: boolean;
+  /** For a track; other titles go on where the user stopped. */
+  positionMs?: number;
 }
 
 export type VideoPhase =
@@ -86,15 +97,16 @@ function isConnectionLost(error: unknown): boolean {
 }
 
 export function createVideoPlayer(
-  video: HTMLVideoElement,
+  video: HTMLMediaElement,
   title: VideoTitle,
   onChange: (state: VideoState) => void,
+  start: VideoStart = {},
 ): VideoPlayer {
   let state: VideoState = {
     phase: 'loading',
-    isPlaying: true,
+    isPlaying: start.isPlaying ?? true,
     isWaiting: false,
-    positionMs: null,
+    positionMs: title.type === 'track' ? (start.positionMs ?? 0) : null,
     durationMs: null,
     quality: null,
     isConverted: false,
@@ -113,7 +125,7 @@ export function createVideoPlayer(
   /** Counts the attempts to open the title; only the last one matters. */
   let attempt = 0;
   let isClosed = false;
-  /** What the server has. */
+  /** What the server has. Stays null for a track, which is then never saved. */
   let savedMs: number | null = null;
   /** Settles once no save is on its way any more. */
   let saving: Promise<unknown> = Promise.resolve();
@@ -164,11 +176,12 @@ export function createVideoPlayer(
     const { positionMs, durationMs } = state;
     // Until something was played, the position is the server's own.
     if (positionMs === null || savedMs === null || positionMs === savedMs) return;
+    if (title.type === 'track') return;
     const before = savedMs;
     savedMs = positionMs;
     try {
       await api.reportProgress({
-        title,
+        title: { type: title.type, id: title.id },
         positionMs,
         durationMs: durationMs === null || durationMs < 1 ? null : durationMs,
         recordedAt: recordedNow(),
@@ -203,7 +216,11 @@ export function createVideoPlayer(
       title,
       ...(isCautious
         ? { formats: [], segments: { video: [], audio: [] } }
-        : { formats: playableVideoFormats(video), segments }),
+        : {
+            formats:
+              title.type === 'track' ? playableAudioFormats(video) : playableVideoFormats(video),
+            segments,
+          }),
       maxHeight,
       positionMs: state.positionMs,
       replaces: oldSessionId,
@@ -225,7 +242,7 @@ export function createVideoPlayer(
     // It would go on with what it has loaded until the new stream is there.
     video.pause();
     try {
-      if (savedMs === null) {
+      if (savedMs === null && title.type !== 'track') {
         const progress = await api.titleProgress(title.type, title.id);
         if (isOutdated()) return;
         savedMs = progress.positionMs ?? 0;

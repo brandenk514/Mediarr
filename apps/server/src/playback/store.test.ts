@@ -1,6 +1,7 @@
 /** Which file belongs to a title is decided in SQL, so this needs Postgres, as in CI. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schema } from '@mediarr/db';
+import { createMusicLibraryStore } from '@mediarr/module-music';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createPlaybackStore } from './store.js';
 
@@ -14,14 +15,14 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
   }, 60_000);
   afterAll(() => database?.close());
 
-  async function file(module: 'tv' | 'movies' | 'music', goneAt: Date | null = null) {
+  async function file(module: 'tv' | 'movies' | 'music', goneAt: Date | null = null, path = 'a') {
     const [folder] = await database.db
       .insert(schema.rootFolders)
-      .values({ moduleId: module, path: `/${module}-${String(goneAt !== null)}` })
+      .values({ moduleId: module, path: `/${module}-${String(goneAt !== null)}${path === 'a' ? '' : `-${path}`}` })
       .returning();
     const [row] = await database.db
       .insert(schema.libraryFiles)
-      .values({ rootFolderId: folder!.id, module, path: 'a/b', goneAt, ...FACTS })
+      .values({ rootFolderId: folder!.id, module, path: `${path}/b`, goneAt, ...FACTS })
       .returning();
     return row!.id;
   }
@@ -59,6 +60,19 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
       .values({ albumId: album!.id, libraryFileId: await file('music') })
       .returning();
     await expect(store.files('track', track!.id)).resolves.toHaveLength(1);
+    // The album's own list agrees, also about a file that is gone (#613).
+    await db.insert(schema.musicTracks).values([
+      { albumId: album!.id, trackNumber: 2, libraryFileId: await file('music', new Date()) },
+      { albumId: album!.id, trackNumber: 3, filePath: '/media/synced.flac' },
+      { albumId: album!.id, trackNumber: 1, libraryFileId: await file('music', null, 'c') },
+    ]);
+    const detail = await createMusicLibraryStore(db).getAlbumWithTracks(album!.id);
+    expect(detail?.tracks.map(({ trackNumber, canPlay }) => [trackNumber, canPlay])).toEqual([
+      [1, true],
+      [2, false],
+      [3, false],
+      [null, true],
+    ]);
     // The id of a track is not the id of a movie.
     await expect(store.files('movie', track!.id)).resolves.toBeNull();
   });

@@ -86,13 +86,45 @@ tags. Well-named libraries (the patterns above) attribute cleanly; messy
 ones may need the media server's own MusicBrainz tagging to help.
 :::
 
+## Listening
+
+**Listen** in an album's pop-up plays the album, and the button at a track
+plays from that track on. The music goes on in a bar at the bottom while you
+visit other pages, and ends when you sign out. Click the cover in the bar for
+the full player with the track list, shuffle, repeat and volume. After a reload
+the bar is back at the same track, paused. Starting a video pauses the music.
+
+The buttons appear only for tracks that Mediarr knows the file of. For now
+those are the ones it imported itself; music that was only synced from a media
+server cannot be played yet. In an album, tracks without a file are skipped and
+marked, and so are files that turn out to be damaged.
+
+Browsers play FLAC, MP3, AAC, Ogg and WAV as they are. Formats that your
+browser does not know, usually ALAC and WMA, are converted while you listen.
+
+### With the phone locked
+
+Track, cover and buttons are shown on the lock screen where the browser
+supports it. Whether music goes on there is up to the phone's system:
+
+| System | What to expect |
+|---|---|
+| Android | The browser may go on in the background. If it stops, exclude the browser from battery saving. |
+| iPhone and iPad, in Safari | Goes on with the current track. Some versions of iOS do not start the next one until you unlock ([WebKit bug 173332](https://bugs.webkit.org/show_bug.cgi?id=173332)). Mediarr loads it ahead to help with that. |
+| iPhone and iPad, from the home screen | Needs iOS 15.4 or later. The next track may not start and the lock screen's buttons may not respond until you open Mediarr again ([WebKit bug 261858](https://bugs.webkit.org/show_bug.cgi?id=261858), reported for iOS 16 and 17 and still open). Safari is the better choice. |
+
+None of this was tested on real phones: the lines on iPhone and iPad come from
+Safari's bug reports, the one on Android is an assumption.
+On iPhone and iPad, use the volume buttons of the device: the browser does not
+let a page change the volume.
+
 ## UI surface
 
 | Route | What it shows |
 |---|---|
 | `/music` | Artist grid and the wanted view |
 | `/music/artists/:id` | Artist detail with albums and release search |
-| `/music/albums/:id` | Album pop-up over the page it was opened from: tracks by disc, release search and grabs |
+| `/music/albums/:id` | Album pop-up over the page it was opened from: tracks by disc, listening, release search and grabs |
 | `/settings/music` | Music settings tab: quality profiles (per artist), naming |
 
 Reads are available to any signed-in user; imports, regrade, grabs, naming,

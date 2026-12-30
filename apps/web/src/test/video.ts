@@ -33,18 +33,18 @@ export function fakePlayback() {
   return { play };
 }
 
-export function loaded(video: HTMLVideoElement, seconds: number): void {
+export function loaded(video: HTMLMediaElement, seconds: number): void {
   Object.defineProperty(video, 'duration', { value: seconds, configurable: true });
   video.dispatchEvent(new Event('loadedmetadata'));
 }
 
-export function playTo(video: HTMLVideoElement, seconds: number): void {
+export function playTo(video: HTMLMediaElement, seconds: number): void {
   video.currentTime = seconds;
   video.dispatchEvent(new Event('timeupdate'));
 }
 
 /** With a code of MediaError. */
-export function breakDown(video: HTMLVideoElement, code: number): void {
+export function breakDown(video: HTMLMediaElement, code: number): void {
   Object.defineProperty(video, 'error', { value: { code }, configurable: true });
   video.dispatchEvent(new Event('error'));
 }

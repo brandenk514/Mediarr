@@ -18,6 +18,10 @@ export default tseslint.config(
   // files here as they are converted, and new components from the start.
   {
     files: [
+      'apps/web/src/components/AudioBar.tsx',
+      'apps/web/src/components/AudioFull.tsx',
+      'apps/web/src/components/AudioItemButton.tsx',
+      'apps/web/src/components/AudioPlayer.tsx',
       'apps/web/src/components/ContinueRow.tsx',
       'apps/web/src/components/CreatorPage.tsx',
       'apps/web/src/components/DiscoverRow.tsx',
@@ -28,6 +32,7 @@ export default tseslint.config(
       'apps/web/src/components/LibraryHeader.tsx',
       'apps/web/src/components/LibraryTile.tsx',
       'apps/web/src/components/ListLink.tsx',
+      'apps/web/src/components/ListenButton.tsx',
       'apps/web/src/components/ManagementControls.tsx',
       'apps/web/src/components/MediaTypeBadge.tsx',
       'apps/web/src/components/MissingEpisodes.tsx',
@@ -41,6 +46,7 @@ export default tseslint.config(
       'apps/web/src/components/RemoveTitle.tsx',
       'apps/web/src/components/SearchForm.tsx',
       'apps/web/src/components/SeasonList.tsx',
+      'apps/web/src/components/SeekSlider.tsx',
       'apps/web/src/components/stats-charts.tsx',
       'apps/web/src/components/TileLibrary.tsx',
       'apps/web/src/components/TitleDetails.tsx',

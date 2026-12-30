@@ -2,6 +2,7 @@ import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { useModalDialog } from '../lib/modal-dialog';
 import { IconButton } from './Button';
 import { CloseIcon } from './icons';
+import { AudioBar } from './AudioBar';
 import { ToastOutlet } from './Toast';
 
 interface DialogProps {
@@ -84,7 +85,7 @@ export function Dialog({
       aria-label={banner ? title : undefined}
       aria-labelledby={banner ? undefined : titleId}
       aria-describedby={describedBy}
-      className="fixed inset-0 size-full max-h-none max-w-none overflow-y-auto overscroll-contain bg-transparent text-left text-base font-normal text-ink backdrop:bg-black/80"
+      className="fixed inset-0 size-full max-h-none max-w-none overflow-y-auto overscroll-contain bg-transparent pb-[var(--audio-bar,0px)] text-left text-base font-normal text-ink backdrop:bg-black/80"
       {...modal}
       onMouseDown={(event) => {
         pressedOutside.current = event.target === event.currentTarget;
@@ -126,6 +127,7 @@ export function Dialog({
           </div>
         )}
       </div>
+      <AudioBar />
       <ToastOutlet />
     </dialog>
   );

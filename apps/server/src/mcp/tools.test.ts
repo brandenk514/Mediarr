@@ -162,6 +162,7 @@ function trackRow(): MusicAlbumTrackRow {
     mediaItemId: null,
     filePath: null,
     quality: null,
+    canPlay: false,
   };
 }
 
@@ -540,7 +541,7 @@ describe('MCP read tools (issue #217)', () => {
         album: { id: ALBUM_ID },
         artistName: 'Radiohead',
         qualityProfileName: 'Lossless',
-        tracks: [{ id: TRACK_ID, title: 'Airbag' }],
+        tracks: [{ id: TRACK_ID, title: 'Airbag', canPlay: false }],
       });
     });
 

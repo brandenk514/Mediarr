@@ -8,6 +8,7 @@ import {
   type ListQuery,
   type MusicAlbumDto,
   type MusicAlbumListItemDto,
+  type MusicAlbumTrackDto,
   type MusicArtistDto,
   type MusicFileQuality,
   type MusicLibraryAlbumDto,
@@ -16,7 +17,7 @@ import {
   type MusicTrackDto,
   type MusicWantedTrackDto,
 } from '@mediarr/shared';
-import { trackHasFile } from './has-file.js';
+import { trackCanPlay, trackHasFile } from './has-file.js';
 import { missingAlbums } from './missing.js';
 
 /**
@@ -68,7 +69,10 @@ export type MusicAlbumTrackRow = Omit<
   | 'albumTitle'
   | 'albumMediaItemId'
   | 'albumMediaItemThumbKey'
->;
+> & {
+  /** A scan found the file and it is still there, so a player can open it (#613). */
+  canPlay: boolean;
+};
 
 /** An artist row in full MUSIC_ARTIST_DTO shape (#42 library views). */
 export interface MusicArtistLibraryRow {
@@ -185,7 +189,7 @@ function parseStoredProfileQualities(id: string, value: unknown): MusicQuality[]
   return parsed.data;
 }
 
-export function toMusicTrackDto(row: MusicAlbumTrackRow): MusicTrackDto {
+export function toMusicTrackDto(row: Omit<MusicAlbumTrackRow, 'canPlay'>): MusicTrackDto {
   return {
     id: row.id,
     albumId: row.albumId,
@@ -198,6 +202,10 @@ export function toMusicTrackDto(row: MusicAlbumTrackRow): MusicTrackDto {
     filePath: row.filePath,
     quality: parseMusicFileQualityOrNull(row.quality),
   };
+}
+
+export function toMusicAlbumTrackDto(row: MusicAlbumTrackRow): MusicAlbumTrackDto {
+  return { ...toMusicTrackDto(row), canPlay: row.canPlay };
 }
 
 /** Wanted rows carry the hierarchy context (#42); the track fields pass through. */
@@ -513,7 +521,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
       // Track order is the physical one: disc, then position; null track
       // numbers sort last within their disc (Postgres asc default).
       const tracks = await db
-        .select(TRACK_COLUMNS)
+        .select({ ...TRACK_COLUMNS, canPlay: trackCanPlay() })
         .from(schema.musicTracks)
         .where(eq(schema.musicTracks.albumId, albumId))
         .orderBy(asc(schema.musicTracks.discNumber), asc(schema.musicTracks.trackNumber));

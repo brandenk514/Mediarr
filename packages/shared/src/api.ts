@@ -2620,6 +2620,13 @@ export const MUSIC_TRACK_DTO = z.object({
 });
 export type MusicTrackDto = z.infer<typeof MUSIC_TRACK_DTO>;
 
+/** A track of an album's own list (issue #613). */
+export const MUSIC_ALBUM_TRACK_DTO = MUSIC_TRACK_DTO.extend({
+  /** There is a file that a player of Mediarr can open, which takes more than `filePath`. */
+  canPlay: z.boolean(),
+});
+export type MusicAlbumTrackDto = z.infer<typeof MUSIC_ALBUM_TRACK_DTO>;
+
 /**
  * Library views (issue #42): the artist grid the Music page consumes and
  * the artist/album detail reads behind it. Artwork rides along on the
@@ -2692,7 +2699,7 @@ export const MUSIC_ALBUM_DETAIL_DTO = z.object({
   artistName: z.string(),
   /** The artist's quality profile, which their albums follow; null → the default profile. */
   qualityProfileName: z.string().nullable(),
-  tracks: z.array(MUSIC_TRACK_DTO),
+  tracks: z.array(MUSIC_ALBUM_TRACK_DTO),
 });
 export type MusicAlbumDetailDto = z.infer<typeof MUSIC_ALBUM_DETAIL_DTO>;
 
