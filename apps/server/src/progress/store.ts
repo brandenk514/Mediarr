@@ -19,7 +19,7 @@ import { schema, type MediarrDb } from '@mediarr/db';
 import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile } from '@mediarr/module-music';
-import { tvEpisodeHasFile } from '@mediarr/module-tv';
+import { libraryFilePlays, tvEpisodeHasFile } from '@mediarr/module-tv';
 import type { HomeTitleKind, ProgressEpisodeDto, ProgressTitleType } from '@mediarr/shared';
 import {
   isInTheMiddle,
@@ -210,13 +210,9 @@ function chunks<T>(items: readonly T[]): T[][] {
 export const EPISODE_ORDER = sql`coalesce(substring(${tvEpisodes.episodeNumber} from '^[0-9]{1,9}')::int, 2147483647)`;
 export const EPISODE_TEXT = sql`${tvEpisodes.episodeNumber} collate "C"`;
 
-/**
- * Whether a player of Mediarr can open the file: it plays only what a scan
- * found and is still there, as `playback/store.ts` does. That is less than
- * having a file, which an item of a media server is enough for.
- */
+/** Whether a player of Mediarr can open the file, as `playback/store.ts` does. */
 export function canPlayFile({ libraryFileId }: typeof tvEpisodes | typeof movies): SQL<boolean> {
-  return sql<boolean>`exists (select 1 from library_files lf where lf.id = ${libraryFileId} and lf.gone_at is null)`;
+  return libraryFilePlays(libraryFileId);
 }
 
 function bookHasFile(db: Reader): SQL {

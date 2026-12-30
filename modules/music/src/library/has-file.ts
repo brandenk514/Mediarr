@@ -48,6 +48,16 @@ export function trackHasFile(): SQL {
 }
 
 /**
+ * Whether a player of Mediarr can open the track (#613): only a file that a
+ * scan found and that is still there, as the playback store asks for. That is
+ * less than having a file, which an item of a media server is enough for.
+ */
+export function trackCanPlay(): SQL<boolean> {
+  const { libraryFileId } = schema.musicTracks;
+  return sql<boolean>`exists (select 1 from library_files lf where lf.id = ${libraryFileId} and lf.gone_at is null)`;
+}
+
+/**
  * The album-level has-file rule as a SQL condition over music_albums
  * (#638): the album's own item link, or an EXISTS over its tracks' files.
  * The db builds the subquery — the same shape the wanted store's

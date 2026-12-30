@@ -2,6 +2,7 @@ import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { useModalDialog } from '../lib/modal-dialog';
 import { IconButton } from './Button';
 import { CloseIcon } from './icons';
+import { AudioBar } from './AudioBar';
 import { ToastOutlet } from './Toast';
 
 interface DialogProps {
@@ -48,6 +49,7 @@ export function Dialog({
 }: DialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pressedOutside = useRef(false);
 
@@ -56,11 +58,11 @@ export function Dialog({
     returnFocus,
     focusOnOpen(controls) {
       // The Close button is chrome, not somewhere to start: open on the first
-      // content control, so a form dialog lands on its first field.
+      // content control, so a form dialog lands on its first field. The music
+      // bar is not part of the content either.
+      const own = controls.filter((el) => panelRef.current?.contains(el));
       const target =
-        initialFocus?.current ??
-        controls.find((el) => el !== closeButtonRef.current) ??
-        controls[0];
+        initialFocus?.current ?? own.find((el) => el !== closeButtonRef.current) ?? own[0];
       target?.focus();
     },
   });
@@ -84,7 +86,7 @@ export function Dialog({
       aria-label={banner ? title : undefined}
       aria-labelledby={banner ? undefined : titleId}
       aria-describedby={describedBy}
-      className="fixed inset-0 size-full max-h-none max-w-none overflow-y-auto overscroll-contain bg-transparent text-left text-base font-normal text-ink backdrop:bg-black/80"
+      className="fixed inset-0 size-full max-h-none max-w-none overflow-y-auto overscroll-contain bg-transparent pb-[var(--audio-bar,0px)] text-left text-base font-normal text-ink backdrop:bg-black/80"
       {...modal}
       onMouseDown={(event) => {
         pressedOutside.current = event.target === event.currentTarget;
@@ -97,6 +99,7 @@ export function Dialog({
       }}
     >
       <div
+        ref={panelRef}
         className={`relative mx-auto overflow-clip bg-surface shadow-[0_30px_90px_rgba(0,0,0,.7)] sm:my-14 sm:w-[calc(100%-24px)] sm:rounded-[10px] ${
           width === 'wide'
             ? // Fills the screen of a phone.
@@ -126,6 +129,7 @@ export function Dialog({
           </div>
         )}
       </div>
+      <AudioBar />
       <ToastOutlet />
     </dialog>
   );

@@ -384,6 +384,29 @@
     "page": "Page {{page}} of {{pages}}",
     "previous": "Previous"
   },
+  "listen": {
+    "bar": "Now playing",
+    "broken": "Can’t play",
+    "byline": "{{creator}}, {{album}}",
+    "failed": {
+      "busy": "The server is busy converting other titles. Try again in a while.",
+      "diskFull": "The server’s disk is too full to convert this track.",
+      "folder": "Mediarr cannot write to its folder for converted files. Check CONVERSION_DIR on the server.",
+      "toolMissing": "Mediarr cannot find ffmpeg on the server, which it needs to read music.",
+      "track": "This track cannot be played. Its file may be damaged."
+    },
+    "listen": "Listen",
+    "listenNamed": "Listen to {{name}}",
+    "next": "Next track",
+    "open": "Open the player, {{name}}",
+    "pauseNamed": "Pause {{name}}",
+    "player": "Music player",
+    "previous": "Previous track",
+    "repeat": "Repeat the album",
+    "shrink": "Shrink to the bar",
+    "shuffle": "Shuffle",
+    "stop": "Stop and close the player"
+  },
   "manage": {
     "match": {
       "cancel": "Cancel",
@@ -541,6 +564,7 @@
     "mute": "Mute",
     "next": "Next episode",
     "nextStarts": "Starts when this one ends.",
+    "noFile": "Not in Mediarr's media folders",
     "nowPlaying": "Playing now",
     "pause": "Pause",
     "play": "Play",
