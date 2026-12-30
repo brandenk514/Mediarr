@@ -172,6 +172,8 @@ async function harness(
   };
 }
 
+type Harness = Awaited<ReturnType<typeof harness>>;
+
 /** Notes a path and then writes it, the way the import does, while the disk
  * is slow to answer the note. A write that does not wait for the note gets
  * its time to land first, so it overtakes the note every time. */
@@ -683,6 +685,103 @@ describe('createLibraryFolderWatcher (#647)', () => {
       clearInterval(copying);
     }
     expect(h.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Arrived Movie (2026)']]);
+  });
+
+  describe('while a copy into another folder keeps running', () => {
+    /** A root folder with a copy that names its file faster than the quiet
+     * period ends, until the test stops it. */
+    async function whileCopying(run: (dir: string, h: Harness) => Promise<void>): Promise<void> {
+      const dir = await tempTree();
+      await mkdir(join(dir, 'Copying Movie (2026)'));
+      await mkdir(join(dir, 'Old Movie (2025)'));
+      const h = await harness({ quietMs: 60 });
+      h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+      await h.watcher.setEnabled(true);
+      const copy = () => h.watches.get(join(dir, 'Copying Movie (2026)'))?.emit('copy.mkv');
+      copy();
+      const copying = setInterval(copy, 10);
+      try {
+        await run(dir, h);
+      } finally {
+        clearInterval(copying);
+      }
+    }
+
+    it('scans a new folder that had its file before its watch', async () => {
+      await whileCopying(async (dir, h) => {
+        const film = join(dir, 'Arrived Movie (2026)');
+        await mkdir(film);
+        await writeFile(join(film, 'Arrived Movie (2026).mkv'), 'x');
+        // The only change there is: no watch saw the file arrive.
+        h.watches.get(dir)?.emit('Arrived Movie (2026)');
+        await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
+        // Once, however long the other copy still takes.
+        await settle();
+        expect(h.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Arrived Movie (2026)']]);
+        expect(h.trigger.scan).not.toHaveBeenCalled();
+      });
+    });
+
+    it('does not scan a new folder that is still being copied into', async () => {
+      await whileCopying(async (dir, h) => {
+        const film = join(dir, 'Arriving Movie (2026)');
+        await mkdir(join(film, 'Disc 1'), { recursive: true });
+        h.watches.get(dir)?.emit('Arriving Movie (2026)');
+        await waitFor(() => h.watches.has(join(film, 'Disc 1')));
+        const arriving = setInterval(() => h.watches.get(join(film, 'Disc 1'))?.emit('a.mkv'), 10);
+        try {
+          await settle();
+          await settle();
+          expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+        } finally {
+          clearInterval(arriving);
+        }
+        await waitFor(() =>
+          h.trigger.scanFolder.mock.calls.some((call) => call[1] === 'Arriving Movie (2026)'),
+        );
+        expect(h.trigger.scan).not.toHaveBeenCalled();
+      });
+    });
+
+    it('scans a renamed folder at once and the root folder after the copy', async () => {
+      let watched: Harness | undefined;
+      await whileCopying(async (dir, h) => {
+        watched = h;
+        await rename(join(dir, 'Old Movie (2025)'), join(dir, 'New Movie (2025)'));
+        h.watches.get(dir)?.emit('Old Movie (2025)');
+        h.watches.get(dir)?.emit('New Movie (2025)');
+        await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0);
+        await settle();
+        // The gone name needs the whole root folder, which holds the copy.
+        expect(h.trigger.scan).not.toHaveBeenCalled();
+      });
+      await waitFor(() => (watched?.trigger.scan.mock.calls.length ?? 0) > 0);
+      await settle();
+      expect(watched?.trigger.scan).toHaveBeenCalledOnce();
+      expect(watched?.trigger.scanFolder.mock.calls.map((call) => call[1])).toEqual([
+        'New Movie (2025)',
+        'Copying Movie (2026)',
+      ]);
+    });
+
+    it('keeps a folder of the import out of the scans', async () => {
+      let watched: Harness | undefined;
+      await whileCopying(async (dir, h) => {
+        watched = h;
+        const film = join(dir, 'Imported Movie (2026)');
+        await h.watcher.noteWrite(film);
+        await mkdir(film);
+        await writeFile(join(film, 'Imported Movie (2026).mkv'), 'x');
+        h.watches.get(dir)?.emit('Imported Movie (2026)');
+        await settle();
+        await settle();
+        expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+      });
+      await waitFor(() => (watched?.trigger.scanFolder.mock.calls.length ?? 0) > 0);
+      await settle();
+      expect(watched?.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Copying Movie (2026)']]);
+      expect(watched?.trigger.scan).not.toHaveBeenCalled();
+    });
   });
 
   it('finds a rename that happened before the watch above it was running', async () => {

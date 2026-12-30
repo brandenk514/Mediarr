@@ -1,6 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { PLAYBACK_SESSION_DTO, PLAYBACK_START_REQUEST } from '@mediarr/shared';
+import { PLAYBACK_NEXT_EPISODE_DTO, PLAYBACK_SESSION_DTO, PLAYBACK_START_REQUEST } from '@mediarr/shared';
 import type { SessionData } from '../auth/sessions.js';
 import type { Logger } from '../lib/logger.js';
 import {
@@ -81,6 +81,18 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
       // Nobody is left to end it, and a conversion would go on for minutes.
       if (res.destroyed) sessions.end(started.id, user.userId);
       else res.status(201).json(started);
+    } catch (error) {
+      respondError(req, res, next, error);
+    }
+  });
+
+  router.get('/episodes/:id/next', async (req, res, next) => {
+    try {
+      const user = signedIn(req, res);
+      if (user === null) return;
+      const id = ID_SCHEMA.safeParse(req.params.id);
+      if (!id.success) throw new PlaybackError(404, 'not_found');
+      res.json(PLAYBACK_NEXT_EPISODE_DTO.parse(await service.nextEpisode(id.data, user)));
     } catch (error) {
       respondError(req, res, next, error);
     }

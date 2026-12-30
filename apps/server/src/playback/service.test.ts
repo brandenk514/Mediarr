@@ -55,7 +55,7 @@ function setup({
   const sessions = createPlaybackSessions();
   const read = vi.fn(async ({ id }: { id: string }) => new Map(Object.entries(details)).get(id)!);
   const service = createPlaybackService({
-    store: { files: async () => files },
+    store: { files: async () => files, nextEpisode: async () => null },
     reader: { read, details: async (id) => new Map(Object.entries(details)).get(id) ?? null },
     access: {
       async resolve(path) {

@@ -46,6 +46,8 @@ export interface VideoState {
   isPlaying: boolean;
   /** Ran out of data for the moment. */
   isWaiting: boolean;
+  /** It played to its end, and nobody has gone back since. */
+  hasEnded: boolean;
   /** Null until it is known where the user stopped. */
   positionMs: number | null;
   durationMs: number | null;
@@ -106,6 +108,7 @@ export function createVideoPlayer(
     phase: 'loading',
     isPlaying: start.isPlaying ?? true,
     isWaiting: false,
+    hasEnded: false,
     positionMs: title.type === 'track' ? (start.positionMs ?? 0) : null,
     durationMs: null,
     quality: null,
@@ -476,7 +479,7 @@ export function createVideoPlayer(
       'play',
       () => {
         takeOver(pause);
-        if (isReady()) change({ isPlaying: true });
+        if (isReady()) change({ isPlaying: true, hasEnded: false });
       },
     ],
     [
@@ -487,6 +490,13 @@ export function createVideoPlayer(
         if (!isReady()) return;
         change({ isPlaying: false });
         void save();
+      },
+    ],
+    [
+      video,
+      'ended',
+      () => {
+        if (isReady()) change({ hasEnded: true });
       },
     ],
     [
@@ -584,7 +594,7 @@ export function createVideoPlayer(
 
   function seek(positionMs: number): void {
     const target = Math.min(Math.max(positionMs, 0), state.durationMs ?? Infinity);
-    change({ positionMs: Math.round(target) });
+    change({ positionMs: Math.round(target), hasEnded: false });
     const isConversion = (session?.conversion ?? null) !== null;
     if (isConversion && !(isReady() && hasLoaded(target))) moveSoon();
     else if (isReady()) video.currentTime = (target - offsetMs()) / 1000;

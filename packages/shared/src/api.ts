@@ -4289,6 +4289,18 @@ export const PROGRESS_EPISODE_DTO = z.object({
 });
 export type ProgressEpisodeDto = z.infer<typeof PROGRESS_EPISODE_DTO>;
 
+/** GET /playback/episodes/:id/next: what the player goes on with (issue #612). */
+export const PLAYBACK_NEXT_EPISODE_DTO = z.object({
+  /**
+   * The next one that can play, also when it was played before. Null after the
+   * last one, and after a special: those are not part of the order.
+   */
+  episode: PROGRESS_EPISODE_DTO.nullable(),
+  /** How many episodes in between have no file that can play. */
+  skipped: z.number().int(),
+});
+export type PlaybackNextEpisodeDto = z.infer<typeof PLAYBACK_NEXT_EPISODE_DTO>;
+
 /** GET /progress/series/:id */
 export const PROGRESS_SERIES_DTO = z.object({
   notInterested: z.boolean(),

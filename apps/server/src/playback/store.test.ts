@@ -1,4 +1,5 @@
 /** Which file belongs to a title is decided in SQL, so this needs Postgres, as in CI. */
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schema } from '@mediarr/db';
 import { createMusicLibraryStore } from '@mediarr/module-music';
@@ -82,5 +83,80 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
     const [movie] = await database.db.insert(schema.movies).values({ title: 'None' }).returning();
     await expect(store.files('movie', movie!.id)).resolves.toEqual([]);
     await expect(store.files('movie', '00000000-0000-4000-8000-000000000001')).resolves.toBeNull();
+  });
+
+  describe('the next episode (#612)', () => {
+    /** `{ 1: ['1', '!2'] }` is season 1, whose second episode has no file. */
+    async function show(seasons: Record<number, string[]>) {
+      const { db } = database;
+      const [series] = await db.insert(schema.tvSeries).values({ title: 'Show' }).returning();
+      const [folder] = await db
+        .insert(schema.rootFolders)
+        .values({ moduleId: 'tv', path: `/${series!.id}` })
+        .returning();
+      const ids = new Map<string, string>();
+      for (const [seasonNumber, episodes] of Object.entries(seasons)) {
+        const [season] = await db
+          .insert(schema.tvSeasons)
+          .values({ seriesId: series!.id, seasonNumber: Number(seasonNumber) })
+          .returning();
+        for (const text of episodes) {
+          const [mark, episodeNumber = ''] = /^([!?]?)(.*)$/.exec(text)!.slice(1);
+          const values = { rootFolderId: folder!.id, module: 'tv' as const, ...FACTS };
+          const path = `${seasonNumber}x${episodeNumber}`;
+          const goneAt = mark === '?' ? new Date() : null;
+          const files =
+            mark === '!'
+              ? []
+              : await db.insert(schema.libraryFiles).values({ ...values, path, goneAt }).returning();
+          const [episode] = await db
+            .insert(schema.tvEpisodes)
+            .values({ seasonId: season!.id, episodeNumber, libraryFileId: files[0]?.id ?? null })
+            .returning();
+          ids.set(path, episode!.id);
+        }
+      }
+      const id = (name: string) => ids.get(name)!;
+      return {
+        id,
+        /** Such as `2x1`, and how many it skips. */
+        async after(name: string) {
+          const next = await createPlaybackStore(db).nextEpisode(id(name));
+          const { episode, skipped } = next!;
+          return [episode && `${episode.seasonNumber}x${episode.episodeNumber}`, skipped];
+        },
+      };
+    }
+
+    it('goes by number and across seasons, without the specials', async () => {
+      const { after } = await show({ 2: ['1'], 0: ['1', '2'], 1: ['10', '2', '1', '3-4'] });
+      expect(await after('1x1')).toEqual(['1x2', 0]);
+      expect(await after('1x2')).toEqual(['1x3-4', 0]);
+      expect(await after('1x3-4')).toEqual(['1x10', 0]);
+      expect(await after('1x10')).toEqual(['2x1', 0]);
+      expect(await after('2x1')).toEqual([null, 0]);
+      expect(await after('0x1')).toEqual([null, 0]);
+    });
+
+    it('skips and counts those without a file, or whose file is gone', async () => {
+      const { after } = await show({ 1: ['1', '!2', '?3'], 2: ['!1', '2', '!3'] });
+      expect(await after('1x1')).toEqual(['2x2', 3]);
+      expect(await after('2x2')).toEqual([null, 0]);
+    });
+
+    it('takes the episodes of one file as one', async () => {
+      const { id, after } = await show({ 1: ['1', '2', '3'] });
+      const first = await createPlaybackStore(database.db).files('episode', id('1x1'));
+      await database.db
+        .update(schema.tvEpisodes)
+        .set({ libraryFileId: first![0]!.id })
+        .where(eq(schema.tvEpisodes.id, id('1x2')));
+      expect(await after('1x1')).toEqual(['1x3', 0]);
+    });
+
+    it('knows no episode by the id of something else', async () => {
+      const store = createPlaybackStore(database.db);
+      await expect(store.nextEpisode('00000000-0000-4000-8000-000000000001')).resolves.toBeNull();
+    });
   });
 });

@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type {
+  ProgressEpisodeDto,
   ProgressSeriesDto,
+  TvSeasonSummaryDto,
   TvSeriesSeasonEpisodeDto,
   TvSeriesSummaryDto,
 } from '@mediarr/shared';
@@ -18,20 +20,33 @@ import { ProgressTrack } from '../components/ProgressBar';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { api } from '../lib/api';
 import { dateText } from '../lib/dates';
-import { episodeToMark, usePlayedButton } from '../lib/marks';
+import { episodeToMark, seasonToMark, usePlayedButton } from '../lib/marks';
 import { qualityBadgeText } from '../lib/media-helpers';
 import { timeLeftText } from '../lib/play-time';
+import { useIsCovered } from '../lib/pop-up';
 
 /** How many episodes show at first, and how many more are not worth a button. */
 const FIRST_EPISODES = 10;
 const FEW_MORE = 3;
 
-/** What the user watched of a series; undefined until it is known. */
-export function useSeriesProgress(seriesId: string): ProgressSeriesDto | undefined {
+function useSeriesProgressQuery(seriesId: string) {
   return useQuery({
     queryKey: ['progress', 'series', seriesId],
     queryFn: () => api.seriesProgress(seriesId),
-  }).data;
+  });
+}
+
+/** What the user watched of a series; undefined until it is known. */
+export function useSeriesProgress(seriesId: string): ProgressSeriesDto | undefined {
+  return useSeriesProgressQuery(seriesId).data;
+}
+
+/** The specials come last. */
+export function seasonsInOrder({ seasons }: TvSeriesSummaryDto): TvSeasonSummaryDto[] {
+  return [
+    ...seasons.filter(({ seasonNumber }) => seasonNumber !== 0),
+    ...seasons.filter(({ seasonNumber }) => seasonNumber === 0),
+  ];
 }
 
 /** Whether the user is in the middle of an episode. */
@@ -40,12 +55,12 @@ export function isStarted(progress: ProgressSeriesDto | undefined, episodeId: st
   return state !== undefined && state.positionMs !== null;
 }
 
-function seasonName(t: TFunction, number: number): string {
+export function seasonName(t: TFunction, number: number): string {
   return number === 0 ? t('series.episodes.specials') : t('series.episodes.season', { number });
 }
 
 /** Where the episode stands, with its date and quality. */
-function episodeFacts(
+export function episodeFacts(
   t: TFunction,
   language: string,
   { state, airDate, quality }: TvSeriesSeasonEpisodeDto,
@@ -180,39 +195,121 @@ function EpisodeRow({
   );
 }
 
+/** Marks every episode of a season that has a file (#612). */
+function SeasonMark({
+  series,
+  seasonNumber,
+  episodes,
+}: {
+  series: TvSeriesSummaryDto;
+  seasonNumber: number;
+  episodes: TvSeriesSeasonEpisodeDto[];
+}) {
+  const { t } = useTranslation();
+  const progress = useSeriesProgress(series.id);
+  const states = new Map(progress?.episodes.map((state) => [state.episodeId, state]));
+  const withFile = episodes.filter(({ state }) => state === 'inLibrary');
+  const isDone = withFile.every(({ episodeId }) => {
+    const own = states.get(episodeId);
+    return own?.played === true && own.positionMs === null;
+  });
+  const played = usePlayedButton(
+    seasonToMark(series.id, seasonNumber),
+    { name: seasonName(t, seasonNumber), played: isDone, markId: `${series.id} ${seasonNumber}` },
+  );
+  if (progress === undefined || withFile.length === 0) return null;
+  return (
+    <Button {...played}>
+      <CheckIcon />
+      {isDone ? t('marks.markSeasonUnplayed') : t('marks.markSeasonPlayed')}
+    </Button>
+  );
+}
+
+/** A long season shows a few at first: its start, or where the user is. */
 function SeasonEpisodes({
   episodes,
   series,
+  currentId,
 }: {
   episodes: TvSeriesSeasonEpisodeDto[];
   series: TvSeriesSummaryDto;
+  /** The episode that must be among them, if it is one of this season. */
+  currentId: string | null;
 }) {
   const { t } = useTranslation();
-  const [showsAll, setShowsAll] = useState(false);
+  const [showsEarlier, setShowsEarlier] = useState(false);
+  const [showsMore, setShowsMore] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
-  const isLong = episodes.length > FIRST_EPISODES + FEW_MORE;
+  const toFocus = useRef<number | null>(null);
+
+  const { length } = episodes;
+  const current = episodes.findIndex(({ episodeId }) => episodeId === currentId);
+  // Stays as it is while the user goes on to other episodes.
+  const [start] = useState(() =>
+    length > FIRST_EPISODES + FEW_MORE && current >= FIRST_EPISODES
+      ? Math.min(current - 1, length - FIRST_EPISODES)
+      : 0,
+  );
+  const from = showsEarlier ? 0 : current === -1 ? start : Math.min(start, current);
+  const shortEnd = Math.max(start + FIRST_EPISODES, current + 1);
+  const to = showsMore || length - shortEnd <= FEW_MORE ? length : shortEnd;
 
   // The button is gone after its click, so the first new episode takes the focus.
   useEffect(() => {
-    if (!showsAll) return;
-    const next = listRef.current?.children.item(FIRST_EPISODES);
+    if (toFocus.current === null) return;
+    const next = listRef.current?.children.item(toFocus.current);
+    toFocus.current = null;
     if (next instanceof HTMLElement) next.focus({ preventScroll: true });
-  }, [showsAll]);
+  }, [showsEarlier, showsMore]);
 
   return (
     <>
+      {from > 0 && (
+        <Button
+          className="w-full"
+          onClick={() => {
+            toFocus.current = 0;
+            setShowsEarlier(true);
+          }}
+        >
+          {t('series.episodes.showEarlier')}
+        </Button>
+      )}
       <ul ref={listRef}>
-        {(isLong && !showsAll ? episodes.slice(0, FIRST_EPISODES) : episodes).map((episode) => (
+        {episodes.slice(from, to).map((episode) => (
           <EpisodeRow key={episode.episodeId} episode={episode} series={series} />
         ))}
       </ul>
-      {isLong && !showsAll && (
-        <Button className="mt-3 w-full" onClick={() => setShowsAll(true)}>
+      {to < length && (
+        <Button
+          className="mt-3 w-full"
+          onClick={() => {
+            toFocus.current = to - from;
+            setShowsMore(true);
+          }}
+        >
           {t('series.episodes.showMore')}
         </Button>
       )}
     </>
   );
+}
+
+/**
+ * Where the user is in the series, for what the tab opens on (#612); undefined
+ * until that is known. It does not move when they mark episodes, only while they
+ * watch: the list must not change under their hands.
+ */
+function useOpenedOn(seriesId: string): { episode: ProgressEpisodeDto | null } | undefined {
+  const isCovered = useIsCovered();
+  const { data, failureCount } = useSeriesProgressQuery(seriesId);
+  const [opened, setOpened] = useState<{ episode: ProgressEpisodeDto | null }>();
+  const isKnown = data !== undefined || failureCount > 0;
+  const episode = data?.current ?? null;
+  const hasMoved = isCovered && episode !== null && episode.id !== opened?.episode?.id;
+  if (isKnown && (opened === undefined || hasMoved)) setOpened({ episode });
+  return opened;
 }
 
 /** The Episodes tab of a series (#590): one season at a time, loaded when it is picked. */
@@ -222,27 +319,33 @@ export function TvEpisodes({
   onPick,
 }: {
   series: TvSeriesSummaryDto;
-  /** The season the user chose; until then, the newest one shows. */
+  /** The season the user chose; until then, the one they are in shows, or else the newest. */
   picked: number | null;
   onPick: (seasonNumber: number) => void;
 }) {
   const { t } = useTranslation();
-  // The specials come last. Replacing a wrong match can remove the picked season.
-  const seasons = [
-    ...series.seasons.filter(({ seasonNumber }) => seasonNumber !== 0),
-    ...series.seasons.filter(({ seasonNumber }) => seasonNumber === 0),
-  ];
-  const season =
-    seasons.find(({ seasonNumber }) => seasonNumber === picked) ??
-    seasons.find(({ seasonNumber }) => seasonNumber === series.newestSeason);
+  const seasons = seasonsInOrder(series);
+  const opened = useOpenedOn(series.id);
+  const find = (number: number | null | undefined) =>
+    seasons.find(({ seasonNumber }) => seasonNumber === number);
+  // Replacing a wrong match can remove the picked season.
+  const season = find(picked) ?? find(opened?.episode?.seasonNumber) ?? find(series.newestSeason);
+  const isReady = picked !== null || opened !== undefined;
   const seasonNumber = season?.seasonNumber ?? 0;
   const query = useQuery({
     queryKey: ['tv', 'series', series.id, 'season', seasonNumber],
     queryFn: () => api.tvSeriesSeason(series.id, seasonNumber),
-    enabled: season !== undefined,
+    enabled: season !== undefined && isReady,
   });
 
   if (season === undefined) return <EmptyState>{t('series.episodes.empty')}</EmptyState>;
+  if (!isReady) {
+    return (
+      <div className="min-h-dvh">
+        <LoadingState>{t('series.episodes.loading')}</LoadingState>
+      </div>
+    );
+  }
 
   const counts = [t('series.episodes.count', { count: season.episodes })];
   if (season.missing > 0) counts.push(t('series.episodes.missingCount', { count: season.missing }));
@@ -250,21 +353,36 @@ export function TvEpisodes({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <CompactSelect
-          label={t('series.episodes.seasonPicker')}
-          value={seasonNumber}
-          onChange={(event) => onPick(Number(event.target.value))}
-        >
-          {seasons.map(({ seasonNumber: number }) => (
-            <option key={number} value={number}>
-              {seasonName(t, number)}
-            </option>
-          ))}
-        </CompactSelect>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <CompactSelect
+            label={t('series.episodes.seasonPicker')}
+            value={seasonNumber}
+            onChange={(event) => onPick(Number(event.target.value))}
+          >
+            {seasons.map(({ seasonNumber: number }) => (
+              <option key={number} value={number}>
+                {seasonName(t, number)}
+              </option>
+            ))}
+          </CompactSelect>
+          {query.data && (
+            <SeasonMark
+              key={seasonNumber}
+              series={series}
+              seasonNumber={seasonNumber}
+              episodes={query.data.episodes}
+            />
+          )}
+        </div>
         <p className="text-[15px] text-ink-muted">{counts.join(' · ')}</p>
       </div>
       {query.data ? (
-        <SeasonEpisodes key={seasonNumber} episodes={query.data.episodes} series={series} />
+        <SeasonEpisodes
+          key={seasonNumber}
+          episodes={query.data.episodes}
+          series={series}
+          currentId={opened?.episode?.id ?? null}
+        />
       ) : (
         // As tall as a screen, so that picking a season doesn't scroll the pop-up.
         <div className="min-h-dvh">

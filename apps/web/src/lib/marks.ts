@@ -57,6 +57,11 @@ export function episodeToMark(id: string): ProgressPlayedRequest['title'] {
   return { type: 'episode', id };
 }
 
+/** Every episode of a season that has a file. */
+export function seasonToMark(seriesId: string, seasonNumber: number): ProgressPlayedRequest['title'] {
+  return { type: 'series', id: seriesId, seasonNumber };
+}
+
 /** Marks a title as played, or a book as read; or takes that back. */
 export function usePlayedButton(
   title: ProgressPlayedRequest['title'],

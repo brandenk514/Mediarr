@@ -106,7 +106,10 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
 - **Video player (#608)**: `apps/web/src/pages/Watch.tsx` is the player,
   at `/watch/…` over the page it was opened from (`lib/watch.ts`), and
   `lib/video-player.ts` does the work: session, position, and starting over
-  after a lost connection. Link to it with `PlayLink`. Every player calls
+  after a lost connection. It stays open from one episode to the next (#612), and
+  with it full screen, speed and other choices kept in its state; what belongs to
+  one title goes by the title's id. `nextEpisode` of `playback/store.ts` says what
+  comes next. Link to the player with `PlayLink`. Every player calls
   `takeOver` of `lib/now-playing.ts` when it starts, so that only one plays.
 - **Music player (#613)**: `lib/audio-player.ts` is the queue. It plays each item
   with `createVideoPlayer` and loads the next one ahead in a second `<audio>`.

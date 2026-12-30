@@ -120,6 +120,7 @@ beforeEach(async () => {
               ...{ inode: '1', device: '1', gone: false },
             },
           ],
+          nextEpisode: async (id) => (id === TITLE ? { episode: null, skipped: 0 } : null),
         },
         reader: { read: async () => ({ details }), details: async () => ({ details }) },
         access,
@@ -319,6 +320,20 @@ describe('who may stream', () => {
     await closes(res);
     expect(res.complete).toBe(false);
     expect([401, 404]).toContain((await stream(streamUrl, cookie)).status);
+  });
+});
+
+describe('the next episode', () => {
+  it('is there for whoever may see the title', async () => {
+    const path = (id: string) => `/api/v1/playback/episodes/${id}/next`;
+    expect((await call('GET', path(TITLE))).status).toBe(401);
+    const { cookie } = await signIn();
+    const res = await call('GET', path(TITLE), cookie);
+    expect(await res.json()).toEqual({ episode: null, skipped: 0 });
+    expect((await call('GET', path(TITLE.replace(/1$/, '2')), cookie)).status).toBe(404);
+    expect((await call('GET', path('nonsense'), cookie)).status).toBe(404);
+    allowed = false;
+    expect((await call('GET', path(TITLE), cookie)).status).toBe(404);
   });
 });
 
