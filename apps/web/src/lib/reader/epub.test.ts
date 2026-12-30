@@ -36,13 +36,13 @@ describe('openEpub', () => {
   it('reads chapters that are not quite XML', () => {
     const book = openEpub(
       epubFixture({
-        'a.xhtml': xhtml('<p>caf&eacute;&nbsp;&mdash; R&amp;D &bogus;</p>'),
+        'a.xhtml': xhtml('<p>caf&eacute;&nbsp;&mdash; R&amp;D &bogus; 1 &LT; 2 &AMP; 3</p>'),
         'b.xhtml': '<html><body><p>one<br>two</body></html>',
         'c.xhtml': new Uint8Array([...'<?xml version="1.0" encoding="iso-8859-1"?><html xmlns="http://www.w3.org/1999/xhtml"><body>\u00e9</body></html>'].map((c) => c.charCodeAt(0))),
       }),
     );
     const text = (name: string) => book.document(`OEBPS/${name}`)!.documentElement.textContent;
-    expect(text('a.xhtml')).toBe('café\u00a0— R&D &bogus;');
+    expect(text('a.xhtml')).toBe('café\u00a0— R&D &bogus; 1 < 2 & 3');
     expect(text('b.xhtml')).toBe('onetwo');
     expect(text('c.xhtml')).toBe('é');
   });

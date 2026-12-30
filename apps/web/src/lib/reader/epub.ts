@@ -107,7 +107,7 @@ function replaceEntities(text: string): string {
       known.set(name, value);
     }
     // Unknown ones would make the whole chapter unreadable.
-    return value.replace('&', '&amp;');
+    return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
   });
 }
 

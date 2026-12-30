@@ -24,7 +24,7 @@ export function epubFixture(
         `<item id="i${index}" href="${encodeURI(name)}" media-type="${typeOf(name)}"${name === 'nav.xhtml' ? ' properties="nav"' : ''}/>`,
     )
     .join('')}</manifest><spine>${items
-    .map((name, index) => (/^nav\.|\.ncx$/.test(name) ? '' : `<itemref idref="i${index}"/>`))
+    .map((name, index) => (name === 'nav.xhtml' || name.endsWith('.ncx') ? '' : `<itemref idref="i${index}"/>`))
     .join('')}</spine></package>`;
   const all = {
     'META-INF/container.xml': CONTAINER,
