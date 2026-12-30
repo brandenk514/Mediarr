@@ -2724,9 +2724,8 @@ export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
  * An MCP set-artist-mbid outcome (#642): a tracked artist given its
  * MusicBrainz id in Mediarr — the id add_artist's title_conflict asks
  * for. `already_set` answers an artist that is identified already, with
- * the id it carries (set-when-null never overwrites, the same one-time
- * rule the sync backfill lives by); `musicbrainzMbid` is the id the artist
- * carries after the call either way.
+ * the id it carries (only a call that asks to replace it overwrites one);
+ * `musicbrainzMbid` is the id the artist carries after the call either way.
  */
 export const MCP_SET_ARTIST_MBID_RESPONSE = z.object({
   status: z.enum(['set', 'already_set']),
@@ -2804,6 +2803,8 @@ export const MUSIC_RELEASE_GROUP_SEARCH_HIT = z.object({
   firstReleaseYear: z.number().int().nullable(),
   /** The credited artist names, in MB order; empty when the answer omits them. */
   artistNames: z.array(z.string()),
+  /** The whole credit as MusicBrainz prints it, "Jay-Z & Kanye West"; null when omitted. */
+  artistCredit: z.string().nullable(),
   /** MB relevance score (0–100); null when the endpoint omits it. */
   score: z.number().int().nullable(),
 });

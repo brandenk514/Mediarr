@@ -1378,6 +1378,22 @@ describe('MCP music and books add tools (issue #219)', () => {
     );
   });
 
+  it('answers why MusicBrainz did not confirm the id (#714 review)', async () => {
+    const run = (setArtistMbid: () => Promise<SetArtistMbidOutcome>) =>
+      tool(addDeps({ setArtistMbid }), 'set_artist_mbid').run(
+        { artistId: ARTIST_ID, artistMbid: ARTIST_MBID, replace: true },
+        ADMIN_CTX,
+      );
+    expectToolError(
+      await run(async () => ({ status: 'unknown_mbid', musicbrainzMbid: ARTIST_MBID })),
+      'not_found',
+    );
+    expectToolError(
+      await run(() => Promise.reject(new MusicMetadataError('rate_limited'))),
+      'rate_limited',
+    );
+  });
+
   it('tracks a new author and answers the detail DTO with created: true', async () => {
     const addAuthor = vi.fn(async (): Promise<AddAuthorOutcome> => ({
       status: 'tracked',

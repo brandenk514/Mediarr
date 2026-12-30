@@ -90,14 +90,18 @@ export {
 export { linkImportedMusicFile, type ImportedMusicFileLink } from './import/link.js';
 export {
   createMusicIdentifyStore,
+  type MusicFolderAlbumRow,
   type MusicIdentifyStore,
+  type MusicNamedAlbumRow,
   type MusicTrackFileRow,
+  type MusicTrackHolderRow,
 } from './import/identify-store.js';
 export {
   createMusicIdentifier,
   type MusicFileEvidence,
   type MusicFileTags,
   type MusicIdentifyDeps,
+  type MusicIdentifyOptions,
   type MusicIdentifyOutcome,
 } from './import/identify.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';

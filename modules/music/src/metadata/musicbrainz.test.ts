@@ -398,6 +398,7 @@ describe('createMusicBrainzClient — searchReleaseGroups (#642)', () => {
         disambiguation: null,
         firstReleaseYear: 1991,
         artistNames: ['The Beatels'],
+        artistCredit: 'The Beatels',
         score: 100,
       },
       {
@@ -406,9 +407,28 @@ describe('createMusicBrainzClient — searchReleaseGroups (#642)', () => {
         disambiguation: null,
         firstReleaseYear: null,
         artistNames: [],
+        artistCredit: null,
         score: null,
       },
     ]);
+  });
+
+  it('answers a joint credit as MusicBrainz prints it, too', async () => {
+    const body = {
+      'release-groups': [
+        {
+          id: GROUP_MBID,
+          title: 'Watch the Throne',
+          'artist-credit': [{ name: 'JAY‐Z', joinphrase: ' & ' }, { name: 'Kanye West' }],
+        },
+      ],
+    };
+    const { impl } = fakeFetch([{ status: 200, body }]);
+    const [hit] = await client({ fetchImpl: impl }).searchReleaseGroups('x', 'y');
+    expect(hit).toMatchObject({
+      artistNames: ['JAY‐Z', 'Kanye West'],
+      artistCredit: 'JAY‐Z & Kanye West',
+    });
   });
 
   it('escapes quotes and backslashes inside each qualifier', async () => {

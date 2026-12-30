@@ -296,13 +296,19 @@ describe('MCP endpoint (issue #216)', () => {
       'trigger_regrade',
       'grab_release',
     ]);
+    // It can replace the id that is there (#714 review).
+    const DESTRUCTIVE_TOOLS = new Set(['set_artist_mbid']);
     for (const tool of tools.tools) {
       expect(tool.annotations).toEqual(
         READ_TOOLS.has(tool.name)
           ? { readOnlyHint: true }
           : NON_IDEMPOTENT_TOOLS.has(tool.name)
             ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
-            : { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+            : {
+                readOnlyHint: false,
+                destructiveHint: DESTRUCTIVE_TOOLS.has(tool.name),
+                idempotentHint: true,
+              },
       );
     }
     expect(
@@ -324,7 +330,7 @@ describe('MCP endpoint (issue #216)', () => {
       Object.keys(
         tools.tools.find((tool) => tool.name === 'set_artist_mbid')?.inputSchema?.properties ?? {},
       ),
-    ).toEqual(['artistId', 'artistMbid']);
+    ).toEqual(['artistId', 'artistMbid', 'replace']);
     expect(
       Object.keys(
         tools.tools.find((tool) => tool.name === 'set_monitored')?.inputSchema?.properties ?? {},

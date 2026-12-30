@@ -167,8 +167,11 @@ export async function startMetadataRefresh({
         // matches only — ahead of the date refresh, so an album matched
         // here gets its calendar date in the same run (the date sweep asks
         // for every matched album, the newly matched ones included).
+        // The daily run takes only its share of them (#714 review).
+        const isDaily = refreshCutoffDay(job) !== undefined;
         const backfill = await runMusicReleaseGroupBackfill(musicStore, musicMetadataProvider, {
           signal: shutdown.signal,
+          day: isDaily ? new Date() : undefined,
         });
         logger.info(backfill, 'Music release-group backfill completed');
         const summary = await runMusicMetadataRefresh(

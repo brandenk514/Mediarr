@@ -183,6 +183,9 @@ export function createLinkStoreDeps(
     linkAlbumMediaItem: () => unexpected('linkAlbumMediaItem'),
     backfillArtistMbid: () => unexpected('backfillArtistMbid'),
     backfillAlbumReleaseGroupId: () => unexpected('backfillAlbumReleaseGroupId'),
+    replaceArtistMbid: () => unexpected('replaceArtistMbid'),
+    findLinkedTracks: () => unexpected('findLinkedTracks'),
+    linkTrackItem: () => unexpected('linkTrackItem'),
     findArtistByMbid: () => unexpected('findArtistByMbid'),
     findArtistByName: async (name: string) => {
       const match = (seed.artists ?? []).find((artist) => artist.name === name);

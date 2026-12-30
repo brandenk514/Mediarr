@@ -101,6 +101,7 @@ import type {
   AddMovieOutcome,
   AddRequestService,
   AddSeriesOutcome,
+  SetArtistMbidOutcome,
 } from './add-request.js';
 import type { McpManageService } from './manage.js';
 import { McpGrabError, type McpGrabService } from './grab.js';
@@ -419,6 +420,7 @@ const ADD_BOOK_INPUT = z.object({ workKey: WORK_KEY_SCHEMA });
 const SET_ARTIST_MBID_INPUT = z.object({
   artistId: LIBRARY_ID_SCHEMA,
   artistMbid: ARTIST_MBID_SCHEMA,
+  replace: z.boolean().optional(),
 });
 
 // The entity kinds set_monitored covers (#220) — the six the REST API
@@ -882,22 +884,36 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'Give a tracked music artist its MusicBrainz id in Mediarr (#642): the id add_artist\'s ' +
         'title_conflict asks for, and what links the artist to its provider. Admin tokens only. ' +
         'The artistId is the library row search_library answers; the artistMbid is the MBID ' +
-        'search_metadata returns. Set-when-null: an artist identified already keeps its id and ' +
-        'answers already_set with the id it carries. Answers artist_not_found when no artist ' +
-        'carries that library id, mbid_conflict when another artist holds the MusicBrainz id. ' +
+        'search_metadata returns. An artist identified already keeps its id and answers ' +
+        'already_set with the id it carries; pass replace: true only when the user confirms that ' +
+        'this id is wrong. Answers artist_not_found when no artist carries that library id, ' +
+        'not_found when MusicBrainz has no artist with the MBID, mbid_conflict when another ' +
+        'artist holds it. ' +
         'After a set, add_artist the same MBID: the artist answers tracked, and the albums it ' +
         'lacks are added and downloaded.',
       inputSchema: SET_ARTIST_MBID_INPUT.shape,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      // `replace` overwrites the id that is there.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       run: async (args, ctx) => {
         if (ctx?.role !== 'admin') {
           return toolError('forbidden');
         }
         const input = SET_ARTIST_MBID_INPUT.parse(args);
-        const outcome = await deps.addRequest.setArtistMbid(input);
+        let outcome: SetArtistMbidOutcome;
+        try {
+          outcome = await deps.addRequest.setArtistMbid(input);
+        } catch (error) {
+          const reason = metadataToolError(error);
+          if (reason !== null) {
+            return toolError(reason);
+          }
+          throw error;
+        }
         switch (outcome.status) {
           case 'not_found':
             return toolError('artist_not_found');
+          case 'unknown_mbid':
+            return toolError('not_found');
           case 'conflict':
             return toolError('mbid_conflict');
           case 'set':

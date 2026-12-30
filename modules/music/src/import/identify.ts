@@ -3,13 +3,16 @@ import {
   type LibraryFileCandidates,
   type LibraryFileReason,
 } from '@mediarr/shared';
+import { readsLike } from '../matching.js';
+import { isBetterQuality } from '../quality/grade.js';
 import {
   discFolderNumber,
+  indexLooseTrackNumbers,
   musicFolderKey,
   parseMusicQuality,
   parseMusicTrackPath,
 } from './filename.js';
-import type { MusicIdentifyStore } from './identify-store.js';
+import type { MusicIdentifyStore, MusicNamedAlbumRow } from './identify-store.js';
 import { resolveByTitle } from './link.js';
 import type { MusicAlbumRow } from './store.js';
 
@@ -35,11 +38,13 @@ import type { MusicAlbumRow } from './store.js';
  * The folder rule: the files of one folder, along with its disc subfolders,
  * are one album unless the tags clearly say otherwise. A per-run memory —
  * the TV identifier's pattern (#641) — remembers each album folder's
- * resolved album, keyed by the folder with any trailing disc folder
- * stripped, so "Artist/Album/Disc 1" and "Artist/Album/Disc 2" are one
- * unit. The memory supplies the album identity to files that lack their
- * own album claim; a file whose tags claim a different album resolves on
- * its own claim, and the memory keeps the folder's first resolution.
+ * albums, keyed by the folder with any trailing disc folder stripped, so
+ * "Artist/Album/Disc 1" and "Artist/Album/Disc 2" are one unit. It starts
+ * with what the library already links there, so a later run knows the folder
+ * too. The memory supplies the album to files whose tags name none; a file
+ * whose tags claim another album, artist or release group than any the
+ * folder holds resolves on its own claim, because a flat folder can hold
+ * several albums (#714 review).
  *
  * Compilations go under "Various Artists" rather than one artist per
  * track: the compilation tag or an album-artist that reads like the name
@@ -64,11 +69,18 @@ export interface MusicFileTags {
   albumArtist: string | null;
   /** As written: a year, or a full date. The rules read the leading year. */
   date: string | null;
+  /**
+   * When the album first came out, where a reissue says so: the year a tracked
+   * album carries, while `date` is the reissue's own (#714 review).
+   */
+  originalDate: string | null;
   track: number | null;
   disc: number | null;
   compilation: boolean;
   musicBrainz: {
     releaseGroup: string | null;
+    /** The edition's id: a synced row can hold it in the release group's place (#173). */
+    release: string | null;
     /** The track artists' ids, in tag order. */
     artists: string[];
     /** The album artists' ids, in tag order; the first is the album's identity. */
@@ -95,11 +107,28 @@ export interface MusicFileEvidence {
  */
 export type MusicIdentifyOutcome =
   | { outcome: 'linked'; albumId: string; created: boolean }
+  /**
+   * The track has a file that is at least as good (#714 review). Music has no
+   * table for the other copies: no track points at this one, so the store
+   * lists it again, and it takes the track once that file is gone (TV's rule).
+   */
+  | { outcome: 'version'; albumId: string }
+  /** Only when the caller said it can come back: see MusicIdentifyOptions. */
+  | { outcome: 'later' }
   | {
       outcome: 'unidentified';
       reason: Extract<LibraryFileReason, 'no_clear_match'>;
       candidates: LibraryFileCandidates;
     };
+
+export interface MusicIdentifyOptions {
+  /**
+   * The caller asks again, at the end of the run, for a file that is answered
+   * with `later`: one whose tags name no album, in a folder that has none yet.
+   * The files after it may name the folder's album (#714 review).
+   */
+  canComeBack?: boolean;
+}
 
 export interface MusicIdentifyDeps {
   store: MusicIdentifyStore;
@@ -116,10 +145,24 @@ const VARIOUS_ARTISTS = 'Various Artists';
 /** The folded form the album-artist comparison matches against. */
 const FOLDED_VARIOUS_ARTISTS = foldTitle(VARIOUS_ARTISTS);
 
-/** What the rules settled a file's album to, for the folder's memory. */
+/** One album of a folder, with the names its row and its files know it by. */
 interface AlbumMemory {
   albumId: string;
-  foldedTitle: string;
+  titles: string[];
+  artistNames: string[];
+  releaseGroupId: string | null;
+}
+
+function toMemory(
+  album: MusicNamedAlbumRow,
+  claimed?: { album: string; artistName: string | null },
+): AlbumMemory {
+  return {
+    albumId: album.albumId,
+    titles: claimed === undefined ? [album.title] : [album.title, claimed.album],
+    artistNames: [album.artistName, claimed?.artistName ?? null].filter((name) => name !== null),
+    releaseGroupId: album.releaseGroupId,
+  };
 }
 
 function firstText(...values: Array<string | null | undefined>): string | null {
@@ -137,7 +180,8 @@ function parseYear(date: string | null): number | null {
     return null;
   }
   const match = /^(\d{4})/.exec(date.trim());
-  return match === null ? null : Number(match[1]);
+  // Some taggers write 0000 for a year they do not know.
+  return match === null ? null : Number(match[1]) || null;
 }
 
 /**
@@ -146,7 +190,10 @@ function parseYear(date: string | null): number | null {
  * parser skips a disc folder under the same depth rule (#642).
  */
 function albumFolderOf(filePath: string): string {
-  const folder = musicFolderKey(filePath);
+  return withoutDiscFolder(musicFolderKey(filePath));
+}
+
+function withoutDiscFolder(folder: string): string {
   if (folder === '') {
     return '';
   }
@@ -161,14 +208,42 @@ function albumFolderOf(filePath: string): string {
 /** What a file's tags and path together claim about its album, artist and track. */
 interface MusicIdentity {
   album: string | null;
+  /** Whether the tags name the album; without that, the folder's album goes first. */
+  isAlbumTagged: boolean;
+  /** The album's name as the path gives it, for the folder rule. */
+  pathAlbum: string | null;
   artistName: string | null;
+  /** Who the tags name: the album's artist, or only the track's. */
+  albumArtist: string | null;
+  trackArtist: string | null;
+  pathArtist: string | null;
   artistMbid: string | null;
   title: string | null;
-  year: number | null;
+  /** Every year the file is known by, the album's own first. */
+  years: number[];
   track: number | null;
   disc: number | null;
   compilation: boolean;
   releaseGroupId: string | null;
+  releaseId: string | null;
+}
+
+/**
+ * The MusicBrainz id of the artist that `artistName` names (#714 review). A
+ * track artist's id belongs to the album's artist only when both are the same
+ * name, and one id out of several names one of them, not the whole credit.
+ */
+function readArtistMbid(tags: MusicFileTags | null): string | null {
+  if (tags === null) {
+    return null;
+  }
+  const { albumArtists, artists } = tags.musicBrainz;
+  if (albumArtists.length > 0) {
+    return albumArtists.length === 1 ? (albumArtists[0] ?? null) : null;
+  }
+  const isAlbumsArtist =
+    tags.artist !== null && (tags.albumArtist === null || readsLike(tags.albumArtist, tags.artist));
+  return isAlbumsArtist && artists.length === 1 ? (artists[0] ?? null) : null;
 }
 
 /**
@@ -177,19 +252,31 @@ interface MusicIdentity {
  * engine attributes with), so a file the engine placed and a file the
  * scanner found are read the same way.
  */
-function readIdentity(evidence: MusicFileEvidence): MusicIdentity {
+function readIdentity(
+  evidence: MusicFileEvidence,
+  folderNumbers: ReadonlySet<number> | undefined,
+): MusicIdentity {
   const tags = evidence.tags;
-  const path = parseMusicTrackPath(evidence.filePath);
+  const path = parseMusicTrackPath(evidence.filePath, { folderNumbers });
+  const albumTag = firstText(tags?.album);
+  const years = [
+    parseYear(tags?.originalDate ?? null),
+    parseYear(tags?.date ?? null),
+    path.albumYear,
+  ].filter((year) => year !== null);
   return {
-    album: firstText(tags?.album, path.album),
+    album: albumTag ?? path.album,
+    isAlbumTagged: albumTag !== null,
+    pathAlbum: path.album,
     // The album artist is the album's identity; the track artist fills only
     // a single-artist file that carries no album-artist tag.
     artistName: firstText(tags?.albumArtist, tags?.artist, path.artist),
-    // The album artists' id leads — it is the album's identity, not the
-    // track's.
-    artistMbid: tags?.musicBrainz.albumArtists[0] ?? tags?.musicBrainz.artists[0] ?? null,
+    albumArtist: firstText(tags?.albumArtist),
+    trackArtist: firstText(tags?.artist),
+    pathArtist: path.artist,
+    artistMbid: readArtistMbid(tags),
     title: firstText(tags?.title, path.title),
-    year: parseYear(tags?.date ?? null) ?? path.albumYear,
+    years: [...new Set(years)],
     track: tags?.track ?? path.trackNumber,
     disc: tags?.disc ?? path.discNumber,
     // The compilation signal, or an album-artist that reads like the name.
@@ -197,7 +284,55 @@ function readIdentity(evidence: MusicFileEvidence): MusicIdentity {
       tags?.compilation === true ||
       foldTitle(tags?.albumArtist ?? '') === FOLDED_VARIOUS_ARTISTS,
     releaseGroupId: tags?.musicBrainz.releaseGroup ?? null,
+    releaseId: tags?.musicBrainz.release ?? null,
   };
+}
+
+/** Whether the row's release group is another one than the file's tags name (#276). */
+function isOtherReleaseGroup(
+  row: { releaseGroupId: string | null },
+  identity: MusicIdentity,
+): boolean {
+  return (
+    identity.releaseGroupId !== null &&
+    row.releaseGroupId !== null &&
+    row.releaseGroupId !== identity.releaseGroupId &&
+    row.releaseGroupId !== identity.releaseId
+  );
+}
+
+/**
+ * Whether a file belongs to an album its folder already holds (#642, #714
+ * review). A flat folder can hold several albums, two of them with one title,
+ * so the artist and the release group must not say otherwise. The artist of a
+ * track is a weak sign: guests are normal. It counts only where the path
+ * vouches for neither the album nor its artist.
+ */
+function belongsTo(memory: AlbumMemory, identity: MusicIdentity): boolean {
+  if (identity.releaseGroupId !== null && memory.releaseGroupId === identity.releaseGroupId) {
+    return true;
+  }
+  if (isOtherReleaseGroup(memory, identity)) {
+    return false;
+  }
+  const isTitle = (name: string | null) =>
+    name !== null && memory.titles.some((title) => readsLike(title, name));
+  const isArtist = (name: string | null) =>
+    name !== null && memory.artistNames.some((artist) => readsLike(artist, name));
+  if (identity.isAlbumTagged && !isTitle(identity.album)) {
+    return false;
+  }
+  const isCompilation = isArtist(VARIOUS_ARTISTS);
+  if (identity.compilation) {
+    return isCompilation;
+  }
+  if (identity.albumArtist !== null) {
+    return isArtist(identity.albumArtist);
+  }
+  if (identity.trackArtist === null || isCompilation) {
+    return true;
+  }
+  return isArtist(identity.trackArtist) || isArtist(identity.pathArtist) || isTitle(identity.pathAlbum);
 }
 
 /** The guesses an ambiguous tracked match leaves for #645's person (#642). */
@@ -212,8 +347,10 @@ function trackedCandidates(rows: readonly MusicAlbumRow[]): LibraryFileCandidate
 }
 
 type AlbumSettlement =
-  | { kind: 'settled'; albumId: string; created: boolean }
+  | { kind: 'settled'; album: MusicNamedAlbumRow; created: boolean }
   | { kind: 'ambiguous'; rows: MusicAlbumRow[] };
+
+type AlbumArtist = { id: string; name: string };
 
 /**
  * The artist a file's album belongs to (#642), in the order the identity
@@ -226,8 +363,9 @@ type AlbumSettlement =
  *   file's artist, found or created with it. A name the library spells
  *   differently still finds its row, and the id rides on it (set-when-null
  *   backfill); an id no row holds yet births the row with it.
- * - A name alone finds its row — exact, or the placed form a path-safe
- *   match reads ("AC DC" for "AC/DC") — or births the row.
+ * - A name alone finds its row — exact, the placed form a path-safe match
+ *   reads ("AC DC" for "AC/DC"), or the only one that reads like it
+ *   ("Guns N’ Roses") — or births the row.
  *
  * Null when there is no name to find or create by: a file with an id but no
  * name anywhere is recorded unidentified, never guessed into a new artist.
@@ -235,9 +373,9 @@ type AlbumSettlement =
 async function resolveArtist(
   store: MusicIdentifyStore,
   identity: MusicIdentity,
-): Promise<{ id: string } | null> {
+): Promise<AlbumArtist | null> {
   if (identity.compilation) {
-    const va = await store.findArtistByName(VARIOUS_ARTISTS);
+    const va = await store.findArtistByName(VARIOUS_ARTISTS, null);
     return va ?? store.createArtist({ name: VARIOUS_ARTISTS, artistMbid: null });
   }
   if (identity.artistMbid !== null) {
@@ -248,7 +386,7 @@ async function resolveArtist(
     if (identity.artistName === null) {
       return null;
     }
-    const byName = await store.findArtistByName(identity.artistName);
+    const byName = await store.findArtistByName(identity.artistName, identity.artistMbid);
     if (byName !== null) {
       await store.backfillArtistMbid(byName.id, identity.artistMbid);
       return byName;
@@ -258,21 +396,34 @@ async function resolveArtist(
   if (identity.artistName === null) {
     return null;
   }
-  const byName = await store.findArtistByName(identity.artistName);
+  const byName = await store.findArtistByName(identity.artistName, null);
   return byName ?? store.createArtist({ name: identity.artistName, artistMbid: null });
 }
 
+/** resolveByTitle for a file known by several years: the first that settles it. */
+function resolveByYears(matches: MusicAlbumRow[], years: readonly number[]): string | null {
+  if (years.length === 0) {
+    return resolveByTitle(matches, null);
+  }
+  for (const year of years) {
+    const resolved = resolveByTitle(matches, year);
+    if (resolved !== null) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
 /**
- * The album a file's artist claims (#642), by the engine's rules (#276):
- * the release-group id the tags carry is identity — the album that holds it
- * is the file's album, found or born with it. Before any create, the rows
- * already tracked are looked up (the books rule, #643): a second folder of
- * the same album finds the row the first folder's files created instead of
- * duplicating it, and a tracked row that lacks the tag's id yet is the
- * match gets the id backfilled (set-when-null). Several title-equal rows
- * under one artist are the engine's own tie — the known year breaks it, a
- * tie that survives is ambiguity the file is recorded with, and #645's
- * person chooses; it is never created alongside.
+ * The album a file's artist claims (#642), by the engine's rules (#276).
+ * Before any create, the rows already tracked are looked up (the books rule,
+ * #643): a second folder of the same album finds the row the first folder's
+ * files created instead of duplicating it, and a tracked row that lacks the
+ * tag's release-group id gets it (set-when-null). A row with another release
+ * group is another album, whatever its title. Several title-equal rows under
+ * one artist are the engine's own tie — the known years break it, a tie that
+ * survives is ambiguity the file is recorded with, and #645's person chooses;
+ * it is never created alongside.
  *
  * The album claim arrives as its own parameter: the caller has settled it
  * (the rules' step 3), and the function never creates an album for a file
@@ -280,70 +431,76 @@ async function resolveArtist(
  */
 async function resolveAlbum(
   store: MusicIdentifyStore,
-  artistId: string,
+  artist: AlbumArtist,
   album: string,
   identity: MusicIdentity,
 ): Promise<AlbumSettlement> {
-  if (identity.releaseGroupId !== null) {
-    const byGroup = await store.findAlbumByReleaseGroupId(identity.releaseGroupId);
-    if (byGroup !== null) {
-      return { kind: 'settled', albumId: byGroup.id, created: false };
+  const matches = (await store.findAlbumsByTitle(artist.id, album)).filter(
+    (row) => !isOtherReleaseGroup(row, identity),
+  );
+  const resolved = resolveByYears(matches, identity.years);
+  const row = matches.find((match) => match.id === resolved);
+  if (row !== undefined) {
+    if (identity.releaseGroupId !== null && row.releaseGroupId === null) {
+      await store.backfillAlbumReleaseGroupId(row.id, identity.releaseGroupId);
     }
-    // Look before creating: a tracked album of the same artist and title
-    // without the id yet is this album, and the tag's id rides the row
-    // that was already there.
-    const matches = await store.findAlbumsByTitle(artistId, album);
-    const resolved = resolveByTitle(matches, identity.year);
-    if (resolved !== null) {
-      await store.backfillAlbumReleaseGroupId(resolved, identity.releaseGroupId);
-      return { kind: 'settled', albumId: resolved, created: false };
-    }
-    if (matches.length > 1) {
-      return { kind: 'ambiguous', rows: matches };
-    }
-    const created = await store.createAlbum({
-      artistId,
-      title: album,
-      year: identity.year,
-      releaseGroupId: identity.releaseGroupId,
-    });
-    return { kind: 'settled', albumId: created.id, created: true };
-  }
-  const matches = await store.findAlbumsByTitle(artistId, album);
-  const resolved = resolveByTitle(matches, identity.year);
-  if (resolved !== null) {
-    return { kind: 'settled', albumId: resolved, created: false };
+    return {
+      kind: 'settled',
+      album: {
+        albumId: row.id,
+        title: row.title,
+        artistName: artist.name,
+        releaseGroupId: row.releaseGroupId ?? identity.releaseGroupId,
+      },
+      created: false,
+    };
   }
   if (matches.length > 1) {
     return { kind: 'ambiguous', rows: matches };
   }
   const created = await store.createAlbum({
-    artistId,
+    artistId: artist.id,
     title: album,
-    year: identity.year,
-    releaseGroupId: null,
+    year: identity.years[0] ?? null,
+    releaseGroupId: identity.releaseGroupId,
   });
-  return { kind: 'settled', albumId: created.id, created: true };
+  return {
+    kind: 'settled',
+    album: {
+      albumId: created.id,
+      title: album,
+      artistName: artist.name,
+      releaseGroupId: identity.releaseGroupId,
+    },
+    created: true,
+  };
 }
 
 /**
- * The music identifier (#642), made per run: it remembers each album
- * folder's resolved album, the way the TV identifier remembers each folder's
- * series (#641), so one album's files settle once per run — the second file
- * of an album folder links without re-resolving, and the disc subfolders of
- * one album are one unit. The memory holds the folder's first resolution:
- * a file whose tags claim a different album resolves on its own claim and
- * leaves the memory alone ("unless the tags clearly say otherwise" is a
- * per-file rule, not a re-resolve).
+ * The music identifier (#642), made per run: it remembers the albums of each
+ * album folder, the way the TV identifier remembers each folder's series
+ * (#641), so one album's files settle once per run — the second file of an
+ * album folder links without re-resolving, and the disc subfolders of one
+ * album are one unit. A file whose tags claim an album the folder does not
+ * hold yet resolves on its own claim and adds to it; a file whose tags claim
+ * none takes the folder's first.
  */
 export function createMusicIdentifier(
   deps: MusicIdentifyDeps,
-): (evidence: MusicFileEvidence) => Promise<MusicIdentifyOutcome> {
-  const resolvedFolders = new Map<string, AlbumMemory>();
+): (
+  evidence: MusicFileEvidence,
+  options?: MusicIdentifyOptions,
+) => Promise<MusicIdentifyOutcome> {
+  const folders = new Map<string, AlbumMemory[]>();
+  /** The numbers the last asked folder's files start with: files come by folder. */
+  let numbered: { folder: string; numbers: ReadonlySet<number> | undefined } | null = null;
   const now = deps.now ?? (() => new Date());
-  return (evidence) => identifyFile(evidence);
+  return identifyFile;
 
-  async function identifyFile(evidence: MusicFileEvidence): Promise<MusicIdentifyOutcome> {
+  async function identifyFile(
+    evidence: MusicFileEvidence,
+    { canComeBack = false }: MusicIdentifyOptions = {},
+  ): Promise<MusicIdentifyOutcome> {
     const { store } = deps;
     // 1. A file already linked is step 1 (#642): the track row it points at
     // answers, and a sync-written row the path matches takes the file link —
@@ -371,72 +528,177 @@ export function createMusicIdentifier(
       return { outcome: 'linked', albumId: byPath.albumId, created: false };
     }
 
-    const identity = readIdentity(evidence);
+    const identity = readIdentity(evidence, await folderNumbers(evidence));
     const folder = albumFolderOf(evidence.filePath);
 
-    // 2. The folder's album, when this run already settled it: a file that
-    // carries no album claim of its own inherits the unit's album — the
-    // files of one folder are one album — and a file whose claim reads like
-    // it links straight to it. A claim the memory contradicts resolves on
-    // its own below ("unless the tags clearly say otherwise").
-    const memory = folder === '' ? undefined : resolvedFolders.get(folder);
-    if (
-      memory !== undefined &&
-      (identity.album === null || foldTitle(identity.album) === memory.foldedTitle)
-    ) {
-      return settleLink(evidence, memory.albumId, false, identity);
+    // 2. An album the folder already holds, in this run or an earlier one,
+    // when the file's own claims do not say otherwise.
+    const memories = await albumsOf(folder, evidence);
+    const memory = memories.find((album) => belongsTo(album, identity));
+    if (memory !== undefined) {
+      return store.transaction((tx) => settleLink(tx, evidence, memory.albumId, false, identity));
     }
 
-    // 3. No album claim anywhere and no settled unit: nothing to go on —
-    // recorded unidentified with no guesses, the way a nameless file is (#642).
-    if (identity.album === null) {
+    // 3. No album in the tags: the files after this one may still name the
+    // folder's. Without any claim there is nothing to go on — recorded
+    // unidentified with no guesses, the way a nameless file is (#642).
+    if (!identity.isAlbumTagged && canComeBack && folder !== '') {
+      return { outcome: 'later' };
+    }
+    const album = identity.album;
+    if (album === null) {
       return { outcome: 'unidentified', reason: 'no_clear_match', candidates: [] };
     }
 
-    // 4. The artist (#642): compilations under Various Artists, an id
-    // before a name, a name before a create.
-    const artist = await resolveArtist(store, identity);
-    if (artist === null) {
-      return { outcome: 'unidentified', reason: 'no_clear_match', candidates: [] };
-    }
-
-    // 5. The album: the engine's rules, the tag's id as identity, a look
-    // before any create.
-    const settlement = await resolveAlbum(store, artist.id, identity.album, identity);
-    if (settlement.kind === 'ambiguous') {
+    // One transaction (#714 review): a file whose row goes away meanwhile
+    // must not leave an album without tracks behind — that is a missing
+    // album, and it would be downloaded.
+    const { outcome, settled } = await store.transaction(async (tx) => {
+      const settlement = await findOrCreateAlbum(tx, album, identity);
+      if (settlement === null || settlement.kind === 'ambiguous') {
+        const answer: MusicIdentifyOutcome = {
+          outcome: 'unidentified',
+          reason: 'no_clear_match',
+          candidates: settlement === null ? [] : trackedCandidates(settlement.rows),
+        };
+        return { outcome: answer, settled: null };
+      }
       return {
-        outcome: 'unidentified',
-        reason: 'no_clear_match',
-        candidates: trackedCandidates(settlement.rows),
+        outcome: await settleLink(
+          tx,
+          evidence,
+          settlement.album.albumId,
+          settlement.created,
+          identity,
+        ),
+        settled: settlement.album,
       };
+    });
+    if (settled !== null) {
+      // Only now: the transaction may have failed.
+      const artistName = identity.compilation ? null : identity.artistName;
+      memories.push(toMemory(settled, { album, artistName }));
     }
-
-    // The folder's first resolution is its memory, and it stays.
-    if (folder !== '' && !resolvedFolders.has(folder)) {
-      resolvedFolders.set(folder, {
-        albumId: settlement.albumId,
-        foldedTitle: foldTitle(identity.album),
-      });
-    }
-    return settleLink(evidence, settlement.albumId, settlement.created, identity);
+    return outcome;
   }
 
+  /**
+   * 4. The album (#642): the release group the tags name is identity and goes
+   * first — an artist created before that lookup would stay behind without
+   * albums (#714 review). Then the artist, compilations under Various
+   * Artists, and the engine's rules under it. Null without an artist.
+   */
+  async function findOrCreateAlbum(
+    store: MusicIdentifyStore,
+    album: string,
+    identity: MusicIdentity,
+  ): Promise<AlbumSettlement | null> {
+    if (identity.releaseGroupId !== null) {
+      const byGroup = await store.findAlbumByReleaseGroupId(identity.releaseGroupId);
+      if (byGroup !== null) {
+        return { kind: 'settled', album: byGroup, created: false };
+      }
+    }
+    const artist = await resolveArtist(store, identity);
+    return artist === null ? null : resolveAlbum(store, artist, album, identity);
+  }
+
+  /** The folder's albums, starting with those the library links there already. */
+  async function albumsOf(folder: string, evidence: MusicFileEvidence): Promise<AlbumMemory[]> {
+    // The root folder itself is no album.
+    if (folder === '') {
+      return [];
+    }
+    // Two root folders can hold a folder of one name.
+    const root = evidence.absolutePath.slice(0, -evidence.filePath.length);
+    const key = `${root}${folder}`;
+    let memories = folders.get(key);
+    if (memories === undefined) {
+      const known = await deps.store.albumsUnderFolder({
+        libraryFileId: evidence.fileId,
+        folder,
+      });
+      memories = known
+        .filter((row) => withoutDiscFolder(row.folder) === folder)
+        .map((row) => toMemory(row));
+      folders.set(key, memories);
+    }
+    return memories;
+  }
+
+  /**
+   * What tells "10 Airbag" from "99 Problems": the numbers of the folder's
+   * other files, as the import engine asks for them. Only for a file whose
+   * tags have no number and whose name may start with one.
+   */
+  async function folderNumbers(
+    evidence: MusicFileEvidence,
+  ): Promise<ReadonlySet<number> | undefined> {
+    if (
+      (evidence.tags?.track ?? null) !== null ||
+      indexLooseTrackNumbers([evidence.filePath]).size === 0
+    ) {
+      return undefined;
+    }
+    const key = evidence.absolutePath.slice(0, evidence.absolutePath.lastIndexOf('/'));
+    if (numbered?.folder !== key) {
+      const paths = await deps.store.filesInFolder({
+        libraryFileId: evidence.fileId,
+        folder: evidence.filePath.slice(0, Math.max(evidence.filePath.lastIndexOf('/'), 0)),
+      });
+      const numbers = indexLooseTrackNumbers(paths).get(musicFolderKey(evidence.filePath));
+      numbered = { folder: key, numbers };
+    }
+    return numbered.numbers;
+  }
+
+  /**
+   * Puts the file on its track. Another file that is still there keeps the
+   * track unless this one is better (the movies rule, #640): the one that
+   * loses is a version. Two songs with one number — the discs of an album in
+   * folders that name none — are no versions of each other: the second is a
+   * track of its own, on no position (#714 review).
+   */
   async function settleLink(
+    store: MusicIdentifyStore,
     evidence: MusicFileEvidence,
     albumId: string,
     created: boolean,
     identity: MusicIdentity,
   ): Promise<MusicIdentifyOutcome> {
-    await deps.store.linkTrackFile({
+    const quality = parseMusicQuality(evidence.filePath);
+    // The schema's own default: a disc folder or tag names the disc, and
+    // a file that names none is on disc 1 — the engine's fallback (#160).
+    const discNumber = identity.disc ?? 1;
+    // Never guessed (#642): a track number the tags and the path both
+    // lack leaves the row keyed by its file link alone, on no position.
+    let trackNumber = identity.track;
+    const holder =
+      trackNumber === null ? null : await store.fileOfTrack({ albumId, discNumber, trackNumber });
+    if (holder !== null && holder.libraryFileId !== evidence.fileId) {
+      const isOtherSong =
+        holder.libraryFileId !== null &&
+        holder.title !== null &&
+        identity.title !== null &&
+        !readsLike(holder.title, identity.title);
+      if (isOtherSong) {
+        trackNumber = null;
+      } else if (
+        holder.libraryFileId === null
+          ? // Only the media server knows its file: an equal one is most
+            // likely this very file under the server's own path.
+            isBetterQuality(holder.quality, quality)
+          : !isBetterQuality(quality, holder.quality)
+      ) {
+        return { outcome: 'version', albumId };
+      }
+    }
+    await store.linkTrackFile({
       albumId,
-      // The schema's own default: a disc folder or tag names the disc, and
-      // a file that names none is on disc 1 — the engine's fallback (#160).
-      discNumber: identity.disc ?? 1,
-      // Never guessed (#642): a track number the tags and the path both
-      // lack leaves the row keyed by its file link alone, on no position.
-      trackNumber: identity.track,
+      discNumber,
+      trackNumber,
       title: identity.title,
-      quality: parseMusicQuality(evidence.filePath),
+      quality,
       // The row's file path is the absolute one, the convention the books
       // identify writes (#687 review).
       libraryFileId: evidence.fileId,
@@ -444,7 +706,7 @@ export function createMusicIdentifier(
     });
     // The first file link dates the album (#638/#639's rule); a later file
     // never re-dates it — the store's set-when-null keeps that promise.
-    await deps.store.setAlbumAddedDate(albumId, now());
+    await store.setAlbumAddedDate(albumId, now());
     return { outcome: 'linked', albumId, created };
   }
 }

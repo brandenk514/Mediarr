@@ -571,10 +571,11 @@ describe('runLibraryIdentify', () => {
       album: 'OK Computer',
       albumArtist: 'Radiohead',
       date: '1997',
+      originalDate: null,
       track: 1,
       disc: 1,
       compilation: false,
-      musicBrainz: { releaseGroup: null, artists: [], albumArtists: [] },
+      musicBrainz: { releaseGroup: null, release: null, artists: [], albumArtists: [] },
     };
     const seen: MusicFileEvidence[] = [];
     const summary = await runLibraryIdentify(
@@ -624,5 +625,30 @@ describe('runLibraryIdentify', () => {
     // (#687 review's rule, the music reader's).
     expect(summary).toMatchObject({ processed: 2, linked: 1, waiting: 1 });
     expect(states).toEqual([{ id: 'lf-b', state: 'identified', reason: null, candidates: null }]);
+  });
+
+  it('comes back to a music file that waits for its folder, once and at the end (#714 review)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'x/a.flac', { module: 'music' }),
+      fileRow('lf-b', 'x/b.flac', { module: 'music' }),
+    ]);
+    const asked: Array<[string, boolean | undefined]> = [];
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        musicIdentify: async ({ filePath }, { canComeBack }) => {
+          asked.push([filePath, canComeBack]);
+          return filePath === 'x/a.flac' && canComeBack === true
+            ? { outcome: 'later' }
+            : { outcome: 'linked', albumId: 'album-1', created: false };
+        },
+      }),
+    );
+    expect(asked).toEqual([
+      ['x/a.flac', true],
+      ['x/b.flac', true],
+      ['x/a.flac', false],
+    ]);
+    expect(summary).toMatchObject({ processed: 2, linked: 2 });
+    expect(states.map((state) => state.id)).toEqual(['lf-b', 'lf-a']);
   });
 });

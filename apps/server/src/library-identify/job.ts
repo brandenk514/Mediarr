@@ -6,6 +6,7 @@ import type {
 } from '@mediarr/module-books';
 import type {
   MusicFileEvidence,
+  MusicIdentifyOptions,
   MusicIdentifyOutcome,
 } from '@mediarr/module-music';
 import type {
@@ -53,7 +54,7 @@ export interface LibraryIdentifySummary {
   linked: number;
   /** The movies, series and albums born here: a clear match, or a file's own name (#640, #642). */
   created: number;
-  /** Files kept beside a better one. TV has no table for them: see the store's `pending` (#641). */
+  /** Files kept beside a better one. TV and music have no table for them: see the store's `pending` (#641). */
   versions: number;
   /** Files that settled with nothing clear: the candidates ride for #645. */
   unidentified: number;
@@ -72,7 +73,10 @@ export interface LibraryIdentifyDeps {
   /** The book rules (#643). */
   bookIdentify: (evidence: BookFileEvidence) => Promise<BookIdentifyOutcome>;
   /** The music rules (#642), made for this run: they remember each album folder's album. */
-  musicIdentify: (evidence: MusicFileEvidence) => Promise<MusicIdentifyOutcome>;
+  musicIdentify: (
+    evidence: MusicFileEvidence,
+    options: MusicIdentifyOptions,
+  ) => Promise<MusicIdentifyOutcome>;
   /** Gives movies that lost their file another version that is still there. */
   promoteVersions: () => Promise<number>;
   readNfo: ReadNfo;
@@ -151,7 +155,13 @@ export async function runLibraryIdentify({
     return bookIdentify(evidence);
   }
 
-  async function identifyMusic(file: PendingFileRow): Promise<MusicIdentifyOutcome> {
+  /** Music files that wait for the others of their folder (#714 review). */
+  let later: PendingFileRow[] = [];
+
+  async function identifyMusic(
+    file: PendingFileRow,
+    options: MusicIdentifyOptions,
+  ): Promise<MusicIdentifyOutcome> {
     const evidence: MusicFileEvidence = {
       fileId: file.id,
       filePath: file.path,
@@ -161,7 +171,7 @@ export async function runLibraryIdentify({
       // rules call no provider (#642), so nothing here waits on MusicBrainz.
       ...(await readMusic(file)),
     };
-    return musicIdentify(evidence);
+    return musicIdentify(evidence, options);
   }
 
   /**
@@ -171,6 +181,7 @@ export async function runLibraryIdentify({
    */
   async function identifyOne(
     file: PendingFileRow,
+    { canComeBack }: { canComeBack: boolean } = { canComeBack: true },
   ): Promise<MovieMetadataErrorReason | BooksMetadataErrorReason | 'repeated' | null> {
     try {
       const outcome =
@@ -179,8 +190,12 @@ export async function runLibraryIdentify({
           : file.module === 'books'
             ? await identifyBook(file)
             : file.module === 'music'
-              ? await identifyMusic(file)
+              ? await identifyMusic(file, { canComeBack })
               : await identifyMovie(file);
+      if (outcome.outcome === 'later') {
+        later.push(file);
+        return null;
+      }
       summary.processed += 1;
       switch (outcome.outcome) {
         case 'linked':
@@ -253,6 +268,12 @@ export async function runLibraryIdentify({
         if (endedReason !== null || files.length < PAGE_SIZE) break;
         const last = files.at(-1)!;
         after = { rootFolderId: last.rootFolderId, path: last.path };
+      }
+      const comingBack = later;
+      later = [];
+      for (const file of comingBack) {
+        signal.throwIfAborted();
+        await identifyOne(file, { canComeBack: false });
       }
       if (endedReason !== null) break;
     }

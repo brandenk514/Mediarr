@@ -116,7 +116,9 @@ const releaseGroupSearchSchema = z.object({
         // rule checks the claimed artist against the names; a response
         // without the credit rests on the title and the query's own
         // artist qualifier, so the field is loose on purpose.
-        'artist-credit': z.array(z.object({ name: looseField })).nullish(),
+        'artist-credit': z
+          .array(z.object({ name: looseField, joinphrase: looseField }))
+          .nullish(),
       }),
     )
     .nullish(),
@@ -237,6 +239,16 @@ function toYear(value: unknown): number | null {
     return toYear((value as { year?: unknown }).year);
   }
   return null;
+}
+
+/** The credit as MusicBrainz prints it, "Simon & Garfunkel feat. …"; null without one. */
+function joinedCredit(
+  credit: ReadonlyArray<{ name?: unknown; joinphrase?: unknown }> | null | undefined,
+): string | null {
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  return toNullableString(
+    (credit ?? []).map((entry) => `${text(entry.name)}${text(entry.joinphrase)}`).join(''),
+  );
 }
 
 /** Credited artist names joined in MB order; joinphrases are dropped, not guessed. */
@@ -517,6 +529,7 @@ export function createMusicBrainzClient(
         artistNames: (hit['artist-credit'] ?? [])
           .map((credit) => toNullableString(credit.name))
           .filter((name): name is string => name !== null),
+        artistCredit: joinedCredit(hit['artist-credit']),
         score: toNullableInt(hit.score),
       }));
     },

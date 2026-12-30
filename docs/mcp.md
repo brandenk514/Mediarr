@@ -110,7 +110,7 @@ The tools below are **admin-only** — the token's user must be an admin:
 | `add_series` | Track a new TV series from TMDB, seeding its episodes. |
 | `add_movie` | Track a new movie from TMDB. |
 | `add_artist` | Track a music artist from MusicBrainz, seeding its release groups as albums. |
-| `set_artist_mbid` | Give a tracked artist its MusicBrainz id — the id `add_artist`'s `title_conflict` asks for. Set-when-null: an artist identified already keeps its id. |
+| `set_artist_mbid` | Give a tracked artist its MusicBrainz id — the id `add_artist`'s `title_conflict` asks for. MusicBrainz has to know the id. An artist identified already keeps its id, unless `replace` is `true`. |
 | `add_author` | Track a book author from OpenLibrary, seeding their works as books. |
 | `add_book` | Track a new book from OpenLibrary by work key. |
 | `set_monitored` | Set or clear an entity's monitored flag — the toggle the library pages use. |

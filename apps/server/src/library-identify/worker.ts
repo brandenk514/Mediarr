@@ -117,12 +117,9 @@ export async function startLibraryIdentify({
   // (#605): stored details, or a read now — identification never runs
   // ahead of the file reading.
   const music = createMusicIdentifyStore(db);
-  const fileReader = createFileReader({
-    store: createFileDetailsStore(db),
-    access,
-    probe: createProbe(),
-  });
-  const readMusic = createMusicReader({ fileReader });
+  const fileDetails = createFileDetailsStore(db);
+  const fileReader = createFileReader({ store: fileDetails, access, probe: createProbe() });
+  const readMusic = createMusicReader({ fileReader, store: fileDetails });
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);
   const shutdown = new AbortController();
   let retry: NodeJS.Timeout | undefined;

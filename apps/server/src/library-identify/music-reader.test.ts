@@ -70,10 +70,21 @@ function audioTags(overrides: Partial<AudioTags> = {}): AudioTags {
   };
 }
 
+const NOW = new Date('2026-12-30T12:00:00Z');
+
+/** What the details store has about the file: `result`, unless `stored` says otherwise. */
+function detailsStore(stored: ProbeResult | null, modifiedAt = new Date(0)) {
+  const file = { id: 'lf-1', rootPath: ROOT, path: TRACK_PATH, size: 1, modifiedAt, inode: '7', device: '1' };
+  return { file: async () => ({ file, stored }) };
+}
+
 /** Reads one file through a reader whose probe answers `result`. */
-async function readWith(result: ProbeResult | null, path = TRACK_PATH): Promise<MusicReadResult> {
-  const read = createMusicReader({ fileReader: { details: async () => result } });
-  return read(musicFile(path));
+async function readWith(
+  result: ProbeResult | null,
+  store = detailsStore(result),
+): Promise<MusicReadResult> {
+  const fileReader = { details: async () => result };
+  return createMusicReader({ fileReader, store, now: () => NOW })(musicFile(TRACK_PATH));
 }
 
 describe('createMusicReader — the mapping', () => {
@@ -85,7 +96,8 @@ describe('createMusicReader — the mapping', () => {
           artist: 'Radiohead',
           album: 'OK Computer',
           albumArtist: 'Radiohead',
-          date: '1997-06-16',
+          date: '2017-06-23',
+          originalDate: '1997-06-16',
           track: 1,
           disc: 2,
           compilation: true,
@@ -100,21 +112,23 @@ describe('createMusicReader — the mapping', () => {
         }),
       ),
     });
-    // The rules read the release-group id and the artist ids; the recording-
-    // and release-level ids are read but not persisted (#642: no slot for
-    // them), and neither are the genre or the totals.
+    // The rules read the release-group, release and artist ids; the
+    // recording's is not persisted (#642: no slot for it), and neither are the
+    // genre or the totals.
     expect(result).toEqual({
       tags: {
         title: 'Airbag',
         artist: 'Radiohead',
         album: 'OK Computer',
         albumArtist: 'Radiohead',
-        date: '1997-06-16',
+        date: '2017-06-23',
+        originalDate: '1997-06-16',
         track: 1,
         disc: 2,
         compilation: true,
         musicBrainz: {
           releaseGroup: 'grp-1',
+          release: 'rel-1',
           artists: ['mbid-track'],
           albumArtists: ['mbid-album'],
         },
@@ -163,7 +177,7 @@ describe('createMusicReader — the mapping', () => {
     const details = vi.fn(
       async (_fileId: string): Promise<ProbeResult | null> => ({ details: fileDetails(null) }),
     );
-    const read = createMusicReader({ fileReader: { details } });
+    const read = createMusicReader({ fileReader: { details }, store: detailsStore(null) });
     const row = musicFile(TRACK_PATH);
     const result = await read(row);
     expect(details).toHaveBeenCalledWith(row.id);
@@ -191,10 +205,19 @@ describe('createMusicReader — the waits and the holes', () => {
     },
   );
 
-  it('answers null when the file row is gone', async () => {
-    // The file was listed moments ago — a removal raced the run. No tags;
-    // the path speaks, and the next run sees the file gone too.
-    const result = await readWith(null);
-    expect(result).toEqual({ tags: null });
+  it.each([
+    ['changed while it was read', detailsStore(null)],
+    ['changed minutes ago', detailsStore({ error: 'not_recognized' }, new Date('2026-12-30T11:55:00Z'))],
+  ])('holds a damaged file that %s: it may still be copied (#714 review)', async (_, store) => {
+    await expect(readWith({ error: 'not_recognized' }, store)).rejects.toBeInstanceOf(MediaFileError);
+  });
+
+  it('does not hold a damaged file for ever because its date is in the future', async () => {
+    const store = detailsStore({ error: 'not_recognized' }, new Date('2099-01-01T00:00:00Z'));
+    expect(await readWith({ error: 'not_recognized' }, store)).toEqual({ tags: null });
+  });
+
+  it('gives up on a file whose row is gone: there is nothing to link (#714 review)', async () => {
+    await expect(readWith(null)).rejects.toMatchObject({ code: 'file_not_found' });
   });
 });

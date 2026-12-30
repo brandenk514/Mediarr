@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MusicAlbumMetadata, MusicReleaseGroupSearchHit } from '@mediarr/shared';
-import { runMusicMetadataRefresh, runMusicReleaseGroupBackfill } from './refresh.js';
+import {
+  DAILY_BACKFILL_ALBUMS,
+  runMusicMetadataRefresh,
+  runMusicReleaseGroupBackfill,
+} from './refresh.js';
 import { MusicMetadataError, type MusicMetadataProvider } from './types.js';
 import type {
   AlbumReleaseDateValues,
@@ -341,6 +345,7 @@ function groupHit(overrides: Partial<MusicReleaseGroupSearchHit> = {}): MusicRel
     disambiguation: null,
     firstReleaseYear: 1997,
     artistNames: ['Radiohead'],
+    artistCredit: 'Radiohead',
     score: 100,
     ...overrides,
   };
@@ -389,7 +394,7 @@ describe('runMusicReleaseGroupBackfill — the ids that follow (#642)', () => {
     const other = fakeStore({ unmatched: [unmatchedRow()] });
     const otherSummary = await runMusicReleaseGroupBackfill(
       other,
-      fakeProvider(async () => null, async () => [groupHit({ artistNames: ['The National'] })]),
+      fakeProvider(async () => null, async () => [groupHit({ artistNames: ['The National'], artistCredit: 'The National' })]),
     );
     expect(otherSummary).toEqual({ albumsScanned: 1, albumsMatched: 0, albumsFailed: 1 });
 
@@ -398,7 +403,7 @@ describe('runMusicReleaseGroupBackfill — the ids that follow (#642)', () => {
     const none = fakeStore({ unmatched: [unmatchedRow()] });
     const noneSummary = await runMusicReleaseGroupBackfill(
       none,
-      fakeProvider(async () => null, async () => [groupHit({ artistNames: [] })]),
+      fakeProvider(async () => null, async () => [groupHit({ artistNames: [], artistCredit: null })]),
     );
     expect(noneSummary.albumsMatched).toBe(1);
   });
@@ -572,5 +577,55 @@ describe('runMusicReleaseGroupBackfill — the ids that follow (#642)', () => {
     expect(summary.albumsScanned).toBe(1);
     expect(summary.albumsMatched).toBe(1);
     expect(store.state.idWrites).toEqual([{ albumId: 'a1', releaseGroupId: 'group-1' }]);
+  });
+});
+
+describe('runMusicReleaseGroupBackfill — #714 review', () => {
+  it('matches a joint credit that the tags write as one artist', async () => {
+    const store = fakeStore({ unmatched: [unmatchedRow({ artistName: 'Jay-Z & Kanye West' })] });
+    const hit = groupHit({
+      artistNames: ['JAY‐Z', 'Kanye West'],
+      artistCredit: 'JAY‐Z & Kanye West',
+    });
+    await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, async () => [hit]));
+    expect(store.state.idWrites).toHaveLength(1);
+  });
+
+  it('tells titles made of symbols apart', async () => {
+    const store = fakeStore({ unmatched: [unmatchedRow({ title: '+', year: null })] });
+    const search = async () => [
+      groupHit({ releaseGroupId: 'divide', title: '÷' }),
+      groupHit({ releaseGroupId: 'plus', title: '+' }),
+    ];
+    await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, search));
+    expect(store.state.idWrites).toEqual([{ albumId: 'album-1', releaseGroupId: 'plus' }]);
+  });
+
+  it('searches a share of a large library each day, and all of it within a few', async () => {
+    const unmatched = Array.from({ length: 2 * DAILY_BACKFILL_ALBUMS + 500 }, (_, index) =>
+      unmatchedRow({ id: `album-${index}`, title: `Album ${index}` }),
+    );
+    const searched = async (day?: Date) => {
+      const titles: string[] = [];
+      const search = async (_artist: string, title: string) => {
+        titles.push(title);
+        return [];
+      };
+      const store = fakeStore({ unmatched });
+      await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, search), { day });
+      return titles;
+    };
+    const days = await Promise.all(
+      ['2026-12-30T01:00Z', '2026-12-31T01:00Z', '2027-01-01T01:00Z'].map((day) =>
+        searched(new Date(day)),
+      ),
+    );
+    for (const titles of days) {
+      expect(titles.length).toBeLessThan(DAILY_BACKFILL_ALBUMS * 1.2);
+    }
+    expect(new Set(days.flat()).size).toBe(unmatched.length);
+    // A retry on the same day goes over the same albums; the full refresh over all.
+    expect(await searched(new Date('2026-12-30T20:00Z'))).toEqual(days[0]);
+    expect(await searched()).toHaveLength(unmatched.length);
   });
 });

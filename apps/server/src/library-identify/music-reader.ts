@@ -1,7 +1,7 @@
 import type { MusicFileTags } from '@mediarr/module-music';
 import type { AudioTags } from '../library-details/details.js';
 import type { FileReader } from '../library-details/reader.js';
-import { MAY_PASS } from '../library-details/store.js';
+import { MAY_PASS, type FileDetailsStore } from '../library-details/store.js';
 import { MediaFileError } from '../media-files/access.js';
 import type { PendingFileRow } from './store.js';
 
@@ -22,7 +22,9 @@ import type { PendingFileRow } from './store.js';
  * by its path now would never be corrected (#687 review's rule, the NFO
  * and book readers' own). The permanent ones (a file that is not audio,
  * damage beyond reading) leave the file tagless and the path speaks for
- * it, as it does for every format without a reader.
+ * it, as it does for every format without a reader — unless the file may
+ * still be on its way (#714 review): a half-copied file looks damaged too,
+ * and an identified file is not looked at again when the rest arrives.
  */
 export interface MusicReadResult {
   /** The file's tags, when one was read; null when the file has none. */
@@ -31,21 +33,42 @@ export interface MusicReadResult {
 
 export type ReadMusic = (file: PendingFileRow) => Promise<MusicReadResult>;
 
+/** A damaged file that changed this recently may still be copied. */
+const SETTLED_AFTER_MS = 15 * 60 * 1000;
+
 export function createMusicReader({
   fileReader,
+  store,
+  now = () => new Date(),
 }: {
   fileReader: Pick<FileReader, 'details'>;
+  store: Pick<FileDetailsStore, 'file'>;
+  now?: () => Date;
 }): ReadMusic {
+  /**
+   * Whether the file has stayed as it is: the error is stored about the version
+   * that the last scan saw, and that version is not brand new.
+   */
+  async function isSettled(fileId: string): Promise<boolean> {
+    const row = await store.file(fileId);
+    return (
+      row !== null &&
+      row.stored !== null &&
+      // A date in the future says nothing, and must not hold the file for ever.
+      Math.abs(now().getTime() - row.file.modifiedAt.getTime()) >= SETTLED_AFTER_MS
+    );
+  }
+
   return async (row) => {
     const result = await fileReader.details(row.id);
     if (result === null) {
       // The file row is gone: it was listed moments ago — a removal raced
-      // the run. No tags; the path speaks, and the next run sees the file
-      // gone too.
-      return { tags: null };
+      // the run. There is nothing left to link (#714 review), and the next
+      // run does not list it.
+      throw new MediaFileError('file_not_found');
     }
     if ('error' in result) {
-      if (MAY_PASS.includes(result.error)) {
+      if (MAY_PASS.includes(result.error) || !(await isSettled(row.id))) {
         throw new MediaFileError('file_not_readable');
       }
       // Damaged, or no audio in it: the tags will not come, and the path
@@ -73,11 +96,13 @@ function toTags(tags: AudioTags | null): MusicFileTags | null {
     album: tagValue(tags.album),
     albumArtist: tagValue(tags.albumArtist),
     date: tagValue(tags.date),
+    originalDate: tagValue(tags.originalDate),
     track: tags.track,
     disc: tags.disc,
     compilation: tags.compilation,
     musicBrainz: {
       releaseGroup: tagValue(tags.musicBrainz.releaseGroup),
+      release: tagValue(tags.musicBrainz.release),
       artists: tags.musicBrainz.artists.map(tagValue).filter(isTagged),
       albumArtists: tags.musicBrainz.albumArtists.map(tagValue).filter(isTagged),
     },

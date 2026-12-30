@@ -62,10 +62,8 @@ export interface MusicRefreshStore {
   ): Promise<boolean>;
   /**
    * Every album WITHOUT a release-group id, in title order (#642): the
-   * backfill's scope — the albums identification filled from tags and
-   * MusicBrainz has not keyed yet. No daily scope, unlike the date sweep:
-   * an album without an id is always worth the search, and the search is
-   * the album's one call — the client's throttle paces the run.
+   * albums identification filled from tags and MusicBrainz has not keyed
+   * yet. The backfill takes a daily run's share from it.
    */
   listAlbumsWithoutReleaseGroup(): Promise<MusicUnmatchedAlbumRow[]>;
   /**

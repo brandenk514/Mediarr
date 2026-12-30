@@ -18,13 +18,17 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 import {
   createMusicIdentifier,
   createMusicIdentifyStore,
+  createMusicImportStore,
+  runMusicImport,
   type MusicFileTags,
 } from '@mediarr/module-music';
 import { createProbe, type ProbeResult } from '../library-details/ffprobe.js';
+import { createFileDetailsStore } from '../library-details/store.js';
 import type { Logger } from '../lib/logger.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createMusicReader, type MusicReadResult, type ReadMusic } from './music-reader.js';
@@ -47,10 +51,11 @@ function tags(overrides: Partial<MusicFileTags> = {}): MusicFileTags {
     album: null,
     albumArtist: null,
     date: null,
+    originalDate: null,
     track: null,
     disc: null,
     compilation: false,
-    musicBrainz: { releaseGroup: null, artists: [], albumArtists: [] },
+    musicBrainz: { releaseGroup: null, release: null, artists: [], albumArtists: [] },
     ...overrides,
   };
 }
@@ -191,7 +196,7 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
             tags: tags({
               album: 'OK Computer',
               albumArtist: 'Radiohead',
-              musicBrainz: { releaseGroup: 'grp-okcomputer', artists: [], albumArtists: [] },
+              musicBrainz: { releaseGroup: 'grp-okcomputer', release: null, artists: [], albumArtists: [] },
             }),
           },
         ],
@@ -217,7 +222,7 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
             tags: tags({
               album: 'Some Album',
               albumArtist: 'New Artist',
-              musicBrainz: { releaseGroup: 'grp-new', artists: [], albumArtists: ['mbid-new-artist'] },
+              musicBrainz: { releaseGroup: 'grp-new', release: null, artists: [], albumArtists: ['mbid-new-artist'] },
             }),
           },
         ],
@@ -387,6 +392,140 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
     expect(await database.db.select().from(musicTracks)).toHaveLength(6);
   });
 
+  describe('#714 review', () => {
+    const FLAC = 'Portishead/Dummy/08 - Roads.flac';
+    const MP3 = 'Portishead/Dummy MP3/08 - Roads.mp3';
+    const roads = { tags: tags({ album: 'Dummy', albumArtist: 'Portishead', title: 'Roads', track: 8 }) };
+    const copies = new Map([[FLAC, roads], [MP3, roads]]);
+    const linkedPaths = async () => {
+      const rows = await database.db
+        .select({ path: libraryFiles.path })
+        .from(musicTracks)
+        .innerJoin(libraryFiles, eq(libraryFiles.id, musicTracks.libraryFileId));
+      return rows.map((row) => row.path).sort();
+    };
+
+    it('keeps the better of two copies, and falls back on the other when it is gone', async () => {
+      // The MP3 comes first, and gives its place up.
+      await add([FLAC, MP3]);
+      expect(await run(copies)).toMatchObject({ linked: 2, created: 1 });
+      expect(await linkedPaths()).toEqual([FLAC]);
+      // From then on it is a version, run after run.
+      for (let again = 0; again < 2; again += 1) {
+        expect(await run(copies)).toMatchObject({ processed: 1, versions: 1 });
+      }
+      expect(await linkedPaths()).toEqual([FLAC]);
+
+      await database.db
+        .update(libraryFiles)
+        .set({ goneAt: new Date() })
+        .where(eq(libraryFiles.path, FLAC));
+      expect(await run(copies)).toMatchObject({ processed: 1, linked: 1 });
+      expect(await linkedPaths()).toEqual([MP3]);
+      expect(await database.db.select().from(musicAlbums)).toHaveLength(1);
+    });
+
+    it('keeps an untagged file with its folder, in this run and the next', async () => {
+      const folder = 'Radiohead/OK Computer';
+      const tagged = { tags: tags({ album: 'OKNOTOK', albumArtist: 'Radiohead' }) };
+      const reads = new Map([[`${folder}/02 - b.mp3`, tagged]]);
+      await add([`${folder}/01 - a.mp3`, `${folder}/02 - b.mp3`]);
+      expect(await run(reads)).toMatchObject({ processed: 2, linked: 2, created: 1 });
+      await add([`${folder}/CD2/01 - c.mp3`, `${folder}/10 d.mp3`, `${folder}/11 e.mp3`]);
+      expect(await run(reads)).toMatchObject({ processed: 3, linked: 3, created: 0 });
+      const rows = await database.db.select().from(musicTracks);
+      expect(rows.map((row) => [row.discNumber, row.trackNumber, row.title]).sort()).toEqual([
+        [1, 1, 'a'],
+        [1, 10, 'd'],
+        [1, 11, 'e'],
+        [1, 2, 'b'],
+        [2, 1, 'c'],
+      ]);
+    });
+
+    it('leaves no album behind when the file goes away meanwhile', async () => {
+      await add(['New/Album/01 - a.mp3']);
+      await run(new Map(), async () => {
+        await database.db.delete(libraryFiles);
+        return { tags: tags({ album: 'Album', albumArtist: 'New' }) };
+      });
+      expect(await database.db.select().from(musicAlbums)).toEqual([]);
+      expect(await database.db.select().from(musicArtists)).toEqual([]);
+    });
+
+    it('finds an artist by a name that is spelled another way', async () => {
+      await seedArtist("Guns N' Roses");
+      await seedArtist('Nirvana', { artistMbid: 'us' });
+      const store = createMusicIdentifyStore(database.db);
+      expect(await store.findArtistByName('Guns N’ Roses', null)).toMatchObject({
+        name: "Guns N' Roses",
+      });
+      expect(await store.findArtistByName('Nirvana', 'uk')).toBeNull();
+      expect(await store.findArtistByName('!!!', null)).toBeNull();
+    });
+
+    it('keeps one album when a media server syncs the files afterwards', async () => {
+      const { db } = database;
+      const folder = 'Radiohead/OK Computer (1997)';
+      const claims = tags({ album: 'OK Computer OKNOTOK', albumArtist: 'Radiohead' });
+      const files = [`${folder}/a.flac`, `${folder}/b.flac`];
+      await add(files);
+      await run(new Map(files.map((path) => [path, { tags: claims }])));
+
+      const [server] = await db
+        .insert(schema.mediaServers)
+        .values({ type: 'jellyfin', name: 'server', url: 'http://server.test' })
+        .returning();
+      const [libraryRow] = await db
+        .insert(schema.mediaLibraries)
+        .values({
+          mediaServerId: server!.id,
+          externalId: 'lib',
+          name: 'Music',
+          contentType: 'music',
+          moduleId: 'music',
+          path: '/data/tunes',
+        })
+        .returning();
+      try {
+        // The server sees the folder under another mount, and knows a number.
+        await db.insert(schema.mediaItems).values(
+          files.map((path, index) => ({
+            mediaLibraryId: libraryRow!.id,
+            externalId: path,
+            contentType: 'audio',
+            title: `Song ${index + 1}`,
+            details: { filePath: `/data/tunes/${path}`, episodeNumber: index + 1 },
+          })),
+        );
+        for (let again = 0; again < 2; again += 1) {
+          expect(await runMusicImport(createMusicImportStore(db))).toMatchObject({
+            albumsCreated: 0,
+            artistsCreated: 0,
+            tracksWritten: 2,
+          });
+        }
+        expect(await db.select().from(musicAlbums)).toHaveLength(1);
+        const rows = await db.select().from(musicTracks);
+        expect(rows.map((row) => [row.trackNumber, row.title]).sort()).toEqual([
+          [1, 'Song 1'],
+          [2, 'Song 2'],
+        ]);
+        expect(rows.every((row) => row.mediaItemId !== null && row.libraryFileId !== null)).toBe(true);
+      } finally {
+        await db.delete(schema.mediaServers).where(eq(schema.mediaServers.id, server!.id));
+      }
+    });
+
+    it('corrects an artist id, unless another artist has it', async () => {
+      const id = await seedArtist('Radiohead', { artistMbid: 'wrong' });
+      await seedArtist('Portishead', { artistMbid: 'taken' });
+      const store = createMusicImportStore(database.db);
+      expect(await store.replaceArtistMbid(id, 'taken')).toBe(false);
+      expect(await store.replaceArtistMbid(id, 'right')).toBe(true);
+    });
+  });
+
   /* eslint-disable security/detect-non-literal-fs-filename -- paths inside the throwaway temp directory the generated files live in */
   describe.skipIf(!hasFfmpeg)('real audio files on disk (#642)', () => {
     // The acceptance criterion's own shape: small generated MP3, FLAC and
@@ -449,6 +588,7 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
     function realReader(): ReadMusic {
       const probe = createProbe();
       return createMusicReader({
+        store: createFileDetailsStore(database.db),
         fileReader: {
           details: async (fileId: string): Promise<ProbeResult | null> => {
             const absolute = tmpById.get(fileId);

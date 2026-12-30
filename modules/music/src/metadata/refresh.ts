@@ -1,9 +1,9 @@
 import {
   clearTitleYearMatch,
-  foldTitle,
   parsePreciseDate,
   type MusicReleaseGroupSearchHit,
 } from '@mediarr/shared';
+import { readsLike } from '../matching.js';
 import {
   MusicMetadataError,
   type MusicMetadataErrorReason,
@@ -164,10 +164,12 @@ export async function runMusicMetadataRefresh(
  * after it in the same job, so an album matched here gets its calendar
  * date in the same run — this sweep writes ids, the refresh writes dates.
  *
- * Unmatchable albums — obscure or mislabeled releases — are searched again
- * by every run: MusicBrainz grows and tags get fixed, and the cost profile
- * is the date sweep's own (the client's throttle paces it, the
- * consecutive-failure stop ends a run while the provider is down). An
+ * Unmatchable albums — obscure or mislabeled releases — are searched again:
+ * MusicBrainz grows and tags get fixed. A daily run searches only its share
+ * of the albums, though, and the next day's run goes on from there (#714
+ * review): at one search a second, a large library would hold the queue for
+ * hours, with the release dates and the books waiting behind it. The full
+ * refresh, which a person starts, searches them all. An
  * album whose clear match another album already holds is left alone: the
  * guard's answer is a no-op, and the tie is #645's person's business, not
  * a coin flip.
@@ -182,7 +184,37 @@ export interface MusicReleaseGroupBackfillSummary {
   endedReason?: MusicMetadataErrorReason;
 }
 
+/** About how many albums a daily run searches: a quarter of an hour's worth. */
+export const DAILY_BACKFILL_ALBUMS = 1000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A fixed number for an id, so an album keeps its turn when others leave the list. */
+function numberOf(id: string): number {
+  let number = 0;
+  for (const character of id) {
+    number = (number * 31 + (character.codePointAt(0) ?? 0)) % 1_000_003;
+  }
+  return number;
+}
+
+/**
+ * The albums whose turn is on this day: every album within a few days, however
+ * many there are, and the same ones for a second run on one day — nothing
+ * stores when an album was last searched.
+ */
+function shareOfDay(
+  albums: readonly MusicUnmatchedAlbumRow[],
+  day: Date,
+): readonly MusicUnmatchedAlbumRow[] {
+  const shares = Math.max(Math.ceil(albums.length / DAILY_BACKFILL_ALBUMS), 1);
+  const turn = Math.floor(day.getTime() / DAY_MS) % shares;
+  return albums.filter((album) => numberOf(album.id) % shares === turn);
+}
+
 export interface MusicReleaseGroupBackfillOptions {
+  /** The daily run's date: only this day's share is searched. Absent: every album. */
+  day?: Date | undefined;
   /**
    * The shutdown signal, the date sweep's rule (#596 review): the run
    * stops between two albums instead of holding its worker through a
@@ -193,9 +225,9 @@ export interface MusicReleaseGroupBackfillOptions {
 
 /**
  * The clear match among the search's answers (#642): the hit's title must
- * fold to the album's — the shared fold, so case, punctuation and accents
- * are not what decides — and its credited artists must carry the album's,
- * when the search answers them at all: a hit without credits rests on the
+ * read like the album's — case, punctuation and accents are not what
+ * decides — and so must its credit, as a whole or one of its artists, when
+ * the search answers one at all: a hit without credits rests on the
  * title and the query's own artist qualifier. The clear-match rule's year
  * side then breaks title ties: the same year wins, a year apart stands
  * only with nothing closer, and a tie that survives is no match.
@@ -210,24 +242,26 @@ function clearReleaseGroup(
   hits: readonly MusicReleaseGroupSearchHit[],
   album: MusicUnmatchedAlbumRow,
 ): string | null {
-  const foldedTitle = foldTitle(album.title);
-  const foldedArtist = foldTitle(album.artistName);
+  const { title } = album;
   const scaled = hits
-    .filter((hit) => foldTitle(hit.title) === foldedTitle)
+    .filter((hit) => readsLike(hit.title, title))
     .filter(
       (hit) =>
         hit.artistNames.length === 0 ||
-        hit.artistNames.some((name) => foldTitle(name) === foldedArtist),
+        // "Jay-Z & Kanye West" is one artist to the tags, and two to MusicBrainz.
+        [hit.artistCredit ?? '', ...hit.artistNames].some((name) =>
+          readsLike(name, album.artistName),
+        ),
     )
     .map((hit) => ({
       releaseGroupId: hit.releaseGroupId,
-      title: foldedTitle,
+      title,
       year: hit.firstReleaseYear,
     }));
   if (scaled.length === 0) {
     return null;
   }
-  const clear = clearTitleYearMatch({ title: foldedTitle, year: album.year }, scaled);
+  const clear = clearTitleYearMatch({ title, year: album.year }, scaled);
   return clear.status === 'clear' ? clear.match.releaseGroupId : null;
 }
 
@@ -242,7 +276,8 @@ export async function runMusicReleaseGroupBackfill(
     albumsFailed: 0,
   };
 
-  const albums = await store.listAlbumsWithoutReleaseGroup();
+  const unmatched = await store.listAlbumsWithoutReleaseGroup();
+  const albums = options.day === undefined ? unmatched : shareOfDay(unmatched, options.day);
   let endedReason: MusicMetadataErrorReason | null = null;
   let failuresInARow = 0;
   try {

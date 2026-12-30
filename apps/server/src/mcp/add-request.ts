@@ -132,6 +132,8 @@ export interface AddArtistInput {
 export interface SetArtistMbidInput {
   artistId: string;
   artistMbid: string;
+  /** Whether an id the artist already has is corrected (#714 review). */
+  replace?: boolean | undefined;
 }
 
 /** An add-author tool input: the OpenLibrary author key (#219). */
@@ -174,14 +176,16 @@ export type AddArtistOutcome =
 /**
  * The set-artist-mbid outcome (#642): `set` wrote the id, `already_set`
  * answers an artist identified already — with the id it carries, which is
- * the same one or another artist's, because set-when-null never overwrites.
- * `not_found` is the artist gone; `conflict` is another artist holding the
- * id the unique index guards.
+ * the same one or, unless the call asks to replace it, another one.
+ * `not_found` is the artist gone, `unknown_mbid` an id MusicBrainz has no
+ * artist for; `conflict` is another artist holding the id the unique index
+ * guards.
  */
 export type SetArtistMbidOutcome =
   | { status: 'set'; musicbrainzMbid: string }
   | { status: 'already_set'; musicbrainzMbid: string }
   | { status: 'not_found'; musicbrainzMbid: string }
+  | { status: 'unknown_mbid'; musicbrainzMbid: string }
   | { status: 'conflict'; musicbrainzMbid: string };
 
 export type AddAuthorOutcome =
@@ -213,7 +217,7 @@ export interface AddRequestService {
   addSeries(input: AddRequestInput): Promise<AddSeriesOutcome>;
   addMovie(input: AddRequestInput): Promise<AddMovieOutcome>;
   addArtist(input: AddArtistInput): Promise<AddArtistOutcome>;
-  /** Gives a tracked artist its MusicBrainz id, set-when-null (#642). */
+  /** Gives a tracked artist its MusicBrainz id, or corrects it when asked to (#642). */
   setArtistMbid(input: SetArtistMbidInput): Promise<SetArtistMbidOutcome>;
   addAuthor(input: AddAuthorInput): Promise<AddAuthorOutcome>;
   addBook(input: AddBookInput): Promise<AddBookOutcome>;
@@ -243,7 +247,10 @@ export interface AddRequestDeps {
   booksMetadataProvider: BooksMetadataProvider;
   musicAddStore: MusicAddStore;
   /** The import's set-when-null MBID writes, for matched rows without one. */
-  musicImportStore: Pick<MusicImportStore, 'backfillArtistMbid' | 'backfillAlbumReleaseGroupId'>;
+  musicImportStore: Pick<
+    MusicImportStore,
+    'backfillArtistMbid' | 'replaceArtistMbid' | 'backfillAlbumReleaseGroupId'
+  >;
   booksAddStore: BooksAddStore;
   musicLibraryStore: Pick<MusicLibraryStore, 'getArtistWithAlbums'>;
   booksLibraryStore: Pick<BooksLibraryStore, 'getAuthorWithBooks' | 'getBookWithEditions'>;
@@ -788,20 +795,37 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
 
     async setArtistMbid(input) {
       // MBIDs are stored lowercase; the column compares them as text.
-      const artistMbid = input.artistMbid.toLowerCase();
-      // The guarded write goes first — set-when-null with the unique
-      // index's own conflict check — and the read interprets a refusal:
-      // gone, identified already (the same id, or another one's), or the
-      // id belongs to another artist. A pre-read would only add a race.
-      if (await deps.musicImportStore.backfillArtistMbid(input.artistId, artistMbid)) {
+      const requested = input.artistMbid.toLowerCase();
+      const before = await deps.musicLibraryStore.getArtistWithAlbums(input.artistId);
+      if (before === null) {
+        return { status: 'not_found', musicbrainzMbid: requested };
+      }
+      const current = before.artist.artistMbid;
+      if (current !== null && (current === requested || input.replace !== true)) {
+        return { status: 'already_set', musicbrainzMbid: current };
+      }
+      // Asked first (#714 review): an id of something else — an album, or one
+      // nobody ever had — would look like an identified artist from then on.
+      const meta = await deps.musicMetadataProvider.getArtist(requested);
+      if (meta === null) {
+        return { status: 'unknown_mbid', musicbrainzMbid: requested };
+      }
+      // MusicBrainz answers a merged artist's old id with the current one.
+      const artistMbid = meta.artistMbid.toLowerCase();
+      const isWritten =
+        input.replace === true
+          ? await deps.musicImportStore.replaceArtistMbid(input.artistId, artistMbid)
+          : await deps.musicImportStore.backfillArtistMbid(input.artistId, artistMbid);
+      if (isWritten) {
         return { status: 'set', musicbrainzMbid: artistMbid };
       }
-      const detail = await deps.musicLibraryStore.getArtistWithAlbums(input.artistId);
-      if (detail === null) {
+      // The write refuses for three reasons; the row says which it was.
+      const after = await deps.musicLibraryStore.getArtistWithAlbums(input.artistId);
+      if (after === null) {
         return { status: 'not_found', musicbrainzMbid: artistMbid };
       }
-      if (detail.artist.artistMbid !== null) {
-        return { status: 'already_set', musicbrainzMbid: detail.artist.artistMbid };
+      if (after.artist.artistMbid !== null && input.replace !== true) {
+        return { status: 'already_set', musicbrainzMbid: after.artist.artistMbid };
       }
       return { status: 'conflict', musicbrainzMbid: artistMbid };
     },
