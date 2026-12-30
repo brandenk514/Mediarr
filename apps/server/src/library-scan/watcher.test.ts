@@ -98,6 +98,8 @@ async function harness(
      * one cannot show a dead watch, and the review asked for real folders
      * and the real fs.watch. */
     realWatch?: boolean;
+    /** Runs after the drive answered, before the watcher hears of it. */
+    afterAnswer?: () => Promise<void>;
   } = {},
 ) {
   const { watches, closedDirs, factory } = fakeWatchDirectory();
@@ -122,7 +124,9 @@ async function harness(
     gate: {
       run: async (_folder: string, task: () => Promise<unknown>) => {
         gateRuns.count += 1;
-        return task();
+        const answer = await task();
+        await options.afterAnswer?.();
+        return answer;
       },
     } as unknown as FsGate,
     rootFolders,
@@ -666,6 +670,38 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await h.watcher.setEnabled(true);
     expect(h.watches.size).toBe(0);
   });
+
+  it('keeps the watch a reconcile took while a re-take waited for the drive', async () => {
+    const dir = await tempTree();
+    let isSlow = false;
+    let waiting = 0;
+    let goOn = () => {};
+    const slowAnswer = new Promise<void>((resolve) => (goOn = resolve));
+    const h = await harness({
+      afterAnswer: async () => {
+        if (!isSlow) return;
+        waiting += 1;
+        await slowAnswer;
+      },
+    });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    // Another folder is there now; the old one keeps its inode to itself.
+    await rename(dir, `${dir}-old`);
+    tempRoots.push(`${dir}-old`);
+    await mkdir(dir);
+    isSlow = true;
+    h.watches.get(dir)?.emit(basename(dir));
+    await waitFor(() => waiting === 1);
+    isSlow = false;
+    await h.watcher.sync();
+    const taken = h.watches.get(dir);
+    expect(taken).toBeDefined();
+    goOn();
+    await settle();
+    expect(h.watches.get(dir)).toBe(taken);
+    expect(taken?.closed).toBe(false);
+  });
 });
 
 /**
@@ -740,8 +776,16 @@ describe('createLibraryFolderWatcher on the real fs.watch (#647 review)', () => 
     await h.watcher.sync();
     await mkdir(join(dir, 'Show'));
     await writeFile(join(dir, 'Show', 'e01.mkv'), 'x');
-    await waitFor(() => h.trigger.scanFolder.mock.calls.length > 0, 10_000);
-    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+    // A new folder can have the inode of the one that is gone. The watch is
+    // then taken again only when the deletion is reported, which can be after
+    // the show was made: the scan of the whole root folder covers it.
+    const { scan, scanFolder } = h.trigger;
+    await waitFor(() => scan.mock.calls.length + scanFolder.mock.calls.length > 0, 10_000);
+    // From then on, a change in the show is noticed by itself.
+    scanFolder.mockClear();
+    await writeFile(join(dir, 'Show', 'e02.mkv'), 'x');
+    await waitFor(() => scanFolder.mock.calls.length > 0, 10_000);
+    expect(scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
   }, 20_000);
 
   it('keeps the folders an import creates out of its scans', async () => {
