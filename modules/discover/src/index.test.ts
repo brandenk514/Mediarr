@@ -291,6 +291,41 @@ describe('settings (#522)', () => {
     expect(body.totalPages).toBe(500);
   });
 
+  describe('the date of a movie in the pop-up', () => {
+    const released = (iso_3166_1: string, ...dates: [type: number, date: string][]) => ({
+      iso_3166_1,
+      release_dates: dates.map(([type, date]) => ({ type, release_date: `${date}T00:00:00.000Z` })),
+    });
+    // Out in France already; "today" is 2026-12-29.
+    const FRENCH = { ...MOVIE, release_date: '2026-10-07' };
+    const FRANCE = released('FR', [3, '2026-10-07']);
+
+    it.each([
+      ['is that of the region while it is to come there', FRENCH, [FRANCE, released('US', [3, '2027-01-15'])], '2027-01-15'],
+      ['goes by the types in the order of the list', FRENCH, [released('US', [1, '2027-01-02'], [4, '2027-01-05'], [2, '2027-01-08'], [3, '2027-02-01'], [3, '2027-01-15'])], '2027-01-15'],
+      ['is the digital one without a release in cinemas', FRENCH, [released('US', [5, '2027-01-02'], [4, '2027-01-05'])], '2027-01-05'],
+      ['is the first one anywhere without one in the region', FRENCH, [FRANCE], '2026-10-07'],
+      ['is that of the region when it is out there, and not yet elsewhere', { ...MOVIE, release_date: '2027-03-01' }, [released('US', [3, '2026-12-11'])], '2026-12-11'],
+      ['stays the first one for a movie that is out in both', MOVIE, [released('US', [3, '2001-05-04'])], '1999-03-31'],
+      ['ignores a broken entry', FRENCH, [null, { iso_3166_1: 'US', release_dates: [{ type: 3, release_date: 'soon' }, { type: 4, release_date: '2027-01-05' }] }], '2027-01-05'],
+    ])('%s', async (_name, movie, results, date) => {
+      const { get } = await start({ 'movie/603': { ...movie, release_dates: { results } } });
+      expect((await get('/titles/movie/603')).body).toMatchObject({ releaseDate: date });
+    });
+
+    it('goes by the region of each user, with one request to TMDB', async () => {
+      const results = [released('DE', [3, '2027-02-04']), released('GB', [3, '2027-01-22'])];
+      const { get, requests } = await start(
+        { 'movie/603': { ...FRENCH, release_dates: { results } } },
+        { settings: async ({ query }) => ({ ...DEFAULT_DISCOVER_SETTINGS, releaseRegion: String(query.region) }) },
+      );
+      expect((await get('/titles/movie/603?region=DE')).body).toMatchObject({ releaseDate: '2027-02-04' });
+      expect((await get('/titles/movie/603?region=GB')).body).toMatchObject({ releaseDate: '2027-01-22' });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.searchParams.get('append_to_response')).toContain('release_dates');
+    });
+  });
+
   it('asks TMDB for the chosen languages, and picks them out of the trending titles itself', async () => {
     const { get, requests } = await start(
       {

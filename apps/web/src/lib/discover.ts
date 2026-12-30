@@ -117,19 +117,24 @@ export async function refreshLibraryStatus(queryClient: QueryClient): Promise<vo
 
 /** Fewer look like the end of a list. TMDB has 20 on a page. */
 const ENOUGH_TITLES = 10;
-/** Each is a request to TMDB, and the user waits for all of them. */
-const MAX_PAGES_AT_ONCE = 5;
+/**
+ * Each is a request to TMDB, and the user waits for all of them. The server
+ * sends only four a second for everyone together, so a page with several rows
+ * gets fewer for each than a list that is on its own.
+ */
+const MAX_PAGES = { row: 2, list: 5 };
 
 /**
  * One page, and those after it while too many titles on them are hidden (#522).
  * The number is that of the last page in it, so the next one comes after that.
  */
 async function filledPage(
+  place: keyof typeof MAX_PAGES,
   load: (page: number) => Promise<DiscoverPageDto>,
   first = 1,
 ): Promise<DiscoverPageDto> {
   let result = await load(first);
-  for (let count = 1; count < MAX_PAGES_AT_ONCE; count += 1) {
+  for (let count = 1; count < MAX_PAGES[place]; count += 1) {
     const { page, totalPages, titles } = result;
     if (titles.length >= ENOUGH_TITLES || page >= totalPages) break;
     try {
@@ -149,14 +154,14 @@ async function filledPage(
 /** Movies and series together, without a type. */
 export function useTrending(type?: VideoType) {
   return useDiscoverQuery(['trending', type], () =>
-    filledPage((page) => api.discoverTrending(type, page)),
+    filledPage('row', (page) => api.discoverTrending(type, page)),
   );
 }
 
 /** What comes out in the next months; movies and series together, without a type. */
 export function useUpcoming(type?: VideoType) {
   return useDiscoverQuery(['upcoming', type], async () => {
-    const found = await filledPage((page) => api.discoverUpcoming(type, page));
+    const found = await filledPage('row', (page) => api.discoverUpcoming(type, page));
     // Each page is in order, but not one after the other.
     const dateOf = ({ releaseDate }: DiscoverTitleDto) => releaseDate ?? '9';
     return { ...found, titles: found.titles.sort((a, b) => dateOf(a).localeCompare(dateOf(b))) };
@@ -166,7 +171,7 @@ export function useUpcoming(type?: VideoType) {
 export function usePopular(type: VideoType, enabled = true) {
   return useDiscoverQuery(
     ['popular', type],
-    () => filledPage((page) => api.discoverBrowse(type, undefined, page)),
+    () => filledPage('row', (page) => api.discoverBrowse(type, undefined, page)),
     enabled,
   );
 }
@@ -251,6 +256,7 @@ export function useBrowse({ type, genre, trending = false, hideInLibrary }: Brow
     queryKey: ['discover', 'browse', type, genre, trending, hideInLibrary],
     queryFn: ({ pageParam }) =>
       filledPage(
+        'list',
         (page) =>
           trending
             ? api.discoverTrending(type, page, hideInLibrary)

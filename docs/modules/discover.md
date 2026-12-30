@@ -38,8 +38,10 @@ which is called **Account** for those who are not admins. What you don't choose
 follows the admin's choice.
 
 All of this is for the rows and the pages behind them. The search always finds
-every title. A list that has little left goes on with its next pages by itself,
-up to five at a time.
+every title. When little is left of a page, the next ones are loaded as well: up
+to two pages for a row, and up to five at a time for a page with all titles.
+
+The pop-up of a movie that is still to come has its date in your region too.
 
 ## The pop-up of a title
 

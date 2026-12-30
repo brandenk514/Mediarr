@@ -209,12 +209,14 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
         return pageOf({ ...found, titles }, settings);
       });
 
+      /** The date so many days from today. */
+      const day = (days: number) =>
+        new Date(now().getTime() + days * DAY_MS).toISOString().slice(0, 10);
+
       // Soonest first within a page; which titles are on it goes by popularity.
       get('/upcoming', async (tmdb, req) => {
         const { type, page, hideInLibrary } = parse(MIXED_QUERY, req.query);
         const settings = await settingsOf(req, hideInLibrary);
-        const day = (days: number) =>
-          new Date(now().getTime() + days * DAY_MS).toISOString().slice(0, 10);
         const range = { from: day(1), to: day(COMING_SOON_DAYS), region: settings.releaseRegion };
         const pages = await Promise.all(
           (await shownTypes(type)).map((shown) =>
@@ -277,7 +279,8 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
 
       get('/titles/:type/:tmdbId', async (tmdb, req) => {
         const { type, tmdbId } = parse(TITLE_PARAMS, req.params);
-        const found = await shownTitle(type, () => tmdb.title(type, tmdbId));
+        const { releaseRegion: region } = await settingsOf(req);
+        const found = await shownTitle(type, () => tmdb.title(type, tmdbId, { region, today: day(0) }));
         const { recommendations, similar } = found;
         const [title, ...others] = await withStatus([found, ...recommendations, ...similar]);
         return DISCOVER_TITLE_DETAIL_DTO.parse({

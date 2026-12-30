@@ -285,6 +285,24 @@ describe('a hidden module', () => {
     expect(links.map((link) => link.textContent?.match(/First|Second|Third/)?.[0])).toEqual(['First', 'Second', 'Third']);
   });
 
+  it('asks for no more than two pages for each of its rows', async () => {
+    const empty = async (number = 1) => ({ page: number, totalPages: 500, titles: [] });
+    vi.mocked(api.discoverTrending).mockImplementation((_type, number) => empty(number));
+    vi.mocked(api.discoverUpcoming).mockImplementation((_type, number) => empty(number));
+    vi.mocked(api.discoverBrowse).mockImplementation(async (type, _genre, number) =>
+      type === 'movie' ? page(METROPOLIS) : empty(number),
+    );
+    openAt('/discover');
+    expect(await row('Popular movies')).toBeVisible();
+    await waitFor(() => {
+      expect(vi.mocked(api.discoverTrending).mock.calls.map(([, number]) => number)).toEqual([1, 2]);
+      expect(vi.mocked(api.discoverUpcoming).mock.calls.map(([, number]) => number)).toEqual([1, 2]);
+      expect(
+        vi.mocked(api.discoverBrowse).mock.calls.filter(([type]) => type === 'series').map(([, , number]) => number),
+      ).toEqual([1, 2]);
+    });
+  });
+
   it('leaves only the other type', async () => {
     vi.mocked(api.moduleVisibility).mockResolvedValue({ hidden: ['tv'] });
     openAt('/discover');
