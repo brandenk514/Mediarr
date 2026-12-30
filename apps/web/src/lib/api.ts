@@ -24,15 +24,20 @@ import type {
   CreateMediaRequest,
   CreateMediaRequestResponse,
   CreateUserRequest,
+  DiscoverBrowseDto,
   DiscoverCollectionDto,
   DiscoverCreditsDto,
   DiscoverEpisodesDto,
   DiscoverGenresDto,
+  DiscoverNamedDto,
+  DiscoverNamesDto,
   DiscoverPageDto,
   DiscoverPersonDetailDto,
   DiscoverPreferences,
   DiscoverPreferencesDto,
+  DiscoverRatingsDto,
   DiscoverSearchDto,
+  DiscoverServicesDto,
   DiscoverSettings,
   DiscoverTitleDetailDto,
   DiscoverTitleType,
@@ -256,8 +261,24 @@ export const api = {
     request<DiscoverPageDto>(discoverPath('trending', { type, page, hideInLibrary })),
   discoverUpcoming: (type?: DiscoverTitleType, page = 1) =>
     request<DiscoverPageDto>(discoverPath('upcoming', { type, page })),
-  discoverBrowse: (type: DiscoverTitleType, genre?: number, page = 1, hideInLibrary?: boolean) =>
-    request<DiscoverPageDto>(discoverPath('browse', { type, genre, page, hideInLibrary })),
+  /** The titles that match all filters (#523), with their names and values as text. */
+  discoverBrowse: (
+    type: DiscoverTitleType,
+    filters: Record<string, string> = {},
+    page = 1,
+    hideInLibrary?: boolean,
+  ) =>
+    request<DiscoverBrowseDto>(
+      discoverPath('browse', { type, ...filters, page, hideInLibrary }),
+    ),
+  discoverServices: (type: DiscoverTitleType) =>
+    request<DiscoverServicesDto>(discoverPath('services', { type })),
+  discoverRatings: () => request<DiscoverRatingsDto>(discoverPath('ratings')),
+  discoverKeywords: (q: string) => request<DiscoverNamesDto>(discoverPath('keywords', { q })),
+  discoverStudios: (q: string) => request<DiscoverNamesDto>(discoverPath('studios', { q })),
+  discoverKeyword: (id: number) => request<DiscoverNamedDto>(discoverPath(`keywords/${id}`)),
+  discoverStudio: (id: number) => request<DiscoverNamedDto>(discoverPath(`studios/${id}`)),
+  discoverNetwork: (id: number) => request<DiscoverNamedDto>(discoverPath(`networks/${id}`)),
   discoverSearch: (q: string, signal?: AbortSignal) =>
     request<DiscoverSearchDto>(discoverPath('search', { q }), { signal }),
   discoverGenres: () => request<DiscoverGenresDto>(discoverPath('genres')),

@@ -96,6 +96,10 @@ const ROUTES = [
   '/browse?type=movie',
   '/search?q=matrix',
   '/genres',
+  '/services?type=movie',
+  '/ratings',
+  '/keywords?q=heist',
+  '/studios/3',
   '/titles/movie/603',
   '/titles/movie/603/credits',
   '/titles/series/1396/seasons/1',
@@ -130,6 +134,32 @@ describe('failures', () => {
     '/browse',
     '/browse?type=movie&genre=1,2',
     '/browse?type=movie&genre=-1',
+    '/browse?type=movie&genre=',
+    '/browse?type=movie&genre=12&genre=18',
+    '/browse?type=movie&from=2020-02-30',
+    '/browse?type=movie&from=2020',
+    '/browse?type=movie&from=2021-01-01&to=2020-01-01',
+    '/browse?type=movie&language=english',
+    '/browse?type=movie&minRuntime=-5',
+    '/browse?type=movie&minRuntime=120&maxRuntime=90',
+    '/browse?type=movie&minScore=11',
+    '/browse?type=movie&minScore=8&maxScore=7',
+    '/browse?type=movie&minVotes=1.5',
+    '/browse?type=movie&keywords=1,,2',
+    '/browse?type=movie&withoutKeywords=a',
+    '/browse?type=movie&studio=0',
+    '/browse?type=movie&service=netflix',
+    '/browse?type=movie&sort=revenue.desc',
+    '/browse?type=series&status=cancelled',
+    // Each goes with the other type only.
+    '/browse?type=movie&status=ended',
+    '/browse?type=movie&network=49',
+    '/browse?type=series&rating=PG',
+    '/services',
+    '/keywords',
+    '/studios?q=%20',
+    '/studios/abc',
+    '/networks/0',
     '/search',
     '/search?q=%20',
     `/search?q=${'x'.repeat(101)}`,
@@ -269,6 +299,166 @@ describe('lists', () => {
       'first_air_date.gte': '2026-12-30',
       'first_air_date.lte': '2027-03-29',
     });
+  });
+});
+
+describe('filters (#523)', () => {
+  const RATINGS = {
+    certifications: {
+      US: [
+        { certification: 'R', meaning: '', order: 4 },
+        { certification: 'PG', meaning: '', order: 2 },
+      ],
+      DE: [{ certification: '12', meaning: '', order: 3 }],
+    },
+  };
+  const SETTINGS = {
+    settings: async () => ({
+      ...DEFAULT_DISCOVER_SETTINGS, releaseRegion: 'DE', streamingRegion: 'GB', languages: ['da', 'en'],
+    }),
+  };
+
+  /** What is asked of TMDB, without what every request has. */
+  async function asked(query: string, options: DiscoverModuleOptions = {}) {
+    const { get, requests } = await start(
+      {
+        'discover/movie': { ...pageWith(MOVIE), total_results: 41 },
+        'discover/tv': pageWith(SERIES),
+        'certification/movie/list': RATINGS,
+      },
+      options,
+    );
+    const { status, body } = await get(`/browse?${query}`);
+    expect(status).toBe(200);
+    const { api_key, include_adult, page, ...rest } = Object.fromEntries(requests.at(-1)!.searchParams);
+    expect({ api_key, include_adult, page }).toEqual({ api_key: API_KEY, include_adult: 'false', page: '1' });
+    return { rest, body };
+  }
+
+  it('sends all of them together, with the regions of the settings', async () => {
+    const { rest, body } = await asked(
+      'type=movie&genre=12&from=1990-01-01&to=1999-12-31&language=ko&minRuntime=60&maxRuntime=120' +
+        '&minScore=7&maxScore=9.5&minVotes=20&rating=12&keywords=818,10,818&withoutKeywords=5,3&studio=3' +
+        '&service=8&sort=title.asc',
+      SETTINGS,
+    );
+    expect(rest).toEqual({
+      with_genres: '12',
+      with_original_language: 'ko',
+      'primary_release_date.gte': '1990-01-01',
+      'primary_release_date.lte': '1999-12-31',
+      'with_runtime.gte': '60',
+      'with_runtime.lte': '120',
+      'vote_average.gte': '7',
+      'vote_average.lte': '9.5',
+      'vote_count.gte': '20',
+      certification: '12',
+      certification_country: 'DE',
+      with_keywords: '10,818',
+      without_keywords: '3|5',
+      with_companies: '3',
+      with_watch_providers: '8',
+      watch_region: 'GB',
+      sort_by: 'title.asc',
+    });
+    expect(body).toMatchObject({ totalTitles: 41, titles: [{ tmdbId: 603 }] });
+  });
+
+  it('has names of its own for series, and their status', async () => {
+    const { rest } = await asked('type=series&from=2020-01-01&status=canceled&network=49&sort=title.desc');
+    expect(rest).toEqual({
+      'first_air_date.gte': '2020-01-01',
+      'first_air_date.lte': '2100-01-01',
+      with_networks: '49',
+      with_status: '4',
+      sort_by: 'name.desc',
+    });
+    // Returning is number 0.
+    expect((await asked('type=series&status=returning')).rest).toMatchObject({ with_status: '0' });
+  });
+
+  it('without any, asks for the most popular titles in the languages of the settings', async () => {
+    expect((await asked('type=movie', SETTINGS)).rest).toEqual({
+      with_original_language: 'da|en',
+      sort_by: 'popularity.desc',
+    });
+  });
+
+  it.each([
+    // Not what is announced for years from now.
+    ['sort=date.desc', { 'primary_release_date.gte': '1870-01-01', 'primary_release_date.lte': '2026-12-29', sort_by: 'primary_release_date.desc' }],
+    ['sort=date.desc&from=2027-01-01', { 'primary_release_date.gte': '2027-01-01', 'primary_release_date.lte': '2100-01-01', sort_by: 'primary_release_date.desc' }],
+    ['sort=date.desc&to=2028-01-01', { 'primary_release_date.gte': '1870-01-01', 'primary_release_date.lte': '2028-01-01', sort_by: 'primary_release_date.desc' }],
+    ['sort=date.asc', { 'primary_release_date.gte': '1870-01-01', 'primary_release_date.lte': '2100-01-01', sort_by: 'primary_release_date.asc' }],
+    // One vote is no score.
+    ['sort=score.desc', { 'vote_count.gte': '100', sort_by: 'vote_average.desc' }],
+    ['minScore=8', { 'vote_average.gte': '8', 'vote_count.gte': '100', sort_by: 'popularity.desc' }],
+    ['minScore=8&minVotes=0', { 'vote_average.gte': '8', 'vote_count.gte': '0', sort_by: 'popularity.desc' }],
+    // TMDB has 0 for an unknown length.
+    ['maxRuntime=60', { 'with_runtime.gte': '1', 'with_runtime.lte': '60', sort_by: 'popularity.desc' }],
+  ])('for %s asks for %j', async (query, expected) => {
+    expect((await asked(`type=movie&${query}`)).rest).toEqual(expected);
+  });
+
+  it('refuses an age rating that the region does not have', async () => {
+    const { get, requests } = await start({ 'certification/movie/list': RATINGS, 'discover/movie': pageWith() }, SETTINGS);
+    expect(await get('/browse?type=movie&rating=PG')).toEqual({ status: 400, body: { error: 'invalid_query' } });
+    expect(requests.map(({ pathname }) => pathname)).toEqual(['/3/certification/movie/list']);
+  });
+
+  it('lists the services and age ratings of the regions, in order', async () => {
+    const provider = (provider_id: number, provider_name: string, GB?: number) => ({
+      provider_id, provider_name, display_priority: 5, display_priorities: GB === undefined ? {} : { GB, US: 1 },
+    });
+    const { get, requests } = await start(
+      {
+        'watch/providers/tv': { results: [provider(1, 'Late', 9), provider(2, 'Unplaced'), provider(8, 'Netflix', 0), { provider_id: 'x' }] },
+        'certification/movie/list': RATINGS,
+      },
+      SETTINGS,
+    );
+    expect((await get('/services?type=series')).body).toEqual({
+      region: 'GB',
+      services: [{ id: 8, name: 'Netflix' }, { id: 2, name: 'Unplaced' }, { id: 1, name: 'Late' }],
+    });
+    expect(requests[0]!.searchParams.get('watch_region')).toBe('GB');
+    expect((await get('/ratings')).body).toEqual({ region: 'DE', ratings: ['12'] });
+  });
+
+  it('has the mildest rating first, and none for a region without a list', async () => {
+    const { get } = await start({ 'certification/movie/list': RATINGS });
+    expect((await get('/ratings')).body).toMatchObject({ ratings: ['PG', 'R'] });
+    const other = await start({ 'certification/movie/list': RATINGS }, {
+      settings: async () => ({ ...DEFAULT_DISCOVER_SETTINGS, releaseRegion: 'FJ' }),
+    });
+    expect((await other.get('/ratings')).body).toEqual({ region: 'FJ', ratings: [] });
+  });
+
+  it('finds keywords and studios by name, and names an id', async () => {
+    const { get, requests } = await start({
+      'search/keyword': pageWith({ id: 10051, name: 'heist' }, { id: 'x' }),
+      'search/company': pageWith({ id: 3, name: 'Pixar', logo_path: null }),
+      'network/49': { id: 49, name: 'HBO', headquarters: 'New York' },
+    });
+    expect((await get('/keywords?q=heist')).body).toEqual({ items: [{ id: 10051, name: 'heist' }] });
+    expect(requests[0]!.searchParams.get('query')).toBe('heist');
+    expect((await get('/studios?q=pixar')).body).toEqual({ items: [{ id: 3, name: 'Pixar' }] });
+    expect((await get('/networks/49')).body).toEqual({ id: 49, name: 'HBO' });
+    expect(await get('/keywords/1')).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+
+  it('names the studios, networks and keywords of a title', async () => {
+    const { get, requests } = await start({
+      'movie/603': { ...MOVIE, production_companies: [{ id: 79, name: 'Village Roadshow' }], keywords: { keywords: [{ id: 1, name: 'dystopia' }] } },
+      'tv/1396': { ...SERIES, networks: [{ id: 174, name: 'AMC' }], keywords: { results: [{ id: 2, name: 'chemistry' }] } },
+    });
+    expect((await get('/titles/movie/603')).body).toMatchObject({
+      studios: [{ id: 79, name: 'Village Roadshow' }], networks: [], keywords: [{ id: 1, name: 'dystopia' }],
+    });
+    expect((await get('/titles/series/1396')).body).toMatchObject({
+      studios: [], networks: [{ id: 174, name: 'AMC' }], keywords: [{ id: 2, name: 'chemistry' }],
+    });
+    expect(requests[0]!.searchParams.get('append_to_response')).toContain('keywords');
   });
 });
 
@@ -430,6 +620,7 @@ describe('settings (#522)', () => {
       expect((await get('/browse?type=movie&page=4')).body).toEqual({
         page: 4,
         totalPages: 500,
+        totalTitles: null,
         titles: [],
       });
     });

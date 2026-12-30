@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import type {
-  DiscoverPageDto,
+  DiscoverBrowseDto,
   DiscoverPersonDetailDto,
   DiscoverPreferencesDto,
   DiscoverSearchDto,
@@ -39,6 +39,13 @@ vi.mock('../lib/api', async (importOriginal) => {
       discoverTrending: vi.fn(),
       discoverUpcoming: vi.fn(),
       discoverBrowse: vi.fn(),
+      discoverServices: vi.fn(),
+      discoverRatings: vi.fn(),
+      discoverKeywords: vi.fn(),
+      discoverStudios: vi.fn(),
+      discoverKeyword: vi.fn(),
+      discoverStudio: vi.fn(),
+      discoverNetwork: vi.fn(),
       discoverSearch: vi.fn(),
       discoverGenres: vi.fn(),
       discoverTitle: vi.fn(),
@@ -64,12 +71,12 @@ function title(name: string, more: Partial<DiscoverTitleDto> = {}): DiscoverTitl
 function detail(name: string, more: Partial<DiscoverTitleDetailDto> = {}): DiscoverTitleDetailDto {
   return {
     ...title(name), genres: [], runtimeMinutes: null, seasonCount: null, makers: [], cast: [],
-    trailerUrl: null, collection: null, seasons: [], recommendations: [], similar: [], ...more,
+    trailerUrl: null, collection: null, seasons: [], studios: [], networks: [], keywords: [], recommendations: [], similar: [], ...more,
   };
 }
 
-function page(...titles: DiscoverTitleDto[]): DiscoverPageDto {
-  return { page: 1, totalPages: 1, titles };
+function page(...titles: DiscoverTitleDto[]): DiscoverBrowseDto {
+  return { page: 1, totalPages: 1, totalTitles: titles.length, titles };
 }
 
 function preferences(defaults: Partial<DiscoverSettings> = {}): DiscoverPreferencesDto {
@@ -143,6 +150,7 @@ beforeEach(() => {
     movie: [{ id: 12, name: 'Adventure' }, { id: 18, name: 'Drama' }],
     series: [{ id: 18, name: 'Drama' }],
   });
+  vi.mocked(api.discoverServices).mockResolvedValue({ region: 'US', services: [] });
   vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [], total: 0 });
   vi.mocked(api.movieGrabs).mockResolvedValue({ grabs: [] });
   vi.mocked(api.movieQualityProfiles).mockResolvedValue([]);
@@ -286,7 +294,7 @@ describe('a hidden module', () => {
   });
 
   it('asks for no more than two pages for each of its rows', async () => {
-    const empty = async (number = 1) => ({ page: number, totalPages: 500, titles: [] });
+    const empty = async (number = 1) => ({ page: number, totalPages: 500, totalTitles: null, titles: [] });
     vi.mocked(api.discoverTrending).mockImplementation((_type, number) => empty(number));
     vi.mocked(api.discoverUpcoming).mockImplementation((_type, number) => empty(number));
     vi.mocked(api.discoverBrowse).mockImplementation(async (type, _genre, number) =>
@@ -344,12 +352,12 @@ describe('the page with all titles of a kind', () => {
     const hide = await screen.findByRole('switch', { name: 'Hide what’s in the library' });
     await waitFor(() => expect(hide).toBeChecked());
     // The server knows its own setting.
-    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', undefined, 1, undefined);
+    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', {}, 1, undefined);
   });
 
   it('goes on to the next page by itself when everything on one is hidden', async () => {
     vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, number = 1) => ({
-      page: number, totalPages: 9, titles: number === 3 ? TEN : number === 4 ? [SUNRISE] : [],
+      page: number, totalPages: 9, totalTitles: 99, titles: number === 3 ? TEN : number === 4 ? [SUNRISE] : [],
     }));
     const user = openAt('/discover/browse?type=movie');
     expect(await screen.findByRole('link', { name: /^Reel 9/ })).toBeVisible();
@@ -362,7 +370,7 @@ describe('the page with all titles of a kind', () => {
 
   it('says that everything is hidden so far, and still offers more', async () => {
     vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, number = 1) => ({
-      page: number, totalPages: 7, titles: number === 7 ? [SUNRISE] : [],
+      page: number, totalPages: 7, totalTitles: 99, titles: number === 7 ? [SUNRISE] : [],
     }));
     const user = openAt('/discover/browse?type=movie');
     expect(await screen.findByText(/^Everything up to here is hidden/)).toBeVisible();
@@ -375,7 +383,7 @@ describe('the page with all titles of a kind', () => {
   it('keeps what it has when a page after it fails', async () => {
     vi.mocked(api.discoverBrowse).mockImplementation(async (_type, _genre, number = 1) => {
       if (number === 2) throw FAILED;
-      return { page: number, totalPages: 5, titles: [SUNRISE] };
+      return { page: number, totalPages: 5, totalTitles: 99, titles: [SUNRISE] };
     });
     openAt('/discover/browse?type=movie');
     expect(await screen.findByRole('link', { name: /^Sunrise/ })).toBeVisible();
@@ -385,7 +393,7 @@ describe('the page with all titles of a kind', () => {
   it('names the genre, and keeps it for the other type only when that has it', async () => {
     const user = openAt('/discover/browse?type=movie&genre=18');
     expect(await heading('Drama movies')).toBeVisible();
-    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', 18, 1, undefined);
+    expect(api.discoverBrowse).toHaveBeenLastCalledWith('movie', { genre: '18' }, 1, undefined);
     await user.click(screen.getByRole('button', { name: 'Series' }));
     expect(await heading('Drama series')).toBeVisible();
     expect(address()).toBe('/discover/browse?type=series&genre=18');
@@ -401,7 +409,7 @@ describe('the page with all titles of a kind', () => {
   it('adds the next page, without a title that moved onto it', async () => {
     const second = title('The Black Pirate');
     vi.mocked(api.discoverTrending).mockImplementation(async (_type, number = 1) => ({
-      page: number, totalPages: 2, titles: number === 1 ? [...TEN, SUNRISE] : [SUNRISE, second],
+      page: number, totalPages: 2, totalTitles: 99, titles: number === 1 ? [...TEN, SUNRISE] : [SUNRISE, second],
     }));
     const user = openAt('/discover/browse?type=movie&list=trending');
     expect(await heading('Trending movies')).toBeVisible();
@@ -416,6 +424,266 @@ describe('the page with all titles of a kind', () => {
     openAt('/discover/browse?type=movie');
     expect(await screen.findByText('Could not load these titles.', {}, RETRIED)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+});
+
+describe('the filters of that page (#523)', () => {
+  /** The filters of the last request. */
+  const asked = () => vi.mocked(api.discoverBrowse).mock.lastCall?.[1];
+  const select = (name: string) => screen.findByRole('combobox', { name });
+  const inUse = () =>
+    within(screen.getByRole('group', { name: 'Filters in use' }))
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label')?.replace('Remove filter: ', '') ?? button.textContent);
+  const openMore = async (user: ReturnType<typeof openAt>) => {
+    await user.click(await screen.findByRole('button', { name: 'More filters' }));
+    return within(screen.getByRole('region', { name: 'More filters' }));
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.discoverServices).mockResolvedValue({ region: 'GB', services: [{ id: 8, name: 'Netflix' }] });
+    vi.mocked(api.discoverRatings).mockResolvedValue({ region: 'US', ratings: ['PG', 'R'] });
+    vi.mocked(api.discoverKeywords).mockResolvedValue({ items: [{ id: 818, name: 'based on novel' }, { id: 10, name: 'heist' }] });
+    vi.mocked(api.discoverKeyword).mockImplementation(async (id) => ({ id, name: id === 10 ? 'heist' : 'pirates' }));
+    vi.mocked(api.discoverStudio).mockResolvedValue({ id: 3, name: 'Pixar' });
+    vi.mocked(api.discoverNetwork).mockResolvedValue({ id: 49, name: 'HBO' });
+  });
+
+  it('combines them, keeps them in the address, and takes each off with its button', async () => {
+    const user = openAt('/discover/browse?type=movie');
+    expect(await screen.findByText('1 movie')).toBeVisible();
+    await user.selectOptions(await select('Genre'), 'Drama');
+    expect(await heading('Drama movies')).toBeVisible();
+    await user.selectOptions(await select('Year'), '1990 to 1999');
+    await user.selectOptions(await select('Language'), 'Korean');
+    await user.selectOptions(await select('Length'), '1 to 2 hours');
+    await user.selectOptions(await select('Score'), '7 or higher');
+    await user.selectOptions(await select('Streaming'), 'Netflix');
+    await user.selectOptions(await select('Sort by'), 'Newest first');
+    const all = {
+      genre: '18', from: '1990-01-01', to: '1999-12-31', language: 'ko', minRuntime: '60', maxRuntime: '120',
+      minScore: '7', service: '8', sort: 'date.desc',
+    };
+    await waitFor(() => expect(asked()).toEqual(all));
+    expect(address()).toBe(`/discover/browse?${new URLSearchParams({ type: 'movie', ...all })}`);
+    expect(await heading('Movies')).toBeVisible();
+    expect(inUse()).toEqual(['Drama', '1990 to 1999', 'Korean', '1 to 2 hours', 'Score 7 or higher', 'Netflix', 'Clear filters']);
+
+    await user.click(screen.getByRole('button', { name: 'Remove filter: 1990 to 1999' }));
+    await waitFor(() => expect(asked()).not.toHaveProperty('from'));
+    expect(asked()).not.toHaveProperty('to');
+    expect(await select('Year')).toHaveDisplayValue('Any year');
+    // The focus goes on to another filter, not to the top of the page.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove filter: Drama' })).toHaveFocus());
+
+    // The order is no filter.
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(asked()).toEqual({ sort: 'date.desc' }));
+    expect(screen.queryByRole('group', { name: 'Filters in use' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'More filters' })).toHaveFocus());
+  });
+
+  it('keeps both of two changes that come before the page is drawn again', async () => {
+    openAt('/discover/browse?type=movie');
+    const [score, year] = [await select('Score'), await select('Year')];
+    const valueOf = (box: HTMLElement, name: string) =>
+      within(box).getByRole<HTMLOptionElement>('option', { name }).value;
+    act(() => {
+      fireEvent.change(score, { target: { value: valueOf(score, '7 or higher') } });
+      fireEvent.change(year, { target: { value: valueOf(year, 'Before 1950') } });
+    });
+    await waitFor(() => expect(asked()).toEqual({ minScore: '7', to: '1949-12-31' }));
+  });
+
+  it('comes back to the filters before with the back button', async () => {
+    const user = openAt('/discover/browse?type=movie&genre=18');
+    await user.selectOptions(await select('Score'), '8 or higher');
+    await waitFor(() => expect(asked()).toEqual({ genre: '18', minScore: '8' }));
+    act(() => window.history.back());
+    await waitFor(() => expect(asked()).toEqual({ genre: '18' }));
+    expect(await select('Score')).toHaveDisplayValue('Any score');
+  });
+
+  it('leaves out what makes no sense in an address', async () => {
+    openAt(
+      '/discover/browse?type=movie&genre=x&from=2021-01-01&to=2020-01-01&minScore=99&status=ended&network=49&sort=best&language=ko',
+    );
+    expect(await screen.findByText('1 movie')).toBeVisible();
+    expect(asked()).toEqual({ language: 'ko' });
+  });
+
+  it('takes the trending titles for the popular ones once there is a filter', async () => {
+    const user = openAt('/discover/browse?type=movie&list=trending');
+    expect(await heading('Trending movies')).toBeVisible();
+    expect(await screen.findByRole('link', { name: /^Sunrise/ })).toBeVisible();
+    expect(screen.queryByText('3 movies')).toBeNull();
+    await user.selectOptions(await select('Sort by'), 'Title, A to Z');
+    await waitFor(() => expect(asked()).toEqual({ sort: 'title.asc' }));
+    expect(address()).toBe('/discover/browse?type=movie&sort=title.asc');
+  });
+
+  it('checks a range before it asks for it', async () => {
+    const user = openAt('/discover/browse?type=movie');
+    const more = await openMore(user);
+    const [shortest, longest] = ['Shortest, in minutes', 'Longest, in minutes'].map((name) => more.getByRole('textbox', { name }));
+    await user.type(shortest!, '90{Enter}');
+    await waitFor(() => expect(asked()).toEqual({ minRuntime: '90' }));
+    expect(inUse()).toContain('At least 90 min');
+    expect(await select('Length')).toHaveDisplayValue('Other');
+
+    const calls = vi.mocked(api.discoverBrowse).mock.calls.length;
+    await user.type(longest!, '60');
+    await user.tab();
+    expect(await more.findByText('The start of this range is after its end.')).toBeVisible();
+    await user.clear(longest!);
+    await user.type(longest!, 'long{Enter}');
+    expect(await more.findByText('Enter whole minutes, up to 1,000.')).toBeVisible();
+    expect(api.discoverBrowse).toHaveBeenCalledTimes(calls);
+
+    await user.clear(longest!);
+    await user.type(longest!, '100{Enter}');
+    await waitFor(() => expect(asked()).toEqual({ minRuntime: '90', maxRuntime: '100' }));
+    expect(more.queryByRole('alert')).toBeNull();
+    // Off with its button, the fields are empty again.
+    await user.click(screen.getByRole('button', { name: 'Remove filter: 90 to 100 min' }));
+    await waitFor(() => expect(shortest).toHaveValue(''));
+    expect(longest).toHaveValue('');
+  });
+
+  it('applies a refused end of a range once the other end fits', async () => {
+    const user = openAt('/discover/browse?type=movie&from=1990-01-01&to=1999-12-31');
+    const more = await openMore(user);
+    const [from, to] = [more.getByLabelText('Released from'), more.getByLabelText('Released until')];
+    fireEvent.change(from, { target: { value: '2005-01-01' } });
+    fireEvent.blur(from);
+    expect(await more.findByText('The start of this range is after its end.')).toBeVisible();
+    expect(asked()).toEqual({ from: '1990-01-01', to: '1999-12-31' });
+
+    fireEvent.change(to, { target: { value: '2010-12-31' } });
+    fireEvent.blur(to);
+    await waitFor(() => expect(asked()).toEqual({ from: '2005-01-01', to: '2010-12-31' }));
+    expect(more.queryByRole('alert')).toBeNull();
+    expect(from).toHaveValue('2005-01-01');
+  });
+
+  it('forgets a refused end when the filters are cleared', async () => {
+    const user = openAt('/discover/browse?type=movie&minRuntime=90');
+    const more = await openMore(user);
+    const longest = more.getByRole('textbox', { name: 'Longest, in minutes' });
+    await user.type(longest, '60{Enter}');
+    expect(await more.findByRole('alert')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(longest).toHaveValue(''));
+    expect(more.queryByRole('alert')).toBeNull();
+  });
+
+  it('adds no step for the back button when nothing changes', async () => {
+    const user = openAt('/discover/browse?type=movie&minRuntime=90&maxRuntime=120');
+    const more = await openMore(user);
+    const steps = window.history.length;
+    const shortest = more.getByRole('textbox', { name: 'Shortest, in minutes' });
+    await user.clear(shortest);
+    await user.type(shortest, '200{Enter}');
+    await user.tab();
+    expect(await more.findByRole('alert')).toBeVisible();
+    // The type that is on already keeps the length, which another one would not.
+    await user.click(screen.getByRole('button', { name: 'Movies' }));
+    expect(address()).toBe('/discover/browse?type=movie&minRuntime=90&maxRuntime=120');
+    expect(window.history.length).toBe(steps);
+  });
+
+  it('takes no more keywords than the address can have', async () => {
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const user = openAt(`/discover/browse?type=movie&withoutKeywords=${ids.join(',')}`);
+    const more = await openMore(user);
+    const picker = more.getByRole('searchbox', { name: 'Leave out a keyword' });
+    await user.type(picker, 'novel');
+    await user.click(await more.findByRole('button', { name: 'heist' }));
+    await waitFor(() => expect(asked()).toEqual({ withoutKeywords: [...ids, 10].join(',') }));
+    expect(await more.findByText('10 keywords are the most. Take one off to add another.')).toBeVisible();
+    expect(picker).toHaveFocus();
+    await user.type(picker, 'novel');
+    expect(picker).toHaveValue('');
+    expect(more.getByRole('searchbox', { name: 'Add a keyword' })).not.toHaveAttribute('readonly');
+
+    await user.click(screen.getByRole('button', { name: 'Remove filter: Without heist' }));
+    await waitFor(() => expect(picker).not.toHaveAttribute('readonly'));
+  });
+
+  it('finds keywords to include and to leave out', async () => {
+    const user = openAt('/discover/browse?type=movie');
+    const more = await openMore(user);
+    await user.type(more.getByRole('searchbox', { name: 'Add a keyword' }), 'novel');
+    await user.click(await more.findByRole('button', { name: 'heist' }));
+    await waitFor(() => expect(asked()).toEqual({ keywords: '10' }));
+    expect(api.discoverKeywords).toHaveBeenLastCalledWith('novel');
+    expect(more.getByRole('searchbox', { name: 'Add a keyword' })).toHaveFocus();
+    expect(await heading('Movies with the keyword “heist”')).toBeVisible();
+
+    await user.type(more.getByRole('searchbox', { name: 'Leave out a keyword' }), 'novel');
+    await user.click(await more.findByRole('button', { name: 'based on novel' }));
+    await waitFor(() => expect(asked()).toEqual({ keywords: '10', withoutKeywords: '818' }));
+    expect(inUse()).toEqual(['heist', 'Without based on novel', 'Clear filters']);
+    // Their names were known from the search.
+    expect(api.discoverKeyword).not.toHaveBeenCalled();
+  });
+
+  it('offers age ratings for movies, and the status for series', async () => {
+    const user = openAt('/discover/browse?type=movie');
+    const more = await openMore(user);
+    await user.selectOptions(await more.findByRole('combobox', { name: 'Age rating' }), 'PG');
+    await waitFor(() => expect(asked()).toEqual({ rating: 'PG' }));
+    expect(more.queryByRole('combobox', { name: 'Status' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Series' }));
+    await waitFor(() => expect(asked()).toEqual({}));
+    const ofSeries = within(screen.getByRole('region', { name: 'More filters' }));
+    expect(ofSeries.queryByRole('combobox', { name: 'Age rating' })).toBeNull();
+    await user.selectOptions(ofSeries.getByRole('combobox', { name: 'Status' }), 'Ended');
+    await waitFor(() => expect(asked()).toEqual({ status: 'ended' }));
+  });
+
+  it('ignores an age rating of another region', async () => {
+    openAt('/discover/browse?type=movie&rating=FSK12&genre=18');
+    expect(await heading('Drama movies')).toBeVisible();
+    await waitFor(() => expect(asked()).toEqual({ genre: '18' }));
+    expect(vi.mocked(api.discoverBrowse).mock.calls.some(([, filters]) => filters?.rating)).toBe(false);
+  });
+
+  it.each([
+    ['type=movie&studio=3', 'Movies from Pixar'],
+    ['type=series&network=49', 'Series on HBO'],
+    ['type=series&keywords=10', 'Series with the keyword “heist”'],
+  ])('names the page %s "%s"', async (query, name) => {
+    openAt(`/discover/browse?${query}`);
+    expect(await heading(name)).toBeVisible();
+  });
+
+  it('says when nothing matches, and whose data the streaming services are', async () => {
+    vi.mocked(api.discoverBrowse).mockResolvedValue(page());
+    openAt('/discover/browse?type=movie&service=8');
+    expect(await screen.findByText(/^Nothing matches all of these\./)).toBeVisible();
+    expect(screen.getByText('0 movies')).toBeVisible();
+    expect(screen.getByText(/Streaming information comes from JustWatch\.$/)).toBeVisible();
+  });
+
+  it('says that the number has the hidden titles in it', async () => {
+    openAt('/discover/browse?type=movie&hide=true');
+    expect(await screen.findByText('1 movie, hidden ones included')).toBeVisible();
+  });
+
+  it('are linked from the pop-up of a title', async () => {
+    vi.mocked(api.discoverTitle).mockResolvedValue(
+      detail('Decoy', {
+        type: 'series', studios: [{ id: 3, name: 'Pyramid' }], networks: [{ id: 49, name: 'HBO' }],
+        keywords: [{ id: 10, name: 'heist' }],
+      }),
+    );
+    openAt('/discover/series/5');
+    const popUp = within(await screen.findByRole('dialog', { name: 'Decoy' }));
+    for (const [name, query] of [['Pyramid', 'studio=3'], ['HBO', 'network=49'], ['heist', 'keywords=10']]) {
+      expect(popUp.getByRole('link', { name })).toHaveAttribute('href', `/discover/browse?type=series&${query}`);
+    }
   });
 });
 

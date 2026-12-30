@@ -32,7 +32,7 @@ export function regions(locale: string): NamedCode[] {
 }
 
 /** TMDB has a code of its own for Cantonese. */
-function originalLanguageName(code: string, locale: string): string {
+export function originalLanguageName(code: string, locale: string): string {
   return languageName(code === 'cn' ? 'yue' : code, locale);
 }
 

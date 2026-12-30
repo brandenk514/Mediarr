@@ -114,7 +114,7 @@ function Genres({ type }: { type: VideoType }) {
         {genres.map(({ id, name }, index) => (
           <li key={id}>
             <Link
-              to={browseAddress({ type, genre: id })}
+              to={browseAddress({ type, filters: { genre: id } })}
               className={`flex h-full min-h-21 items-end rounded-md p-4 font-bold text-white wrap-anywhere hover:brightness-125 motion-safe:transition ${GENRE_COLORS[index % GENRE_COLORS.length]}`}
             >
               {name}
