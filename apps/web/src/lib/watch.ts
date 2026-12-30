@@ -3,8 +3,8 @@ import { matchPath, useLocation, useNavigate, type Location } from 'react-router
 import { seasonAddress, titleAddress, type MediaKind } from './titles';
 
 /**
- * The video player (#608) has an address of its own and lies over whatever it
- * was opened from, a page or a title's pop-up. As with pop-ups, that travels in
+ * The video player (#608) and the book reader (#440) have an address of their
+ * own and lie over whatever they were opened from, a page or a title's pop-up. As with pop-ups, that travels in
  * the history entry, so Back and a reload find it again.
  */
 
@@ -12,21 +12,35 @@ export type WatchedTitle =
   | { type: 'movie'; id: string }
   | { type: 'episode'; id: string; seriesId: string; seasonNumber: number };
 
-/** What Play starts of a title; null for a kind without a video, or a series without an episode. */
+/** A book, in the edition to open by default or in this one. */
+export interface ReadTitle {
+  type: 'book';
+  id: string;
+  editionId?: string;
+}
+
+/** What Play or Read opens; null for a kind that has neither, or a series without an episode. */
 export function watchedTitle(
   kind: MediaKind,
   id: string,
   episode: { id: string; seasonNumber: number } | null,
-): WatchedTitle | null {
+): WatchedTitle | ReadTitle | null {
+  if (kind === 'book') return { type: 'book', id };
   if (kind === 'movie') return { type: 'movie', id };
   if (kind !== 'series' || episode === null) return null;
   return { type: 'episode', id: episode.id, seriesId: id, seasonNumber: episode.seasonNumber };
 }
 
 const MOVIE_PATH = '/watch/movie/:id';
+const BOOK_PATH = '/read/:id';
+const EDITION_PARAM = 'edition';
 const EPISODE_PATH = '/watch/series/:seriesId/:season/:id';
 
-export function watchAddress(title: WatchedTitle): string {
+export function watchAddress(title: WatchedTitle | ReadTitle): string {
+  if (title.type === 'book') {
+    const { id, editionId } = title;
+    return `/read/${id}${editionId === undefined ? '' : `?${EDITION_PARAM}=${editionId}`}`;
+  }
   return title.type === 'movie'
     ? `/watch/movie/${title.id}`
     : `/watch/series/${title.seriesId}/${title.seasonNumber}/${title.id}`;
@@ -36,7 +50,12 @@ export interface WatchState {
   below: Location;
 }
 
-function titleAt(pathname: string): WatchedTitle | null {
+function titleAt({ pathname, search }: Location): WatchedTitle | ReadTitle | null {
+  const book = matchPath(BOOK_PATH, pathname)?.params;
+  if (book?.id !== undefined) {
+    const editionId = new URLSearchParams(search).get(EDITION_PARAM) ?? undefined;
+    return { type: 'book', id: book.id, editionId };
+  }
   const movie = matchPath(MOVIE_PATH, pathname)?.params;
   if (movie?.id !== undefined) return { type: 'movie', id: movie.id };
   const { seriesId, season = '', id } = matchPath(EPISODE_PATH, pathname)?.params ?? {};
@@ -49,20 +68,19 @@ export function playerKey(title: WatchedTitle): string {
   return title.type === 'episode' ? title.seriesId : title.id;
 }
 
-/** What plays at this address and what lies below; null when it is no player's. */
-export function watchAt({
-  pathname,
-  state,
-}: Location): { title: WatchedTitle; below: Location; hasBack: boolean } | null {
-  const title = titleAt(pathname);
+/** What plays or is read at this address, and what lies below; null for any other page. */
+export function watchAt(
+  location: Location,
+): { title: WatchedTitle | ReadTitle; below: Location; hasBack: boolean } | null {
+  const title = titleAt(location);
   if (title === null) return null;
-  const stored = (state as Partial<WatchState> | null)?.below;
+  const stored = (location.state as Partial<WatchState> | null)?.below;
   if (stored) return { title, below: stored, hasBack: true };
   // Opened directly: over the title itself.
   const address =
-    title.type === 'movie'
-      ? titleAddress('movie', title.id)
-      : seasonAddress(title.seriesId, title.seasonNumber);
+    title.type === 'episode'
+      ? seasonAddress(title.seriesId, title.seasonNumber)
+      : titleAddress(title.type, title.id);
   const [path = '', search] = address.split('?');
   return {
     title,
@@ -77,7 +95,7 @@ export function watchAt({
   };
 }
 
-/** Closes the player at the current address, back to what lies below it. */
+/** Closes the player or reader at the current address, back to what lies below it. */
 export function useCloseWatch(): () => void {
   const location = useLocation();
   const navigate = useNavigate();

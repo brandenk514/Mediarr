@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   BrowserRouter,
   Navigate,
@@ -11,6 +11,7 @@ import {
 import { AudioPlayerProvider } from './components/AudioPlayer';
 import { ToastProvider } from './components/Toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ReadFailed } from './components/ReadFailed';
 import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
 import { CoveredContext, NewEntryContext, popUpAt } from './lib/pop-up';
@@ -52,6 +53,9 @@ import NotFound from './pages/NotFound';
 import Watch from './pages/Watch';
 import SignIn from './pages/SignIn';
 
+// On its own: what reads PDFs is as large as the rest of the app.
+const Read = lazy(() => import('./pages/Read'));
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -70,7 +74,7 @@ const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
 
 /**
  * The page for the address, with a title's pop-up over it (`lib/pop-up.ts`),
- * and the video player over both (`lib/watch.ts`).
+ * and the video player or the book reader over both (`lib/watch.ts`).
  */
 function Pages() {
   const current = useLocation();
@@ -147,7 +151,16 @@ function Pages() {
           </Routes>
         )}
       </CoveredContext>
-      {watch && <Watch key={playerKey(watch.title)} title={watch.title} />}
+      {watch &&
+        (watch.title.type === 'book' ? (
+          <ErrorBoundary fallback={<ReadFailed />}>
+            <Suspense>
+              <Read key={`${watch.title.id} ${watch.title.editionId}`} title={watch.title} />
+            </Suspense>
+          </ErrorBoundary>
+        ) : (
+          <Watch key={playerKey(watch.title)} title={watch.title} />
+        ))}
     </NewEntryContext>
   );
 }

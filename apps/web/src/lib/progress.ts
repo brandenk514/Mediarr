@@ -64,6 +64,15 @@ export function useTileProgress(
   return query.data ?? undefined;
 }
 
+/** Which editions of a book the reader can open (#440), for its pop-up. */
+export function useReadingBook(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['progress', 'reading', id],
+    queryFn: () => api.readingBook(id),
+    enabled,
+  });
+}
+
 /** How far the user is in a movie, an album or a book, for its pop-up (#614). */
 export function useTitleProgress(type: 'movie' | 'album' | 'book', id: string, enabled = true) {
   return useQuery({

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import type { ProgressTitleDto } from '@mediarr/shared';
+import type { ProgressStateDto, ProgressTitleDto } from '@mediarr/shared';
 
 /** "15:00", or "1:02:09" from an hour on. */
 export function clockText(ms: number): string {
@@ -32,6 +32,14 @@ export function markState(
   progress: ProgressTitleDto | undefined,
 ): (Pick<ProgressTitleDto, 'played' | 'notInterested' | 'hasFile'> & { isStarted: boolean }) | undefined {
   if (progress === undefined) return undefined;
-  const { positionMs, place, played, notInterested, hasFile } = progress;
-  return { played, notInterested, hasFile, isStarted: positionMs !== null || place !== null };
+  const { played, notInterested, hasFile } = progress;
+  return { played, notInterested, hasFile, isStarted: isStarted(progress) };
+}
+
+/** In the middle of it. The place in a book alone does not say so: it is kept until the last page. */
+export function isStarted({
+  positionMs,
+  progress,
+}: Pick<ProgressStateDto, 'positionMs' | 'progress'>): boolean {
+  return positionMs !== null || progress !== null;
 }

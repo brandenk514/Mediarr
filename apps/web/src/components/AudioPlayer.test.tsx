@@ -23,6 +23,8 @@ vi.mock('../lib/api', async (importOriginal) => ({
     keepPlaybackAlive: vi.fn(),
     endPlayback: vi.fn(),
     titleProgress: vi.fn(),
+    readingBook: vi.fn(),
+    bookDetail: vi.fn(),
   },
 }));
 
@@ -257,6 +259,39 @@ describe('the music player', () => {
     openAt('/movies');
     await waitFor(() => expect(localStorage.getItem('mediarr.audio')).toBeNull());
     expect(hasBar()).toBe(false);
+  });
+
+  it('keeps the media keys while a book is open, but not while a video is', async () => {
+    const handlers = new Map<string, unknown>();
+    vi.stubGlobal('MediaMetadata', class {});
+    Object.defineProperty(navigator, 'mediaSession', {
+      configurable: true,
+      value: { setActionHandler: (action: string, handler: unknown) => handlers.set(action, handler) },
+    });
+    localStorage.setItem(
+      'mediarr.audio',
+      JSON.stringify({ userId: 'u1', list: { type: 'album', id: 'planets' }, itemId: 't1', positionMs: 0 }),
+    );
+    vi.mocked(api.readingBook).mockReturnValue(new Promise(() => {}));
+    vi.mocked(api.bookDetail).mockReturnValue(new Promise(() => {}));
+    vi.mocked(api.movieLibraryDetail).mockReturnValue(new Promise(() => {}));
+    const goTo = (address: string) =>
+      act(() => {
+        window.history.pushState(null, '', address);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    try {
+      openAt('/movies');
+      await waitFor(() => expect(handlers.get('pause')).toBeTypeOf('function'));
+      goTo('/read/b1');
+      expect(handlers.get('pause')).toBeTypeOf('function');
+      goTo('/watch/movie/m1');
+      // The video player sets its own only once it has a video.
+      expect(handlers.get('nexttrack') ?? null).toBeNull();
+    } finally {
+      cleanup();
+      Reflect.deleteProperty(navigator, 'mediaSession');
+    }
   });
 
   it('is gone for good after Stop', async () => {

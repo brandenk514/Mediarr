@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { MEDIA_REQUEST_PENDING_LIMIT, WANTED_GET_REASON, type WantedGetReason } from '@mediarr/shared';
 import { ApiError } from './api';
+import { UnreadableBookError } from './reader/unreadable-book-error';
 import { UnplayableError } from './unplayable-error';
 
 /** What the server's static reason codes mean, for the controls of a title. */
@@ -82,6 +83,14 @@ export function playbackErrorText(t: TFunction, error: unknown): string {
     }
   }
   return otherErrorText(t, error);
+}
+
+/** Why a book does not open (#440). */
+export function readErrorText(t: TFunction, error: unknown): string {
+  if (error instanceof UnreadableBookError) {
+    return error.code === 'protected' ? t('read.failed.protected') : t('read.failed.damaged');
+  }
+  return playbackErrorText(t, error);
 }
 
 /** Why music does not play (#613). */

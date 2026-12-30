@@ -45,8 +45,14 @@ function ErrorPage() {
   );
 }
 
-/** Prevents a render error in a route from blanking the entire web app. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+/**
+ * Prevents a render error in a route from blanking the entire web app. With a
+ * `fallback`, only what is inside it goes away.
+ */
+export class ErrorBoundary extends Component<
+  { children: ReactNode; fallback?: ReactNode },
+  ErrorBoundaryState
+> {
   state: ErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): ErrorBoundaryState {
@@ -58,6 +64,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
   }
 
   render() {
-    return this.state.hasError ? <ErrorPage /> : this.props.children;
+    const { children, fallback = <ErrorPage /> } = this.props;
+    return this.state.hasError ? fallback : children;
   }
 }

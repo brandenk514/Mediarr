@@ -85,6 +85,7 @@ export default tseslint.config(
       'apps/web/src/pages/MovieManage.tsx',
       'apps/web/src/pages/Movies.tsx',
       'apps/web/src/pages/Music.tsx',
+      'apps/web/src/pages/Read.tsx',
       'apps/web/src/pages/ReleaseSearchPanel.tsx',
       'apps/web/src/pages/Requests.tsx',
       'apps/web/src/pages/Search.tsx',

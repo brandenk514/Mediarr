@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediarrDb } from '@mediarr/db';
 import type { Redis } from 'ioredis';
+import type { BooksMetadataProvider } from '@mediarr/module-books';
 import type { TvIdentifyProvider } from '@mediarr/module-tv';
 import type { Logger } from '../lib/logger.js';
 import type { FsGate } from '../media-files/fs-gate.js';
@@ -52,6 +53,7 @@ describe('the metadata refresh after new series (#641)', () => {
       gate: {} as FsGate,
       metadataProvider: null,
       tvMetadataProvider: {} as TvIdentifyProvider,
+      booksMetadataProvider: {} as BooksMetadataProvider,
       onSeriesCreated,
       logger: { info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     });

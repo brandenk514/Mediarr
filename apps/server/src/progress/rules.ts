@@ -3,7 +3,7 @@ import type { ProgressStateDto } from '@mediarr/shared';
 /** The rules of #607 for one title of one user. No database in here. */
 
 /** From here on a title counts as played: the rest is mostly credits. */
-const PLAYED_FROM = 0.9;
+export const PLAYED_FROM = 0.9;
 
 /** What `title_progress` holds for a title. */
 export interface ProgressState {
@@ -22,8 +22,10 @@ export type Position =
 
 const NOWHERE = { positionMs: null, durationMs: null, place: null, fraction: null };
 
-export function isInTheMiddle(state: ProgressState): boolean {
-  return state.positionMs !== null || state.place !== null;
+/** Near its end, a book counts as read, but the place in it is still there (#440). */
+export function isInTheMiddle({ positionMs, place, fraction, playedAt }: ProgressState): boolean {
+  if (positionMs !== null) return true;
+  return place !== null && (playedAt === null || (fraction ?? 0) < PLAYED_FROM);
 }
 
 /** How much of the title is behind a position; null when its length is unknown. */
@@ -48,7 +50,13 @@ export function moveTo(
   if (isPlayedAt(position)) {
     // A player goes on reporting through the credits, which is not playing it again.
     const isSameTime = before !== null && playedAt !== null && !isInTheMiddle(before);
-    return { ...NOWHERE, playedAt: isSameTime ? playedAt : recordedAt, recordedAt };
+    // The last tenth of a book is no credits: whoever goes on reading comes back to it.
+    const isOver = !('place' in position) || position.fraction >= 1;
+    return {
+      ...(isOver ? NOWHERE : { ...NOWHERE, ...position }),
+      playedAt: isSameTime ? playedAt : recordedAt,
+      recordedAt,
+    };
   }
   if ('place' in position) {
     const { place, fraction } = position;
@@ -82,6 +90,7 @@ export function toStateDto(state: ProgressState | null): ProgressStateDto {
     return { positionMs: null, durationMs: null, place: null, progress: null, played: false };
   }
   const { positionMs, durationMs, place, fraction, playedAt } = state;
-  const progress = positionMs === null ? fraction : fractionOf({ positionMs, durationMs });
+  const reached = positionMs === null ? fraction : fractionOf({ positionMs, durationMs });
+  const progress = isInTheMiddle(state) ? reached : null;
   return { positionMs, durationMs, place, progress, played: playedAt !== null };
 }
