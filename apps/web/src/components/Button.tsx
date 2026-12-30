@@ -6,6 +6,8 @@ const VARIANTS = {
   /** Play, Resume, Listen and Read only. */
   play: 'bg-play text-on-play not-disabled:not-aria-disabled:hover:bg-ink-soft',
   neutral: 'bg-control text-ink not-disabled:not-aria-disabled:hover:bg-line-control/50',
+  /** Request, below each of many titles. */
+  soft: 'bg-accent-surface text-accent-ink not-disabled:not-aria-disabled:hover:bg-control',
   /** Deletes or removes something. */
   destructive:
     'bg-problem-surface text-problem not-disabled:not-aria-disabled:hover:bg-problem not-disabled:not-aria-disabled:hover:text-problem-surface',

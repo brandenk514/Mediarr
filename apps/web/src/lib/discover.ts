@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -95,6 +95,17 @@ function useDiscoverQuery<T>(
     enabled: enabled && shown !== undefined && shown.length > 0,
     retry,
   });
+}
+
+/**
+ * After a title came into the library or left it, got another match or a file:
+ * Discover and the requests (#344) both say what the library has of a title.
+ */
+export async function refreshLibraryStatus(queryClient: QueryClient): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['requests'] }),
+    queryClient.invalidateQueries({ queryKey: ['discover'] }),
+  ]);
 }
 
 /** Movies and series together, without a type. */

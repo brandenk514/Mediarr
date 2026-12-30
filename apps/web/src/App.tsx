@@ -45,6 +45,7 @@ import AlbumDetail from './pages/AlbumDetail';
 import Books from './pages/Books';
 import AuthorDetail from './pages/AuthorDetail';
 import BookDetail from './pages/BookDetail';
+import Requests from './pages/Requests';
 import Search from './pages/Search';
 import Calendar from './pages/Calendar';
 import Statistics from './pages/Statistics';
@@ -107,6 +108,7 @@ function Pages() {
             <Route path="books" element={<Books />} />
             <Route path="books/authors/:id" element={<AuthorDetail />} />
             <Route path="calendar" element={<Calendar />} />
+            <Route path="requests" element={<Requests />} />
             <Route path="stats" element={<Statistics />} />
             {MODULE_ROUTES.map((mod) => (
               <Route

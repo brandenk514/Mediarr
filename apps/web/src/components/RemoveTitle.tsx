@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { refreshLibraryStatus } from '../lib/discover';
 import { removeErrorText } from '../lib/error-text';
 import { useClosePopUp } from '../lib/pop-up';
 import { Button } from './Button';
@@ -36,7 +37,7 @@ export function RemoveTitleButton({
       void queryClient.invalidateQueries({ queryKey: ['home'] });
       void queryClient.invalidateQueries({ queryKey: ['calendar'] });
       void queryClient.invalidateQueries({ queryKey: ['search'] });
-      void queryClient.invalidateQueries({ queryKey: ['discover'] });
+      void refreshLibraryStatus(queryClient);
       void queryClient.invalidateQueries({
         queryKey: [module],
         predicate: ({ queryKey }) => !queryKey.includes(id),

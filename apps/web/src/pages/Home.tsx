@@ -14,6 +14,7 @@ import { InfoIcon } from '../components/icons';
 import { LibraryTile } from '../components/LibraryTile';
 import { PlayLink } from '../components/PlayLink';
 import type { TileShape } from '../components/PosterTile';
+import { RequestsOnTheWay } from '../components/RequestsOnTheWay';
 import { DiscoverRow } from '../components/DiscoverRow';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TileRow } from '../components/TileRow';
@@ -226,6 +227,9 @@ export default function Home() {
           {t('home.empty.title')}
         </h1>
         <EmptyLibrary needsMediaServer={needsMediaServer} />
+        <div className="-mx-gutter pt-6">
+          <RequestsOnTheWay />
+        </div>
       </div>
     );
   }
@@ -251,6 +255,7 @@ export default function Home() {
         </div>
       )}
       {started.items.length > 0 && <ContinueRow items={started.items} />}
+      <RequestsOnTheWay />
       {rows.filter(isVideo).map(row)}
       <SomethingNew />
       {rows.filter((other) => !isVideo(other)).map(row)}

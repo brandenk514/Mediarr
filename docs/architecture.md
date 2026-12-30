@@ -307,7 +307,7 @@ library, and admins decide (#343).
 | Route | Who | What it does |
 |---|---|---|
 | `POST /requests` | everyone | asks for a title, by `module` and `tmdbId`; an admin's own request is approved at once |
-| `GET /requests` | everyone | one's own requests, the newest first; `scope=all` lists everyone's, for admins only; `status`, `limit` and `offset` narrow it |
+| `GET /requests` | everyone | one's own requests, the newest first; `scope=all` lists everyone's, for admins only; `status`, `library`, `limit` and `offset` narrow it |
 | `DELETE /requests/:id` | everyone | takes back one's own request while it is pending |
 | `POST /requests/:id/approve` | admins | adds the title to the library, monitored |
 | `POST /requests/:id/decline` | admins | declines it; the title can be requested again |
@@ -326,7 +326,8 @@ library, and admins decide (#343).
   cannot be undone either while the library has the title in another way, such as
   through a later request.
 - **Whether it can be watched** is not stored: each request comes with the status
-  that the library has now.
+  that the library has now. `library=on_the_way` lists only those whose title is in
+  the library without a file, `library=ready` those with something to watch.
 
 ## Library scanner
 
