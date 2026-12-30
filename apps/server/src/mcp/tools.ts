@@ -77,7 +77,7 @@ import {
   toMusicAlbumDto,
   toMusicArtistDto,
   toMusicLibraryAlbumDto,
-  toMusicTrackDto,
+  toMusicAlbumTrackDto,
   type MusicLibraryStore,
   type MusicMetadataProvider,
 } from '@mediarr/module-music';
@@ -554,7 +554,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
                 album: toMusicAlbumDto(album.album),
                 artistName: album.artistName,
                 qualityProfileName: album.qualityProfileName,
-                tracks: album.tracks.map(toMusicTrackDto),
+                tracks: album.tracks.map(toMusicAlbumTrackDto),
               }),
             );
           }

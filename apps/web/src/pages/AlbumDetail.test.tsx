@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AlbumDetail from './AlbumDetail';
 import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
-import type { MusicAlbumDetailDto, MusicGrabDto, MusicTrackDto, UserDto } from '@mediarr/shared';
+import type { MusicAlbumDetailDto, MusicAlbumTrackDto, MusicGrabDto, UserDto } from '@mediarr/shared';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
@@ -37,7 +37,7 @@ const VIEWER: UserDto = {
   createdAt: '2026-12-09T00:00:00.000Z',
 };
 
-function trackDto(overrides: Partial<MusicTrackDto> = {}): MusicTrackDto {
+function trackDto(overrides: Partial<MusicAlbumTrackDto> = {}): MusicAlbumTrackDto {
   return {
     id: 'track-1',
     albumId: 'album-1',
@@ -49,6 +49,7 @@ function trackDto(overrides: Partial<MusicTrackDto> = {}): MusicTrackDto {
     mediaItemId: 'mi-2',
     filePath: '/data/media/music/album/01 - Love Me Do.flac',
     quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
+    canPlay: false,
     ...overrides,
   };
 }

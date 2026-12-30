@@ -148,7 +148,7 @@ export function ToastOutlet({ isPage = false }: { isPage?: boolean }) {
   if (context === null) return null;
   const toast = context.outlets.at(-1) === id ? context.toast : null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-7 z-30 flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.75rem+var(--audio-bar,0px))] z-30 flex justify-center px-4">
       {/* Always there: screen readers only announce changes to a status they know. */}
       <p role="status" className="sr-only">
         {toast?.text}

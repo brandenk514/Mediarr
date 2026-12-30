@@ -7,8 +7,11 @@ export interface Volume {
 }
 
 const KEY = 'mediarr.volume';
+/** What could not be stored. It then counts until the page closes. */
+let unsaved: Volume | null = null;
 
 export function storedVolume(): Volume {
+  if (unsaved !== null) return unsaved;
   try {
     const { level, isMuted } = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Volume>;
     if (typeof level === 'number' && level >= 0 && level <= 1) {
@@ -23,7 +26,17 @@ export function storedVolume(): Volume {
 export function storeVolume(volume: Volume): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(volume));
+    unsaved = null;
   } catch {
-    // It then counts until the page closes.
+    unsaved = volume;
   }
+}
+
+/** On an iPhone, only the buttons on its side change the volume. */
+export function canSetVolume(media: HTMLMediaElement): boolean {
+  const before = media.volume;
+  media.volume = before > 0.5 ? 0.25 : 0.75;
+  const isChanged = media.volume !== before;
+  media.volume = before;
+  return isChanged;
 }

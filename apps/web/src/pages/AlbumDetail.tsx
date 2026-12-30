@@ -5,11 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { MusicAlbumDetailDto, ProgressTitleDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
+import { ListenButton } from '../components/ListenButton';
 import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
 import { markTexts, TitleMarks } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
+import { albumList, useAudio } from '../lib/audio';
 import { useAuth } from '../lib/auth';
 import { markState } from '../lib/play-time';
 import { useTitleProgress } from '../lib/progress';
@@ -58,6 +60,7 @@ function Details({ detail }: { detail: MusicAlbumDetailDto }) {
 function AlbumTabs({ detail }: { detail: MusicAlbumDetailDto }) {
   const { t } = useTranslation();
   const isAdmin = useAuth().user?.role === 'admin';
+  const audio = useAudio();
   const [tab, setTab] = useState<'tracks' | 'manage'>('tracks');
   return (
     <Tabs
@@ -68,7 +71,15 @@ function AlbumTabs({ detail }: { detail: MusicAlbumDetailDto }) {
         {
           id: 'tracks',
           label: t('album.tracks.title'),
-          content: <AlbumTracks tracks={detail.tracks} />,
+          content: (
+            <AlbumTracks
+              tracks={detail.tracks}
+              onPlay={(trackId) => {
+                const list = albumList(t, detail);
+                audio?.player.start(list, list.items.findIndex(({ title }) => title.id === trackId));
+              }}
+            />
+          ),
         },
         {
           id: 'manage',
@@ -113,7 +124,14 @@ export default function AlbumDetail({ onUnknown }: { onUnknown: () => void }) {
           title: detail.album.title,
           cover: detail.album.artworkUrl,
           shape: 'square',
-          action: isMissing && get.button,
+          action: (
+            <>
+              {detail.tracks.some(({ canPlay }) => canPlay) && (
+                <ListenButton list={albumList(t, detail)} />
+              )}
+              {isMissing && get.button}
+            </>
+          ),
           actionNote: isMissing && get.note,
           marks: marks?.hasFile && (
             <TitleMarks

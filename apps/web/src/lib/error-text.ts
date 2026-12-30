@@ -84,6 +84,29 @@ export function playbackErrorText(t: TFunction, error: unknown): string {
   return otherErrorText(t, error);
 }
 
+/** Why music does not play (#613). */
+export function listenErrorText(t: TFunction, error: unknown): string {
+  if (error instanceof UnplayableError) return t('listen.failed.track');
+  if (error instanceof ApiError) {
+    switch (errorCode(error)) {
+      case 'file_unreadable':
+      case 'format_not_supported':
+      case 'conversion_failed':
+        return t('listen.failed.track');
+      case 'conversion_busy':
+      case 'conversion_slow':
+        return t('listen.failed.busy');
+      case 'conversion_folder':
+        return t('listen.failed.folder');
+      case 'disk_full':
+        return t('listen.failed.diskFull');
+      case 'tool_missing':
+        return t('listen.failed.toolMissing');
+    }
+  }
+  return playbackErrorText(t, error);
+}
+
 /** False when the same thing would happen again. */
 export function isWorthRetrying(error: unknown): boolean {
   const code = error instanceof ApiError ? errorCode(error) : null;

@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet } from 'react-router-dom';
+import { AudioBar } from '../components/AudioBar';
 import { NavSearch } from '../components/NavSearch';
 import { ToastOutlet } from '../components/Toast';
 import { TopNav, type NavItem } from '../components/TopNav';
@@ -86,10 +87,11 @@ export default function Shell() {
         ref={mainRef}
         id="content"
         tabIndex={-1}
-        className="px-gutter pt-4 pb-8 outline-none group-has-data-under-nav/shell:pt-0"
+        className="px-gutter pt-4 pb-[calc(2rem+var(--audio-bar,0px))] outline-none group-has-data-under-nav/shell:pt-0"
       >
         <Outlet />
       </main>
+      <AudioBar />
       <ToastOutlet isPage />
     </div>
   );

@@ -54,10 +54,43 @@ function codecsOf(mimeType: string, plays: (type: string) => boolean): Codecs | 
 export const playableCodecs = (plays: (type: string) => boolean) => codecsOf('video/mp4', plays);
 
 export function playableVideoFormats(
-  video: Pick<HTMLVideoElement, 'canPlayType'> = document.createElement('video'),
+  video: Pick<HTMLMediaElement, 'canPlayType'> = document.createElement('video'),
 ): PlaybackFormat[] {
   return CONTAINERS.flatMap(({ container, mimeType }) => {
     const codecs = codecsOf(mimeType, (type) => video.canPlayType(type) !== '');
     return codecs === null ? [] : [{ container, ...codecs }];
   });
+}
+
+/** Files with nothing but sound. Those whose type says it all need no codec. */
+const AUDIO_CONTAINERS: { container: Container; mimeType: string; codecs: string[] | null }[] = [
+  { container: 'mp4', mimeType: 'audio/mp4', codecs: ['aac', 'mp3', 'ac3', 'eac3', 'opus', 'flac', 'alac'] },
+  { container: 'webm', mimeType: 'audio/webm', codecs: ['opus', 'vorbis'] },
+  { container: 'ogg', mimeType: 'audio/ogg', codecs: ['opus', 'vorbis', 'flac'] },
+  { container: 'mp3', mimeType: 'audio/mpeg', codecs: null },
+  { container: 'flac', mimeType: 'audio/flac', codecs: null },
+  { container: 'aac', mimeType: 'audio/aac', codecs: null },
+];
+/** What ffmpeg calls the plain samples in a WAV file, which are format 1 of that. */
+const WAV_CODECS = ['pcm_u8', 'pcm_s16le', 'pcm_s24le'];
+
+/** For music (#613). */
+export function playableAudioFormats(
+  audio: Pick<HTMLMediaElement, 'canPlayType'> = document.createElement('audio'),
+): PlaybackFormat[] {
+  const plays = (type: string) => audio.canPlayType(type) !== '';
+  const formats = AUDIO_CONTAINERS.flatMap(({ container, mimeType, codecs }) => {
+    // Such a file holds the codec of the same name.
+    const playable =
+      codecs === null
+        ? [container].filter(() => plays(mimeType))
+        : AUDIO_CODECS.filter(
+            ({ codec, name }) =>
+              codecs.includes(codec) && plays(`${mimeType}; codecs="${name}"`),
+          ).map(({ codec }) => codec);
+    return playable.length === 0 ? [] : [{ container, video: [], audio: playable }];
+  });
+  return plays('audio/wav; codecs="1"')
+    ? [...formats, { container: 'wav' as const, video: [], audio: WAV_CODECS }]
+    : formats;
 }

@@ -49,6 +49,17 @@
   color-scheme: dark;
   /* Keeps the page in place when an open dialog takes the scroll bar away. */
   scrollbar-gutter: stable;
+  /* What gets the focus by keyboard must not end up behind the music bar. */
+  scroll-padding-bottom: var(--audio-bar, 0px);
+}
+
+/* While there is a music bar. Its height, which pages and pop-ups keep free. */
+:root[data-audio-bar] {
+  --audio-bar: 4.75rem;
+}
+
+dialog {
+  scroll-padding-bottom: var(--audio-bar, 0px);
 }
 
 /* The page behind an open dialog stays where it is. */

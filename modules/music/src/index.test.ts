@@ -119,6 +119,7 @@ function trackRow(overrides: Partial<MusicAlbumTrackRow> = {}): MusicAlbumTrackR
     mediaItemId: 'mi-2',
     filePath: '/data/media/music/album/01 - Love Me Do.flac',
     quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
+    canPlay: true,
     ...overrides,
   };
 }
@@ -606,7 +607,7 @@ describe('GET /albums/:albumId (issue #42)', () => {
         album: albumRow(),
         artistName: 'The Beatels',
         qualityProfileName: 'Lossless',
-        tracks: [trackRow(), trackRow({ id: 'track-2', trackNumber: null, quality: 'garbage' })],
+        tracks: [trackRow(), trackRow({ id: 'track-2', trackNumber: null, quality: 'garbage', canPlay: false })],
       })),
     });
     const url = await mount(
@@ -643,6 +644,7 @@ describe('GET /albums/:albumId (issue #42)', () => {
           mediaItemId: 'mi-2',
           filePath: '/data/media/music/album/01 - Love Me Do.flac',
           quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
+          canPlay: true,
         },
         {
           id: 'track-2',
@@ -656,6 +658,7 @@ describe('GET /albums/:albumId (issue #42)', () => {
           filePath: '/data/media/music/album/01 - Love Me Do.flac',
           // The unvalidatable jsonb slot renders as ungraded, never garbage.
           quality: null,
+          canPlay: false,
         },
       ],
     });
