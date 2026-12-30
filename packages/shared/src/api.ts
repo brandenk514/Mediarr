@@ -4019,51 +4019,6 @@ export const HOME_TITLE_DTO = z.object({
 });
 export type HomeTitleDto = z.infer<typeof HOME_TITLE_DTO>;
 
-/** The title across the top of Home (#587). */
-export const HOME_FEATURED_DTO = z.object({
-  kind: z.enum(['series', 'movie']),
-  id: z.string(),
-  title: z.string(),
-  overview: z.string().nullable(),
-  year: z.number().nullable(),
-  /** Seasons with something to watch, specials left out; null for a movie. */
-  seasons: z.number().nullable(),
-  /** The resolution of a movie's file; null for a series or an ungraded file. */
-  resolution: QUALITY.shape.resolution.nullable(),
-  /** The backdrop at featured size. */
-  artworkUrl: z.string(),
-});
-export type HomeFeaturedDto = z.infer<typeof HOME_FEATURED_DTO>;
-
-export const HOME_ROW_ID = z.enum([
-  'recent-series',
-  'recent-movies',
-  'recent-albums',
-  'recent-books',
-]);
-export type HomeRowId = z.infer<typeof HOME_ROW_ID>;
-
-/**
- * Everything on Home, in one answer (#587). The rows come in the order they
- * are shown; later slices add theirs. A row with nothing in it is left out,
- * and so are the rows of hidden modules (#166).
- */
-export const HOME_RESPONSE_DTO = z.object({
-  /** The newest title in the rows that has a backdrop; null when none has. */
-  featured: HOME_FEATURED_DTO.nullable(),
-  rows: z.array(
-    z.object({
-      id: HOME_ROW_ID,
-      /** True when the row could not be loaded; `items` is empty then. */
-      failed: z.boolean(),
-      items: z.array(HOME_TITLE_DTO),
-    }),
-  ),
-  /** Nothing to show and no media server yet. Only ever true for an admin. */
-  needsMediaServer: z.boolean(),
-});
-export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
-
 /** One tile in the search results (#588); like Home's, plus artists and authors. */
 export const SEARCH_TITLE_DTO = HOME_TITLE_DTO.extend({ kind: LIBRARY_SEARCH_HIT.shape.type });
 export type SearchTitleDto = z.infer<typeof SEARCH_TITLE_DTO>;
@@ -4111,6 +4066,18 @@ export const PLAYBACK_FORMAT = z.object({
 });
 export type PlaybackFormat = z.infer<typeof PLAYBACK_FORMAT>;
 
+/** A picture height such as 1080, in the sense of "1080p". */
+const PLAYBACK_HEIGHT = z.number().int().min(1).max(10_000);
+
+/** The lower qualities to choose from (issue #609). */
+export const PLAYBACK_HEIGHTS = [1080, 720, 480] as const;
+
+/**
+ * Converting a larger picture without a graphics card is slower than playing
+ * it on most servers, so it takes a user who asks for it.
+ */
+export const DEFAULT_CONVERTED_HEIGHT = 1080;
+
 export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track']);
 export type PlaybackTitleType = z.infer<typeof PLAYBACK_TITLE_TYPE>;
 
@@ -4119,6 +4086,17 @@ export const PLAYBACK_START_REQUEST = z.object({
   title: z.object({ type: PLAYBACK_TITLE_TYPE, id: z.string().uuid() }),
   /** What the browser can play as it is. */
   formats: z.array(PLAYBACK_FORMAT).max(PLAYBACK_CONTAINER.options.length),
+  /**
+   * What it can play of a stream in segments (HLS with MP4 segments, issue
+   * #609). Without it, a file that does not play as it is, is refused.
+   */
+  segments: PLAYBACK_FORMAT.omit({ container: true }).nullish(),
+  /** The highest picture wanted; without it, the best that makes sense. */
+  maxHeight: PLAYBACK_HEIGHT.nullish(),
+  /** Where to begin. Counts for a stream in segments; a file has every place. */
+  positionMs: z.number().int().min(0).max(2_147_483_647).nullish(),
+  /** The session that this one takes the place of. It ends first. */
+  replaces: z.string().uuid().nullish(),
 });
 export type PlaybackStartRequest = z.infer<typeof PLAYBACK_START_REQUEST>;
 
@@ -4135,13 +4113,33 @@ const PLAYBACK_TRACK = z.object({
 
 export const PLAYBACK_SESSION_DTO = z.object({
   id: z.string().uuid(),
-  /** For the `src` of a player. Answers range requests, while the session lives. */
+  /**
+   * For the `src` of a player, while the session lives: the file, which answers
+   * range requests, or an HLS playlist when `conversion` is not null.
+   */
   streamUrl: z.string(),
   contentType: z.string(),
+  /** Null when the file plays as it is. */
+  conversion: z
+    .object({
+      /** Where in the title the stream begins: at or shortly before `positionMs`. */
+      startMs: z.number().int().min(0),
+      /** What is converted, and not only packed anew. */
+      picture: z.boolean(),
+      sound: z.boolean(),
+    })
+    .nullable(),
+  quality: z.object({
+    /** For `maxHeight`, the best first. Null is the picture as it is in the file. */
+    options: z.array(PLAYBACK_HEIGHT.nullable()),
+    /** One of them. */
+    current: PLAYBACK_HEIGHT.nullable(),
+  }),
   durationMs: z.number().int().nullable(),
   /** How often to call keep-alive, also while paused; a session without it ends. */
   keepAliveSeconds: z.number().int(),
-  container: PLAYBACK_CONTAINER,
+  /** Of the file. Null for one that no browser plays, such as AVI. */
+  container: PLAYBACK_CONTAINER.nullable(),
   video: z
     .object({
       codec: z.string().nullable(),
@@ -4160,6 +4158,15 @@ export const PLAYBACK_SESSION_DTO = z.object({
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
 
+/** GET and PUT /playback/settings, for admins: limits on converting (issue #609). */
+export const PLAYBACK_SETTINGS = z.object({
+  /** How many videos may have their picture converted at once. */
+  maxVideos: z.number().int().min(1).max(50),
+  /** Temporary disk space for all conversions together. */
+  maxDiskGb: z.number().int().min(1).max(10_000),
+});
+export type PlaybackSettings = z.infer<typeof PLAYBACK_SETTINGS>;
+export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = { maxVideos: 2, maxDiskGb: 10 };
 
 /**
  * What a user has watched and read (M22, issue #607). Everything here is about
@@ -4261,6 +4268,8 @@ export type ProgressUndoDto = z.infer<typeof PROGRESS_UNDO_DTO>;
 export const PROGRESS_TITLE_DTO = PROGRESS_STATE_DTO.extend({
   /** For an episode, that of its series. */
   notInterested: z.boolean(),
+  /** Only a title with a file can be marked as played. */
+  hasFile: z.boolean(),
 });
 export type ProgressTitleDto = z.infer<typeof PROGRESS_TITLE_DTO>;
 
@@ -4278,6 +4287,14 @@ export const PROGRESS_SERIES_DTO = z.object({
   notInterested: z.boolean(),
   /** The episode to go on with; null when there is none, or its file is missing. */
   current: PROGRESS_EPISODE_DTO.nullable(),
+  /**
+   * What Play starts: `current`, or else the first episode that can play,
+   * unplayed ones first. Null when `current` cannot play.
+   */
+  play: PROGRESS_EPISODE_DTO.nullable(),
+  /** Every episode with a file is played, specials aside. */
+  played: z.boolean(),
+  hasFile: z.boolean(),
   /** Only the episodes that were started or played. */
   episodes: z.array(PROGRESS_STATE_DTO.extend({ episodeId: z.string() })),
 });
@@ -4290,10 +4307,115 @@ export const PROGRESS_CONTINUE_DTO = z.object({
       title: HOME_TITLE_DTO,
       /** What plays next of a series; without a position when it is a new one. */
       episode: PROGRESS_EPISODE_DTO.nullable(),
+      /** There is a file that a player of Mediarr can open. */
+      canPlay: z.boolean(),
     }),
   ),
 });
 export type ProgressContinueDto = z.infer<typeof PROGRESS_CONTINUE_DTO>;
+
+/** What a tile or a Play button can stand for (#614). */
+export const PROGRESS_LOOKUP_TYPE = z.enum(['series', 'episode', 'movie', 'album', 'book']);
+export type ProgressLookupType = z.infer<typeof PROGRESS_LOOKUP_TYPE>;
+
+export const PROGRESS_LOOKUP_MAX = 100;
+
+/** GET /progress/lookup?titles=movie:<id>,series:<id> */
+export const PROGRESS_LOOKUP_QUERY = z.object({
+  titles: z
+    .string()
+    .transform((text) =>
+      text.split(',').map((title) => {
+        const [type, ...id] = title.split(':');
+        return { type, id: id.join(':') };
+      }),
+    )
+    .pipe(
+      z
+        .array(z.object({ type: PROGRESS_LOOKUP_TYPE, id: PROGRESS_TITLE_ID }))
+        .max(PROGRESS_LOOKUP_MAX),
+    ),
+});
+
+/**
+ * The user's progress in many titles at once, for tiles. A series has the
+ * position of the episode that Play starts, and is played when every episode
+ * with a file is, specials aside.
+ */
+export const PROGRESS_LOOKUP_DTO = z.object({
+  /** Without the titles of modules that are hidden from the user. */
+  titles: z.array(
+    PROGRESS_STATE_DTO.extend({
+      type: PROGRESS_LOOKUP_TYPE,
+      id: z.string(),
+      /** There is a file that a player of Mediarr can open. */
+      canPlay: z.boolean(),
+      /** What Play starts of a series; null for everything else. */
+      episode: PROGRESS_EPISODE_DTO.nullable(),
+    }),
+  ),
+});
+export type ProgressLookupDto = z.infer<typeof PROGRESS_LOOKUP_DTO>;
+export type ProgressLookupTitleDto = ProgressLookupDto['titles'][number];
+
+/** The title across the top of Home (#587). */
+export const HOME_FEATURED_DTO = z.object({
+  kind: z.enum(['series', 'movie']),
+  id: z.string(),
+  title: z.string(),
+  overview: z.string().nullable(),
+  year: z.number().nullable(),
+  /** Seasons with something to watch, specials left out; null for a movie. */
+  seasons: z.number().nullable(),
+  /** The resolution of a movie's file; null for a series or an ungraded file. */
+  resolution: QUALITY.shape.resolution.nullable(),
+  /** The backdrop at featured size. */
+  artworkUrl: z.string(),
+  /** What Play or Resume starts, and where the user is in it; null when nothing can play. */
+  play: PROGRESS_STATE_DTO.extend({ episode: PROGRESS_EPISODE_DTO.nullable() }).nullable(),
+});
+export type HomeFeaturedDto = z.infer<typeof HOME_FEATURED_DTO>;
+
+export const HOME_ROW_ID = z.enum([
+  'recent-series',
+  'recent-movies',
+  'recent-albums',
+  'recent-books',
+]);
+export type HomeRowId = z.infer<typeof HOME_ROW_ID>;
+
+/** "Pick up where you left off" (#614): the latest first. */
+export const HOME_CONTINUE_DTO = z.object({
+  /** True when the row could not be loaded; `items` is empty then. */
+  failed: z.boolean(),
+  items: PROGRESS_CONTINUE_DTO.shape.items,
+});
+export type HomeContinueDto = z.infer<typeof HOME_CONTINUE_DTO>;
+
+/**
+ * Everything on Home, in one answer (#587). The rows come in the order they
+ * are shown; later slices add theirs. A row with nothing in it is left out,
+ * and so are the rows of hidden modules (#166).
+ */
+export const HOME_RESPONSE_DTO = z.object({
+  /**
+   * The title that the user is in the middle of (#614), or else the newest in
+   * the rows. Only one with a backdrop; null when none has.
+   */
+  featured: HOME_FEATURED_DTO.nullable(),
+  continue: HOME_CONTINUE_DTO,
+  rows: z.array(
+    z.object({
+      id: HOME_ROW_ID,
+      /** True when the row could not be loaded; `items` is empty then. */
+      failed: z.boolean(),
+      items: z.array(HOME_TITLE_DTO),
+    }),
+  ),
+  /** Nothing to show and no media server yet. Only ever true for an admin. */
+  needsMediaServer: z.boolean(),
+});
+export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
 
 
 /** The Discover module (#341): titles from TMDB, in the library or not. */

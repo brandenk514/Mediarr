@@ -11,6 +11,7 @@ import { TmdbMatchButton, TmdbMatchPanel } from '../components/TmdbMatchPanel';
 import { api } from '../lib/api';
 import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
+import { refreshProgress } from '../lib/progress';
 import { useTmdbMatch } from '../lib/tmdb-match';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 
@@ -50,7 +51,7 @@ export function TvSeriesManage({
 
   function refreshSeries() {
     // The series with its seasons, and whichever page is showing below its pop-up.
-    void queryClient.invalidateQueries({ queryKey: ['home'] });
+    void refreshProgress(queryClient);
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
     void queryClient.invalidateQueries({ queryKey: ['discover'] });

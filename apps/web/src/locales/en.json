@@ -312,6 +312,13 @@
     "title": "Grab history"
   },
   "home": {
+    "continue": {
+      "episodeLeft": "{{episode}}, {{timeLeft}}",
+      "episodeOf": "{{title}}, S{{season}} E{{episode}}",
+      "error": "Could not load what you left off.",
+      "nextUp": "Next up, {{episode}}",
+      "title": "Pick up where you left off"
+    },
     "empty": {
       "addMediaServer": "Add a media server",
       "noMediaServer": "Mediarr fills your library from Plex or Jellyfin. Connect a media server in Settings to get started.",
@@ -404,6 +411,34 @@
     },
     "search": "Search"
   },
+  "marks": {
+    "dismiss": "Dismiss",
+    "failed": "Could not save this. Try again.",
+    "interestedAgain": "Interested again",
+    "markedRead": "Marked as read",
+    "markPlayed": "Mark as played",
+    "markPlayedNamed": "Mark {{name}} as played",
+    "markRead": "Mark as read",
+    "markReadNamed": "Mark {{name}} as read",
+    "markSeriesPlayed": "Mark series as played",
+    "markUnplayed": "Mark as unplayed",
+    "markUnplayedNamed": "Mark {{name}} as unplayed",
+    "markUnread": "Mark as unread",
+    "notInterested": "Not interested",
+    "notInterestedKept": "Not interested, your place is kept",
+    "notInterestedNamed": "Not interested in {{name}}",
+    "nowInterested": "{{name}} can show up in “Pick up where you left off” again.",
+    "nowNotInterested": "{{name}} won’t show up in “Pick up where you left off”. Your place is kept.",
+    "nowPlayed": "{{name}} marked as played.",
+    "nowRead": "{{name}} marked as read.",
+    "nowUnplayed": "{{name}} is no longer marked as played.",
+    "nowUnread": "{{name}} is no longer marked as read.",
+    "played": "Played",
+    "undo": "Undo",
+    "undoFailed": "Could not undo this.",
+    "undoNamed": "Undo: {{text}}",
+    "undone": "Undone."
+  },
   "movie": {
     "collection": {
       "monitor": "Monitor collection",
@@ -469,15 +504,21 @@
   },
   "play": {
     "back": "Back",
+    "converting": "The server is still converting. A lower quality may play without waiting.",
     "episode": "S{{season}} E{{episode}}",
     "episodeNamed": "{{number}}, {{title}}",
     "failed": {
       "browser": "This browser stopped playing the video. The file may be damaged, or in a format that the browser cannot play.",
+      "conversionBusy": "The server is already converting as many videos as it may. Try again when someone has finished, or ask an admin to allow more.",
+      "conversionFailed": "Mediarr could not convert this video for your browser. The file may be damaged.",
+      "conversionFolder": "Mediarr cannot write to its folder for converted videos. Check CONVERSION_DIR on the server.",
+      "conversionSlow": "The server is taking too long to convert this video. Try again, or choose a lower quality.",
       "damaged": "Mediarr cannot read this file. It may be damaged or incomplete.",
       "disk": "Reading the file failed. Check the disk that it is on.",
+      "diskFull": "The server's disk is too full to convert this video.",
       "fileGone": "The file of this title is no longer in your media folders.",
       "folderSilent": "The media folder is not answering. Check that its drive is connected.",
-      "format": "This browser cannot play the format of this video. Another browser or device may be able to.",
+      "format": "Mediarr cannot play or convert the format of this video.",
       "noFile": "Mediarr has not found a file for this title in its media folders yet.",
       "noPermission": "Mediarr is not allowed to read this file. Check its permissions.",
       "notThere": "The file is not where Mediarr last saw it. Scan the media folder again.",
@@ -488,6 +529,8 @@
     "fill": "Fill the screen",
     "fit": "Show the whole picture",
     "fullScreen": "Full screen",
+    "hoursAndMinutesLeft": "{{hours}} h {{minutes}} min left",
+    "hoursLeft": "{{hours}} h left",
     "leaveFullScreen": "Leave full screen",
     "loading": "Loading…",
     "mute": "Mute",
@@ -496,6 +539,10 @@
     "playNamed": "Play {{name}}",
     "position": "Position",
     "positionOf": "{{position}} of {{duration}}",
+    "quality": "Quality",
+    "quality4k": "2160p (4K)",
+    "qualityOf": "{{height}}p",
+    "qualityOriginal": "Original",
     "reconnecting": "Connection lost. Trying again…",
     "resume": "Resume",
     "resumeNamed": "Resume {{name}}",
@@ -810,6 +857,20 @@
         "revokeConsequence": "Agents and scripts signing in with this token lose access immediately.",
         "title": "API tokens",
         "unknownUser": "unknown user"
+      },
+      "conversion": {
+        "description": "Mediarr converts videos that a browser cannot play while someone watches them. That uses the server's processor and some disk space.",
+        "error": "These settings could not be loaded.",
+        "loading": "Loading…",
+        "maxDisk": "Temporary disk space, in GB",
+        "maxDiskError": "Enter a whole number from 1 to 10,000.",
+        "maxDiskHint": "For all of them together. Mediarr always leaves 1 GB free on the disk.",
+        "maxVideos": "Videos converted at once",
+        "maxVideosError": "Enter a whole number from 1 to 50.",
+        "maxVideosHint": "Counts videos whose picture is converted. Converting only the sound takes little, and is not counted.",
+        "save": "Save",
+        "saved": "Saved. This counts from the next video on.",
+        "title": "Playing videos"
       },
       "modules": {
         "description": "Hide a module from the navigation, Home and its settings tab. Hiding is presentational: direct URLs, module APIs and background jobs keep working.",

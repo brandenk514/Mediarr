@@ -81,7 +81,7 @@ beforeEach(() => {
   vi.mocked(api.startPlayback).mockResolvedValue(sessionFixture('s1'));
   vi.mocked(api.endPlayback).mockResolvedValue(undefined);
   vi.mocked(api.titleProgress).mockResolvedValue(NO_PROGRESS);
-  vi.mocked(api.seriesProgress).mockResolvedValue({ notInterested: false, current: null, episodes: [] });
+  vi.mocked(api.seriesProgress).mockResolvedValue({ notInterested: false, hasFile: true, played: false, current: null, play: null, episodes: [] });
   vi.mocked(api.reportProgress).mockResolvedValue({ applied: true, state: NO_PROGRESS });
 });
 
@@ -118,6 +118,26 @@ describe('Play in the pop-up of a movie', () => {
     expect(screen.getByText('6 min left · In your library · Needs identify')).toBeInTheDocument();
   });
 
+  it.each(['Back', 'Forward and Back'])('lets the pop-up close after %s', async (way) => {
+    const user = openAt('/movies/dune');
+    await user.click(await screen.findByRole('link', { name: 'Play Dune' }));
+    const leavePlayer = async () => {
+      await start();
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await waitFor(() => expect(document.querySelector('video')).toBeNull());
+      expect(address()).toBe('/movies/dune');
+    };
+    await leavePlayer();
+    if (way !== 'Back') {
+      act(() => window.history.forward());
+      await waitFor(() => expect(address()).toBe('/watch/movie/dune'));
+      await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+      await leavePlayer();
+    }
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(address()).toBe('/movies'));
+  });
+
   it('is not there without a file', async () => {
     vi.mocked(api.movieLibraryDetail).mockResolvedValue({ ...MOVIE, filePath: null });
     openAt('/movies/dune');
@@ -130,8 +150,10 @@ describe('Play in the pop-up of a series', () => {
   it('starts the current episode, or any that has a file', async () => {
     const { episodeId: id, ...rest } = SEASON.episodes[1]!;
     vi.mocked(api.seriesProgress).mockResolvedValue({
-      notInterested: false,
+      notInterested: false, hasFile: true,
       current: { id, ...rest },
+      play: { id, ...rest },
+      played: false,
       episodes: [{ ...NO_PROGRESS, episodeId: id, positionMs: 60_000, durationMs: 600_000 }],
     });
     const user = openAt('/tv/series/show');
@@ -228,6 +250,12 @@ describe('the controls', () => {
     await waitFor(() => expect(video().currentTime).toBe(300));
   });
 
+  it('have no quality button when there is only one', async () => {
+    openAt('/watch/movie/dune');
+    await start();
+    expect(screen.queryByRole('button', { name: 'Quality' })).toBeNull();
+  });
+
   it('change the speed, and Escape closes that menu first', async () => {
     const user = openAt('/watch/movie/dune');
     await start();
@@ -238,6 +266,25 @@ describe('the controls', () => {
     expect(screen.queryByRole('radio')).toBeNull();
     expect(address()).toBe('/watch/movie/dune');
     expect(screen.getByRole('button', { name: 'Speed' })).toHaveFocus();
+  });
+
+  it('offer the qualities that the server has', async () => {
+    const quality = { options: [null, 720, 480], current: null };
+    vi.mocked(api.startPlayback).mockImplementation(async ({ maxHeight }) => ({
+      ...sessionFixture('s1'),
+      quality: { ...quality, current: maxHeight ?? null },
+    }));
+    const user = openAt('/watch/movie/dune');
+    await start();
+    await user.click(screen.getByRole('button', { name: 'Quality' }));
+    expect(screen.getByRole('radio', { name: 'Original' })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: '720p' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: '720p' })).toBeChecked());
+    expect(vi.mocked(api.startPlayback).mock.lastCall?.[0].maxHeight).toBe(720);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveFocus();
+    expect(address()).toBe('/watch/movie/dune');
   });
 
   it('remember the volume on this device', async () => {
@@ -270,7 +317,7 @@ describe('a video that cannot be played', () => {
   });
 
   it.each([
-    ['format_not_supported', 409, /cannot play the format/, false],
+    ['format_not_supported', 409, /cannot play or convert the format/, false],
     ['no_file', 404, /has not found a file/, false],
     ['file_gone', 404, /no longer in your media folders/, true],
     ['file_unreachable', 503, /cannot be reached right now/, true],

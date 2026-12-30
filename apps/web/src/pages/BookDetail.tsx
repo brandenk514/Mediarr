@@ -3,13 +3,16 @@ import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import type { BookBookDetailDto } from '@mediarr/shared';
+import type { BookBookDetailDto, ProgressTitleDto } from '@mediarr/shared';
 import { Tabs } from '../components/Tabs';
 import { useGetButton } from '../components/GetButton';
 import { TitleDetails } from '../components/TitleDetails';
+import { markTexts, TitleMarks } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { markState } from '../lib/play-time';
+import { useTitleProgress } from '../lib/progress';
 import { titleAddress } from '../lib/titles';
 import { useFollowGets } from '../lib/wanted-gets';
 import { BookManage } from './BookManage';
@@ -19,9 +22,14 @@ const withFile = ({ editions }: BookBookDetailDto) =>
   editions.filter(({ filePath }) => filePath !== null).length;
 
 /** One edition with a file is enough to read the book. */
-function statusText(t: TFunction, detail: BookBookDetailDto): string {
+function statusText(
+  t: TFunction,
+  detail: BookBookDetailDto,
+  progress: ProgressTitleDto | undefined,
+): string {
   const parts = [withFile(detail) === 0 ? t('book.noFile') : t('title.inLibrary')];
   if (!detail.book.monitored) parts.push(t('title.notMonitored'));
+  parts.unshift(...markTexts(t, 'book', markState(progress)));
   return parts.join(' · ');
 }
 
@@ -87,6 +95,8 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
     queryFn: () => api.bookDetail(id),
   });
   const detail = query.data;
+  const progress = useTitleProgress('book', id);
+  const marks = markState(progress.data);
   useFollowGets('books');
   const get = useGetButton({ module: 'books', id, name: detail?.book.title ?? '' }, 'accent');
   const isMissing =
@@ -103,7 +113,14 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
           shape: 'book',
           action: isMissing && get.button,
           actionNote: isMissing && get.note,
-          status: statusText(t, detail),
+          marks: marks?.hasFile && (
+            <TitleMarks
+              title={{ type: 'book', id }}
+              name={detail.book.title}
+              state={marks}
+            />
+          ),
+          status: statusText(t, detail, progress.data),
           overview: null,
           facts: [
             detail.authorName,

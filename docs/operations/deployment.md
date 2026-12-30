@@ -225,10 +225,26 @@ Two more details worth knowing:
 
 ## Resource notes
 
-The stack is small — two application containers plus Postgres and Redis, no
-GPU, no transcoding (playback is your media servers' job; Mediarr is the
-management plane). A modest VPS or NAS handles it comfortably; the resource
-heaviness belongs to Plex/Jellyfin, not here.
+The stack is small: two application containers plus Postgres and Redis. A
+modest VPS or NAS handles it comfortably, except for one thing: **converting
+videos** that a browser cannot play. Sound alone takes next to nothing, but a
+picture takes several processor cores for as long as someone watches. Measured on
+a 2.1 GHz Intel Xeon with synthetic 24 fps HEVC video, without a graphics card:
+
+| Conversion | Cores needed | Memory |
+|---|---|---|
+| Sound only | 0.04 | 0.1 GB |
+| 1080p to 1080p | 1.6 | 0.5 GB |
+| 4K to 1080p | 2.3 | 0.7 GB |
+| 4K HDR to 1080p | 3.1 | 0.8 GB |
+| 4K to 4K, only when a viewer asks for it | 4.8 | 1.5 GB |
+
+In **Settings → General → Playing videos**, an admin sets how many pictures
+may be converted at once and how much disk space conversions may take together
+(10 GB by default). Mediarr also stops converting when less than 1 GB is free on
+that disk. The parts are kept in `CONVERSION_DIR`, which in the container is
+`/tmp` unless you set it; to keep them off the system disk, mount another folder
+in the server container that its `node` user (UID 1000) can write to.
 
 To build from source instead of pulling published images:
 `docker compose up -d --build`.

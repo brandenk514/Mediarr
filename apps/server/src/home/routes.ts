@@ -14,7 +14,7 @@ export function homeRoute(service: HomeService): RequestHandler {
         res.status(401).json({ error: 'unauthenticated' });
         return;
       }
-      res.json(await service.home({ userId: session.userId, isAdmin: session.role === 'admin' }));
+      res.json(await service.home(session));
     } catch (error) {
       next(error);
     }

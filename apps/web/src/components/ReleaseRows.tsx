@@ -1,12 +1,15 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { CalendarItemDto } from '@mediarr/shared';
-import { separateEpisodes, type Release } from '../lib/calendar';
+import { separateEpisodes, videoType, type Release } from '../lib/calendar';
 import { kindText } from '../lib/titles';
 import { ArtworkImage } from './ArtworkImage';
+import { useTileProgress } from '../lib/progress';
+import { watchedTitle } from '../lib/watch';
 import { useGetButton } from './GetButton';
 import { ListRow, ROW_LINK_CLASS, RowList } from './ListRow';
 import { MediaTypeBadge } from './MediaTypeBadge';
+import { PlayLink } from './PlayLink';
 import { PosterInWideTile, SMALL_INITIAL_CLASS } from './PosterTile';
 import { TitleLink } from './TitleLink';
 
@@ -78,6 +81,19 @@ function statusText(t: TFunction, status: Release['status']): string {
   }
 }
 
+/** Play, for a movie or an episode in the library (#614). */
+function ReleasePlay({ release, name }: { release: Release; name: string }) {
+  const { kind, getId, items } = release;
+  const progress = useTileProgress(videoType(kind), getId);
+  const { seriesId, seasonNumber } = items[0] ?? {};
+  const watched =
+    kind === 'series'
+      ? watchedTitle(kind, seriesId ?? '', { id: getId, seasonNumber: seasonNumber ?? 1 })
+      : watchedTitle(kind, getId, null);
+  if (!progress?.canPlay || watched === null) return null;
+  return <PlayLink title={watched} name={name} isStarted={progress.positionMs !== null} />;
+}
+
 function ReleaseRow({ release, highlighted }: { release: Release; highlighted: boolean }) {
   const { t, i18n } = useTranslation();
   const { title, kind, status, items } = release;
@@ -88,12 +104,10 @@ function ReleaseRow({ release, highlighted }: { release: Release; highlighted: b
     kind === 'series' && episodeTitle !== undefined && episodeTitle !== title
       ? t('calendar.namedEpisode', { episode: note, title: episodeTitle })
       : note;
+  const name =
+    kind === 'series' ? t('calendar.namedEpisode', { episode: title, title: note }) : title;
   const { button, note: getNote } = useGetButton(
-    {
-      module: release.module,
-      id: release.getId,
-      name: kind === 'series' ? t('calendar.namedEpisode', { episode: title, title: note }) : title,
-    },
+    { module: release.module, id: release.getId, name },
     'accent',
   );
   const isMissing = status === 'missing';
@@ -123,7 +137,11 @@ function ReleaseRow({ release, highlighted }: { release: Release; highlighted: b
           {isMissing && getNote}
         </>
       }
-      actions={isMissing ? button : undefined}
+      actions={
+        isMissing
+          ? button
+          : status === 'in_library' && <ReleasePlay release={release} name={name} />
+      }
     />
   );
 }

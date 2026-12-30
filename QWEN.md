@@ -97,6 +97,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   belongs.
   Read media files with the `read()` of `MediaFileAccess.open()`, and close them
   with its `close()`: both take their turn at the `FsGate`.
+- **Converting (#609)**: `playback/plan.ts` decides how little has to be
+  converted, `ffmpeg-args.ts` turns that into arguments, and `conversions.ts` runs
+  one ffmpeg for each session, outside the job queue. It writes HLS segments from
+  one position on; a viewer who goes elsewhere gets a new session with `replaces`.
+  A session's time is therefore `conversion.startMs` plus that of the `<video>`.
+  Its folder is made in `index.ts`, not in `createApp`, so that tests make none.
 - **Video player (#608)**: `apps/web/src/pages/Watch.tsx` is the player,
   at `/watch/…` over the page it was opened from (`lib/watch.ts`), and
   `lib/video-player.ts` does the work: session, position, and starting over
@@ -111,6 +117,13 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   with `hold`. Code that merges two titles calls `moveTitleProgress` of
   `@mediarr/db` before it deletes one. No route takes a user
   id: keep it that way.
+- **Progress in the web app (#614)**: draw a title of the library with
+  `LibraryTile`, which adds its progress bar or check mark; `useTileProgress`
+  asks for many titles in one request. "Mark as played" and "Not interested"
+  come from `lib/marks.ts`. What changes progress calls `refreshProgress` of
+  `lib/progress.ts`, which also refreshes Home. Short messages, with or without
+  Undo, go through `useShowToast` of `lib/toast.ts`: a message outside an open
+  pop-up can be neither clicked nor heard, so each pop-up shows them itself.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared

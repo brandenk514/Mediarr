@@ -54,6 +54,8 @@ export function sessionFixture(id: string): PlaybackSessionDto {
     id,
     streamUrl: `/api/v1/playback/sessions/${id}/stream`,
     contentType: 'video/mp4',
+    conversion: null,
+    quality: { options: [null], current: null },
     durationMs: 600_000,
     keepAliveSeconds: 60,
     container: 'mp4',
@@ -70,4 +72,5 @@ export const NO_PROGRESS = {
   progress: null,
   played: false,
   notInterested: false,
+  hasFile: true,
 };

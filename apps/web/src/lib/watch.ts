@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { matchPath, useLocation, useNavigate, type Location } from 'react-router-dom';
-import { seasonAddress, titleAddress } from './titles';
+import { seasonAddress, titleAddress, type MediaKind } from './titles';
 
 /**
  * The video player (#608) has an address of its own and lies over whatever it
@@ -11,6 +11,17 @@ import { seasonAddress, titleAddress } from './titles';
 export type WatchedTitle =
   | { type: 'movie'; id: string }
   | { type: 'episode'; id: string; seriesId: string; seasonNumber: number };
+
+/** What Play starts of a title; null for a kind without a video, or a series without an episode. */
+export function watchedTitle(
+  kind: MediaKind,
+  id: string,
+  episode: { id: string; seasonNumber: number } | null,
+): WatchedTitle | null {
+  if (kind === 'movie') return { type: 'movie', id };
+  if (kind !== 'series' || episode === null) return null;
+  return { type: 'episode', id: episode.id, seriesId: id, seasonNumber: episode.seasonNumber };
+}
 
 const MOVIE_PATH = '/watch/movie/:id';
 const EPISODE_PATH = '/watch/series/:seriesId/:season/:id';

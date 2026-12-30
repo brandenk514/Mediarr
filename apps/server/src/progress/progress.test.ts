@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import cookieParser from 'cookie-parser';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
@@ -12,6 +12,7 @@ import { createMusicImportStore, runMusicImport } from '@mediarr/module-music';
 import { replaceSeriesTmdbId } from '@mediarr/module-tv';
 import type {
   ProgressContinueDto,
+  ProgressLookupDto,
   ProgressSeriesDto,
   ProgressTitleDto,
   RootFolderModule,
@@ -155,13 +156,17 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
   }
 
   async function addMovie(title = 'Film', filePath: string | null = `/m/${title}.mkv`) {
-    const [movie] = await db.insert(schema.movies).values({ title, filePath }).returning();
+    const libraryFileId = filePath === null ? null : await addLibraryFile();
+    const [movie] = await db
+      .insert(schema.movies)
+      .values({ title, filePath, libraryFileId })
+      .returning();
     return movie!.id;
   }
 
   /** `{ 1: ['1', '2', '!3'] }` is season 1, whose third episode has no file. */
-  async function addSeries(title: string, seasons: Record<number, string[]>) {
-    const [series] = await db.insert(schema.tvSeries).values({ title, tmdbId: 1 }).returning();
+  async function addSeries(title: string, seasons: Record<number, string[]>, tmdbId = 1) {
+    const [series] = await db.insert(schema.tvSeries).values({ title, tmdbId }).returning();
     const ids: Record<string, string> = {};
     for (const [seasonNumber, episodes] of Object.entries(seasons)) {
       const [season] = await db
@@ -170,11 +175,13 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
         .returning();
       for (const text of episodes) {
         const episodeNumber = text.replace('!', '');
+        const hasFile = !text.startsWith('!');
         const [episode] = await db
           .insert(schema.tvEpisodes)
           .values({
             ...{ seasonId: season!.id, episodeNumber, providerCreated: true },
-            filePath: text.startsWith('!') ? null : `/tv/${title}/${seasonNumber}x${text}.mkv`,
+            filePath: hasFile ? `/tv/${title}/${seasonNumber}x${text}.mkv` : null,
+            libraryFileId: hasFile ? await addLibraryFile() : null,
           })
           .returning();
         ids[`${seasonNumber}x${episodeNumber}`] = episode!.id;
@@ -559,6 +566,113 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       await watch(anna, ['movie', film], 0.5, ago(10));
       await mark(anna, { type: 'movie', id: film }, true, { recordedAt: ago(60) });
       expect(await titleOf(anna, 'movie', film)).toMatchObject({ played: false });
+    });
+  });
+
+  describe('many titles at once (#614)', () => {
+    const lookUp = async (user: string, ...titles: string[]) =>
+      (await call<ProgressLookupDto>(user, 'GET', `/lookup?titles=${titles.join(',')}`)).body.titles;
+    const NEW = { positionMs: null, durationMs: null, place: null, progress: null, played: false };
+
+    it('answers for each user, and says what can play', async () => {
+      const film = await addMovie();
+      const gone = await addMovie('No file', null);
+      await watch(anna, ['movie', film], 0.25);
+      const wanted = [`movie:${film}`, `movie:${gone}`];
+      const own = { type: 'movie', id: film, canPlay: true, episode: null };
+      expect(await lookUp(anna, ...wanted)).toEqual([
+        { ...own, ...NEW, positionMs: HOUR / 4, durationMs: HOUR, progress: 0.25 },
+        { ...own, ...NEW, id: gone, canPlay: false },
+      ]);
+      expect((await lookUp(ben, ...wanted))[0]).toEqual({ ...own, ...NEW });
+    });
+
+    it('starts a new series with its first episode that has a file', async () => {
+      const show = await addSeries('Show', { 0: ['1'], 1: ['!1', '2', '10'] });
+      const other = await addSeries('Other', { 1: ['!1'] }, 2);
+      const [first, second] = await lookUp(anna, `series:${show.id}`, `series:${other.id}`);
+      expect(first).toMatchObject({ ...NEW, canPlay: true, episode: { episodeNumber: '2' } });
+      expect(second).toMatchObject({ ...NEW, canPlay: false, episode: null });
+      const episode = await lookUp(anna, `episode:${show.episode('1x2')[1]}`);
+      expect(episode).toMatchObject([{ canPlay: true, episode: null }]);
+    });
+
+    it('offers nothing to play that only a media server has, or whose file is gone', async () => {
+      const show = await addSeries('Show', { 1: ['1', '2', '3'] });
+      const film = await addMovie();
+      const mediaItemId = await addItem('music', 'Item', '/there.mkv');
+      const byServer = { mediaItemId, filePath: null, libraryFileId: null };
+      await db.update(schema.tvEpisodes).set(byServer).where(
+        inArray(
+          schema.tvEpisodes.id,
+          ['1x1', '1x2'].map((name) => show.episode(name)[1]),
+        ),
+      );
+      await watch(anna, ['movie', film], 0.5, ago(20));
+      await db.update(schema.movies).set({ mediaItemId }).where(eq(schema.movies.id, film));
+      await db.update(schema.libraryFiles).set({ goneAt: new Date() }).where(
+        inArray(
+          schema.libraryFiles.id,
+          db.select({ id: schema.movies.libraryFileId }).from(schema.movies),
+        ),
+      );
+      await mark(anna, { type: 'episode', id: show.episode('1x1')[1] });
+      // The second one is next, and has a file, but Play must not skip to the third.
+      expect(await seriesOf(anna, show.id)).toMatchObject({
+        ...{ hasFile: true, current: { episodeNumber: '2' }, play: null },
+      });
+      expect(await lookUp(anna, `series:${show.id}`, `movie:${film}`)).toMatchObject([
+        { canPlay: false, episode: null },
+        { canPlay: false, progress: 0.5 },
+      ]);
+      const { body } = await call<ProgressContinueDto>(anna, 'GET', '/continue');
+      expect(body.items.map(({ title, canPlay }) => [title.title, canPlay])).toEqual([
+        ['Show', false],
+        ['Film', false],
+      ]);
+    });
+
+    it('goes on with a series, and offers what is left when the next file is missing', async () => {
+      const show = await addSeries('Show', { 1: ['1', '2', '!3', '4'] });
+      await watch(anna, show.episode('1x1'), 1, ago(20));
+      await watch(anna, show.episode('1x2'), 0.5, ago(10));
+      const tile = async () => (await lookUp(anna, `series:${show.id}`))[0];
+      expect(await tile()).toMatchObject({ progress: 0.5, episode: { episodeNumber: '2' } });
+      await watch(anna, show.episode('1x2'), 1);
+      expect(await tile()).toMatchObject({ progress: null, episode: { episodeNumber: '4' } });
+      const { current, play } = await seriesOf(anna, show.id);
+      expect([current, play?.episodeNumber]).toEqual([null, '4']);
+    });
+
+    it('calls a series played without its specials and missing episodes, but not without the rest', async () => {
+      const show = await addSeries('Show', { 0: ['1'], 1: ['1', '2', '!3'] });
+      const specials = await addSeries('Specials', { 0: ['1'] }, 2);
+      await mark(anna, { type: 'series', id: specials.id });
+      await mark(anna, { type: 'episode', id: show.episode('1x1')[1] });
+      const both = [`series:${show.id}`, `series:${specials.id}`];
+      expect((await lookUp(anna, ...both)).map(({ played }) => played)).toEqual([false, true]);
+      await mark(anna, { type: 'episode', id: show.episode('1x2')[1] });
+      expect((await lookUp(anna, ...both)).map(({ played }) => played)).toEqual([true, true]);
+      // Play starts over, not with the special.
+      expect(await seriesOf(anna, show.id)).toMatchObject({
+        ...{ played: true, hasFile: true, play: { seasonNumber: 1, episodeNumber: '1' } },
+      });
+      expect((await lookUp(ben, ...both)).map(({ played }) => played)).toEqual([false, false]);
+    });
+
+    it('leaves out hidden and closed modules, and refuses nonsense', async () => {
+      const film = await addMovie();
+      const show = await addSeries('Show', { 1: ['1'] });
+      const both = [`movie:${film}`, `series:${show.id}`];
+      hidden = ['movies'];
+      expect((await lookUp(anna, ...both)).map(({ type }) => type)).toEqual(['series']);
+      hidden = [];
+      closed = ['tv'];
+      expect((await lookUp(anna, ...both)).map(({ type }) => type)).toEqual(['movie']);
+      const tooMany = Array.from({ length: 101 }, () => both[0]).join(',');
+      for (const titles of ['', 'movie', `track:${film}`, 'movie:1', tooMany]) {
+        expect((await call(anna, 'GET', `/lookup?titles=${titles}`)).status).toBe(400);
+      }
     });
   });
 

@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet } from 'react-router-dom';
 import { NavSearch } from '../components/NavSearch';
+import { ToastOutlet } from '../components/Toast';
 import { TopNav, type NavItem } from '../components/TopNav';
 import { buttonClass } from '../components/Button';
 import { useAuth } from '../lib/auth';
@@ -89,6 +90,7 @@ export default function Shell() {
       >
         <Outlet />
       </main>
+      <ToastOutlet isPage />
     </div>
   );
 }

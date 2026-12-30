@@ -27,6 +27,8 @@ vi.mock('../../lib/api', async (importOriginal) => {
       createApiToken: vi.fn(),
       revokeApiToken: vi.fn(),
       users: vi.fn(),
+      playbackSettings: vi.fn(),
+      setPlaybackSettings: vi.fn(),
     },
   };
 });
@@ -71,6 +73,8 @@ function renderGeneralTab() {
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
+  vi.mocked(api.playbackSettings).mockReset().mockResolvedValue({ maxVideos: 2, maxDiskGb: 10 });
+  vi.mocked(api.setPlaybackSettings).mockReset();
   vi.mocked(api.health).mockReset();
   vi.mocked(api.modules).mockReset();
   vi.mocked(api.moduleVisibility).mockReset();
@@ -227,5 +231,33 @@ describe('GeneralTab modules section (#166)', () => {
     // Neither of the section's reads runs for a normal user.
     expect(vi.mocked(api.modules)).not.toHaveBeenCalled();
     expect(vi.mocked(api.moduleVisibility)).not.toHaveBeenCalled();
+  });
+});
+
+describe('the limits on converting videos (#609)', () => {
+  it('saves what an admin enters, once it makes sense', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
+    vi.mocked(api.setPlaybackSettings).mockImplementation(async (settings) => settings);
+    renderGeneralTab();
+    const user = userEvent.setup();
+    const videos = await screen.findByLabelText('Videos converted at once');
+    const section = videos.closest('form')!;
+    const save = () => user.click(section.querySelector('button')!);
+    await user.clear(videos);
+    await save();
+    expect(videos).toBeInvalid();
+    expect(api.setPlaybackSettings).not.toHaveBeenCalled();
+    await user.type(videos, '4');
+    await save();
+    expect(api.setPlaybackSettings).toHaveBeenCalledWith({ maxVideos: 4, maxDiskGb: 10 });
+    expect(await screen.findByText(/^Saved\./)).toBeInTheDocument();
+  });
+
+  it('are not shown to other users', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: VIEWER });
+    renderGeneralTab();
+    await screen.findByText('API tokens');
+    expect(screen.queryByLabelText('Videos converted at once')).toBeNull();
+    expect(api.playbackSettings).not.toHaveBeenCalled();
   });
 });

@@ -18,6 +18,7 @@ export default tseslint.config(
   // files here as they are converted, and new components from the start.
   {
     files: [
+      'apps/web/src/components/ContinueRow.tsx',
       'apps/web/src/components/CreatorPage.tsx',
       'apps/web/src/components/DiscoverRow.tsx',
       'apps/web/src/components/DiscoverSubPage.tsx',
@@ -25,6 +26,7 @@ export default tseslint.config(
       'apps/web/src/components/GetButton.tsx',
       'apps/web/src/components/GrabHistory.tsx',
       'apps/web/src/components/LibraryHeader.tsx',
+      'apps/web/src/components/LibraryTile.tsx',
       'apps/web/src/components/ListLink.tsx',
       'apps/web/src/components/ManagementControls.tsx',
       'apps/web/src/components/MediaTypeBadge.tsx',
@@ -44,10 +46,12 @@ export default tseslint.config(
       'apps/web/src/components/TitleDetails.tsx',
       'apps/web/src/components/TitleExtras.tsx',
       'apps/web/src/components/TitleLink.tsx',
+      'apps/web/src/components/TitleMarks.tsx',
       'apps/web/src/components/TitlePopUp.tsx',
       'apps/web/src/components/TitleSection.tsx',
       'apps/web/src/components/TmdbMatchPanel.tsx',
       'apps/web/src/components/TmdbNotice.tsx',
+      'apps/web/src/components/Toast.tsx',
       'apps/web/src/components/WantedList.tsx',
       'apps/web/src/components/WantedLists.tsx',
       'apps/web/src/pages/AlbumDetail.tsx',
@@ -87,6 +91,7 @@ export default tseslint.config(
       'apps/web/src/pages/settings/BackupList.tsx',
       'apps/web/src/pages/settings/BackupSchedule.tsx',
       'apps/web/src/pages/settings/BackupsTab.tsx',
+      'apps/web/src/pages/settings/ConversionSettings.tsx',
       'apps/web/src/pages/book-tiles.ts',
       'apps/web/src/pages/music-tiles.ts',
     ],

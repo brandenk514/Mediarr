@@ -279,6 +279,7 @@ to be of another one and deletes the old title, the progress moves to the new on
 | `POST /progress/not-interested` | takes a title off what to continue, or puts it back |
 | `POST /progress/undo/:undoId` | puts back exactly what one of the two marks changed |
 | `GET /progress/continue` | what to go on with, the latest first |
+| `GET /progress/lookup?titles=movie:<id>,series:<id>` | the user's progress in up to 100 titles at once, and what Play opens for each: tiles, search and the calendar use it |
 | `GET /progress/:type/:id` | the user's progress in a title; `series` lists its episodes |
 
 - **Played** is set from 90 % on, or by hand. The title then has no position any

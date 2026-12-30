@@ -10,8 +10,10 @@ import { MediaFileError, type OpenMediaFile } from '../media-files/access.js';
  */
 const CHUNK_BYTES = 1024 * 1024;
 
+export type SendableFile = Pick<OpenMediaFile, 'size' | 'modifiedAt' | 'read'>;
+
 /** Says which version of the file it is, and nothing about where it is. */
-function etagOf({ size, modifiedAt }: OpenMediaFile): string {
+function etagOf({ size, modifiedAt }: SendableFile): string {
   return `"${size.toString(16)}-${modifiedAt.getTime().toString(16)}"`;
 }
 
@@ -39,7 +41,7 @@ function requestedRange(
 }
 
 async function* chunks(
-  file: Pick<OpenMediaFile, 'read'>,
+  file: Pick<SendableFile, 'read'>,
   start: number,
   end: number,
   onRead: () => void,
@@ -69,7 +71,7 @@ export async function sendFile(
     contentType,
     signal,
     onRead,
-  }: { file: OpenMediaFile; contentType: string; signal: AbortSignal; onRead: () => void },
+  }: { file: SendableFile; contentType: string; signal: AbortSignal; onRead: () => void },
 ): Promise<void> {
   const { size } = file;
   const etag = etagOf(file);
