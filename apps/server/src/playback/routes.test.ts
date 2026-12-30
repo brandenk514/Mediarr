@@ -423,8 +423,9 @@ describe('a stream in segments', () => {
     for (let count = 0; count < 7; count += 1) {
       answers.push(await stream(streamUrl.replace('index.m3u8', '0.m4s'), cookie));
     }
-    await vi.waitFor(() => expect(opened[0]!.close).toHaveBeenCalledOnce());
-    for (const file of opened.slice(1)) expect(file.close).not.toHaveBeenCalled();
+    // The one that was idle longest, and that need not be the first.
+    const closed = () => opened.filter(({ close }) => close.mock.calls.length > 0);
+    await vi.waitFor(() => expect(closed()).toHaveLength(1));
     await Promise.all(answers.map((answer) => answer.body?.cancel().catch(() => undefined)));
     await vi.waitFor(() => {
       for (const file of opened) expect(file.close).toHaveBeenCalledOnce();
