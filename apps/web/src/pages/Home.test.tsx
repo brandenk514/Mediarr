@@ -23,8 +23,9 @@ function title(kind: HomeTitleDto['kind'], name: string, more: Partial<HomeTitle
 const HOME: HomeResponseDto = {
   featured: {
     kind: 'movie', id: 'movie-1', title: 'Metropolis', overview: 'A city and its workers.',
-    year: 1927, seasons: null, resolution: '2160p', artworkUrl: '/wide.jpg',
+    year: 1927, seasons: null, resolution: '2160p', artworkUrl: '/wide.jpg', play: null,
   },
+  continue: { failed: false, items: [] },
   rows: [
     { id: 'recent-series', failed: false, items: [title('series', 'Sherlock Holmes', { year: 1954 })] },
     { id: 'recent-movies', failed: false, items: [title('movie', 'Metropolis', { year: 1927 })] },
@@ -34,7 +35,9 @@ const HOME: HomeResponseDto = {
   needsMediaServer: false,
 };
 
-const EMPTY: HomeResponseDto = { featured: null, rows: [], needsMediaServer: false };
+const EMPTY: HomeResponseDto = {
+  featured: null, continue: { failed: false, items: [] }, rows: [], needsMediaServer: false,
+};
 
 function renderHome(role: UserDto['role'] = 'user') {
   vi.mocked(api.me).mockResolvedValue({
@@ -70,7 +73,7 @@ describe('Home (issue #587)', () => {
       ...HOME,
       featured: {
         kind: 'series', id: 's', title: 'Sherlock Holmes', overview: null,
-        year: null, seasons: 1, resolution: null, artworkUrl: '/wide.jpg',
+        year: null, seasons: 1, resolution: null, artworkUrl: '/wide.jpg', play: null,
       },
     });
     renderHome();

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ModuleDto } from '@mediarr/shared';
-import { createHomeService } from './service.js';
+import type { SessionData } from '../auth/sessions.js';
+import { createHomeService, type HomeServiceDeps } from './service.js';
 import type { HomeEntry, HomeStore } from './store.js';
 
 const MODULES = ['tv', 'movies', 'music', 'books'].map(
@@ -24,14 +25,24 @@ function entry(
   };
 }
 
-const USER = { userId: 'u', isAdmin: false };
-const ADMIN = { userId: 'a', isAdmin: true };
+const SESSION = { username: 'x', epoch: '0', createdAt: '' };
+const USER: SessionData = { ...SESSION, userId: 'u', role: 'user' };
+const ADMIN: SessionData = { ...SESSION, userId: 'a', role: 'admin' };
+
+const NEW = { positionMs: null, durationMs: null, place: null, progress: null, played: false };
+
+/** A title the user has started; without artwork unless it is given. */
+function started(kind: 'series' | 'movie' | 'book', title: string, artworkUrl: string | null = null) {
+  const tile = { ...entry(kind, title, 1).title, artworkUrl };
+  return { ...NEW, title: tile, episode: null, canPlay: true, positionMs: 60_000 };
+}
 
 function setup(
   store: Partial<HomeStore> = {},
   hidden: string[] = [],
   modules = MODULES,
   notInterested: (userId: string) => string[] = () => [],
+  progress: Partial<HomeServiceDeps['progress']> = {},
 ) {
   const error = vi.fn();
   const full: HomeStore = {
@@ -39,6 +50,7 @@ function setup(
     recentMovies: vi.fn(async () => []),
     recentAlbums: vi.fn(async () => []),
     recentBooks: vi.fn(async () => []),
+    featured: vi.fn(async () => null),
     hasMediaServer: vi.fn(async () => true),
     ...store,
   };
@@ -46,6 +58,11 @@ function setup(
     store: full,
     registry: { list: () => modules },
     visibility: { getHidden: async () => hidden },
+    progress: {
+      toContinue: async () => ({ items: [] }),
+      lookUp: async () => ({ titles: [] }),
+      ...progress,
+    },
     notInterested: async (userId) => new Set(notInterested(userId)),
     logger: { error },
   });
@@ -143,5 +160,81 @@ describe('home service (#587)', () => {
     // Titles that came in as downloads: the page isn't empty.
     const withTitles = { ...none, recentBooks: async () => [entry('book', 'Dracula', 1)] };
     expect((await setup(withTitles).service.home(ADMIN)).needsMediaServer).toBe(false);
+  });
+});
+
+describe('what to pick up again on Home (#614)', () => {
+  const recent = { recentMovies: async () => [entry('movie', 'Newest', 5, true)] };
+  const featured: HomeStore['featured'] = async (kind, id) =>
+    ({ ...entry(kind, id, 1, true).featured! });
+
+  it('comes first, and features the latest title with a backdrop', async () => {
+    const items = [
+      started('book', 'Dracula', '/cover'),
+      started('movie', 'No backdrop'),
+      started('series', 'Sherlock Holmes', '/wide'),
+    ];
+    const toContinue = vi.fn(async () => ({ items }));
+    const { service } = setup({ ...recent, featured }, [], MODULES, () => [], { toContinue });
+    const home = await service.home(USER);
+    expect(home.continue).toEqual({ failed: false, items });
+    expect(home.featured).toMatchObject({
+      ...{ title: 'Sherlock Holmes', play: { ...NEW, positionMs: 60_000, episode: null } },
+    });
+    expect(toContinue).toHaveBeenCalledWith(expect.any(Number), USER);
+  });
+
+  it('has no Play for what a media server alone can play', async () => {
+    const items = [{ ...started('movie', 'Nosferatu', '/wide'), canPlay: false }];
+    const { service } = setup({ ...recent, featured }, [], MODULES, () => [], {
+      toContinue: async () => ({ items }),
+    });
+    expect((await service.home(USER)).featured).toMatchObject({ title: 'Nosferatu', play: null });
+  });
+
+  it('features the newest title otherwise, with Play if there is something to play', async () => {
+    const lookUp = vi.fn(async (titles: readonly { type: 'series' | string; id: string }[]) => ({
+      titles: titles.map(({ id }) => ({
+        ...{ ...NEW, type: 'movie' as const, id, canPlay: id === 'Newest', episode: null },
+      })),
+    }));
+    const { service } = setup(recent, [], MODULES, () => [], { lookUp });
+    expect((await service.home(USER)).featured).toMatchObject({
+      ...{ title: 'Newest', play: { ...NEW, episode: null } },
+    });
+    const other = setup({ recentMovies: async () => [entry('movie', 'Unplayable', 5, true)] }, [], MODULES, () => [], { lookUp });
+    expect((await other.service.home(USER)).featured).toMatchObject({ title: 'Unplayable', play: null });
+  });
+
+  it('keeps the page when it fails', async () => {
+    const { service, error } = setup(recent, [], MODULES, () => [], {
+      toContinue: async () => {
+        throw new Error('no');
+      },
+    });
+    const home = await service.home(USER);
+    expect(home.continue).toEqual({ failed: true, items: [] });
+    expect(home.featured?.title).toBe('Newest');
+    expect(error).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the page when nothing about progress or the featured title loads', async () => {
+    const fail = async () => {
+      throw new Error('no');
+    };
+    const broken = setup(recent, [], MODULES, () => [], { toContinue: fail, lookUp: fail });
+    const home = await broken.service.home(USER);
+    expect(home).toMatchObject({
+      ...{ continue: { failed: true }, featured: { title: 'Newest', play: null } },
+    });
+    expect(home.rows).toHaveLength(1);
+
+    const items = [started('movie', 'Nosferatu', '/wide')];
+    const other = setup({ ...recent, featured: fail }, [], MODULES, () => [], {
+      toContinue: async () => ({ items }),
+    });
+    expect(await other.service.home(USER)).toMatchObject({
+      ...{ continue: { failed: false, items }, featured: { title: 'Newest' } },
+    });
   });
 });

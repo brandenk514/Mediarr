@@ -87,10 +87,15 @@ import type {
   PlaybackSessionDto,
   PlaybackSettings,
   PlaybackStartRequest,
+  ProgressLookupDto,
+  ProgressNotInterestedRequest,
+  ProgressPlayedRequest,
   ProgressReportRequest,
   ProgressReportResponseDto,
   ProgressSeriesDto,
   ProgressTitleDto,
+  ProgressTitleType,
+  ProgressUndoDto,
   QualityProfileRequest,
   RootFolderDto,
   RootFolderModule,
@@ -852,10 +857,27 @@ export const api = {
   endPlayback: (id: string) =>
     request<void>(`/api/v1/playback/sessions/${id}`, { method: 'DELETE', keepalive: true }),
   /** How far the signed-in user is in a title (#607). */
-  titleProgress: (type: 'movie' | 'episode', id: string) =>
+  titleProgress: (type: ProgressTitleType, id: string) =>
     request<ProgressTitleDto>(`/api/v1/progress/${type}/${encodeURIComponent(id)}`),
   seriesProgress: (id: string) =>
     request<ProgressSeriesDto>(`/api/v1/progress/series/${encodeURIComponent(id)}`),
+  /** Up to 100 titles, each such as `movie:<id>`. */
+  progressLookup: (titles: string[]) =>
+    request<ProgressLookupDto>(
+      `/api/v1/progress/lookup?${new URLSearchParams({ titles: titles.join(',') })}`,
+    ),
+  setPlayed: (body: ProgressPlayedRequest) =>
+    request<ProgressUndoDto>('/api/v1/progress/played', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  setNotInterested: (body: ProgressNotInterestedRequest) =>
+    request<ProgressUndoDto>('/api/v1/progress/not-interested', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  undoMark: (undoId: string) =>
+    request<void>(`/api/v1/progress/undo/${undoId}`, { method: 'POST' }),
   reportProgress: (body: ProgressReportRequest) =>
     request<ProgressReportResponseDto>('/api/v1/progress', {
       method: 'POST',

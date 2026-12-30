@@ -6,6 +6,9 @@ import {
   type HomeTitleDto,
   type HomeTitleKind,
   type ProgressContinueDto,
+  type ProgressLookupDto,
+  type ProgressLookupTitleDto,
+  type ProgressLookupType,
   type ProgressNotInterestedRequest,
   type ProgressPlayedRequest,
   type ProgressReportRequest,
@@ -89,6 +92,11 @@ export interface ProgressServiceDeps {
   mayOpenModule: ModuleAccess;
 }
 
+export interface LookupTitle {
+  type: ProgressLookupType;
+  id: string;
+}
+
 /** Everything is about the user of the session: no method takes another one. */
 export interface ProgressService {
   report(request: ProgressReportRequest, session: SessionData): Promise<ProgressReportResponseDto>;
@@ -101,6 +109,8 @@ export interface ProgressService {
   title(type: ProgressTitleType, id: string, session: SessionData): Promise<ProgressTitleDto>;
   series(id: string, session: SessionData): Promise<ProgressSeriesDto>;
   toContinue(limit: number, session: SessionData): Promise<ProgressContinueDto>;
+  /** Many titles at once, without those of modules that the user may not open (#614). */
+  lookUp(titles: readonly LookupTitle[], session: SessionData): Promise<ProgressLookupDto>;
 }
 
 export function createProgressService(deps: ProgressServiceDeps): ProgressService {
@@ -137,6 +147,38 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
   function checkOutcome(outcome: 'done' | 'not_found' | 'no_file'): void {
     if (outcome === 'not_found') throw new ProgressError(404, 'not_found');
     if (outcome === 'no_file') throw new ProgressError(409, 'no_file');
+  }
+
+  /** Hidden modules count as closed here: this is about what pages show by themselves. */
+  async function shownModules(session: SessionData): Promise<Set<RootFolderModule>> {
+    const hidden = await deps.visibility.getHidden();
+    const shown = new Set<RootFolderModule>();
+    for (const moduleId of new Set(Object.values(MODULES))) {
+      if (!hidden.includes(moduleId) && (await deps.mayOpenModule(session, moduleId))) {
+        shown.add(moduleId);
+      }
+    }
+    return shown;
+  }
+
+  async function lookUpType(
+    userId: string,
+    type: ProgressLookupType,
+    ids: readonly string[],
+  ): Promise<ProgressLookupTitleDto[]> {
+    if (type !== 'series') {
+      const found = await store.lookUp(userId, type, ids);
+      return [...found].map(([id, { state, canPlay }]) => ({
+        ...{ type, id, canPlay, episode: null },
+        ...toStateDto(state),
+      }));
+    }
+    const found = await store.overviews(userId, ids);
+    return ids.map((id) => {
+      const { play = null, current = null, played = false } = found.get(id) ?? {};
+      const state = toStateDto(current?.state ?? null);
+      return { type, id, canPlay: play !== null, episode: play, ...state, played };
+    });
   }
 
   async function tiles(entries: ContinueEntry[]): Promise<Map<string, HomeTitleDto>> {
@@ -209,7 +251,8 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       await checkAccess(type, session);
       const found = await store.title(session.userId, { type, id });
       if (found === null) throw new ProgressError(404, 'not_found');
-      return { ...toStateDto(found.state), notInterested: found.notInterested };
+      const { state, notInterested, hasFile } = found;
+      return { ...toStateDto(state), notInterested, hasFile };
     },
 
     async series(id, session) {
@@ -218,7 +261,10 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       if (found === null) throw new ProgressError(404, 'not_found');
       return {
         notInterested: found.notInterested,
+        played: found.played,
+        hasFile: found.hasFile,
         current: found.current,
+        play: found.play,
         episodes: found.episodes.map(({ episodeId, state }) => ({
           episodeId,
           ...toStateDto(state),
@@ -226,23 +272,31 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       };
     },
 
-    async toContinue(limit, session) {
-      const hidden = await deps.visibility.getHidden();
-      const types = new Set<ContinueEntry['title']['type']>();
-      for (const type of CONTINUE_TYPES) {
+    async lookUp(wanted, session) {
+      const shown = await shownModules(session);
+      const byType = new Map<ProgressLookupType, Set<string>>();
+      for (const { type, id } of wanted) {
         // eslint-disable-next-line security/detect-object-injection -- one of our own type names
-        const moduleId = MODULES[type];
-        if (!hidden.includes(moduleId) && (await deps.mayOpenModule(session, moduleId))) {
-          types.add(type);
-        }
+        if (!shown.has(MODULES[type])) continue;
+        byType.set(type, (byType.get(type) ?? new Set()).add(id));
       }
+      const found = await Promise.all(
+        [...byType].map(([type, ids]) => lookUpType(session.userId, type, [...ids])),
+      );
+      return { titles: found.flat() };
+    },
+
+    async toContinue(limit, session) {
+      const shown = await shownModules(session);
+      // eslint-disable-next-line security/detect-object-injection -- one of our own type names
+      const types = new Set(CONTINUE_TYPES.filter((type) => shown.has(MODULES[type])));
       const entries = (await store.toContinue(session.userId, types)).slice(0, limit);
       const byId = await tiles(entries);
       return {
-        items: entries.flatMap(({ title, episode, state }) => {
+        items: entries.flatMap(({ title, episode, state, canPlay }) => {
           const tile = byId.get(title.id);
           // Removed between the two queries.
-          return tile === undefined ? [] : [{ title: tile, episode, ...toStateDto(state) }];
+          return tile === undefined ? [] : [{ title: tile, episode, canPlay, ...toStateDto(state) }];
         }),
       };
     },

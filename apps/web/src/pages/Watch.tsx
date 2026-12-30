@@ -29,6 +29,7 @@ import { storedVolume, storeVolume, type Volume } from '../lib/device-volume';
 import { isWorthRetrying, playbackErrorText } from '../lib/error-text';
 import { useModalDialog } from '../lib/modal-dialog';
 import { usePageTitle } from '../lib/page-title';
+import { refreshProgress } from '../lib/progress';
 import { clockText } from '../lib/play-time';
 import { UnplayableError } from '../lib/unplayable-error';
 import { createVideoPlayer, type VideoPlayer, type VideoState } from '../lib/video-player';
@@ -110,7 +111,7 @@ function usePlayer(
     return () => {
       player.current = null;
       // Play becomes Resume once the server has the position.
-      void own.close().then(() => queryClient.invalidateQueries({ queryKey: ['progress'] }));
+      void own.close().then(() => refreshProgress(queryClient));
     };
   }, [videoRef, type, id, queryClient]);
   return { player, state };

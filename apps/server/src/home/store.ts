@@ -4,7 +4,11 @@ import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile } from '@mediarr/module-music';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
-import { MOVIE_FILE_QUALITY, type HomeFeaturedDto, type HomeTitleDto } from '@mediarr/shared';
+import {
+  MOVIE_FILE_QUALITY,
+  type HomeFeaturedDto,
+  type HomeTitleDto,
+} from '@mediarr/shared';
 import { createTitleStore, type VideoRow } from '../titles/store.js';
 
 /**
@@ -28,12 +32,15 @@ const { mediaServers } = schema;
 const { tvSeries, tvSeasons, tvEpisodes, movies } = schema;
 const { musicAlbums, bookBooks, bookEditions } = schema;
 
+/** The title across the top, before it is known what Play starts. */
+export type FeaturedTitle = Omit<HomeFeaturedDto, 'play'>;
+
 /** One title of a row, with what the service needs to pick the featured one. */
 export interface HomeEntry {
   addedAt: Date;
   title: HomeTitleDto;
   /** How it looks when featured; null when it can't be, for lack of a backdrop. */
-  featured: HomeFeaturedDto | null;
+  featured: FeaturedTitle | null;
 }
 
 /** Each returns the newest titles of one module, newest first. */
@@ -42,6 +49,8 @@ export interface HomeStore {
   recentMovies(count: number): Promise<HomeEntry[]>;
   recentAlbums(count: number): Promise<HomeEntry[]>;
   recentBooks(count: number): Promise<HomeEntry[]>;
+  /** How a title looks when featured; null when it can't be, or is gone. */
+  featured(kind: FeaturedTitle['kind'], id: string): Promise<FeaturedTitle | null>;
   hasMediaServer(): Promise<boolean>;
 }
 
@@ -110,11 +119,20 @@ function newestFirst(addedAt: AnyColumn): SQL {
 function featuredFrom<Kind extends 'series' | 'movie'>(
   row: VideoRow<Kind>,
   facts: Pick<HomeFeaturedDto, 'seasons' | 'resolution'>,
-): HomeFeaturedDto | null {
+): FeaturedTitle | null {
   if (row.backdropUrlLarge === null) return null;
   const { kind, id, title, year } = row.title;
   return { kind, id, title, year, overview: row.overview, artworkUrl: row.backdropUrlLarge, ...facts };
 }
+
+const featuredSeries = (row: VideoRow<'series'>, seasons: Map<string, number>) =>
+  featuredFrom(row, { seasons: seasons.get(row.title.id) ?? 0, resolution: null });
+
+const featuredMovie = (row: VideoRow<'movie'> & { quality: unknown }) =>
+  featuredFrom(row, {
+    seasons: null,
+    resolution: MOVIE_FILE_QUALITY.safeParse(row.quality).data?.resolution ?? null,
+  });
 
 export function createHomeStore(db: MediarrDb): HomeStore {
   const titles = createTitleStore(db);
@@ -137,7 +155,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
   function entries<Row extends { title: HomeTitleDto; createdAt: Date }>(
     added: Added[],
     rows: Row[],
-    featured: (row: Row) => HomeFeaturedDto | null = () => null,
+    featured: (row: Row) => FeaturedTitle | null = () => null,
   ): HomeEntry[] {
     const byId = new Map(rows.map((row) => [row.title.id, row]));
     return added.flatMap(({ titleId, addedAt }) => {
@@ -210,9 +228,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
       if (added.length === 0) return [];
       const ids = added.map((item) => item.titleId);
       const [rows, seasons] = await Promise.all([titles.series(ids), seasonCounts(ids)]);
-      return entries(added, rows, (row) =>
-        featuredFrom(row, { seasons: seasons.get(row.title.id) ?? 0, resolution: null }),
-      );
+      return entries(added, rows, (row) => featuredSeries(row, seasons));
     },
 
     async recentMovies(count) {
@@ -235,12 +251,7 @@ export function createHomeStore(db: MediarrDb): HomeStore {
       );
       if (added.length === 0) return [];
       const rows = await titles.movies(added.map((item) => item.titleId));
-      return entries(added, rows, (row) =>
-        featuredFrom(row, {
-          seasons: null,
-          resolution: MOVIE_FILE_QUALITY.safeParse(row.quality).data?.resolution ?? null,
-        }),
-      );
+      return entries(added, rows, featuredMovie);
     },
 
     async recentAlbums(count) {
@@ -296,6 +307,15 @@ export function createHomeStore(db: MediarrDb): HomeStore {
         },
       );
       return entries(added, await titles.books(added.map((item) => item.titleId)));
+    },
+
+    async featured(kind, id) {
+      if (kind === 'movie') {
+        const [movie] = await titles.movies([id]);
+        return movie === undefined ? null : featuredMovie(movie);
+      }
+      const [[series], seasons] = await Promise.all([titles.series([id]), seasonCounts([id])]);
+      return series === undefined ? null : featuredSeries(series, seasons);
     },
 
     async hasMediaServer() {

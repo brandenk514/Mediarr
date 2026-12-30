@@ -3,12 +3,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import type { UserDto } from '@mediarr/shared';
 import { AccountSection } from '../pages/settings/AccountSection';
-import { AuthProvider, RequireAuth } from './auth';
+import { AuthProvider, RequireAuth, useAuth } from './auth';
 import { api } from './api';
 
 const USER: UserDto = {
@@ -112,6 +112,65 @@ describe('expired sessions', () => {
 
     await screen.findByText('login route');
     expect(meCalls()).toBe(2);
+  });
+});
+
+describe('another user on the same browser', () => {
+  function Watched() {
+    const query = useQuery({
+      queryKey: ['home'],
+      queryFn: async () => (await fetch('/home')).text(),
+    });
+    return <p>{query.data ?? 'loading'}</p>;
+  }
+
+  it('never sees what was loaded for the one before', async () => {
+    routes['/home'] = () => new Response('watched by admin');
+    await renderSignedIn(<Watched />);
+    await screen.findByText('watched by admin');
+
+    let answer = (_: Response) => {};
+    routes['/home'] = () => new Promise<Response>((resolve) => (answer = resolve));
+    routes[ME] = () => Response.json({ user: { ...USER, id: 'u2', username: 'ben' } });
+    routes['/api/v1/modules'] = NO_SESSION;
+    await expect(api.modules()).rejects.toMatchObject({ status: 401 });
+
+    expect(await screen.findByText('loading')).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((path) => path === '/home')).toHaveLength(2));
+    answer(new Response('watched by ben'));
+    expect(await screen.findByText('watched by ben')).toBeInTheDocument();
+  });
+
+  it('starts without it after signing out', async () => {
+    routes['/home'] = () => new Response('watched by admin');
+    routes['/api/v1/auth/logout'] = () => new Response(null, { status: 204 });
+    routes['/api/v1/auth/login'] = SIGNED_IN;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Session() {
+      const { user, login, logout } = useAuth();
+      return user ? (
+        <>
+          <Watched />
+          <button onClick={() => void logout()}>out</button>
+        </>
+      ) : (
+        <button onClick={() => void login('ben', 'x')}>in</button>
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <Session />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('watched by admin');
+    await userEvent.click(screen.getByRole('button', { name: 'out' }));
+    const signIn = await screen.findByRole('button', { name: 'in' });
+    routes['/home'] = () => new Promise<Response>(() => {});
+    await userEvent.click(signIn);
+    expect(await screen.findByText('loading')).toBeInTheDocument();
+    expect(screen.queryByText('watched by admin')).toBeNull();
   });
 });
 

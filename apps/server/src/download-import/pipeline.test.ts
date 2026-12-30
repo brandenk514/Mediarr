@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DownloadClientDto,
@@ -2510,12 +2511,67 @@ describe('runDownloadImport — library link (#639)', () => {
     expect(harness.links.scanFolderCalls).toEqual([
       { rootFolderId: 'rf-movies', folder: 'The Matrix (1999)' },
     ]);
+    // The watcher is told what the import wrote — the folder it created
+    // (noted before it is created, #647 review), the file it placed, and the
+    // folder it landed in — so the placement does not start a second scan
+    // (#647).
+    expect(harness.links.noteOwnWriteCalls).toEqual([
+      '/library/The Matrix (1999)',
+      '/library/The Matrix (1999)/The Matrix (1999).mkv',
+      '/library/The Matrix (1999)',
+    ]);
     expect(harness.links.timeline).toEqual([
+      'note:/library/The Matrix (1999)',
+      'note:/library/The Matrix (1999)/The Matrix (1999).mkv',
       'record:The Matrix (1999)/The Matrix (1999).mkv',
       'link:movie',
       'state:lf-1:identified',
+      'note:/library/The Matrix (1999)',
       'scan:The Matrix (1999)',
     ]);
+  });
+
+  it('notes the folders a new series creates before it creates them (#647)', async () => {
+    // Point 3 of the review: every folder the import creates is noted
+    // before it is created, so a new series folder is not read as a change
+    // of the whole root folder. The series folder is noted before the
+    // season folder, and the season folder before the file lands in it.
+    const harness = tvHarness();
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
+    expect(harness.links.noteOwnWriteCalls).toEqual([
+      '/library/Show',
+      '/library/Show/Season 01',
+      '/library/Show/Season 01/Show - S01E02.mkv',
+      '/library/Show/Season 01',
+    ]);
+  });
+
+  it('notes the copy’s partial name before it writes a byte (#647)', async () => {
+    // Point 3 of the review: the partial copy name is noted before the copy
+    // writes — the watcher must not read the copy as a change of the season
+    // folder. EXDEV sends the placement down the copy path.
+    const harness = tvHarness();
+    harness.fs.addFile('/dl/Show.S01E02.1080p.mkv', 2048);
+    harness.fs.knobs.linkFailCode = 'EXDEV';
+
+    const summary = await harness.run();
+
+    expect(summary).toMatchObject({ imported: 1, filesImported: 1 });
+    // The copy ran, and the target landed.
+    expect(harness.fs.knobs.copies).toBe(1);
+    const target = '/library/Show/Season 01/Show - S01E02.mkv';
+    expect(harness.fs.get(target)).toBeDefined();
+    // The partial name the copy writes under is stable per target, and it
+    // is noted before the target file is (#647 review).
+    const digest = createHash('sha256').update('Show - S01E02.mkv').digest('hex').slice(0, 16);
+    const partial = `/library/Show/Season 01/.mediarr-${digest}.partial`;
+    const calls = harness.links.noteOwnWriteCalls;
+    expect(calls).toContain(partial);
+    expect(calls.indexOf(partial)).toBeLessThan(calls.indexOf(target));
   });
 
   it('leaves the file unidentified when nothing tracked matches', async () => {

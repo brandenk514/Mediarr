@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next';
 import type { MovieLibraryItemDto, MovieUpgradeCandidateDto } from '@mediarr/shared';
 import { useGetAllButton } from '../components/GetButton';
 import { LibraryHeader } from '../components/LibraryHeader';
+import { LibraryTile } from '../components/LibraryTile';
 import { ListSearch } from '../components/ListSearch';
 import { PagedRows } from '../components/PagedRows';
-import { PosterTile } from '../components/PosterTile';
 import { TileGrid } from '../components/TileGrid';
 import { WantedList, WantedRow } from '../components/WantedList';
 import { NewTitles } from '../components/DiscoverRow';
@@ -53,8 +53,9 @@ function Library() {
               const hasFile = movie.filePath !== null;
               const isUnmatched = movie.tmdbId === null;
               return (
-                <PosterTile
+                <LibraryTile
                   key={movie.id}
+                  id={movie.id}
                   kind="movie"
                   shape="wide"
                   title={movie.title}

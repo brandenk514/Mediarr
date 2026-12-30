@@ -2,6 +2,7 @@ import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { useModalDialog } from '../lib/modal-dialog';
 import { IconButton } from './Button';
 import { CloseIcon } from './icons';
+import { ToastOutlet } from './Toast';
 
 interface DialogProps {
   /** Its name for screen readers, and its heading unless there is a `banner`. */
@@ -125,6 +126,7 @@ export function Dialog({
           </div>
         )}
       </div>
+      <ToastOutlet />
     </dialog>
   );
 }

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { parseTitleIdSearch, type SearchResponseDto } from '@mediarr/shared';
 import { DiscoverRow } from '../components/DiscoverRow';
+import { LibraryTile } from '../components/LibraryTile';
 import { PosterTile } from '../components/PosterTile';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TILE_WIDTH, TileRow } from '../components/TileRow';
@@ -25,7 +26,9 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
       <TileRow title={t('search.inLibrary')}>
         {results.map(({ kind, id, title, year, creator, artworkUrl, posterUrl }) => (
           <div key={id} className={TILE_WIDTH[KIND_SHAPE[kind]]}>
-            <PosterTile
+            <LibraryTile
+              id={id}
+              withPlay
               kind={kind}
               shape={KIND_SHAPE[kind]}
               title={title}

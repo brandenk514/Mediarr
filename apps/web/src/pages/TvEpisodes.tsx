@@ -11,12 +11,16 @@ import { ArtworkImage } from '../components/ArtworkImage';
 import { Button } from '../components/Button';
 import { CompactSelect } from '../components/fields';
 import { useGetButton } from '../components/GetButton';
+import { CheckIcon } from '../components/icons';
 import { PlayLink } from '../components/PlayLink';
 import { INITIAL_CLASS } from '../components/PosterTile';
+import { ProgressTrack } from '../components/ProgressBar';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { api } from '../lib/api';
 import { dateText } from '../lib/dates';
+import { episodeToMark, usePlayedButton } from '../lib/marks';
 import { qualityBadgeText } from '../lib/media-helpers';
+import { timeLeftText } from '../lib/play-time';
 
 /** How many episodes show at first, and how many more are not worth a button. */
 const FIRST_EPISODES = 10;
@@ -45,11 +49,17 @@ function episodeFacts(
   t: TFunction,
   language: string,
   { state, airDate, quality }: TvSeriesSeasonEpisodeDto,
+  progress: ProgressSeriesDto['episodes'][number] | undefined,
 ): string {
   const date = airDate === null ? null : dateText(airDate, language);
   switch (state) {
     case 'inLibrary':
-      return [date, t('title.inLibrary'), qualityBadgeText(quality)]
+      return [
+        date,
+        timeLeftText(t, progress) ??
+          (progress?.played ? t('marks.played') : t('title.inLibrary')),
+        qualityBadgeText(quality),
+      ]
         .filter((part) => part !== null)
         .join(' · ');
     // Both have aired, so they have a date.
@@ -77,14 +87,28 @@ function EpisodeRow({
     'accent',
   );
   const progress = useSeriesProgress(series.id);
+  const own = progress?.episodes.find((one) => one.episodeId === episode.episodeId);
+  const isDone = own?.played === true && own.positionMs === null;
+  const played = usePlayedButton(
+    episodeToMark(episode.episodeId),
+    { name: title ?? numbered, played: isDone, keepsFocus: true },
+  );
+  const inLibrary = state === 'inLibrary';
+  const isCurrent = progress?.current?.id === episode.episodeId;
   return (
-    <li tabIndex={-1} className="flex items-center gap-3 py-3 sm:gap-4">
+    <li
+      tabIndex={-1}
+      // On a phone, the two buttons of an episode go below it.
+      className={`flex items-center gap-3 py-3 sm:gap-4 ${inLibrary ? 'max-sm:flex-wrap' : ''} ${
+        isCurrent ? '-mx-3 rounded-lg bg-raised px-3' : ''
+      }`}
+    >
       <span aria-hidden="true" className="w-7 shrink-0 text-center text-lg text-ink-soft">
         {episodeNumber}
       </span>
       <span
         className={`block aspect-video w-24 shrink-0 overflow-hidden rounded-[5px] bg-raised sm:w-28 ${
-          state === 'inLibrary' ? '' : 'brightness-[.62] grayscale-75'
+          inLibrary ? '' : 'brightness-[.62] grayscale-75'
         }`}
       >
         <ArtworkImage
@@ -101,7 +125,7 @@ function EpisodeRow({
           }
         />
       </span>
-      <div className="min-w-0 flex-1 wrap-anywhere">
+      <div className="min-w-0 flex-1 basis-32 wrap-anywhere">
         <p className="text-[17px] leading-snug font-semibold">
           {title === null ? (
             numbered
@@ -113,22 +137,44 @@ function EpisodeRow({
           )}
         </p>
         <p className={`text-[15px] ${state === 'missing' ? 'text-problem' : 'text-ink-muted'}`}>
-          {episodeFacts(t, i18n.language, episode)}
+          {episodeFacts(t, i18n.language, episode, own)}
         </p>
+        {own?.progress != null && (
+          <div className="mt-1.5 max-w-55">
+            <ProgressTrack percent={own.progress * 100} />
+          </div>
+        )}
         {state === 'missing' && get.note}
       </div>
       {state === 'missing' && get.button}
-      {state === 'inLibrary' && (
-        <PlayLink
-          title={{
-            type: 'episode',
-            id: episode.episodeId,
-            seriesId: series.id,
-            seasonNumber: episode.seasonNumber,
-          }}
-          name={title ?? numbered}
-          isStarted={isStarted(progress, episode.episodeId)}
-        />
+      {inLibrary && (
+        <div className="flex items-center gap-3 max-sm:w-full max-sm:justify-end sm:gap-4">
+          <button
+            type="button"
+            title={isDone ? t('marks.markUnplayed') : t('marks.markPlayed')}
+            aria-label={
+              isDone
+                ? t('marks.markUnplayedNamed', { name: title ?? numbered })
+                : t('marks.markPlayedNamed', { name: title ?? numbered })
+            }
+            className={`grid size-11 shrink-0 cursor-pointer place-items-center rounded-full aria-disabled:cursor-default aria-disabled:opacity-60 ${
+              isDone ? 'bg-good text-on-accent' : 'bg-control text-ink hover:bg-line-control/50'
+            }`}
+            {...played}
+          >
+            <CheckIcon />
+          </button>
+          <PlayLink
+            title={{
+              type: 'episode',
+              id: episode.episodeId,
+              seriesId: series.id,
+              seasonNumber: episode.seasonNumber,
+            }}
+            name={title ?? numbered}
+            isStarted={isStarted(progress, episode.episodeId)}
+          />
+        </div>
       )}
     </li>
   );

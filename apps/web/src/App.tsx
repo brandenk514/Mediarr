@@ -8,6 +8,7 @@ import {
   useLocation,
   useNavigationType,
 } from 'react-router-dom';
+import { ToastProvider } from './components/Toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
@@ -160,7 +161,9 @@ export default function App() {
                 path="*"
                 element={
                   <RequireAuth>
-                    <Pages />
+                    <ToastProvider>
+                      <Pages />
+                    </ToastProvider>
                   </RequireAuth>
                 }
               />
