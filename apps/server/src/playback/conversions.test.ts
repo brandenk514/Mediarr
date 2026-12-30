@@ -20,6 +20,10 @@ import type { ConversionPlan } from './plan.js';
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+/** Homebrew's ffmpeg comes without this filter. CI has to have it, as the server image does. */
+const convertsColors =
+  process.env.CI !== undefined ||
+  spawnSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout?.includes(' zscale ');
 const SECONDS = 60;
 const signal = new AbortController().signal;
 
@@ -234,7 +238,7 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     expect((await delivered(small)).video).toMatchObject({ width: 854, height: 480 });
   });
 
-  it('makes a picture smaller, with normal colors', async () => {
+  it.runIf(convertsColors)('makes a picture smaller, with normal colors', async () => {
     const conversion = await create().start(await request('hdr.mkv', 720));
     expect((await delivered(conversion)).video).toMatchObject({
       ...{ codec: 'h264', width: 1280, height: 534, pixelFormat: 'yuv420p', hdr: null },
