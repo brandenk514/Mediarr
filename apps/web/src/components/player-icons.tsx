@@ -178,6 +178,15 @@ export function QualityIcon() {
   );
 }
 
+export function SubtitlesIcon() {
+  return (
+    <PlayerIcon>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M6.5 11H9.5M12.5 11H17.5M6.5 15H11.5M14.5 15H17.5" />
+    </PlayerIcon>
+  );
+}
+
 export function EpisodesIcon() {
   return (
     <PlayerIcon>

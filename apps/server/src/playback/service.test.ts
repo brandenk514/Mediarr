@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PlaybackFormat, PlaybackStartRequest } from '@mediarr/shared';
+import type { PlaybackFormat, PlaybackPreferences, PlaybackStartRequest } from '@mediarr/shared';
 import type { SessionData } from '../auth/sessions.js';
 import type { FileDetails } from '../library-details/details.js';
 import type { ProbeResult } from '../library-details/ffprobe.js';
@@ -40,7 +40,12 @@ function setup({
   size = 10,
   allowed = true,
   refuse,
+  beside = [],
+  preferences = {},
 }: {
+  /** The names in the folder of the film. */
+  beside?: string[];
+  preferences?: PlaybackPreferences;
   files: PlaybackFile[] | null;
   details?: Record<string, ProbeResult>;
   unreachable?: string[];
@@ -64,7 +69,9 @@ function setup({
         }
         return { path, rootFolderId: 'r', size, modifiedAt: DATE };
       },
+      filesBeside: async () => beside,
     },
+    preferences: { get: async () => preferences },
     sessions: {
       start(source) {
         started.push(source);
@@ -123,6 +130,138 @@ describe('createPlaybackService', () => {
       { path: '/movies/film.mp4', size: 10, positionMs: 5_000, plan: { picture: { height: 1080 } } },
     ]);
     expect(started).toMatchObject([{ conversion }]);
+  });
+
+  describe('with subtitles and several languages', () => {
+    const film = video('h264', 1080);
+    const { details } = film as { details: FileDetails };
+    const track = { name: null, default: false, commentary: false };
+    details.audio = [
+      { ...track, index: 1, codec: 'aac', language: 'jpn' },
+      { ...track, index: 2, codec: 'aac', language: 'eng' },
+    ] as FileDetails['audio'];
+    details.subtitles = [
+      { ...track, index: 3, codec: 'subrip', language: 'eng', forced: false, hearingImpaired: false },
+      { ...track, index: 4, codec: 'hdmv_pgs_subtitle', language: 'jpn', forced: true, hearingImpaired: false },
+      { ...track, index: 5, codec: 'hdmv_pgs_subtitle', language: 'ger', forced: false, hearingImpaired: false },
+    ];
+    const formats = [{ ...FORMATS[0]!, audio: ['aac'] }];
+    const both = { formats, segments: { video: FORMATS[0]!.video, audio: ['aac'] } };
+    const files = [row('film')];
+    const english = { language: 'en', forced: false, hearingImpaired: false };
+
+    it('goes by what the user chose before, without converting for text', async () => {
+      const { start, started, converted } = setup({
+        ...{ files, details: { film }, beside: ['film.mp4', 'film.en.srt', 'other.en.srt'] },
+        preferences: { subtitles: english },
+      });
+      const session = await start(both);
+      expect(session).toMatchObject({
+        conversion: null,
+        audio: [{ language: 'ja' }, { language: 'en' }],
+        selection: { audio: 1, subtitles: '3' },
+      });
+      expect(session.subtitles).toHaveLength(4);
+      expect(JSON.stringify(session)).not.toContain('film.en');
+      expect(converted).toEqual([]);
+      const { id } = session.subtitles[3]!;
+      expect([...started[0]!.subtitles.keys()]).toEqual(['3', id]);
+      expect(started[0]!.subtitles.get(id)).toMatchObject({ path: '/movies/film.en.srt' });
+    });
+
+    it('takes what was picked for this title over that', async () => {
+      const { start, converted } = setup({
+        ...{ files, details: { film }, preferences: { subtitles: english } },
+      });
+      await expect(start({ ...both, audio: 2, subtitles: '5' })).resolves.toMatchObject({
+        conversion: { picture: true },
+        selection: { audio: 2, subtitles: '5' },
+      });
+      expect(converted[0]!.plan).toMatchObject({
+        picture: { subtitles: { index: 5 } },
+        sound: { track: { index: 2 }, convert: false },
+      });
+    });
+
+    it('draws those for foreign speech, but plays without them when it cannot', async () => {
+      const refuse = () => new ConversionError('conversion_busy');
+      await expect(setup({ files, details: { film } }).start(both)).resolves.toMatchObject({
+        selection: { subtitles: null, forcedSubtitles: '4' },
+        conversion: { picture: true },
+      });
+      await expect(setup({ files, details: { film }, refuse }).start(both)).resolves.toMatchObject({
+        selection: { subtitles: null, forcedSubtitles: null },
+        conversion: null,
+      });
+      // Someone who picks them is told instead.
+      await expect(
+        setup({ files, details: { film }, refuse }).start({ ...both, subtitles: '5' }),
+      ).rejects.toMatchObject({ code: 'conversion_busy' });
+    });
+
+    it('offers no pictures, and plays the main audio, for a client that knows no segments', async () => {
+      const { start } = setup({ files, details: { film } });
+      const session = await start({ formats, audio: 2, subtitles: '5' });
+      expect(session.subtitles.map(({ id }) => id)).toEqual(['3']);
+      expect(session.selection).toEqual({ audio: 1, subtitles: null, forcedSubtitles: null });
+    });
+  });
+
+  describe('with several audio tracks', () => {
+    const track = { name: null, default: false, commentary: false, codec: 'aac', audioDescription: false };
+    const audio = [
+      { ...track, index: 1, language: 'jpn' },
+      { ...track, index: 2, language: 'eng' },
+    ] as FileDetails['audio'];
+    const formats = [{ ...FORMATS[0]!, audio: ['aac'] }];
+    const both = { formats, segments: { video: FORMATS[0]!.video, audio: ['aac'] } };
+    function film(more: Partial<FileDetails> = {}) {
+      const result = video('h264', 1080) as { details: FileDetails };
+      Object.assign(result.details, { audio, ...more });
+      return result as ProbeResult;
+    }
+
+    it('offers only those that it can play', async () => {
+      const { start } = setup({ files: [row('film')], details: { film: film() } });
+      const indexes = async (request: object) => (await start(request)).audio.map(({ index }) => index);
+      await expect(indexes(both)).resolves.toEqual([1, 2]);
+      await expect(indexes({ formats })).resolves.toEqual([1]);
+    });
+
+    it('goes by the numbers of a pick only in the file that they are about', async () => {
+      const subtitles = ['eng', 'ger'].map((language, index) => ({
+        ...{ ...track, index: index + 3, codec: 'subrip', language },
+        ...{ forced: false, hearingImpaired: false },
+      }));
+      const english = { language: 'en', forced: false, hearingImpaired: false };
+      const { start } = setup({
+        ...{ files: [row('film')], details: { film: film({ subtitles }) } },
+        preferences: { audio: { language: 'ja', audioDescription: false }, subtitles: english },
+      });
+      const { fileId } = await start(both);
+      const pick = { ...both, audio: 2, subtitles: '4' };
+      await expect(start({ ...pick, fileId })).resolves.toMatchObject({
+        selection: { audio: 2, subtitles: '4' },
+      });
+      await expect(start({ ...pick, fileId: 'other' })).resolves.toMatchObject({
+        ...{ fileId, selection: { audio: 1, subtitles: '3' } },
+      });
+      // No subtitles are none in every file.
+      await expect(start({ ...pick, subtitles: null, fileId: 'other' })).resolves.toMatchObject({
+        selection: { subtitles: null },
+      });
+    });
+
+    it('has another id for a changed file, and never its path', async () => {
+      const idOf = async (more: Partial<PlaybackFile>, size = 10) => {
+        const { start } = setup({ files: [row('film', more)], details: { film: film() }, size });
+        return (await start(both)).fileId;
+      };
+      const first = await idOf({});
+      await expect(idOf({})).resolves.toBe(first);
+      await expect(idOf({ size: 11 }, 11)).resolves.not.toBe(first);
+      expect(first).toMatch(/^[0-9a-f]{16}$/);
+    });
   });
 
   it('ends the session that it replaces, but not that of someone else', async () => {

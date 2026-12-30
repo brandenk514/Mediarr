@@ -5,7 +5,7 @@ import {
   type PlaybackSessionDto,
   type PlaybackStartRequest,
 } from '@mediarr/shared';
-import type { AudioTrack, FileDetails, VideoTrack } from '../library-details/details.js';
+import type { AudioTrack, FileDetails, SubtitleTrack, VideoTrack } from '../library-details/details.js';
 import { canPlay, canPlayPicture, compareQuality, mainAudio } from './formats.js';
 
 /**
@@ -17,7 +17,13 @@ export type Wishes = Pick<PlaybackStartRequest, 'formats' | 'segments' | 'maxHei
 
 export interface ConversionPlan {
   /** Null for music. */
-  picture: { track: VideoTrack; /** Null leaves it as it is. */ height: number | null } | null;
+  picture: {
+    track: VideoTrack;
+    /** Null leaves it as it is. */
+    height: number | null;
+    /** To draw into it (issue #611); only with a height. */
+    subtitles: SubtitleTrack | null;
+  } | null;
   sound: { track: AudioTrack; convert: boolean } | null;
 }
 
@@ -40,35 +46,48 @@ export function nominalHeight({ width, height }: VideoTrack): number {
   return near ?? Math.max(nominal, 1);
 }
 
+/** Whether the server can make another picture. The colors of some Dolby Vision would be wrong. */
+export function canConvertPicture({ video }: FileDetails, { segments }: Wishes): boolean {
+  return segments != null && (video === null || video.dolbyVision?.fallback !== null);
+}
+
 /** Null when Mediarr cannot make the browser play it. */
 export function planPlayback(
   details: FileDetails,
   container: PlaybackContainer | null,
-  { formats, segments, maxHeight }: Wishes,
+  wishes: Wishes,
+  {
+    audio: track = mainAudio(details),
+    subtitles = null,
+  }: { audio?: AudioTrack; /** Pictures to draw into the video. */ subtitles?: SubtitleTrack | null } = {},
 ): Plan | null {
+  const { formats, segments, maxHeight } = wishes;
   const { video } = details;
   const height = video === null ? null : nominalHeight(video);
   const isSmallEnough = height === null || height <= (maxHeight ?? Infinity);
-  const plays = container !== null && canPlay(details, container, formats);
+  // Browsers offer no choice between the tracks of a file.
+  const plays =
+    container !== null &&
+    subtitles === null &&
+    track === mainAudio(details) &&
+    canPlay(details, container, formats);
   const keepsPicture =
     video === null ||
     plays ||
     (segments != null &&
+      subtitles === null &&
       COPYABLE_CONTAINERS.includes(details.container) &&
       COPYABLE_VIDEO.includes(video.codec ?? '') &&
       canPlayPicture(video, segments.video));
-  // Its colors cannot be converted either.
-  const isConvertible =
-    segments != null && (video === null || video.dolbyVision?.fallback !== null);
+  const isConvertible = canConvertPicture(details, wishes);
 
   const lower = PLAYBACK_HEIGHTS.filter((step) => isConvertible && step < (height ?? 0));
   const options = [keepsPicture ? null : height, ...lower];
   if (plays && isSmallEnough) {
     return { conversion: null, quality: { options, current: null } };
   }
-  if (!isConvertible) return null;
+  if (!isConvertible || segments == null) return null;
 
-  const track = mainAudio(details);
   const sound: ConversionPlan['sound'] = track === undefined ? null : {
     track,
     convert:
@@ -84,7 +103,7 @@ export function planPlayback(
       ? null
       : Math.min(height, maxHeight ?? DEFAULT_CONVERTED_HEIGHT);
   return {
-    conversion: { picture: { track: video, height: target }, sound },
+    conversion: { picture: { track: video, height: target, subtitles }, sound },
     // A height that is no step comes from an older choice, or from another client.
     quality: {
       options,

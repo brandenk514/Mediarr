@@ -16,6 +16,7 @@ import {
   type Conversions,
 } from './conversions.js';
 import type { ConversionPlan } from './plan.js';
+import { pgsSubtitles } from './test-subtitles.js';
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
@@ -59,6 +60,15 @@ beforeAll(async () => {
     'dvd.mkv',
     ...['-f', 'lavfi', '-i', 'testsrc2=s=720x576:r=25:d=2', '-vf', 'setsar=64/45'],
     ...['-c:v', 'libx264', '-preset', 'ultrafast'],
+  );
+  // A film whose black bars were cut off, but not those of its subtitles.
+  const box = { x: 660, y: 940, width: 600, height: 80 };
+  await writeFile(join(media, 'box.sup'), pgsSubtitles([[2, 4], [8, 9]], box));
+  generate(
+    'pictures.mkv',
+    ...['-f', 'lavfi', '-i', 'color=c=blue:s=1920x800:r=10:d=10', '-itsoffset', '2'],
+    ...['-i', join(media, 'box.sup'), '-map', '0', '-map', '1'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-c:s', 'copy'],
   );
   generate('song.mka', '-f', 'lavfi', '-i', 'sine=d=20', '-c:a', 'ac3');
   generate(
@@ -121,9 +131,9 @@ async function request(
 ) {
   const path = join(media, name);
   const { size, mtime } = await stat(path);
-  const { video, audio, durationMs } = await detailsOf(name);
+  const { video, audio, subtitles, durationMs } = await detailsOf(name);
   const plan: ConversionPlan = {
-    picture: video === null ? null : { track: video, height },
+    picture: video === null ? null : { track: video, height, subtitles: subtitles[0] ?? null },
     sound: audio[0] === undefined ? null : { track: audio[0], convert },
   };
   return { path, size, modifiedAt: mtime, durationMs, plan, positionMs };
@@ -243,6 +253,24 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     expect((await delivered(conversion)).video).toMatchObject({
       ...{ codec: 'h264', width: 1280, height: 534, pixelFormat: 'yuv420p', hdr: null },
     });
+  });
+
+  it('draws subtitles that are pictures into the video', async () => {
+    const conversion = await create().start(await request('pictures.mkv', 720, 1_000));
+    expect((await delivered(conversion)).video).toMatchObject({ width: 1280, height: 534 });
+    /** How bright the middle is, `y` pixels from the top, from 0 to 255. */
+    const brightness = (seconds: number, y: number) =>
+      spawnSync('ffmpeg', [
+        ...['-v', 'error', '-ss', String(seconds), '-i', join(media, 'delivered.mp4')],
+        ...['-vf', `crop=2:2:640:${y},format=gray`, '-frames:v', '1', '-f', 'rawvideo', 'pipe:1'],
+      ]).stdout[0]!;
+    // As far from the lower edge as on the disc: 60 to 140 of 1080 pixels, here 40 to 93.
+    expect(brightness(2, 534 - 66)).toBeGreaterThan(200);
+    expect(brightness(2, 534 - 110)).toBeLessThan(60);
+    expect(brightness(2, 534 - 20)).toBeLessThan(60);
+    // Gone in between, and back later.
+    expect(brightness(5, 534 - 66)).toBeLessThan(60);
+    expect(brightness(7.5, 534 - 66)).toBeGreaterThan(200);
   });
 
   it('converts music', async () => {

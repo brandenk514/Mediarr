@@ -103,6 +103,14 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   one position on; a viewer who goes elsewhere gets a new session with `replaces`.
   A session's time is therefore `conversion.startMs` plus that of the `<video>`.
   Its folder is made in `index.ts`, not in `createApp`, so that tests make none.
+- **Subtitles and audio tracks (#611)**: `playback/tracks.ts` says which ones a
+  title has and which to play, by what the user picked or `playback/preferences.ts`
+  remembers. Text goes to the player a piece at a time, always as plain text;
+  pictures are drawn into the video by the conversion. Subtitle files next to a
+  video are found by `media-files/subtitle-files.ts` only, and languages are read
+  by `media-files/languages.ts`. The numbers of tracks count only in the file with
+  the session's `fileId`: a title can get another file while it plays. What a user chose for themselves goes in
+  `user_preferences`, with a key of its own and no new table.
 - **Video player (#608)**: `apps/web/src/pages/Watch.tsx` is the player,
   at `/watch/…` over the page it was opened from (`lib/watch.ts`), and
   `lib/video-player.ts` does the work: session, position, and starting over
