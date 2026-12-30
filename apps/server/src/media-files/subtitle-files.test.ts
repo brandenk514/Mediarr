@@ -15,11 +15,22 @@ describe('findSubtitleFiles', () => {
     ['Film.hi.srt', { language: 'hi', hearingImpaired: false }],
     ['Film.hi.sdh.srt', { language: 'hi', hearingImpaired: true }],
     ['Film.en.cc.default.srt', { language: 'en', hearingImpaired: true, name: null }],
+    ['Film.en-forced.srt', { language: 'en', forced: true, name: null }],
+    ['Film.pt-BR_forced.srt', { language: 'pt-BR', forced: true, name: null }],
+    ['Film.en_sdh.srt', { language: 'en', forced: false, hearingImpaired: true }],
+    ['Film.en-hi.srt', { language: 'en', hearingImpaired: true }],
+    ['Film.hi-IN.srt', { language: 'hi-IN', hearingImpaired: false }],
+    ['Film.en.non-forced.srt', { language: 'en', forced: false, name: null }],
     ['Film.en.Commentary.ass', { language: 'en', name: 'Commentary', format: 'ass' }],
   ])('reads %s', (fileName, expected) => {
     expect(findSubtitleFiles('Film.mkv', ['Film.mkv', fileName])).toMatchObject([
       { fileName, ...expected },
     ]);
+  });
+
+  it('reads names that get longer in lower case', () => {
+    const [found] = findSubtitleFiles('İki İyi.mkv', ['İki İyi.tr.forced.srt']);
+    expect(found).toMatchObject({ language: 'tr', forced: true, name: null });
   });
 
   it('leaves the files of other videos in the folder alone', () => {

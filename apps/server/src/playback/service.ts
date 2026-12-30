@@ -8,6 +8,7 @@ import type {
   RootFolderModule,
 } from '@mediarr/shared';
 import { API_PREFIX } from '@mediarr/shared';
+import { createHash } from 'node:crypto';
 import { basename, dirname } from 'node:path';
 import type { SessionData } from '../auth/sessions.js';
 import type { AudioTrack, FileDetails } from '../library-details/details.js';
@@ -16,7 +17,7 @@ import { MediaFileError, type MediaFile, type MediaFileAccess } from '../media-f
 import { ToolMissingError } from '../media-files/run-tool.js';
 import { findSubtitleFiles, type SubtitleFile } from '../media-files/subtitle-files.js';
 import { ConversionError, type Conversion, type Conversions } from './conversions.js';
-import { contentType, mainAudio, playbackContainer } from './formats.js';
+import { contentType, playbackContainer } from './formats.js';
 import { canConvertPicture, comparePlans, planPlayback, type Plan } from './plan.js';
 import type { PlaybackPreferencesStore } from './preferences.js';
 import type { PlaybackSessions } from './sessions.js';
@@ -81,6 +82,8 @@ export interface PlaybackService {
 }
 
 interface Candidate {
+  /** Says which file it is, and which version of it, without its path. */
+  fileId: string;
   storedPath: string;
   file: MediaFile;
   details: FileDetails;
@@ -94,6 +97,7 @@ interface Way extends Candidate {
   plan: Plan;
   audio: AudioTrack | undefined;
   /** All to choose from. */
+  audioTracks: AudioTrack[];
   subtitles: Subtitles[];
   choice: SubtitleChoice;
 }
@@ -121,10 +125,12 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
     if (result === null || 'error' in result) return null;
     const details = readTracks(result.details);
     // Without the folder's list, the video plays all the same.
+    const version = `${row.id} ${file.size} ${file.modifiedAt.getTime()}`;
     const names =
       details.video === null ? [] : await deps.access.filesBeside(storedPath).catch(() => []);
     return {
       ...{ storedPath, file, details, container: playbackContainer(details, row.path) },
+      fileId: createHash('sha256').update(version).digest('hex').slice(0, 16),
       subtitleFiles: findSubtitleFiles(basename(storedPath), names),
     };
   }
@@ -132,10 +138,19 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
   /** The best way to play a file, and one to fall back on. None when it does not play. */
   function waysToPlay(
     candidate: Candidate,
-    { audio: askedAudio, subtitles: askedSubtitles, ...wishes }: PlaybackStartRequest,
+    request: PlaybackStartRequest,
     preferences: PlaybackPreferences,
   ): Way[] {
     const { details, container, storedPath, subtitleFiles } = candidate;
+    const { audio, subtitles: asked, fileId = candidate.fileId, ...wishes } = request;
+    // In another file, the same number may be another language. None is none in each.
+    const isSameFile = fileId === candidate.fileId;
+    const askedAudio = isSameFile ? audio : undefined;
+    const askedSubtitles = isSameFile || asked === null ? asked : undefined;
+    // A browser that plays only whole files plays only their main audio.
+    const audioTracks = details.audio.filter(
+      (track) => planPlayback(details, container, wishes, { audio: track }) !== null,
+    );
     const canDraw = canConvertPicture(details, wishes);
     const subtitles = listSubtitles(details, subtitleFiles, dirname(storedPath), canDraw);
     function plan(audio: AudioTrack | undefined, withSubtitles = true): Way[] {
@@ -144,12 +159,11 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
         : { chosen: null, forced: null };
       const picture = (choice.chosen ?? choice.forced)?.picture ?? null;
       const own = planPlayback(details, container, wishes, { audio, subtitles: picture });
-      return own === null ? [] : [{ ...candidate, plan: own, audio, subtitles, choice }];
+      return own === null ? [] : [{ ...candidate, plan: own, audio, audioTracks, subtitles, choice }];
     }
-    const wanted = chooseAudio(details, askedAudio, preferences.audio);
+    const wanted = chooseAudio({ ...details, audio: audioTracks }, askedAudio, preferences.audio);
     const [best] = plan(wanted);
-    // A browser that plays only whole files plays only their main audio.
-    if (best === undefined) return plan(mainAudio(details));
+    if (best === undefined) return [];
     // Unless the user picked them for this title, drawing subtitles is no reason
     // for not playing it, such as when the server is converting enough already.
     const draws = (best.choice.chosen ?? best.choice.forced)?.picture != null;
@@ -245,6 +259,7 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
       const id = deps.sessions.start(source);
       return {
         id,
+        fileId: started.fileId,
         streamUrl: `${API_PREFIX}/playback/sessions/${id}/${conversion === undefined ? 'stream' : `hls/${HLS_PLAYLIST}`}`,
         contentType: type,
         conversion:
@@ -260,7 +275,7 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
         keepAliveSeconds: KEEP_ALIVE_SECONDS,
         container,
         video: details.video,
-        audio: details.audio,
+        audio: started.audioTracks,
         subtitles: subtitles.map(({ dto }) => dto),
         selection: {
           audio: started.audio?.index ?? null,

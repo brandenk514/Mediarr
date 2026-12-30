@@ -86,19 +86,27 @@ function parseBlocks(content: string, format: 'srt' | 'vtt'): PlaybackCue[] {
   return cues;
 }
 
-/** The text of an ASS line, without its instructions and the shapes that some draw. */
-function assText(value: string): string {
+/**
+ * The text of an ASS line, without its instructions and the shapes that some draw.
+ * All that ASS has in braces is hidden. In a line that ffmpeg made of another
+ * format, braces without a backslash are part of the text, such as `{sighs}`.
+ */
+function assText(value: string, isConverted: boolean): string {
   let isDrawing = false;
   let text = '';
-  for (const part of value.split(/(\{[^{}]*\})/)) {
-    if (part.startsWith('{') && part.endsWith('}')) {
+  const parts = value.split(isConverted ? /(\{\\[^{}]*\})/ : /(\{[^{}]*\})/);
+  for (const [index, part] of parts.entries()) {
+    // What `split` was told to split at has the odd numbers.
+    if (index % 2 === 1) {
       for (const [, scale] of part.matchAll(/\\p(\d{1,3})/g)) isDrawing = Number(scale) > 0;
     } else if (!isDrawing) text += part;
   }
+  // Some versions of ffmpeg mark such braces.
+  if (isConverted) text = text.replace(/\\([{}])/g, '$1');
   return text.replaceAll('\\N', '\n').replaceAll('\\n', ' ').replaceAll('\\h', ' ');
 }
 
-function parseAss(content: string): PlaybackCue[] {
+function parseAss(content: string, isConverted: boolean): PlaybackCue[] {
   const cues: PlaybackCue[] = [];
   let columns = 'layer,start,end,style,name,marginl,marginr,marginv,effect,text'.split(',');
   let isInEvents = false;
@@ -115,7 +123,7 @@ function parseAss(content: string): PlaybackCue[] {
     const endMs = clockMs(values[columns.indexOf('end')]?.trim() ?? '');
     if (startMs === null || endMs === null) continue;
     // The text comes last, and may hold commas itself.
-    cues.push({ startMs, endMs, text: assText(values.slice(columns.length - 1).join(',')) });
+    cues.push({ startMs, endMs, text: assText(values.slice(columns.length - 1).join(','), isConverted) });
   }
   return cues;
 }
@@ -148,8 +156,14 @@ function tidy(cues: readonly PlaybackCue[]): PlaybackCue[] {
   return result;
 }
 
-export function parseSubtitles(content: string, format: SubtitleFileFormat): PlaybackCue[] {
+/** `converted` is ASS that ffmpeg made of subtitles in another format. */
+export function parseSubtitles(
+  content: string,
+  format: SubtitleFileFormat | 'converted',
+): PlaybackCue[] {
   return tidy(
-    format === 'srt' || format === 'vtt' ? parseBlocks(content, format) : parseAss(content),
+    format === 'srt' || format === 'vtt'
+      ? parseBlocks(content, format)
+      : parseAss(content, format === 'converted'),
   );
 }

@@ -152,6 +152,8 @@ export function createVideoPlayer(
   let maxHeight = storedMaxHeight();
   /** What the user picked for this title. Without it, the server goes by the titles before. */
   let picked: { audio?: number; subtitles?: string | null } = {};
+  /** The file that `picked` is about, as far as the server has told. */
+  let fileId: string | null = null;
   /** The last pick, until the server has a stream with it. */
   let newPick: { before: typeof picked; preferences: PlaybackPreferences | null } | null = null;
   /** The browser broke on what it said it can play, so the server converts everything. */
@@ -198,7 +200,7 @@ export function createVideoPlayer(
     const shown = shownSubtitles();
     if (session === null) return;
     const isText = shown !== undefined && !shown.isPicture;
-    subtitles.show(isText ? { sessionId: session.id, id: shown.id } : null, offsetMs());
+    subtitles.show(isText ? { sessionId: session.id, fileId: session.fileId, id: shown.id } : null, offsetMs());
   }
 
   function savePreferences(preferences: PlaybackPreferences | null): void {
@@ -282,6 +284,7 @@ export function createVideoPlayer(
           }),
       maxHeight,
       ...picked,
+      ...(fileId !== null && { fileId }),
       positionMs: state.positionMs,
       replaces: oldSessionId,
     });
@@ -354,6 +357,11 @@ export function createVideoPlayer(
       });
       savePreferences(newPick?.preferences ?? null);
       newPick = null;
+      // The title got another file, where the numbers are about other tracks.
+      if (fileId !== null && fileId !== started.fileId) {
+        picked = picked.subtitles === null ? { subtitles: null } : {};
+      }
+      fileId = started.fileId;
       load(started);
       subtitles.follow(state.positionMs ?? 0);
       showSubtitles();

@@ -28,14 +28,22 @@ export function fakePlayback() {
     this: HTMLMediaElement,
   ) {
     paused.set(this, true);
+    setReadyState(this, 0);
     this.currentTime = 0;
   });
   return { play };
 }
 
+export function setReadyState(video: HTMLMediaElement, value: number): void {
+  Object.defineProperty(video, 'readyState', { value, configurable: true });
+}
+
 export function loaded(video: HTMLMediaElement, seconds: number): void {
   Object.defineProperty(video, 'duration', { value: seconds, configurable: true });
+  setReadyState(video, 1);
   video.dispatchEvent(new Event('loadedmetadata'));
+  setReadyState(video, 2);
+  video.dispatchEvent(new Event('loadeddata'));
 }
 
 export function playTo(video: HTMLMediaElement, seconds: number): void {
@@ -52,6 +60,7 @@ export function breakDown(video: HTMLMediaElement, code: number): void {
 export function sessionFixture(id: string): PlaybackSessionDto {
   return {
     id,
+    fileId: 'f1',
     streamUrl: `/api/v1/playback/sessions/${id}/stream`,
     contentType: 'video/mp4',
     conversion: null,

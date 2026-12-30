@@ -27,6 +27,10 @@ describe('languageTag', () => {
 it('takes the kinds of a language for the same', () => {
   expect(sameLanguage('pt-BR', 'pt')).toBe(true);
   expect(sameLanguage('pt', 'es')).toBe(false);
+  // Files use both for the same Norwegian; `nn` is the other one.
+  expect(sameLanguage('no', 'nb')).toBe(true);
+  expect(sameLanguage('nb-NO', 'nb')).toBe(true);
+  expect(sameLanguage('no', 'nn')).toBe(false);
   expect(sameLanguage(null, null)).toBe(true);
   expect(sameLanguage(null, 'en')).toBe(false);
 });

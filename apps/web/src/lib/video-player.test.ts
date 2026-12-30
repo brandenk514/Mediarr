@@ -653,6 +653,7 @@ describe('subtitles and audio', () => {
     player.setSubtitles('4');
     await settle();
     expect(starts()[2]).toMatchObject({ subtitles: '4' });
+    loaded(video, 600);
     expect(state.subtitleTexts).toEqual(['Text 4']);
     expect(api.subtitleCues).toHaveBeenLastCalledWith('s3', '4', 120_000, expect.any(AbortSignal));
   });
@@ -668,6 +669,24 @@ describe('subtitles and audio', () => {
     await settle();
     expect(starts()[2]).not.toHaveProperty('subtitles');
     expect(state.selection).toEqual(selection);
+  });
+
+  it('drops the numbers it picked when the title gets another file', async () => {
+    player.setSubtitles('5');
+    player.setAudio(2);
+    await settle();
+    expect(starts()[1]).toMatchObject({ audio: 2, subtitles: '5', fileId: 'f1' });
+    const next = vi.mocked(api.startPlayback).getMockImplementation()!;
+    vi.mocked(api.startPlayback).mockImplementation(async (body) => ({ ...(await next(body)), fileId: 'f2' }));
+    player.setMaxHeight(480);
+    await settle();
+    // The server sees which file they are about.
+    expect(starts()[2]).toMatchObject({ audio: 2, subtitles: '5', fileId: 'f1' });
+    player.setMaxHeight(720);
+    await settle();
+    expect(starts()[3]).toMatchObject({ fileId: 'f2' });
+    expect(starts()[3]).not.toHaveProperty('audio');
+    expect(starts()[3]).not.toHaveProperty('subtitles');
   });
 
   it('does not want the commentary of every film', async () => {

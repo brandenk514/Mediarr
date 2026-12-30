@@ -32,6 +32,24 @@ function splitName(fileName: string): { base: string; extension: string } {
   return { base: fileName.slice(0, dot), extension: fileName.slice(dot + 1).toLowerCase() };
 }
 
+/**
+ * Takes the marks out of a part such as `en-forced` or `pt-BR_sdh`, which else
+ * looks like a language with a variant. `hi-IN` is Hindi, so `hi` comes first there.
+ */
+function splitMarks(part: string): string[] {
+  const words = part.split(/[-_\s]+/);
+  const isMark = (word: string, index: number) => {
+    const text = word.toLowerCase();
+    return FORCED.has(text) || (HEARING_IMPAIRED.has(text) && (index > 0 || text !== 'hi'));
+  };
+  const marks = words.filter(isMark);
+  if (marks.length === 0) return [part];
+  // `non-forced` says what is so for most files.
+  if (/^(?:non|not)$/i.test(words[0]!)) return [];
+  const separator = /[-_\s]/.exec(part)?.[0] ?? '';
+  return [words.filter((word, index) => !isMark(word, index)).join(separator), ...marks];
+}
+
 /** Reads the part between the name of the video and the extension. */
 function readParts(parts: string[]): Omit<SubtitleFile, 'fileName' | 'format'> {
   let language: string | null = null;
@@ -39,7 +57,7 @@ function readParts(parts: string[]): Omit<SubtitleFile, 'fileName' | 'format'> {
   let hearingImpaired = false;
   let isHindi = false;
   const rest: string[] = [];
-  for (const part of parts) {
+  for (const part of parts.flatMap(splitMarks)) {
     const word = part.trim().toLowerCase();
     if (word === '' || NOISE.has(word)) continue;
     if (FORCED.has(word)) forced = true;
@@ -81,7 +99,8 @@ export function findSubtitleFiles(
     .map(({ fileName, base, extension }) => ({
       fileName,
       format: extension as SubtitleFileFormat,
-      ...readParts(base.slice(own.length + 1).split('.')),
+      // By dots: in lower case, a name such as `İstanbul` has another length.
+      ...readParts(base.split('.').slice(own.split('.').length)),
     }))
     .sort((a, b) => (a.fileName < b.fileName ? -1 : 1));
 }

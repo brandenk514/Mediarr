@@ -4111,6 +4111,11 @@ export const PLAYBACK_START_REQUEST = z.object({
    */
   audio: z.number().int().min(0).optional(),
   subtitles: z.string().max(100).nullable().optional(),
+  /**
+   * The `fileId` of the session that they were picked in. In any other file,
+   * the same number may be another language, so they do not count there.
+   */
+  fileId: z.string().max(100).optional(),
 });
 export type PlaybackStartRequest = z.infer<typeof PLAYBACK_START_REQUEST>;
 
@@ -4124,6 +4129,8 @@ const PLAYBACK_TRACK = z.object({
 
 export const PLAYBACK_SESSION_DTO = z.object({
   id: z.string().uuid(),
+  /** Another one when the title got another file, or this one was changed. */
+  fileId: z.string(),
   /**
    * For the `src` of a player, while the session lives: the file, which answers
    * range requests, or an HLS playlist when `conversion` is not null.
@@ -4159,6 +4166,7 @@ export const PLAYBACK_SESSION_DTO = z.object({
       hdr: z.enum(['hdr10', 'hlg', 'dolby_vision']).nullable(),
     })
     .nullable(),
+  /** Those that can be played. */
   audio: z.array(
     PLAYBACK_TRACK.extend({
       /** The number of the track in the file. */

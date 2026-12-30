@@ -124,7 +124,7 @@ const reader = createSubtitleReader({
 });
 const found = await reader.cues(
   { path: 'subtitles.mkv', size: film.size, modifiedAt: film.mtime },
-  { kind: 'track', index: 1, videoIndex: 0, durationMs: 300_000 },
+  { kind: 'track', index: 1, isAss: false, videoIndex: 0, durationMs: 300_000 },
   0,
   new AbortController().signal,
 );

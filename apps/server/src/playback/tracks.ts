@@ -10,6 +10,11 @@ import { mainAudio } from './formats.js';
 const TEXT_CODECS = ['ass', 'mov_text', 'ssa', 'subrip', 'text', 'webvtt'];
 const PICTURE_CODECS = ['dvb_subtitle', 'dvd_subtitle', 'hdmv_pgs_subtitle', 'xsub'];
 
+/** What a name says, without what it says is not so, such as `Non-Forced`. */
+const positive = (name: string | null) =>
+  (name ?? '').replace(/\b(?:no|non|not|without)[\s-]+\w+/gi, '');
+const saysCommentary = (name: string | null) => /\bcommentary\b/i.test(positive(name));
+
 /**
  * The tracks with a proper language, and with what only their names say: many
  * files have a track called "SDH" or "Commentary" without the mark for it.
@@ -17,7 +22,7 @@ const PICTURE_CODECS = ['dvb_subtitle', 'dvd_subtitle', 'hdmv_pgs_subtitle', 'xs
 export function readTracks(details: FileDetails): FileDetails {
   function read<T extends AudioTrack | SubtitleTrack>(track: T): T {
     const { name, language, commentary } = track;
-    const isCommentary = commentary || /\bcommentary\b/i.test(name ?? '');
+    const isCommentary = commentary || saysCommentary(name);
     return { ...track, language: languageTag(language), commentary: isCommentary };
   }
   return {
@@ -25,16 +30,23 @@ export function readTracks(details: FileDetails): FileDetails {
     audio: details.audio.map(read),
     subtitles: details.subtitles.map((track) => ({
       ...read(track),
-      forced: track.forced || /\bforced\b/i.test(track.name ?? ''),
+      forced: track.forced || /\bforced\b/i.test(positive(track.name)),
       hearingImpaired:
-        track.hearingImpaired || /\b(?:sdh|cc|hearing impaired)\b/i.test(track.name ?? ''),
+        track.hearingImpaired || /\b(?:sdh|cc|hearing impaired)\b/i.test(positive(track.name)),
     })),
   };
 }
 
 /** Where the text of subtitles comes from. */
 export type SubtitleSource =
-  | { kind: 'track'; index: number; videoIndex: number; durationMs: number | null }
+  | {
+      kind: 'track';
+      index: number;
+      /** Else ffmpeg makes ASS of it. */
+      isAss: boolean;
+      videoIndex: number;
+      durationMs: number | null;
+    }
   | { kind: 'file'; path: string; format: SubtitleFileFormat; language: string | null };
 
 export interface Subtitles {
@@ -64,7 +76,12 @@ export function listSubtitles(
           ...{ id: String(index), language: track.language, name },
           ...{ default: track.default, commentary, forced, hearingImpaired, isPicture },
         },
-        source: isPicture ? null : { kind: 'track', index, videoIndex: video.index, durationMs },
+        source: isPicture
+          ? null
+          : {
+              ...{ kind: 'track', index, isAss: codec === 'ass' || codec === 'ssa' },
+              ...{ videoIndex: video.index, durationMs },
+            },
         picture: isPicture ? track : null,
       },
     ];
@@ -73,7 +90,7 @@ export function listSubtitles(
     dto: {
       // The same in the next session, also when another file was added.
       id: `file-${createHash('sha256').update(fileName).digest('hex').slice(0, 16)}`,
-      ...{ language, name, default: false, commentary: false },
+      ...{ language, name, default: false, commentary: saysCommentary(name) },
       ...{ forced, hearingImpaired, isPicture: false },
     },
     source: { kind: 'file' as const, path: `${folder}/${fileName}`, format, language },
@@ -127,19 +144,23 @@ export function chooseSubtitles(
   wanted: PlaybackPreferences['subtitles'],
   audio: AudioTrack | undefined,
 ): SubtitleChoice {
-  const rank = ({ dto }: Subtitles) => [
+  const rank = ({ dto, source }: Subtitles) => [
     Number(dto.commentary),
     Number(dto.isPicture),
+    // `Film.en.srt` before `Film.en.Signs.srt`.
+    Number(source?.kind === 'file' && dto.name !== null),
     Number(!dto.default),
   ];
   const spoken = audio?.language ?? null;
+  // Nobody can turn these off, so in doubt only those that the user can read.
+  const fitsAudio = (language: string | null) =>
+    language === null ||
+    (spoken === null
+      ? wanted != null && sameLanguage(language, wanted.language)
+      : sameLanguage(language, spoken));
   const forced =
     best(
-      all.filter(
-        ({ dto }) =>
-          dto.forced &&
-          (spoken === null || dto.language === null || sameLanguage(dto.language, spoken)),
-      ),
+      all.filter(({ dto }) => dto.forced && fitsAudio(dto.language)),
       (entry) => [Number(entry.dto.language !== spoken), ...rank(entry)],
     ) ?? null;
   if (asked !== undefined) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fakeTextTracks } from '../test/video';
+import { fakeTextTracks, setReadyState } from '../test/video';
 import { api, ApiError } from './api';
 import { createSubtitles, type Subtitles, type SubtitleView } from './subtitles';
 
@@ -8,7 +8,7 @@ vi.mock('./api', async (importOriginal) => ({
   api: { subtitleCues: vi.fn() },
 }));
 
-const SOURCE = { sessionId: 's1', id: '3' };
+const SOURCE = { sessionId: 's1', fileId: 'f1', id: '3' };
 const cue = (from: number, to: number, text: string) => ({
   ...{ startMs: from * 1000, endMs: to * 1000, text },
 });
@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   tracks = fakeTextTracks();
   video = document.createElement('video');
+  setReadyState(video, 1);
   subtitles = createSubtitles(video, (next) => (view = next));
   view = { texts: [], hasFailed: false };
   vi.mocked(api.subtitleCues).mockImplementation(async (_session, _id, fromMs) => ({
@@ -52,6 +53,44 @@ describe('createSubtitles', () => {
     expect(view.texts).toEqual(['At 50']);
     // The page draws it, not the browser.
     expect(tracks.track.mode).toBe('hidden');
+  });
+
+  it('waits for the video to be where it begins', async () => {
+    setReadyState(video, 0);
+    subtitles.show(SOURCE, 0);
+    await settle();
+    // The browser would never tell that this one is over.
+    expect(view.texts).toEqual([]);
+    setReadyState(video, 1);
+    video.currentTime = 52;
+    video.dispatchEvent(new Event('seeked'));
+    expect(view.texts).toEqual(['At 50']);
+  });
+
+  it('shows what is on where two pieces meet only once', async () => {
+    const pieces = [
+      { cues: [cue(1, 2, 'Bus'), cue(85, 92, 'Bus'), cue(86, 87, 'Hi')], untilMs: 90_000 },
+      { cues: [cue(80, 100, 'Bus')], untilMs: null },
+    ];
+    for (const piece of pieces) vi.mocked(api.subtitleCues).mockResolvedValueOnce(piece);
+    subtitles.show(SOURCE, 0);
+    await settle();
+    subtitles.follow(40_000);
+    await settle();
+    expect(tracks.cues()).toHaveLength(3);
+    expect(tracks.cues()).toContainEqual([80, 100, 'Bus']);
+    expect(tracks.cues()).toContainEqual([1, 2, 'Bus']);
+    tracks.playTo(video, 91);
+    expect(view.texts).toEqual(['Bus']);
+  });
+
+  it('forgets the text of a file that was replaced', async () => {
+    subtitles.show(SOURCE, 0);
+    await settle();
+    vi.mocked(api.subtitleCues).mockResolvedValueOnce({ cues: [cue(0, 9, 'New')], untilMs: null });
+    subtitles.show({ ...SOURCE, sessionId: 's2', fileId: 'f2' }, 0);
+    await settle();
+    expect(tracks.cues()).toEqual([[0, 9, 'New']]);
   });
 
   it('loads ahead, and again from where the viewer goes', async () => {
@@ -140,6 +179,23 @@ describe('createSubtitles', () => {
     video.dispatchEvent(new Event('webkitbeginfullscreen'));
     expect(tracks.track.mode).toBe('showing');
     video.dispatchEvent(new Event('webkitendfullscreen'));
+    expect(tracks.track.mode).toBe('hidden');
+  });
+
+  it('knows an iPhone that changed to full screen, or back, while it had no text', async () => {
+    const setFullScreen = (value: boolean) =>
+      Object.defineProperty(video, 'webkitDisplayingFullscreen', { value, configurable: true });
+    setFullScreen(true);
+    video.dispatchEvent(new Event('webkitbeginfullscreen'));
+    subtitles.show(SOURCE, 0);
+    expect(tracks.track.mode).toBe('showing');
+
+    // The next episode, in the same video.
+    subtitles.close();
+    subtitles = createSubtitles(video, (next) => (view = next));
+    setFullScreen(false);
+    video.dispatchEvent(new Event('webkitendfullscreen'));
+    subtitles.show({ ...SOURCE, sessionId: 's2', fileId: 'f2' }, 0);
     expect(tracks.track.mode).toBe('hidden');
   });
 });

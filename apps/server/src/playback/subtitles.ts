@@ -28,6 +28,8 @@ const LEAD_MS = 10_000;
 const LAG_MS = 2_000;
 /** Below the 60 s of a proxy in front. */
 const TIMEOUT_MS = 50_000;
+/** A slow drive then gives a shorter piece, instead of none however often it is asked. */
+const SLOW_AFTER_MS = 35_000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 /** A film has about 100 KB. */
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -62,10 +64,12 @@ export function createSubtitleReader({
   access,
   command = 'ffmpeg',
   pieceMs = PIECE_MS,
+  slowAfterMs = SLOW_AFTER_MS,
 }: {
   access: Pick<MediaFileAccess, 'open'>;
   command?: string;
   pieceMs?: number;
+  slowAfterMs?: number;
 }): SubtitleReader {
   async function withFile<T>(path: string, task: (file: OpenMediaFile) => Promise<T>): Promise<T> {
     const file = await access.open(path);
@@ -85,10 +89,11 @@ export function createSubtitleReader({
         return { cues: parseSubtitles(text, source.format), untilMs: null };
       }
 
-      const untilMs = fromMs + pieceMs;
-      const { index, videoIndex, durationMs } = source;
+      let untilMs = fromMs + pieceMs;
+      const { index, isAss, videoIndex, durationMs } = source;
       const pictureTime = timeOfPicture();
       let reachedMs = 0;
+      const slowAt = performance.now() + slowAfterMs;
       const { end, stdout } = await withFile(video.path, (file) => {
         if (
           file.size !== video.size ||
@@ -107,6 +112,9 @@ export function createSubtitleReader({
           // Subtitles can be far apart, so only the picture says how far it is.
           isEnough(line) {
             reachedMs = Math.max(reachedMs, pictureTime(line) ?? 0);
+            // Only once there is something new, or the next one asks for the same.
+            const isSlow = performance.now() >= slowAt && reachedMs >= fromMs + LAG_MS + 1_000;
+            if (isSlow) untilMs = Math.min(untilMs, Math.floor(reachedMs) - LAG_MS);
             return reachedMs >= untilMs + LAG_MS;
           },
         });
@@ -118,7 +126,7 @@ export function createSubtitleReader({
       if (isOver && missingMs > Math.max(MISSING_END_MS, (durationMs ?? 0) * MISSING_END_SHARE)) {
         throw new SubtitleError();
       }
-      const cues = parseSubtitles(stdout, 'ass').filter(
+      const cues = parseSubtitles(stdout, isAss ? 'ass' : 'converted').filter(
         ({ startMs, endMs }) => endMs > fromMs && (isOver || startMs < untilMs),
       );
       return { cues, untilMs: isOver ? null : untilMs };

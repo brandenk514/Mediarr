@@ -207,6 +207,63 @@ describe('createPlaybackService', () => {
     });
   });
 
+  describe('with several audio tracks', () => {
+    const track = { name: null, default: false, commentary: false, codec: 'aac', audioDescription: false };
+    const audio = [
+      { ...track, index: 1, language: 'jpn' },
+      { ...track, index: 2, language: 'eng' },
+    ] as FileDetails['audio'];
+    const formats = [{ ...FORMATS[0]!, audio: ['aac'] }];
+    const both = { formats, segments: { video: FORMATS[0]!.video, audio: ['aac'] } };
+    function film(more: Partial<FileDetails> = {}) {
+      const result = video('h264', 1080) as { details: FileDetails };
+      Object.assign(result.details, { audio, ...more });
+      return result as ProbeResult;
+    }
+
+    it('offers only those that it can play', async () => {
+      const { start } = setup({ files: [row('film')], details: { film: film() } });
+      const indexes = async (request: object) => (await start(request)).audio.map(({ index }) => index);
+      await expect(indexes(both)).resolves.toEqual([1, 2]);
+      await expect(indexes({ formats })).resolves.toEqual([1]);
+    });
+
+    it('goes by the numbers of a pick only in the file that they are about', async () => {
+      const subtitles = ['eng', 'ger'].map((language, index) => ({
+        ...{ ...track, index: index + 3, codec: 'subrip', language },
+        ...{ forced: false, hearingImpaired: false },
+      }));
+      const english = { language: 'en', forced: false, hearingImpaired: false };
+      const { start } = setup({
+        ...{ files: [row('film')], details: { film: film({ subtitles }) } },
+        preferences: { audio: { language: 'ja', audioDescription: false }, subtitles: english },
+      });
+      const { fileId } = await start(both);
+      const pick = { ...both, audio: 2, subtitles: '4' };
+      await expect(start({ ...pick, fileId })).resolves.toMatchObject({
+        selection: { audio: 2, subtitles: '4' },
+      });
+      await expect(start({ ...pick, fileId: 'other' })).resolves.toMatchObject({
+        ...{ fileId, selection: { audio: 1, subtitles: '3' } },
+      });
+      // No subtitles are none in every file.
+      await expect(start({ ...pick, subtitles: null, fileId: 'other' })).resolves.toMatchObject({
+        selection: { subtitles: null },
+      });
+    });
+
+    it('has another id for a changed file, and never its path', async () => {
+      const idOf = async (more: Partial<PlaybackFile>, size = 10) => {
+        const { start } = setup({ files: [row('film', more)], details: { film: film() }, size });
+        return (await start(both)).fileId;
+      };
+      const first = await idOf({});
+      await expect(idOf({})).resolves.toBe(first);
+      await expect(idOf({ size: 11 }, 11)).resolves.not.toBe(first);
+      expect(first).toMatch(/^[0-9a-f]{16}$/);
+    });
+  });
+
   it('ends the session that it replaces, but not that of someone else', async () => {
     const { start, sessions } = setup({ files: [row('a')], details: { a: video('h264', 480) } });
     const { id } = await start();

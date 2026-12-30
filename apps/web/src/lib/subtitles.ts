@@ -17,6 +17,8 @@ export interface SubtitleView {
 
 export interface SubtitleSource {
   sessionId: string;
+  /** The same `id` in another file is about other subtitles. */
+  fileId: string;
   id: string;
 }
 
@@ -44,6 +46,9 @@ function textTrackOf(video: HTMLMediaElement): TextTrack {
   return track;
 }
 
+/** What an iPhone calls it when it plays full screen on its own. */
+type PhoneVideo = HTMLMediaElement & { webkitDisplayingFullscreen?: boolean };
+
 /** The browser would read markup in it. */
 const escapeText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -55,8 +60,8 @@ export function createSubtitles(
   let source: SubtitleSource | null = null;
   let offsetMs = 0;
   let delayMs = 0;
-  let cues: PlaybackCue[] = [];
-  const known = new Set<string>();
+  /** By their text. */
+  const cues = new Map<string, PlaybackCue[]>();
   /** The part of the title that `cues` is about; `untilMs` null for up to the end. */
   let covered: { fromMs: number; untilMs: number | null } | null = null;
   let loading: { fromMs: number; controller: AbortController } | null = null;
@@ -65,7 +70,8 @@ export function createSubtitles(
   let positionMs = 0;
   let view: SubtitleView = { texts: [], hasFailed: false };
   let track: TextTrack | null = null;
-  const texts = new Map<TextTrackCue, string>();
+  /** The browser's own for each of `cues`, unless it ends before the video begins. */
+  const shown = new Map<PlaybackCue, TextTrackCue>();
 
   function tell(changes: Partial<SubtitleView>): void {
     const next = { ...view, ...changes };
@@ -75,34 +81,63 @@ export function createSubtitles(
     if (!isSame) onChange(view);
   }
 
-  function onCueChange(): void {
-    const active = [...(track?.activeCues ?? [])];
-    tell({ texts: active.flatMap((cue) => texts.get(cue) ?? []) });
+  function showThose(isOn: (cue: TextTrackCue) => boolean): void {
+    const on = [...shown].filter(([, cue]) => isOn(cue));
+    on.sort(([, a], [, b]) => a.startTime - b.startTime);
+    tell({ texts: on.map(([{ text }]) => text) });
   }
 
-  function add({ startMs, endMs, text }: PlaybackCue): void {
+  function onCueChange(): void {
+    const active = new Set(track?.activeCues ?? []);
+    showThose((cue) => active.has(cue));
+  }
+
+  function add(own: PlaybackCue): void {
+    const { startMs, endMs, text } = own;
     const start = Math.max(0, startMs + delayMs - offsetMs) / 1000;
     const end = (endMs + delayMs - offsetMs) / 1000;
     if (track === null || end <= start) return;
     const cue = new VTTCue(start, end, escapeText(text));
-    texts.set(cue, text);
+    shown.set(own, cue);
     track.addCue(cue);
+  }
+
+  function remove(own: PlaybackCue): void {
+    const cue = shown.get(own);
+    if (cue !== undefined) track?.removeCue(cue);
+    shown.delete(own);
+  }
+
+  /**
+   * Where two pieces of the text meet, both have what is on then. The server
+   * puts together a sign that moves, and knows only a part of it in each.
+   */
+  function learn(cue: PlaybackCue): void {
+    const same = cues.get(cue.text) ?? [];
+    const parts = same.filter(({ startMs, endMs }) => startMs <= cue.endMs && endMs >= cue.startMs);
+    const whole = {
+      text: cue.text,
+      startMs: Math.min(cue.startMs, ...parts.map(({ startMs }) => startMs)),
+      endMs: Math.max(cue.endMs, ...parts.map(({ endMs }) => endMs)),
+    };
+    if (parts.some(({ startMs, endMs }) => startMs === whole.startMs && endMs === whole.endMs)) return;
+    parts.forEach(remove);
+    cues.set(cue.text, [...same.filter((one) => !parts.includes(one)), whole]);
+    add(whole);
   }
 
   /** The browser tells only of what begins or ends while it plays. */
   function showNow(): void {
     const now = video.currentTime;
-    tell({
-      texts: [...texts].flatMap(([cue, text]) =>
-        cue.startTime <= now && cue.endTime > now ? [text] : [],
-      ),
-    });
+    // Before it has loaded, it does not know yet where it will begin, and does
+    // not tell that what is on at 0 is over by then.
+    const isLoaded = video.readyState >= HTMLMediaElement.HAVE_METADATA;
+    showThose((cue) => isLoaded && cue.startTime <= now && cue.endTime > now);
   }
 
   function rebuild(): void {
-    for (const cue of texts.keys()) track?.removeCue(cue);
-    texts.clear();
-    for (const cue of cues) add(cue);
+    [...shown.keys()].forEach(remove);
+    for (const same of cues.values()) same.forEach(add);
     showNow();
   }
 
@@ -110,8 +145,7 @@ export function createSubtitles(
     loading?.controller.abort();
     loading = null;
     covered = null;
-    cues = [];
-    known.clear();
+    cues.clear();
     failures = 0;
     retryAt = 0;
   }
@@ -129,14 +163,7 @@ export function createSubtitles(
       const isNext = covered !== null && covered.untilMs === fromMs;
       covered = { fromMs: isNext ? covered!.fromMs : fromMs, untilMs: answer.untilMs };
       failures = 0;
-      for (const cue of answer.cues) {
-        // One that is on when two pieces meet is in both.
-        const key = `${cue.startMs} ${cue.endMs} ${cue.text}`;
-        if (known.has(key)) continue;
-        known.add(key);
-        cues.push(cue);
-        add(cue);
-      }
+      answer.cues.forEach(learn);
       showNow();
       tell({ hasFailed: false });
       check();
@@ -170,16 +197,23 @@ export function createSubtitles(
   const hideOwn = () => track && (track.mode = 'hidden');
   video.addEventListener('webkitbeginfullscreen', showOwn);
   video.addEventListener('webkitendfullscreen', hideOwn);
+  // When it has gone to the place where it begins.
+  const LOADED = ['loadeddata', 'seeked'];
+  for (const event of LOADED) video.addEventListener(event, showNow);
 
   function show(next: SubtitleSource | null, nextOffsetMs: number): void {
-    const isSame = next?.id === source?.id;
+    const isSame = next?.id === source?.id && next?.fileId === source?.fileId;
     source = next;
     offsetMs = nextOffsetMs;
     if (next !== null && track === null) {
       track = textTrackOf(video);
-      // Hidden, it still says what is on; disabled, it would not.
-      if (track.mode === 'disabled') track.mode = 'hidden';
       track.addEventListener('cuechange', onCueChange);
+    }
+    if (next !== null) {
+      // Hidden, it still says what is on; disabled, it would not. It may have
+      // gone to full screen, or come back, while there were no subtitles.
+      if ((video as PhoneVideo).webkitDisplayingFullscreen) showOwn();
+      else hideOwn();
     }
     if (isSame) {
       // The one before may be about a session that has ended.
@@ -210,6 +244,7 @@ export function createSubtitles(
       track?.removeEventListener('cuechange', onCueChange);
       video.removeEventListener('webkitbeginfullscreen', showOwn);
       video.removeEventListener('webkitendfullscreen', hideOwn);
+      for (const event of LOADED) video.removeEventListener(event, showNow);
     },
   };
 }

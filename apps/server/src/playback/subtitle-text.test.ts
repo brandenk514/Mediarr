@@ -47,6 +47,20 @@ describe('parseSubtitles', () => {
     ]);
   });
 
+  it('keeps braces that were text before ffmpeg made ASS of it', () => {
+    const ass = [
+      '[Events]',
+      'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}{sighs} {\\i1}hello{\\i0}',
+      'Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,\\{thunder\\}',
+    ].join('\n');
+    expect(parseSubtitles(ass, 'converted')).toEqual([
+      cue(1_000, 2_000, '{sighs} hello'),
+      cue(3_000, 4_000, '{thunder}'),
+    ]);
+    // In ASS itself, they are notes that nobody is to see.
+    expect(parseSubtitles(ass, 'ass')[0]).toEqual(cue(1_000, 2_000, 'hello'));
+  });
+
   it('sorts, and drops what is empty or ends before it begins', () => {
     const block = (from: string, to: string, text: string) => `${from} --> ${to}\n${text}\n\n`;
     const srt =
@@ -61,10 +75,10 @@ describe('parseSubtitles', () => {
     ]);
   });
 
-  it.each(['srt', 'vtt', 'ass'] as const)('is quick with a hostile %s file', (format) => {
+  it.each(['srt', 'vtt', 'ass', 'converted'] as const)('is quick with a hostile %s file', (format) => {
     const parts = ['<i ', '{\\', '-->', '&a', '{\\p1'];
     const hostile = parts.map((part) => part.repeat(200_000)).join('\n');
-    const head = format === 'ass' ? '[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,,,,,,,' : '00:01.000 --> 00:02.000\n';
+    const head = format === 'ass' || format === 'converted' ? '[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,,,,,,,' : '00:01.000 --> 00:02.000\n';
     const startedAt = performance.now();
     parseSubtitles(head + hostile, format);
     parseSubtitles(head + parts.join('').repeat(200_000), format);

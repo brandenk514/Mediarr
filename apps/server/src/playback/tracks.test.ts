@@ -90,4 +90,41 @@ describe('chooseSubtitles', () => {
     expect(choose(undefined, { forced: true })[0]).toBe('5');
     expect(choose(undefined, { language: 'es' })[0]).toBeUndefined();
   });
+
+  describe('among files next to the video', () => {
+    const wanted = { language: 'en', forced: false, hearingImpaired: false };
+    const pick = (files: string[], language: string | null = 'en') => {
+      const listed = listSubtitles(film({}), findSubtitleFiles('Film.mkv', files), '/movies', true);
+      const { chosen } = chooseSubtitles(listed, undefined, wanted, audio(1, language));
+      return chosen?.source?.kind === 'file' ? chosen.source.path : undefined;
+    };
+
+    it('takes the commentary last, and one with nothing more to say first', () => {
+      expect(pick(['Film.en.commentary.srt', 'Film.en.srt'])).toBe('/movies/Film.en.srt');
+      expect(pick(['Film.en.Signs.srt', 'Film.en.srt'])).toBe('/movies/Film.en.srt');
+      expect(pick(['Film.en.Signs.srt', 'Film.en.commentary.srt'])).toBe('/movies/Film.en.Signs.srt');
+      expect(pick(['Film.en-forced.srt', 'Film.en.srt'])).toBe('/movies/Film.en.srt');
+    });
+  });
+
+  it('does not take what a name denies for what it says', () => {
+    const names = ['English (Non-Forced)', 'Not forced', 'Non-SDH', 'No commentary', 'Forced'];
+    const { subtitles: read } = film({
+      subtitles: names.map((name, index) => subtitles(index + 1, 'eng', { name })),
+    });
+    expect(read.map(({ forced }) => forced)).toEqual([false, false, false, false, true]);
+    expect(read.some(({ hearingImpaired, commentary }) => hearingImpaired || commentary)).toBe(false);
+  });
+
+  it('shows no foreign speech in a strange language when that of the audio is unknown', () => {
+    const forcedIn = (languages: (string | null)[], wanted?: string) => {
+      const tracks = languages.map((language, index) => subtitles(index + 2, language, { forced: true }));
+      const preference = wanted && { language: wanted, forced: false, hearingImpaired: false };
+      const listed = listSubtitles(film({ subtitles: tracks }), [], '/movies', true);
+      return chooseSubtitles(listed, null, preference || undefined, audio(1, null)).forced?.dto.id;
+    };
+    expect(forcedIn(['fre'])).toBeUndefined();
+    expect(forcedIn(['fre', 'eng'], 'en')).toBe('3');
+    expect(forcedIn(['fre', null])).toBe('3');
+  });
 });

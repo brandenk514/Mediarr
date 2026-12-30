@@ -48,7 +48,13 @@ export function languageTag(value: string | null): string | null {
   }
 }
 
+/** Without script and region. Files say `no` and `nb` for the same Norwegian. */
+function spokenIn(tag: string | null): string | undefined {
+  const language = tag?.split('-')[0];
+  return language === 'nb' ? 'no' : language;
+}
+
 /** `pt-BR` and `pt` are the same language, in the words of someone who has no other. */
 export function sameLanguage(a: string | null, b: string | null): boolean {
-  return a?.split('-')[0] === b?.split('-')[0];
+  return spokenIn(a) === spokenIn(b);
 }

@@ -1,6 +1,6 @@
 /** Runs the real ffmpeg on generated files. CI installs it; elsewhere this is skipped without it. */
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, open, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, open, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -61,7 +61,7 @@ afterAll(() => rm(media, { recursive: true, force: true }));
 async function cues(name: string, source: Partial<SubtitleSource>, fromMs: number) {
   const path = join(media, name);
   const { size, mtime } = await stat(path);
-  const track = { kind: 'track', index: 1, videoIndex: 0, durationMs: SECONDS * 1000 };
+  const track = { kind: 'track', index: 1, isAss: name === 'film.mkv', videoIndex: 0, durationMs: SECONDS * 1000 };
   const video = { path, size, modifiedAt: mtime };
   return reader.cues(video, { ...track, ...source } as SubtitleSource, fromMs, signal);
 }
@@ -76,6 +76,45 @@ it('reads a file next to the video at once', async () => {
       { startMs: 300_000, endMs: 304_000, text: 'At 300' },
     ],
     untilMs: null,
+  });
+});
+
+describe('a slow drive', () => {
+  /** Reads ten pictures of a second each at once, and then no more until it is told to stop. */
+  async function readSlowly(firstSecond: number) {
+    const command = join(media, 'slow-ffmpeg');
+    const lines = Array.from({ length: 10 }, (_, index) => `0, ${firstSecond + index}, 0, 1, 1, 0x0`);
+    await writeFile(
+      command,
+      [
+        ...['#!/bin/sh', "trap 'exit 0' TERM"],
+        "printf '[Events]\\nDialogue: 0,0:01:40.50,0:01:42.00,,,0,0,0,,Early\\n'",
+        "printf 'Dialogue: 0,0:01:47.50,0:01:49.00,,,0,0,0,,Late\\n'",
+        `printf '#tb 0: 1/1\\n${lines.join('\\n')}\\n' >&2`,
+        'while :; do sleep 0.05; done',
+      ].join('\n'),
+    );
+    await chmod(command, 0o755);
+    const path = join(media, 'Film.en.srt');
+    const { size, mtime } = await stat(path);
+    return createSubtitleReader({ access, command, slowAfterMs: 0 }).cues(
+      { path, size, modifiedAt: mtime },
+      { kind: 'track', index: 1, isAss: true, videoIndex: 0, durationMs: 600_000 },
+      100_000,
+      AbortSignal.timeout(2_000),
+    );
+  }
+
+  it('gives what it has read so far, and says where to go on', async () => {
+    // It has the pictures up to 103 s when it notices, and the text may lag behind.
+    await expect(readSlowly(94)).resolves.toEqual({
+      cues: [{ startMs: 100_500, endMs: 102_000, text: 'Early' }],
+      untilMs: 101_000,
+    });
+  });
+
+  it('goes on until there is something new', async () => {
+    await expect(readSlowly(80)).rejects.toMatchObject({ name: 'TimeoutError' });
   });
 });
 
