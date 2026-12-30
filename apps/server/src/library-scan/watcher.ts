@@ -42,6 +42,9 @@ import type { ScanRootFolder } from './store.js';
  *
  * On macOS a new watch misses what changes in its first moments, so a folder
  * that just got one is listed once more a little later (see `watchesStartLate`).
+ * Opening or closing any watch there also loses changes on their way to all the
+ * others, so a root folder gets one watch for its whole tree, and a folder that
+ * appears or goes opens and closes none (see `watchesWholeTree`).
  */
 
 /** How long a folder must be quiet before its scan is queued (#647). */
@@ -58,12 +61,15 @@ export interface DirectoryWatch {
 
 /**
  * A watch factory: `onEvent` for every change named inside `dir` (null when
- * the change cannot be named), `onError` when the watch itself fails.
+ * the change cannot be named), `onError` when the watch itself fails. With
+ * `wholeTree` the changes in the folders below count too, named by their path
+ * from `dir`.
  */
 export type DirectoryWatchFactory = (
   dir: string,
   onEvent: (filename: string | null) => void,
   onError: (error: Error) => void,
+  wholeTree?: boolean,
 ) => DirectoryWatch;
 
 /**
@@ -95,6 +101,16 @@ export interface LibraryFolderWatcherDeps {
    * runs. Linux and Windows watch from the moment the call returns.
    */
   watchesStartLate?: boolean;
+  /**
+   * Whether one watch on the root folder reports its whole tree, instead of
+   * one watch per folder. True for fs.watch on macOS: libuv puts all watches
+   * of the process on one FSEvents stream and starts that again, from "now",
+   * whenever one is opened or closed. With a watch per folder, every folder
+   * that appeared or went cost changes in folders watched long before. Only a
+   * root folder added, removed or mounted again still does that; the schedule
+   * covers it.
+   */
+  watchesWholeTree?: boolean;
   quietMs?: number;
 }
 
@@ -138,11 +154,12 @@ function systemWatch(
   dir: string,
   onEvent: (filename: string | null) => void,
   onError: (error: Error) => void,
+  wholeTree = false,
 ): DirectoryWatch {
   let watcher: FSWatcher;
   try {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- a configured root folder and the directories found below it
-    watcher = watchFs(dir, (_eventType, filename) => {
+    watcher = watchFs(dir, { recursive: wholeTree }, (_eventType, filename) => {
       // The two-argument overload types the name as text, but a name that
       // is not valid UTF-8 arrives as a Buffer at runtime; reading it as
       // text is the safe direction — a name the watcher cannot read misses
@@ -194,6 +211,9 @@ function identityOf(stats: Stats): string {
   return `${stats.dev}:${stats.ino}`;
 }
 
+/** The handle of a folder that the watch of its root folder covers. */
+const COVERED_BY_ROOT: DirectoryWatch = { close: () => undefined };
+
 /** One watched directory: the fs.watch handle, and the identity of the
  * folder the watch was taken on. */
 interface WatchRecord {
@@ -239,9 +259,9 @@ interface LateWatches {
 export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): LibraryFolderWatcher {
   const quietMs = deps.quietMs ?? QUIET_MS;
   const watchDirectory = deps.watchDirectory ?? systemWatch;
-  const watchesStartLate =
-    deps.watchesStartLate ??
-    (deps.watchDirectory === undefined && process.platform === 'darwin');
+  const onFsEvents = deps.watchDirectory === undefined && process.platform === 'darwin';
+  const watchesStartLate = deps.watchesStartLate ?? onFsEvents;
+  const watchesWholeTree = deps.watchesWholeTree ?? onFsEvents;
 
   /** The roots being watched, by id; a root leaves it when removed or moved. */
   const roots = new Map<string, ScanRootFolder>();
@@ -396,23 +416,49 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     }
   }
 
-  function ensureWatch(root: ScanRootFolder, generation: number, dir: string, identity: string): void {
-    if (!isCurrent(root, generation)) return;
+  /** Watches the folder that is there now; false when it was watched already. */
+  function ensureWatch(
+    root: ScanRootFolder,
+    generation: number,
+    dir: string,
+    identity: string,
+  ): boolean {
+    if (!isCurrent(root, generation)) return false;
     const existing = watches.get(dir);
     if (existing !== undefined) {
-      if (existing.identity === identity) return;
+      if (existing.identity === identity) return false;
       // The folder was replaced — deleted and made again, the way a film is
       // put back: the watch belonged to the folder that is gone, and the
       // changes that named it would never reach the new one (#647 review).
       existing.handle.close();
       watches.delete(dir);
     }
-    const handle = watchDirectory(
-      dir,
-      (filename) => onEvent(root, generation, dir, filename),
-      (error) => onWatchError(root, dir, error),
-    );
+    const handle =
+      watchesWholeTree && dir !== root.path
+        ? COVERED_BY_ROOT
+        : watchDirectory(
+            dir,
+            watchesWholeTree
+              ? (path) => onTreeEvent(root, generation, path)
+              : (filename) => onEvent(root, generation, dir, filename),
+            (error) => onWatchError(root, dir, error),
+            watchesWholeTree,
+          );
     watches.set(dir, { handle, identity });
+    return true;
+  }
+
+  /** Hands a change anywhere below a root folder to the folder it is in. One
+   * in a folder that is not watched is dropped: the scan skips that folder, or
+   * it just appeared, and then its own scan is still to come. */
+  function onTreeEvent(root: ScanRootFolder, generation: number, path: string | null): void {
+    const slash = path?.lastIndexOf('/') ?? -1;
+    if (path === null || slash === -1) {
+      onEvent(root, generation, root.path, path);
+      return;
+    }
+    const dir = join(root.path, path.slice(0, slash));
+    if (watches.has(dir)) onEvent(root, generation, dir, path.slice(slash + 1));
   }
 
   /** Queues the scan of the folder a change belongs to, once it is quiet. */
@@ -433,8 +479,10 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       // the reconcile compares. Linux reports the deletion of a watched
       // directory this way, while the watch is still alive to report it
       // (#647 review). The watch is taken again on the folder that is there
-      // now; a child of the same name is told apart by its being there.
-      if (filename === baseName(dir)) {
+      // now; a child of the same name is told apart by its being there. A
+      // watch for a whole tree names a folder below the root by its path, so
+      // there the name is always a child's.
+      if (filename === baseName(dir) && (!watchesWholeTree || dir === root.path)) {
         retakeFolderWatch(root, generation, dir, full);
       }
       // Every named change gets its folder checked at once: a folder that
@@ -686,6 +734,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   ): Promise<void> {
     for (const path of paths) {
       if (!isCurrent(root, generation)) continue;
+      const before = watches.get(path);
       let stats: Stats;
       try {
         stats = await deps.gate.run(root.path, () => lstat(path)); // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
@@ -698,17 +747,25 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
             { rootFolderId: root.id, code: code ?? 'watch_failed' },
             'A changed media folder could not be watched',
           );
+        } else if (before !== undefined && watches.get(path) === before) {
+          // A watched folder went: nothing below it is watched any more.
+          dropWatchesUnder(path);
         }
         continue;
       }
       const existing = watches.get(path);
       if (stats.isDirectory()) {
         if (existing !== undefined) {
-          if (existing.identity === identityOf(stats)) continue;
-          // The folder that is there now is not the one watched (#647
-          // review): the watch is replaced by the folder's own.
-          existing.handle.close();
-          watches.delete(path);
+          if (existing.identity !== identityOf(stats)) {
+            // The folder that is there now is not the one watched (#647
+            // review): the watch is replaced by the folder's own.
+            existing.handle.close();
+            watches.delete(path);
+          } else if (!watchesWholeTree) {
+            continue;
+          }
+          // Under a watch for the whole tree the folder may have been away
+          // under another name, and hold folders now that are not watched.
         }
         // The folder's own depth below the root, the way the scan's walk
         // counts it, so the skip rules below it are the scan's (#637).
@@ -829,7 +886,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       }
       identity = identityOf(stats);
     }
-    ensureWatch(root, generation, dir, identity);
+    const isNew = ensureWatch(root, generation, dir, identity);
     let entries;
     try {
       entries = await deps.gate.run(root.path, () =>
@@ -845,7 +902,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       // state, and the schedule covers what the watch would have seen.
       return;
     }
-    if (watchesStartLate) {
+    if (watchesStartLate && isNew) {
       listAgainLater(root, generation, dir, new Set(entries.map((entry) => entry.name)));
     }
     for (const entry of entries) {
