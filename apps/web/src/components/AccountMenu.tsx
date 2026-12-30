@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import type { UserDto } from '@mediarr/shared';
 import { posterInitial } from '../lib/media-helpers';
 import { REQUESTS_PATH, usePendingCount } from '../lib/requests';
+import { WATCHLIST_PATH } from '../lib/watchlist';
 
 const ITEM =
   'flex min-h-11 w-full cursor-pointer items-center rounded-md px-3.5 text-left text-base text-ink hover:bg-control';
@@ -98,6 +99,11 @@ export function AccountMenu({ user, onSignOut }: { user: UserDto; onSignOut: () 
                 {waiting > 0 && (
                   <span className="ml-auto pl-6 font-bold text-accent-ink">{waiting}</span>
                 )}
+              </Link>
+            </li>
+            <li>
+              <Link to={WATCHLIST_PATH} onClick={close} className={ITEM}>
+                {t('watchlist.title')}
               </Link>
             </li>
             <li>

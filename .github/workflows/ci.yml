@@ -1155,7 +1155,7 @@ jobs:
             exit 1
           fi
           stats=$(psql "$DATABASE_URL" -tAc \
-            "select (select count(*) from pg_tables where tablename = 'library_stats_daily'), (select count(*) from information_schema.columns where column_name = 'backdrop_path')")
+            "select (select count(*) from pg_tables where tablename = 'library_stats_daily'), (select count(*) from information_schema.columns where column_name = 'backdrop_path' and table_name in ('movies', 'tv_series'))")
           if [ "$stats" != "1|2" ]; then
             echo "::error::The re-applied migrations did not rebuild the newer objects: $stats"
             exit 1

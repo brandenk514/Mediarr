@@ -51,6 +51,7 @@ import Calendar from './pages/Calendar';
 import Statistics from './pages/Statistics';
 import NotFound from './pages/NotFound';
 import Watch from './pages/Watch';
+import Watchlist from './pages/Watchlist';
 import SignIn from './pages/SignIn';
 
 // On its own: what reads PDFs is as large as the rest of the app.
@@ -109,6 +110,7 @@ function Pages() {
             <Route path="books/authors/:id" element={<AuthorDetail />} />
             <Route path="calendar" element={<Calendar />} />
             <Route path="requests" element={<Requests />} />
+            <Route path="watchlist" element={<Watchlist />} />
             <Route path="stats" element={<Statistics />} />
             {MODULE_ROUTES.map((mod) => (
               <Route

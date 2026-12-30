@@ -121,8 +121,8 @@ function featuredFrom<Kind extends 'series' | 'movie'>(
   facts: Pick<HomeFeaturedDto, 'seasons' | 'resolution'>,
 ): FeaturedTitle | null {
   if (row.backdropUrlLarge === null) return null;
-  const { kind, id, title, year } = row.title;
-  return { kind, id, title, year, overview: row.overview, artworkUrl: row.backdropUrlLarge, ...facts };
+  const { kind, id, tmdbId, title, year } = row.title;
+  return { kind, id, tmdbId, title, year, overview: row.overview, artworkUrl: row.backdropUrlLarge, ...facts };
 }
 
 const featuredSeries = (row: VideoRow<'series'>, seasons: Map<string, number>) =>

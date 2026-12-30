@@ -15,14 +15,14 @@ vi.mock('../lib/api', async (importOriginal) => {
 
 function title(kind: HomeTitleDto['kind'], name: string, more: Partial<HomeTitleDto> = {}) {
   return {
-    kind, id: `${kind}-1`, title: name, year: null, creator: null,
+    kind, id: `${kind}-1`, tmdbId: null, title: name, year: null, creator: null,
     artworkUrl: null, posterUrl: null, ...more,
   };
 }
 
 const HOME: HomeResponseDto = {
   featured: {
-    kind: 'movie', id: 'movie-1', title: 'Metropolis', overview: 'A city and its workers.',
+    kind: 'movie', id: 'movie-1', tmdbId: null, title: 'Metropolis', overview: 'A city and its workers.',
     year: 1927, seasons: null, resolution: '2160p', artworkUrl: '/wide.jpg', play: null,
   },
   continue: { failed: false, items: [] },
@@ -72,7 +72,7 @@ describe('Home (issue #587)', () => {
     vi.mocked(api.home).mockResolvedValue({
       ...HOME,
       featured: {
-        kind: 'series', id: 's', title: 'Sherlock Holmes', overview: null,
+        kind: 'series', id: 's', tmdbId: null, title: 'Sherlock Holmes', overview: null,
         year: null, seasons: 1, resolution: null, artworkUrl: '/wide.jpg', play: null,
       },
     });

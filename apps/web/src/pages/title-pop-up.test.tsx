@@ -184,7 +184,7 @@ describe('a title opened from a list', () => {
   it('keeps the library search below it, and drops half-typed text', async () => {
     vi.mocked(api.search).mockResolvedValue({
       results: [
-        { kind: 'movie', id: 'dune', title: 'Dune', year: 2000, creator: null, artworkUrl: null, posterUrl: null },
+        { kind: 'movie', id: 'dune', tmdbId: null, title: 'Dune', year: 2000, creator: null, artworkUrl: null, posterUrl: null },
       ],
       truncated: false,
     });

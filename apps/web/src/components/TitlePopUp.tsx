@@ -27,7 +27,7 @@ export type PopUpTitle = (WideArtwork | Cover) & {
   title: string;
   /** The one main action, such as Play or Get. */
   action?: ReactNode;
-  /** Mark as played, Not interested. */
+  /** Mark as played, Not interested, Watchlist. */
   marks?: ReactNode;
   /** On another site; opens in a new tab. */
   trailerUrl?: string | null;

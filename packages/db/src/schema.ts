@@ -1122,6 +1122,35 @@ export const mediaRequests = pgTable(
   ],
 );
 
+// What each user wants to remember (M20, issue #533), whether the library has it
+// or not: whether it does is read from the library. Only its own user may read
+// or change a row, admins included.
+export const watchlistTitles = pgTable(
+  'watchlist_titles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    module: rootFolderModuleEnum('module').notNull(),
+    // As in `media_requests`: TMDB's number, and text for the others (#616).
+    providerId: text('provider_id').notNull(),
+    // As they were when the title was added.
+    title: text('title').notNull(),
+    year: integer('year'),
+    // The whole date where it is known: a title can still be to come.
+    releaseDate: date('release_date'),
+    posterUrl: text('poster_url'),
+    // Bare TMDB image path, as on `movies`.
+    backdropPath: text('backdrop_path'),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    // Also serves everything that is asked about one user's list.
+    unique().on(table.userId, table.module, table.providerId),
+  ],
+);
+
 // Daily library-stats rollup (M18, issue #260): one row per module per UTC
 // day, written by the stats-snapshot job (#263). History only — current
 // stats stay computed live, so a row is never a second source of truth.

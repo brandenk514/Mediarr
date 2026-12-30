@@ -144,7 +144,7 @@ describe('home store (#587, reworked by #638)', () => {
       [MOVIES_DATED, [['m1', ADDED]]],
       [
         /"overview"/,
-        [['m1', 'Metropolis', 'A city.', '/poster', '/wide.jpg', 1927,
+        [['m1', 7, 'Metropolis', 'A city.', '/poster', '/wide.jpg', 1927,
           { resolution: '2160p', source: 'bluray', gradedFrom: 'filename' }, 'item', null, CREATED]],
       ],
     ]);
@@ -152,11 +152,11 @@ describe('home store (#587, reworked by #638)', () => {
       {
         addedAt: new Date(ADDED),
         title: {
-          kind: 'movie', id: 'm1', title: 'Metropolis', year: 1927, creator: null,
+          kind: 'movie', id: 'm1', tmdbId: 7, title: 'Metropolis', year: 1927, creator: null,
           artworkUrl: 'https://image.tmdb.org/t/p/w780/wide.jpg', posterUrl: '/poster',
         },
         featured: {
-          kind: 'movie', id: 'm1', title: 'Metropolis', year: 1927, overview: 'A city.',
+          kind: 'movie', id: 'm1', tmdbId: 7, title: 'Metropolis', year: 1927, overview: 'A city.',
           seasons: null, resolution: '2160p',
           artworkUrl: 'https://image.tmdb.org/t/p/w1280/wide.jpg',
         },
@@ -172,11 +172,12 @@ describe('home store (#587, reworked by #638)', () => {
       [/count\(distinct/, [['s1', 2]]],
       [/distinct on/, [['s1', 'item-9', 'tag']]],
       [SERIES_DATED, [['s1', ADDED], ['s1', CREATED]]],
-      [/"overview"/, [['s1', 'Sherlock Holmes', null, null, null, '1954-10-18 00:00:00+00', CREATED]]],
+      [/"overview"/, [['s1', null, 'Sherlock Holmes', null, null, null, '1954-10-18 00:00:00+00', CREATED]]],
     ]);
     const [entry, ...others] = await createHomeStore(db).recentSeries(20);
     expect(others).toEqual([]);
     expect(entry?.title).toMatchObject({
+      tmdbId: null,
       year: 1954,
       artworkUrl: '/api/v1/media-servers/items/item-9/artwork?type=backdrop&width=780',
     });

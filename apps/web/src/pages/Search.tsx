@@ -24,7 +24,7 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
     // The row runs to both edges of the page.
     <div className="-mx-gutter">
       <TileRow title={t('search.inLibrary')}>
-        {results.map(({ kind, id, title, year, creator, artworkUrl, posterUrl }) => (
+        {results.map(({ kind, id, tmdbId, title, year, creator, artworkUrl, posterUrl }) => (
           <div key={id} className={TILE_WIDTH[KIND_SHAPE[kind]]}>
             <LibraryTile
               id={id}
@@ -32,6 +32,7 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
               kind={kind}
               shape={KIND_SHAPE[kind]}
               title={title}
+              tmdbId={tmdbId}
               artwork={artworkUrl}
               poster={posterUrl}
               to={titleAddress(kind, id)}

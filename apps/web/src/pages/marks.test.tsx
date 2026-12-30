@@ -49,7 +49,7 @@ const NEW = { positionMs: null, durationMs: null, place: null, progress: null, p
 type Item = HomeContinueDto['items'][number];
 
 function item(kind: Item['title']['kind'], title: string, more: Partial<Item> = {}): Item {
-  const tile = { kind, id: title, title, year: null, creator: null, artworkUrl: null, posterUrl: null };
+  const tile = { kind, id: title, tmdbId: null, title, year: null, creator: null, artworkUrl: null, posterUrl: null };
   return { ...NEW, title: tile, episode: null, canPlay: true, ...more };
 }
 const episode = (episodeNumber: string) => ({
@@ -133,7 +133,7 @@ describe('Pick up where you left off (#614)', () => {
 
   it('features what the user is in the middle of', async () => {
     const featured = {
-      ...{ kind: 'series' as const, id: 's', title: 'Sherlock Holmes', overview: null, year: 1954 },
+      ...{ kind: 'series' as const, id: 's', tmdbId: null, title: 'Sherlock Holmes', overview: null, year: 1954 },
       ...{ seasons: 1, resolution: null, artworkUrl: '/wide.jpg' },
       play: { ...NEW, ...HALF, episode: episode('4') },
     };

@@ -57,6 +57,11 @@ const SIGNED_IN = [
   'GET /requests',
   'POST /requests',
   'DELETE /requests/:id',
+  'GET /watchlist',
+  'GET /watchlist/ids',
+  'POST /watchlist/undo/:undoId',
+  'PUT /watchlist/:module/:tmdbId',
+  'DELETE /watchlist/:module/:tmdbId',
   'GET /modules/sample/things',
 ];
 
