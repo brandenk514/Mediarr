@@ -43,6 +43,8 @@ describe('openEpub', () => {
     );
     const text = (name: string) => book.document(`OEBPS/${name}`)!.documentElement.textContent;
     expect(text('a.xhtml')).toBe('café\u00a0— R&D &bogus; 1 < 2 & 3');
+    // Still as XML: an entity must not break it.
+    expect(book.document('OEBPS/a.xhtml')!.contentType).toBe('application/xhtml+xml');
     expect(text('b.xhtml')).toBe('onetwo');
     expect(text('c.xhtml')).toBe('é');
   });
