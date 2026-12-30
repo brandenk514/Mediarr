@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MediaFileError } from '../media-files/access.js';
 import type { BookFileEvidence, BookIdentifyOutcome } from '@mediarr/module-books';
+import type { MusicFileEvidence, MusicIdentifyOutcome } from '@mediarr/module-music';
 import type { MovieFileEvidence, MovieIdentifyOutcome } from '@mediarr/module-movies';
 import type { Logger } from '../lib/logger.js';
 import type { ReadBook } from './book-reader.js';
 import { runLibraryIdentify, type LibraryIdentifyDeps } from './job.js';
+import type { ReadMusic } from './music-reader.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 
 /**
@@ -77,9 +79,11 @@ function depsFor(
     movieIdentify?: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
     tvIdentify?: LibraryIdentifyDeps['tvIdentify'];
     bookIdentify?: LibraryIdentifyDeps['bookIdentify'];
+    musicIdentify?: LibraryIdentifyDeps['musicIdentify'];
     promoteVersions?: () => Promise<number>;
     readNfo?: (file: PendingFileRow) => Promise<MovieFileEvidence['nfo']>;
     readBook?: ReadBook;
+    readMusic?: ReadMusic;
     signal?: AbortSignal;
     info?: ReturnType<typeof vi.fn>;
     warn?: ReturnType<typeof vi.fn>;
@@ -100,9 +104,19 @@ function depsFor(
         outcome: 'waiting',
         reason: 'invalid_response',
       })),
+    // The music rules call no provider (#642): a file the tags and the
+    // path cannot settle is recorded, never waited on.
+    musicIdentify:
+      overrides.musicIdentify ??
+      (async (): Promise<MusicIdentifyOutcome> => ({
+        outcome: 'unidentified',
+        reason: 'no_clear_match',
+        candidates: [],
+      })),
     promoteVersions: overrides.promoteVersions ?? (async () => 0),
     readNfo: overrides.readNfo ?? (async () => null),
     readBook: overrides.readBook ?? (async () => ({ sidecar: null, file: null, fileStatus: 'ok' })),
+    readMusic: overrides.readMusic ?? (async () => ({ tags: null })),
     // The pino LogFn type only takes a bare vi.fn() under contextual typing;
     // the cast is the repo's pattern for a faked logger (mcp/tools.test.ts).
     logger: {
@@ -544,5 +558,70 @@ describe('runLibraryIdentify', () => {
       { id: 'lf-a', state: 'unidentified', reason: 'unreadable_file', candidates: [] },
       { id: 'lf-b', state: 'identified', reason: null, candidates: null },
     ]);
+  });
+
+  it('routes music files to the music rules and builds their evidence (#642)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'Radiohead/OK Computer (1997)/01 - Airbag.flac', { module: 'music' }),
+    ]);
+    const tags = {
+      title: 'Airbag',
+      artist: 'Radiohead',
+      album: 'OK Computer',
+      albumArtist: 'Radiohead',
+      date: '1997',
+      track: 1,
+      disc: 1,
+      compilation: false,
+      musicBrainz: { releaseGroup: null, artists: [], albumArtists: [] },
+    };
+    const seen: MusicFileEvidence[] = [];
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        musicIdentify: async (evidence) => {
+          seen.push(evidence);
+          return { outcome: 'linked', albumId: 'album-1', created: true };
+        },
+        readMusic: async () => ({ tags }),
+      }),
+    );
+
+    // The reader's tags ride in the evidence as they are (#642): the rules
+    // merge them with the path, and the run records what they settle —
+    // the album born here counts like a movie's.
+    expect(seen).toEqual([
+      {
+        fileId: 'lf-a',
+        filePath: 'Radiohead/OK Computer (1997)/01 - Airbag.flac',
+        absolutePath: `${ROOT}/Radiohead/OK Computer (1997)/01 - Airbag.flac`,
+        tags,
+      },
+    ]);
+    expect(summary).toMatchObject({ processed: 1, linked: 1, created: 1 });
+    expect(states).toEqual([{ id: 'lf-a', state: 'identified', reason: null, candidates: null }]);
+  });
+
+  it('leaves the music file waiting when its tag read cannot happen right now (#642)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'a.flac', { module: 'music' }),
+      fileRow('lf-b', 'b.flac', { module: 'music' }),
+    ]);
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        readMusic: async (file) => {
+          if (file.path === 'a.flac') {
+            throw new MediaFileError('file_not_readable');
+          }
+          return { tags: null };
+        },
+        musicIdentify: async () => ({ outcome: 'linked', albumId: 'album-1', created: false }),
+      }),
+    );
+
+    // The read could not run now: the file waits for the next run rather
+    // than being identified by its path now, and the run goes on past it
+    // (#687 review's rule, the music reader's).
+    expect(summary).toMatchObject({ processed: 2, linked: 1, waiting: 1 });
+    expect(states).toEqual([{ id: 'lf-b', state: 'identified', reason: null, candidates: null }]);
   });
 });

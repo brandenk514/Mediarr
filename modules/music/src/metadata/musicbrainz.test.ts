@@ -360,6 +360,74 @@ describe('createMusicBrainzClient — parsing', () => {
   });
 });
 
+describe('createMusicBrainzClient — searchReleaseGroups (#642)', () => {
+  // The compound query phrase-quotes each qualifier on its own, so a
+  // quote inside an artist or album name cannot inject a Lucene operator.
+  // The artist qualifier is what keeps a common album title from
+  // answering with every artist's version of it.
+  const GROUP_SEARCH_BODY = {
+    'release-groups': [
+      {
+        id: GROUP_MBID,
+        title: 'Some Album',
+        disambiguation: '',
+        score: 100,
+        'first-release-date': '1991-05-14',
+        // A credit entry with a blank name is dropped, not mapped to null.
+        'artist-credit': [{ name: 'The Beatels' }, { name: '' }],
+      },
+      {
+        id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+        title: 'Some Album (Remaster)',
+        score: null,
+      },
+    ],
+  };
+
+  it('queries by artist and album, mapping each hit', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: GROUP_SEARCH_BODY }]);
+    const hits = await client({ fetchImpl: impl }).searchReleaseGroups('The Beatels', 'Some Album');
+
+    expect(urls[0]).toBe(
+      'https://musicbrainz.org/ws/2/release-group?fmt=json&query=artist%3A%22The+Beatels%22+AND+release%3A%22Some+Album%22',
+    );
+    expect(hits).toEqual([
+      {
+        releaseGroupId: GROUP_MBID,
+        title: 'Some Album',
+        disambiguation: null,
+        firstReleaseYear: 1991,
+        artistNames: ['The Beatels'],
+        score: 100,
+      },
+      {
+        releaseGroupId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+        title: 'Some Album (Remaster)',
+        disambiguation: null,
+        firstReleaseYear: null,
+        artistNames: [],
+        score: null,
+      },
+    ]);
+  });
+
+  it('escapes quotes and backslashes inside each qualifier', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: { 'release-groups': [] } }]);
+    await client({ fetchImpl: impl }).searchReleaseGroups('he said "go" \\ fine', 'AC/DC');
+
+    expect(urls[0]).toContain(
+      'query=artist%3A%22he+said+%5C%22go%5C%22+%5C%5C+fine%22+AND+release%3A%22AC%2FDC%22',
+    );
+  });
+
+  it('answers an empty search without release groups', async () => {
+    const { impl } = fakeFetch([{ status: 200, body: {} }]);
+    await expect(
+      client({ fetchImpl: impl }).searchReleaseGroups('nobody', 'Nothing'),
+    ).resolves.toEqual([]);
+  });
+});
+
 describe('createMusicBrainzClient — listReleaseGroups', () => {
   const page = (count: number, from: number, size: number) => ({
     status: 200,

@@ -5,6 +5,10 @@ import type {
   BooksMetadataErrorReason,
 } from '@mediarr/module-books';
 import type {
+  MusicFileEvidence,
+  MusicIdentifyOutcome,
+} from '@mediarr/module-music';
+import type {
   MovieFileEvidence,
   MovieIdentifyOutcome,
   MovieMetadataErrorReason,
@@ -14,12 +18,13 @@ import type { RootFolderModule } from '@mediarr/shared';
 import { MediaFileError } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
 import type { ReadBook } from './book-reader.js';
+import type { ReadMusic } from './music-reader.js';
 import { parseNameIds, titleFolderOf } from './names.js';
 import type { ReadNfo } from './nfo-reader.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 
-/** The modules whose files identification knows how to settle (#640, #641, #643). */
-const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv', 'books'];
+/** The modules whose files identification knows how to settle (#640, #641, #643, #642). */
+const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv', 'books', 'music'];
 
 const PAGE_SIZE = 100;
 
@@ -46,7 +51,7 @@ export interface LibraryIdentifySummary {
   processed: number;
   /** Files that a movie or an episode now points at — the versions are counted apart. */
   linked: number;
-  /** The movies and series born here: a clear match, or a file's own name (#640). */
+  /** The movies, series and albums born here: a clear match, or a file's own name (#640, #642). */
   created: number;
   /** Files kept beside a better one. TV has no table for them: see the store's `pending` (#641). */
   versions: number;
@@ -66,10 +71,13 @@ export interface LibraryIdentifyDeps {
   tvIdentify: (file: TvLibraryFile) => Promise<TvIdentifyOutcome>;
   /** The book rules (#643). */
   bookIdentify: (evidence: BookFileEvidence) => Promise<BookIdentifyOutcome>;
+  /** The music rules (#642), made for this run: they remember each album folder's album. */
+  musicIdentify: (evidence: MusicFileEvidence) => Promise<MusicIdentifyOutcome>;
   /** Gives movies that lost their file another version that is still there. */
   promoteVersions: () => Promise<number>;
   readNfo: ReadNfo;
   readBook: ReadBook;
+  readMusic: ReadMusic;
   logger: Pick<Logger, 'info' | 'warn'>;
   signal: AbortSignal;
 }
@@ -95,9 +103,11 @@ export async function runLibraryIdentify({
   movieIdentify,
   tvIdentify,
   bookIdentify,
+  musicIdentify,
   promoteVersions,
   readNfo,
   readBook,
+  readMusic,
   logger,
   signal,
 }: LibraryIdentifyDeps): Promise<LibraryIdentifySummary> {
@@ -141,6 +151,19 @@ export async function runLibraryIdentify({
     return bookIdentify(evidence);
   }
 
+  async function identifyMusic(file: PendingFileRow): Promise<MusicIdentifyOutcome> {
+    const evidence: MusicFileEvidence = {
+      fileId: file.id,
+      filePath: file.path,
+      absolutePath: `${file.rootPath}/${file.path}`,
+      // The reader's throws are the run's waits: a read that could not run
+      // now is caught below, like the book reader's (#687 review). The
+      // rules call no provider (#642), so nothing here waits on MusicBrainz.
+      ...(await readMusic(file)),
+    };
+    return musicIdentify(evidence);
+  }
+
   /**
    * Settles or skips one file by itself (#687 review). Resolves the reason
    * when the provider's answer means that it cannot be reached at all, and
@@ -155,7 +178,9 @@ export async function runLibraryIdentify({
           ? await tvIdentify(file)
           : file.module === 'books'
             ? await identifyBook(file)
-            : await identifyMovie(file);
+            : file.module === 'music'
+              ? await identifyMusic(file)
+              : await identifyMovie(file);
       summary.processed += 1;
       switch (outcome.outcome) {
         case 'linked':

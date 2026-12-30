@@ -36,6 +36,7 @@ import type {
   AddMovieOutcome,
   AddRequestService,
   AddSeriesOutcome,
+  SetArtistMbidOutcome,
 } from './add-request.js';
 import type { McpManageService } from './manage.js';
 import { McpGrabError } from './grab.js';
@@ -332,6 +333,7 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
     musicMetadataProvider: {
       searchArtists: async () => [],
       getArtist: async () => null,
+      searchReleaseGroups: async () => [],
       listReleaseGroups: async () => [],
       getAlbum: async () => null,
       getRelease: async () => null,
@@ -349,6 +351,7 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
       addSeries: async () => ({ status: 'provider_not_configured' }),
       addMovie: async () => ({ status: 'provider_not_configured' }),
       addArtist: async () => ({ status: 'not_found' }),
+      setArtistMbid: async () => ({ status: 'not_found', musicbrainzMbid: '' }),
       addAuthor: async () => ({ status: 'not_found' }),
       addBook: async () => ({ status: 'not_found' }),
     },
@@ -405,6 +408,7 @@ describe('MCP read tools (issue #217)', () => {
         'add_series',
         'add_movie',
         'add_artist',
+        'set_artist_mbid',
         'add_author',
         'add_book',
         'set_monitored',
@@ -818,6 +822,7 @@ describe('MCP read tools (issue #217)', () => {
         musicMetadataProvider: {
           searchArtists,
           getArtist: async () => null,
+          searchReleaseGroups: async () => [],
           listReleaseGroups: async () => [],
           getAlbum: async () => null,
           getRelease: async () => null,
@@ -865,6 +870,7 @@ describe('MCP read tools (issue #217)', () => {
         musicMetadataProvider: {
           searchArtists: failing(new MusicMetadataError('upstream')),
           getArtist: async () => null,
+          searchReleaseGroups: async () => [],
           listReleaseGroups: async () => [],
           getAlbum: async () => null,
           getRelease: async () => null,
@@ -1073,6 +1079,7 @@ describe('MCP add tools (issue #218)', () => {
         addSeries: async () => ({ status: 'provider_not_configured' }),
         addMovie: async () => ({ status: 'provider_not_configured' }),
         addArtist: async () => ({ status: 'not_found' }),
+        setArtistMbid: async () => ({ status: 'not_found', musicbrainzMbid: '' }),
         addAuthor: async () => ({ status: 'not_found' }),
         addBook: async () => ({ status: 'not_found' }),
         ...overrides,
@@ -1201,6 +1208,7 @@ describe('MCP add tools (issue #218)', () => {
         },
         addMovie: async () => ({ status: 'not_found' }),
         addArtist: async () => ({ status: 'not_found' }),
+        setArtistMbid: async () => ({ status: 'not_found', musicbrainzMbid: '' }),
         addAuthor: async () => ({ status: 'not_found' }),
         addBook: async () => ({ status: 'not_found' }),
       },
@@ -1244,6 +1252,7 @@ describe('MCP music and books add tools (issue #219)', () => {
         addSeries: async () => ({ status: 'provider_not_configured' }),
         addMovie: async () => ({ status: 'provider_not_configured' }),
         addArtist: async () => ({ status: 'not_found' }),
+        setArtistMbid: async () => ({ status: 'not_found', musicbrainzMbid: '' }),
         addAuthor: async () => ({ status: 'not_found' }),
         addBook: async () => ({ status: 'not_found' }),
         ...overrides,
@@ -1255,7 +1264,11 @@ describe('MCP music and books add tools (issue #219)', () => {
     const addArtist = vi.fn(async (): Promise<AddArtistOutcome> => ({ status: 'not_found' }));
     const addAuthor = vi.fn(async (): Promise<AddAuthorOutcome> => ({ status: 'not_found' }));
     const addBook = vi.fn(async (): Promise<AddBookOutcome> => ({ status: 'not_found' }));
-    const deps = addDeps({ addArtist, addAuthor, addBook });
+    const setArtistMbid = vi.fn(async (): Promise<SetArtistMbidOutcome> => ({
+      status: 'not_found',
+      musicbrainzMbid: ARTIST_MBID,
+    }));
+    const deps = addDeps({ addArtist, addAuthor, addBook, setArtistMbid });
 
     expectToolError(
       await tool(deps, 'add_artist').run({ artistMbid: ARTIST_MBID }, USER_CTX),
@@ -1266,9 +1279,17 @@ describe('MCP music and books add tools (issue #219)', () => {
       await tool(deps, 'add_book').run({ workKey: 'OL1W' }, null),
       'forbidden',
     );
+    expectToolError(
+      await tool(deps, 'set_artist_mbid').run(
+        { artistId: ARTIST_ID, artistMbid: ARTIST_MBID },
+        USER_CTX,
+      ),
+      'forbidden',
+    );
     expect(addArtist).not.toHaveBeenCalled();
     expect(addAuthor).not.toHaveBeenCalled();
     expect(addBook).not.toHaveBeenCalled();
+    expect(setArtistMbid).not.toHaveBeenCalled();
   });
 
   it('tracks a new artist and answers the detail DTO with created: true', async () => {
@@ -1297,6 +1318,64 @@ describe('MCP music and books add tools (issue #219)', () => {
         albums: [{ id: ALBUM_ID, title: 'OK Computer' }],
       },
     });
+  });
+
+  it('gives a tracked artist its MusicBrainz id and answers the DTO (#642)', async () => {
+    const setArtistMbid = vi.fn(async (): Promise<SetArtistMbidOutcome> => ({
+      status: 'set',
+      musicbrainzMbid: ARTIST_MBID,
+    }));
+
+    const result = await tool(addDeps({ setArtistMbid }), 'set_artist_mbid').run(
+      { artistId: ARTIST_ID, artistMbid: ARTIST_MBID },
+      ADMIN_CTX,
+    );
+
+    expect(setArtistMbid).toHaveBeenCalledWith({ artistId: ARTIST_ID, artistMbid: ARTIST_MBID });
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toEqual({ status: 'set', musicbrainzMbid: ARTIST_MBID });
+  });
+
+  it('answers already_set with the id the artist carries — set-when-null never overwrites (#642)', async () => {
+    const carried = 'f705d323-0008-45e0-b631-f41f3e7189de';
+    const setArtistMbid = vi.fn(async (): Promise<SetArtistMbidOutcome> => ({
+      status: 'already_set',
+      musicbrainzMbid: carried,
+    }));
+
+    const result = await tool(addDeps({ setArtistMbid }), 'set_artist_mbid').run(
+      { artistId: ARTIST_ID, artistMbid: ARTIST_MBID },
+      ADMIN_CTX,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(payload(result)).toEqual({ status: 'already_set', musicbrainzMbid: carried });
+  });
+
+  it('maps artist_not_found and mbid_conflict to reason codes (#642)', async () => {
+    const gone = addDeps({
+      setArtistMbid: async () => ({ status: 'not_found', musicbrainzMbid: ARTIST_MBID }),
+    });
+    expectToolError(
+      await tool(gone, 'set_artist_mbid').run(
+        { artistId: ARTIST_ID, artistMbid: ARTIST_MBID },
+        ADMIN_CTX,
+      ),
+      'artist_not_found',
+    );
+
+    // The id belongs to another tracked artist: the unique index's guard,
+    // answered as the tool's own code — never a coin flip between the two.
+    const conflict = addDeps({
+      setArtistMbid: async () => ({ status: 'conflict', musicbrainzMbid: ARTIST_MBID }),
+    });
+    expectToolError(
+      await tool(conflict, 'set_artist_mbid').run(
+        { artistId: ARTIST_ID, artistMbid: ARTIST_MBID },
+        ADMIN_CTX,
+      ),
+      'mbid_conflict',
+    );
   });
 
   it('tracks a new author and answers the detail DTO with created: true', async () => {
@@ -1423,7 +1502,24 @@ describe('MCP music and books add tools (issue #219)', () => {
       await tool(deps, 'add_book').run({ workKey: 'OL26320A' }, ADMIN_CTX),
       'internal_error',
     );
-    expect(errorSpy).toHaveBeenCalledTimes(3);
+    // The set_artist_mbid guards (#642): the artist is a library row like
+    // the manage tools' entities, and the id to give it an MBID like
+    // add_artist's.
+    expectToolError(
+      await tool(deps, 'set_artist_mbid').run(
+        { artistId: 'not-a-uuid', artistMbid: ARTIST_MBID },
+        ADMIN_CTX,
+      ),
+      'internal_error',
+    );
+    expectToolError(
+      await tool(deps, 'set_artist_mbid').run(
+        { artistId: ARTIST_ID, artistMbid: 'not-a-uuid' },
+        ADMIN_CTX,
+      ),
+      'internal_error',
+    );
+    expect(errorSpy).toHaveBeenCalledTimes(5);
   });
 });
 

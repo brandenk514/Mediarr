@@ -207,6 +207,7 @@ function musicProvider(overrides: Partial<MusicMetadataProvider> = {}): MusicMet
   return {
     searchArtists: async () => [],
     getArtist: async () => musicArtistMeta(),
+    searchReleaseGroups: async () => [],
     listReleaseGroups: async () => discography(),
     getAlbum: async () => null,
     getRelease: async () => null,

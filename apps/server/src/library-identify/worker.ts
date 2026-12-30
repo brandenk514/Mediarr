@@ -4,6 +4,7 @@ import {
   type BookFileEvidence,
   type BooksMetadataProvider,
 } from '@mediarr/module-books';
+import { createMusicIdentifyStore, createMusicIdentifier } from '@mediarr/module-music';
 import {
   createMovieImportStore,
   identifyMovieFile,
@@ -31,9 +32,13 @@ import {
 import type { Logger } from '../lib/logger.js';
 import { createMediaFileAccess } from '../media-files/access.js';
 import type { FsGate } from '../media-files/fs-gate.js';
+import { createProbe } from '../library-details/ffprobe.js';
+import { createFileReader } from '../library-details/reader.js';
+import { createFileDetailsStore } from '../library-details/store.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import { createBookReader } from './book-reader.js';
 import { runLibraryIdentify } from './job.js';
+import { createMusicReader } from './music-reader.js';
 import { parseSeriesIds } from './names.js';
 import { createNfoReader, createSeriesNfoReader } from './nfo-reader.js';
 import { createLibraryIdentifyStore } from './store.js';
@@ -105,6 +110,19 @@ export async function startLibraryIdentify({
   const readBook = createBookReader({ access, logger, store });
   const bookIdentify = (evidence: BookFileEvidence) =>
     identifyBookFile({ store: books, provider: booksMetadataProvider }, evidence);
+  // The music rules carry no provider (#642): files settle from tags and
+  // folders alone, and the ids follow in the metadata refresh's
+  // release-group backfill sweep. The identifier is made per run below —
+  // it remembers each album folder's album. The reader is the probe's own
+  // (#605): stored details, or a read now — identification never runs
+  // ahead of the file reading.
+  const music = createMusicIdentifyStore(db);
+  const fileReader = createFileReader({
+    store: createFileDetailsStore(db),
+    access,
+    probe: createProbe(),
+  });
+  const readMusic = createMusicReader({ fileReader });
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);
   const shutdown = new AbortController();
   let retry: NodeJS.Timeout | undefined;
@@ -119,6 +137,9 @@ export async function startLibraryIdentify({
           parseIds: parseSeriesIds,
           readNfo: readSeriesNfo,
         });
+        // One identifier per run (#642): the album-folder memory is the
+        // run's own, the TV identifier's pattern (#641).
+        const identifyMusic = createMusicIdentifier({ store: music });
         let hasNewSeries = false;
         const { endedReason } = await runLibraryIdentify({
           store,
@@ -129,9 +150,11 @@ export async function startLibraryIdentify({
             return outcome;
           },
           bookIdentify,
+          musicIdentify: identifyMusic,
           promoteVersions: () => promoteSurvivingVersions(movies),
           readNfo,
           readBook,
+          readMusic,
           logger,
           signal: shutdown.signal,
         });

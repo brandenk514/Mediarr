@@ -45,12 +45,16 @@ export type { MusicMetadataProvider } from './metadata/types.js';
 export {
   runMusicMetadataRefresh,
   type MusicMetadataRefreshSummary,
+  runMusicReleaseGroupBackfill,
+  type MusicReleaseGroupBackfillOptions,
+  type MusicReleaseGroupBackfillSummary,
 } from './metadata/refresh.js';
 export {
   createMusicRefreshStore,
   type AlbumReleaseDateValues,
   type MusicRefreshRow,
   type MusicRefreshStore,
+  type MusicUnmatchedAlbumRow,
 } from './metadata/refresh-store.js';
 export { planAlbumSeeds, type AlbumSeedPlan, type TrackedAlbum } from './album-seeds.js';
 export {
@@ -84,6 +88,18 @@ export {
   type MusicPathParse,
 } from './import/filename.js';
 export { linkImportedMusicFile, type ImportedMusicFileLink } from './import/link.js';
+export {
+  createMusicIdentifyStore,
+  type MusicIdentifyStore,
+  type MusicTrackFileRow,
+} from './import/identify-store.js';
+export {
+  createMusicIdentifier,
+  type MusicFileEvidence,
+  type MusicFileTags,
+  type MusicIdentifyDeps,
+  type MusicIdentifyOutcome,
+} from './import/identify.js';
 export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
 export { runMusicRegrade, type MusicRegradeSummary } from './quality/regrade.js';
 export {

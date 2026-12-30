@@ -43,6 +43,7 @@ import {
   MCP_GRAB_RESPONSE,
   MCP_MISSING_RESPONSE,
   MCP_RELEASE_SEARCH_RESPONSE,
+  MCP_SET_ARTIST_MBID_RESPONSE,
   MCP_SET_MONITORED_RESPONSE,
   MOVIE_LIBRARY_DETAIL_DTO,
   MOVIE_METADATA_SEARCH_HIT,
@@ -170,6 +171,9 @@ type ToolErrorCode =
   | 'forbidden'
   | 'provider_not_configured'
   | 'title_conflict'
+  // set_artist_mbid's (#642): the id belongs to another tracked artist —
+  // the unique index's own guard, answered rather than crashed on.
+  | 'mbid_conflict'
   | 'ambiguous_author'
   | 'indexer_search_unavailable'
   | 'invalid_window'
@@ -410,6 +414,12 @@ const WORK_KEY_SCHEMA = z.string().regex(/^OL\d+W$/);
 const ADD_ARTIST_INPUT = z.object({ artistMbid: ARTIST_MBID_SCHEMA });
 const ADD_AUTHOR_INPUT = z.object({ authorKey: AUTHOR_KEY_SCHEMA });
 const ADD_BOOK_INPUT = z.object({ workKey: WORK_KEY_SCHEMA });
+// The artist is a library row like the manage tools' entities; the id to
+// give it is an MBID like add_artist's.
+const SET_ARTIST_MBID_INPUT = z.object({
+  artistId: LIBRARY_ID_SCHEMA,
+  artistMbid: ARTIST_MBID_SCHEMA,
+});
 
 // The entity kinds set_monitored covers (#220) — the six the REST API
 // toggles. The entity decides the module, so there is no redundant module
@@ -828,7 +838,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'failed: the artist is tracked, and only adding it again later fetches the albums. Answers ' +
         'not_found when the provider does not know the id, title_conflict when the library holds ' +
         'an artist with the same name but no MusicBrainz id that may be this one. To settle that, ' +
-        'the user gives the artist its MusicBrainz id in the media server and syncs the library.',
+        'the user gives the artist its MusicBrainz id with set_artist_mbid, and adds it again.',
       inputSchema: ADD_ARTIST_INPUT.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       run: async (args, ctx) => {
@@ -861,6 +871,41 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
                   artist: toMusicArtistDto(outcome.detail.artist),
                   albums: outcome.detail.albums.map(toMusicLibraryAlbumDto),
                 },
+              }),
+            );
+        }
+      },
+    },
+    {
+      name: 'set_artist_mbid',
+      description:
+        'Give a tracked music artist its MusicBrainz id in Mediarr (#642): the id add_artist\'s ' +
+        'title_conflict asks for, and what links the artist to its provider. Admin tokens only. ' +
+        'The artistId is the library row search_library answers; the artistMbid is the MBID ' +
+        'search_metadata returns. Set-when-null: an artist identified already keeps its id and ' +
+        'answers already_set with the id it carries. Answers artist_not_found when no artist ' +
+        'carries that library id, mbid_conflict when another artist holds the MusicBrainz id. ' +
+        'After a set, add_artist the same MBID: the artist answers tracked, and the albums it ' +
+        'lacks are added and downloaded.',
+      inputSchema: SET_ARTIST_MBID_INPUT.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      run: async (args, ctx) => {
+        if (ctx?.role !== 'admin') {
+          return toolError('forbidden');
+        }
+        const input = SET_ARTIST_MBID_INPUT.parse(args);
+        const outcome = await deps.addRequest.setArtistMbid(input);
+        switch (outcome.status) {
+          case 'not_found':
+            return toolError('artist_not_found');
+          case 'conflict':
+            return toolError('mbid_conflict');
+          case 'set':
+          case 'already_set':
+            return toolResult(
+              MCP_SET_ARTIST_MBID_RESPONSE.parse({
+                status: outcome.status,
+                musicbrainzMbid: outcome.musicbrainzMbid,
               }),
             );
         }

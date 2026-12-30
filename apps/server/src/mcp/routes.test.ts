@@ -132,6 +132,7 @@ function stubToolDeps(): McpToolDeps {
     musicMetadataProvider: {
       searchArtists: async () => [],
       getArtist: async () => null,
+      searchReleaseGroups: async () => [],
       listReleaseGroups: async () => [],
       getAlbum: async () => null,
       getRelease: async () => null,
@@ -148,6 +149,7 @@ function stubToolDeps(): McpToolDeps {
       addSeries: async () => ({ status: 'provider_not_configured' }),
       addMovie: async () => ({ status: 'provider_not_configured' }),
       addArtist: async () => ({ status: 'not_found' }),
+      setArtistMbid: async () => ({ status: 'not_found', musicbrainzMbid: '' }),
       addAuthor: async () => ({ status: 'not_found' }),
       addBook: async () => ({ status: 'not_found' }),
     },
@@ -265,6 +267,7 @@ describe('MCP endpoint (issue #216)', () => {
       'add_series',
       'add_movie',
       'add_artist',
+      'set_artist_mbid',
       'add_author',
       'add_book',
       'set_monitored',
@@ -317,6 +320,11 @@ describe('MCP endpoint (issue #216)', () => {
         tools.tools.find((tool) => tool.name === 'add_book')?.inputSchema?.properties ?? {},
       ),
     ).toEqual(['workKey']);
+    expect(
+      Object.keys(
+        tools.tools.find((tool) => tool.name === 'set_artist_mbid')?.inputSchema?.properties ?? {},
+      ),
+    ).toEqual(['artistId', 'artistMbid']);
     expect(
       Object.keys(
         tools.tools.find((tool) => tool.name === 'set_monitored')?.inputSchema?.properties ?? {},
@@ -385,6 +393,11 @@ describe('MCP endpoint (issue #216)', () => {
       arguments: { workKey: 'OL1W' },
     });
     expect(jsonText(forbiddenBook)).toEqual({ error: 'forbidden' });
+    const forbiddenMbid = await userClient.callTool({
+      name: 'set_artist_mbid',
+      arguments: { artistId: ADMIN_USER_ID, artistMbid: 'b10bbbfc-cf9e-42e4-be9e-49eafdd54694' },
+    });
+    expect(jsonText(forbiddenMbid)).toEqual({ error: 'forbidden' });
     await userClient.close();
 
     // The admin token passes the gate: the neutral stub answers
@@ -403,6 +416,13 @@ describe('MCP endpoint (issue #216)', () => {
       arguments: { workKey: 'OL1W' },
     });
     expect(jsonText(reachedBook)).toEqual({ error: 'not_found' });
+    // set_artist_mbid's stub answers the same not_found, which the tool
+    // maps to its own artist_not_found code (#642).
+    const reachedMbid = await adminClient.callTool({
+      name: 'set_artist_mbid',
+      arguments: { artistId: ADMIN_USER_ID, artistMbid: 'b10bbbfc-cf9e-42e4-be9e-49eafdd54694' },
+    });
+    expect(jsonText(reachedMbid)).toEqual({ error: 'artist_not_found' });
     await adminClient.close();
   });
 

@@ -124,6 +124,16 @@ export interface AddArtistInput {
   artistMbid: string;
 }
 
+/**
+ * A set-artist-mbid tool input (#642): the tracked artist's library id and
+ * the MusicBrainz id to give it — the id add_artist's title_conflict asks
+ * for.
+ */
+export interface SetArtistMbidInput {
+  artistId: string;
+  artistMbid: string;
+}
+
 /** An add-author tool input: the OpenLibrary author key (#219). */
 export interface AddAuthorInput {
   authorKey: string;
@@ -161,6 +171,19 @@ export type AddArtistOutcome =
       detail: MusicArtistDetail;
     };
 
+/**
+ * The set-artist-mbid outcome (#642): `set` wrote the id, `already_set`
+ * answers an artist identified already — with the id it carries, which is
+ * the same one or another artist's, because set-when-null never overwrites.
+ * `not_found` is the artist gone; `conflict` is another artist holding the
+ * id the unique index guards.
+ */
+export type SetArtistMbidOutcome =
+  | { status: 'set'; musicbrainzMbid: string }
+  | { status: 'already_set'; musicbrainzMbid: string }
+  | { status: 'not_found'; musicbrainzMbid: string }
+  | { status: 'conflict'; musicbrainzMbid: string };
+
 export type AddAuthorOutcome =
   | { status: 'not_found' }
   | { status: 'title_conflict' }
@@ -190,6 +213,8 @@ export interface AddRequestService {
   addSeries(input: AddRequestInput): Promise<AddSeriesOutcome>;
   addMovie(input: AddRequestInput): Promise<AddMovieOutcome>;
   addArtist(input: AddArtistInput): Promise<AddArtistOutcome>;
+  /** Gives a tracked artist its MusicBrainz id, set-when-null (#642). */
+  setArtistMbid(input: SetArtistMbidInput): Promise<SetArtistMbidOutcome>;
   addAuthor(input: AddAuthorInput): Promise<AddAuthorOutcome>;
   addBook(input: AddBookInput): Promise<AddBookOutcome>;
 }
@@ -759,6 +784,26 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         throw new Error('add_artist: detail read returned no row after insert');
       }
       return answer;
+    },
+
+    async setArtistMbid(input) {
+      // MBIDs are stored lowercase; the column compares them as text.
+      const artistMbid = input.artistMbid.toLowerCase();
+      // The guarded write goes first — set-when-null with the unique
+      // index's own conflict check — and the read interprets a refusal:
+      // gone, identified already (the same id, or another one's), or the
+      // id belongs to another artist. A pre-read would only add a race.
+      if (await deps.musicImportStore.backfillArtistMbid(input.artistId, artistMbid)) {
+        return { status: 'set', musicbrainzMbid: artistMbid };
+      }
+      const detail = await deps.musicLibraryStore.getArtistWithAlbums(input.artistId);
+      if (detail === null) {
+        return { status: 'not_found', musicbrainzMbid: artistMbid };
+      }
+      if (detail.artist.artistMbid !== null) {
+        return { status: 'already_set', musicbrainzMbid: detail.artist.artistMbid };
+      }
+      return { status: 'conflict', musicbrainzMbid: artistMbid };
     },
 
     async addAuthor(input) {

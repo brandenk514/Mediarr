@@ -4,6 +4,7 @@ import type {
   MusicMetadata,
   MusicMetadataSearchHit,
   MusicReleaseGroupRef,
+  MusicReleaseGroupSearchHit,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
 import { type MusicAlbumOptions, MusicMetadataError, type MusicMetadataProvider } from './types.js';
@@ -93,6 +94,29 @@ const artistSearchSchema = z.object({
         name: z.string(),
         disambiguation: looseField,
         score: looseField,
+      }),
+    )
+    .nullish(),
+});
+
+const releaseGroupSearchSchema = z.object({
+  // The search response carries `count`, not the browse response's
+  // `release-group-count` — neither is asked for; the hits are the answer.
+  'release-groups': z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        disambiguation: looseField,
+        score: looseField,
+        'first-release-date': looseField,
+        // Live-verified: the search server answers release-group hits
+        // with their artist credit — each entry a name and the credited
+        // artist's own record, which this schema ignores. The clear-match
+        // rule checks the claimed artist against the names; a response
+        // without the credit rests on the title and the query's own
+        // artist qualifier, so the field is loose on purpose.
+        'artist-credit': z.array(z.object({ name: looseField })).nullish(),
       }),
     )
     .nullish(),
@@ -470,6 +494,29 @@ export function createMusicBrainzClient(
         artistMbid: hit.id,
         name: hit.name,
         disambiguation: toNullableString(hit.disambiguation),
+        score: toNullableInt(hit.score),
+      }));
+    },
+
+    async searchReleaseGroups(
+      artistName: string,
+      albumTitle: string,
+    ): Promise<MusicReleaseGroupSearchHit[]> {
+      // The compound query — each value phrase-quoted on its own, so a
+      // quote inside a name cannot inject an operator (#642). The artist
+      // qualifier is what keeps a common album title from answering with
+      // every artist's version of it.
+      const query = `artist:${toSearchPhrase(artistName)} AND release:${toSearchPhrase(albumTitle)}`;
+      const url = buildMbUrl(['release-group'], { query });
+      const body = await request(url, releaseGroupSearchSchema);
+      return (body['release-groups'] ?? []).slice(0, SEARCH_PAGE_SIZE).map((hit) => ({
+        releaseGroupId: hit.id,
+        title: hit.title,
+        disambiguation: toNullableString(hit.disambiguation),
+        firstReleaseYear: toYear(hit['first-release-date']),
+        artistNames: (hit['artist-credit'] ?? [])
+          .map((credit) => toNullableString(credit.name))
+          .filter((name): name is string => name !== null),
         score: toNullableInt(hit.score),
       }));
     },

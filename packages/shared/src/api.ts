@@ -381,7 +381,7 @@ export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
 /**
  * One best guess for an unidentified file (#640-#643), stored in
  * `library_files.candidates` and offered by #645's "Choose title". Movies and
- * TV fill it today; books fill it with #643 and music will with #642.
+ * TV fill it today; books fill it with #643 and music with #642.
  */
 export const LIBRARY_FILE_CANDIDATE = z.object({
   /**
@@ -395,6 +395,8 @@ export const LIBRARY_FILE_CANDIDATE = z.object({
   seriesId: z.string().uuid().nullish(),
   /** The same for a tracked book (#643); absent on a guess for a movie or a series. */
   bookId: z.string().uuid().nullish(),
+  /** The same for a tracked album (#642); absent on a guess for another module's row. */
+  albumId: z.string().uuid().nullish(),
   /**
    * The OpenLibrary work key, for a guess from a books provider search (#643):
    * what a person's choice would track the book by. Null for the other modules'
@@ -2718,6 +2720,20 @@ export const MCP_ADD_ARTIST_RESPONSE = z.object({
 });
 export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
 
+/**
+ * An MCP set-artist-mbid outcome (#642): a tracked artist given its
+ * MusicBrainz id in Mediarr — the id add_artist's title_conflict asks
+ * for. `already_set` answers an artist that is identified already, with
+ * the id it carries (set-when-null never overwrites, the same one-time
+ * rule the sync backfill lives by); `musicbrainzMbid` is the id the artist
+ * carries after the call either way.
+ */
+export const MCP_SET_ARTIST_MBID_RESPONSE = z.object({
+  status: z.enum(['set', 'already_set']),
+  musicbrainzMbid: z.string(),
+});
+export type McpSetArtistMbidResponse = z.infer<typeof MCP_SET_ARTIST_MBID_RESPONSE>;
+
 export const MUSIC_ALBUM_DETAIL_DTO = z.object({
   album: MUSIC_ALBUM_DTO,
   artistName: z.string(),
@@ -2770,6 +2786,28 @@ export const MUSIC_METADATA_SEARCH_HIT = z.object({
   score: z.number().int().nullable(),
 });
 export type MusicMetadataSearchHit = z.infer<typeof MUSIC_METADATA_SEARCH_HIT>;
+
+/**
+ * A MusicBrainz release-group search hit (#642): the album-level search the
+ * release-group backfill runs — "which group is this album", by artist and
+ * title. artistNames carries the credited artists when the search answers
+ * them; the clear-match rule checks the claimed artist against them, and a
+ * hit without credits rests on the title and the query's own artist
+ * qualifier.
+ */
+export const MUSIC_RELEASE_GROUP_SEARCH_HIT = z.object({
+  releaseGroupId: z.string(),
+  title: z.string(),
+  /** MB disambiguation comment; null when the group has none. */
+  disambiguation: z.string().nullable(),
+  /** The group's first-release year; null when MusicBrainz has none. */
+  firstReleaseYear: z.number().int().nullable(),
+  /** The credited artist names, in MB order; empty when the answer omits them. */
+  artistNames: z.array(z.string()),
+  /** MB relevance score (0–100); null when the endpoint omits it. */
+  score: z.number().int().nullable(),
+});
+export type MusicReleaseGroupSearchHit = z.infer<typeof MUSIC_RELEASE_GROUP_SEARCH_HIT>;
 
 /** A release-group reference under an artist (M6, issue #39). */
 export const MUSIC_METADATA_RELEASE_REF = z.object({
