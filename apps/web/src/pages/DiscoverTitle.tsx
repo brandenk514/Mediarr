@@ -7,6 +7,7 @@ import { RequestButton } from '../components/RequestButton';
 import { SeasonList } from '../components/SeasonList';
 import { TitleExtras } from '../components/TitleExtras';
 import { TitlePopUp } from '../components/TitlePopUp';
+import { WatchlistButton } from '../components/WatchlistButton';
 import { dateText } from '../lib/dates';
 import {
   comingOn,
@@ -84,6 +85,7 @@ export default function DiscoverTitle({
           poster: title.posterUrl,
           trailerUrl: title.trailerUrl,
           action: <RequestButton title={title} look="main" />,
+          marks: <WatchlistButton title={title} />,
           status: requestedText ?? statusText(t, title.status),
           overview: title.overview,
           facts: facts(t, i18n.language, title),

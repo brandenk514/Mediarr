@@ -10,6 +10,7 @@ import { TitleDetails } from '../components/TitleDetails';
 import { TitleExtras } from '../components/TitleExtras';
 import { markTexts, TitleMarks, type MarkState } from '../components/TitleMarks';
 import { TitlePopUp } from '../components/TitlePopUp';
+import { WatchlistButton } from '../components/WatchlistButton';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dateText } from '../lib/dates';
@@ -165,8 +166,15 @@ export default function TvSeriesDetail({ onUnknown }: { onUnknown: () => void })
           artwork: series.backdropUrlLarge,
           poster: series.posterUrl,
           trailerUrl: extras?.trailerUrl,
-          marks: marks?.hasFile && (
-            <TitleMarks title={{ type: 'series', id }} name={series.title} state={marks} />
+          marks: (marks?.hasFile || series.tmdbId !== null) && (
+            <>
+              {marks?.hasFile && (
+                <TitleMarks title={{ type: 'series', id }} name={series.title} state={marks} />
+              )}
+              {series.tmdbId !== null && (
+                <WatchlistButton title={{ type: 'series', tmdbId: series.tmdbId, title: series.title }} />
+              )}
+            </>
           ),
           action: play && (
             <PlayLink

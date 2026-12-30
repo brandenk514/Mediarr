@@ -9,6 +9,7 @@ import { RequestButton } from '../components/RequestButton';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TitleLink } from '../components/TitleLink';
 import { TmdbNotice } from '../components/TmdbNotice';
+import { WatchlistButton } from '../components/WatchlistButton';
 import { useAuth } from '../lib/auth';
 import {
   browseAddress,
@@ -53,10 +54,16 @@ function Featured({ title }: { title: DiscoverTitleDto }) {
         <p className="font-semibold">
           {t('discover.trending.featured', { facts: captionText(t, i18n.language, title) })}
         </p>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 md:w-max">
           {/* By its title: the next one must not be requested by a second click. */}
           <RequestButton key={`${title.type} ${title.tmdbId}`} title={title} look="main" />
           {requestedText !== null && <p className="font-semibold">{requestedText}</p>}
+          <WatchlistButton
+            key={`watchlist ${title.type} ${title.tmdbId}`}
+            title={title}
+            size="large"
+            text={t('watchlist.add')}
+          />
           <TitleLink to={discoverAddress(title)} className={buttonClass('neutral', 'large')}>
             <InfoIcon />
             {t('home.featured.moreInfo')}

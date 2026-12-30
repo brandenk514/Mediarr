@@ -8,8 +8,24 @@ import { RequestControl } from './RequestButton';
 export function DiscoverTile({
   title,
   note,
+  caption,
+  to = discoverAddress(title),
 }: {
-  title: DiscoverTitleDto;
+  title: Pick<
+    DiscoverTitleDto,
+    | 'type'
+    | 'tmdbId'
+    | 'title'
+    | 'posterUrl'
+    | 'backdropUrl'
+    | 'releaseDate'
+    | 'score'
+    | 'status'
+    | 'libraryId'
+  >;
+  /** Instead of the usual one; it has to say the kind as well. */
+  caption?: string;
+  to?: string;
   /** A line below the caption, such as the role someone had in it. */
   note?: string | null;
 }) {
@@ -21,10 +37,11 @@ export function DiscoverTile({
       kind={title.type}
       shape="wide"
       title={title.title}
+      tmdbId={title.tmdbId}
       artwork={title.backdropUrl}
       poster={title.posterUrl}
-      to={discoverAddress(title)}
-      caption={captionText(t, i18n.language, title)}
+      to={to}
+      caption={caption ?? captionText(t, i18n.language, title)}
       captionHasKind
       dimmed={!isNew(title) && !hasFiles}
       action={

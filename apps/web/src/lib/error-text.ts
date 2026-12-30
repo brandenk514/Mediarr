@@ -1,5 +1,10 @@
 import type { TFunction } from 'i18next';
-import { MEDIA_REQUEST_PENDING_LIMIT, WANTED_GET_REASON, type WantedGetReason } from '@mediarr/shared';
+import {
+  MEDIA_REQUEST_PENDING_LIMIT,
+  WANTED_GET_REASON,
+  WATCHLIST_LIMIT,
+  type WantedGetReason,
+} from '@mediarr/shared';
 import { ApiError } from './api';
 import { UnreadableBookError } from './reader/unreadable-book-error';
 import { UnplayableError } from './unplayable-error';
@@ -142,7 +147,20 @@ export function requestErrorText(t: TFunction, error: unknown): string {
   return (code === null ? null : requestReasonText(t, code)) ?? otherErrorText(t, error);
 }
 
-/** The same for a reason code by itself; null for one that is not known here. */
+/** Why a title could not be put on the watchlist or taken off it (#533). */
+export function watchlistErrorText(t: TFunction, error: unknown): string {
+  switch (error instanceof ApiError ? errorCode(error) : null) {
+    case 'watchlist_full':
+      return t('watchlist.full', { count: WATCHLIST_LIMIT });
+    case 'provider_not_configured':
+      return t('watchlist.noTmdb');
+    default:
+      // Looking the title up fails as it does for a request.
+      return requestErrorText(t, error);
+  }
+}
+
+/** The reason of a failed request (#344) for a code by itself; null for one that is not known here. */
 export function requestReasonText(t: TFunction, code: string): string | null {
   switch (code) {
     case 'already_requested':

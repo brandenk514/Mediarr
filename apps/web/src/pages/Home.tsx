@@ -19,6 +19,7 @@ import { DiscoverRow } from '../components/DiscoverRow';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TileRow } from '../components/TileRow';
 import { TitleLink } from '../components/TitleLink';
+import { WatchlistButton } from '../components/WatchlistButton';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { DISCOVER_PATH, isNew, useTrending } from '../lib/discover';
@@ -96,7 +97,8 @@ function Featured({ title }: { title: HomeFeaturedDto }) {
           <p className="line-clamp-2 text-lg leading-normal text-ink">{title.overview}</p>
         )}
         <p className="text-base font-semibold">{facts(t, title).join(' · ')}</p>
-        <div className="flex flex-wrap gap-3">
+        {/* May be wider than the text, so that three buttons stay on one line. */}
+        <div className="flex flex-wrap gap-3 md:w-max">
           {watched && (
             <PlayLink
               title={watched}
@@ -112,6 +114,14 @@ function Featured({ title }: { title: HomeFeaturedDto }) {
             <InfoIcon />
             {t('home.featured.moreInfo')}
           </TitleLink>
+          {title.tmdbId !== null && (
+            <WatchlistButton
+              // By its title: a second click must not be about the next one.
+              key={title.id}
+              title={{ type: title.kind, tmdbId: title.tmdbId, title: title.title }}
+              size="large"
+            />
+          )}
         </div>
       </div>
     </section>
@@ -152,6 +162,7 @@ function Row({
           kind={item.kind}
           shape={shape}
           title={item.title}
+          tmdbId={item.tmdbId}
           artwork={item.artworkUrl}
           poster={item.posterUrl}
           to={titleAddress(item.kind, item.id)}

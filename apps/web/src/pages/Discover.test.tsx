@@ -425,7 +425,7 @@ describe('a title that changes in the pop-up of the library', () => {
 
 describe('titles that are not in the library, on the other pages', () => {
   it('come after the series and movies on Home', async () => {
-    const item = { kind: 'movie' as const, id: 'm', title: 'Nosferatu', year: 1922, creator: null, artworkUrl: null, posterUrl: null };
+    const item = { kind: 'movie' as const, id: 'm', tmdbId: null, title: 'Nosferatu', year: 1922, creator: null, artworkUrl: null, posterUrl: null };
     vi.mocked(api.home).mockResolvedValue({
       featured: null, continue: { failed: false, items: [] }, needsMediaServer: false,
       rows: [

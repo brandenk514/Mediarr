@@ -65,7 +65,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests` | mixed — health is public, `stats`, `home`, `search`, `playback`, `reading`, `progress` and `requests` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -256,7 +256,8 @@ enqueues the affected module's regrade job.
   dot-namespaced per module).
 - **Per user:** `api_tokens`, `title_progress` (how far a user is in an episode,
   movie, album or book, and whether it was played) and `title_not_interested`.
-  All of it is deleted with the user, and with the title.
+  All of it is deleted with the user, and with the title. `watchlist_titles` is
+  what a user wants to remember; it is deleted with the user only.
 - **Requests:** `media_requests`, what users asked for and what an admin decided.
   They are deleted with the user who asked, but not with the title.
 - **Per module:** series/seasons/episodes (TV), movies, artists/albums/
@@ -328,6 +329,25 @@ library, and admins decide (#343).
 - **Whether it can be watched** is not stored: each request comes with the status
   that the library has now. `library=on_the_way` lists only those whose title is in
   the library without a file, `library=ready` those with something to watch.
+
+## Watchlist
+
+With `/api/v1/watchlist`, each user keeps a list of movies and series to remember,
+in the library or not (#533). Every route is about one's own list. Nobody can read
+or change someone else's, admins included.
+
+| Route | What it does |
+|---|---|
+| `GET /watchlist` | the titles, the last added first, with what the library has of each; `q`, `limit` and `offset` narrow it |
+| `GET /watchlist/ids` | the `module` and `tmdbId` of every title, for the buttons on the covers |
+| `PUT /watchlist/:module/:tmdbId` | adds a title; one that is on the list already keeps its place |
+| `DELETE /watchlist/:module/:tmdbId` | removes a title, and answers an `undoId`, or null when it was not on the list |
+| `POST /watchlist/undo/:undoId` | puts a removed title back in its place; works for an hour |
+
+- **Adding** requests nothing. The title, date and pictures come from the library,
+  or from TMDB for a title that is not in there, and stay as they were then.
+- **A list** holds up to 1,000 titles. Those of a hidden module are left out of
+  `GET /watchlist` until it is shown again.
 
 ## Library scanner
 

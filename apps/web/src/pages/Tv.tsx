@@ -65,6 +65,7 @@ function Library() {
                   kind="series"
                   shape="wide"
                   title={series.title}
+                  tmdbId={series.tmdbId}
                   artwork={series.backdropUrl}
                   poster={series.posterUrl}
                   to={

@@ -4038,6 +4038,8 @@ export type HomeTitleKind = z.infer<typeof HOME_TITLE_KIND>;
 export const HOME_TITLE_DTO = z.object({
   kind: HOME_TITLE_KIND,
   id: z.string(),
+  /** Series and movies only; null until the title is matched. */
+  tmdbId: z.number().int().nullable(),
   title: z.string(),
   /** First aired, released or published; null when unknown. */
   year: z.number().nullable(),
@@ -4521,6 +4523,8 @@ export type ProgressLookupTitleDto = ProgressLookupDto['titles'][number];
 export const HOME_FEATURED_DTO = z.object({
   kind: z.enum(['series', 'movie']),
   id: z.string(),
+  /** Null until the title is matched. */
+  tmdbId: z.number().int().nullable(),
   title: z.string(),
   overview: z.string().nullable(),
   year: z.number().nullable(),
@@ -4834,3 +4838,45 @@ export const CREATE_MEDIA_REQUEST_RESPONSE = z.object({
   approvalError: z.string().nullable(),
 });
 export type CreateMediaRequestResponse = z.infer<typeof CREATE_MEDIA_REQUEST_RESPONSE>;
+
+/** The titles a user wants to remember (#533). Music and books come with #616. */
+export const WATCHLIST_TITLE = z.object({
+  module: MEDIA_REQUEST_MODULE,
+  /** Up to the largest number that the library can store. */
+  tmdbId: z.number().int().positive().max(2_147_483_647),
+});
+export type WatchlistTitle = z.infer<typeof WATCHLIST_TITLE>;
+
+/** How many titles one list can hold. */
+export const WATCHLIST_LIMIT = 1000;
+
+export const WATCHLIST_TITLE_DTO = WATCHLIST_TITLE.extend({
+  /** The title, date and pictures are from when it was added. */
+  title: z.string(),
+  year: z.number().int().nullable(),
+  /** First release or first episode as YYYY-MM-DD; null when unknown. */
+  releaseDate: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  backdropUrl: z.string().nullable(),
+  libraryStatus: DISCOVER_LIBRARY_STATUS,
+  /** The movie or series in the library; null when it is not in there. */
+  libraryId: z.string().nullable(),
+});
+export type WatchlistTitleDto = z.infer<typeof WATCHLIST_TITLE_DTO>;
+
+export const WATCHLIST_DTO = z.object({
+  /** The last added first. */
+  titles: z.array(WATCHLIST_TITLE_DTO),
+  total: LIST_TOTAL,
+});
+export type WatchlistDto = z.infer<typeof WATCHLIST_DTO>;
+
+/** Everything on the list, in no particular order: what the buttons on the covers need. */
+export const WATCHLIST_IDS_DTO = z.object({ titles: z.array(WATCHLIST_TITLE) });
+export type WatchlistIdsDto = z.infer<typeof WATCHLIST_IDS_DTO>;
+
+export const WATCHLIST_REMOVE_RESPONSE = z.object({
+  /** Puts the title back in its place, for an hour. Null when it was not on the list. */
+  undoId: z.string().nullable(),
+});
+export type WatchlistRemoveResponse = z.infer<typeof WATCHLIST_REMOVE_RESPONSE>;
