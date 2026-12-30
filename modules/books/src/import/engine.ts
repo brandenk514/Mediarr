@@ -81,7 +81,7 @@ const ISBN_13_PATTERN = /^\d{13}$/;
 // An ISBN-10 check digit may be 'X'; normalization uppercases it.
 const ISBN_10_PATTERN = /^\d{9}[\dX]$/;
 
-interface NormalizedIsbn {
+export interface NormalizedIsbn {
   isbn10: string | null;
   isbn13: string | null;
 }
@@ -94,8 +94,11 @@ const NO_ISBN: NormalizedIsbn = { isbn10: null, isbn13: null };
  * isbn13, a 10-character value in isbn10. Anything else — short, long, or
  * non-ISBN noise — yields both null: a malformed value is never stored,
  * and the store's fill-never-wipe semantics keep whatever was tracked.
+ *
+ * Exported (#643): the OPF reader normalizes package ISBNs with the same
+ * rule, so a file's ISBN and a server item's land in the same columns.
  */
-function normalizeIsbn(raw: string): NormalizedIsbn {
+export function normalizeIsbn(raw: string): NormalizedIsbn {
   const compact = raw.replaceAll(/[-\s]/g, '').toUpperCase();
   if (ISBN_13_PATTERN.test(compact)) {
     return { isbn10: null, isbn13: compact };

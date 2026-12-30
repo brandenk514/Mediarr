@@ -1,5 +1,10 @@
 import { describeJobFailure } from '@mediarr/queue';
 import type {
+  BookFileEvidence,
+  BookIdentifyOutcome,
+  BooksMetadataErrorReason,
+} from '@mediarr/module-books';
+import type {
   MovieFileEvidence,
   MovieIdentifyOutcome,
   MovieMetadataErrorReason,
@@ -8,12 +13,13 @@ import type { TvIdentifyOutcome, TvLibraryFile } from '@mediarr/module-tv';
 import type { RootFolderModule } from '@mediarr/shared';
 import { MediaFileError } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
+import type { ReadBook } from './book-reader.js';
 import { parseNameIds, titleFolderOf } from './names.js';
 import type { ReadNfo } from './nfo-reader.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 
-/** The modules whose files identification knows how to settle (#640, #641). */
-const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv'];
+/** The modules whose files identification knows how to settle (#640, #641, #643). */
+const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv', 'books'];
 
 const PAGE_SIZE = 100;
 
@@ -26,14 +32,13 @@ const PAGE_SIZE = 100;
  * next run picks them up. One such answer alone says nothing about the next
  * file: a single slow lookup must not hold up the whole library. The other reasons — a malformed upstream
  * body, an unparseable answer — may be per-response, and the run goes on
- * past them.
+ * past them. The books provider (#643) has no `unauthorized`: OpenLibrary
+ * is anonymous — its unreachable, timeout and rate_limited ride the same
+ * rule.
  */
-const RUN_ENDING_REASONS: ReadonlySet<MovieMetadataErrorReason> = new Set([
-  'unreachable',
-  'timeout',
-  'rate_limited',
-  'unauthorized',
-]);
+const RUN_ENDING_REASONS: ReadonlySet<
+  MovieMetadataErrorReason | BooksMetadataErrorReason
+> = new Set(['unreachable', 'timeout', 'rate_limited', 'unauthorized']);
 const MAX_FAILURES_IN_A_ROW = 3;
 
 export interface LibraryIdentifySummary {
@@ -50,7 +55,7 @@ export interface LibraryIdentifySummary {
   /** The provider could not be reached, or an NFO could not be read: those files wait for the next run (#640, #687 review). */
   waiting: number;
   /** Why the run ended before it had tried every file; absent when it did not. */
-  endedReason?: MovieMetadataErrorReason;
+  endedReason?: MovieMetadataErrorReason | BooksMetadataErrorReason;
 }
 
 export interface LibraryIdentifyDeps {
@@ -59,9 +64,12 @@ export interface LibraryIdentifyDeps {
   movieIdentify: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
   /** The TV rules (#641), made for this run: they remember each folder's series. */
   tvIdentify: (file: TvLibraryFile) => Promise<TvIdentifyOutcome>;
+  /** The book rules (#643). */
+  bookIdentify: (evidence: BookFileEvidence) => Promise<BookIdentifyOutcome>;
   /** Gives movies that lost their file another version that is still there. */
   promoteVersions: () => Promise<number>;
   readNfo: ReadNfo;
+  readBook: ReadBook;
   logger: Pick<Logger, 'info' | 'warn'>;
   signal: AbortSignal;
 }
@@ -86,8 +94,10 @@ export async function runLibraryIdentify({
   store,
   movieIdentify,
   tvIdentify,
+  bookIdentify,
   promoteVersions,
   readNfo,
+  readBook,
   logger,
   signal,
 }: LibraryIdentifyDeps): Promise<LibraryIdentifySummary> {
@@ -119,6 +129,18 @@ export async function runLibraryIdentify({
     return movieIdentify(evidence);
   }
 
+  async function identifyBook(file: PendingFileRow): Promise<BookIdentifyOutcome> {
+    const evidence: BookFileEvidence = {
+      fileId: file.id,
+      filePath: file.path,
+      absolutePath: `${file.rootPath}/${file.path}`,
+      // The reader's throws are the run's waits: a folder that did not
+      // answer is caught below, like the NFO reader's (#687 review).
+      ...(await readBook(file)),
+    };
+    return bookIdentify(evidence);
+  }
+
   /**
    * Settles or skips one file by itself (#687 review). Resolves the reason
    * when the provider's answer means that it cannot be reached at all, and
@@ -126,9 +148,14 @@ export async function runLibraryIdentify({
    */
   async function identifyOne(
     file: PendingFileRow,
-  ): Promise<MovieMetadataErrorReason | 'repeated' | null> {
+  ): Promise<MovieMetadataErrorReason | BooksMetadataErrorReason | 'repeated' | null> {
     try {
-      const outcome = file.module === 'tv' ? await tvIdentify(file) : await identifyMovie(file);
+      const outcome =
+        file.module === 'tv'
+          ? await tvIdentify(file)
+          : file.module === 'books'
+            ? await identifyBook(file)
+            : await identifyMovie(file);
       summary.processed += 1;
       switch (outcome.outcome) {
         case 'linked':
@@ -181,7 +208,7 @@ export async function runLibraryIdentify({
       // The files to identify do not depend on it, and the next run tries again.
       logger.warn(describeJobFailure(undefined, error), 'Promoting movie versions failed');
     }
-    let endedReason: MovieMetadataErrorReason | null = null;
+    let endedReason: MovieMetadataErrorReason | BooksMetadataErrorReason | null = null;
     let failuresInARow = 0;
     for (const module of RULED_MODULES) {
       let after: { rootFolderId: string; path: string } | null = null;

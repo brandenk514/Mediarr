@@ -865,12 +865,13 @@ async function main(): Promise<void> {
   });
   // Reading what is inside the media files (#605), on a queue of its own too.
   const fileReading = await startFileReading({ db, redis, connection, gate: fsGate, logger });
-  // Identification of the files in the root folders (#640, #641): the movie and
-  // TV rules from the modules, the NFO and name rules here, on a queue of its own. It
-  // rides the background transport (#687 review): a background job waits
-  // for its turn where a user's lookup is refused, and one refusal would
-  // end the run (#687 review point 10) — the foreground client would take
-  // places away from the Discover page and the module routes.
+  // Identification of the files in the root folders (#640, #641, #643):
+  // the movie, TV and book rules from the modules, the NFO, name and ebook
+  // rules here, on a queue of its own. It rides the background transport
+  // (#687 review): a background job waits for its turn where a user's lookup
+  // is refused, and one refusal would end the run (#687 review point 10) —
+  // the foreground client would take places away from the Discover page and
+  // the module routes.
   const libraryIdentify = await startLibraryIdentify({
     db,
     redis,
@@ -878,6 +879,10 @@ async function main(): Promise<void> {
     gate: fsGate,
     metadataProvider: refreshMovieProvider,
     tvMetadataProvider: refreshTvProvider,
+    // The books provider (#643) is the refresh's own instance: the
+    // throttle and the cache stay shared with the module routes and the
+    // MCP tools, the way the movie and TV providers ride along.
+    booksMetadataProvider,
     onSeriesCreated: createTvMetadataRefreshTrigger(async (jobName, data, opts) =>
       String((await queue.add(jobName, data, opts)).id),
     ),

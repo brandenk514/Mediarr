@@ -1,4 +1,10 @@
 import {
+  createBookIdentifyStore,
+  identifyBookFile,
+  type BookFileEvidence,
+  type BooksMetadataProvider,
+} from '@mediarr/module-books';
+import {
   createMovieImportStore,
   identifyMovieFile,
   promoteSurvivingVersions,
@@ -26,6 +32,7 @@ import type { Logger } from '../lib/logger.js';
 import { createMediaFileAccess } from '../media-files/access.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import { createRootFolderStore } from '../root-folders/store.js';
+import { createBookReader } from './book-reader.js';
 import { runLibraryIdentify } from './job.js';
 import { parseSeriesIds } from './names.js';
 import { createNfoReader, createSeriesNfoReader } from './nfo-reader.js';
@@ -60,6 +67,7 @@ export async function startLibraryIdentify({
   gate,
   metadataProvider,
   tvMetadataProvider,
+  booksMetadataProvider,
   onSeriesCreated,
   logger,
 }: {
@@ -71,6 +79,8 @@ export async function startLibraryIdentify({
   metadataProvider: MovieMetadataProvider | null;
   /** The same for TV (#641). */
   tvMetadataProvider: TvIdentifyProvider | null;
+  /** The books provider (#643): OpenLibrary — always present, it needs no key. */
+  booksMetadataProvider: BooksMetadataProvider;
   /**
    * After a run that finished, once series were added: their details and episode titles are still to
    * be filled in. Not before, because the episodes that this adds count as
@@ -87,6 +97,12 @@ export async function startLibraryIdentify({
   const readNfo = createNfoReader({ access, store, logger });
   const tv = createTvIdentifyStore(db);
   const readSeriesNfo = createSeriesNfoReader({ access, logger });
+  // The book rules carry no run state (#643): one instance for every run,
+  // the way the movie rules are.
+  const books = createBookIdentifyStore(db);
+  const readBook = createBookReader({ access, logger });
+  const bookIdentify = (evidence: BookFileEvidence) =>
+    identifyBookFile({ store: books, provider: booksMetadataProvider }, evidence);
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);
   const shutdown = new AbortController();
   let retry: NodeJS.Timeout | undefined;
@@ -110,8 +126,10 @@ export async function startLibraryIdentify({
             hasNewSeries ||= outcome.outcome === 'linked' && outcome.created;
             return outcome;
           },
+          bookIdentify,
           promoteVersions: () => promoteSurvivingVersions(movies),
           readNfo,
+          readBook,
           logger,
           signal: shutdown.signal,
         });
