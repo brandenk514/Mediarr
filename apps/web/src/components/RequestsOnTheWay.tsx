@@ -4,12 +4,11 @@ import { Link } from 'react-router-dom';
 import type { MediaRequestDto } from '@mediarr/shared';
 import { useShownTypes } from '../lib/discover';
 import {
-  isOnTheWay,
   requestAddress,
   requestKind,
   REQUESTS_PATH,
-  useNewestApproved,
   usePendingRequests,
+  useRequestsOnTheWay,
 } from '../lib/requests';
 import { PosterTile } from './PosterTile';
 import { TileRow } from './TileRow';
@@ -32,13 +31,10 @@ export function RequestsOnTheWay() {
   const { t } = useTranslation();
   const hasDiscover = useShownTypes()?.length !== 0;
   const pending = usePendingRequests();
-  const approved = useNewestApproved();
+  const approved = useRequestsOnTheWay();
   // Together: what comes later goes in front, and would leave the row scrolled away from its start.
   if (pending.isPending || approved.isPending) return null;
-  const requests = [
-    ...(approved.data?.requests ?? []).filter(isOnTheWay),
-    ...(pending.data?.requests ?? []),
-  ].slice(0, MAX_TILES);
+  const requests = [...(approved.data ?? []), ...(pending.data ?? [])].slice(0, MAX_TILES);
   if (requests.length === 0) return null;
   return (
     <TileRow

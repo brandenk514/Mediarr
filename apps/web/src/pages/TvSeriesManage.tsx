@@ -9,6 +9,7 @@ import { ErrorMessage, SuccessMessage } from '../components/Message';
 import { RemoveTitleButton } from '../components/RemoveTitle';
 import { TmdbMatchButton, TmdbMatchPanel } from '../components/TmdbMatchPanel';
 import { api } from '../lib/api';
+import { refreshLibraryStatus } from '../lib/discover';
 import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
 import { refreshProgress } from '../lib/progress';
@@ -54,7 +55,7 @@ export function TvSeriesManage({
     void refreshProgress(queryClient);
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
-    void queryClient.invalidateQueries({ queryKey: ['discover'] });
+    void refreshLibraryStatus(queryClient);
     return queryClient.invalidateQueries({ queryKey: ['tv'] });
   }
 

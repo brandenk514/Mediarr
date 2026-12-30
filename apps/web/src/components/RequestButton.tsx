@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { rescueFocus, tileAround } from '../lib/lost-focus';
+import { tileAround, watchFocus } from '../lib/lost-focus';
 import {
   useRequestAction,
   useTitleRequest,
@@ -46,6 +46,7 @@ export function RequestButton({ title, look }: { title: RequestedTitle; look: Lo
   if (title.libraryId !== null || action === null) return null;
 
   async function onClick({ currentTarget }: MouseEvent<HTMLElement>) {
+    const rescueFocus = watchFocus(currentTarget);
     // Approved titles are in the library, where nothing is left to request.
     const tile = tileAround(currentTarget);
     const dialog = currentTarget.closest('dialog');

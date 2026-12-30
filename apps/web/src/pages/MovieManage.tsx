@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { MovieLibraryDetailDto } from '@mediarr/shared';
 import { api } from '../lib/api';
+import { refreshLibraryStatus } from '../lib/discover';
 import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
 import { refreshProgress } from '../lib/progress';
@@ -47,7 +48,7 @@ export function MovieManage({
     void refreshProgress(queryClient);
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['search'] });
-    void queryClient.invalidateQueries({ queryKey: ['discover'] });
+    void refreshLibraryStatus(queryClient);
     return queryClient.invalidateQueries({ queryKey: ['movies'] });
   }
 

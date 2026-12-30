@@ -490,9 +490,10 @@ export const api = {
     request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
   // What comes out when, of every media type (#596); both days are YYYY-MM-DD and included.
   // Requests for titles that are not in the library (#343, #344).
-  requests: ({ scope, status, limit, offset = 0 }: MediaRequestListQuery) => {
+  requests: ({ scope, status, library, limit, offset = 0 }: MediaRequestListQuery) => {
     const params = new URLSearchParams({ scope, offset: String(offset) });
     if (status !== undefined) params.set('status', status);
+    if (library !== undefined) params.set('library', library);
     if (limit !== undefined) params.set('limit', String(limit));
     return request<MediaRequestListDto>(`/api/v1/requests?${params}`);
   },

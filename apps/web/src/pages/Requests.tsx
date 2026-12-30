@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { MediaRequestDto } from '@mediarr/shared';
@@ -10,17 +10,17 @@ import { RequestRow } from '../components/RequestRow';
 import { waitingForText } from '../components/RequestsOnTheWay';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { DISCOVER_PATH, statusText, useShownTypes } from '../lib/discover';
-import { rescueFocus } from '../lib/lost-focus';
+import { watchFocus } from '../lib/lost-focus';
 import { usePageTitle } from '../lib/page-title';
 import { useTileProgress } from '../lib/progress';
 import { useDecisions, type Decision } from '../lib/request-decisions';
 import {
   firstButton,
-  isOnTheWay,
   requestKind,
-  useApprovedPages,
   usePendingRequests,
+  useReadyRequests,
   useRequestScope,
+  useRequestsOnTheWay,
 } from '../lib/requests';
 import { watchedTitle } from '../lib/watch';
 
@@ -68,34 +68,38 @@ export default function Requests() {
   const isAdmin = useRequestScope() === 'all';
   const hasDiscover = useShownTypes()?.length !== 0;
   const pending = usePendingRequests();
-  const approved = useApprovedPages();
+  const approved = useRequestsOnTheWay();
+  const watchable = useReadyRequests();
   const { decided, errors, isBusy, isApprovingAll, run, approveAll } = useDecisions();
   const waitingHeadingRef = useRef<HTMLHeadingElement>(null);
 
-  // A new request moves the others to the next page, so one can come twice.
+  const isElsewhere = ({ id }: MediaRequestDto) => !decided.has(id);
+  const onTheWay = (approved.data ?? []).filter(isElsewhere);
+  // One that just became ready moves the others to the next page, so one can come twice.
   const older = new Map(
-    approved.data?.pages.flatMap(({ requests }) => requests).map((one) => [one.id, one]),
+    watchable.data?.pages.flatMap(({ requests }) => requests).map((one) => [one.id, one]),
   );
-  const elsewhere = [...older.values()].filter(({ id }) => !decided.has(id));
-  const onTheWay = elsewhere.filter(isOnTheWay);
-  const ready = elsewhere.filter(
-    ({ libraryStatus }) => libraryStatus === 'available' || libraryStatus === 'partly_available',
-  );
+  const ready = [...older.values()].filter(isElsewhere);
 
-  const open = (pending.data?.requests ?? []).filter(({ id }) => !decided.has(id));
+  const open = (pending.data ?? []).filter(isElsewhere);
   // What was just decided keeps its place among them.
   const waiting = [...open, ...decided.values()].sort(
     (a, b) => b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id),
   );
-  const decidedSinceLoad = (pending.data?.requests.length ?? 0) - open.length;
-  const openCount = (pending.data?.total ?? 0) - decidedSinceLoad;
 
-  async function decide(request: MediaRequestDto, decision: Decision) {
+  async function decide(button: HTMLElement, request: MediaRequestDto, decision: Decision) {
+    const rescueFocus = watchFocus(button);
     await run(request, decision);
     await rescueFocus(
       () => firstButton(request),
       () => waitingHeadingRef.current,
     );
+  }
+
+  async function decideAll({ currentTarget }: MouseEvent<HTMLElement>) {
+    const rescueFocus = watchFocus(currentTarget);
+    await approveAll(open.filter(({ id }) => !isBusy(id)));
+    await rescueFocus(() => waitingHeadingRef.current);
   }
 
   function buttons(request: MediaRequestDto): ReactNode {
@@ -107,7 +111,11 @@ export default function Requests() {
         variant={decision === 'approve' ? 'accent' : 'neutral'}
         aria-label={label}
         aria-disabled={isBusy(id)}
-        onClick={isBusy(id) ? undefined : () => void decide(request, decision)}
+        onClick={
+          isBusy(id)
+            ? undefined
+            : ({ currentTarget }) => void decide(currentTarget, request, decision)
+        }
       >
         {text}
       </Button>
@@ -135,14 +143,14 @@ export default function Requests() {
   }
 
   const heading = <h1 className={PAGE_HEADING_CLASS}>{t('requests.title')}</h1>;
-  const failed = [pending, approved].filter(({ data, isError }) => isError && data === undefined);
-  const isLoading = !pending.data && !approved.data && failed.length === 0;
+  const lists = [pending, approved, watchable];
+  const failed = lists.filter(({ data, isError }) => isError && data === undefined);
+  const isLoading = lists.every(({ data }) => !data) && failed.length === 0;
   const isEmpty =
     failed.length === 0 &&
-    !pending.isPending &&
-    !approved.isPending &&
-    waiting.length + elsewhere.length === 0 &&
-    !approved.hasNextPage;
+    lists.every(({ isPending }) => !isPending) &&
+    waiting.length + onTheWay.length + ready.length === 0 &&
+    !watchable.hasNextPage;
 
   if (isLoading || isEmpty) {
     return (
@@ -182,22 +190,15 @@ export default function Requests() {
         <section className="space-y-3">
           <div className="flex min-h-11 flex-wrap items-center justify-between gap-3">
             <h2 ref={waitingHeadingRef} tabIndex={-1} className={`${SECTION_HEADING_CLASS} outline-none`}>
-              {openCount > 0
-                ? t('requests.waiting', { count: openCount })
+              {open.length > 0
+                ? t('requests.waiting', { count: open.length })
                 : t('requests.noneWaiting')}
             </h2>
             {isAdmin && (open.length > 1 || isApprovingAll) && (
               <Button
                 variant="accent"
                 aria-disabled={isApprovingAll}
-                onClick={
-                  isApprovingAll
-                    ? undefined
-                    : () =>
-                        void approveAll(open.filter(({ id }) => !isBusy(id))).then(() =>
-                          rescueFocus(() => waitingHeadingRef.current),
-                        )
-                }
+                onClick={isApprovingAll ? undefined : (event) => void decideAll(event)}
               >
                 {isApprovingAll ? t('requests.approving') : t('requests.approveAll')}
               </Button>
@@ -238,20 +239,20 @@ export default function Requests() {
           ))}
         </Group>
       )}
-      {approved.isFetchNextPageError ? (
+      {watchable.isFetchNextPageError ? (
         <ErrorState
-          onRetry={() => void approved.fetchNextPage()}
-          isRetrying={approved.isFetchingNextPage}
+          onRetry={() => void watchable.fetchNextPage()}
+          isRetrying={watchable.isFetchingNextPage}
         >
           {t('requests.moreError')}
         </ErrorState>
       ) : (
-        approved.hasNextPage && (
+        watchable.hasNextPage && (
           <Button
-            aria-disabled={approved.isFetchingNextPage}
-            onClick={approved.isFetchingNextPage ? undefined : () => void approved.fetchNextPage()}
+            aria-disabled={watchable.isFetchingNextPage}
+            onClick={watchable.isFetchingNextPage ? undefined : () => void watchable.fetchNextPage()}
           >
-            {approved.isFetchingNextPage ? t('requests.loading') : t('requests.showOlder')}
+            {watchable.isFetchingNextPage ? t('requests.loading') : t('requests.showOlder')}
           </Button>
         )
       )}

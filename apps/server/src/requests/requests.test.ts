@@ -365,6 +365,73 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
       expect(page).toMatchObject({ requests: [{ title: 'Movie 2' }], total: 2 });
     });
 
+    it('filters by what the library has of the title', async () => {
+      const past = new Date('2001-05-06');
+      await db.insert(schema.movies).values([
+        { tmdbId: 1, title: 'With a file', filePath: '/m/a.mkv' },
+        { tmdbId: 2, title: 'Not out yet', digitalReleaseDate: '2100-01-01' },
+        // Its number is that of a series that was asked for.
+        { tmdbId: 12, title: 'Another title', filePath: '/m/b.mkv' },
+        { tmdbId: null, title: 'Without a match' },
+      ]);
+      for (const [tmdbId, seasonNumber, filePath] of [
+        [11, 1, '/t/a.mkv'],
+        [12, 1, null],
+        // Only a special, which doesn't count.
+        [13, 0, '/t/b.mkv'],
+      ] as const) {
+        const [series] = await db
+          .insert(schema.tvSeries)
+          .values({ tmdbId, title: 'Series' })
+          .returning();
+        const [season] = await db
+          .insert(schema.tvSeasons)
+          .values({ seriesId: series!.id, seasonNumber })
+          .returning();
+        await db.insert(schema.tvEpisodes).values([
+          { seasonId: season!.id, episodeNumber: '1', airDate: past, filePath },
+          { seasonId: season!.id, episodeNumber: '2', airDate: past },
+        ]);
+      }
+      await db.insert(schema.tvSeries).values({ tmdbId: 14, title: 'Without episodes' });
+      await db.insert(schema.mediaRequests).values(
+        (
+          [
+            ['movies', 1],
+            ['movies', 2],
+            // Not in the library any more.
+            ['movies', 3],
+            ['tv', 11],
+            ['tv', 12],
+            ['tv', 13],
+            ['tv', 14],
+          ] as const
+        ).map(([module, id], index) => ({
+          ...{ module, providerId: String(id), title: `${module} ${id}`, requestedBy: anna },
+          ...{ status: 'approved' as const, requestedAt: new Date(2020, 0, 20 - index) },
+        })),
+      );
+      const query = '?status=approved&library=';
+      const onTheWay = await list(anna, `${query}on_the_way`);
+      expect(onTheWay.requests.map(({ title }) => title)).toEqual([
+        'movies 2',
+        'tv 12',
+        'tv 13',
+        'tv 14',
+      ]);
+      const ready = await list(anna, `${query}ready`);
+      expect(ready.requests.map(({ title }) => title)).toEqual(['movies 1', 'tv 11']);
+      // Both sides agree with the status that each request comes with.
+      const statuses = (of: MediaRequestListDto) => of.requests.map((one) => one.libraryStatus);
+      expect(statuses(ready)).toEqual(['available', 'partly_available']);
+      expect(statuses(onTheWay)).toEqual(['not_released', 'missing', 'missing', 'missing']);
+      expect(await list(anna, `${query}ready&limit=1&offset=1`)).toMatchObject({
+        ...{ requests: [{ title: 'tv 11' }], total: 2 },
+      });
+      expect((await list(ben, `${query}ready`)).total).toBe(0);
+      expect(await refusal(call(anna, 'GET', '?library=new'))).toEqual([400, 'invalid_request']);
+    });
+
     it('lets only admins decide', async () => {
       const request = await asked(anna, 1);
       for (const what of ['approve', 'decline', 'undo'] as const) {
