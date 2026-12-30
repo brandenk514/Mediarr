@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MediaFileError } from '../media-files/access.js';
+import type { BookFileEvidence, BookIdentifyOutcome } from '@mediarr/module-books';
 import type { MovieFileEvidence, MovieIdentifyOutcome } from '@mediarr/module-movies';
 import type { Logger } from '../lib/logger.js';
+import type { ReadBook } from './book-reader.js';
 import { runLibraryIdentify, type LibraryIdentifyDeps } from './job.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 
@@ -74,8 +76,10 @@ function depsFor(
   overrides: {
     movieIdentify?: (evidence: MovieFileEvidence) => Promise<MovieIdentifyOutcome>;
     tvIdentify?: LibraryIdentifyDeps['tvIdentify'];
+    bookIdentify?: LibraryIdentifyDeps['bookIdentify'];
     promoteVersions?: () => Promise<number>;
     readNfo?: (file: PendingFileRow) => Promise<MovieFileEvidence['nfo']>;
+    readBook?: ReadBook;
     signal?: AbortSignal;
     info?: ReturnType<typeof vi.fn>;
     warn?: ReturnType<typeof vi.fn>;
@@ -90,8 +94,15 @@ function depsFor(
         reason: 'invalid_response',
       })),
     tvIdentify: overrides.tvIdentify ?? (async () => ({ outcome: 'version' })),
+    bookIdentify:
+      overrides.bookIdentify ??
+      (async (): Promise<BookIdentifyOutcome> => ({
+        outcome: 'waiting',
+        reason: 'invalid_response',
+      })),
     promoteVersions: overrides.promoteVersions ?? (async () => 0),
     readNfo: overrides.readNfo ?? (async () => null),
+    readBook: overrides.readBook ?? (async () => ({ sidecar: null, file: null, fileStatus: 'ok' })),
     // The pino LogFn type only takes a bare vi.fn() under contextual typing;
     // the cast is the repo's pattern for a faked logger (mcp/tools.test.ts).
     logger: {
@@ -424,5 +435,114 @@ describe('runLibraryIdentify', () => {
     );
     // Three folders, not three files, end the run.
     expect(summary).toMatchObject({ processed: 5, waiting: 5, endedReason: 'unreachable' });
+  });
+
+  it('routes book files to the book rules and builds their evidence (#643)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'Frank Herbert/Dune (1965)/Dune - Frank Herbert.epub', { module: 'books' }),
+    ]);
+    const seen: BookFileEvidence[] = [];
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        bookIdentify: async (evidence) => {
+          seen.push(evidence);
+          return { outcome: 'linked', bookId: 'book-1', created: true };
+        },
+        readBook: async () => ({
+          sidecar: null,
+          file: {
+            title: 'Dune',
+            authors: ['Frank Herbert'],
+            isbn10: null,
+            isbn13: '9780441013593',
+            language: 'en',
+            series: null,
+            publisher: null,
+            year: 1965,
+            source: 'opf',
+          },
+          fileStatus: 'ok',
+        }),
+      }),
+    );
+
+    // The reader's facts ride in the evidence as they are (#643): the
+    // rules merge them with the path, and the run records what they
+    // settle — the book born here counts like a movie's.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual({
+      fileId: 'lf-a',
+      filePath: 'Frank Herbert/Dune (1965)/Dune - Frank Herbert.epub',
+      absolutePath: `${ROOT}/Frank Herbert/Dune (1965)/Dune - Frank Herbert.epub`,
+      sidecar: null,
+      file: {
+        title: 'Dune',
+        authors: ['Frank Herbert'],
+        isbn10: null,
+        isbn13: '9780441013593',
+        language: 'en',
+        series: null,
+        publisher: null,
+        year: 1965,
+        source: 'opf',
+      },
+      fileStatus: 'ok',
+    });
+    expect(summary).toMatchObject({ processed: 1, linked: 1, created: 1 });
+    expect(states).toEqual([{ id: 'lf-a', state: 'identified', reason: null, candidates: null }]);
+  });
+
+  it('leaves the book file waiting when its container read cannot happen right now (#643)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'a.epub', { module: 'books' }),
+      fileRow('lf-b', 'b.epub', { module: 'books' }),
+    ]);
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        readBook: async (file) => {
+          if (file.path === 'a.epub') {
+            throw new MediaFileError('folder_unresponsive');
+          }
+          return { sidecar: null, file: null, fileStatus: 'ok' };
+        },
+        bookIdentify: async () => ({ outcome: 'linked', bookId: 'book-1', created: false }),
+      }),
+    );
+
+    // The folder did not answer: the read error is not "no details" — the
+    // file waits for the next run, and the run goes on past it (#687
+    // review's rule, the book reader's).
+    expect(summary).toMatchObject({ processed: 2, linked: 1, waiting: 1 });
+    expect(states).toEqual([{ id: 'lf-b', state: 'identified', reason: null, candidates: null }]);
+  });
+
+  it('records an unreadable book file with its reason and goes on (#643)', async () => {
+    const { store, states } = fakeStore([
+      fileRow('lf-a', 'a-bomb.epub', { module: 'books' }),
+      fileRow('lf-b', 'b.epub', { module: 'books' }),
+    ]);
+    const summary = await runLibraryIdentify(
+      depsFor(store, {
+        readBook: async (file) => ({
+          sidecar: null,
+          file: null,
+          fileStatus: file.path === 'a-bomb.epub' ? 'unreadable' : 'ok',
+        }),
+        bookIdentify: async (evidence) =>
+          evidence.fileStatus === 'unreadable'
+            ? { outcome: 'unidentified', reason: 'unreadable_file', candidates: [] }
+            : { outcome: 'linked', bookId: 'book-1', created: false },
+      }),
+    );
+
+    // One bad file is recorded with its reason code, and the scan goes on
+    // past it (#643). The reason is never re-tried — the store's pending
+    // only re-tries `no_tracked_match` — and an admin's removal resets the
+    // file to `new` (#521).
+    expect(summary).toMatchObject({ processed: 2, linked: 1, unidentified: 1 });
+    expect(states).toEqual([
+      { id: 'lf-a', state: 'unidentified', reason: 'unreadable_file', candidates: [] },
+      { id: 'lf-b', state: 'identified', reason: null, candidates: null },
+    ]);
   });
 });

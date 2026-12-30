@@ -1,0 +1,227 @@
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
+import { schema, type MediarrDb } from '@mediarr/db';
+import { createBooksAddStore } from '../add-store.js';
+import {
+  createBooksImportStore,
+  editionKeyIsFree,
+  type BookAuthorRow,
+  type BookEditionFileLinkWrite,
+  type BookRefByIsbn,
+  type BookRow,
+} from './store.js';
+
+/**
+ * The persistence surface books identification needs (M25, issue #643) on
+ * top of the import engine's (#175): the edition rows that have this file
+ * — including the ones the media server's sync wrote by path — and the
+ * provider-key lookups the add flows own (#219). Composed from the two
+ * existing stores, so every rule stays testable without a live Postgres,
+ * the way MovieIdentifyStore and TvIdentifyStore are.
+ */
+
+/** An edition row that has this file, by link or by path (#643 step 1). */
+export interface BookEditionFileRow {
+  id: string;
+  bookId: string;
+  libraryFileId: string | null;
+  /** The row's file path — absolute, the convention every writer uses. */
+  filePath: string | null;
+}
+
+export interface BookIdentifyStore {
+  /**
+   * The editions that have this file (#643 step 1): one that points at the
+   * library_files row, or one with no link that carries the file's ABSOLUTE
+   * path — a row the media server's sync wrote (the sync never links files,
+   * and a relative path only identifies a file together with its root
+   * folder — the movies rule, #687 review). A file-linked row comes first;
+   * a path match after it, ordered so the pick is deterministic.
+   */
+  editionsOfFile(query: {
+    libraryFileId: string;
+    absolutePath: string;
+  }): Promise<BookEditionFileRow[]>;
+  /**
+   * Puts a file link on an unlinked edition row (#643 step 1): the row's
+   * book and media-item link stay — the sync's attribution outranks a
+   * guess, and identification only records which file is the edition's.
+   * The file's ISBNs fill what the row lacks (set-when-null), and the
+   * edition key rides only when no other row holds it (#596). The row must
+   * still be unlinked: a link that came in meanwhile is someone else's
+   * answer. Resolves false when it did.
+   */
+  adoptEditionFile(write: {
+    editionId: string;
+    libraryFileId: string;
+    isbn10: string | null;
+    isbn13: string | null;
+    editionKey: string | null;
+  }): Promise<boolean>;
+  /**
+   * The author with this exact name, or else the only one that reads like
+   * it in a path (#175), or else the only one its fold names (#643 review:
+   * dot, spacing and "Last, First" differences are one author).
+   */
+  findAuthorByName(name: string): Promise<BookAuthorRow | null>;
+  createAuthor(row: { name: string }): Promise<BookAuthorRow>;
+  /** All title matches under one author, exact ones or else those that read like this in a path (#175). */
+  findBooksByTitle(authorId: string, title: string): Promise<BookRow[]>;
+  createBook(row: { authorId: string; title: string; year: number | null }): Promise<BookRow>;
+  /** Distinct books tracked under an ISBN (either column), with their author (#175). */
+  findBookRefsByIsbn(isbn13: string | null, isbn10: string | null): Promise<BookRefByIsbn[]>;
+  /** The tracked author holding a provider key (#219), if any. */
+  findAuthorByKey(authorKey: string): Promise<{ id: string } | null>;
+  /** The tracked book holding a provider key (#219), if any. */
+  findBookByWorkKey(workKey: string): Promise<{ id: string } | null>;
+  /** The edition holding an OpenLibrary key (#643): keys are unique. */
+  findEditionByEditionKey(editionKey: string): Promise<{ id: string; bookId: string } | null>;
+  /** Gives an author its provider key, only when it has none (#219). */
+  backfillAuthorKey(authorId: string, authorKey: string): Promise<boolean>;
+  /** Gives a book its work key, only when it has none (#219). */
+  backfillBookWorkKey(bookId: string, workKey: string): Promise<boolean>;
+  /** Inserts or refreshes the edition row a file owns (#639, extended by #643). */
+  linkEditionFile(write: BookEditionFileLinkWrite): Promise<boolean>;
+}
+
+/**
+ * An author name folded to its identity (#643 review): lowercased, dots
+ * turned into spaces, whitespace collapsed, and a "Last, First" spelling
+ * turned around — "J.R.R. Tolkien", "J. R. R. Tolkien" and "Tolkien,
+ * J.R.R." all fold to "j r r tolkien". Exported for the tests: the fold
+ * is the rule, and the rule is tested on its own.
+ */
+export function foldAuthorName(name: string): string {
+  const spaced = name.replaceAll('.', ' ').replaceAll(/\s+/g, ' ').trim();
+  const comma = spaced.indexOf(',');
+  if (comma !== -1) {
+    const last = spaced.slice(0, comma).trim();
+    const first = spaced.slice(comma + 1).trim();
+    if (last !== '' && first !== '') {
+      return `${first} ${last}`.toLowerCase();
+    }
+  }
+  return spaced.toLowerCase();
+}
+
+export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {
+  const importStore = createBooksImportStore(db);
+  const addStore = createBooksAddStore(db);
+  return {
+    async editionsOfFile({ libraryFileId, absolutePath }) {
+      const rows = await db
+        .select({
+          id: schema.bookEditions.id,
+          bookId: schema.bookEditions.bookId,
+          libraryFileId: schema.bookEditions.libraryFileId,
+          filePath: schema.bookEditions.filePath,
+        })
+        .from(schema.bookEditions)
+        .where(
+          or(
+            eq(schema.bookEditions.libraryFileId, libraryFileId),
+            and(
+              isNull(schema.bookEditions.libraryFileId),
+              eq(schema.bookEditions.filePath, absolutePath),
+            ),
+          ),
+        )
+        // A file-linked row first — it is the file's own answer — then the
+        // path matches, ordered so the pick is deterministic.
+        .orderBy(sql`${schema.bookEditions.libraryFileId} is null`, asc(schema.bookEditions.id))
+        .limit(2);
+      return rows;
+    },
+
+    async adoptEditionFile(write) {
+      // #643 step 1: the sync's row takes the file link. The book, the
+      // media-item link and the add date stay — the sync's attribution
+      // outranks a guess; the file's ISBNs fill what the row lacks
+      // (set-when-null), and the edition key rides only when no other row
+      // holds it (#596). The WHERE is the guard: a row that gained a link
+      // meanwhile is someone else's answer, and this is a no-op.
+      const keyFree = await editionKeyIsFree(db, write.editionKey, write.editionId);
+      const updated = await db
+        .update(schema.bookEditions)
+        .set({
+          libraryFileId: write.libraryFileId,
+          isbn10: sql`coalesce(${schema.bookEditions.isbn10}, ${write.isbn10})`,
+          isbn13: sql`coalesce(${schema.bookEditions.isbn13}, ${write.isbn13})`,
+          ...(keyFree
+            ? {
+                editionKey: sql`coalesce(${schema.bookEditions.editionKey}, ${write.editionKey})`,
+              }
+            : {}),
+        })
+        .where(
+          and(
+            eq(schema.bookEditions.id, write.editionId),
+            isNull(schema.bookEditions.libraryFileId),
+          ),
+        )
+        .returning({ id: schema.bookEditions.id });
+      return updated.length > 0;
+    },
+
+    async findAuthorByName(name) {
+      const exact = await importStore.findAuthorByName(name);
+      if (exact !== null) {
+        return exact;
+      }
+      // The folded comparison (#643 review): "J.R.R. Tolkien", "J. R. R.
+      // Tolkien" and "Tolkien, J.R.R." are one author — the exact name and
+      // the placed-name layer both miss a spelling difference the fold
+      // erases. One folded match wins; a tie stays null, never a coin flip.
+      const rows = await db
+        .select({ id: schema.bookAuthors.id, name: schema.bookAuthors.name })
+        .from(schema.bookAuthors);
+      const folded = foldAuthorName(name);
+      const matches = rows.filter((row) => foldAuthorName(row.name) === folded);
+      return matches.length === 1 ? (matches[0] ?? null) : null;
+    },
+
+    createAuthor(row) {
+      return importStore.createAuthor(row);
+    },
+
+    findBooksByTitle(authorId, title) {
+      return importStore.findBooksByTitle(authorId, title);
+    },
+
+    createBook(row) {
+      return importStore.createBook(row);
+    },
+
+    findBookRefsByIsbn(isbn13, isbn10) {
+      return importStore.findBookRefsByIsbn(isbn13, isbn10);
+    },
+
+    findAuthorByKey(authorKey) {
+      return addStore.findAuthorByKey(authorKey);
+    },
+
+    findBookByWorkKey(workKey) {
+      return addStore.findBookByWorkKey(workKey);
+    },
+
+    async findEditionByEditionKey(editionKey) {
+      const [row] = await db
+        .select({ id: schema.bookEditions.id, bookId: schema.bookEditions.bookId })
+        .from(schema.bookEditions)
+        .where(eq(schema.bookEditions.editionKey, editionKey))
+        .limit(1);
+      return row ?? null;
+    },
+
+    backfillAuthorKey(authorId, authorKey) {
+      return addStore.backfillAuthorKey(authorId, authorKey);
+    },
+
+    backfillBookWorkKey(bookId, workKey) {
+      return addStore.backfillBookWorkKey(bookId, workKey);
+    },
+
+    linkEditionFile(write) {
+      return importStore.linkEditionFile(write);
+    },
+  };
+}

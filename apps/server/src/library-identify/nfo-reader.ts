@@ -43,9 +43,10 @@ export type ReadNfo = (file: PendingFileRow) => Promise<MovieNfoFacts | null>;
  * folder did not answer, the folder is busy, or the read itself failed —
  * all of them may succeed on the next run, and identifying the file by its
  * name meanwhile would never be corrected. The rest (absent, not a file,
- * not readable, outside the root) mean the file simply has no NFO.
+ * not readable, outside the root) mean the file simply has no NFO. Exported
+ * (#643): the book reader waits on the same codes for the same reason.
  */
-const WAITING_READ_CODES: ReadonlySet<MediaFileErrorCode> = new Set([
+export const WAITING_READ_CODES: ReadonlySet<MediaFileErrorCode> = new Set([
   'folder_unresponsive',
   'folder_busy',
   'file_io_error',
