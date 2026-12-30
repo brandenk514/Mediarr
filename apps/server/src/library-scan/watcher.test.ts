@@ -73,6 +73,44 @@ function fakeWatchDirectory() {
   return { watches, closedDirs, factory };
 }
 
+/**
+ * fs.watch on macOS, as far as the watcher can tell: all watches share one
+ * stream of changes, and opening or closing any of them starts the stream
+ * again "from now", so the changes on their way at that moment reach no watch
+ * at all. A change stays on its way until the test delivers it.
+ */
+function fakeSharedStream() {
+  const open = new Map<object, { dir: string; tree: boolean; onEvent: (name: string) => void }>();
+  let onTheWay: string[] = [];
+  const factory: DirectoryWatchFactory = (dir, onEvent, _onError, wholeTree) => {
+    const key = {};
+    open.set(key, { dir, tree: wholeTree === true, onEvent });
+    onTheWay = [];
+    return {
+      close: () => {
+        open.delete(key);
+        onTheWay = [];
+      },
+    };
+  };
+  return {
+    factory,
+    openDirs: () => [...open.values()].map((watch) => watch.dir),
+    change(path: string): void {
+      onTheWay.push(path);
+    },
+    deliver(): void {
+      for (const path of onTheWay.splice(0)) {
+        for (const watch of [...open.values()]) {
+          if (!path.startsWith(`${watch.dir}/`)) continue;
+          const name = path.slice(watch.dir.length + 1);
+          if (watch.tree || !name.includes('/')) watch.onEvent(name);
+        }
+      }
+    },
+  };
+}
+
 const openWatchers: LibraryFolderWatcher[] = [];
 const tempRoots: string[] = [];
 
@@ -119,6 +157,8 @@ async function harness(
     watchesStartLate?: boolean;
     /** Runs after the drive answered, before the watcher hears of it. */
     afterAnswer?: () => Promise<void>;
+    /** Replaces the fake fs.watch; it is then asked for whole trees. */
+    treeWatch?: DirectoryWatchFactory;
   } = {},
 ) {
   const { watches, closedDirs, factory } = fakeWatchDirectory();
@@ -151,7 +191,8 @@ async function harness(
     rootFolders,
     trigger,
     logger,
-    ...(options.realWatch === true ? {} : { watchDirectory: factory }),
+    ...(options.realWatch === true ? {} : { watchDirectory: options.treeWatch ?? factory }),
+    ...(options.treeWatch === undefined ? {} : { watchesWholeTree: true }),
     quietMs: options.quietMs ?? 25,
     ...(options.watchesStartLate === undefined
       ? {}
@@ -658,6 +699,121 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.watches.get(join(dir, 'Show', 'Season 02'))?.emit('Show - S02E01.mkv');
     await settle();
     expect(h.trigger.scanFolder).toHaveBeenLastCalledWith(ROOT_ID, 'Show/Season 02');
+  });
+
+  it('does not take a folder it cannot list a second time for an emptied one', async () => {
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show', 'Season 01'), { recursive: true });
+    let unreadable = false;
+    const h = await harness({
+      watchesStartLate: true,
+      afterAnswer: async () => {
+        if (unreadable) throw errno('EIO');
+      },
+    });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    unreadable = true;
+    await settle();
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+  });
+
+  describe('when every new watch loses the changes on their way (macOS)', () => {
+    async function onSharedStream(folders: string[], options: { late?: boolean } = {}) {
+      const dir = await tempTree();
+      for (const folder of folders) await mkdir(join(dir, folder), { recursive: true });
+      const stream = fakeSharedStream();
+      const h = await harness({
+        treeWatch: stream.factory,
+        ...(options.late === true ? { watchesStartLate: true } : {}),
+      });
+      h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+      await h.watcher.setEnabled(true);
+      return { dir, stream, h };
+    }
+
+    it('notices a change below a folder that was just renamed', async () => {
+      const { dir, stream, h } = await onSharedStream(['Show/Season 01']);
+      await rename(join(dir, 'Show'), join(dir, 'Show (2)'));
+      const episode = join(dir, 'Show (2)', 'Season 01', 'e02.mkv');
+      await writeFile(episode, 'x');
+      stream.change(join(dir, 'Show'));
+      stream.change(join(dir, 'Show (2)'));
+      stream.deliver();
+      // On its way while the watcher turns to the new folder.
+      stream.change(episode);
+      await settle();
+      stream.deliver();
+      await settle();
+      expect(h.trigger.scan).toHaveBeenCalledWith(ROOT_ID);
+      expect(h.trigger.scanFolder.mock.calls).toEqual([
+        [ROOT_ID, 'Show (2)'],
+        [ROOT_ID, 'Show (2)/Season 01'],
+      ]);
+    });
+
+    it('notices a change in a folder watched all along while another folder appears', async () => {
+      const { dir, stream, h } = await onSharedStream(['Old Show/Season 01']);
+      await mkdir(join(dir, 'New Show', 'Season 01'), { recursive: true });
+      stream.change(join(dir, 'New Show'));
+      stream.deliver();
+      stream.change(join(dir, 'Old Show', 'Season 01', 'e02.mkv'));
+      await settle();
+      stream.deliver();
+      await settle();
+      expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Old Show/Season 01');
+      expect(stream.openDirs()).toEqual([dir]);
+    });
+
+    it('leaves out the changes inside a folder a scan skips', async () => {
+      const { dir, stream, h } = await onSharedStream(['Show/Extras', '#recycle']);
+      stream.change(join(dir, 'Show', 'Extras', 'clip.mkv'));
+      stream.change(join(dir, '#recycle', 'old.mkv'));
+      stream.deliver();
+      await settle();
+      expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+      expect(h.trigger.scan).not.toHaveBeenCalled();
+    });
+
+    it('watches what a folder gained while it had another name', async () => {
+      const { dir, stream, h } = await onSharedStream(['Show/Season 01']);
+      // Renamed and back: the folder watched before, with one more in it.
+      await rename(join(dir, 'Show'), join(dir, 'Away'));
+      await mkdir(join(dir, 'Away', 'Season 02'));
+      await rename(join(dir, 'Away'), join(dir, 'Show'));
+      stream.change(join(dir, 'Away'));
+      stream.change(join(dir, 'Show'));
+      stream.deliver();
+      await settle();
+      stream.change(join(dir, 'Show', 'Season 02', 'e01.mkv'));
+      stream.deliver();
+      await settle();
+      expect(h.trigger.scanFolder).toHaveBeenLastCalledWith(ROOT_ID, 'Show/Season 02');
+    });
+
+    it('forgets a folder that is gone, and watches the root folder again after a remount', async () => {
+      const { dir, stream, h } = await onSharedStream(['Show/Season 01'], { late: true });
+      await rm(join(dir, 'Show'), { recursive: true });
+      stream.change(join(dir, 'Show'));
+      stream.deliver();
+      await settle();
+      await settle();
+      expect(h.trigger.scan).toHaveBeenCalledOnce();
+      stream.change(join(dir, 'Show', 'Season 01', 'late.mkv'));
+      stream.deliver();
+      await settle();
+      expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+      await rename(dir, `${dir}-old`);
+      tempRoots.push(`${dir}-old`);
+      await mkdir(join(dir, 'Film'), { recursive: true });
+      await h.watcher.sync();
+      expect(stream.openDirs()).toEqual([dir]);
+      stream.change(join(dir, 'Film', 'film.mkv'));
+      stream.deliver();
+      await settle();
+      expect(h.trigger.scanFolder).toHaveBeenLastCalledWith(ROOT_ID, 'Film');
+    });
   });
 
   it('finds a file that landed before the watch of its new folder was running', async () => {
