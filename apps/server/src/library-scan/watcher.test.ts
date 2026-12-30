@@ -104,9 +104,9 @@ async function harness(
      * one cannot show a dead watch, and the review asked for real folders
      * and the real fs.watch. */
     realWatch?: boolean;
+    watchesStartLate?: boolean;
     /** Runs after the drive answered, before the watcher hears of it. */
     afterAnswer?: () => Promise<void>;
-    watchesStartLate?: boolean;
   } = {},
 ) {
   const { watches, closedDirs, factory } = fakeWatchDirectory();
@@ -733,6 +733,19 @@ describe('createLibraryFolderWatcher (#647)', () => {
     });
   });
 
+  it('finds a rename that happened before the watch above it was running', async () => {
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Show'));
+    const h = await harness({ watchesStartLate: true });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    await rename(join(dir, 'Show'), join(dir, 'Show (2)'));
+    await waitFor(() => h.trigger.scan.mock.calls.length > 0);
+    // The new name has its own scan; the old one needs the root folder's.
+    expect(h.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Show (2)']]);
+    expect(h.trigger.scan.mock.calls).toEqual([[ROOT_ID]]);
+  });
+
   it('does not scan again for a file whose change was named', async () => {
     const dir = await tempTree();
     await mkdir(join(dir, 'Show'));
@@ -742,8 +755,15 @@ describe('createLibraryFolderWatcher (#647)', () => {
     await writeFile(join(dir, 'Show', 'e01.mkv'), 'x');
     h.watches.get(join(dir, 'Show'))?.emit('e01.mkv');
     await settle();
+    // Nor for its removal.
+    await rm(join(dir, 'Show', 'e01.mkv'));
+    h.watches.get(join(dir, 'Show'))?.emit('e01.mkv');
     await settle();
-    expect(h.trigger.scanFolder.mock.calls).toEqual([[ROOT_ID, 'Show']]);
+    await settle();
+    expect(h.trigger.scanFolder.mock.calls).toEqual([
+      [ROOT_ID, 'Show'],
+      [ROOT_ID, 'Show'],
+    ]);
   });
 
   it('keeps a folder of the import out of the scans when its change was lost', async () => {
