@@ -1366,7 +1366,16 @@ export type TvSeriesSummaryDto = z.infer<typeof TV_SERIES_SUMMARY_DTO>;
 /** One season's episodes in display order (issue #590). */
 export const TV_SERIES_SEASON_DTO = z.object({
   seasonNumber: z.number(),
-  episodes: z.array(TV_SERIES_DETAIL_EPISODE_DTO.extend({ state: TV_EPISODE_STATE })),
+  episodes: z.array(
+    TV_SERIES_DETAIL_EPISODE_DTO.extend({
+      state: TV_EPISODE_STATE,
+      /**
+       * Whether a player of Mediarr can open it. An episode can be `inLibrary`
+       * without that, when only the media server has its file.
+       */
+      canPlay: z.boolean(),
+    }),
+  ),
 });
 export type TvSeriesSeasonDto = z.infer<typeof TV_SERIES_SEASON_DTO>;
 export type TvSeriesSeasonEpisodeDto = TvSeriesSeasonDto['episodes'][number];

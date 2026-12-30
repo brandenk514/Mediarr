@@ -564,6 +564,7 @@
     "mute": "Mute",
     "next": "Next episode",
     "nextStarts": "Starts when this one ends.",
+    "noFile": "Not in Mediarr's media folders",
     "nowPlaying": "Playing now",
     "pause": "Pause",
     "play": "Play",

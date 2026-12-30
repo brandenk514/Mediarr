@@ -30,6 +30,11 @@ export interface VideoStart {
   isPlaying?: boolean;
   /** For a track; other titles go on where the user stopped. */
   positionMs?: number;
+  /**
+   * `released` of the player that had the video before. Its conversion counts
+   * until it has ended, and the server may not have room for another one (#612).
+   */
+  before?: Promise<void>;
 }
 
 export type VideoPhase =
@@ -71,6 +76,8 @@ export interface VideoPlayer {
   retry(): void;
   /** Stops everything. The promise settles once the position is saved, or can't be. */
   close(): Promise<void>;
+  /** After `close`: settles once the server has ended every session of this player. */
+  released(): Promise<void>;
 }
 
 const SAVE_EVERY_MS = 10_000;
@@ -118,8 +125,13 @@ export function createVideoPlayer(
   let session: PlaybackSessionDto | null = null;
   /** One that the next session takes the place of. */
   let oldSessionId: string | null = null;
-  /** Settles once the server has answered the last request for a session. */
-  let starting: Promise<unknown> = Promise.resolve();
+  /**
+   * Settles once the server has answered the last request for a session, and has
+   * ended that one if it came too late.
+   */
+  let starting: Promise<unknown> = start.before ?? Promise.resolve();
+  /** Settles once the server has ended the session that was there on closing. */
+  let ending: Promise<unknown> = Promise.resolve();
   /** Takes the stream out of the video. */
   let detach = () => {};
   let maxHeight = storedMaxHeight();
@@ -161,12 +173,17 @@ export function createVideoPlayer(
     session = null;
   }
 
-  function endSession(): void {
+  /** It ends by itself when this does not arrive. */
+  function end(id: string): Promise<void> {
+    return api.endPlayback(id).catch(() => undefined);
+  }
+
+  async function endSession(): Promise<void> {
     retireSession();
     if (oldSessionId === null) return;
-    // It ends by itself when this does not arrive.
-    api.endPlayback(oldSessionId).catch(() => undefined);
+    const id = oldSessionId;
     oldSessionId = null;
+    await end(id);
   }
 
   function save(): Promise<void> {
@@ -206,7 +223,7 @@ export function createVideoPlayer(
 
   function fail(error: unknown): void {
     window.clearTimeout(stallTimer);
-    endSession();
+    void endSession();
     change({ phase: 'failed', isWaiting: false, error });
     // It would go on behind the message with what it has loaded.
     unload();
@@ -261,17 +278,21 @@ export function createVideoPlayer(
       if (isOutdated()) return;
       const askedMs = state.positionMs;
       const request = startSession();
-      const answered = request.catch(() => undefined);
+      const answered = request.then(
+        ({ id }) => (isClosed ? end(id) : undefined),
+        () => undefined,
+      );
       starting = answered;
       const started = await request;
-      if (isClosed || wasLeft) {
-        api.endPlayback(started.id).catch(() => undefined);
+      if (isClosed) return;
+      if (wasLeft) {
+        void end(started.id);
         return;
       }
       if (isOutdated()) {
         // Unless the next request went out already, it can tell the server.
         if (starting === answered) oldSessionId = started.id;
-        else api.endPlayback(started.id).catch(() => undefined);
+        else void end(started.id);
         return;
       }
       session = started;
@@ -551,7 +572,7 @@ export function createVideoPlayer(
         wasLeft = true;
         // An answer that is still on its way belongs to the page that was left.
         attempt += 1;
-        endSession();
+        void endSession();
       },
     ],
     [
@@ -635,11 +656,14 @@ export function createVideoPlayer(
       window.clearTimeout(patienceTimer);
       for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
       release(pause);
-      endSession();
+      ending = endSession();
       unload();
       await Promise.all([save(), saving]);
       // Once more, in case one of them did not arrive.
       await save();
+    },
+    async released() {
+      await Promise.all([starting, ending]);
     },
   };
 }

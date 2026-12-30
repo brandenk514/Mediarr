@@ -112,6 +112,7 @@ function episode(
     hasFile: true,
     quality: null,
     state: 'inLibrary',
+    canPlay: true,
     ...overrides,
   };
 }
@@ -133,8 +134,9 @@ function progress(
   };
 }
 
-function renderDetail() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderDetail(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const onUnknown = vi.fn();
   render(
     <QueryClientProvider client={queryClient}>
@@ -368,6 +370,31 @@ describe('the Episodes tab (#590)', () => {
     await user.click(screen.getByRole('button', { name: 'Show earlier episodes' }));
     expect(episodeRows()).toHaveLength(39);
     expect(episodeRows()[0]).toHaveFocus();
+  });
+
+  it('opens where the user is now, not where an old answer has them (#612)', async () => {
+    const seasons = [1, 2, 3].map((seasonNumber) => ({ seasonNumber, episodes: 1, missing: 0 }));
+    vi.mocked(api.tvSeriesSummary).mockResolvedValue(detailFixture({ seasons, newestSeason: 3 }));
+    const at = (seasonNumber: number) =>
+      episode('1', { episodeId: `s${seasonNumber}`, title: `Of season ${seasonNumber}`, seasonNumber });
+    vi.mocked(api.tvSeriesSeason).mockImplementation(async (_id, number) => season(number, [at(number)]));
+    vi.mocked(api.seriesProgress).mockResolvedValue(progress(at(2)));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(['tv', 'series', 'series-1'], detailFixture({ seasons, newestSeason: 3 }));
+    queryClient.setQueryData(['progress', 'series', 'series-1'], progress(at(1)));
+    // As after an episode that was started from Home.
+    await queryClient.invalidateQueries({ queryKey: ['progress'] });
+    renderDetail(queryClient);
+
+    await screen.findByText('Of season 2');
+    expect(screen.getByRole('combobox', { name: 'Season' })).toHaveDisplayValue('Season 2');
+    expect(api.tvSeriesSeason).not.toHaveBeenCalledWith('series-1', 1);
+  });
+
+  it('opens on the newest season when nobody can say where the user is (#612)', async () => {
+    vi.mocked(api.seriesProgress).mockRejectedValue(new ApiError(500, { error: 'internal' }));
+    renderDetail();
+    expect(await screen.findByText('Title 1')).toBeInTheDocument();
   });
 
   it('marks a season as played, and stays on it (#612)', async () => {

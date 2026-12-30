@@ -109,7 +109,9 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   after a lost connection. It stays open from one episode to the next (#612), and
   with it full screen, speed and other choices kept in its state; what belongs to
   one title goes by the title's id. `nextEpisode` of `playback/store.ts` says what
-  comes next. Link to the player with `PlayLink`. Every player calls
+  comes next. Each title gets a `createVideoPlayer` of its own, which waits for
+  `released` of the one before, whose conversion takes up room until then.
+  Link to the player with `PlayLink`. Every player calls
   `takeOver` of `lib/now-playing.ts` when it starts, so that only one plays.
 - **Music player (#613)**: `lib/audio-player.ts` is the queue. It plays each item
   with `createVideoPlayer` and loads the next one ahead in a second `<audio>`.

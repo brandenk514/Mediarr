@@ -673,6 +673,7 @@ describe('a series in parts (issue #590)', () => {
         filePath: null,
         quality: null,
         missing: false,
+        canPlay: false,
       },
     ]);
     const store = fakeSeriesStore({ listSeasonEpisodes });
@@ -682,7 +683,7 @@ describe('a series in parts (issue #590)', () => {
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toMatchObject({
       seasonNumber: 2024,
-      episodes: [{ episodeId: 'ep-1', state: 'notAired' }],
+      episodes: [{ episodeId: 'ep-1', state: 'notAired', canPlay: false }],
     });
     expect(listSeasonEpisodes).toHaveBeenCalledWith(SERIES_UUID, 2024, expect.any(Date));
   });

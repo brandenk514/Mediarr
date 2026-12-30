@@ -23,6 +23,7 @@ export function useSeek(
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return {
     shownMs: Math.min(draggedMs ?? positionMs, durationMs || Infinity),
+    isDragged: draggedMs !== null,
     moveTo(ms: number) {
       const target = Math.min(Math.max(ms, 0), durationMs);
       setDraggedMs(target);
