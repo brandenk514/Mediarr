@@ -5,23 +5,34 @@
  * backfills, a media server's row adopted by path — so this needs
  * TEST_DATABASE_URL, as in CI.
  *
- * The file reader is a stand-in too: reading EPUB and PDF bytes is
+ * The file reader is a stand-in by default: reading EPUB and PDF bytes is
  * book-reader's job, covered with its own fake access (book-reader.test.ts),
  * and the containers' limits — a zip bomb, a damaged EPUB, a PDF with a
  * useless title — are reading/zip.ts and reading/pdf.ts's, covered there too.
- * This file feeds the rules what a reader would have found and exercises the
+ * These tests feed the rules what a reader would have found and exercise the
  * store's SQL and the matching, where the issue's acceptance points live: a
  * bad file recorded with a reason while the scan goes on, two formats of one
  * book becoming one book with two editions, and a library synced from a media
  * server ending with the same books and no duplicates.
+ *
+ * The last section runs the real thing (#707 follow-up, per #621's "run it
+ * for real" rule): the real reader over files written to a temp folder and
+ * the real store's stem check over real rows — a test with files on disk for
+ * each of the review's points 1 to 4.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+/* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 import {
   BooksMetadataError,
   createBookIdentifyStore,
+  foldAuthorName,
   identifyBookFile,
+  MAX_PDF_SCAN_WINDOW_BYTES,
   type BookFileDetails,
   type BooksMetadataProvider,
 } from '@mediarr/module-books';
@@ -34,9 +45,10 @@ import {
 } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
-import type { BookReadResult, ReadBook } from './book-reader.js';
+import { createBookReader, type BookReadResult, type ReadBook } from './book-reader.js';
 import { runLibraryIdentify } from './job.js';
 import { createLibraryIdentifyStore } from './store.js';
+import { buildEpub, diskAccess, enc, packageOpf, sidecarOpf } from './test-book-files.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -115,7 +127,9 @@ function toEditionMetadata(row: CatalogEdition): BookEditionMetadata {
  * real client answers — a miss is `not_found`, which the rules read as "no
  * answer, go on". Search parses the title and author qualifiers the rules
  * build and returns the catalog's works under them, folded the same way the
- * clear-match rule folds, so a match here is a match there. The lookups the
+ * clear-match rule folds — titles with the title fold, authors with
+ * foldAuthorName (#707 second review, point 2): the provider's own index
+ * reads "Herbert, Frank" as one name, as the rule now does. The lookups the
  * identification never calls are present but empty, as the interface asks.
  */
 function openlibrary(): BooksMetadataProvider {
@@ -127,14 +141,14 @@ function openlibrary(): BooksMetadataProvider {
         return [];
       }
       const foldedTitle = foldTitle(title);
-      const foldedAuthor = foldTitle(author);
+      const foldedAuthor = foldAuthorName(author);
       const seen = new Set<string>();
       const hits: BookMetadataSearchHit[] = [];
       for (const row of CATALOG) {
         if (
           seen.has(row.workKey) ||
           foldTitle(row.title) !== foldedTitle ||
-          foldTitle(row.authorName) !== foldedAuthor
+          foldAuthorName(row.authorName) !== foldedAuthor
         ) {
           continue;
         }
@@ -272,11 +286,22 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
     return row!.id;
   }
 
-  function run(reads: Map<string, BookReadResult> = new Map()) {
+  /**
+   * One full run. The reads default to the stand-in reader — the rules'
+   * answers, which is what most of these tests pin; `reader` swaps in the
+   * real one over real files (#707 follow-up's on-disk tests), and
+   * `provider` swaps the stand-in OpenLibrary for a variant (#707 point
+   * 3's outage).
+   */
+  function run(
+    reads: Map<string, BookReadResult> = new Map(),
+    reader: ReadBook | null = null,
+    provider: BooksMetadataProvider = openlibrary(),
+  ) {
     const books = createBookIdentifyStore(database.db);
-    const provider = openlibrary();
-    const readBook: ReadBook = async (file) =>
-      reads.get(file.path) ?? { sidecar: null, file: null, fileStatus: 'ok' };
+    const readBook: ReadBook =
+      reader ??
+      (async (file) => reads.get(file.path) ?? { sidecar: null, file: null, fileStatus: 'ok' });
     return runLibraryIdentify({
       store: createLibraryIdentifyStore(database.db),
       movieIdentify: () => Promise.reject(new Error('no movies here')),
@@ -506,5 +531,158 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
     );
     expect(summary).toMatchObject({ unidentified: 1, linked: 0 });
     expect(await result()).toEqual({ 'Nobody/Nonexistent.epub': 'no_clear_match' });
+  });
+
+  describe('real files on disk (#707 follow-up)', () => {
+    // The review's ask (#707 second review): a test with files on disk for
+    // each of its points 1 to 4 — the real reader over real files, the real
+    // store's stem check over real rows, the real rules over all of it
+    // (#621's "run it for real": the files on disk are the files the
+    // review named).
+
+    /** A PDF the authoring tool misnamed — the title and author that name nothing (#643 review). */
+    const PDF_TOOL_NAMES =
+      '%PDF-1.4\n1 0 obj\n<< /Title (dune_final) /Author (Administrator) >>\nendobj\n' +
+      'trailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n0\n%%EOF\n';
+
+    /**
+     * A PDF saved for fast web view (#707 second review, point 4): the
+     * /Info-naming trailer sits at the file's START, and the file is
+     * beyond one scan window — the tail window holds a cross-reference
+     * that names no /Info, and only the head window answers for the title.
+     */
+    function linearizedPdf(title: string, author: string): Uint8Array {
+      const head =
+        `%PDF-1.4\n1 0 obj\n<< /Title (${title}) /Author (${author}) >>\nendobj\n` +
+        'trailer\n<< /Size 2 /Info 1 0 R >>\n';
+      const tail = 'xref\ntrailer\n<< /Size 2 >>\nstartxref\n0\n%%EOF\n';
+      const total = MAX_PDF_SCAN_WINDOW_BYTES + 65_536;
+      const bytes = new Uint8Array(total);
+      const headBytes = enc(head);
+      const tailBytes = enc(tail);
+      bytes.set(headBytes, 0);
+      // Padding that carries no keyword: the windows' scans find nothing in it.
+      bytes.fill(0x20, headBytes.byteLength, total - tailBytes.byteLength);
+      bytes.set(tailBytes, total - tailBytes.byteLength);
+      return bytes;
+    }
+
+    /** The stand-in that goes down after its first search — the outage (#707 point 3). */
+    function outageAfterFirstSearch(provider: BooksMetadataProvider): BooksMetadataProvider {
+      let searches = 0;
+      return {
+        ...provider,
+        async searchBooks(query) {
+          searches += 1;
+          if (searches > 1) {
+            throw new BooksMetadataError('unreachable');
+          }
+          return provider.searchBooks(query);
+        },
+      };
+    }
+
+    let dir: string;
+
+    beforeEach(async () => {
+      dir = await mkdtemp(path.join(tmpdir(), 'mediarr-books-disk-'));
+    });
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    /** The real reader: real files through the real access shape, the real store's stem check. */
+    function diskReader(): ReadBook {
+      return createBookReader({
+        access: diskAccess(dir, '/media/books'),
+        logger,
+        store: createLibraryIdentifyStore(database.db),
+      });
+    }
+
+    it('makes several formats of one book one book, the metadata.opf speaking (#707 point 1)', async () => {
+      // #707 second review, point 1: Calibre keeps every format of a book
+      // in one folder — Dune.epub beside Dune.mobi is one book, and the
+      // shared metadata.opf speaks for it. The store's stem check answers
+      // "one book" over the real rows (store.test.ts); the real reader
+      // reads the sidecar over real files; both formats land on one book.
+      await mkdir(path.join(dir, 'Herbert'), { recursive: true });
+      await writeFile(
+        path.join(dir, 'Herbert', 'Dune.epub'),
+        buildEpub(packageOpf('Dune', 'Frank Herbert', '978-0441013593')),
+      );
+      await writeFile(path.join(dir, 'Herbert', 'Dune.mobi'), enc('MOBI'));
+      await writeFile(
+        path.join(dir, 'Herbert', 'metadata.opf'),
+        enc(sidecarOpf('Dune', 'Frank Herbert')),
+      );
+      await add(['Herbert/Dune.epub', 'Herbert/Dune.mobi']);
+      const summary = await run(new Map(), diskReader());
+      expect(summary).toMatchObject({ linked: 2, created: 1 });
+      expect(await result()).toEqual({
+        'Herbert/Dune.epub': 'Frank Herbert/Dune[OL11111M] epub',
+        'Herbert/Dune.mobi': 'Frank Herbert/Dune[OL11111W] mobi',
+      });
+      // One author, one book — the two formats are two editions of it.
+      expect(await database.db.select().from(bookAuthors)).toHaveLength(1);
+      expect(await database.db.select().from(bookBooks)).toHaveLength(1);
+      expect(await database.db.select().from(bookEditions)).toHaveLength(2);
+    });
+
+    it('matches an author the package document spells "Last, First" (#707 point 2)', async () => {
+      // #707 second review, point 2: an EPUB whose package document reads
+      // dc:creator "Herbert, Frank" matched nothing without an ISBN — the
+      // fold that reads the comma is foldAuthorName, and a title fold
+      // reads the two names apart. The library tracks the author already;
+      // the claim reaches him through the search's fold, and the book is
+      // born under the tracked name — no second author.
+      const authorId = await seedAuthor('Frank Herbert');
+      await mkdir(path.join(dir, 'Herbert'), { recursive: true });
+      await writeFile(
+        path.join(dir, 'Herbert', 'Dune.epub'),
+        buildEpub(packageOpf('Dune', 'Herbert, Frank')),
+      );
+      await add(['Herbert/Dune.epub']);
+      const summary = await run(new Map(), diskReader());
+      expect(summary).toMatchObject({ linked: 1, created: 1 });
+      expect(await result()).toEqual({ 'Herbert/Dune.epub': 'Frank Herbert/Dune[OL11111W] epub' });
+      expect(await database.db.select().from(bookAuthors)).toHaveLength(1);
+      const [book] = await database.db.select().from(bookBooks);
+      expect(book?.authorId).toBe(authorId);
+      expect(book?.workKey).toBe('OL11111W');
+    });
+
+    it('waits instead of settling when the path retry meets an outage (#707 point 3)', async () => {
+      // #707 second review, point 3: a short OpenLibrary outage during the
+      // path retry used to settle the file as no_clear_match for good —
+      // later runs never look at it again — while the path's turn was only
+      // cut short by an outage. The retry that waits waits the file: it
+      // keeps its state, and the next run gives the path its turn.
+      await mkdir(path.join(dir, 'Frank Herbert', 'Dune (1965)'), { recursive: true });
+      await writeFile(
+        path.join(dir, 'Frank Herbert', 'Dune (1965)', 'dune_final.pdf'),
+        enc(PDF_TOOL_NAMES),
+      );
+      await add(['Frank Herbert/Dune (1965)/dune_final.pdf']);
+      const summary = await run(new Map(), diskReader(), outageAfterFirstSearch(openlibrary()));
+      expect(summary).toMatchObject({ waiting: 1, linked: 0, created: 0 });
+      const [file] = await database.db.select().from(libraryFiles);
+      expect(file?.state).toBe('new');
+      expect(file?.reason).toBeNull();
+    });
+
+    it('reads a linearized PDF whose /Info trailer sits at the start (#707 point 4)', async () => {
+      // #707 second review, point 4: saved for fast web view, a linearized
+      // PDF carries its /Info-naming trailer at the file's START. Beyond
+      // one scan window, the tail window's cross-reference names no /Info —
+      // the head window's gets the turn, and the book is found through the
+      // title the file really carries, not the path's name (which names
+      // nothing here: the file sits at the root folder's top).
+      await writeFile(path.join(dir, 'Dune.pdf'), linearizedPdf('Dune', 'Frank Herbert'));
+      await add(['Dune.pdf']);
+      const summary = await run(new Map(), diskReader());
+      expect(summary).toMatchObject({ linked: 1, created: 1 });
+      expect(await result()).toEqual({ 'Dune.pdf': 'Frank Herbert/Dune[OL11111W] pdf' });
+    });
   });
 });

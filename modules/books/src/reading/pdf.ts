@@ -11,13 +11,16 @@
  * names (#643 review: /Title is also a bookmark's key, and a window full
  * of bookmark dictionaries must not name the title), and the XMP packet
  * lives in either window; a metadata stream inside a compressed object
- * stream is out of reach, and the file goes on with its path. The scan is
- * textual, in the NFO posture (#640): nothing external, nothing executed,
- * and the windows are capped before they are read
- * (MAX_PDF_SCAN_WINDOW_BYTES is that contract). Every scan inside a window
- * is one pass (#643 review): the literal walk is capped and resumed past
- * the cap, the XMP elements are found by hand, and the object regions are
- * walked once each — a window full of near-miss keys is bounded work.
+ * stream is out of reach, and the file goes on with its path. The trailer
+ * is sought in the tail's window first, the head's after (#707 second
+ * review): a PDF saved for fast web view — linearized — carries its
+ * /Info-naming trailer at the file's start. The scan is textual, in the
+ * NFO posture (#640): nothing external, nothing executed, and the windows
+ * are capped before they are read (MAX_PDF_SCAN_WINDOW_BYTES is that
+ * contract). Every scan inside a window is one pass (#643 review): the
+ * literal walk is capped and resumed past the cap, the XMP elements are
+ * found by hand, and the object regions are walked once each — a window
+ * full of near-miss keys is bounded work.
  */
 
 export interface PdfDetails {
@@ -407,8 +410,10 @@ function usableName(raw: string | null): string | null {
  * from the head window then the tail's, then the XMP packet in either
  * window — and the first usable one wins per field (#643 review: /Title
  * is also the bookmark key, so only the trailer's object answers for it,
- * not any window scan). Never throws: a window full of noise answers
- * all-null, and the file goes on with its path.
+ * not any window scan). The trailer is sought in the tail's window first
+ * and the head's after (#707 second review, point 4): a linearized PDF
+ * names /Info at the file's start. Never throws: a window full of noise
+ * answers all-null, and the file goes on with its path.
  */
 export function parsePdfDetails(head: Uint8Array, tail: Uint8Array): PdfDetails | null {
   if (
@@ -433,8 +438,12 @@ export function parsePdfDetails(head: Uint8Array, tail: Uint8Array): PdfDetails 
     return null;
   };
   // The trailer sits at the file's end, which the tail window always
-  // holds; the object it names sits in either window.
-  const infoNum = trailerInfoObject(tailText);
+  // holds; the object it names sits in either window. A linearized PDF
+  // (#707 second review, point 4) is saved for fast web view and carries
+  // its /Info-naming trailer at the file's START: when the tail's names no
+  // /Info, the head window's gets the turn. The tail wins whenever it
+  // names one — an incremental update rewrites the trailer at the end.
+  const infoNum = trailerInfoObject(tailText) ?? trailerInfoObject(headText);
   const infoValues = (keyword: '/Title' | '/Author'): Array<string | null> =>
     infoNum === null
       ? [null, null]

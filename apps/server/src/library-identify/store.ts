@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, gte, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { bookFileStem } from '@mediarr/module-books';
 import type {
   LibraryFileCandidates,
   LibraryFileReason,
@@ -8,6 +9,14 @@ import type {
 } from '@mediarr/shared';
 
 const { libraryFiles, rootFolders, tvEpisodes } = schema;
+
+/**
+ * Siblings a folder may hold before the one-book stem check gives up and
+ * answers "not one book" (#707 second review): a folder past this is not
+ * a one-book folder in any real library, and the safe answer skips the
+ * shared metadata.opf rather than walking an unbounded folder per file.
+ */
+const MAX_FOLDER_SIBLINGS = 64;
 
 /**
  * What identification reads and writes about `library_files` (M25, issue
@@ -47,6 +56,18 @@ export interface LibraryIdentifyStore {
   }): Promise<PendingFileRow[]>;
   /** Whether no other media file is directly in the folder of this one. */
   isAloneInFolder(file: Pick<PendingFileRow, 'id' | 'rootFolderId' | 'path'>): Promise<boolean>;
+  /**
+   * Whether the folder holds one book (#707 second review, point 1):
+   * Calibre keeps every format of a book in one folder, and files that
+   * differ only in their extension are one book — the metadata.opf beside
+   * them speaks for the book, not for a file. Files carrying other stems
+   * are other books: one metadata.opf there names them all the same, the
+   * danger isAloneInFolder guards for movies (#687) — that meaning stays
+   * for movies; this is books' own. A folder past the stem check's cap
+   * answers "not one book": the safe answer simply skips the shared
+   * sidecar, and the file's own stem sidecar and container still speak.
+   */
+  isAloneBookInFolder(file: Pick<PendingFileRow, 'id' | 'rootFolderId' | 'path'>): Promise<boolean>;
   /**
    * Settles a file: `identified` when the movie's file is now, or
    * `unidentified` with its reason and the best guesses for #645. A row an
@@ -147,6 +168,38 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
         )
         .limit(1);
       return other === undefined;
+    },
+
+    async isAloneBookInFolder({ id, rootFolderId, path }) {
+      const folder = path.slice(0, path.lastIndexOf('/') + 1);
+      const siblings = await db
+        .select({ path: libraryFiles.path })
+        .from(libraryFiles)
+        .where(
+          and(
+            eq(libraryFiles.rootFolderId, rootFolderId),
+            ne(libraryFiles.id, id),
+            isNull(libraryFiles.goneAt),
+            // '0' is the character after '/'.
+            folder === ''
+              ? undefined
+              : and(
+                  gte(libraryFiles.path, folder),
+                  lt(libraryFiles.path, `${folder.slice(0, -1)}0`),
+                ),
+            sql`coalesce(substring(${libraryFiles.path} from '^.*/'), '') = ${folder}`,
+          ),
+        )
+        .limit(MAX_FOLDER_SIBLINGS + 1);
+      if (siblings.length > MAX_FOLDER_SIBLINGS) {
+        return false;
+      }
+      // Files that differ only in their extension are one book (#707
+      // second review): the folder holds one book when every sibling
+      // carries this file's stem — a gone sibling is no book the folder
+      // holds, and is already out of the query.
+      const stem = bookFileStem(path);
+      return siblings.every((sibling) => bookFileStem(sibling.path) === stem);
     },
 
     async setFileState(id, state, reason, candidates) {

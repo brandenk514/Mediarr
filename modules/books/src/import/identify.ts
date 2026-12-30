@@ -13,7 +13,7 @@ import {
   type BooksMetadataProvider,
 } from '../metadata/types.js';
 import { parseBookFormat, parseBookPath, parseBookQuality } from './filename.js';
-import type { BookIdentifyStore } from './identify-store.js';
+import { foldAuthorName, type BookIdentifyStore } from './identify-store.js';
 import { resolveByTitle } from './link.js';
 import type { BookRow } from './store.js';
 
@@ -250,7 +250,10 @@ function searchQuery(title: string, author: string): string {
  * A search hit scored under the fold (#643): the shared clear-match rule
  * compares titles as given, so the fold is applied here — and the author
  * filter is #643's own: the hit's title must fold to the claim's AND one
- * of its author names must fold to the claimed author's.
+ * of its author names must name the claimed author. Authors fold with
+ * foldAuthorName, the fold the library's own author lookup uses (#707
+ * second review, point 2): "Herbert, Frank" and "Frank Herbert" are one
+ * author, and a title fold reads their comma as two names.
  */
 interface ScaledHit {
   title: string;
@@ -268,7 +271,7 @@ function scaleHits(
     if (foldTitle(hit.title) !== foldedTitle) {
       continue;
     }
-    if (!hit.authorNames.some((name) => foldTitle(name) === foldedAuthor)) {
+    if (!hit.authorNames.some((name) => foldAuthorName(name) === foldedAuthor)) {
       continue;
     }
     scaled.push({ title: foldedTitle, year: hit.firstPublishYear, hit });
@@ -456,8 +459,7 @@ export async function identifyBookFile(
   // Dune.epub in "Frank Herbert/Dune (1965)/" names nothing, while the
   // path names the book. When a PDF's details led to no match and no
   // sidecar spoke, the path gets its turn before the file is given up on:
-  // two formats in one folder become one book. A retry that waits on the
-  // provider keeps the first pass's settled answer.
+  // two formats in one folder become one book.
   if (
     outcome.outcome === 'unidentified' &&
     outcome.reason === 'no_clear_match' &&
@@ -466,11 +468,14 @@ export async function identifyBookFile(
   ) {
     const pathOnly: BookFileEvidence = { ...evidence, sidecar: null, file: null };
     const retry = await identifyWith(deps, pathOnly, readIdentity(pathOnly));
-    if (retry.outcome === 'linked' || retry.outcome === 'unidentified') {
-      // The path's answer — a link, or guesses from the file's own folder
-      // and name — replaces the container's dead end (#645's candidates).
-      return retry;
-    }
+    // The path's answer — a link, or guesses from the file's own folder
+    // and name — replaces the container's dead end (#645's candidates).
+    // A retry that waits on the provider waits too (#707 second review,
+    // point 3): recording the first pass's no_clear_match would settle the
+    // file for good — later runs never look at it again — while the path's
+    // turn was only cut short by an outage. The file keeps waiting, and
+    // the next run gives the path its turn.
+    return retry;
   }
   return outcome;
 }
@@ -597,7 +602,7 @@ async function identifyWith(
     const hits = search.value ?? [];
     searchedHits.push(...hits);
     const foldedTitle = foldTitle(title);
-    const foldedAuthor = foldTitle(authorName);
+    const foldedAuthor = foldAuthorName(authorName);
     const scaled = scaleHits(hits, foldedTitle, foldedAuthor);
     // The edition's year must not rule out the only match by title and
     // author (#643 review): the clear-match rule's year tiebreak exists to

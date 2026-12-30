@@ -159,6 +159,17 @@ function stripExtension(name: string): string {
 }
 
 /**
+ * A file's own name with ITS extension off (#643's "<stem>.opf" sidecar
+ * name), and the stem a multi-format folder shares: files that differ
+ * only in their extension are one book (#707 second review, point 1) —
+ * the stem is how the folder's files are told one book from two.
+ */
+export function bookFileStem(filePath: string): string {
+  const segments = splitPath(filePath);
+  return stripExtension(segments[segments.length - 1] ?? '');
+}
+
+/**
  * Two-token "<author> - <title>" — the lazy author group keeps the FIRST
  * " - " split canonical. Original case is preserved so exact-name matching
  * works against tracked rows.

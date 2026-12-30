@@ -1204,6 +1204,35 @@ describe('identifyBookFile — step 5: the OpenLibrary search', () => {
     });
   });
 
+  it('takes a "Last, First" claim to the author the fold names (#707 second review, point 2)', async () => {
+    // #707 second review: "Herbert, Frank" without an ISBN matched nothing —
+    // scaleHits compared with the title fold, which reads the comma as two
+    // names. The author fold reads them as one, and the hit stands: the
+    // book is born under the tracked author's name, no second author made.
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'Frank Herbert', key: null }],
+    });
+    const provider = fakeProvider({
+      searchBooks: vi.fn(async () => [hit({ workKey: '/works/OL1W' })]),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        sidecar: details({ title: 'Dune', authors: ['Herbert, Frank'] }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Herbert, Frank"');
+    // The tracked author stands; the book is born under his name.
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.books[0]).toMatchObject({
+      authorId: 'author-1',
+      title: 'Dune',
+      year: 1965,
+      workKey: '/works/OL1W',
+    });
+  });
+
   it('breaks hit years the way the shared rule does — the same year wins', async () => {
     const store = fakeStore();
     const provider = fakeProvider({
@@ -1720,7 +1749,7 @@ describe('identifyBookFile — #643 review: the PDF path gets its turn', () => {
     expect(provider.searchBooks).toHaveBeenCalledWith('title:"dune_final" author:"Administrator"');
   });
 
-  it('keeps the first answer when the retry waits on the provider', async () => {
+  it('lets a waiting retry stand, so the file waits for the next run', async () => {
     let searches = 0;
     const store = fakeStore();
     const searchBooks = vi.fn(async (): Promise<BookMetadataSearchHit[]> => {
@@ -1739,9 +1768,12 @@ describe('identifyBookFile — #643 review: the PDF path gets its turn', () => {
         file: details({ title: 'dune_final', authors: ['Administrator'], source: 'pdf' }),
       }),
     );
-    // The retry waited on the provider: the first pass's settled answer
-    // stands — a waiting retry never overrides it.
-    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
+    // The retry waited on the provider, and so the file waits (#707 second
+    // review, point 3): recording the first pass's no_clear_match would
+    // settle the file for good — later runs never look at it again — while
+    // the path's turn was only cut short by an outage. The file keeps
+    // waiting, and the next run gives the path its turn.
+    expect(outcome).toEqual({ outcome: 'waiting', reason: 'unreachable' });
     expect(searches).toBe(2);
   });
 

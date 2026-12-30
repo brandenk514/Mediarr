@@ -66,6 +66,33 @@ describe('parsePdfDetails', () => {
     expect(parsePdfDetails(window(head), window(tail))?.title).toBe('Head Title');
   });
 
+  it('reads the /Info from the head window when the tail names none', () => {
+    // The linearized PDF (#707 second review, point 4): saved for fast web
+    // view, the /Info-naming trailer sits at the file's START. The tail's
+    // cross-reference names no /Info — the head window's trailer gets the
+    // turn, and the title is read instead of falling to the path's name.
+    const head = `${PDF}${infoObject(info('Dune', 'Frank Herbert'))}${TRAILER}`;
+    const tail = 'xref stream data\ntrailer\n<< /Size 2 >>\nstartxref\n0\n%%EOF\n';
+    expect(parsePdfDetails(window(head), window(tail))).toEqual({
+      title: 'Dune',
+      author: 'Frank Herbert',
+    });
+  });
+
+  it('keeps the tail trailer over the head when both name /Info', () => {
+    // The incremental update (#707 second review, point 4): the trailer at
+    // the end rewrites the /Info, so it wins even though the head carries
+    // a trailer of its own — the head's turn is only for a tail that names
+    // no /Info at all.
+    const head =
+      `${PDF}1 0 obj\n${info('Head Title', null)}\nendobj\n` +
+      'trailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n10\n%%EOF\n';
+    const tail =
+      `2 0 obj\n${info('Tail Title', null)}\nendobj\n` +
+      'trailer\n<< /Size 3 /Info 2 0 R >>\nstartxref\n20\n%%EOF\n';
+    expect(parsePdfDetails(window(head), window(tail))?.title).toBe('Tail Title');
+  });
+
   it('reads /Title only from the object the trailer names', () => {
     // The bookmark case (#643 review): /Title is also a bookmark's key, so
     // the outline dictionaries that carry it name nothing — the object the

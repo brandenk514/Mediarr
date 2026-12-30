@@ -47,6 +47,47 @@ describe.skipIf(databaseUrl === undefined)('identification in Postgres (#687 rev
     await expect(store.isAloneInFolder(top)).resolves.toBe(false);
   });
 
+  it('tells one book from two by the stem, not by the file count', async () => {
+    // #707 second review, point 1: books' own rule — Calibre keeps every
+    // format of a book in one folder, and files that differ only in their
+    // extension are one book, so the metadata.opf beside them speaks for
+    // the book. Files carrying other stems are other books. The movies'
+    // file-count rule (#687) keeps its meaning beside it.
+    const [booksFolder] = await database.db
+      .insert(schema.rootFolders)
+      .values({ moduleId: 'books', path: '/media/books' })
+      .returning();
+    const bookRootId = booksFolder!.id;
+    async function book(path: string, goneAt: Date | null = null) {
+      const [row] = await database.db
+        .insert(schema.libraryFiles)
+        .values({ rootFolderId: bookRootId, module: 'books', path, goneAt, ...FACTS })
+        .returning();
+      return row!;
+    }
+    const store = createLibraryIdentifyStore(database.db);
+    // One book in several formats — the gone format is no book the folder
+    // holds, and is already out of the query.
+    const epub = await book('Calibre/Dune.epub');
+    await book('Calibre/Dune.mobi');
+    await book('Calibre/Dune.azw3', new Date());
+    // Two books in one folder: one metadata.opf there names them all the
+    // same — the danger the movies' rule guards (#687).
+    const dune = await book('Shelf/Dune.epub');
+    const neuromancer = await book('Shelf/Neuromancer.epub');
+    // A file alone in its folder is one book.
+    const alone = await book('Solo/The Hobbit.epub');
+
+    await expect(store.isAloneBookInFolder(epub)).resolves.toBe(true);
+    await expect(store.isAloneBookInFolder(dune)).resolves.toBe(false);
+    await expect(store.isAloneBookInFolder(neuromancer)).resolves.toBe(false);
+    await expect(store.isAloneBookInFolder(alone)).resolves.toBe(true);
+    // The movies' meaning is untouched: the folder holds several media
+    // files, so isAloneInFolder still answers "not alone" (#687).
+    await expect(store.isAloneInFolder(epub)).resolves.toBe(false);
+    await expect(store.isAloneInFolder(alone)).resolves.toBe(true);
+  });
+
   it('gives a movie whose file is gone the version that is still there', async () => {
     const { db } = database;
     const movies = createMovieImportStore(db);
