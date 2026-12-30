@@ -34,6 +34,13 @@ export interface ZipLimits {
   maxEntryCompressedBytes: number;
   /** One entry's inflated data, bytes — an OPF is metadata: kilobytes. */
   maxEntryInflatedBytes: number;
+  /**
+   * META-INF/container.xml's inflated data, bytes (#643 review): the
+   * container is a pointer — a few hundred bytes in every real EPUB —
+   * and a much smaller limit than an entry's, so a bomb cannot hide
+   * behind the one file every EPUB is expected to carry.
+   */
+  maxContainerBytes: number;
 }
 
 export const EPUB_ZIP_LIMITS: ZipLimits = {
@@ -42,6 +49,7 @@ export const EPUB_ZIP_LIMITS: ZipLimits = {
   maxEntries: 20_000,
   maxEntryCompressedBytes: 8 * 1024 * 1024,
   maxEntryInflatedBytes: 4 * 1024 * 1024,
+  maxContainerBytes: 64 * 1024,
 };
 
 export interface ZipEntry {

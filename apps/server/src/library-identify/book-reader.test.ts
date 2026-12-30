@@ -1,10 +1,15 @@
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EPUB_ZIP_LIMITS, MAX_PDF_SCAN_WINDOW_BYTES } from '@mediarr/module-books';
 import { MediaFileError, type MediaFileAccess, type OpenMediaFile } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
-import type { PendingFileRow } from './store.js';
+import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 import { createBookReader } from './book-reader.js';
+
+/* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
 /**
  * The book reader (M25, issue #643): the EPUB's zip container walked to
@@ -74,13 +79,24 @@ function fakeAccess(files: Map<string, OpenMediaFile | MediaFileError>): MediaFi
       }
       return found;
     },
+    filesBeside: async () => [],
   };
 }
 
-function readerFor(access: MediaFileAccess, warn: ReturnType<typeof vi.fn>) {
+/** A stand-in store answering whether the folder holds one book (#687's rule). */
+function aloneInFolder(alone: boolean) {
+  return { isAloneInFolder: vi.fn(async () => alone) };
+}
+
+function readerFor(
+  access: MediaFileAccess,
+  warn: ReturnType<typeof vi.fn>,
+  store: Pick<LibraryIdentifyStore, 'isAloneInFolder'> = aloneInFolder(true),
+) {
   return createBookReader({
     access,
     logger: { warn } as unknown as Pick<Logger, 'warn'>,
+    store,
   });
 }
 
@@ -210,7 +226,10 @@ function sidecarDetails(title: string, author: string) {
   };
 }
 
-const PDF_INFO = '%PDF-1.4\n1 0 obj\n<< /Title (Dune) /Author (Frank Herbert) >>\nendobj\n';
+// The /Info object the trailer names — the only place a title is read from
+// (#643 review: /Title is also a bookmark's key).
+const PDF_INFO =
+  '%PDF-1.4\n1 0 obj\n<< /Title (Dune) /Author (Frank Herbert) >>\nendobj\ntrailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n0\n%%EOF\n';
 const PDF_SILENT = '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n';
 const DUNE_PDF_DETAILS = {
   title: 'Dune',
@@ -361,6 +380,27 @@ describe('createBookReader — the PDF windows', () => {
     expect(result).toEqual({ sidecar: null, file: DUNE_PDF_DETAILS, fileStatus: 'ok' });
   });
 
+  it('does not read a /Title no trailer names', async () => {
+    // #643 review: /Title is also a bookmark's key — a window full of
+    // bookmarks must not name the title. Only the object the trailer
+    // points at (here object 2, with no /Title) answers for it.
+    const pdf =
+      '%PDF-1.4\n' +
+      '1 0 obj\n<< /Title (Bookmarked Chapter) /Parent 3 0 R >>\nendobj\n' +
+      '2 0 obj\n<< /Author (Frank Herbert) >>\nendobj\n' +
+      'trailer\n<< /Size 3 /Info 2 0 R >>\nstartxref\n0\n%%EOF\n';
+    const reader = readerFor(
+      fakeAccess(new Map([[`${ROOT}/Dune.pdf`, fakeFileBytes(enc(pdf))]])),
+      vi.fn(),
+    );
+    const result = await reader(bookIn('Dune.pdf'));
+    expect(result).toEqual({
+      sidecar: null,
+      file: { ...DUNE_PDF_DETAILS, title: null },
+      fileStatus: 'ok',
+    });
+  });
+
   it('records a .pdf that is not a PDF as unreadable', async () => {
     const reader = readerFor(
       fakeAccess(new Map([[`${ROOT}/Dune.pdf`, fakeFileBytes(enc('PK\u0003\u0004junk'))]])),
@@ -380,9 +420,11 @@ describe('createBookReader — the PDF windows', () => {
   });
 
   it('reads the tail window of a file beyond one window', async () => {
-    // Beyond the cap: the head window carries the magic, the tail the
-    // /Info — two bounded reads, never the whole file.
-    const tail = 'trailer\n<< /Title (Dune) /Author (Frank Herbert) >>\nstartxref\n0\n%%EOF\n';
+    // Beyond the cap: the head window carries the magic, the tail the /Info
+    // object and the trailer that names it — two bounded reads, never the
+    // whole file.
+    const tail =
+      '1 0 obj\n<< /Title (Dune) /Author (Frank Herbert) >>\nendobj\ntrailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n0\n%%EOF\n';
     const total = MAX_PDF_SCAN_WINDOW_BYTES + 65_536;
     const bytes = new Uint8Array(total);
     bytes.set(enc('%PDF-1.4\n'), 0);
@@ -495,6 +537,39 @@ describe('createBookReader — the sidecars', () => {
     expect(result.sidecar).toEqual(sidecarDetails('From Metadata', 'First'));
   });
 
+  it('skips metadata.opf when the folder holds more than one book', async () => {
+    const reader = readerFor(
+      fakeAccess(
+        new Map([
+          [`${ROOT}/metadata.opf`, fakeFileBytes(enc(sidecarOpf('Folder Sidecar', 'First')))],
+          [
+            `${ROOT}/Dune - Frank Herbert.opf`,
+            fakeFileBytes(enc(sidecarOpf('Stem Sidecar', 'Second'))),
+          ],
+        ]),
+      ),
+      vi.fn(),
+      aloneInFolder(false),
+    );
+    const result = await reader(bookIn('Dune - Frank Herbert.mobi'));
+    // #643 review (#687's movie.nfo rule): one metadata.opf names every
+    // book in its folder, so it is read only when the folder holds this
+    // one book; the stem sidecar carries the file's own name and always is.
+    expect(result.sidecar).toEqual(sidecarDetails('Stem Sidecar', 'Second'));
+  });
+
+  it('asks whether the folder holds one book before reading sidecars', async () => {
+    const store = aloneInFolder(true);
+    const reader = readerFor(
+      fakeAccess(new Map([[`${ROOT}/Dune - Frank Herbert.mobi`, fakeFileBytes(enc('whatever'))]])),
+      vi.fn(),
+      store,
+    );
+    const row = bookIn('Dune - Frank Herbert.mobi');
+    await reader(row);
+    expect(store.isAloneInFolder).toHaveBeenCalledWith(row);
+  });
+
   it('goes past a sidecar that says nothing to the next', async () => {
     const reader = readerFor(
       fakeAccess(
@@ -585,4 +660,111 @@ describe('createBookReader — the waits and the holes', () => {
       expect(result).toEqual({ sidecar: null, file: null, fileStatus: 'unreadable' });
     },
   );
+});
+
+describe('createBookReader — real files on disk', () => {
+  // The fakes above serve bytes from memory; these write the same files to
+  // a temp folder and read them back through node:fs — the reader's
+  // position reads, sizes and caps run against a real filesystem, over a
+  // real FileHandle (#604's OpenMediaFile shape).
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'mediarr-book-reader-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** Opens the stored paths under the temp folder with real file handles. */
+  function diskAccess(root: string): MediaFileAccess {
+    return {
+      resolve: async () => {
+        throw new Error('the reader only opens');
+      },
+      filesBeside: async () => [],
+      open: async (storedPath: string) => {
+        const relative = storedPath.startsWith(`${ROOT}/`)
+          ? storedPath.slice(ROOT.length + 1)
+          : storedPath;
+        let handle;
+        try {
+          handle = await open(path.join(root, relative));
+        } catch {
+          // The real access maps ENOENT to file_not_found (#604) — an
+          // absent sidecar is an answer, not a crash.
+          throw new MediaFileError('file_not_found');
+        }
+        const stat = await handle.stat();
+        return {
+          path: relative,
+          rootFolderId: 'rf-1',
+          size: stat.size,
+          modifiedAt: stat.mtime,
+          inode: String(stat.ino),
+          device: String(stat.dev),
+          handle,
+          read: async (target: Buffer, position: number) => {
+            const { bytesRead } = await handle.read(target, 0, target.length, position);
+            return bytesRead;
+          },
+          close: () => handle.close(),
+        };
+      },
+    };
+  }
+
+  it('reads an EPUB written to the folder', async () => {
+    await writeFile(path.join(dir, 'Dune.epub'), epubZip(8));
+    const reader = readerFor(diskAccess(dir), vi.fn());
+    const result = await reader(bookIn('Dune.epub'));
+    expect(result).toEqual({ sidecar: null, file: DUNE_EPUB_DETAILS, fileStatus: 'ok' });
+  });
+
+  it('reads a PDF written to the folder', async () => {
+    await writeFile(path.join(dir, 'Dune.pdf'), enc(PDF_INFO));
+    const reader = readerFor(diskAccess(dir), vi.fn());
+    const result = await reader(bookIn('Dune.pdf'));
+    expect(result).toEqual({ sidecar: null, file: DUNE_PDF_DETAILS, fileStatus: 'ok' });
+  });
+
+  it('reads the tail window of a PDF beyond one window on disk', async () => {
+    // Beyond the cap on a real filesystem: the position reads near the
+    // file's end must come back whole or not at all.
+    const tail =
+      '1 0 obj\n<< /Title (Dune) /Author (Frank Herbert) >>\nendobj\ntrailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n0\n%%EOF\n';
+    const total = MAX_PDF_SCAN_WINDOW_BYTES + 65_536;
+    const bytes = new Uint8Array(total);
+    bytes.set(enc('%PDF-1.4\n'), 0);
+    const tailBytes = enc(tail);
+    bytes.set(tailBytes, total - tailBytes.byteLength);
+    await writeFile(path.join(dir, 'Dune.pdf'), bytes);
+    const reader = readerFor(diskAccess(dir), vi.fn());
+    const result = await reader(bookIn('Dune.pdf'));
+    expect(result).toEqual({ sidecar: null, file: DUNE_PDF_DETAILS, fileStatus: 'ok' });
+  });
+
+  it('reads the metadata.opf beside a file on disk', async () => {
+    await writeFile(path.join(dir, 'metadata.opf'), enc(sidecarOpf('Sidecar Dune', 'Someone')));
+    await writeFile(path.join(dir, 'Dune.mobi'), enc('whatever'));
+    const reader = readerFor(diskAccess(dir), vi.fn());
+    const result = await reader(bookIn('Dune.mobi'));
+    expect(result).toEqual({
+      sidecar: sidecarDetails('Sidecar Dune', 'Someone'),
+      file: null,
+      fileStatus: 'ok',
+    });
+  });
+
+  it('leaves metadata.opf unread when the folder holds another book on disk', async () => {
+    await writeFile(path.join(dir, 'metadata.opf'), enc(sidecarOpf('Folder Sidecar', 'First')));
+    await writeFile(path.join(dir, 'Dune.mobi'), enc('whatever'));
+    await writeFile(path.join(dir, 'Other.mobi'), enc('whatever'));
+    const reader = readerFor(diskAccess(dir), vi.fn(), aloneInFolder(false));
+    const result = await reader(bookIn('Dune.mobi'));
+    // The folder holds two books: the shared metadata.opf is not read
+    // (#643 review), and there is no stem sidecar — no details at all.
+    expect(result).toEqual({ sidecar: null, file: null, fileStatus: 'ok' });
+  });
 });

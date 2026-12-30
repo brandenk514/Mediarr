@@ -8,12 +8,12 @@
  *
  * The parse is a textual scan in the posture of the NFO scan (#640): no
  * DTD machinery at all, so no external entity is ever resolved; only the
- * five XML entities decode and every other entity reference stays as
- * written. The reader caps the file size before reading it, and the scan
- * passes over the text once, whatever is in it. Malformed markup never
- * throws: whatever well-formed tags are found are reported, the rest is
- * ignored — an EPUB without details is a file that says nothing, not a
- * failure.
+ * numeric character references and the five XML entities decode, and
+ * every other entity reference stays as written. The reader caps the file
+ * size before reading it, and the scan passes over the text once,
+ * whatever is in it. Malformed markup never throws: whatever well-formed
+ * tags are found are reported, the rest is ignored — an EPUB without
+ * details is a file that says nothing, not a failure.
  *
  * Language, series and publisher have no column in the library (#44 left
  * series metadata out of v1), so those facts are read into the result and
@@ -51,17 +51,35 @@ const CDATA_OPEN = '<![CDATA[';
 const CDATA_CLOSE = ']]>';
 
 /**
- * Decodes the five XML entities, &amp; last: "&amp;lt;" is the literal
- * text "&lt;", not "<". Everything else stays as written — the scan never
+ * Decodes the numeric character references and the five XML entities,
+ * &amp; last: "&amp;lt;" is the literal text "&lt;", not "<". Numeric
+ * references come first and &amp; decodes after them, so "&amp;#8217;"
+ * stays the literal "#8217;" text and never decodes twice — the same
+ * order the PDF reader's XMP decode takes (#643 review: conversion tools
+ * write titles like "Ender&#8217;s Game", and a title searched as written
+ * matches nothing). Everything else stays as written — the scan never
  * reaches out for a DTD, so an external entity cannot be resolved.
  */
 function decodeEntities(text: string): string {
   return text
+    .replaceAll(/&#x([0-9a-fA-F]{1,6});/g, (_all, hex: string) => xmlCodePoint(parseInt(hex, 16)))
+    .replaceAll(/&#(\d{1,7});/g, (_all, decimal: string) => xmlCodePoint(Number(decimal)))
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"')
     .replaceAll('&apos;', "'")
     .replaceAll('&amp;', '&');
+}
+
+function xmlCodePoint(value: number): string {
+  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff) {
+    return '';
+  }
+  try {
+    return String.fromCodePoint(value);
+  } catch {
+    return '';
+  }
 }
 
 function stripCdata(text: string): string {
@@ -104,8 +122,15 @@ function readElements(text: string): Element[] {
         });
         open = null;
       }
-    } else if (open?.name !== name && !attributes.endsWith('/')) {
-      open = { name, attributes, start: match.index + match[0].length };
+    } else if (open?.name !== name) {
+      if (attributes.endsWith('/')) {
+        // A self-closing tag carries its value in an attribute —
+        // `<meta name="calibre:series" content="Dune"/>` is how Calibre
+        // writes it (#643 review): the element exists, with no text.
+        elements.push({ name, attributes, text: '' });
+      } else {
+        open = { name, attributes, start: match.index + match[0].length };
+      }
     }
   }
   return elements;
@@ -195,12 +220,16 @@ export function parseOpf(text: string): BookOpfFacts {
       }
       case 'meta': {
         const key = (attributes.get('name') ?? attributes.get('property') ?? '').toLowerCase();
+        // Calibre writes the value as an attribute on a self-closing tag
+        // (`content="..."`, #643 review); other writers put it in the
+        // element's text. The text wins when both are there.
+        const value = element.text !== '' ? element.text : (attributes.get('content') ?? '');
         if (key === 'calibre:isbn' && (isbn10 === null || isbn13 === null)) {
-          const isbn = normalizeIsbn(element.text);
+          const isbn = normalizeIsbn(value);
           isbn10 ??= isbn.isbn10;
           isbn13 ??= isbn.isbn13;
-        } else if (key === 'calibre:series' && series === null && element.text !== '') {
-          series = element.text;
+        } else if (key === 'calibre:series' && series === null && value !== '') {
+          series = value;
         }
         break;
       }
@@ -231,9 +260,85 @@ export function hasOpfFacts(facts: BookOpfFacts): boolean {
  * The zip's META-INF/container.xml: its `rootfile` full-path attribute
  * points at the OPF. The first rootfile wins; a container without one is
  * damaged — an EPUB with no package document cannot be read (#643).
+ *
+ * The scan is by hand (#643 review): a regex with a lazy attribute run
+ * turns a container full of `<rootfile ` tags that never carry the
+ * attribute into a quadratic scan — every start position walks the rest
+ * of the file again. Positions are found on a lowercase copy (the old
+ * pattern was case-insensitive); values come from the original text.
  */
 export function parseContainerXml(text: string): string | null {
-  const match = /<rootfile\b[^>]*?\bfull-path\s*=\s*["']([^"']+)["']/i.exec(text);
-  const path = match?.[1]?.trim();
-  return path === undefined || path === '' ? null : path;
+  const lower = text.toLowerCase();
+  let from = 0;
+  for (;;) {
+    const at = lower.indexOf('<rootfile', from);
+    if (at === -1) {
+      return null;
+    }
+    from = at + '<rootfile'.length;
+    // eslint-disable-next-line security/detect-object-injection -- walk position in the capped container text, never input
+    const after = lower[from];
+    if (after !== undefined && /[A-Za-z0-9_]/.test(after)) {
+      continue; // `<rootfiles` — a longer name is not the tag
+    }
+    const gt = lower.indexOf('>', at);
+    if (gt === -1) {
+      return null; // a tag that never closes says nothing
+    }
+    const value = containerAttrValue(text.slice(from, gt));
+    if (value !== null) {
+      return value;
+    }
+    from = gt + 1;
+  }
+}
+
+/**
+ * The `full-path` attribute's value, by hand: the name with a word
+ * boundary before it, `=`, and a quoted value. An empty value is skipped
+ * the way the old pattern's `+` skipped it; an unclosed quote is damage
+ * and answers null. Null when this tag has no usable one — the caller
+ * goes on to the next rootfile.
+ */
+function containerAttrValue(attributes: string): string | null {
+  let from = 0;
+  for (;;) {
+    const at = attributes.indexOf('full-path', from);
+    if (at === -1) {
+      return null;
+    }
+    from = at + 'full-path'.length;
+    const before = at > 0 ? (attributes[at - 1] ?? '') : '';
+    if (/[A-Za-z0-9_]/.test(before)) {
+      continue; // a longer name's tail — not the attribute
+    }
+    let i = from;
+    // eslint-disable-next-line security/detect-object-injection -- walk position in the capped attribute text, never input
+    while (i < attributes.length && /\s/.test(attributes[i] ?? '')) {
+      i += 1;
+    }
+    // eslint-disable-next-line security/detect-object-injection -- walk position in the capped attribute text, never input
+    if (attributes[i] !== '=') {
+      continue;
+    }
+    i += 1;
+    // eslint-disable-next-line security/detect-object-injection -- walk position in the capped attribute text, never input
+    while (i < attributes.length && /\s/.test(attributes[i] ?? '')) {
+      i += 1;
+    }
+    // eslint-disable-next-line security/detect-object-injection -- walk position in the capped attribute text, never input
+    const quote = attributes[i] ?? '';
+    if (quote !== '"' && quote !== "'") {
+      continue;
+    }
+    const end = attributes.indexOf(quote, i + 1);
+    if (end === -1) {
+      return null; // an unclosed quote — damage
+    }
+    const value = attributes.slice(i + 1, end).trim();
+    if (value !== '') {
+      return value;
+    }
+    from = end + 1; // empty — the old pattern's `+` skipped it too
+  }
 }

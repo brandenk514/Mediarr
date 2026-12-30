@@ -30,6 +30,7 @@ import {
   type BookAuthorMetadata,
   type BookEditionMetadata,
   type BookMetadataSearchHit,
+  type BookWorkMetadata,
 } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
@@ -164,8 +165,21 @@ function openlibrary(): BooksMetadataProvider {
         works: [],
       };
     },
-    async getWork(): Promise<null> {
-      return null;
+    async getWork(workKey): Promise<BookWorkMetadata | null> {
+      // The created book's year is the work's first-publish year, never the
+      // edition's (#643 review) — the work answers for its first edition.
+      const row = CATALOG.find((entry) => entry.workKey === workKey);
+      if (row === undefined) {
+        return null;
+      }
+      return {
+        workKey: row.workKey,
+        title: row.title,
+        firstPublishYear: Number(row.publishDate?.slice(0, 4)) || null,
+        firstPublishDate: row.publishDate,
+        coverImageUrl: null,
+        authors: [{ authorKey: row.authorKey }],
+      };
     },
     async getWorkEditions(): Promise<BookEditionMetadata[]> {
       return [];

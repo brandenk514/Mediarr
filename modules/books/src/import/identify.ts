@@ -54,7 +54,10 @@ import type { BookRow } from './store.js';
  * document is the publisher's, and the path is the fallback "as today". A
  * file whose container could not be read falls to the sidecar and the path
  * like any other hole; one that cannot be read at all and has no sidecar
- * is recorded `unreadable_file` and the scan goes on past it (#643).
+ * is recorded `unreadable_file` and the scan goes on past it (#643). And
+ * a PDF whose own details led to no match goes back to the path before it
+ * is given up on (#643 review): the authoring tool's title names nothing,
+ * the folder's does.
  *
  * MOBI and AZW3 carry no header reader in this slice, and that is the
  * issue's own escape hatch ("header if a small reader is enough, else the
@@ -146,14 +149,6 @@ export interface BookIdentifyDeps {
 
 /** A bounded handful, never a search dump (#645's "best guesses"). */
 const MAX_CANDIDATES = 5;
-
-/** The year inside OpenLibrary's free-form publish date ("2012", "January 1938"). */
-const PUBLISH_YEAR = /(?:18|19|20)\d{2}/;
-
-function publishYear(publishDate: string | null): number | null {
-  const found = publishDate === null ? null : PUBLISH_YEAR.exec(publishDate);
-  return found === null ? null : Number(found[0]);
-}
 
 /** What the file's sources say about the book, merged (#643). */
 interface BookIdentity {
@@ -311,11 +306,28 @@ async function settleLink(
 }
 
 /**
- * The author-and-book rows a creation needs (#643): the author by name —
- * found or created, and given its provider key when it lacked one
- * (set-when-null, #357's rule) — and the book under it, titled by the
- * provider (a created row's name is the provider's, as everywhere), with
- * its work key backfilled the same way.
+ * What the look-before-create answered (#643 review): the book was born
+ * here, the library already tracks it, or the titles under the author tie
+ * and the caller's rules go on.
+ */
+type AuthorAndBook =
+  | { kind: 'created'; book: BookRow }
+  | { kind: 'tracked'; bookId: string }
+  | { kind: 'ambiguous' };
+
+/**
+ * The author-and-book rows a creation needs (#643): the author by provider
+ * key first, then by name — found or created, and given its provider key
+ * when it lacked one (set-when-null, #357's rule) — and the book under it,
+ * titled by the provider (a created row's name is the provider's, as
+ * everywhere), with its work key backfilled the same way.
+ *
+ * Look before creating (#643 review): when the author is tracked, the
+ * title is searched under it first — a tracked "Dune" born without a work
+ * key and a file whose ISBN resolves here are one book, not two, and the
+ * work key rides on the row that was already there. A lone match is
+ * linked; a tie stays a tie and the caller's name rules go on, never a
+ * coin flip.
  */
 async function createAuthorAndBook(
   store: BookIdentifyStore,
@@ -324,19 +336,41 @@ async function createAuthorAndBook(
   title: string,
   year: number | null,
   workKey: string | null,
-): Promise<BookRow> {
-  let author = await store.findAuthorByName(authorName);
+): Promise<AuthorAndBook> {
+  // The key first (#643 review): it is the provider's own identity, and it
+  // survives a name the library spells differently.
+  let author: { id: string } | null = null;
+  if (authorKey !== null) {
+    const byKey = await store.findAuthorByKey(authorKey);
+    if (byKey !== null) {
+      author = { id: byKey.id };
+    }
+  }
+  if (author === null) {
+    author = await store.findAuthorByName(authorName);
+  }
   if (author === null) {
     author = await store.createAuthor({ name: authorName });
   }
   if (authorKey !== null) {
     await store.backfillAuthorKey(author.id, authorKey);
   }
+  const titleMatches = await store.findBooksByTitle(author.id, title);
+  const resolved = resolveByTitle(titleMatches, null);
+  if (resolved !== null) {
+    if (workKey !== null) {
+      await store.backfillBookWorkKey(resolved, workKey);
+    }
+    return { kind: 'tracked', bookId: resolved };
+  }
+  if (titleMatches.length > 1) {
+    return { kind: 'ambiguous' };
+  }
   const book = await store.createBook({ authorId: author.id, title, year });
   if (workKey !== null) {
     await store.backfillBookWorkKey(book.id, workKey);
   }
-  return book;
+  return { kind: 'created', book };
 }
 
 /**
@@ -377,23 +411,76 @@ async function settleByRecord(
   if (authorName === null) {
     return null;
   }
-  const book = await createAuthorAndBook(
+  // The created book's year is the work's, never the edition's (#643
+  // review): a 2012 reprint of The Hobbit does not make the book new. The
+  // work's first-publish year is asked of the provider; a record without a
+  // work key has none to ask for, and the year stays null rather than
+  // landing on the edition's or the file's claim.
+  const workKey = record.workKey;
+  let year: number | null = null;
+  if (workKey !== null) {
+    const work = await providerCall(() => provider.getWork(workKey));
+    if ('waiting' in work) {
+      return { outcome: 'waiting', reason: work.waiting };
+    }
+    year = work.value?.firstPublishYear ?? null;
+  }
+  const settled = await createAuthorAndBook(
     store,
     authorName,
     authorKey,
     record.title,
-    publishYear(record.publishDate) ?? identity.year,
-    record.workKey,
+    year,
+    workKey,
   );
-  return settleLink(deps, evidence, identity, book.id, record.editionKey, true);
+  if (settled.kind === 'tracked') {
+    // The library already tracks this author and title (#643 review): the
+    // file is that book's, and the work key now rides on the row.
+    return settleLink(deps, evidence, identity, settled.bookId, record.editionKey, false);
+  }
+  if (settled.kind === 'ambiguous') {
+    // Same-title rows the rules cannot separate: the name rules go on and
+    // report the ambiguity (#640's rule — a person chooses).
+    return null;
+  }
+  return settleLink(deps, evidence, identity, settled.book.id, record.editionKey, true);
 }
 
 export async function identifyBookFile(
   deps: BookIdentifyDeps,
   evidence: BookFileEvidence,
 ): Promise<BookIdentifyOutcome> {
+  const outcome = await identifyWith(deps, evidence, readIdentity(evidence));
+  // The path retry (#643 review): a PDF's own details are the authoring
+  // tool's, not the publisher's — "dune_final" by "Administrator" beside
+  // Dune.epub in "Frank Herbert/Dune (1965)/" names nothing, while the
+  // path names the book. When a PDF's details led to no match and no
+  // sidecar spoke, the path gets its turn before the file is given up on:
+  // two formats in one folder become one book. A retry that waits on the
+  // provider keeps the first pass's settled answer.
+  if (
+    outcome.outcome === 'unidentified' &&
+    outcome.reason === 'no_clear_match' &&
+    evidence.sidecar === null &&
+    evidence.file?.source === 'pdf'
+  ) {
+    const pathOnly: BookFileEvidence = { ...evidence, sidecar: null, file: null };
+    const retry = await identifyWith(deps, pathOnly, readIdentity(pathOnly));
+    if (retry.outcome === 'linked' || retry.outcome === 'unidentified') {
+      // The path's answer — a link, or guesses from the file's own folder
+      // and name — replaces the container's dead end (#645's candidates).
+      return retry;
+    }
+  }
+  return outcome;
+}
+
+async function identifyWith(
+  deps: BookIdentifyDeps,
+  evidence: BookFileEvidence,
+  identity: BookIdentity,
+): Promise<BookIdentifyOutcome> {
   const { store, provider } = deps;
-  const identity = readIdentity(evidence);
 
   // 1. Already an edition's file: the link stands (#643). The match is the
   //    file's own row or its ABSOLUTE path (#687 review's rule): a row the
@@ -511,10 +598,17 @@ export async function identifyBookFile(
     searchedHits.push(...hits);
     const foldedTitle = foldTitle(title);
     const foldedAuthor = foldTitle(authorName);
-    const clear = clearTitleYearMatch(
-      { title: foldedTitle, year: identity.year },
-      scaleHits(hits, foldedTitle, foldedAuthor),
-    );
+    const scaled = scaleHits(hits, foldedTitle, foldedAuthor);
+    // The edition's year must not rule out the only match by title and
+    // author (#643 review): the clear-match rule's year tiebreak exists to
+    // separate several candidates — one candidate that already carries the
+    // claimed title and author is clear on its own, whatever year the
+    // file's sidecar or package document claims.
+    const lone = scaled.length === 1 ? scaled[0] : undefined;
+    const clear =
+      lone !== undefined
+        ? ({ status: 'clear', match: lone } as const)
+        : clearTitleYearMatch({ title: foldedTitle, year: identity.year }, scaled);
     if (clear.status === 'clear') {
       const hit = clear.match.hit;
       if (hit.workKey !== null) {
@@ -542,15 +636,33 @@ export async function identifyBookFile(
           ].slice(0, MAX_CANDIDATES),
         };
       }
-      const book = await createAuthorAndBook(
+      const settled = await createAuthorAndBook(
         store,
         authorName,
         null,
         hit.title,
-        hit.firstPublishYear ?? identity.year,
+        // The work's year, never the file's claim (#643 review) — a hit
+        // that carries none leaves the year null rather than landing on
+        // the edition's year.
+        hit.firstPublishYear,
         hit.workKey,
       );
-      return settleLink(deps, evidence, identity, book.id, hit.editionKey, true);
+      if (settled.kind === 'tracked') {
+        return settleLink(deps, evidence, identity, settled.bookId, hit.editionKey, false);
+      }
+      if (settled.kind === 'ambiguous') {
+        // Same-title rows the rules cannot separate — the same answer the
+        // ambiguousTracked branch above gives (#640's rule).
+        return {
+          outcome: 'unidentified',
+          reason: 'no_clear_match',
+          candidates: [
+            ...trackedCandidates(trackedRows),
+            ...hitCandidates(searchedHits),
+          ].slice(0, MAX_CANDIDATES),
+        };
+      }
+      return settleLink(deps, evidence, identity, settled.book.id, hit.editionKey, true);
     }
   }
 

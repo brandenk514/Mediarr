@@ -5,6 +5,7 @@ import {
   type BookEditionMetadata,
   type BookFileQuality,
   type BookMetadataSearchHit,
+  type BookWorkMetadata,
 } from '@mediarr/shared';
 import { BooksMetadataError, type BooksMetadataProvider } from '../metadata/types.js';
 import {
@@ -13,7 +14,7 @@ import {
   type BookFileEvidence,
   type BookIdentifyDeps,
 } from './identify.js';
-import type { BookIdentifyStore } from './identify-store.js';
+import { foldAuthorName, type BookIdentifyStore } from './identify-store.js';
 import type { BookEditionFileLinkWrite, BookRefByIsbn } from './store.js';
 
 /**
@@ -166,7 +167,15 @@ function fakeStore(
       // one side, the name as it reads on disk on the other.
       const unsafe = full.authors.filter((author) => toPlacedName(author.name) !== author.name);
       const placed = matchPlacedName(unsafe, name, (author) => author.name);
-      return placed.length === 1 ? (placed[0] ?? null) : null;
+      if (placed.length === 1) {
+        return placed[0] ?? null;
+      }
+      // The real store's folded comparison (#643 review): dots, spacing
+      // and "Last, First" are one author — a lone folded match wins, and
+      // a tie stays null, never a coin flip.
+      const folded = foldAuthorName(name);
+      const foldedMatches = full.authors.filter((author) => foldAuthorName(author.name) === folded);
+      return foldedMatches.length === 1 ? (foldedMatches[0] ?? null) : null;
     },
     async createAuthor(row) {
       const author: FakeAuthor = { id: createdAuthorId(), name: row.name, key: null };
@@ -347,6 +356,18 @@ function record(overrides: Partial<BookEditionMetadata> = {}): BookEditionMetada
     isbn13: ['9780441013593'],
     coverImageUrl: null,
     workKey: '/works/OL1W',
+    authors: [{ authorKey: '/authors/OL1A' }],
+    ...overrides,
+  };
+}
+
+function work(overrides: Partial<BookWorkMetadata> = {}): BookWorkMetadata {
+  return {
+    workKey: '/works/OL1W',
+    title: 'Dune',
+    firstPublishYear: 1965,
+    firstPublishDate: null,
+    coverImageUrl: null,
     authors: [{ authorKey: '/authors/OL1A' }],
     ...overrides,
   };
@@ -727,6 +748,9 @@ describe('identifyBookFile — step 3: an ISBN is identity', () => {
     const store = fakeStore();
     const provider = fakeProvider({
       getEditionByIsbn: vi.fn(async () => record()),
+      // The created book's year is the work's (#643 review) — the record's
+      // work key is asked of the provider.
+      getWork: vi.fn(async () => work()),
     });
     const outcome = await identifyBookFile(
       depsFor(store, provider),
@@ -1402,5 +1426,353 @@ describe('identifyBookFile — one book, many formats (#643)', () => {
     expect(store.state.links[1]).toMatchObject({ bookId: 'book-1', format: 'pdf' });
     expect(store.state.editions).toHaveLength(2);
     expect(store.state.editions.map((edition) => edition.bookId)).toEqual(['book-1', 'book-1']);
+  });
+});
+
+describe('foldAuthorName (#643 review: one author, many spellings)', () => {
+  it('folds dots, spacing and "Last, First" into one name', () => {
+    // #643 review: "J.R.R. Tolkien", "J. R. R. Tolkien" and
+    // "Tolkien, J.R.R." made three authors — the fold is one.
+    expect(foldAuthorName('J.R.R. Tolkien')).toBe('j r r tolkien');
+    expect(foldAuthorName('J. R. R. Tolkien')).toBe('j r r tolkien');
+    expect(foldAuthorName('Tolkien, J.R.R.')).toBe('j r r tolkien');
+    expect(foldAuthorName('tolkien, j r r')).toBe('j r r tolkien');
+  });
+
+  it('lowercases and collapses, and swaps only a full "Last, First"', () => {
+    expect(foldAuthorName('Frank Herbert')).toBe('frank herbert');
+    expect(foldAuthorName('  Frank   Herbert ')).toBe('frank herbert');
+    // A comma with nothing on one side is no swap — the name stays as written.
+    expect(foldAuthorName('Dune,')).toBe('dune,');
+  });
+});
+
+describe('identifyBookFile — #643 review: the edition year does not rule out the match', () => {
+  it('takes the lone title-and-author hit whatever the file claims the year is', async () => {
+    // #643 review: Dune with dc:date 2003 — the year of an edition must
+    // not rule out the only match by title and author.
+    const store = fakeStore();
+    const provider = fakeProvider({
+      searchBooks: vi.fn(async () => [hit({ workKey: '/works/OL1W', firstPublishYear: 1965 })]),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ file: details({ title: 'Dune', authors: ['Frank Herbert'], year: 2003 }) }),
+    );
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Frank Herbert"');
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    // The created book carries the work's year, not the file's claim.
+    expect(store.state.books[0]).toMatchObject({
+      title: 'Dune',
+      year: 1965,
+      workKey: '/works/OL1W',
+    });
+  });
+});
+
+describe('identifyBookFile — #643 review: look before creating', () => {
+  it('links the tracked book an ISBN record names instead of making a second one', async () => {
+    // #643 review: a tracked "Dune" born without a work key and a file
+    // whose ISBN resolves here are one book, not two — and the keys ride
+    // on the rows that were already there.
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'Frank Herbert', key: null }],
+      books: [{ id: 'book-1', authorId: 'author-1', title: 'Dune', year: 1965, workKey: null }],
+    });
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () => record()),
+      getWork: vi.fn(async () => work()),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ file: details({ isbn13: '9780441013593' }) }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: false });
+    expect(store.state.books).toHaveLength(1);
+    expect(store.state.books[0]).toMatchObject({ workKey: '/works/OL1W' });
+    expect(store.state.authors[0]).toMatchObject({ key: '/authors/OL1A' });
+    expect(store.state.calls.some((call) => call.startsWith('createBook'))).toBe(false);
+    expect(store.state.links[0]).toMatchObject({ bookId: 'book-1', editionKey: '/works/OL1W/ED1' });
+  });
+
+  it('reports the ambiguity when same-title rows survive the look', async () => {
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'Frank Herbert', key: null }],
+      books: [
+        { id: 'book-1', authorId: 'author-1', title: 'Dune', year: 1965, workKey: null },
+        { id: 'book-2', authorId: 'author-1', title: 'Dune', year: 2021, workKey: null },
+      ],
+    });
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () => record()),
+      getWork: vi.fn(async () => work()),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: 'Dune.epub',
+        absolutePath: `${ROOT}/Dune.epub`,
+        file: details({ isbn13: '9780441013593', title: 'Dune', authors: ['Frank Herbert'] }),
+      }),
+    );
+    // The record cannot pick between the two rows: the name rules go on
+    // and report the ambiguity — a person chooses (#640's rule).
+    expect(outcome).toEqual({
+      outcome: 'unidentified',
+      reason: 'no_clear_match',
+      candidates: [
+        { tmdbId: null, movieId: null, bookId: 'book-1', workKey: null, title: 'Dune', year: 1965 },
+        { tmdbId: null, movieId: null, bookId: 'book-2', workKey: null, title: 'Dune', year: 2021 },
+      ],
+    });
+    expect(store.state.books).toHaveLength(2);
+    expect(store.state.links).toEqual([]);
+  });
+
+  it('finds the author by provider key before any name', async () => {
+    // #643 review: findAuthorByKey exists but is never used — the key is
+    // the provider's own identity and outranks the name; the tracked
+    // author here carries a name no lookup would connect it to.
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'J. R. Tolkien', key: '/authors/OL2A' }],
+    });
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () =>
+        record({
+          title: 'The Hobbit',
+          publishDate: '1937',
+          isbn13: ['9780345339683'],
+          workKey: '/works/OL2W',
+          editionKey: '/works/OL2W/ED1',
+          authors: [{ authorKey: '/authors/OL2A' }],
+        }),
+      ),
+      getWork: vi.fn(async () =>
+        work({ workKey: '/works/OL2W', title: 'The Hobbit', firstPublishYear: 1937 }),
+      ),
+      getAuthor: vi.fn(async () => ({
+        authorKey: '/authors/OL2A',
+        name: 'J.R.R. Tolkien',
+        personalName: null,
+        alternateNames: [],
+        birthDate: null,
+        deathDate: null,
+        works: [],
+      })),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: 'The Hobbit.epub',
+        absolutePath: `${ROOT}/The Hobbit.epub`,
+        file: details({ isbn13: '9780345339683' }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    // The keyed author carries the book — no second author under the
+    // resolved name, and no name lookup at all.
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.books[0]).toMatchObject({
+      authorId: 'author-1',
+      title: 'The Hobbit',
+      year: 1937,
+      workKey: '/works/OL2W',
+    });
+    expect(store.state.calls.some((call) => call.startsWith('findAuthorByName'))).toBe(false);
+  });
+
+  it('reads "Tolkien, J.R.R." and "J.R.R. Tolkien" as one author', async () => {
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'J.R.R. Tolkien', key: null }],
+      books: [
+        { id: 'book-1', authorId: 'author-1', title: 'The Hobbit', year: 1937, workKey: null },
+      ],
+    });
+    const provider = fakeProvider();
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: 'The Hobbit.epub',
+        absolutePath: `${ROOT}/The Hobbit.epub`,
+        sidecar: details({ title: 'The Hobbit', authors: ['Tolkien, J.R.R.'] }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: false });
+    // The fold found the tracked author — no second Tolkien was made.
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.calls.some((call) => call.startsWith('createAuthor'))).toBe(false);
+  });
+
+  it('keeps a folded tie null — two rows that read alike are not one', async () => {
+    const store = fakeStore({
+      authors: [
+        { id: 'author-1', name: 'J.R.R. Tolkien', key: null },
+        { id: 'author-2', name: 'J. R. R. Tolkien', key: null },
+      ],
+    });
+    const provider = fakeProvider();
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: 'The Hobbit.epub',
+        absolutePath: `${ROOT}/The Hobbit.epub`,
+        sidecar: details({ title: 'The Hobbit', authors: ['Tolkien, J.R.R.'] }),
+      }),
+    );
+    // The fold cannot pick between the two rows: no author is found, none
+    // is made, and the file is recorded, not guessed (#640's rule).
+    expect(store.state.authors).toHaveLength(2);
+    expect(store.state.calls.some((call) => call.startsWith('createAuthor'))).toBe(false);
+    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
+  });
+});
+
+describe('identifyBookFile — #643 review: the created book carries the work year', () => {
+  it('creates the book with the work year, never the edition year', async () => {
+    // #643 review: a 2012 reprint does not make the book new.
+    const store = fakeStore();
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () => record({ publishDate: '2012' })),
+      getWork: vi.fn(async () => work({ firstPublishYear: 1965 })),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ file: details({ isbn13: '9780441013593' }) }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    expect(store.state.books[0]).toMatchObject({ year: 1965 });
+  });
+
+  it('leaves the year null when the work says nothing', async () => {
+    const store = fakeStore();
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () => record({ publishDate: '2012' })),
+      getWork: vi.fn(async () => null),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ file: details({ isbn13: '9780441013593' }) }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    // Neither the edition's year nor the file's claim lands.
+    expect(store.state.books[0]).toMatchObject({ year: null });
+  });
+
+  it('asks nothing of the work a record does not name', async () => {
+    const store = fakeStore();
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () =>
+        record({ workKey: null, editionKey: '/works/OLX/EDX' }),
+      ),
+      getWork: vi.fn(async () => work()),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ file: details({ isbn13: '9780441013593' }) }),
+    );
+    expect(provider.getWork).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    expect(store.state.books[0]).toMatchObject({ year: null, workKey: null });
+  });
+
+  it('waits when the work lookup cannot happen', async () => {
+    const store = fakeStore();
+    const provider = fakeProvider({
+      getEditionByIsbn: vi.fn(async () => record()),
+      getWork: vi.fn(async () => {
+        throw new BooksMetadataError('unreachable');
+      }),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({ file: details({ isbn13: '9780441013593' }) }),
+    );
+    expect(outcome).toEqual({ outcome: 'waiting', reason: 'unreachable' });
+    expect(store.state.books).toHaveLength(0);
+    expect(store.state.calls.some((call) => call.startsWith('createBook'))).toBe(false);
+  });
+});
+
+describe('identifyBookFile — #643 review: the PDF path gets its turn', () => {
+  const PDF_DUNE_PATH = 'Frank Herbert/Dune (1965)/Dune - Frank Herbert.pdf';
+
+  it('retries a PDF the authoring tool misnamed with the path identity', async () => {
+    // #643 review: "dune_final" by "Administrator" is the authoring tool's
+    // name, not the publisher's — but the path names the book, and a PDF
+    // beside Dune.epub in the same folder is that book's other format.
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'Frank Herbert', key: null }],
+      books: [{ id: 'book-1', authorId: 'author-1', title: 'Dune', year: 1965, workKey: null }],
+    });
+    const provider = fakeProvider();
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: PDF_DUNE_PATH,
+        absolutePath: `${ROOT}/${PDF_DUNE_PATH}`,
+        file: details({ title: 'dune_final', authors: ['Administrator'], source: 'pdf' }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: false });
+    // The first pass searched with the misnamed claims; the retry settled
+    // on the tracked book before any second search ran.
+    expect(provider.searchBooks).toHaveBeenCalledTimes(1);
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"dune_final" author:"Administrator"');
+  });
+
+  it('keeps the first answer when the retry waits on the provider', async () => {
+    let searches = 0;
+    const store = fakeStore();
+    const searchBooks = vi.fn(async (): Promise<BookMetadataSearchHit[]> => {
+      searches += 1;
+      if (searches === 1) {
+        return [];
+      }
+      throw new BooksMetadataError('unreachable');
+    });
+    const provider = fakeProvider({ searchBooks });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: PDF_DUNE_PATH,
+        absolutePath: `${ROOT}/${PDF_DUNE_PATH}`,
+        file: details({ title: 'dune_final', authors: ['Administrator'], source: 'pdf' }),
+      }),
+    );
+    // The retry waited on the provider: the first pass's settled answer
+    // stands — a waiting retry never overrides it.
+    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
+    expect(searches).toBe(2);
+  });
+
+  it('does not retry when a sidecar spoke, even for a PDF', async () => {
+    const store = fakeStore();
+    const provider = fakeProvider();
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        filePath: PDF_DUNE_PATH,
+        absolutePath: `${ROOT}/${PDF_DUNE_PATH}`,
+        sidecar: details({ title: 'dune_final', authors: ['Administrator'] }),
+        file: details({ title: 'dune_final', authors: ['Administrator'], source: 'pdf' }),
+      }),
+    );
+    // The sidecar spoke and named nothing matchable — the file is
+    // recorded with that answer; the path never gets a second turn.
+    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
+    expect(provider.searchBooks).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a file that is not a PDF', async () => {
+    const store = fakeStore();
+    const provider = fakeProvider();
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        file: details({ title: 'dune_final', authors: ['Administrator'], source: 'opf' }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'unidentified', reason: 'no_clear_match', candidates: [] });
+    expect(provider.searchBooks).toHaveBeenCalledTimes(1);
   });
 });

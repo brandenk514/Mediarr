@@ -56,7 +56,9 @@ describe('parseOpf', () => {
     expect(parseOpf(opf('<dc:identifier>978-0-441-01359-3</dc:identifier>')).isbn13).toBe(
       '9780441013593',
     );
-    expect(parseOpf(opf('<dc:identifier>0441013593</dc:identifier>')).isbn10).toBe('0441013593');
+    expect(parseOpf(opf('<dc:identifier>0441013597</dc:identifier>')).isbn10).toBe('0441013597');
+    // A check digit that does not add up is no ISBN (#643 review point 8).
+    expect(parseOpf(opf('<dc:identifier>0441013593</dc:identifier>')).isbn10).toBeNull();
     // A check digit may be an X; normalization uppercases it.
     expect(parseOpf(opf('<dc:identifier>080442957x</dc:identifier>')).isbn10).toBe('080442957X');
     // A UUID or a URI never matches the shapes, and the bare ISBN a
@@ -71,6 +73,41 @@ describe('parseOpf', () => {
     expect(parseOpf(opf('<dc:identifier>12345</dc:identifier>')).isbn10).toBeNull();
   });
 
+  it('reads the ISBN an identifier label carries', () => {
+    // #643 review point 2: pandoc and the EPUB identifiers write the label
+    // with the digits — urn:isbn:, isbn: and "ISBN " all answer.
+    expect(
+      parseOpf(opf('<dc:identifier>urn:isbn:9780441013593</dc:identifier>')).isbn13,
+    ).toBe('9780441013593');
+    expect(parseOpf(opf('<dc:identifier>isbn:9780441013593</dc:identifier>')).isbn13).toBe(
+      '9780441013593',
+    );
+    expect(parseOpf(opf('<dc:identifier>ISBN 9780441013593</dc:identifier>')).isbn13).toBe(
+      '9780441013593',
+    );
+    expect(parseOpf(opf('<dc:identifier>urn:ISBN:0441013597</dc:identifier>')).isbn10).toBe(
+      '0441013597',
+    );
+  });
+
+  it('refuses ISBNs that do not verify', () => {
+    // #643 review point 8: a made-up ISBN links files to the wrong book.
+    // The all-zero run passes the arithmetic — the 978/979 prefix rule
+    // refuses it, and the ISBN-10's own all-zero run is refused outright.
+    expect(parseOpf(opf('<dc:identifier>0000000000000</dc:identifier>')).isbn13).toBeNull();
+    expect(parseOpf(opf('<dc:identifier>0000000000</dc:identifier>')).isbn10).toBeNull();
+    // A 13-digit value that does not start 978/979 is no ISBN-13 — even
+    // with a check digit that adds up.
+    expect(parseOpf(opf('<dc:identifier>9770441013594</dc:identifier>')).isbn13).toBeNull();
+    // A check digit that does not add up is no ISBN.
+    expect(parseOpf(opf('<dc:identifier>9780441013594</dc:identifier>')).isbn13).toBeNull();
+    expect(parseOpf(opf('<dc:identifier>0441013594</dc:identifier>')).isbn10).toBeNull();
+    // A 979 start is bookland too, and verifies the same way.
+    expect(parseOpf(opf('<dc:identifier>9791090636071</dc:identifier>')).isbn13).toBe(
+      '9791090636071',
+    );
+  });
+
   it('keeps the first ISBN each column sees', () => {
     const facts = parseOpf(
       opf('<dc:identifier>9780441013593</dc:identifier><dc:identifier>9781234567897</dc:identifier>'),
@@ -81,10 +118,10 @@ describe('parseOpf', () => {
   it('fills what the identifier left out from the calibre meta', () => {
     const facts = parseOpf(
       opf(
-        '<dc:identifier>0441013593</dc:identifier><meta name="calibre:isbn">9780441013593</meta>',
+        '<dc:identifier>0441013597</dc:identifier><meta name="calibre:isbn">9780441013593</meta>',
       ),
     );
-    expect(facts.isbn10).toBe('0441013593');
+    expect(facts.isbn10).toBe('0441013597');
     expect(facts.isbn13).toBe('9780441013593');
     // A value already tracked stays — the meta never writes over it.
     const kept = parseOpf(
@@ -97,6 +134,22 @@ describe('parseOpf', () => {
     const facts = parseOpf(opf('<meta name="calibre:series">Dune</meta>'));
     expect(facts.series).toBe('Dune');
     expect(hasOpfFacts(facts)).toBe(false);
+  });
+
+  it('reads the series and ISBN Calibre writes as content attributes', () => {
+    // #643 review: Calibre writes <meta name="calibre:series"
+    // content="Dune"/> — a self-closing tag whose text is empty, and a
+    // scan that reads only text between tags misses it.
+    const facts = parseOpf(
+      opf(
+        '<meta name="calibre:series" content="Dune"/><meta name="calibre:isbn" content="9780441013593"/>',
+      ),
+    );
+    expect(facts.series).toBe('Dune');
+    expect(facts.isbn13).toBe('9780441013593');
+    // The text wins when both are there.
+    const both = parseOpf(opf('<meta name="calibre:series" content="Wrong">Dune</meta>'));
+    expect(both.series).toBe('Dune');
   });
 
   it.each([
@@ -130,6 +183,18 @@ describe('parseOpf', () => {
       opf('<dc:title>A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos; &amp;lt; &foo;</dc:title>'),
     );
     expect(facts.title).toBe('A & B <C> "D" \'E\' &lt; &foo;');
+  });
+
+  it('decodes the numeric character references conversion tools write', () => {
+    // #643 review: "Ender&#8217;s Game" searched as written matches
+    // nothing — the reference decodes, like the PDF reader's XMP decode.
+    expect(parseOpf(opf('<dc:title>Ender&#8217;s Game</dc:title>')).title).toBe('Ender\u2019s Game');
+    expect(parseOpf(opf('<dc:title>&#x2019;Dune&#x2019;</dc:title>')).title).toBe('\u2019Dune\u2019');
+    // A code point no string can hold says nothing, not garbage.
+    expect(parseOpf(opf('<dc:title>A&#x110000;B</dc:title>')).title).toBe('AB');
+    // &amp; still decodes last: "&amp;#8217;" is the literal text, and the
+    // numeric pass ran before it, so nothing decodes twice.
+    expect(parseOpf(opf('<dc:title>&amp;#8217;</dc:title>')).title).toBe('&#8217;');
   });
 
   it('strips CDATA sections', () => {
@@ -211,4 +276,30 @@ describe('parseContainerXml', () => {
       parseContainerXml('<container><rootfile full-path="a.opf"/><rootfile full-path="b.opf"/></container>'),
     ).toBe('a.opf');
   });
+
+  it('skips an empty or malformed full-path and goes on', () => {
+    // The old pattern's `+` skipped an empty value and landed on the next
+    // rootfile; the hand scan keeps that posture (#643 review).
+    expect(
+      parseContainerXml('<container><rootfile full-path=""/><rootfile full-path="b.opf"/></container>'),
+    ).toBe('b.opf');
+    // A word character before the name is its tail — not the attribute.
+    expect(parseContainerXml('<container><rootfile xfull-path="a.opf"/></container>')).toBeNull();
+    // A dash is not a word character: the old pattern's \b matched through
+    // it, and the hand scan mirrors that posture.
+    expect(
+      parseContainerXml('<container><rootfile data-full-path="a.opf"/></container>'),
+    ).toBe('a.opf');
+  });
+
+  it('scans a 4MB container full of <rootfile tags in one pass', () => {
+    // The review measured 256KB at 1.6s — quadratic — and the module allows
+    // 4MB. The hand scan is one pass at any size (#643 review).
+    const tag = '<rootfile ';
+    const noise = tag.repeat(Math.floor((4 * 1024 * 1024) / tag.length));
+    const started = Date.now();
+    expect(parseContainerXml(noise)).toBeNull();
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(5000);
+  }, 30_000);
 });

@@ -20,22 +20,27 @@ import {
   type OpenMediaFile,
 } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
-import type { PendingFileRow } from './store.js';
+import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 import { WAITING_READ_CODES } from './nfo-reader.js';
 
 /**
  * Reads what a book file and its sidecar say about the book (M25, issue
  * #643): the EPUB's zip container (META-INF/container.xml → the OPF), a
  * PDF's /Info and XMP details, and the metadata.opf / <stem>.opf sidecars
- * Calibre and the user's own tooling write beside the file. MOBI and AZW3
- * carry no header reader in this slice — the documented decision on
- * identify.ts — and go on with their path, as every format without a
+ * Calibre and the user's own tooling write beside the file. metadata.opf
+ * speaks for the folder, not the file: it is read only when the folder
+ * holds this one book (#687's movie.nfo rule, #643 review), while
+ * <stem>.opf carries the file's own name and is always the file's. MOBI
+ * and AZW3 carry no header reader in this slice — the documented decision
+ * on identify.ts — and go on with their path, as every format without a
  * reader does.
  *
  * The reads go through the one gate of the process (#604), and every read
  * is capped before it happens: the tail window and the central directory
  * by the zip module's limits, each entry's data by the compressed cap,
- * deflation by maxOutputLength — a zip bomb fails as a length error, it
+ * deflation by maxOutputLength — container.xml by a limit much smaller
+ * than an entry's (#643 review: the one file every EPUB carries is the
+ * one file a bomb hides behind) — a zip bomb fails as a length error, it
  * never runs to memory (reading/zip.ts owns the checks; this file owns the
  * reads). A sidecar that cannot be read because it is absent has no
  * sidecar as far as identification is concerned; one that cannot be read
@@ -66,9 +71,12 @@ const MAX_OPF_SIDECAR_BYTES = 1024 * 1024;
 export function createBookReader({
   access,
   logger,
+  store,
 }: {
   access: MediaFileAccess;
   logger: Pick<Logger, 'warn'>;
+  /** Whether the folder holds one book — the metadata.opf rule (#687's). */
+  store: Pick<LibraryIdentifyStore, 'isAloneInFolder'>;
 }): ReadBook {
   return async (row) => {
     const sidecar = await readSidecar(row);
@@ -156,7 +164,14 @@ export function createBookReader({
     if (container === undefined) {
       return null;
     }
-    const containerText = await readEntry(opened, container, size, row);
+    // The container is a pointer: its own, much smaller cap (#643 review).
+    const containerText = await readEntry(
+      opened,
+      container,
+      size,
+      row,
+      EPUB_ZIP_LIMITS.maxContainerBytes,
+    );
     if (containerText === null) {
       return null;
     }
@@ -170,20 +185,23 @@ export function createBookReader({
     if (opf === undefined) {
       return null;
     }
-    return readEntry(opened, opf, size, row);
+    return readEntry(opened, opf, size, row, EPUB_ZIP_LIMITS.maxEntryInflatedBytes);
   }
 
   /**
    * One zip entry's text: its local header, then its data at the offset
    * the header declares, inflated within the limits. The compressed size
    * is the directory's claim, capped before the read — an entry beyond
-   * the limits is a bomb or a lie, and is never read, never inflated.
+   * the limits is a bomb or a lie, and is never read, never inflated. The
+   * inflated cap is the caller's: the container rides the smaller one
+   * (#643 review), the package document the entry's own.
    */
   async function readEntry(
     opened: OpenMediaFile,
     entry: ZipEntry,
     fileSize: number,
     row: PendingFileRow,
+    maxInflatedBytes: number,
   ): Promise<string | null> {
     if (entry.localHeaderOffset + 30 > fileSize) {
       return null;
@@ -211,7 +229,7 @@ export function createBookReader({
     if (data === null) {
       return null;
     }
-    const inflated = inflateEntry(data, entry.method, EPUB_ZIP_LIMITS.maxEntryInflatedBytes);
+    const inflated = inflateEntry(data, entry.method, maxInflatedBytes);
     if (inflated === null) {
       return null;
     }
@@ -277,8 +295,12 @@ export function createBookReader({
   /**
    * The sidecar OPF beside the file (#643): Calibre's `metadata.opf`
    * first — the issue's own ask — then the user's `<stem>.opf`
-   * convention. An OPF that parsed but says nothing matchable (#640's
-   * rule): the next candidate may.
+   * convention. metadata.opf speaks for the folder, not the file: one
+   * beside two books in one folder names both the same book, so it is
+   * read only when the folder holds this one file (#687's movie.nfo
+   * rule, #643 review) — <stem>.opf carries the file's own name and is
+   * always the file's. An OPF that parsed but says nothing matchable
+   * (#640's rule): the next candidate may.
    */
   async function readSidecar(row: PendingFileRow): Promise<BookFileDetails | null> {
     const cut = row.path.lastIndexOf('/');
@@ -289,10 +311,15 @@ export function createBookReader({
     const fileName = cut === -1 ? row.path : row.path.slice(cut + 1);
     const dot = fileName.lastIndexOf('.');
     const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+    const alone = await store.isAloneInFolder(row);
     const candidates =
       dir === ''
-        ? ['metadata.opf', `${stem}.opf`]
-        : [`${dir}/metadata.opf`, `${dir}/${stem}.opf`];
+        ? alone
+          ? ['metadata.opf', `${stem}.opf`]
+          : [`${stem}.opf`]
+        : alone
+          ? [`${dir}/metadata.opf`, `${dir}/${stem}.opf`]
+          : [`${dir}/${stem}.opf`];
     for (const candidate of candidates) {
       const text = await readSidecarText(row, candidate);
       if (text === null) {

@@ -98,9 +98,11 @@ export async function startLibraryIdentify({
   const tv = createTvIdentifyStore(db);
   const readSeriesNfo = createSeriesNfoReader({ access, logger });
   // The book rules carry no run state (#643): one instance for every run,
-  // the way the movie rules are.
+  // the way the movie rules are. The reader gets the store for the
+  // metadata.opf rule: the sidecar is read only when the folder holds one
+  // book (#687's movie.nfo rule, #643 review).
   const books = createBookIdentifyStore(db);
-  const readBook = createBookReader({ access, logger });
+  const readBook = createBookReader({ access, logger, store });
   const bookIdentify = (evidence: BookFileEvidence) =>
     identifyBookFile({ store: books, provider: booksMetadataProvider }, evidence);
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);

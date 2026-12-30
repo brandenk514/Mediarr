@@ -7,11 +7,17 @@
  * what the file falls back to.
  *
  * The scan is over two bounded windows the reader reads — the file's head
- * and tail. /Info dictionaries and XMP packets live in either; a metadata
- * stream inside a compressed object stream is out of reach, and the file
- * goes on with its path. The scan is textual, in the NFO posture (#640):
- * nothing external, nothing executed, and the windows are capped before
- * they are read (MAX_PDF_SCAN_WINDOW_BYTES is that contract).
+ * and tail. The /Info dictionary is read only from the object the trailer
+ * names (#643 review: /Title is also a bookmark's key, and a window full
+ * of bookmark dictionaries must not name the title), and the XMP packet
+ * lives in either window; a metadata stream inside a compressed object
+ * stream is out of reach, and the file goes on with its path. The scan is
+ * textual, in the NFO posture (#640): nothing external, nothing executed,
+ * and the windows are capped before they are read
+ * (MAX_PDF_SCAN_WINDOW_BYTES is that contract). Every scan inside a window
+ * is one pass (#643 review): the literal walk is capped and resumed past
+ * the cap, the XMP elements are found by hand, and the object regions are
+ * walked once each — a window full of near-miss keys is bounded work.
  */
 
 export interface PdfDetails {
@@ -55,16 +61,27 @@ function decodeBytes(bytes: Uint8Array): string | null {
 }
 
 /**
+ * How far one literal string is walked (#643 review): a string that
+ * never closes within the cap is damage, and the caller resumes past the
+ * cap, so a window full of opening parens is one pass and never
+ * quadratic. A name is at most MAX_NAME_LENGTH characters; the cap is
+ * generous over it for the escapes' doubling.
+ */
+const MAX_LITERAL_SCAN = 4096;
+
+/**
  * The literal string that starts at `open` (the opening paren): a
  * balanced-paren walk, because a literal may hold parens, with the
  * escapes decoded as the PDF spec writes them — \n \r \t \b \( \) \\,
  * octal \ddd, and a backslash-newline line continuation that vanishes.
+ * The walk stops at MAX_LITERAL_SCAN raw characters past the opening.
  */
 function findLiteralString(text: string, open: number): string | null {
+  const stop = Math.min(text.length, open + 1 + MAX_LITERAL_SCAN);
   let depth = 1;
   const parts: number[] = [];
   let i = open + 1;
-  while (i < text.length) {
+  while (i < stop) {
     // eslint-disable-next-line security/detect-object-injection -- walk position in the bounded window text, never input
     const char = text[i] ?? '';
     if (char === '\\') {
@@ -76,7 +93,7 @@ function findLiteralString(text: string, open: number): string | null {
         let octal = '';
         let j = i + 1;
         // eslint-disable-next-line security/detect-object-injection -- walk position in the bounded window text, never input
-        while (j < text.length && octal.length < 3 && (text[j] ?? '') >= '0' && (text[j] ?? '') <= '7') {
+        while (j < stop && octal.length < 3 && (text[j] ?? '') >= '0' && (text[j] ?? '') <= '7') {
           // eslint-disable-next-line security/detect-object-injection -- walk position in the bounded window text, never input
           octal += text[j];
           j += 1;
@@ -167,7 +184,11 @@ function findInfoValue(text: string, keyword: string, from: number): string | nu
       if (value !== null) {
         return value;
       }
-      idx = j + 1; // unterminated — go on past it
+      // Unterminated. When the walk hit the scan cap, resume past what was
+      // walked, so the same damage is never walked twice (#643 review);
+      // when it ran to the region's end, the region is spent either way.
+      const stop = j + 1 + MAX_LITERAL_SCAN;
+      idx = stop < text.length ? stop : text.length;
       continue;
     }
     // eslint-disable-next-line security/detect-object-injection -- walk position in the bounded window text, never input
@@ -196,11 +217,80 @@ function findInfoValue(text: string, keyword: string, from: number): string | nu
   }
 }
 
-// Bounded lazy matches: the inner length caps keep a window full of
-// opening tags without closers from turning the scan quadratic.
-const XMP_TITLE = /<dc:title\b[^>]*>([\s\S]{0,2000}?)<\/dc:title>/;
-const XMP_CREATOR = /<dc:creator\b[^>]*>([\s\S]{0,2000}?)<\/dc:creator>/;
+/**
+ * The object number the trailer's `/Info` names, or null (#643 review):
+ * `/Title` is also the key of a bookmark's dictionary, so a window full
+ * of bookmarks must not name the title — only the object the trailer
+ * points at is read. The last `trailer` in the window wins: an
+ * incremental update rewrites the trailer, and its `/Info` is the
+ * current one. A PDF that carries its cross-reference as a stream has no
+ * trailer keyword and answers null — its /Info then goes unread, and the
+ * XMP packet, if any, speaks.
+ */
+const INFO_REF = /\/Info\s+(\d{1,10})\s+0\s+R/;
+
+function trailerInfoObject(text: string): number | null {
+  const at = text.lastIndexOf('trailer');
+  if (at === -1) {
+    return null;
+  }
+  const startxref = text.indexOf('startxref', at + 'trailer'.length);
+  const stop = startxref === -1 ? text.length : startxref;
+  // The region runs from the last trailer to the cross-reference pointer:
+  // small in every real file, and one pass whatever damage follows it.
+  const match = INFO_REF.exec(text.slice(at, stop));
+  if (match === null) {
+    return null;
+  }
+  const objectNum = Number(match[1]);
+  return Number.isSafeInteger(objectNum) ? objectNum : null;
+}
+
+/** An /Info dictionary is small; the object scan caps its regions with it. */
+const MAX_INFO_OBJECT_BYTES = 16 * 1024;
+
+/**
+ * The `/Title` or `/Author` value inside the `N 0 obj` dictionary the
+ * trailer names (#643 review). A definition whose number only appears as
+ * a longer number's tail ("110 0 obj" for object 1) is not it; the first
+ * definition that yields a decodable value wins, and a region is never
+ * walked twice — the scan is one pass whatever the window holds.
+ */
+function scanInfoObject(
+  text: string,
+  objectNum: number,
+  keyword: '/Title' | '/Author',
+): string | null {
+  const needle = `${objectNum} 0 obj`;
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(needle, from);
+    if (at === -1) {
+      return null;
+    }
+    const before = at > 0 ? (text[at - 1] ?? '') : '';
+    if (before >= '0' && before <= '9') {
+      from = at + 1;
+      continue;
+    }
+    const end = text.indexOf('endobj', at);
+    const stop = end === -1 ? Math.min(text.length, at + MAX_INFO_OBJECT_BYTES) : end;
+    const value = findInfoValue(text.slice(at, stop), keyword, 0);
+    if (value !== null) {
+      return value;
+    }
+    // The region is walked to its end; the next definition starts past it.
+    from = stop;
+  }
+}
+
+// Bounded lazy match: the element scan feeds it at most MAX_XMP_CONTENT
+// characters, so the list-item walk over that is bounded work whatever
+// the packet holds.
 const XMP_LIST_ITEM = /<rdf:li\b[^>]*>([^<]{0,500})<\/rdf:li>/;
+
+/** XMP content cap: a title longer than this is not a title (#643). */
+const MAX_XMP_CONTENT = 2000;
 
 function decodeXmpEntities(text: string): string {
   return text
@@ -225,14 +315,55 @@ function xmpCodePoint(value: number): string {
 }
 
 /**
+ * The content of an XMP `<dc:title>` or `<dc:creator>` element, found by
+ * hand so the scan is one pass (#643 review): a lazy-quantifier regex
+ * turns a window full of opening tags into a quadratic scan — every start
+ * position walks the attribute run and the content again. The first
+ * element whose content is within MAX_XMP_CONTENT wins; an over-long one
+ * is damage and the scan goes on past it.
+ */
+function scanXmpElement(text: string, field: 'title' | 'creator'): string | null {
+  const open = `<dc:${field}`;
+  const close = `</dc:${field}>`;
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(open, from);
+    if (at === -1) {
+      return null;
+    }
+    const afterName = at + open.length;
+    // eslint-disable-next-line security/detect-object-injection -- walk position in the bounded window text, never input
+    const after = text[afterName];
+    if (after !== undefined && /[A-Za-z0-9_]/.test(after)) {
+      // A longer name — `<dc:titlealt` — is not the element.
+      from = afterName;
+      continue;
+    }
+    const gt = text.indexOf('>', afterName);
+    if (gt === -1) {
+      return null; // the attribute list never closes — nothing to read
+    }
+    const contentStart = gt + 1;
+    const contentEnd = text.indexOf(close, contentStart);
+    if (contentEnd === -1) {
+      return null; // the element never closes — nothing to read
+    }
+    if (contentEnd - contentStart > MAX_XMP_CONTENT) {
+      from = contentEnd + close.length; // over-long content is not a name
+      continue;
+    }
+    return text.slice(contentStart, contentEnd);
+  }
+}
+
+/**
  * The XMP packet's dc:title or dc:creator. A creator may be plain text
  * or an rdf:Seq — the first list item is the first author, and a packet
  * that strips to nothing says nothing.
  */
 function scanXmp(text: string, field: 'title' | 'creator'): string | null {
-  const pattern = field === 'title' ? XMP_TITLE : XMP_CREATOR;
-  const inner = pattern.exec(text)?.[1];
-  if (inner === undefined) {
+  const inner = scanXmpElement(text, field);
+  if (inner === null) {
     return null;
   }
   let value = inner;
@@ -272,10 +403,12 @@ function usableName(raw: string | null): string | null {
 
 /**
  * The PDF's details, or null when the head window is not a PDF at all.
- * Candidates come in order — the head's /Info, the tail's /Info, then the
- * XMP packet in either window — and the first usable one wins per field.
- * Never throws: a window full of noise answers all-null, and the file
- * goes on with its path.
+ * Candidates come in order — the /Info object the trailer names, read
+ * from the head window then the tail's, then the XMP packet in either
+ * window — and the first usable one wins per field (#643 review: /Title
+ * is also the bookmark key, so only the trailer's object answers for it,
+ * not any window scan). Never throws: a window full of noise answers
+ * all-null, and the file goes on with its path.
  */
 export function parsePdfDetails(head: Uint8Array, tail: Uint8Array): PdfDetails | null {
   if (
@@ -299,15 +432,20 @@ export function parsePdfDetails(head: Uint8Array, tail: Uint8Array): PdfDetails 
     }
     return null;
   };
+  // The trailer sits at the file's end, which the tail window always
+  // holds; the object it names sits in either window.
+  const infoNum = trailerInfoObject(tailText);
+  const infoValues = (keyword: '/Title' | '/Author'): Array<string | null> =>
+    infoNum === null
+      ? [null, null]
+      : [scanInfoObject(headText, infoNum, keyword), scanInfoObject(tailText, infoNum, keyword)];
   const title = firstUsable([
-    findInfoValue(headText, '/Title', 0),
-    findInfoValue(tailText, '/Title', 0),
+    ...infoValues('/Title'),
     scanXmp(headText, 'title'),
     scanXmp(tailText, 'title'),
   ]);
   const author = firstUsable([
-    findInfoValue(headText, '/Author', 0),
-    findInfoValue(tailText, '/Author', 0),
+    ...infoValues('/Author'),
     scanXmp(headText, 'creator'),
     scanXmp(tailText, 'creator'),
   ]);

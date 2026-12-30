@@ -5,7 +5,10 @@ import { MAX_PDF_SCAN_WINDOW_BYTES, parsePdfDetails } from './pdf.js';
  * The PDF details scan (M25, issue #643): the /Info dictionary and the XMP
  * packet, read from the two bounded windows, with the usability gate the
  * issue names — a placeholder ("Microsoft Word - final2") names nothing,
- * and a wrong name is worse than the path's name.
+ * and a wrong name is worse than the path's name. The /Info dictionary is
+ * read only from the object the trailer names (#643 review: /Title is also
+ * a bookmark's key), and every scan inside a window is one pass — the
+ * timing tests measure the review's own attack inputs at full size.
  */
 
 const PDF = '%PDF-1.4\n';
@@ -25,6 +28,14 @@ function info(title: string | null, author: string | null): string {
   return `<< ${parts.join(' ')} >>`;
 }
 
+/** The /Info dictionary as an object — what the trailer's /Info names. */
+function infoObject(body: string): string {
+  return `1 0 obj\n<< ${body} >>\nendobj\n`;
+}
+
+/** The trailer that names object 1 as the /Info dictionary. */
+const TRAILER = 'trailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n0\n%%EOF\n';
+
 describe('parsePdfDetails', () => {
   it('answers null when the head is not a PDF at all', () => {
     expect(parsePdfDetails(window('PK\u0003\u0004junk'), window('PK\u0003\u0004junk'))).toBeNull();
@@ -33,8 +44,8 @@ describe('parsePdfDetails', () => {
   });
 
   it('reads the /Info dictionary from the head window', () => {
-    const head = `${PDF}1 0 obj\n${info('Dune', 'Frank Herbert')}\nendobj\n`;
-    expect(parsePdfDetails(window(head), window(head))).toEqual({
+    const head = `${PDF}${infoObject(info('Dune', 'Frank Herbert'))}`;
+    expect(parsePdfDetails(window(head), window(TRAILER))).toEqual({
       title: 'Dune',
       author: 'Frank Herbert',
     });
@@ -42,7 +53,7 @@ describe('parsePdfDetails', () => {
 
   it('reads the /Info from the tail window when the head carries none', () => {
     const head = `${PDF}stream data\n`;
-    const tail = `trailer\n${info('Dune', 'Frank Herbert')}\nstartxref\n%%EOF\n`;
+    const tail = `${infoObject(info('Dune', 'Frank Herbert'))}${TRAILER}`;
     expect(parsePdfDetails(window(head), window(tail))).toEqual({
       title: 'Dune',
       author: 'Frank Herbert',
@@ -50,9 +61,26 @@ describe('parsePdfDetails', () => {
   });
 
   it('prefers the head window over the tail', () => {
-    const head = `${PDF}${info('Head Title', null)}`;
-    const tail = `${PDF}${info('Tail Title', null)}`;
+    const head = `${PDF}${infoObject(info('Head Title', null))}`;
+    const tail = `${infoObject(info('Tail Title', null))}${TRAILER}`;
     expect(parsePdfDetails(window(head), window(tail))?.title).toBe('Head Title');
+  });
+
+  it('reads /Title only from the object the trailer names', () => {
+    // The bookmark case (#643 review): /Title is also a bookmark's key, so
+    // the outline dictionaries that carry it name nothing — the object the
+    // trailer points at is the only one that answers.
+    const head =
+      `${PDF}1 0 obj\n<< /Type /Outlines /Title (Cover) >>\nendobj\n` +
+      `2 0 obj\n${info('Dune', 'Frank Herbert')}\nendobj\n`;
+    const tail = 'trailer\n<< /Info 2 0 R >>\nstartxref\n0\n%%EOF\n';
+    expect(parsePdfDetails(window(head), window(tail))).toEqual({
+      title: 'Dune',
+      author: 'Frank Herbert',
+    });
+    // And with no trailer at all, no /Title answers — a bookmark's title is
+    // not the document's.
+    expect(parsePdfDetails(window(head), window(head))).toEqual({ title: null, author: null });
   });
 
   it('reads the XMP packet when /Info says nothing', () => {
@@ -72,37 +100,40 @@ describe('parsePdfDetails', () => {
 
   it('rejects the placeholder names the issue names', () => {
     // "Microsoft Word - final2" — the authoring tool invented a name.
+    const head = `${PDF}${infoObject(info('Microsoft Word - final2', null))}`;
+    const tailWith = (title: string) => `${infoObject(info(title, null))}${TRAILER}`;
     expect(
-      parsePdfDetails(window(`${PDF}${info('Microsoft Word - final2', null)}`), window(PDF)),
+      parsePdfDetails(window(head), window(tailWith('Microsoft Word - final2'))),
     ).toEqual({ title: null, author: null });
-    expect(parsePdfDetails(window(`${PDF}${info('Untitled', null)}`), window(PDF))).toEqual({
+    expect(parsePdfDetails(window(head), window(tailWith('Untitled')))).toEqual({
       title: null,
       author: null,
     });
     // The placeholder falls past to the next candidate — the tail's real one.
-    const head = `${PDF}${info('Microsoft Word - final2', null)}`;
-    const tail = `${PDF}${info('Dune', null)}`;
-    expect(parsePdfDetails(window(head), window(tail))?.title).toBe('Dune');
+    expect(parsePdfDetails(window(head), window(tailWith('Dune')))?.title).toBe('Dune');
   });
 
   it('rejects a name holding control characters', () => {
     // The octal escapes decode to \x01 and \x7f — the usability gate's range.
-    expect(
-      parsePdfDetails(window(`${PDF}${info('Dune\\001', 'Frank Herbert')}`), window(PDF)),
-    ).toEqual({ title: null, author: 'Frank Herbert' });
-    expect(parsePdfDetails(window(`${PDF}${info('Dune\\177', null)}`), window(PDF))?.title).toBeNull();
+    const full = `${PDF}${infoObject(info('Dune\\001', 'Frank Herbert'))}${TRAILER}`;
+    expect(parsePdfDetails(window(full), window(full))).toEqual({
+      title: null,
+      author: 'Frank Herbert',
+    });
+    const over = `${PDF}${infoObject(info('Dune\\177', null))}${TRAILER}`;
+    expect(parsePdfDetails(window(over), window(over))?.title).toBeNull();
   });
 
   it('decodes hex strings, UTF-16BE included', () => {
     // FEFF is the UTF-16BE BOM; D-u-n-e follows.
-    const utf16 = `${PDF}<< /Title <FEFF00440075006E0065> >>`;
+    const utf16 = `${PDF}${infoObject('/Title <FEFF00440075006E0065>')}${TRAILER}`;
     expect(parsePdfDetails(window(utf16), window(utf16))?.title).toBe('Dune');
-    const plain = `${PDF}<< /Title <44756E65> >>`;
+    const plain = `${PDF}${infoObject('/Title <44756E65>')}${TRAILER}`;
     expect(parsePdfDetails(window(plain), window(plain))?.title).toBe('Dune');
   });
 
   it('decodes the escapes and nested parens a literal can hold', () => {
-    const head = `${PDF}<< /Title ((Nested) \\(Escaped\\) \\\\) /Author (Dun\\145) >>`;
+    const head = `${PDF}${infoObject('/Title ((Nested) \\(Escaped\\) \\\\) /Author (Dun\\145)')}${TRAILER}`;
     expect(parsePdfDetails(window(head), window(head))).toEqual({
       title: '(Nested) (Escaped) \\',
       author: 'Dune',
@@ -110,21 +141,32 @@ describe('parsePdfDetails', () => {
   });
 
   it('vanishes a line continuation', () => {
-    const head = `${PDF}<< /Title (Dune\\\nMessiah) >>`;
+    const head = `${PDF}${infoObject('/Title (Dune\\\nMessiah)')}${TRAILER}`;
     expect(parsePdfDetails(window(head), window(head))?.title).toBe('DuneMessiah');
   });
 
   it('skips an unterminated literal and goes on', () => {
-    const head = `${PDF}<< /Title (Dune`;
-    const tail = '<dc:title>Dune</dc:title>';
+    // The object's /Title never closes: the capped walk answers nothing for
+    // it, and the packet's title is what does (#643 review).
+    const head = `${PDF}1 0 obj\n<< /Title (Dune`;
+    const tail = `${TRAILER}<dc:title>Dune</dc:title>`;
     expect(parsePdfDetails(window(head), window(tail))).toEqual({
       title: 'Dune',
       author: null,
     });
   });
 
+  it('resumes past an unclosed literal to a later key', () => {
+    // The first /Title's literal never closes within the scan cap: the
+    // resume goes past what was walked, and the later key still answers —
+    // the old window scan walked this damage once per match (#643 review).
+    const body = `/Title (Dune ${'x'.repeat(10000)} /Title (Messiah)`;
+    const head = `${PDF}1 0 obj\n<< ${body} >>\n`; // no endobj: the region is capped
+    expect(parsePdfDetails(window(head), window(TRAILER))?.title).toBe('Messiah');
+  });
+
   it('does not mistake /Titles for /Title', () => {
-    const head = `${PDF}<< /Titles (Wrong) /Title (Right) >>`;
+    const head = `${PDF}${infoObject('/Titles (Wrong) /Title (Right)')}${TRAILER}`;
     expect(parsePdfDetails(window(head), window(head))?.title).toBe('Right');
   });
 
@@ -142,23 +184,29 @@ describe('parsePdfDetails', () => {
   });
 
   it('rejects a name longer than a name', () => {
-    const at = `${PDF}<< /Title (${ 'a'.repeat(300) }) >>`;
+    const at = `${PDF}${infoObject(`/Title (${'a'.repeat(300)})`)}${TRAILER}`;
     expect(parsePdfDetails(window(at), window(at))?.title).toHaveLength(300);
-    const over = `${PDF}<< /Title (${'a'.repeat(301)}) >>`;
+    const over = `${PDF}${infoObject(`/Title (${'a'.repeat(301)})`)}${TRAILER}`;
     expect(parsePdfDetails(window(over), window(over))?.title).toBeNull();
   });
 
   it('answers both null for a PDF that says nothing', () => {
     const head = `${PDF}1 0 obj\n<< /Type /Catalog >>\nendobj\n`;
-    expect(parsePdfDetails(window(head), window(head))).toEqual({
+    expect(parsePdfDetails(window(head), window(TRAILER))).toEqual({
+      title: null,
+      author: null,
+    });
+    // A trailer naming an object that is not there says nothing either.
+    const missing = 'trailer\n<< /Info 9 0 R >>\nstartxref\n0\n%%EOF\n';
+    expect(parsePdfDetails(window(head), window(missing))).toEqual({
       title: null,
       author: null,
     });
   });
 
   it('reads title and author from different sources', () => {
-    const head = `${PDF}${info('Dune', null)}`;
-    const tail = '<dc:creator>Frank Herbert</dc:creator>';
+    const head = `${PDF}${infoObject(info('Dune', null))}`;
+    const tail = `${TRAILER}<dc:creator>Frank Herbert</dc:creator>\n`;
     expect(parsePdfDetails(window(head), window(tail))).toEqual({
       title: 'Dune',
       author: 'Frank Herbert',
@@ -166,7 +214,7 @@ describe('parsePdfDetails', () => {
   });
 
   it('reads a title with non-ASCII through the latin1 window', () => {
-    const head = `${PDF}${info('Düne', null)}`;
+    const head = `${PDF}${infoObject(info('Düne', null))}${TRAILER}`;
     expect(parsePdfDetails(window(head), window(head))?.title).toBe('Düne');
   });
 
@@ -178,6 +226,44 @@ describe('parsePdfDetails', () => {
       author: null,
     });
   });
+
+  it('scans a 512KB window full of /Title( keys in one pass', () => {
+    // The review measured this input at 38.5s on 128KB — quadratic. The
+    // window scan for /Title is gone (only the trailer's object is read)
+    // and the literal walk is capped; the full-size window answers in a
+    // flash (#643 review).
+    const key = '/Title(';
+    const noise = `${PDF}${key.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / key.length))}`;
+    const started = Date.now();
+    const details = parsePdfDetails(window(noise), window(noise));
+    const elapsed = Date.now() - started;
+    expect(details).toEqual({ title: null, author: null });
+    expect(elapsed).toBeLessThan(5000);
+  }, 30_000);
+
+  it('walks an /Info object full of opening parens in one pass', () => {
+    // The literal walk's cap: the object region is full of /Title( with no
+    // closer, and the capped walk resumes past it instead of re-walking the
+    // damage per match (#643 review).
+    const head = `${PDF}1 0 obj\n<< ${'/Title('.repeat(2000)}`;
+    const started = Date.now();
+    const details = parsePdfDetails(window(head), window(TRAILER));
+    const elapsed = Date.now() - started;
+    expect(details).toEqual({ title: null, author: null });
+    expect(elapsed).toBeLessThan(5000);
+  }, 30_000);
+
+  it('scans a 512KB window full of <dc:title opening tags in one pass', () => {
+    // The review measured this input at 22s — the lazy-quantifier regex
+    // walked the window once per start position. The hand scan is one pass.
+    const tag = '<dc:title ';
+    const noise = `${PDF}${tag.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / tag.length))}`;
+    const started = Date.now();
+    const details = parsePdfDetails(window(noise), window(noise));
+    const elapsed = Date.now() - started;
+    expect(details).toEqual({ title: null, author: null });
+    expect(elapsed).toBeLessThan(5000);
+  }, 30_000);
 
   it('caps the windows the reader reads', () => {
     // The cap is the contract the reader keeps (book-reader.ts); the scan

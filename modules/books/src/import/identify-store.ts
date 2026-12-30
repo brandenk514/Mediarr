@@ -57,7 +57,11 @@ export interface BookIdentifyStore {
     isbn13: string | null;
     editionKey: string | null;
   }): Promise<boolean>;
-  /** The author with this exact name, or else the only one that reads like it in a path (#175). */
+  /**
+   * The author with this exact name, or else the only one that reads like
+   * it in a path (#175), or else the only one its fold names (#643 review:
+   * dot, spacing and "Last, First" differences are one author).
+   */
   findAuthorByName(name: string): Promise<BookAuthorRow | null>;
   createAuthor(row: { name: string }): Promise<BookAuthorRow>;
   /** All title matches under one author, exact ones or else those that read like this in a path (#175). */
@@ -77,6 +81,26 @@ export interface BookIdentifyStore {
   backfillBookWorkKey(bookId: string, workKey: string): Promise<boolean>;
   /** Inserts or refreshes the edition row a file owns (#639, extended by #643). */
   linkEditionFile(write: BookEditionFileLinkWrite): Promise<boolean>;
+}
+
+/**
+ * An author name folded to its identity (#643 review): lowercased, dots
+ * turned into spaces, whitespace collapsed, and a "Last, First" spelling
+ * turned around — "J.R.R. Tolkien", "J. R. R. Tolkien" and "Tolkien,
+ * J.R.R." all fold to "j r r tolkien". Exported for the tests: the fold
+ * is the rule, and the rule is tested on its own.
+ */
+export function foldAuthorName(name: string): string {
+  const spaced = name.replaceAll('.', ' ').replaceAll(/\s+/g, ' ').trim();
+  const comma = spaced.indexOf(',');
+  if (comma !== -1) {
+    const last = spaced.slice(0, comma).trim();
+    const first = spaced.slice(comma + 1).trim();
+    if (last !== '' && first !== '') {
+      return `${first} ${last}`.toLowerCase();
+    }
+  }
+  return spaced.toLowerCase();
 }
 
 export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {
@@ -138,8 +162,21 @@ export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {
       return updated.length > 0;
     },
 
-    findAuthorByName(name) {
-      return importStore.findAuthorByName(name);
+    async findAuthorByName(name) {
+      const exact = await importStore.findAuthorByName(name);
+      if (exact !== null) {
+        return exact;
+      }
+      // The folded comparison (#643 review): "J.R.R. Tolkien", "J. R. R.
+      // Tolkien" and "Tolkien, J.R.R." are one author — the exact name and
+      // the placed-name layer both miss a spelling difference the fold
+      // erases. One folded match wins; a tie stays null, never a coin flip.
+      const rows = await db
+        .select({ id: schema.bookAuthors.id, name: schema.bookAuthors.name })
+        .from(schema.bookAuthors);
+      const folded = foldAuthorName(name);
+      const matches = rows.filter((row) => foldAuthorName(row.name) === folded);
+      return matches.length === 1 ? (matches[0] ?? null) : null;
     },
 
     createAuthor(row) {
