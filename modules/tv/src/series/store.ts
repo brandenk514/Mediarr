@@ -15,7 +15,7 @@ import type {
 } from '@mediarr/shared';
 import { backdropUrlsFor } from '@mediarr/shared';
 import { parseEpisodeQuality, tvMissingEpisodes } from '../calendar/store.js';
-import { hasFile, libraryFileGone } from '../library/has-file.js';
+import { hasFile, libraryFileGone, libraryFilePlays } from '../library/has-file.js';
 import { qualityRank } from '../quality/grade.js';
 
 /**
@@ -119,9 +119,12 @@ export interface TvSeriesSummaryRow {
   newestSeason: number | null;
 }
 
-/** One episode of a season, with whether the missing list counts it (#590). */
+/** One episode of a season (#590). */
 export interface TvSeasonEpisodeRow extends TvSeriesDetailEpisodeRow {
+  /** Whether the missing list counts it. */
   missing: boolean;
+  /** Whether a player of Mediarr can open its file (#612). */
+  canPlay: boolean;
 }
 
 export interface TvSeriesStore {
@@ -320,7 +323,11 @@ export function toSeasonDto(
     seasonNumber,
     episodes: [...episodes]
       .sort((a, b) => compareEpisodeNumbers(a.episodeNumber, b.episodeNumber))
-      .map((row) => ({ ...toDetailEpisodeDto(row), state: episodeState(row, now) })),
+      .map((row) => ({
+        ...toDetailEpisodeDto(row),
+        state: episodeState(row, now),
+        canPlay: row.canPlay,
+      })),
   };
 }
 
@@ -623,7 +630,11 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
 
     async listSeasonEpisodes(id, seasonNumber, now) {
       return db
-        .select({ ...detailEpisodeColumns, missing: isMissing(now) })
+        .select({
+          ...detailEpisodeColumns,
+          missing: isMissing(now),
+          canPlay: libraryFilePlays(schema.tvEpisodes.libraryFileId),
+        })
         .from(schema.tvEpisodes)
         .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
         .where(

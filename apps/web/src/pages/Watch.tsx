@@ -26,7 +26,7 @@ import {
   SoundIcon,
   SpeedIcon,
 } from '../components/player-icons';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { storedVolume, storeVolume, type Volume } from '../lib/device-volume';
 import { isWorthRetrying, playbackErrorText } from '../lib/error-text';
 import { useModalDialog } from '../lib/modal-dialog';
@@ -48,6 +48,8 @@ const HIDE_AFTER_MS = 3_000;
 const SEEK_AFTER_MS = 200;
 /** How long before the end the next episode is offered; of a short one, the last tenth. */
 const NEXT_BEFORE_MS = 30_000;
+/** How soon to ask again what comes next when the server did not answer. */
+const NEXT_RETRY_MS = 15_000;
 /** After so many episodes without any input, the player asks before the next one. */
 const EPISODES_WITHOUT_INPUT = 3;
 
@@ -112,16 +114,23 @@ function usePlayer(
 ): { player: RefObject<VideoPlayer | null>; state: VideoState | null } {
   const queryClient = useQueryClient();
   const player = useRef<VideoPlayer>(null);
+  const before = useRef<Promise<void>>(undefined);
   const [current, setCurrent] = useState<{ id: string; state: VideoState } | null>(null);
   useEffect(() => {
     const video = videoRef.current;
     if (video === null) return;
-    const own = createVideoPlayer(video, { type, id }, (state) => setCurrent({ id, state }));
+    const own = createVideoPlayer(
+      video,
+      { type, id },
+      (state) => setCurrent({ id, state }),
+      before.current,
+    );
     player.current = own;
     return () => {
       player.current = null;
       // Play becomes Resume once the server has the position.
       void own.close().then(() => refreshProgress(queryClient));
+      before.current = own.released();
     };
   }, [videoRef, type, id, queryClient]);
   // Right after a change of episode, it is still that of the one before.
@@ -317,12 +326,26 @@ function useMediaKeys(
   }, [isPlaying, durationMs, position, speed]);
 }
 
-function SeekBar({ state, onSeek }: { state: VideoState | null; onSeek: (ms: number) => void }) {
+function SeekBar({
+  state,
+  onSeek,
+  onDragChange,
+}: {
+  state: VideoState | null;
+  onSeek: (ms: number) => void;
+  /** Whether the handle moves. Pass the same function each time. */
+  onDragChange: (isDragged: boolean) => void;
+}) {
   const { t } = useTranslation();
   /** Where the handle is while it moves; the video follows when it rests. */
   const [draggedMs, setDraggedMs] = useState<number | null>(null);
   const timer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  const isDragged = draggedMs !== null;
+  useEffect(() => {
+    onDragChange(isDragged);
+    return () => onDragChange(false);
+  }, [isDragged, onDragChange]);
 
   const durationMs = state?.durationMs ?? 0;
   const positionMs = Math.min(draggedMs ?? state?.positionMs ?? 0, durationMs);
@@ -490,6 +513,8 @@ function NextUp({
 
 type Menu = 'episodes' | 'speed' | 'quality';
 
+const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404;
+
 /** The video player over the whole window (#608). */
 export default function Watch({ title }: { title: WatchedTitle }) {
   const { t, i18n } = useTranslation();
@@ -515,6 +540,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const [speed, setSpeed] = useState(1);
   const [isFilled, setIsFilled] = useState(false);
   const [openMenu, setOpenMenu] = useState<Menu | null>(null);
+  const [isDragged, setIsDragged] = useState(false);
 
   const phase = state?.phase ?? 'loading';
   const isPlaying = state?.isPlaying ?? true;
@@ -528,8 +554,14 @@ export default function Watch({ title }: { title: WatchedTitle }) {
     queryKey: ['playback', 'next', title.id],
     queryFn: () => api.nextEpisode(title.id),
     enabled: isEpisode,
+    // The video gets over a lost connection, and so must what comes after it,
+    // also in a tab that nobody looks at.
+    refetchInterval: ({ state: { error } }) =>
+      error === null || isNotFound(error) ? false : NEXT_RETRY_MS,
+    refetchIntervalInBackground: true,
   });
   const next = nextQuery.data?.episode ?? null;
+  const isNextUnknown = nextQuery.data === undefined && !isNotFound(nextQuery.error);
   /** The episode whose next one was turned down. */
   const [cancelledId, setCancelledId] = useState<string | null>(null);
   const [isAsking, setIsAsking] = useState(false);
@@ -552,6 +584,14 @@ export default function Watch({ title }: { title: WatchedTitle }) {
     setOpenMenu(null);
     switchEpisode({ id: episode.id, seriesId: title.seriesId, seasonNumber: episode.seasonNumber });
   }
+  /** From the list. At its end, the one that plays starts again instead of going on. */
+  function playAgain(): void {
+    if (state?.hasEnded) {
+      player.current?.seek(0);
+      player.current?.play();
+    }
+    closeMenu();
+  }
   /** Asked for by the user. The button that was used may go away. */
   function playEpisode(episode: { id: string; seasonNumber: number }): void {
     frameRef.current?.focus({ preventScroll: true });
@@ -559,7 +599,8 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   }
 
   const goesOn = next !== null && cancelledId !== title.id && openMenu === null;
-  const isOver = goesOn && state?.hasEnded === true;
+  // Whoever moves the handle at the end wants to go back, or will let go of it.
+  const isOver = goesOn && !isDragged && state?.hasEnded === true;
   const onOver = useEffectEvent(() => {
     if (next === null || leftId.current === title.id) return;
     const count = hasInput.current ? 0 : untouched.current + 1;
@@ -798,7 +839,13 @@ export default function Watch({ title }: { title: WatchedTitle }) {
             className={`pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 to-transparent px-[clamp(14px,3vw,40px)] pt-16 pb-5 duration-300 motion-safe:transition-opacity ${isShown ? '' : 'opacity-0'}`}
           >
             <div className={`space-y-1.5 ${isShown ? 'pointer-events-auto' : ''}`}>
-              <SeekBar state={state} onSeek={(ms) => player.current?.seek(ms)} />
+              <SeekBar
+                // A place in one title means nothing in the next.
+                key={title.id}
+                state={state}
+                onSeek={(ms) => player.current?.seek(ms)}
+                onDragChange={setIsDragged}
+              />
               {phase !== 'failed' && (
                 <div className="flex flex-wrap items-center justify-between gap-x-3">
                   <div className="flex items-center gap-0.5">
@@ -872,12 +919,12 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                         id={episodesMenuId}
                         current={title}
                         onPick={(episode) => {
-                          if (episode.episodeId === title.id) closeMenu();
+                          if (episode.episodeId === title.id) playAgain();
                           else playEpisode({ ...episode, id: episode.episodeId });
                         }}
                       />
                     )}
-                    {isEpisode && (next !== null || nextQuery.isPending) && (
+                    {isEpisode && (next !== null || isNextUnknown) && (
                       <IconButton
                         label={t('play.next')}
                         aria-disabled={next === null}
