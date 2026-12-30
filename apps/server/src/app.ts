@@ -24,6 +24,7 @@ import { setupMovies } from './setup/movies.js';
 import { setupMusic } from './setup/music.js';
 import { setupPlayback } from './setup/playback.js';
 import { setupProgress } from './setup/progress.js';
+import { setupReading } from './setup/reading.js';
 import { setupRequests } from './setup/requests.js';
 import { setupRootFolders } from './setup/root-folders.js';
 import { setupSearch } from './setup/search.js';
@@ -82,6 +83,7 @@ export function createApp(deps: AppDeps): Express {
   setupLibraryScans(routes, deps);
   setupPlayback(routes, deps);
   setupProgress(routes, deps);
+  setupReading(routes, deps);
   setupTv(routes, deps);
   setupMovies(routes, deps);
   setupMusic(routes, deps);

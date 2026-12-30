@@ -4,6 +4,7 @@ import type { CalendarItemDto } from '@mediarr/shared';
 import { separateEpisodes, videoType, type Release } from '../lib/calendar';
 import { kindText } from '../lib/titles';
 import { ArtworkImage } from './ArtworkImage';
+import { isStarted } from '../lib/play-time';
 import { useTileProgress } from '../lib/progress';
 import { watchedTitle } from '../lib/watch';
 import { useGetButton } from './GetButton';
@@ -81,17 +82,17 @@ function statusText(t: TFunction, status: Release['status']): string {
   }
 }
 
-/** Play, for a movie or an episode in the library (#614). */
+/** Play or Read, for a movie, an episode or a book in the library (#614, #440). */
 function ReleasePlay({ release, name }: { release: Release; name: string }) {
   const { kind, getId, items } = release;
-  const progress = useTileProgress(videoType(kind), getId);
+  const progress = useTileProgress(kind === 'book' ? kind : videoType(kind), getId);
   const { seriesId, seasonNumber } = items[0] ?? {};
   const watched =
     kind === 'series'
       ? watchedTitle(kind, seriesId ?? '', { id: getId, seasonNumber: seasonNumber ?? 1 })
       : watchedTitle(kind, getId, null);
   if (!progress?.canPlay || watched === null) return null;
-  return <PlayLink title={watched} name={name} isStarted={progress.positionMs !== null} />;
+  return <PlayLink title={watched} name={name} isStarted={isStarted(progress)} />;
 }
 
 function ReleaseRow({ release, highlighted }: { release: Release; highlighted: boolean }) {

@@ -4274,6 +4274,44 @@ export type PlaybackSettings = z.infer<typeof PLAYBACK_SETTINGS>;
 export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = { maxVideos: 2, maxDiskGb: 10 };
 
 /**
+ * Reading books in the browser (M22, issue #440). What a user chose for the
+ * text; it does not apply to a PDF, except for the theme and the layout.
+ */
+export const READING_TEXT_SIZE = { min: 14, max: 36, step: 2 } as const;
+export const READING_PREFERENCES = z.object({
+  theme: z.enum(['dark', 'sepia', 'light']),
+  font: z.enum(['serif', 'sans']),
+  /** In pixels. */
+  size: z.number().int().min(READING_TEXT_SIZE.min).max(READING_TEXT_SIZE.max),
+  layout: z.enum(['pages', 'scrolling']),
+});
+export type ReadingPreferences = z.infer<typeof READING_PREFERENCES>;
+export const DEFAULT_READING_PREFERENCES: ReadingPreferences = {
+  theme: 'dark',
+  font: 'serif',
+  size: 20,
+  layout: 'pages',
+};
+
+/** The formats that the reader opens. */
+export const READING_FORMAT = z.enum(['epub', 'pdf']);
+export type ReadingFormat = z.infer<typeof READING_FORMAT>;
+
+/** GET /reading/books/:id: what it takes to open a book, for the signed-in user. */
+export const READING_BOOK_DTO = z.object({
+  title: z.string(),
+  author: z.string(),
+  /** Those that the reader can open, the one to open by default first. */
+  editions: z.array(z.object({ id: z.string(), format: READING_FORMAT })),
+  /** Where the user stopped, in the terms of the reader that saved it. */
+  place: z.string().nullable(),
+  /** How far into the book that is, from 0 to 1, for a file that `place` is not about. */
+  fraction: z.number().min(0).max(1).nullable(),
+  preferences: READING_PREFERENCES,
+});
+export type ReadingBookDto = z.infer<typeof READING_BOOK_DTO>;
+
+/**
  * What a user has watched and read (M22, issue #607). Everything here is about
  * the signed-in user alone.
  */
@@ -4322,11 +4360,15 @@ export const PROGRESS_REPORT_REQUEST = z.union([
 export type ProgressReportRequest = z.infer<typeof PROGRESS_REPORT_REQUEST>;
 
 export const PROGRESS_STATE_DTO = z.object({
-  /** Null, like `place`, when the user is not in the middle of the title. */
+  /** Null when the user is not in the middle of the title. */
   positionMs: z.number().int().nullable(),
   durationMs: z.number().int().nullable(),
+  /** In a book. Kept from 90 % on, when it counts as read, until its last page. */
   place: z.string().nullable(),
-  /** From 0 to 1, for a progress bar; null without a position or a length. */
+  /**
+   * From 0 to 1, for a progress bar; null without a length, and when the user
+   * is not in the middle of the title.
+   */
   progress: z.number().min(0).max(1).nullable(),
   /** Stays true while the user watches or reads it again. */
   played: z.boolean(),

@@ -63,6 +63,26 @@ describe('moveTo', () => {
   });
 });
 
+describe('the end of a book', () => {
+  const read = (before: ReturnType<typeof moveTo>, fraction: number, minute: number) =>
+    moveTo(before, { place: `at ${fraction}`, fraction }, at(minute));
+
+  it('counts as read from 90 %, and keeps the place until the last page', () => {
+    const near = read(null, 0.92, 1);
+    expect(near).toMatchObject({ place: 'at 0.92', fraction: 0.92, playedAt: at(1) });
+    expect(toStateDto(near)).toMatchObject({ place: 'at 0.92', progress: null, played: true });
+    // Reading on is not reading it again.
+    expect(read(near, 0.95, 2)).toMatchObject({ place: 'at 0.95', playedAt: at(1) });
+    expect(read(near, 1, 2)).toMatchObject({ place: null, fraction: null, playedAt: at(1) });
+  });
+
+  it('can be reached a second time', () => {
+    const again = read(read(null, 1, 1), 0.3, 2);
+    expect(toStateDto(again)).toMatchObject({ progress: 0.3, played: true });
+    expect(read(again, 0.93, 3)).toMatchObject({ playedAt: at(3) });
+  });
+});
+
 describe('markPlayed', () => {
   it('drops the position, and keeps when a played title was finished', () => {
     expect(markPlayed(state({ positionMs: 5 }), true, at(20))).toEqual(

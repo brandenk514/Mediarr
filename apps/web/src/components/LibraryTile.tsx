@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { isStarted } from '../lib/play-time';
 import { useTileProgress } from '../lib/progress';
 import type { MediaKind } from '../lib/titles';
 import { watchedTitle } from '../lib/watch';
@@ -32,7 +33,7 @@ export function LibraryTile({
           <PlayLink
             title={watched}
             name={title}
-            isStarted={state?.positionMs != null}
+            isStarted={isStarted(state!)}
             look="tile"
           />
         )

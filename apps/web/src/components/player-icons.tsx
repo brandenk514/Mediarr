@@ -36,6 +36,31 @@ export function PauseIcon() {
   );
 }
 
+/** The contents of a book. */
+export function ContentsIcon() {
+  return (
+    <PlayerIcon>
+      <path d="M4 6H20M4 12H20M4 18H14" />
+    </PlayerIcon>
+  );
+}
+
+export function PreviousPageIcon() {
+  return (
+    <PlayerIcon size={26}>
+      <path d="M15 4L7 12L15 20" />
+    </PlayerIcon>
+  );
+}
+
+export function NextPageIcon() {
+  return (
+    <PlayerIcon size={26}>
+      <path d="M9 4L17 12L9 20" />
+    </PlayerIcon>
+  );
+}
+
 export function PreviousIcon() {
   return (
     <PlayerIcon>

@@ -138,6 +138,17 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   with `hold`. Code that merges two titles calls `moveTitleProgress` of
   `@mediarr/db` before it deletes one. No route takes a user
   id: keep it that way.
+- **Book reader (#440)**: `/reading` on the server sends the EPUB or PDF of an
+  edition by its id and keeps each user's text settings; the place in a book is
+  saved with `/progress`. `pages/Read.tsx` is the page, and `lib/reader/` holds a
+  view for each format. An EPUB is a web page from outside: `epub-content.ts`
+  copies only listed elements and attributes into a frame that allows neither
+  scripts nor network. Never add `allow-scripts` to that frame, and never put
+  anything of a book but plain text into the page itself. A place is a number of characters in
+  a chapter, not a page, so it holds on every screen; it is saved with the
+  edition it is in. Safari runs no listener in that frame, so there the links
+  are buttons of the page over it. jsdom lays nothing out:
+  try changes to the views in a real browser.
 - **Progress in the web app (#614)**: draw a title of the library with
   `LibraryTile`, which adds its progress bar or check mark; `useTileProgress`
   asks for many titles in one request. "Mark as played" and "Not interested"

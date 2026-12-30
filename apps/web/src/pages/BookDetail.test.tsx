@@ -19,6 +19,8 @@ vi.mock('../lib/api', async (importOriginal) => {
       bookGrabRelease: vi.fn(),
       bookGrabs: vi.fn(),
       setBookMonitored: vi.fn(),
+      titleProgress: vi.fn(),
+      readingBook: vi.fn(),
     },
   };
 });
@@ -185,11 +187,39 @@ describe('book pop-up (issue #591)', () => {
 
     const rows = await screen.findAllByRole('listitem');
     const editions = rows.filter((row) => screen.getByRole('tabpanel').contains(row));
-    expect(editions.map((row) => [...row.children].map((line) => line.textContent))).toEqual([
+    expect(editions.map((row) => [...row.querySelectorAll('p')].map((line) => line.textContent))).toEqual([
       ['EPUB', 'ISBN 9780345418265', '/data/media/books/rick-riordan/the-lightning-thief.epub'],
       // Quality profiles don't know this format.
       ['FB2 · Ungraded', 'ISBN 034541826X', '/books/thief.fb2'],
       ['Unknown format', 'No file'],
+    ]);
+  });
+
+  it('offers to read the book, and each edition that the reader can open', async () => {
+    const pdf = editionDto({ id: 'e2', format: 'pdf', quality: null });
+    vi.mocked(api.bookDetail).mockResolvedValue(
+      detailFixture({ editions: [editionDto(), pdf, editionDto({ id: 'e3', format: 'mobi' })] }),
+    );
+    vi.mocked(api.readingBook).mockResolvedValue({
+      ...{ title: 'The Lightning Thief', author: 'Rick Riordan', place: null, fraction: null },
+      editions: [
+        { id: 'edition-1', format: 'epub' },
+        { id: 'e2', format: 'pdf' },
+      ],
+      preferences: { theme: 'dark', font: 'serif', size: 20, layout: 'pages' },
+    });
+    vi.mocked(api.titleProgress).mockResolvedValue({
+      ...{ positionMs: null, durationMs: null, place: 'epub:1:0:5', progress: 0.3, played: false },
+      ...{ notInterested: false, hasFile: true },
+    } as never);
+    renderDetail(VIEWER);
+
+    const main = await screen.findByRole('link', { name: 'Continue reading The Lightning Thief' });
+    expect(main).toHaveAttribute('href', '/read/book-1');
+    const links = within(screen.getByRole('tabpanel')).getAllByRole('link');
+    expect(links.map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')])).toEqual([
+      ['Read The Lightning Thief, EPUB', '/read/book-1?edition=edition-1'],
+      ['Read The Lightning Thief, PDF · Ungraded', '/read/book-1?edition=e2'],
     ]);
   });
 

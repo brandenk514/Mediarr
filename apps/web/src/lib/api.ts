@@ -100,6 +100,8 @@ import type {
   ProgressTitleType,
   ProgressUndoDto,
   QualityProfileRequest,
+  ReadingBookDto,
+  ReadingPreferences,
   RootFolderDto,
   RootFolderModule,
   RootFolderRequest,
@@ -178,12 +180,8 @@ function parseRetryAfterSeconds(header: string | null): number | undefined {
   return undefined;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-    ...init,
-  });
+async function requestFile(path: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(path, { credentials: 'include', ...init });
   noteServerDate(res.headers?.get('Date'));
   if (!res.ok) {
     const error = new ApiError(
@@ -196,8 +194,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw error;
   }
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await requestFile(path, {
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    ...init,
+  });
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+function bookFileAddress(editionId: string): string {
+  return `/api/v1/reading/editions/${encodeURIComponent(editionId)}/file`;
 }
 
 /** Search and paging for the library, missing and wanted lists (#395). */
@@ -860,6 +870,17 @@ export const api = {
   checkStream: (url: string) => request<unknown>(url),
   nextEpisode: (id: string) =>
     request<PlaybackNextEpisodeDto>(`/api/v1/playback/episodes/${encodeURIComponent(id)}/next`),
+  /** What it takes to open a book, and where the user is in it (#440). */
+  readingBook: (id: string) =>
+    request<ReadingBookDto>(`/api/v1/reading/books/${encodeURIComponent(id)}`),
+  setReadingPreferences: (body: ReadingPreferences) =>
+    request<void>('/api/v1/reading/preferences', { method: 'PUT', body: JSON.stringify(body) }),
+  /** The file of an edition, or a part of it such as `bytes=0-0`. */
+  bookFile: (editionId: string, { range, signal }: { range?: string; signal?: AbortSignal }) =>
+    requestFile(bookFileAddress(editionId), {
+      signal,
+      headers: range === undefined ? {} : { Range: range },
+    }),
   playbackSettings: () => request<PlaybackSettings>('/api/v1/playback/settings'),
   setPlaybackSettings: (body: PlaybackSettings) =>
     request<PlaybackSettings>('/api/v1/playback/settings', {
