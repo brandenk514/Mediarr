@@ -1,6 +1,7 @@
 import type { ReadingFormat } from '@mediarr/shared';
-import { api, bookFileAddress } from '../api';
+import { api } from '../api';
 import type { BookView, OpenBookOptions } from './book-view';
+import { pdfFile } from './pdf-file';
 
 /** Which version of the file it is; the colons are for what a place is made of. */
 const versionOf = (answer: Response): string =>
@@ -22,11 +23,12 @@ export async function openBook(
     signal.throwIfAborted();
     return openEpubView(container, bytes, { ...options, version: versionOf(answer) });
   }
-  // PDF.js reads the file itself. This says why it cannot, and which version it is.
+  // This says why the file cannot be read, how large it is and which version.
   const [answer, { openPdfView }] = await Promise.all([
     api.bookFile(id, { range: 'bytes=0-0', signal }),
     import('./pdf-view'),
   ]);
+  const file = await pdfFile(answer, (range, own) => api.bookFile(id, { range, signal: own }));
   signal.throwIfAborted();
-  return openPdfView(container, bookFileAddress(id), { ...options, version: versionOf(answer) });
+  return openPdfView(container, file, { ...options, version: versionOf(answer) });
 }

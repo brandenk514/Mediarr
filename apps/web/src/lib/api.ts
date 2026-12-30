@@ -206,8 +206,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** For PDF.js, which reads the file itself. */
-export function bookFileAddress(editionId: string): string {
+function bookFileAddress(editionId: string): string {
   return `/api/v1/reading/editions/${encodeURIComponent(editionId)}/file`;
 }
 

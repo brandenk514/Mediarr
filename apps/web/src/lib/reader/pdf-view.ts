@@ -1,6 +1,7 @@
 import {
   getDocument,
   GlobalWorkerOptions,
+  PDFDataRangeTransport,
   PDFWorker,
   TextLayer,
   version as libraryVersion,
@@ -17,6 +18,7 @@ import {
   type OpenBookOptions,
   type TocEntry,
 } from './book-view';
+import type { PdfFile } from './pdf-file';
 import { inView, keepSpot } from './sheets';
 import { UnreadableBookError } from './unreadable-book-error';
 
@@ -51,12 +53,35 @@ function toUnreadable(error: unknown): unknown {
 }
 
 /**
- * Whether the file could not be loaded, rather than one page being damaged.
- * PDF.js never asks again for a part that failed, so the book has to be opened anew.
+ * Gives PDF.js the parts of the file. When PDF.js loads them itself, it says
+ * nothing of a part that failed, and waits for it without an end.
  */
-function isConnectionLost(error: unknown): boolean {
-  const { name = '', message = '' } = error instanceof Error ? error : {};
-  return name === 'ResponseException' || /fetch|network|load failed|connection/i.test(message);
+class FileParts extends PDFDataRangeTransport {
+  #stop = new AbortController();
+  /** Rejects with the first part that failed; the book has to be opened anew then. */
+  readonly lost: Promise<never>;
+  #onLost!: (error: unknown) => void;
+
+  constructor(private readonly file: PdfFile) {
+    super(file.length, null);
+    this.lost = new Promise((_, reject) => (this.#onLost = reject));
+  }
+
+  override requestDataRange(begin: number, end: number): void {
+    const { signal } = this.#stop;
+    this.file.read(begin, end, signal).then(
+      (part) => {
+        if (!signal.aborted) this.onDataRange(begin, new Uint8Array(part));
+      },
+      (error: unknown) => {
+        if (!signal.aborted) this.#onLost(error);
+      },
+    );
+  }
+
+  override abort(): void {
+    this.#stop.abort();
+  }
 }
 
 /**
@@ -66,16 +91,16 @@ function isConnectionLost(error: unknown): boolean {
  */
 export async function openPdfView(
   container: HTMLElement,
-  url: string,
+  file: PdfFile,
   { version, start, preferences: initial, brokenPageText, events }: OpenBookOptions,
 ): Promise<BookView> {
   const owner = container.ownerDocument;
   const port = new PdfJsWorker();
   const worker = PDFWorker.create({ port });
   const absolute = (path: string) => new URL(`${ASSETS}/${path}/`, window.location.href).href;
+  const parts = new FileParts(file);
   const loading = getDocument({
-    url: new URL(url, window.location.href).href,
-    withCredentials: true,
+    range: parts,
     worker,
     rangeChunkSize: PART_BYTES,
     // Only what is looked at: a PDF can be hundreds of megabytes.
@@ -89,6 +114,7 @@ export async function openPdfView(
     enableXfa: false,
   });
   async function destroy(): Promise<void> {
+    parts.abort();
     await loading.destroy().catch(() => undefined);
     worker.destroy();
     port.terminate();
@@ -97,12 +123,10 @@ export async function openPdfView(
   let pdf: PDFDocumentProxy;
   let firstSize: { width: number; height: number };
   try {
-    pdf = await loading.promise;
-    firstSize = await pdf.getPage(1).then(sizeOf, (error: unknown) => {
-      if (isConnectionLost(error)) throw error;
-      // Damaged like any other page: the rest of the book opens all the same.
-      return A4;
-    });
+    pdf = await Promise.race([loading.promise, parts.lost]);
+    // Damaged like any other page: the rest of the book opens all the same.
+    const size = pdf.getPage(1).then(sizeOf, () => A4);
+    firstSize = await Promise.race([size, parts.lost]);
   } catch (error) {
     void destroy();
     throw toUnreadable(error);
@@ -145,7 +169,7 @@ export async function openPdfView(
     let size = firstSize;
     let drawn: { scale: number; stop(): void } | null = null;
     let proxy: PDFPageProxy | null = null;
-    /** The page is there to be read, whatever its size was then. */
+    /** Nothing of the page is still to come, whatever its size was then. */
     let isDone = false;
     const scale = () => {
       const width = Math.max(1, contentWidth(container));
@@ -235,6 +259,7 @@ export async function openPdfView(
         'position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:1rem;text-align:center;color:#1b1b22';
       element.removeAttribute('role');
       element.replaceChildren(note);
+      isDone = true;
     }
     return {
       element,
@@ -246,15 +271,7 @@ export async function openPdfView(
           const { name } = error as Error;
           if (isClosed || name === 'RenderingCancelledException' || name === 'AbortException') return;
           // A page that was drawn before stays, in the size it had.
-          if (isDone) return;
-          if (!isConnectionLost(error)) {
-            showBroken();
-            return;
-          }
-          lost = error;
-          // One further on can wait until the user gets there.
-          const { first, last } = visible();
-          if (index >= first && index <= last) events.onError(toUnreadable(error));
+          if (!isDone) showBroken();
         });
       },
     };
@@ -283,8 +300,9 @@ export async function openPdfView(
       if (index < first - reach - 1 || index > last + reach + 1) sheet.clear();
     });
     const inWindow = sheets.slice(first, last + 1);
+    // A page further on can wait until the user gets there.
     if (lost !== null && inWindow.some((sheet) => !sheet.isDone())) {
-      events.onError(toUnreadable(lost));
+      events.onError(lost);
       return;
     }
     for (const sheet of inWindow) sheet.draw();
@@ -409,6 +427,11 @@ export async function openPdfView(
   layOut();
   goTo(current, false);
   observer.observe(container);
+  parts.lost.catch((error: unknown) => {
+    if (isClosed) return;
+    lost = error;
+    drawNear();
+  });
   // Finding their pages can take many parts of the file, so the book does not wait for it.
   void readToc().then(() => {
     if (isClosed || entries.length === 0) return;

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import { api } from '../lib/api';
@@ -36,6 +36,7 @@ it('leaves the app as it is when the reader does not load', async () => {
   expect(screen.getByRole('button', { name: 'Reload page' })).toBeVisible();
   expect(screen.queryByText('Something went wrong')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+  // The browser goes back a moment later; the page was there below all the time.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(await screen.findByRole('heading', { name: 'Books' })).toBeVisible();
-  expect(screen.queryByRole('dialog')).toBeNull();
 });
