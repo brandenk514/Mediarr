@@ -133,6 +133,7 @@ import type {
   WantedGetDto,
   WantedGetListResponse,
   WantedGetRequest,
+  WatchlistAddResponse,
   WatchlistDto,
   WatchlistIdsDto,
   WatchlistRemoveResponse,
@@ -515,7 +516,7 @@ export const api = {
   watchlist: (query: ListQuery) => request<WatchlistDto>(`/api/v1/watchlist${listParams(query)}`),
   watchlistIds: () => request<WatchlistIdsDto>('/api/v1/watchlist/ids'),
   addToWatchlist: ({ module, tmdbId }: WatchlistTitle) =>
-    request<void>(`/api/v1/watchlist/${module}/${tmdbId}`, { method: 'PUT' }),
+    request<WatchlistAddResponse>(`/api/v1/watchlist/${module}/${tmdbId}`, { method: 'PUT' }),
   removeFromWatchlist: ({ module, tmdbId }: WatchlistTitle) =>
     request<WatchlistRemoveResponse>(`/api/v1/watchlist/${module}/${tmdbId}`, { method: 'DELETE' }),
   undoWatchlistRemoval: (undoId: string) =>

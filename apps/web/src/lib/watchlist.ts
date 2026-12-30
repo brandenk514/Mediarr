@@ -56,8 +56,9 @@ export function useWatchlistButton({ type, tmdbId, title: name }: WatchlistedTit
         })
       : mark({
           save: async () => {
-            await api.addToWatchlist(title);
-            return () => api.removeFromWatchlist(title);
+            const { added } = await api.addToWatchlist(title);
+            // Added elsewhere before, such as on a phone: Undo must not remove that.
+            return added ? () => api.removeFromWatchlist(title) : undefined;
           },
           text: t('watchlist.added', { name }),
         }),

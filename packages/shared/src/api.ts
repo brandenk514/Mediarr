@@ -4875,6 +4875,12 @@ export type WatchlistDto = z.infer<typeof WATCHLIST_DTO>;
 export const WATCHLIST_IDS_DTO = z.object({ titles: z.array(WATCHLIST_TITLE) });
 export type WatchlistIdsDto = z.infer<typeof WATCHLIST_IDS_DTO>;
 
+export const WATCHLIST_ADD_RESPONSE = z.object({
+  /** False when the title was on the list already: then there is nothing to undo. */
+  added: z.boolean(),
+});
+export type WatchlistAddResponse = z.infer<typeof WATCHLIST_ADD_RESPONSE>;
+
 export const WATCHLIST_REMOVE_RESPONSE = z.object({
   /** Puts the title back in its place, for an hour. Null when it was not on the list. */
   undoId: z.string().nullable(),

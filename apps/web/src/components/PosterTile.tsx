@@ -166,7 +166,9 @@ export function PosterTile({
         </span>
       </TitleLink>
       {(quick || saved) && (
-        <div className={`absolute top-1.5 flex gap-1 ${played ? 'right-10.5' : 'right-1.5'}`}>
+        <div
+          className={`pointer-events-none absolute top-1.5 flex gap-1 ${played ? 'right-10.5' : 'right-1.5'}`}
+        >
           {quick && <div className={`flex gap-1 ${ON_HOVER_CLASS}`}>{quick}</div>}
           {saved && <WatchlistCoverButton title={saved} />}
         </div>

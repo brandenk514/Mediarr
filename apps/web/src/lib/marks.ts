@@ -60,7 +60,8 @@ export function useMark(
     'data-mark': mark,
     'aria-disabled': mutation.isPending,
     onClick: (event) => {
-      if (mutation.isPending) return;
+      // By the second click of a double click, the next title can be in this place.
+      if (mutation.isPending || event.detail > 1) return;
       // A click by keyboard counts no presses of a mouse button.
       const isByKeyboard = event.detail === 0;
       mutation.mutate({ ...change, returnTo: isByKeyboard && !keepsFocus ? mark : undefined });

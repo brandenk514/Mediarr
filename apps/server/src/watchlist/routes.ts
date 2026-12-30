@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import {
   LIST_QUERY,
+  WATCHLIST_ADD_RESPONSE,
   WATCHLIST_DTO,
   WATCHLIST_IDS_DTO,
   WATCHLIST_REMOVE_RESPONSE,
@@ -38,7 +39,12 @@ export function watchlistRoutes(service: WatchlistService): Router {
     '/undo/:undoId',
     route(UNDO, 'params', ({ undoId }, session) => service.undoRemove(undoId, session)),
   );
-  router.put('/:module/:tmdbId', route(TITLE, 'params', service.add));
+  router.put(
+    '/:module/:tmdbId',
+    route(TITLE, 'params', async (title, session) =>
+      WATCHLIST_ADD_RESPONSE.parse(await service.add(title, session)),
+    ),
+  );
   router.delete(
     '/:module/:tmdbId',
     route(TITLE, 'params', async (title, session) =>

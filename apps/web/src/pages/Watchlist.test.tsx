@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -71,7 +71,9 @@ beforeEach(() => {
     return { titles, total: titles.length };
   });
   vi.mocked(api.addToWatchlist).mockImplementation(async (title) => {
-    saved = [savedTitle('Added', title.tmdbId, { module: title.module }), ...saved];
+    const added = !saved.some(isSame(title));
+    if (added) saved = [savedTitle('Added', title.tmdbId, { module: title.module }), ...saved];
+    return { added };
   });
   vi.mocked(api.removeFromWatchlist).mockImplementation(async (title) => {
     removed = saved;
@@ -140,6 +142,25 @@ describe('the button on a cover (#533)', () => {
     await said('Undone.');
     expect(saved).toEqual([]);
     expect(screen.getByRole('button', { name: /^Add/ })).toBeVisible();
+  });
+
+  it('offers no Undo for a title that got on the list elsewhere', async () => {
+    const user = show(tile(7));
+    const add = await screen.findByRole('button', { name: /^Add/ });
+    saved = [savedTitle('Metropolis', 7)];
+    await user.click(add);
+    await said('Metropolis added to your watchlist.');
+    expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
+    expect(await screen.findByRole('button', { name: /^Remove/ })).toBeVisible();
+  });
+
+  it('lets a tap through to the cover until the button shows', async () => {
+    show(tile(7));
+    const add = await screen.findByRole('button', { name: /^Add/ });
+    // jsdom has no layout: what is around the button must not catch the tap.
+    expect(add.parentElement).toHaveClass('pointer-events-none');
+    expect(add).toHaveClass('pointer-events-auto');
+    expect(add.className).toContain('not-group-hover/tile:pointer-events-none');
   });
 
   it('is not there for a title without a match', async () => {
@@ -253,6 +274,19 @@ describe('the Watchlist page (#533)', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Remove Sunrise from your watchlist' })).toHaveFocus(),
     );
+  });
+
+  it('takes off only one title with a double click', async () => {
+    saved = [SUNRISE, NOSFERATU];
+    const user = show(<Watchlist />);
+    const button = await screen.findByRole('button', { name: /^Remove Sunrise/ });
+    await user.click(button);
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+    // By then, the next title is under the pointer.
+    fireEvent.click(screen.getByRole('button', { name: /^Remove Nosferatu/ }), { detail: 2 });
+    expect(api.removeFromWatchlist).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: /^Remove Nosferatu/ }));
+    expect(api.removeFromWatchlist).toHaveBeenCalledTimes(2);
   });
 
   it('shows the way to Discover once it is empty', async () => {

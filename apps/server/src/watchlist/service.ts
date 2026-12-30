@@ -5,6 +5,7 @@ import {
   WATCHLIST_TITLE,
   type ListQuery,
   type MediaRequestModule,
+  type WatchlistAddResponse,
   type WatchlistDto,
   type WatchlistIdsDto,
   type WatchlistRemoveResponse,
@@ -43,7 +44,7 @@ export interface WatchlistService {
   list(query: ListQuery, session: SessionData): Promise<WatchlistDto>;
   ids(session: SessionData): Promise<WatchlistIdsDto>;
   /** Does nothing for a title that is on the list already. */
-  add(title: WatchlistTitle, session: SessionData): Promise<void>;
+  add(title: WatchlistTitle, session: SessionData): Promise<WatchlistAddResponse>;
   remove(title: WatchlistTitle, session: SessionData): Promise<WatchlistRemoveResponse>;
   undoRemove(undoId: string, session: SessionData): Promise<void>;
 }
@@ -95,10 +96,12 @@ export function createWatchlistService(deps: WatchlistServiceDeps): WatchlistSer
       if (!(await shownModules(session)).includes(title.module)) {
         throw new CodedError(404, 'title_not_found');
       }
-      if (await store.has(session.userId, title)) return;
+      if (await store.has(session.userId, title)) return { added: false };
       // The library's own titles can be added without TMDB.
       const details = (await store.libraryDetails(title)) ?? (await lookUpTitle(deps, title));
-      checkOutcome(await store.add(session.userId, { ...title, ...details }));
+      const outcome = await store.add(session.userId, { ...title, ...details });
+      checkOutcome(outcome);
+      return { added: outcome === 'added' };
     },
 
     async remove(title, session) {

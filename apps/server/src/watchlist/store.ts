@@ -15,7 +15,8 @@ export interface WatchlistRow extends WatchlistTitle, TitleDetails {
 }
 
 export type AddOutcome =
-  /** Now, or before. */
+  | 'added'
+  /** It was there before. */
   | 'on_list'
   | 'full'
   /** The user was deleted in the meantime. */
@@ -115,7 +116,7 @@ export function createWatchlistStore(db: MediarrDb): WatchlistStore {
           .where(ofUser(userId));
         if ((all?.total ?? 0) >= WATCHLIST_LIMIT) return 'full';
         await tx.insert(watchlistTitles).values({ ...title, userId, providerId: String(tmdbId) });
-        return 'on_list';
+        return 'added';
       }),
 
     async remove(userId, title) {

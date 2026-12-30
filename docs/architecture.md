@@ -340,7 +340,7 @@ or change someone else's, admins included.
 |---|---|
 | `GET /watchlist` | the titles, the last added first, with what the library has of each; `q`, `limit` and `offset` narrow it |
 | `GET /watchlist/ids` | the `module` and `tmdbId` of every title, for the buttons on the covers |
-| `PUT /watchlist/:module/:tmdbId` | adds a title; one that is on the list already keeps its place |
+| `PUT /watchlist/:module/:tmdbId` | adds a title, and answers whether it was `added`; one that is on the list already keeps its place |
 | `DELETE /watchlist/:module/:tmdbId` | removes a title, and answers an `undoId`, or null when it was not on the list |
 | `POST /watchlist/undo/:undoId` | puts a removed title back in its place; works for an hour |
 

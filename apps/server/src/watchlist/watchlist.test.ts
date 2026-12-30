@@ -119,7 +119,7 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
     const text = await res.text();
     return { status: res.status, body: (text === '' ? null : JSON.parse(text)) as T };
   }
-  const add = (user: string, title: string) => call<{ error: string } | null>(user, 'PUT', `/${title}`);
+  const add = (user: string, title: string) => call<{ added?: boolean; error?: string }>(user, 'PUT', `/${title}`);
   const remove = async (user: string, title: string) =>
     (await call<WatchlistRemoveResponse>(user, 'DELETE', `/${title}`)).body;
   const list = async (user: string, query = '') =>
@@ -129,8 +129,8 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
   const ids = async (user: string) => (await call<WatchlistIdsDto>(user, 'GET', '/ids')).body.titles;
 
   it('keeps what TMDB says about a title, the last added first', async () => {
-    expect((await add(anna, 'movies/1')).status).toBe(204);
-    expect((await add(anna, 'tv/1')).status).toBe(204);
+    expect(await add(anna, 'movies/1')).toEqual({ status: 200, body: { added: true } });
+    expect(await add(anna, 'tv/1')).toEqual({ status: 200, body: { added: true } });
     expect(await list(anna)).toEqual({
       total: 2,
       titles: [
@@ -152,14 +152,14 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
   it('takes adding twice and removing twice for nothing special', async () => {
     await add(anna, 'movies/1');
     await add(anna, 'movies/2');
-    expect((await add(anna, 'movies/1')).status).toBe(204);
+    expect(await add(anna, 'movies/1')).toEqual({ status: 200, body: { added: false } });
     // It keeps its place, and TMDB is not asked again.
     expect(await titles(anna)).toEqual(['Movie 2', 'Movie 1']);
     expect(asked).toEqual([1, 2]);
-    expect(await Promise.all([add(anna, 'movies/3'), add(anna, 'movies/3')])).toMatchObject([
-      { status: 204 },
-      { status: 204 },
-    ]);
+    // Only one of two at the same time is what added it.
+    const both = await Promise.all([add(anna, 'movies/3'), add(anna, 'movies/3')]);
+    expect(both.map(({ status }) => status)).toEqual([200, 200]);
+    expect(both.filter(({ body }) => body.added)).toHaveLength(1);
     expect((await remove(anna, 'movies/3')).undoId).not.toBeNull();
     expect(await remove(anna, 'movies/3')).toEqual({ undoId: null });
     expect(await titles(anna)).toEqual(['Movie 2', 'Movie 1']);
@@ -205,7 +205,7 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
       ...{ tmdbId: 6, title: 'Decoy', firstAiredAt: new Date('1957-10-14T00:00:00Z') },
     });
     for (const title of ['movies/5', 'tv/6']) {
-      expect((await call(anna, 'PUT', `/${title}`, '/without-key')).status).toBe(204);
+      expect((await call(anna, 'PUT', `/${title}`, '/without-key')).status).toBe(200);
     }
     expect((await list(anna)).titles).toMatchObject([
       { title: 'Decoy', year: 1957, releaseDate: '1957-10-14', libraryStatus: 'missing' },
@@ -257,7 +257,7 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
       })),
     );
     const outcomes = await Promise.all([add(anna, 'movies/1'), add(anna, 'movies/2')]);
-    expect(outcomes.map(({ status }) => status).sort()).toEqual([204, 409]);
+    expect(outcomes.map(({ status }) => status).sort()).toEqual([200, 409]);
     expect(outcomes.find(({ status }) => status === 409)?.body).toEqual({ error: 'watchlist_full' });
     expect(await ids(anna)).toHaveLength(WATCHLIST_LIMIT);
   });

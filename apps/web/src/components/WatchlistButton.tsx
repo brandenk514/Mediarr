@@ -9,10 +9,11 @@ export const COVER_BUTTON_CLASS =
 
 /**
  * With a mouse, what is on a cover shows when it is over the tile. Until then a
- * tap goes through it: a laptop can have a touch screen.
+ * tap goes through it: a laptop can have a touch screen. What it is in must not
+ * catch the tap either, and has `pointer-events-none`.
  */
 export const ON_HOVER_CLASS =
-  'motion-safe:transition-opacity [@media(hover:hover)]:not-focus-within:not-group-hover/tile:pointer-events-none [@media(hover:hover)]:not-focus-within:not-group-hover/tile:opacity-0';
+  'pointer-events-auto motion-safe:transition-opacity [@media(hover:hover)]:not-focus-within:not-group-hover/tile:pointer-events-none [@media(hover:hover)]:not-focus-within:not-group-hover/tile:opacity-0';
 
 /** On a cover (#533). It stays visible while the title is on the list. */
 export function WatchlistCoverButton({ title }: { title: WatchlistedTitle }) {
@@ -27,7 +28,7 @@ export function WatchlistCoverButton({ title }: { title: WatchlistedTitle }) {
       aria-label={
         isOnList ? t('watchlist.removeNamed', { name }) : t('watchlist.addNamed', { name })
       }
-      className={`${COVER_BUTTON_CLASS} ${isOnList ? 'text-accent-ink' : `text-white ${ON_HOVER_CLASS}`}`}
+      className={`${COVER_BUTTON_CLASS} ${isOnList ? 'pointer-events-auto text-accent-ink' : `text-white ${ON_HOVER_CLASS}`}`}
       {...button}
     >
       <BookmarkIcon filled={isOnList} />

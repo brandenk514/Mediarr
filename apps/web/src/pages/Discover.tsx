@@ -44,20 +44,23 @@ function Featured({ title }: { title: DiscoverTitleDto }) {
         className="absolute inset-0 size-full object-cover object-[50%_20%]"
       />
       <div className="absolute inset-0 bg-linear-to-t from-canvas/95 via-canvas/75 to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:to-transparent" />
-      <div className="relative max-w-140 min-w-0 space-y-3.5">
-        <h2 className="line-clamp-3 pb-[0.12em] text-[clamp(2rem,4.4vw,4rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
+      <div className="relative min-w-0 space-y-3.5">
+        <h2 className="line-clamp-3 max-w-140 pb-[0.12em] text-[clamp(2rem,4.4vw,4rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
           {title.title}
         </h2>
         {title.overview && (
-          <p className="line-clamp-2 text-lg leading-normal text-ink">{title.overview}</p>
+          <p className="line-clamp-2 max-w-140 text-lg leading-normal text-ink">{title.overview}</p>
         )}
-        <p className="font-semibold">
+        <p className="max-w-140 font-semibold">
           {t('discover.trending.featured', { facts: captionText(t, i18n.language, title) })}
         </p>
-        <div className="flex flex-wrap items-center gap-3 md:w-max">
+        {/* May be wider than the text, but not than the picture, which cuts off the rest. */}
+        <div className="flex flex-wrap items-center gap-3">
           {/* By its title: the next one must not be requested by a second click. */}
           <RequestButton key={`${title.type} ${title.tmdbId}`} title={title} look="main" />
-          {requestedText !== null && <p className="font-semibold">{requestedText}</p>}
+          {requestedText !== null && (
+            <p className="min-w-0 font-semibold wrap-anywhere">{requestedText}</p>
+          )}
           <WatchlistButton
             key={`watchlist ${title.type} ${title.tmdbId}`}
             title={title}

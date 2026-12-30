@@ -89,16 +89,16 @@ function Featured({ title }: { title: HomeFeaturedDto }) {
       <div className="absolute inset-x-0 top-0 h-60 bg-linear-to-b from-canvas/85 via-canvas/70 to-transparent min-[84rem]:h-44" />
       <div className="absolute inset-0 bg-linear-to-t from-canvas via-canvas/75 to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:to-transparent" />
       <div className="absolute inset-x-0 bottom-0 h-1/3 bg-linear-to-t from-canvas to-transparent" />
-      <div className="relative max-w-140 min-w-0 space-y-4">
-        <h1 className="line-clamp-3 pb-[0.12em] text-[clamp(2.25rem,5.4vw,4.75rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
+      <div className="relative min-w-0 space-y-4">
+        <h1 className="line-clamp-3 max-w-140 pb-[0.12em] text-[clamp(2.25rem,5.4vw,4.75rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
           {title.title}
         </h1>
         {title.overview && (
-          <p className="line-clamp-2 text-lg leading-normal text-ink">{title.overview}</p>
+          <p className="line-clamp-2 max-w-140 text-lg leading-normal text-ink">{title.overview}</p>
         )}
-        <p className="text-base font-semibold">{facts(t, title).join(' · ')}</p>
+        <p className="max-w-140 text-base font-semibold">{facts(t, title).join(' · ')}</p>
         {/* May be wider than the text, so that three buttons stay on one line. */}
-        <div className="flex flex-wrap gap-3 md:w-max">
+        <div className="flex flex-wrap gap-3">
           {watched && (
             <PlayLink
               title={watched}
