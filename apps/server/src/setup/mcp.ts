@@ -1,21 +1,7 @@
-import {
-  createTvAddStore,
-  createTvCalendarStore,
-  createTvRefreshStore,
-  createTvSeriesStore,
-} from '@mediarr/module-tv';
-import {
-  createMovieAddStore,
-  createMovieImportStore,
-  createMovieLibraryStore,
-  createMovieRefreshStore,
-} from '@mediarr/module-movies';
-import {
-  createMusicAddStore,
-  createMusicImportStore,
-  createMusicLibraryStore,
-} from '@mediarr/module-music';
-import { createBooksAddStore, createBooksLibraryStore } from '@mediarr/module-books';
+import { createTvCalendarStore, createTvSeriesStore } from '@mediarr/module-tv';
+import { createMovieLibraryStore } from '@mediarr/module-movies';
+import { createMusicLibraryStore } from '@mediarr/module-music';
+import { createBooksLibraryStore } from '@mediarr/module-books';
 import { createBookManagementService } from '../books-management/service.js';
 import { createBooksManagementStore } from '../books-management/store.js';
 import { createMovieManagementService } from '../movie-management/service.js';
@@ -38,7 +24,7 @@ import { mcpAuthContext } from '../mcp/auth.js';
 import { mcpRoutes } from '../mcp/routes.js';
 import { createMcpServer } from '../mcp/server.js';
 import { createDbLibrarySearch } from '../library-search/library-search.js';
-import { createAddRequestService } from '../mcp/add-request.js';
+import type { AddRequestService } from '../mcp/add-request.js';
 import { createMcpGrabService } from '../mcp/grab.js';
 import { createMcpManageService } from '../mcp/manage.js';
 import { createRedisReleaseHandleStore } from '../mcp/release-handle.js';
@@ -47,7 +33,7 @@ import type { AppDeps, Routes } from './context.js';
 import { createModuleGrabs } from './downloads.js';
 
 /** The MCP endpoint for agents. */
-export function setupMcp(routes: Routes, deps: AppDeps): void {
+export function setupMcp(routes: Routes, deps: AppDeps, addRequest: AddRequestService): void {
   // MCP endpoint (issues #216/#217/#218/#220/#504): stateless Streamable HTTP
   // for agents. It reuses the exact bearer chain above — a token that works
   // on REST works here — and the global express.json() has already parsed
@@ -56,8 +42,7 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
   // mount. The read tools (slice C) consume the deps bundle below: module
   // stores over the db, the process's shared metadata clients, and the
   // indexer fan-out the module context already carries. The add tools
-  // (slice D) go through the add-request service, built over the same
-  // providers plus the write and refresh surfaces. The manage tools (slice
+  // (slice D) go through the add-request service of the process (add-request.ts). The manage tools (slice
   // E) go through the manage service below, built over the REST surface's
   // own services and trigger factories. The grab tool (#504) goes through
   // the grab service below, built over the same grab machinery the REST
@@ -147,8 +132,7 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
     releaseHandles: mcpReleaseHandles,
   });
 
-  // The library read surfaces back both the tools' get_item and the add
-  // tools' detail answers — one instance each, shared.
+  // The library read surfaces back the tools' get_item.
   const mcpSeriesStore = createTvSeriesStore(deps.db);
   const mcpMovieStore = createMovieLibraryStore(deps.db);
   const mcpMusicStore = createMusicLibraryStore(deps.db);
@@ -162,27 +146,7 @@ export function setupMcp(routes: Routes, deps: AppDeps): void {
     booksLibraryStore: mcpBooksStore,
     ...deps.metadataProviders,
     indexerSearch: deps.moduleCtx.indexerSearch,
-    addRequest: createAddRequestService({
-      tvMetadataProvider: deps.metadataProviders.tvMetadataProvider,
-      movieMetadataProvider: deps.metadataProviders.movieMetadataProvider,
-      tvAddStore: createTvAddStore(deps.db),
-      tvRefreshStore: createTvRefreshStore(deps.db),
-      movieAddStore: createMovieAddStore(deps.db),
-      movieImportStore: createMovieImportStore(deps.db),
-      movieRefreshStore: createMovieRefreshStore(deps.db),
-      // The release-date country the add flow's getMovie asks for (#519).
-      movieSettings: createMovieSettingsStore(deps.db),
-      tvSeriesStore: mcpSeriesStore,
-      movieLibraryStore: mcpMovieStore,
-      musicMetadataProvider: deps.metadataProviders.musicMetadataProvider,
-      booksMetadataProvider: deps.metadataProviders.booksMetadataProvider,
-      musicAddStore: createMusicAddStore(deps.db),
-      musicImportStore: createMusicImportStore(deps.db),
-      booksAddStore: createBooksAddStore(deps.db),
-      musicLibraryStore: mcpMusicStore,
-      booksLibraryStore: mcpBooksStore,
-      logger: deps.logger,
-    }),
+    addRequest,
     manage: mcpManageService,
     grab: mcpGrabService,
     releaseHandles: mcpReleaseHandles,

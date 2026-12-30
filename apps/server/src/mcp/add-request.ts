@@ -87,6 +87,7 @@ import {
   type BookLibraryBookDto,
   type MusicMetadataSearchHit,
 } from '@mediarr/shared';
+import { createKeyedQueue } from '../lib/keyed-queue.js';
 import type { Logger } from '../lib/logger.js';
 import type { MovieSettingsStore } from '../movie-settings/store.js';
 
@@ -261,25 +262,12 @@ function looseTitle(title: string): string {
 }
 
 export function createAddRequestService(deps: AddRequestDeps): AddRequestService {
-  /** The last seeding queued per artist or author. */
-  const seedings = new Map<string, Promise<unknown>>();
-
   /**
    * Runs one seeding per artist or author at a time. A seeding reads what is
    * there and then inserts what is not; two at once (an agent that retries)
    * would both insert the same albums.
    */
-  async function oneAtATime<T>(id: string, seed: () => Promise<T>): Promise<T> {
-    const run = (seedings.get(id) ?? Promise.resolve()).then(seed, seed);
-    seedings.set(id, run);
-    try {
-      return await run;
-    } finally {
-      if (seedings.get(id) === run) {
-        seedings.delete(id);
-      }
-    }
-  }
+  const oneAtATime = createKeyedQueue();
 
   /**
    * Series whose seeding is running or was cut short, so a re-add knows to

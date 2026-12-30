@@ -4,13 +4,14 @@ import { movieHasFile, movieReleased } from '@mediarr/module-movies';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import type { DiscoverLibraryStatus, DiscoverTitleType } from '@mediarr/shared';
 
-export interface LibraryStatus {
-  libraryId: string;
-  status: Exclude<DiscoverLibraryStatus, 'not_in_library'>;
-}
+type TrackedStatus = Exclude<DiscoverLibraryStatus, 'not_in_library' | 'requested'>;
+
+export type LibraryStatus =
+  | { libraryId: string; status: TrackedStatus }
+  | { libraryId: null; status: 'requested' };
 
 export interface LibraryStatusStore {
-  /** The titles of these TMDB ids that are in the library, by TMDB id. */
+  /** The titles of these TMDB ids that are in the library or requested (#343), by TMDB id. */
   statuses(type: DiscoverTitleType, tmdbIds: number[], now: Date): Promise<Map<number, LibraryStatus>>;
 }
 
@@ -29,7 +30,7 @@ export interface EpisodeCounts {
 export function seriesStatus(
   counts: EpisodeCounts,
   premiered: boolean | null,
-): LibraryStatus['status'] {
+): TrackedStatus {
   if (counts.withFile > 0) {
     return counts.airedWithoutFile > 0 ? 'partly_available' : 'available';
   }
@@ -40,7 +41,7 @@ export function seriesStatus(
 }
 
 export function createLibraryStatusStore(db: MediarrDb): LibraryStatusStore {
-  const { movies, tvSeries, tvSeasons, tvEpisodes } = schema;
+  const { movies, tvSeries, tvSeasons, tvEpisodes, mediaRequests } = schema;
 
   async function movieStatuses(tmdbIds: number[], now: Date) {
     const rows = await db
@@ -84,13 +85,33 @@ export function createLibraryStatusStore(db: MediarrDb): LibraryStatusStore {
     }));
   }
 
+  async function requested(type: DiscoverTitleType, tmdbIds: number[]): Promise<number[]> {
+    const rows = await db
+      .select({ providerId: mediaRequests.providerId })
+      .from(mediaRequests)
+      .where(
+        and(
+          eq(mediaRequests.status, 'pending'),
+          eq(mediaRequests.module, type === 'movie' ? 'movies' : 'tv'),
+          inArray(mediaRequests.providerId, tmdbIds.map(String)),
+        ),
+      );
+    return rows.map(({ providerId }) => Number(providerId));
+  }
+
   return {
     async statuses(type, tmdbIds, now) {
       if (tmdbIds.length === 0) return new Map();
-      const rows = await (type === 'movie' ? movieStatuses : seriesStatuses)(tmdbIds, now);
-      return new Map(
-        rows.flatMap(({ tmdbId, ...status }) => (tmdbId === null ? [] : [[tmdbId, status]])),
+      const [pending, rows] = await Promise.all([
+        requested(type, tmdbIds),
+        (type === 'movie' ? movieStatuses : seriesStatuses)(tmdbIds, now),
+      ]);
+      const statuses = new Map<number, LibraryStatus>(
+        pending.map((tmdbId) => [tmdbId, { libraryId: null, status: 'requested' }]),
       );
+      // What the library has says more than a request that nobody decided yet.
+      for (const { tmdbId, ...status } of rows) if (tmdbId !== null) statuses.set(tmdbId, status);
+      return statuses;
     },
   };
 }

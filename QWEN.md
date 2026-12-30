@@ -145,6 +145,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   `lib/progress.ts`, which also refreshes Home. Short messages, with or without
   Undo, go through `useShowToast` of `lib/toast.ts`: a message outside an open
   pop-up can be neither clicked nor heard, so each pop-up shows them itself.
+- **Requests (#343)**: `apps/server/src/requests/`, under `/api/v1/requests`. An
+  approval adds the title through the one `AddRequestService` of the process
+  (`setup/add-request.ts`), which the MCP tools share. Whatever changes a request
+  runs in `forTitle`, one at a time per title, because an approval waits for TMDB
+  in the middle. "Requested" is a library status of Discover
+  (`library-status.ts`); whether a title can be watched is never stored.
 - **Background jobs**: BullMQ on Redis via `@mediarr/queue`. Job names live in
   `JOB_NAMES`. Workers are created in `apps/server/src/index.ts`. Work that can
   take hours, such as scans, gets a queue and worker of its own: the shared
