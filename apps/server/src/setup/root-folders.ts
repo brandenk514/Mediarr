@@ -14,6 +14,17 @@ export function setupRootFolders(routes: Routes, deps: AppDeps): void {
       service: createRootFolderService({
         store: createRootFolderStore(deps.db),
         monitor: deps.rootFolderMonitor,
+        // Folders added, moved or removed are followed by the watcher without
+        // a restart (#647). Run-and-forgotten: watching a large folder takes
+        // as long as it takes, and a save must not wait for it.
+        onChanged: () => {
+          void deps.libraryWatcher.sync().catch((error: unknown) => {
+            deps.logger.warn(
+              { err: error, code: 'watch_sync_failed' },
+              'The media folder watcher could not reconcile',
+            );
+          });
+        },
       }),
     }),
   );

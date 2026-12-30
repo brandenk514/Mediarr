@@ -61,6 +61,8 @@ export interface LinkFakeState {
   editionLinks: BookEditionFileLinkWrite[];
   albumDates: Array<{ albumId: string; addedAt: Date }>;
   scanFolderCalls: Array<{ rootFolderId: string; folder: string }>;
+  /** The paths the watcher was told the import wrote (#647), in call order. */
+  noteOwnWriteCalls: string[];
   /** Every write in call order — the order the link step promises. */
   timeline: string[];
 }
@@ -85,6 +87,7 @@ export function createLinkStoreDeps(
     editionLinks: [],
     albumDates: [],
     scanFolderCalls: [],
+    noteOwnWriteCalls: [],
     timeline: [],
   };
   let nextFileId = 1;
@@ -260,6 +263,12 @@ export function createLinkStoreDeps(
       linkStores: { tv, movies, music, books },
       libraryFiles,
       scanFolder,
+      // The watcher is told what the import wrote (#647): the events stay
+      // out of it, so the placement does not start a second scan.
+      noteOwnWrite: (path: string) => {
+        state.noteOwnWriteCalls.push(path);
+        state.timeline.push(`note:${path}`);
+      },
     },
     state,
   };

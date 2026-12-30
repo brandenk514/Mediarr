@@ -32,6 +32,10 @@ const SAVE_ERRORS: Readonly<
 export interface RootFolderServiceDeps {
   store: RootFolderStore;
   monitor: Pick<RootFolderMonitor, 'check' | 'status'>;
+  /** After a folder is added, moved or removed (#647): the folder watcher
+   * follows along without a restart. Run-and-forgotten — watching a large
+   * folder takes as long as it takes, and a save must not wait for it. */
+  onChanged?: () => void | Promise<void>;
 }
 
 export interface RootFolderService {
@@ -75,6 +79,19 @@ export function rootFolderPathsOverlap(a: string, b: string): boolean {
 }
 
 export function createRootFolderService(deps: RootFolderServiceDeps): RootFolderService {
+  /** Tells the watcher about a saved folder (#647). Run-and-forgotten: the
+   * save stands whatever the watcher makes of it, and the schedule covers
+   * the folder until the next reconcile. */
+  function notifyChanged(): void {
+    try {
+      void Promise.resolve(deps.onChanged?.()).catch(() => {
+        // A watcher that cannot be told is no reason to fail the save.
+      });
+    } catch {
+      // The callback threw before it could answer with a promise.
+    }
+  }
+
   function toDto(row: RootFolderRow): RootFolderDto {
     const { state, checkedAt } = deps.monitor.status(row.path);
     return {
@@ -156,6 +173,7 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
       const row = await writeUnlessConflict(path, null, () =>
         deps.store.insert({ moduleId: request.moduleId, path }),
       );
+      notifyChanged();
       return toDto(row);
     },
 
@@ -179,6 +197,7 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
       if (!row) {
         throw new RootFolderError(404, 'not_found');
       }
+      notifyChanged();
       return toDto(row);
     },
 
@@ -187,6 +206,7 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
       if (!removed) {
         throw new RootFolderError(404, 'not_found');
       }
+      notifyChanged();
     },
   };
 }

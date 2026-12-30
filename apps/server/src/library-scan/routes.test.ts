@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_LIBRARY_SCAN_SETTINGS, type LibraryScanSettings } from '@mediarr/shared';
 import type { RootFolderRow } from '../root-folders/store.js';
 import { libraryScanRoutes } from './routes.js';
 import type { LibraryScanRow } from './store.js';
@@ -26,12 +27,17 @@ afterEach(() => {
   server?.close();
 });
 
-async function mount(scans: LibraryScanRow[] = [STOPPED]) {
+async function mount(scans: LibraryScanRow[] = [STOPPED], stored?: LibraryScanSettings) {
   const trigger = {
     scan: vi.fn(async (id: string) => `job-${id}`),
     scanFolder: vi.fn(async () => 'job'),
     confirmMissing: vi.fn(async () => 'job-confirm'),
   };
+  const settingsStore = {
+    getSettings: vi.fn(async () => stored ?? DEFAULT_LIBRARY_SCAN_SETTINGS),
+    setSettings: vi.fn(async () => {}),
+  };
+  const syncSettings = vi.fn(async (_settings: LibraryScanSettings) => {});
   const app = express();
   app.use(express.json());
   app.use(
@@ -44,6 +50,8 @@ async function mount(scans: LibraryScanRow[] = [STOPPED]) {
         scans: async (id) => scans.filter((scan) => id === undefined || scan.rootFolderId === id),
       },
       trigger,
+      settings: settingsStore,
+      syncSettings,
     }),
   );
   server = app.listen(0, '127.0.0.1');
@@ -57,7 +65,7 @@ async function mount(scans: LibraryScanRow[] = [STOPPED]) {
     });
     return { status: response.status, body: (await response.json()) as unknown };
   };
-  return { call, trigger };
+  return { call, trigger, settingsStore, syncSettings };
 }
 
 describe('library scan routes', () => {
@@ -105,5 +113,67 @@ describe('library scan routes', () => {
     expect(await call('POST', `/${MUSIC}/confirm-missing`)).toEqual({
       status: 409, body: { error: 'nothing_to_confirm' },
     });
+  });
+});
+
+describe('library scan settings routes (#647)', () => {
+  it('answers the effective settings', async () => {
+    const { call } = await mount();
+    expect(await call('GET', '/settings')).toEqual({
+      status: 200,
+      body: DEFAULT_LIBRARY_SCAN_SETTINGS,
+    });
+  });
+
+  it('stores a partial edit merged over the stored settings, then re-applies it', async () => {
+    const stored: LibraryScanSettings = {
+      schedule: { enabled: true, frequency: 'daily', time: '04:00', dayOfWeek: 0 },
+      watch: { enabled: true },
+    };
+    const { call, settingsStore, syncSettings } = await mount(undefined, stored);
+    const merged: LibraryScanSettings = {
+      schedule: { enabled: false, frequency: 'daily', time: '04:00', dayOfWeek: 0 },
+      watch: { enabled: true },
+    };
+    expect(await call('PUT', '/settings', { schedule: { enabled: false } })).toEqual({
+      status: 200,
+      body: merged,
+    });
+    expect(settingsStore.setSettings).toHaveBeenCalledWith(merged);
+    expect(syncSettings).toHaveBeenCalledWith(merged);
+    // The row is stored BEFORE the scheduler and the watcher are re-applied:
+    // the settings are the source of truth, so a Redis failure behind a 500
+    // leaves the new settings to be reconciled at the next boot, not lost.
+    expect(settingsStore.setSettings.mock.invocationCallOrder[0]!).toBeLessThan(
+      syncSettings.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('an empty edit keeps the stored settings', async () => {
+    const stored: LibraryScanSettings = {
+      schedule: { enabled: false, frequency: 'weekly', time: '03:15', dayOfWeek: 2 },
+      watch: { enabled: false },
+    };
+    const { call, syncSettings } = await mount(undefined, stored);
+    expect(await call('PUT', '/settings', {})).toEqual({ status: 200, body: stored });
+    expect(syncSettings).toHaveBeenCalledWith(stored);
+  });
+
+  it('refuses an invalid edit and writes nothing', async () => {
+    const { call, settingsStore, syncSettings } = await mount();
+    for (const body of [
+      { schedule: { time: '99:99' } },
+      { schedule: { frequency: 'hourly' } },
+      { schedule: { dayOfWeek: 7 } },
+      { schedule: 'yes' },
+      { watch: { enabled: 'yes' } },
+    ]) {
+      expect(await call('PUT', '/settings', body)).toEqual({
+        status: 400,
+        body: { error: 'invalid_request' },
+      });
+    }
+    expect(settingsStore.setSettings).not.toHaveBeenCalled();
+    expect(syncSettings).not.toHaveBeenCalled();
   });
 });
