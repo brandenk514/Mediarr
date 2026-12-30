@@ -66,8 +66,10 @@ export interface PlacementLinkDeps {
    * Tells the folder watcher that the import itself wrote these paths (#647):
    * its events stay out of the watcher, so the placement does not start a
    * second scan of the folder it landed in — the scan above is the one.
+   * Await it before writing to the path: the watcher reads what is there
+   * before the write, and must not read the write itself instead.
    */
-  noteOwnWrite?: (path: string) => void;
+  noteOwnWrite?: (path: string) => Promise<void>;
 }
 
 /** One placed file, as the link step reads it. Mirrors what planTarget saw. */
@@ -135,7 +137,7 @@ export async function linkPlacedFiles(
   // its events stay out of the watcher, so the placement does not start a
   // second scan of the folder it landed in. The scans below are the ones.
   for (const file of files) {
-    deps.noteOwnWrite?.(file.placedPath);
+    await deps.noteOwnWrite?.(file.placedPath);
   }
   let failed = 0;
   for (const file of files) {
@@ -157,7 +159,7 @@ export async function linkPlacedFiles(
     }
     // The folder itself counts as the import's write too: the watch that
     // saw it appear must not scan it a second time (#647).
-    deps.noteOwnWrite?.(directory);
+    await deps.noteOwnWrite?.(directory);
     try {
       await deps.scanFolder(context.rootFolderId, directory.slice(prefix.length));
     } catch {
