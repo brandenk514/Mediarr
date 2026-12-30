@@ -7,6 +7,7 @@ import { createRequestLogging } from './lib/request-logging.js';
 import { healthRoutes } from './routes/health.js';
 import { SERVER_VERSION } from './version.js';
 import type { AppDeps } from './setup/context.js';
+import { createAddRequest } from './setup/add-request.js';
 import { setupAuth } from './setup/auth.js';
 import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
@@ -24,6 +25,7 @@ import { setupMusic } from './setup/music.js';
 import { setupPlayback } from './setup/playback.js';
 import { setupProgress } from './setup/progress.js';
 import { setupReading } from './setup/reading.js';
+import { setupRequests } from './setup/requests.js';
 import { setupRootFolders } from './setup/root-folders.js';
 import { setupSearch } from './setup/search.js';
 import { setupStats } from './setup/stats.js';
@@ -71,7 +73,9 @@ export function createApp(deps: AppDeps): Express {
   // mount one, and it comes from the auth setup.
   const routes = setupAuth(app, deps);
   setupBackups(routes, deps);
-  setupMcp(routes, deps);
+  const addRequest = createAddRequest(deps);
+  setupMcp(routes, deps, addRequest);
+  setupRequests(routes, deps, addRequest);
   setupMediaServers(routes, deps);
   setupIndexers(routes, deps);
   setupDownloads(routes, deps);

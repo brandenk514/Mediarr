@@ -4570,10 +4570,12 @@ export type DiscoverTitleType = z.infer<typeof DISCOVER_TITLE_TYPE>;
  * Whether a title is in the library, matched by TMDB id. `not_released` is for
  * a tracked title that is not out yet: a movie by the rule of #519, a series
  * whose first episode has yet to air. Only a series can be `partly_available`:
- * it has episodes, but not every one that has aired.
+ * it has episodes, but not every one that has aired. `requested` is for a title
+ * that is not in the library, but waits for an admin's approval (#343).
  */
 export const DISCOVER_LIBRARY_STATUS = z.enum([
   'not_in_library',
+  'requested',
   'not_released',
   'missing',
   'partly_available',
@@ -4747,3 +4749,68 @@ export const DISCOVER_COLLECTION_DTO = z.object({
   titles: z.array(DISCOVER_TITLE_DTO),
 });
 export type DiscoverCollectionDto = z.infer<typeof DISCOVER_COLLECTION_DTO>;
+
+/** Requests for titles that are not in the library (#343). Music and books come with #616. */
+export const MEDIA_REQUEST_MODULE = z.enum(['movies', 'tv']);
+export type MediaRequestModule = z.infer<typeof MEDIA_REQUEST_MODULE>;
+
+export const MEDIA_REQUEST_STATUS = z.enum(['pending', 'approved', 'declined']);
+export type MediaRequestStatus = z.infer<typeof MEDIA_REQUEST_STATUS>;
+
+/** How many requests of one user can wait for approval at once. */
+export const MEDIA_REQUEST_PENDING_LIMIT = 25;
+
+/** The server looks up the title and the poster itself. */
+export const CREATE_MEDIA_REQUEST = z.object({
+  module: MEDIA_REQUEST_MODULE,
+  /** Up to the largest number that the library can store. */
+  tmdbId: z.number().int().positive().max(2_147_483_647),
+});
+export type CreateMediaRequest = z.infer<typeof CREATE_MEDIA_REQUEST>;
+
+export const MEDIA_REQUEST_LIST_QUERY = LIST_QUERY.pick({ limit: true, offset: true }).extend({
+  /** Everyone's requests, for admins only. */
+  scope: z.enum(['own', 'all']).default('own'),
+  status: MEDIA_REQUEST_STATUS.optional(),
+});
+export type MediaRequestListQuery = z.infer<typeof MEDIA_REQUEST_LIST_QUERY>;
+
+const MEDIA_REQUEST_USER = z.object({ id: z.string(), username: z.string() });
+
+export const MEDIA_REQUEST_DTO = z.object({
+  id: z.string(),
+  module: MEDIA_REQUEST_MODULE,
+  tmdbId: z.number().int(),
+  /** The title, year and poster are from when the request was made. */
+  title: z.string(),
+  year: z.number().int().nullable(),
+  posterUrl: z.string().nullable(),
+  status: MEDIA_REQUEST_STATUS,
+  requestedBy: MEDIA_REQUEST_USER,
+  requestedAt: z.string(),
+  /** For admins only; also null while pending, and when that admin was deleted. */
+  decidedBy: MEDIA_REQUEST_USER.nullable(),
+  decidedAt: z.string().nullable(),
+  /** Whether the title can be watched by now, which the request itself does not say. */
+  libraryStatus: DISCOVER_LIBRARY_STATUS,
+  /** The movie or series in the library; null when it is not in there. */
+  libraryId: z.string().nullable(),
+});
+export type MediaRequestDto = z.infer<typeof MEDIA_REQUEST_DTO>;
+
+export const MEDIA_REQUEST_LIST_DTO = z.object({
+  /** The newest first. */
+  requests: z.array(MEDIA_REQUEST_DTO),
+  total: LIST_TOTAL,
+});
+export type MediaRequestListDto = z.infer<typeof MEDIA_REQUEST_LIST_DTO>;
+
+export const CREATE_MEDIA_REQUEST_RESPONSE = z.object({
+  request: MEDIA_REQUEST_DTO,
+  /**
+   * An admin's own request is approved at once. When that failed, the request
+   * is pending and this says why, with a code that approving can answer.
+   */
+  approvalError: z.string().nullable(),
+});
+export type CreateMediaRequestResponse = z.infer<typeof CREATE_MEDIA_REQUEST_RESPONSE>;
