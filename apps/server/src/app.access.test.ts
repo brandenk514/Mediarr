@@ -35,6 +35,7 @@ const SIGNED_IN = [
   'GET /home',
   'GET /search',
   'GET /calendar',
+  'GET /playback/episodes/:id/next',
   'POST /playback/sessions',
   'POST /playback/sessions/:id/keep-alive',
   'DELETE /playback/sessions/:id',

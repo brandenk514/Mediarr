@@ -11,11 +11,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../components/Button';
-import { BackIcon } from '../components/icons';
+import { BackIcon, PlayIcon } from '../components/icons';
 import {
   CheckIcon,
+  EpisodesIcon,
   FillIcon,
   FullScreenIcon,
+  NextIcon,
   PauseIcon,
   PlayingIcon,
   QualityIcon,
@@ -33,7 +35,8 @@ import { refreshProgress } from '../lib/progress';
 import { clockText } from '../lib/play-time';
 import { UnplayableError } from '../lib/unplayable-error';
 import { createVideoPlayer, type VideoPlayer, type VideoState } from '../lib/video-player';
-import { useCloseWatch, type WatchedTitle } from '../lib/watch';
+import { useCloseWatch, useSwitchEpisode, type WatchedTitle } from '../lib/watch';
+import { WatchEpisodes } from './WatchEpisodes';
 
 const SKIP_MS = 10_000;
 const PAGE_MS = 60_000;
@@ -43,6 +46,13 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const HIDE_AFTER_MS = 3_000;
 /** Dragging the seek bar passes many places; only one where it rests is loaded. */
 const SEEK_AFTER_MS = 200;
+/** How long before the end the next episode is offered; of a short one, the last tenth. */
+const NEXT_BEFORE_MS = 30_000;
+/** After so many episodes without any input, the player asks before the next one. */
+const EPISODES_WITHOUT_INPUT = 3;
+
+/** Around controls that have the arrow keys and space to themselves. */
+const KEEPS_KEYS = '[data-keeps-keys]';
 
 const BAR_BUTTON = 'size-12! rounded-lg! hover:bg-white/25!';
 
@@ -102,11 +112,11 @@ function usePlayer(
 ): { player: RefObject<VideoPlayer | null>; state: VideoState | null } {
   const queryClient = useQueryClient();
   const player = useRef<VideoPlayer>(null);
-  const [state, setState] = useState<VideoState | null>(null);
+  const [current, setCurrent] = useState<{ id: string; state: VideoState } | null>(null);
   useEffect(() => {
     const video = videoRef.current;
     if (video === null) return;
-    const own = createVideoPlayer(video, { type, id }, setState);
+    const own = createVideoPlayer(video, { type, id }, (state) => setCurrent({ id, state }));
     player.current = own;
     return () => {
       player.current = null;
@@ -114,7 +124,8 @@ function usePlayer(
       void own.close().then(() => refreshProgress(queryClient));
     };
   }, [videoRef, type, id, queryClient]);
-  return { player, state };
+  // Right after a change of episode, it is still that of the one before.
+  return { player, state: current?.id === id ? current.state : null };
 }
 
 /** On an iPhone, only the buttons on its side change the volume. */
@@ -224,9 +235,22 @@ function useMediaKeys(
   state: VideoState | null,
   text: TitleText | undefined,
   speed: number,
-  close: () => void,
+  {
+    close,
+    next,
+    onInput,
+  }: {
+    close: () => void;
+    /** Null when there is no next episode. */
+    next: (() => void) | null;
+    /** Before any of them does its work. */
+    onInput: () => void;
+  },
 ): void {
   const stop = useEffectEvent(close);
+  const goOn = useEffectEvent(() => next?.());
+  const used = useEffectEvent(onInput);
+  const hasNext = next !== null;
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const { mediaSession } = navigator;
@@ -246,13 +270,25 @@ function useMediaKeys(
         // This browser doesn't have that one.
       }
     }
-    for (const [action, handler] of handlers) set(action, handler);
+    if (hasNext) handlers.push(['nexttrack', () => goOn()]);
+    for (const [action, handler] of handlers) {
+      set(action, (details) => {
+        used();
+        handler(details);
+      });
+    }
     return () => {
       for (const [action] of handlers) set(action, null);
+    };
+  }, [player, hasNext]);
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const { mediaSession } = navigator;
+    return () => {
       mediaSession.metadata = null;
       mediaSession.playbackState = 'none';
     };
-  }, [player]);
+  }, []);
 
   const { title, detail, artwork } = text ?? {};
   useEffect(() => {
@@ -415,6 +451,45 @@ function Spinner({ children }: { children: ReactNode }) {
   );
 }
 
+/** Near the end of an episode: what comes next (#612). */
+function NextUp({
+  name,
+  skipped,
+  onPlay,
+  onCancel,
+}: {
+  name: string;
+  skipped: number;
+  onPlay: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section
+      aria-label={t('play.next')}
+      className="absolute right-[clamp(14px,3vw,40px)] bottom-37 w-[min(360px,calc(100%-28px))] space-y-3 rounded-[10px] bg-surface p-4.5 max-sm:bottom-48"
+    >
+      <div className="wrap-anywhere">
+        <p className="text-ink-soft">{t('play.next')}</p>
+        <p className="text-[17px] font-bold">{name}</p>
+        {skipped > 0 && (
+          <p className="text-[15px] text-ink-soft">{t('play.skipped', { count: skipped })}</p>
+        )}
+        <p className="text-[15px] text-ink-soft">{t('play.nextStarts')}</p>
+      </div>
+      <div className="flex gap-2.5">
+        <Button variant="play" className="flex-1" onClick={onPlay}>
+          <PlayIcon />
+          {t('play.playNext')}
+        </Button>
+        <Button onClick={onCancel}>{t('play.cancelNext')}</Button>
+      </div>
+    </section>
+  );
+}
+
+type Menu = 'episodes' | 'speed' | 'quality';
+
 /** The video player over the whole window (#608). */
 export default function Watch({ title }: { title: WatchedTitle }) {
   const { t, i18n } = useTranslation();
@@ -423,9 +498,12 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const speedButtonRef = useRef<HTMLButtonElement>(null);
   const qualityButtonRef = useRef<HTMLButtonElement>(null);
+  const episodesButtonRef = useRef<HTMLButtonElement>(null);
   const isMouse = useRef(true);
+  const mouseAt = useRef('');
   const speedMenuId = useId();
   const qualityMenuId = useId();
+  const episodesMenuId = useId();
 
   const text = useTitleText(title);
   const name = text === undefined ? t('play.video') : [text.title, text.detail].filter(Boolean).join(', ');
@@ -436,7 +514,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   const fullScreen = useFullScreen(frameRef, videoRef);
   const [speed, setSpeed] = useState(1);
   const [isFilled, setIsFilled] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'speed' | 'quality' | null>(null);
+  const [openMenu, setOpenMenu] = useState<Menu | null>(null);
 
   const phase = state?.phase ?? 'loading';
   const isPlaying = state?.isPlaying ?? true;
@@ -445,15 +523,75 @@ export default function Watch({ title }: { title: WatchedTitle }) {
     phase !== 'ready' || !isPlaying || openMenu !== null,
   );
 
+  const isEpisode = title.type === 'episode';
+  const nextQuery = useQuery({
+    queryKey: ['playback', 'next', title.id],
+    queryFn: () => api.nextEpisode(title.id),
+    enabled: isEpisode,
+  });
+  const next = nextQuery.data?.episode ?? null;
+  /** The episode whose next one was turned down. */
+  const [cancelledId, setCancelledId] = useState<string | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
+  const hasInput = useRef(false);
+  /** Episodes in a row, before this one, that nobody touched. */
+  const untouched = useRef(0);
+  /** The last one that led to another, which can only happen once. */
+  const leftId = useRef<string | null>(null);
+  const switchEpisode = useSwitchEpisode();
+
+  function onInput(): void {
+    hasInput.current = true;
+    wake();
+  }
+  function goTo(episode: { id: string; seasonNumber: number }, untouchedBefore = 0): void {
+    if (title.type !== 'episode') return;
+    leftId.current = title.id;
+    untouched.current = untouchedBefore;
+    hasInput.current = false;
+    setOpenMenu(null);
+    switchEpisode({ id: episode.id, seriesId: title.seriesId, seasonNumber: episode.seasonNumber });
+  }
+  /** Asked for by the user. The button that was used may go away. */
+  function playEpisode(episode: { id: string; seasonNumber: number }): void {
+    frameRef.current?.focus({ preventScroll: true });
+    goTo(episode);
+  }
+
+  const goesOn = next !== null && cancelledId !== title.id && openMenu === null;
+  const isOver = goesOn && state?.hasEnded === true;
+  const onOver = useEffectEvent(() => {
+    if (next === null || leftId.current === title.id) return;
+    const count = hasInput.current ? 0 : untouched.current + 1;
+    if (count >= EPISODES_WITHOUT_INPUT) setIsAsking(true);
+    else goTo(next, count);
+  });
+  useEffect(() => {
+    if (!isOver) return;
+    onOver();
+    return () => setIsAsking(false);
+  }, [isOver, title.id]);
+
+  const { positionMs = null, durationMs = null } = state ?? {};
+  const isNextUp =
+    goesOn &&
+    !isAsking &&
+    phase === 'ready' &&
+    positionMs !== null &&
+    durationMs !== null &&
+    durationMs - positionMs <= Math.min(NEXT_BEFORE_MS, durationMs / 10);
+  const nextName = next === null ? '' : episodeText(t, next);
+
   // The rest of a damaged file may play.
   const canSeekOn = state?.error instanceof UnplayableError && state.durationMs !== null;
 
   const closeWatch = useCloseWatch();
   function closeMenu(): void {
     setOpenMenu(null);
-    (openMenu === 'speed' ? speedButtonRef : qualityButtonRef).current?.focus();
+    if (openMenu === 'episodes') episodesButtonRef.current?.focus();
+    else (openMenu === 'speed' ? speedButtonRef : qualityButtonRef).current?.focus();
   }
-  function toggleMenu(menu: 'speed' | 'quality'): void {
+  function toggleMenu(menu: Menu): void {
     if (openMenu === menu) closeMenu();
     else setOpenMenu(menu);
   }
@@ -468,7 +606,11 @@ export default function Watch({ title }: { title: WatchedTitle }) {
     // On none of the controls: the keys below work right away.
     focusOnOpen: () => frameRef.current?.focus(),
   });
-  useMediaKeys(player, state, text, speed, closeWatch);
+  useMediaKeys(player, state, text, speed, {
+    close: closeWatch,
+    next: next && (() => goTo(next)),
+    onInput,
+  });
 
   useEffect(() => {
     if (!videoRef.current) return;
@@ -482,9 +624,10 @@ export default function Watch({ title }: { title: WatchedTitle }) {
   }
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    wake();
+    onInput();
     if (event.defaultPrevented || hasModifier(event)) return;
     const { target } = event;
+    if (target instanceof Element && target.closest(KEEPS_KEYS)) return;
     // A slider or a choice of speed has the arrow keys to itself.
     const isInput = target instanceof HTMLInputElement;
     const isButton = target instanceof HTMLButtonElement;
@@ -538,15 +681,20 @@ export default function Watch({ title }: { title: WatchedTitle }) {
           isShown ? '' : 'cursor-none'
         }`}
         onPointerMove={(event) => {
+          // Browsers also report a mouse at rest when something changes below it.
+          const at = `${event.screenX} ${event.screenY}`;
+          if (mouseAt.current !== '' && mouseAt.current !== at) hasInput.current = true;
+          mouseAt.current = at;
           if (event.pointerType === 'mouse' || event.target !== videoRef.current) wake();
         }}
         onPointerDown={(event) => {
+          hasInput.current = true;
           isMouse.current = event.pointerType === 'mouse';
           // A tap on the picture shows or hides the controls when it ends.
           if (event.target !== videoRef.current) wake();
         }}
         // A finger on a slider doesn't always count as a movement.
-        onChange={wake}
+        onChange={onInput}
         onClick={(event) => {
           // After a click on a button, space plays and pauses again. Keys that
           // press a button count no clicks, and leave the focus on it.
@@ -588,9 +736,39 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                   {t('play.retry')}
                 </Button>
               )}
+              {next && <Button onClick={() => playEpisode(next)}>{t('play.next')}</Button>}
               <Button onClick={closeWatch}>{t('play.back')}</Button>
             </div>
           </Notice>
+        )}
+        {isAsking && next && (
+          <Notice>
+            <div role="alert">
+              <p className="font-bold">{t('play.stillWatching')}</p>
+              <p className="text-base text-ink-soft">{t('play.upNext', { name: nextName })}</p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button variant="play" autoFocus onClick={() => playEpisode(next)}>
+                {t('play.keepWatching')}
+              </Button>
+              <Button onClick={closeWatch}>{t('play.back')}</Button>
+            </div>
+          </Notice>
+        )}
+        {/* Always there: screen readers only announce changes to a status they know. */}
+        <p role="status" className="sr-only">
+          {isNextUp && t('play.upNext', { name: nextName })}
+        </p>
+        {isNextUp && (
+          <NextUp
+            name={nextName}
+            skipped={nextQuery.data?.skipped ?? 0}
+            onPlay={() => playEpisode(next)}
+            onCancel={() => {
+              frameRef.current?.focus({ preventScroll: true });
+              setCancelledId(title.id);
+            }}
+          />
         )}
         {phase === 'reconnecting' && <Spinner>{t('play.reconnecting')}</Spinner>}
         {(phase === 'loading' || (phase === 'ready' && state?.isWaiting && isPlaying)) && (
@@ -688,6 +866,38 @@ export default function Watch({ title }: { title: WatchedTitle }) {
                         value={quality.current}
                         onPick={(height) => player.current?.setMaxHeight(height)}
                       />
+                    )}
+                    {openMenu === 'episodes' && isEpisode && (
+                      <WatchEpisodes
+                        id={episodesMenuId}
+                        current={title}
+                        onPick={(episode) => {
+                          if (episode.episodeId === title.id) closeMenu();
+                          else playEpisode({ ...episode, id: episode.episodeId });
+                        }}
+                      />
+                    )}
+                    {isEpisode && (next !== null || nextQuery.isPending) && (
+                      <IconButton
+                        label={t('play.next')}
+                        aria-disabled={next === null}
+                        onClick={() => next && goTo(next)}
+                        className={BAR_BUTTON}
+                      >
+                        <NextIcon />
+                      </IconButton>
+                    )}
+                    {isEpisode && (
+                      <IconButton
+                        ref={episodesButtonRef}
+                        label={t('play.episodes')}
+                        aria-expanded={openMenu === 'episodes'}
+                        aria-controls={episodesMenuId}
+                        onClick={() => toggleMenu('episodes')}
+                        className={`${BAR_BUTTON} ${openMenu === 'episodes' ? 'bg-white/25' : ''}`}
+                      >
+                        <EpisodesIcon />
+                      </IconButton>
                     )}
                     {quality !== null && quality.options.length > 1 && (
                       <IconButton

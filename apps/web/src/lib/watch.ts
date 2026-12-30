@@ -44,6 +44,11 @@ function titleAt(pathname: string): WatchedTitle | null {
   return { type: 'episode', id, seriesId, seasonNumber: Number(season) };
 }
 
+/** The same for all episodes of a series: the player stays, and with it full screen and speed. */
+export function playerKey(title: WatchedTitle): string {
+  return title.type === 'episode' ? title.seriesId : title.id;
+}
+
 /** What plays at this address and what lies below; null when it is no player's. */
 export function watchAt({
   pathname,
@@ -88,4 +93,15 @@ export function useCloseWatch(): () => void {
     if (current.hasBack) void navigate(-1);
     else void navigate(current.below, { replace: true });
   };
+}
+
+/**
+ * Goes on with another episode in the same player. It takes the place of the one
+ * before, so that Back leads out of the player and not through every episode.
+ */
+export function useSwitchEpisode(): (episode: { id: string; seriesId: string; seasonNumber: number }) => void {
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  return (episode) =>
+    void navigate(watchAddress({ type: 'episode', ...episode }), { replace: true, state });
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MovieLibraryDetailDto, TvSeriesSeasonDto, TvSeriesSummaryDto } from '@mediarr/shared';
 import App from '../App';
@@ -25,6 +25,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     titleProgress: vi.fn(),
     seriesProgress: vi.fn(),
     reportProgress: vi.fn(),
+    nextEpisode: vi.fn(),
   },
 }));
 
@@ -82,6 +83,7 @@ beforeEach(() => {
   vi.mocked(api.endPlayback).mockResolvedValue(undefined);
   vi.mocked(api.titleProgress).mockResolvedValue(NO_PROGRESS);
   vi.mocked(api.seriesProgress).mockResolvedValue({ notInterested: false, hasFile: true, played: false, current: null, play: null, episodes: [] });
+  vi.mocked(api.nextEpisode).mockResolvedValue({ episode: null, skipped: 0 });
   vi.mocked(api.reportProgress).mockResolvedValue({ applied: true, state: NO_PROGRESS });
 });
 
@@ -327,5 +329,137 @@ describe('a video that cannot be played', () => {
     openAt('/watch/movie/dune');
     expect(await screen.findByRole('alert')).toHaveTextContent(text);
     expect(screen.queryAllByRole('button', { name: 'Try again' })).toHaveLength(hasRetry ? 1 : 0);
+  });
+});
+
+describe('the episodes of a series (#612)', () => {
+  /** Episode after episode, up to the last one. */
+  function haveEpisodes(last: number) {
+    vi.mocked(api.nextEpisode).mockImplementation(async (id) => {
+      const number = Number(id.slice(1)) + 1;
+      if (number > last) return { episode: null, skipped: 0 };
+      const { episodeNumber, title, seasonNumber, stillUrl } = episode(number, 'inLibrary');
+      return { episode: { id: `e${number}`, episodeNumber, title, seasonNumber, stillUrl }, skipped: 0 };
+    });
+  }
+  /** Until this episode plays; the video stays the same one. */
+  async function startEpisode(id: string) {
+    await waitFor(() => expect(address()).toBe(`/watch/series/show/1/${id}`));
+    await waitFor(() => expect(api.startPlayback).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: { type: 'episode', id } }),
+    ));
+    await start();
+  }
+  function end() {
+    act(() => {
+      playTo(video(), 600);
+      video().pause();
+      video().dispatchEvent(new Event('ended'));
+    });
+  }
+  const card = () => screen.queryByRole('region', { name: 'Next episode' });
+
+  it('offers the next one near the end, and starts it afterwards', async () => {
+    haveEpisodes(2);
+    const user = openAt('/tv/series/show');
+    await user.click(await screen.findByRole('link', { name: 'Play Case 1' }));
+    await startEpisode('e1');
+    const same = video();
+    await user.click(screen.getByRole('button', { name: 'Speed' }));
+    await user.click(screen.getByRole('radio', { name: '1.5×' }));
+    await user.keyboard('{Escape}');
+    act(() => playTo(video(), 569));
+    expect(card()).toBeNull();
+    act(() => playTo(video(), 571));
+    expect(card()).toHaveTextContent('S1 E2, Case 2');
+    end();
+    await startEpisode('e2');
+    expect(video()).toBe(same);
+    expect(video().playbackRate).toBe(1.5);
+    expect(await screen.findByRole('dialog', { name: 'Show, S1 E2, Case 2' })).toBeInTheDocument();
+    expect(api.reportProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ title: { type: 'episode', id: 'e1' }, positionMs: 600_000 }),
+    );
+
+    // The last one just ends.
+    act(() => playTo(video(), 590));
+    expect(card()).toBeNull();
+    end();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next episode' })).toBeNull();
+    expect(address()).toBe('/watch/series/show/1/e2');
+    // Back leads out, and not to the episode before.
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(address()).toBe('/tv/series/show'));
+  });
+
+  it('can be told not to go on, and says what is missing', async () => {
+    const { episodeId: id, ...rest } = episode(3, 'inLibrary');
+    vi.mocked(api.nextEpisode).mockResolvedValue({ episode: { id, ...rest }, skipped: 1 });
+    const user = openAt('/watch/series/show/1/e1');
+    await startEpisode('e1');
+    act(() => playTo(video(), 580));
+    expect(card()).toHaveTextContent('1 missing episode is skipped.');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(card()).toBeNull();
+    end();
+    await act(async () => {});
+    expect(address()).toBe('/watch/series/show/1/e1');
+    await user.click(screen.getByRole('button', { name: 'Next episode' }));
+    await startEpisode('e3');
+  });
+
+  it('asks whether someone is there after three episodes without any input', async () => {
+    haveEpisodes(9);
+    openAt('/watch/series/show/1/e1');
+    await startEpisode('e1');
+    end();
+    await startEpisode('e2');
+    // Counts from here again.
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    end();
+    for (const id of ['e3', 'e4', 'e5']) {
+      await startEpisode(id);
+      expect(screen.queryByText('Are you still watching?')).toBeNull();
+      end();
+    }
+    expect(await screen.findByText('Are you still watching?')).toBeInTheDocument();
+    expect(address()).toBe('/watch/series/show/1/e5');
+    const goOn = screen.getByRole('button', { name: 'Keep watching' });
+    expect(goOn).toHaveFocus();
+    fireEvent.click(goOn);
+    await startEpisode('e6');
+    end();
+    await startEpisode('e7');
+  });
+
+  it('lists them, and waits with the next one while the list is open', async () => {
+    haveEpisodes(2);
+    const user = openAt('/watch/series/show/1/e1');
+    await startEpisode('e1');
+    await user.click(screen.getByRole('button', { name: 'Episodes' }));
+    const list = screen.getByRole('region', { name: 'Episodes' });
+    expect(within(list).getByRole('button', { current: true })).toHaveFocus();
+    expect(within(list).getByRole('button', { current: true })).toHaveTextContent('Case 1Playing now');
+    // Not there yet, so there is nothing to click.
+    expect(within(list).getByText('Case 3')).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: /Case 3/ })).toBeNull();
+    const { volume } = video();
+    await user.keyboard('{ArrowDown}');
+    expect(video().volume).toBe(volume);
+
+    end();
+    await act(async () => {});
+    expect(address()).toBe('/watch/series/show/1/e1');
+    await user.click(within(list).getByRole('button', { name: /Case 2/ }));
+    await startEpisode('e2');
+    expect(screen.queryByRole('region', { name: 'Episodes' })).toBeNull();
+  });
+
+  it('has none of it for a movie', async () => {
+    openAt('/watch/movie/dune');
+    await start();
+    expect(screen.queryByRole('button', { name: /^(Next episode|Episodes)$/ })).toBeNull();
+    expect(api.nextEpisode).not.toHaveBeenCalled();
   });
 });
