@@ -367,14 +367,21 @@ export const LIBRARY_FILE_REASON = z.enum([
    * again with every run, because the provider may add the episode later.
    */
   'no_episode_number',
+  /**
+   * The file is a known ebook format, but its own details could not be read
+   * out of it (#643): the container is damaged, or it is beyond the reader's
+   * limits — a zip bomb, an oversized entry. Recorded with no candidates, so
+   * the scan goes on past it; an admin's removal resets the file to `new`
+   * (#521), which is how a replaced file is identified again.
+   */
+  'unreadable_file',
 ]);
 export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
 
 /**
  * One best guess for an unidentified file (#640-#643), stored in
  * `library_files.candidates` and offered by #645's "Choose title". Movies and
- * TV fill it today; music and books extend it with their own guesses with
- * #642 and #643.
+ * TV fill it today; books fill it with #643 and music will with #642.
  */
 export const LIBRARY_FILE_CANDIDATE = z.object({
   /**
@@ -386,6 +393,14 @@ export const LIBRARY_FILE_CANDIDATE = z.object({
   movieId: z.string().uuid().nullable(),
   /** The same for a tracked series (#641); absent on a guess for a movie. */
   seriesId: z.string().uuid().nullish(),
+  /** The same for a tracked book (#643); absent on a guess for a movie or a series. */
+  bookId: z.string().uuid().nullish(),
+  /**
+   * The OpenLibrary work key, for a guess from a books provider search (#643):
+   * what a person's choice would track the book by. Null for the other modules'
+   * guesses and for a book guess with no work behind it.
+   */
+  workKey: z.string().nullish(),
   /** The guess's title, as the provider or the tracked row reports it. */
   title: z.string(),
   /** The guess's release year; null when unknown. */

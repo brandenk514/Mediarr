@@ -35,7 +35,7 @@ export type {
   OpenLibraryFetchResponse,
 } from './metadata/openlibrary.js';
 export { BooksMetadataError } from './metadata/types.js';
-export type { BooksMetadataProvider } from './metadata/types.js';
+export type { BooksMetadataErrorReason, BooksMetadataProvider } from './metadata/types.js';
 export {
   runBooksMetadataRefresh,
   type BooksMetadataRefreshSummary,
@@ -60,6 +60,7 @@ export {
 } from './import/engine.js';
 export {
   createBooksImportStore,
+  editionKeyIsFree,
   type BookAuthorRow,
   type BookEditionFileLinkWrite,
   type BookEditionWrite,
@@ -68,6 +69,38 @@ export {
   type BooksImportItemRow,
   type BooksImportStore,
 } from './import/store.js';
+export {
+  identifyBookFile,
+  type BookFileDetails,
+  type BookFileEvidence,
+  type BookIdentifyDeps,
+  type BookIdentifyOutcome,
+} from './import/identify.js';
+export {
+  createBookIdentifyStore,
+  type BookEditionFileRow,
+  type BookIdentifyStore,
+} from './import/identify-store.js';
+export {
+  hasOpfFacts,
+  parseContainerXml,
+  parseOpf,
+  type BookOpfFacts,
+} from './reading/opf.js';
+export {
+  EPUB_ZIP_LIMITS,
+  findEndOfCentralDirectory,
+  inflateEntry,
+  parseCentralDirectory,
+  parseLocalHeader,
+  type ZipEntry,
+  type ZipLimits,
+} from './reading/zip.js';
+export {
+  MAX_PDF_SCAN_WINDOW_BYTES,
+  parsePdfDetails,
+  type PdfDetails,
+} from './reading/pdf.js';
 export {
   parseBookFormat,
   parseBookPath,

@@ -42,9 +42,10 @@ export interface ImportedBookFileLink {
 /**
  * The engine's title rules (#175) without the create: a lone match stands,
  * several under one author break on the known year, and a tie that survives
- * it stays unmatched.
+ * it stays unmatched. Exported (#643): identification from a file's own
+ * details runs the same rules on the same inputs.
  */
-function resolveByTitle(candidates: BookRow[], year: number | null): string | null {
+export function resolveByTitle(candidates: BookRow[], year: number | null): string | null {
   if (candidates.length === 1) {
     return candidates[0]?.id ?? null;
   }

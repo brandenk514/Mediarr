@@ -1,4 +1,4 @@
-import { and, eq, exists, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, exists, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { holdsUnsafeCharacter, moveTitleProgress, schema, type MediarrDb } from '@mediarr/db';
 import { matchPlacedName, type BookFileQuality } from '@mediarr/shared';
@@ -72,6 +72,48 @@ export interface BookEditionFileLinkWrite {
   /** Graded from the release name (#639); null when unparseable. */
   quality: BookFileQuality | null;
   addedAt: Date;
+  /**
+   * The ISBNs the file's own facts carry (#643): an EPUB package document
+   * or a sidecar's. Null when the file carries none — the row keeps
+   * whatever it tracks (fill-never-wipe, the upsert's rule).
+   */
+  isbn10?: string | null;
+  isbn13?: string | null;
+  /**
+   * The OpenLibrary edition key the match proved (#643): it rides only
+   * when no other row holds it — reprints repeat keys (#596), and the
+   * unique index would crash the run instead of skipping the key.
+   */
+  editionKey?: string | null;
+}
+
+/**
+ * Whether an edition key can be written (#643): null writes nothing, and
+ * a key another row holds is left there — reprints repeat keys (#596),
+ * and the unique index on edition_key would crash the run instead of
+ * skipping the key. Resolves false when the key must stay out of the write.
+ */
+export async function editionKeyIsFree(
+  db: MediarrDb,
+  editionKey: string | null,
+  excludeEditionId: string | null,
+): Promise<boolean> {
+  if (editionKey === null) {
+    return false;
+  }
+  const [conflict] = await db
+    .select({ id: schema.bookEditions.id })
+    .from(schema.bookEditions)
+    .where(
+      excludeEditionId === null
+        ? eq(schema.bookEditions.editionKey, editionKey)
+        : and(
+            eq(schema.bookEditions.editionKey, editionKey),
+            ne(schema.bookEditions.id, excludeEditionId),
+          ),
+    )
+    .limit(1);
+  return conflict === undefined;
 }
 
 export interface BooksImportStore {
@@ -369,12 +411,25 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
         // write rides as SQL NULL, so an ungraded row stays a no-op. The
         // add date is not in the set — it stays the first link's (#639).
         const qualityParam = write.quality === null ? null : JSON.stringify(write.quality);
+        // #643: the provider facts an identified file carries fill what the
+        // row lacks — set-when-null, the upsert's serverFacts rule; a value
+        // already tracked stays. The edition key rides only when no other
+        // row holds it (#596), so the guarded write is left out rather
+        // than crashing the run on the unique index.
+        const keyFree = await editionKeyIsFree(db, write.editionKey ?? null, existing.id);
         const refreshed = await db
           .update(schema.bookEditions)
           .set({
             filePath: write.filePath,
             format: write.format,
             quality: write.quality,
+            isbn10: sql`coalesce(${schema.bookEditions.isbn10}, ${write.isbn10 ?? null})`,
+            isbn13: sql`coalesce(${schema.bookEditions.isbn13}, ${write.isbn13 ?? null})`,
+            ...(keyFree
+              ? {
+                  editionKey: sql`coalesce(${schema.bookEditions.editionKey}, ${write.editionKey ?? null})`,
+                }
+              : {}),
           })
           .where(
             and(
@@ -382,12 +437,22 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
               or(
                 sql`${schema.bookEditions.filePath} is distinct from ${write.filePath}`,
                 sql`${schema.bookEditions.quality} is distinct from ${qualityParam}`,
+                sql`${schema.bookEditions.isbn10} is null and ${write.isbn10 ?? null} is not null`,
+                sql`${schema.bookEditions.isbn13} is null and ${write.isbn13 ?? null} is not null`,
+                ...(keyFree && write.editionKey !== undefined
+                  ? [
+                      sql`${schema.bookEditions.editionKey} is null and ${write.editionKey ?? null} is not null`,
+                    ]
+                  : []),
               ),
             ),
           )
           .returning({ id: schema.bookEditions.id });
         return refreshed.length > 0;
       }
+      // #643: the insert carries the file's own ISBNs; the edition key
+      // rides only when no other row holds it (#596).
+      const keyFree = await editionKeyIsFree(db, write.editionKey ?? null, null);
       await db.insert(schema.bookEditions).values({
         bookId: write.bookId,
         libraryFileId: write.libraryFileId,
@@ -395,6 +460,9 @@ export function createBooksImportStore(db: MediarrDb): BooksImportStore {
         format: write.format,
         quality: write.quality,
         addedAt: write.addedAt,
+        isbn10: write.isbn10 ?? null,
+        isbn13: write.isbn13 ?? null,
+        editionKey: keyFree ? (write.editionKey ?? null) : null,
       });
       return true;
     },
