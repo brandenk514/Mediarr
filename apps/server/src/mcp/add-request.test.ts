@@ -207,6 +207,7 @@ function musicProvider(overrides: Partial<MusicMetadataProvider> = {}): MusicMet
   return {
     searchArtists: async () => [],
     getArtist: async () => musicArtistMeta(),
+    searchReleaseGroups: async () => [],
     listReleaseGroups: async () => discography(),
     getAlbum: async () => null,
     getRelease: async () => null,
@@ -539,6 +540,17 @@ function fakeMusicImportStore() {
     async backfillArtistMbid(artistId, artistMbid) {
       const row = state.rows.find((artist) => artist.id === artistId);
       if (row === undefined || row.artistMbid !== null) {
+        return false;
+      }
+      row.artistMbid = artistMbid;
+      return true;
+    },
+    async replaceArtistMbid(artistId, artistMbid) {
+      const row = state.rows.find((artist) => artist.id === artistId);
+      const isHeld = state.rows.some(
+        (artist) => artist.id !== artistId && artist.artistMbid === artistMbid,
+      );
+      if (row === undefined || isHeld) {
         return false;
       }
       row.artistMbid = artistMbid;
@@ -1538,6 +1550,69 @@ describe('add-request service — music and books (issue #219)', () => {
       await expect(add(deps)).rejects.toThrow(
         'add_artist: detail read returned no row after insert',
       );
+    });
+  });
+
+  describe('set_artist_mbid (#714 review)', () => {
+    const RIGHT = 'b1a9c0e9-d987-4042-ae91-78d6a3267d69';
+    const WRONG = 'f705d323-0008-45e0-b631-f41f3e7189de';
+    const setUp = (
+      current: string | null,
+      getArtist: () => Promise<{ artistMbid: string } | null> = async () => ({ artistMbid: RIGHT }),
+    ) => {
+      const fakes = fakeDeps({
+        musicMetadataProvider: musicProvider({
+          getArtist: vi.fn(getArtist) as unknown as MusicMetadataProvider['getArtist'],
+        }),
+      });
+      const { rows } = fakes.musicImport.state;
+      rows.push({ id: ARTIST_ID, name: 'Radiohead', artistMbid: current });
+      const deps: AddRequestDeps = {
+        ...fakes.deps,
+        musicLibraryStore: {
+          getArtistWithAlbums: async (id) => {
+            const row = rows.find((artist) => artist.id === id);
+            const detail = musicArtistDetail(id);
+            return row === undefined
+              ? null
+              : { ...detail, artist: { ...detail.artist, artistMbid: row.artistMbid } };
+          },
+        },
+      };
+      const set = (artistMbid: string, replace?: boolean) =>
+        createAddRequestService(deps).setArtistMbid({ artistId: ARTIST_ID, artistMbid, replace });
+      return { rows, set, getArtist: deps.musicMetadataProvider.getArtist };
+    };
+
+    it('stores the id MusicBrainz answers: a merged artist has a new one', async () => {
+      const { rows, set } = setUp(null);
+      expect(await set(WRONG)).toEqual({ status: 'set', musicbrainzMbid: RIGHT });
+      expect(rows[0]?.artistMbid).toBe(RIGHT);
+    });
+
+    it('stores nothing for an id MusicBrainz does not know, or when it cannot be asked', async () => {
+      const unknown = setUp(null, async () => null);
+      expect(await unknown.set(WRONG)).toEqual({ status: 'unknown_mbid', musicbrainzMbid: WRONG });
+      expect(unknown.rows[0]?.artistMbid).toBeNull();
+
+      const down = setUp(null, () => Promise.reject(new Error('down')));
+      await expect(down.set(WRONG)).rejects.toThrow('down');
+      expect(down.rows[0]?.artistMbid).toBeNull();
+    });
+
+    it('corrects a wrong id only when asked to', async () => {
+      const { rows, set, getArtist } = setUp(WRONG);
+      expect(await set(RIGHT)).toEqual({ status: 'already_set', musicbrainzMbid: WRONG });
+      expect(getArtist).not.toHaveBeenCalled();
+      expect(await set(RIGHT, true)).toEqual({ status: 'set', musicbrainzMbid: RIGHT });
+      expect(rows[0]?.artistMbid).toBe(RIGHT);
+    });
+
+    it('never takes the id of another artist', async () => {
+      const { rows, set } = setUp(WRONG);
+      rows.push({ id: 'other', name: 'Other', artistMbid: RIGHT });
+      expect(await set(RIGHT, true)).toEqual({ status: 'conflict', musicbrainzMbid: RIGHT });
+      expect(rows[0]?.artistMbid).toBe(WRONG);
     });
   });
 

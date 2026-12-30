@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MusicAlbumMetadata } from '@mediarr/shared';
-import { runMusicMetadataRefresh } from './refresh.js';
+import type { MusicAlbumMetadata, MusicReleaseGroupSearchHit } from '@mediarr/shared';
+import {
+  DAILY_BACKFILL_ALBUMS,
+  runMusicMetadataRefresh,
+  runMusicReleaseGroupBackfill,
+} from './refresh.js';
 import { MusicMetadataError, type MusicMetadataProvider } from './types.js';
 import type {
   AlbumReleaseDateValues,
   MusicRefreshRow,
   MusicRefreshStore,
+  MusicUnmatchedAlbumRow,
 } from './refresh-store.js';
 
 function meta(overrides: Partial<MusicAlbumMetadata> = {}): MusicAlbumMetadata {
@@ -24,10 +29,23 @@ function meta(overrides: Partial<MusicAlbumMetadata> = {}): MusicAlbumMetadata {
 interface FakeState {
   albums: MusicRefreshRow[];
   updates: Array<{ albumId: string; releaseGroupId: string; values: AlbumReleaseDateValues }>;
+  /** The albums the backfill sweep lists (#642). */
+  unmatched: MusicUnmatchedAlbumRow[];
+  /** The id writes the backfill made (#642). */
+  idWrites: Array<{ albumId: string; releaseGroupId: string }>;
+  /** Ids another album holds — the guard's refusals (#642). */
+  heldIds: Set<string>;
 }
 
 function fakeStore(state: Partial<FakeState> = {}): MusicRefreshStore & { state: FakeState } {
-  const full: FakeState = { albums: [], updates: [], ...state };
+  const full: FakeState = {
+    albums: [],
+    updates: [],
+    unmatched: [],
+    idWrites: [],
+    heldIds: new Set(),
+    ...state,
+  };
   const store: MusicRefreshStore & { state: FakeState } = {
     state: full,
     listAlbumsWithReleaseGroup: vi.fn(async () => full.albums),
@@ -37,6 +55,16 @@ function fakeStore(state: Partial<FakeState> = {}): MusicRefreshStore & { state:
         return true;
       },
     ),
+    listAlbumsWithoutReleaseGroup: vi.fn(async () => full.unmatched),
+    setAlbumReleaseGroup: vi.fn(async (albumId: string, releaseGroupId: string) => {
+      // The real guard (#642): an id another album holds is refused, and
+      // the engine must count the refusal as a failure, never a match.
+      if (full.heldIds.has(releaseGroupId)) {
+        return false;
+      }
+      full.idWrites.push({ albumId, releaseGroupId });
+      return true;
+    }),
   };
   return store;
 }
@@ -45,10 +73,14 @@ function albumRow(overrides: Partial<MusicRefreshRow> = {}): MusicRefreshRow {
   return { id: 'album-1', releaseGroupId: 'group-1', ...overrides };
 }
 
-function fakeProvider(getAlbum: MusicMetadataProvider['getAlbum']): MusicMetadataProvider {
+function fakeProvider(
+  getAlbum: MusicMetadataProvider['getAlbum'],
+  searchReleaseGroups: MusicMetadataProvider['searchReleaseGroups'] = async () => [],
+): MusicMetadataProvider {
   return {
     searchArtists: vi.fn().mockResolvedValue([]),
     getArtist: vi.fn().mockResolvedValue(null),
+    searchReleaseGroups: vi.fn(searchReleaseGroups),
     listReleaseGroups: vi.fn().mockResolvedValue([]),
     getAlbum,
     getRelease: vi.fn().mockResolvedValue(null),
@@ -293,5 +325,307 @@ describe("runMusicMetadataRefresh — the review's run-shape rules (#596)", () =
     expect(summary.albumsScanned).toBe(1);
     expect(summary.albumsUpdated).toBe(1);
     expect(store.state.updates.map((update) => update.albumId)).toEqual(['a1']);
+  });
+});
+
+function unmatchedRow(overrides: Partial<MusicUnmatchedAlbumRow> = {}): MusicUnmatchedAlbumRow {
+  return {
+    id: 'album-1',
+    title: 'OK Computer',
+    artistName: 'Radiohead',
+    year: 1997,
+    ...overrides,
+  };
+}
+
+function groupHit(overrides: Partial<MusicReleaseGroupSearchHit> = {}): MusicReleaseGroupSearchHit {
+  return {
+    releaseGroupId: 'group-1',
+    title: 'OK Computer',
+    disambiguation: null,
+    firstReleaseYear: 1997,
+    artistNames: ['Radiohead'],
+    artistCredit: 'Radiohead',
+    score: 100,
+    ...overrides,
+  };
+}
+
+describe('runMusicReleaseGroupBackfill — the ids that follow (#642)', () => {
+  it('gives an album the release group a clear hit names, searched by artist and title', async () => {
+    const store = fakeStore({ unmatched: [unmatchedRow()] });
+    const searchReleaseGroups = vi.fn(async () => [groupHit()]);
+    const summary = await runMusicReleaseGroupBackfill(
+      store,
+      fakeProvider(async () => null, searchReleaseGroups),
+    );
+
+    // The search is the album's one call — by the artist's name and the
+    // album's title as the library spells them.
+    expect(searchReleaseGroups).toHaveBeenCalledWith('Radiohead', 'OK Computer');
+    expect(store.state.idWrites).toEqual([{ albumId: 'album-1', releaseGroupId: 'group-1' }]);
+    expect(summary).toEqual({ albumsScanned: 1, albumsMatched: 1, albumsFailed: 0 });
+  });
+
+  it('matches only titles that fold to the album\'s — case, punctuation and accents are not what decides', async () => {
+    // A deluxe edition is another album: the fold keeps its words, and
+    // the title filter lets it through nowhere.
+    const edition = fakeStore({ unmatched: [unmatchedRow()] });
+    const editionSummary = await runMusicReleaseGroupBackfill(
+      edition,
+      fakeProvider(async () => null, async () => [
+        groupHit({ title: 'OK Computer (Deluxe Edition)' }),
+      ]),
+    );
+    expect(editionSummary).toEqual({ albumsScanned: 1, albumsMatched: 0, albumsFailed: 1 });
+    expect(edition.state.idWrites).toEqual([]);
+
+    // The fold itself matches: "Amélie" and "AMELIE" are one title.
+    const folded = fakeStore({ unmatched: [unmatchedRow({ title: 'Amélie' })] });
+    const foldedSummary = await runMusicReleaseGroupBackfill(
+      folded,
+      fakeProvider(async () => null, async () => [groupHit({ title: 'AMELIE' })]),
+    );
+    expect(foldedSummary.albumsMatched).toBe(1);
+  });
+
+  it('checks the credited artists against the album\'s, and rests on the query when the answer omits them', async () => {
+    // A hit credited to another artist is another album's group.
+    const other = fakeStore({ unmatched: [unmatchedRow()] });
+    const otherSummary = await runMusicReleaseGroupBackfill(
+      other,
+      fakeProvider(async () => null, async () => [groupHit({ artistNames: ['The National'], artistCredit: 'The National' })]),
+    );
+    expect(otherSummary).toEqual({ albumsScanned: 1, albumsMatched: 0, albumsFailed: 1 });
+
+    // A hit without credits rests on the title and the query's own artist
+    // qualifier — the search asked for this artist's album.
+    const none = fakeStore({ unmatched: [unmatchedRow()] });
+    const noneSummary = await runMusicReleaseGroupBackfill(
+      none,
+      fakeProvider(async () => null, async () => [groupHit({ artistNames: [], artistCredit: null })]),
+    );
+    expect(noneSummary.albumsMatched).toBe(1);
+  });
+
+  it('breaks title ties by the tracked year — the same year wins, one apart stands alone', async () => {
+    // The same year wins over a year-apart hit.
+    const sameYear = fakeStore({ unmatched: [unmatchedRow()] });
+    await runMusicReleaseGroupBackfill(
+      sameYear,
+      fakeProvider(async () => null, async () => [
+        groupHit({ releaseGroupId: 'group-apart', firstReleaseYear: 1996 }),
+        groupHit({ releaseGroupId: 'group-same', firstReleaseYear: 1997 }),
+      ]),
+    );
+    expect(sameYear.state.idWrites).toEqual([
+      { albumId: 'album-1', releaseGroupId: 'group-same' },
+    ]);
+
+    // A year-apart hit stands when nothing closer is there (#276's rule).
+    const apart = fakeStore({ unmatched: [unmatchedRow()] });
+    await runMusicReleaseGroupBackfill(
+      apart,
+      fakeProvider(async () => null, async () => [groupHit({ firstReleaseYear: 1996 })]),
+    );
+    expect(apart.state.idWrites).toEqual([{ albumId: 'album-1', releaseGroupId: 'group-1' }]);
+
+    // An album the library dates by no year: a lone title-equal hit stands.
+    const undated = fakeStore({ unmatched: [unmatchedRow({ year: null })] });
+    await runMusicReleaseGroupBackfill(
+      undated,
+      fakeProvider(async () => null, async () => [groupHit({ firstReleaseYear: null })]),
+    );
+    expect(undated.state.idWrites).toEqual([{ albumId: 'album-1', releaseGroupId: 'group-1' }]);
+  });
+
+  it('never bridges a gap wider than a year, and a tie that survives is no match', async () => {
+    // The album and the release group are the same entity: a year two off
+    // is a wrong match, never a near one — the album waits for the next run.
+    const wide = fakeStore({ unmatched: [unmatchedRow()] });
+    const wideSummary = await runMusicReleaseGroupBackfill(
+      wide,
+      fakeProvider(async () => null, async () => [groupHit({ firstReleaseYear: 1995 })]),
+    );
+    expect(wideSummary.albumsFailed).toBe(1);
+    expect(wide.state.idWrites).toEqual([]);
+
+    // Two hits of the same title and year: ambiguity is #645's person's
+    // business, not a coin flip.
+    const tie = fakeStore({ unmatched: [unmatchedRow()] });
+    const tieSummary = await runMusicReleaseGroupBackfill(
+      tie,
+      fakeProvider(async () => null, async () => [
+        groupHit({ releaseGroupId: 'group-a', firstReleaseYear: 1997 }),
+        groupHit({ releaseGroupId: 'group-b', firstReleaseYear: 1997 }),
+      ]),
+    );
+    expect(tieSummary.albumsFailed).toBe(1);
+    expect(tie.state.idWrites).toEqual([]);
+  });
+
+  it('counts a write the guard refused as a failure, never a match', async () => {
+    // Another album holds the id: the guard's answer is a no-op, and the
+    // album keeps no id for this run.
+    const store = fakeStore({ unmatched: [unmatchedRow()], heldIds: new Set(['group-1']) });
+    const summary = await runMusicReleaseGroupBackfill(
+      store,
+      fakeProvider(async () => null, async () => [groupHit()]),
+    );
+    expect(summary).toEqual({ albumsScanned: 1, albumsMatched: 0, albumsFailed: 1 });
+    expect(store.state.idWrites).toEqual([]);
+  });
+
+  it('keeps sweeping after one album hits a provider error', async () => {
+    const store = fakeStore({
+      unmatched: [
+        unmatchedRow({ id: 'album-1' }),
+        unmatchedRow({ id: 'album-2', title: 'In Rainbows', year: 2007 }),
+      ],
+    });
+    const searchReleaseGroups = vi.fn(async (_artistName: string, albumTitle: string) => {
+      if (albumTitle === 'OK Computer') throw new MusicMetadataError('rate_limited');
+      return [groupHit({ releaseGroupId: 'group-2', title: 'In Rainbows', firstReleaseYear: 2007 })];
+    });
+    const summary = await runMusicReleaseGroupBackfill(
+      store,
+      fakeProvider(async () => null, searchReleaseGroups),
+    );
+
+    expect(summary).toEqual({ albumsScanned: 2, albumsMatched: 1, albumsFailed: 1 });
+    expect(store.state.idWrites).toEqual([{ albumId: 'album-2', releaseGroupId: 'group-2' }]);
+  });
+
+  it('fails the job loudly on anything that is not a provider error', async () => {
+    const store = fakeStore({ unmatched: [unmatchedRow()] });
+    await expect(
+      runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, async () => {
+        throw new Error('bug');
+      })),
+    ).rejects.toThrow('bug');
+  });
+
+  it('stops the run after three provider-down answers in a row, skipping the rest', async () => {
+    // The date sweep's #596 rule: while the provider cannot be reached,
+    // every further search would fail the same way. The albums wait, and
+    // the next run picks them up.
+    const store = fakeStore({
+      unmatched: [
+        unmatchedRow({ id: 'a1', title: 'One' }),
+        unmatchedRow({ id: 'a2', title: 'Two' }),
+        unmatchedRow({ id: 'a3', title: 'Three' }),
+        unmatchedRow({ id: 'a4', title: 'Four' }),
+      ],
+    });
+    const searchReleaseGroups = vi.fn(async () => {
+      throw new MusicMetadataError('timeout');
+    });
+    const summary = await runMusicReleaseGroupBackfill(
+      store,
+      fakeProvider(async () => null, searchReleaseGroups),
+    );
+
+    expect(searchReleaseGroups).toHaveBeenCalledTimes(3);
+    expect(summary.albumsScanned).toBe(3);
+    expect(summary.endedReason).toBe('timeout');
+    expect(store.state.idWrites).toEqual([]);
+  });
+
+  it('does not stop on a per-album reason even three times — only provider-down answers count', async () => {
+    const store = fakeStore({
+      unmatched: [
+        unmatchedRow({ id: 'a1', title: 'One' }),
+        unmatchedRow({ id: 'a2', title: 'Two' }),
+        unmatchedRow({ id: 'a3', title: 'Three' }),
+      ],
+    });
+    const searchReleaseGroups = vi.fn(async () => {
+      throw new MusicMetadataError('invalid_response');
+    });
+    const summary = await runMusicReleaseGroupBackfill(
+      store,
+      fakeProvider(async () => null, searchReleaseGroups),
+    );
+
+    expect(searchReleaseGroups).toHaveBeenCalledTimes(3);
+    expect(summary.albumsFailed).toBe(3);
+    expect(summary.endedReason).toBeUndefined();
+  });
+
+  it('stops between albums when the shutdown signal aborts, keeping a partial summary', async () => {
+    const store = fakeStore({
+      unmatched: [
+        unmatchedRow({ id: 'a1', title: 'One' }),
+        unmatchedRow({ id: 'a2', title: 'Two' }),
+      ],
+    });
+    const controller = new AbortController();
+    const searchReleaseGroups = vi.fn(async (_artistName: string, albumTitle: string) => {
+      if (albumTitle === 'One') {
+        controller.abort(); // the shutdown lands during the first search
+        return [groupHit({ title: 'One' })];
+      }
+      return [groupHit({ releaseGroupId: 'group-2', title: 'Two' })];
+    });
+    const summary = await runMusicReleaseGroupBackfill(
+      store,
+      fakeProvider(async () => null, searchReleaseGroups),
+      { signal: controller.signal },
+    );
+
+    expect(searchReleaseGroups).toHaveBeenCalledTimes(1);
+    expect(summary.albumsScanned).toBe(1);
+    expect(summary.albumsMatched).toBe(1);
+    expect(store.state.idWrites).toEqual([{ albumId: 'a1', releaseGroupId: 'group-1' }]);
+  });
+});
+
+describe('runMusicReleaseGroupBackfill — #714 review', () => {
+  it('matches a joint credit that the tags write as one artist', async () => {
+    const store = fakeStore({ unmatched: [unmatchedRow({ artistName: 'Jay-Z & Kanye West' })] });
+    const hit = groupHit({
+      artistNames: ['JAY‐Z', 'Kanye West'],
+      artistCredit: 'JAY‐Z & Kanye West',
+    });
+    await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, async () => [hit]));
+    expect(store.state.idWrites).toHaveLength(1);
+  });
+
+  it('tells titles made of symbols apart', async () => {
+    const store = fakeStore({ unmatched: [unmatchedRow({ title: '+', year: null })] });
+    const search = async () => [
+      groupHit({ releaseGroupId: 'divide', title: '÷' }),
+      groupHit({ releaseGroupId: 'plus', title: '+' }),
+    ];
+    await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, search));
+    expect(store.state.idWrites).toEqual([{ albumId: 'album-1', releaseGroupId: 'plus' }]);
+  });
+
+  it('searches a share of a large library each day, and all of it within a few', async () => {
+    const unmatched = Array.from({ length: 2 * DAILY_BACKFILL_ALBUMS + 500 }, (_, index) =>
+      unmatchedRow({ id: `album-${index}`, title: `Album ${index}` }),
+    );
+    const searched = async (day?: Date) => {
+      const titles: string[] = [];
+      const search = async (_artist: string, title: string) => {
+        titles.push(title);
+        return [];
+      };
+      const store = fakeStore({ unmatched });
+      await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null, search), { day });
+      return titles;
+    };
+    const days = await Promise.all(
+      ['2026-12-30T01:00Z', '2026-12-31T01:00Z', '2027-01-01T01:00Z'].map((day) =>
+        searched(new Date(day)),
+      ),
+    );
+    for (const titles of days) {
+      expect(titles.length).toBeLessThan(DAILY_BACKFILL_ALBUMS * 1.2);
+    }
+    expect(new Set(days.flat()).size).toBe(unmatched.length);
+    // A retry on the same day goes over the same albums; the full refresh over all.
+    expect(await searched(new Date('2026-12-30T20:00Z'))).toEqual(days[0]);
+    expect(await searched()).toHaveLength(unmatched.length);
   });
 });

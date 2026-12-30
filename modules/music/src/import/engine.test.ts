@@ -6,6 +6,8 @@ import type {
   MusicContainerItemRow,
   MusicImportItemRow,
   MusicImportStore,
+  MusicLinkedTrackRow,
+  MusicTrackItemWrite,
   MusicTrackFileLinkWrite,
 } from './store.js';
 
@@ -66,6 +68,9 @@ interface FakeState {
     mediaItemId: string;
     filePath: string;
   }>;
+  /** Tracks whose files were linked before the sync, by the server's path (#714 review). */
+  linkedTracks: Map<string, MusicLinkedTrackRow>;
+  itemLinks: MusicTrackItemWrite[];
   /** Import-time file links (#639); the engine never writes these. */
   trackLinks: MusicTrackFileLinkWrite[];
   /** Album add dates the link step sets (#638); the engine never sets these. */
@@ -84,6 +89,8 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
     artistMbidBackfills: [],
     albumMbidBackfills: [],
     writes: [],
+    linkedTracks: new Map(),
+    itemLinks: [],
     trackLinks: [],
     albumDates: [],
     ...state,
@@ -159,6 +166,12 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
         return albumRow(created);
       },
     ),
+    replaceArtistMbid: vi.fn(async () => false),
+    findLinkedTracks: vi.fn(async () => full.linkedTracks),
+    linkTrackItem: vi.fn(async (write: MusicTrackItemWrite) => {
+      full.itemLinks.push(write);
+      return { discNumber: write.discNumber, trackNumber: write.trackNumber };
+    }),
     upsertTrack: vi.fn(async (write: FakeState['writes'][number]) => {
       full.writes.push(write);
       // Mirrors the real store's ON CONFLICT (album, disc, track): refresh
@@ -184,7 +197,7 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
       }
     }),
     deleteStaleTracksForItem: vi.fn(
-      async (mediaItemId: string, albumId: string, discNumber: number, trackNumber: number) => {
+      async (mediaItemId: string, albumId: string, discNumber: number, trackNumber: number | null) => {
         // Mirrors the real store: rows linked to the item whose tuple no
         // longer matches the item's current attribution are stale (#293) —
         // never a row the import linked (#639), which owns a recorded file.
@@ -1433,5 +1446,52 @@ describe('runMusicImport — files an import linked (#639)', () => {
       trackNumber: 7,
       mediaItemId: 'mi-1',
     });
+  });
+});
+
+describe('runMusicImport — files that are linked already (#714 review)', () => {
+  it('leaves them on their album, whatever their folder is called', async () => {
+    const filePath = '/data/music/Radiohead/OK Computer (1997)/Airbag.flac';
+    const store = fakeStore({
+      // No number anywhere: the track has a row all the same.
+      items: [item('mi-1', { filePath, runTicks: 10_000 }, { title: 'Airbag' })],
+      linkedTracks: new Map([
+        [
+          filePath,
+          {
+            trackId: 'track-1',
+            artist: { id: 'artist-x', name: 'Radiohead' },
+            album: {
+              id: 'album-x',
+              artistId: 'artist-x',
+              title: 'OK Computer OKNOTOK 1997 2017',
+              year: 1997,
+              releaseGroupId: null,
+              mediaItemId: null,
+            },
+          },
+        ],
+      ]),
+      containers: [containerRow('c-1', 'musicalbum', '/data/music/Radiohead/OK Computer (1997)')],
+    });
+    const summary = await runMusicImport(store);
+    expect(summary).toMatchObject({
+      artistsCreated: 0,
+      albumsCreated: 0,
+      tracksWritten: 1,
+      unparsed: [],
+    });
+    expect(store.state.writes).toEqual([]);
+    expect(store.state.itemLinks).toEqual([
+      {
+        trackId: 'track-1',
+        discNumber: 1,
+        trackNumber: null,
+        title: 'Airbag',
+        durationMs: 1,
+        mediaItemId: 'mi-1',
+      },
+    ]);
+    expect(store.state.albumLinks).toEqual([{ albumId: 'album-x', mediaItemId: 'c-1' }]);
   });
 });

@@ -14,8 +14,14 @@ const { libraryFiles, libraryFileDetails, rootFolders } = schema;
 /** The modules whose files hold video or sound. */
 const MODULES: RootFolderModule[] = ['tv', 'movies', 'music'];
 
-/** What a disk or a busy server can cause as well as the file: worth another try. */
-const MAY_PASS: LibraryFileReadError[] = [
+/**
+ * What a disk or a busy server can cause as well as the file: worth
+ * another try. The store retries them after TRY_AGAIN_AFTER_MS, and the
+ * music reader (#642) holds a file whose read answered with one of them
+ * instead of identifying it by its path — a read that may pass later must
+ * not be settled by the path now (#687 review's rule).
+ */
+export const MAY_PASS: LibraryFileReadError[] = [
   'no_permission',
   'read_failed',
   'timed_out',
