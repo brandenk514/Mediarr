@@ -4,7 +4,7 @@
  * reconcile — against a fake fs.watch and real, tiny directory trees, so the
  * walking rules are the production ones.
  */
-import { lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { RootFolderModule } from '@mediarr/shared';
@@ -19,13 +19,25 @@ import {
   type ScanUnitRule,
 } from './watcher.js';
 
-// The real functions, except that a test can make one lstat slow.
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, lstat: vi.fn(actual.lstat) };
-});
-
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
+
+/** The next lstat of a path in here waits for `released` and reports when it
+ * is `answered`: a disk slow enough for a write to overtake the note. */
+const heldLstats = vi.hoisted(
+  () => new Map<string, { released: Promise<void>; answered: () => void }>(),
+);
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const lstat = async (path: string) => {
+    const held = heldLstats.get(path);
+    if (held === undefined) return real.lstat(path);
+    heldLstats.delete(path);
+    await held.released;
+    return real.lstat(path).finally(held.answered);
+  };
+  return { ...real, lstat };
+});
 
 const ROOT_ID = 'root-1';
 const AT = new Date('2026-12-27T00:00:00Z');
@@ -161,6 +173,29 @@ async function harness(
 }
 
 type Harness = Awaited<ReturnType<typeof harness>>;
+
+/** Notes a path and then writes it, the way the import does, while the disk
+ * is slow to answer the note. A write that does not wait for the note gets
+ * its time to land first, so it overtakes the note every time. */
+async function noteThenWriteOnSlowDisk(
+  watcher: LibraryFolderWatcher,
+  path: string,
+  write: () => Promise<unknown>,
+): Promise<void> {
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const answered = new Promise<void>((resolve) => {
+    heldLstats.set(path, { released, answered: resolve });
+  });
+  const written = (async () => {
+    await watcher.noteWrite(path);
+    await write();
+  })();
+  await Promise.race([written, nap(100)]);
+  release();
+  await answered;
+  await written;
+}
 
 const errno = (code: string): Error => Object.assign(new Error(`watch failed: ${code}`), { code });
 
@@ -380,30 +415,46 @@ describe('createLibraryFolderWatcher (#647)', () => {
     expect(h.trigger.scan).not.toHaveBeenCalled();
   });
 
-  it('keeps a copy out of the scans when the drive answers the note slowly', async () => {
+  it('knows a folder the import creates when the disk is slow to answer the note', async () => {
     const dir = await tempTree();
     const movie = join(dir, 'The Movie (1999)');
+    const file = join(movie, 'The Movie (1999).mkv');
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
+    await h.watcher.setEnabled(true);
+    await noteThenWriteOnSlowDisk(h.watcher, movie, () => mkdir(movie));
+    // The file lands in the folder a moment later, which changes the
+    // folder's own time: a note that kept the empty folder's state would
+    // take that for somebody else's change.
+    await nap(20);
+    await writeFile(file, 'x');
+    await h.watcher.noteWrite(file);
+    h.watches.get(dir)?.emit('The Movie (1999)');
+    await settle();
+    expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
+  });
+
+  it('knows the copy’s partial name when the disk is slow to answer the note', async () => {
+    const dir = await tempTree();
+    const movie = join(dir, 'The Movie (1999)');
+    const partial = join(movie, '.mediarr-0123456789abcdef.partial');
+    const file = join(movie, 'The Movie (1999).mkv');
     await mkdir(movie);
     const h = await harness();
     h.setRoots([{ id: ROOT_ID, moduleId: 'movies', path: dir }]);
     await h.watcher.setEnabled(true);
-    const { lstat: realLstat } =
-      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-    vi.mocked(lstat).mockImplementationOnce(async (path) => {
-      await nap(50);
-      return realLstat(path);
-    });
-    const partial = join(movie, '.mediarr-0123456789abcdef.partial');
-    await h.watcher.noteWrite(partial);
-    await writeFile(partial, 'x');
-    // Had the first byte overtaken the note, the note would hold it by now,
-    // and the second would look like a change by somebody else.
-    await nap(100);
-    await writeFile(partial, 'yy');
+    await noteThenWriteOnSlowDisk(h.watcher, partial, () => writeFile(partial, 'x'));
     h.watches.get(movie)?.emit(basename(partial));
+    // The copy finishes: the name that is gone is the import's own rename,
+    // not a file somebody deleted.
+    await rename(partial, file);
+    h.watches.get(movie)?.emit(basename(partial));
+    h.watches.get(movie)?.emit(basename(file));
+    await h.watcher.noteWrite(file);
     await settle();
-    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
     expect(h.trigger.scan).not.toHaveBeenCalled();
+    expect(h.trigger.scanFolder).not.toHaveBeenCalled();
   });
 
   it('watches a folder the import created even though the import scans it', async () => {
@@ -773,7 +824,7 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
     await h.watcher.setEnabled(true);
     const season = join(dir, 'Show', 'Season 01');
-    await h.watcher.noteWrite(season);
+    h.watcher.noteWrite(season);
     await mkdir(season);
     await waitFor(() => h.watches.has(season));
     await settle();

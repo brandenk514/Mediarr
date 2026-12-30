@@ -315,14 +315,13 @@ async function copyFile(
   const slash = target.lastIndexOf('/');
   const digest = createHash('sha256').update(target.slice(slash + 1)).digest('hex').slice(0, 16);
   const partial = joinPath(target.slice(0, slash), `.mediarr-${digest}.partial`);
-  // Removed before the note, which would otherwise hold the state of what a
-  // crashed copy left, and the new copy does not match that.
-  await fsOps.remove(partial);
   // The copy's own name is noted before a byte is written (#647 review): a
   // copy takes minutes, and the watcher must not read its events as changes
   // to the folder — the import asks for that folder's scan itself. Noting
   // only when the placement is done is too late: the events landed minutes
-  // ago.
+  // ago. What a crashed copy left goes first, so the note finds nothing
+  // under the name and never keeps the state of the old copy.
+  await fsOps.remove(partial);
   await noteOwnWrite?.(partial);
   try {
     await fsOps.copy(source, partial);

@@ -109,10 +109,10 @@ export interface LibraryFolderWatcher {
   sync(): Promise<void>;
   /** Records a path Mediarr itself wrote, with the state it has: its events
    * stay out of the watcher while they still look like the import's own
-   * write (#647). Resolves once that state is read, and never rejects. A note
-   * taken before the write must be waited for: otherwise the write can win,
-   * and the note holds a half-written state that the next write no longer
-   * matches. */
+   * write (#647). A note taken before a write must be awaited before the
+   * write starts: it resolves once the state is read, and a write that
+   * overtakes the reading is taken for what was there before. Never
+   * rejects. */
   noteWrite(path: string): Promise<void>;
   /** Ends watching and forgets the scans it had not queued yet. For the
    * shutdown. */
@@ -303,9 +303,11 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     // (#647 review). The note can come before the write — the partial copy
     // name, a folder still to be created — and then the capture finds
     // nothing and stays empty, which reads as the import's own until the
-    // path is next seen. The import waits for the answer before it writes.
-    // The lstat rides the import's own disk activity: the import's fs ops
-    // are not gated either, and the disk answered them a moment ago.
+    // path is next seen. That holds only while the write waits for the
+    // capture: a write that overtakes it leaves its own first state in the
+    // note, and the import's next change then reads as a real one. The
+    // lstat rides the import's own disk activity: the import's fs ops are
+    // not gated either, and the disk answered them a moment ago.
     let stats: Stats;
     try {
       stats = await lstat(path); // eslint-disable-line security/detect-non-literal-fs-filename -- an import path, under a root folder the import writes to

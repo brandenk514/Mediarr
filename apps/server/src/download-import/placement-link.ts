@@ -66,7 +66,8 @@ export interface PlacementLinkDeps {
    * Tells the folder watcher that the import itself wrote these paths (#647):
    * its events stay out of the watcher, so the placement does not start a
    * second scan of the folder it landed in — the scan above is the one.
-   * It reads the state of the path, so wait for it before writing there.
+   * Await it before writing to the path: the watcher reads what is there
+   * before the write, and must not read the write itself instead.
    */
   noteOwnWrite?: (path: string) => Promise<void>;
 }

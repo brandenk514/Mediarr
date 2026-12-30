@@ -63,6 +63,8 @@ export interface LinkFakeState {
   scanFolderCalls: Array<{ rootFolderId: string; folder: string }>;
   /** The paths the watcher was told the import wrote (#647), in call order. */
   noteOwnWriteCalls: string[];
+  /** What the watcher does with a note before it answers; a test sets it. */
+  onNote?: (path: string) => Promise<void>;
   /** Every write in call order — the order the link step promises. */
   timeline: string[];
 }
@@ -268,6 +270,7 @@ export function createLinkStoreDeps(
       noteOwnWrite: async (path: string) => {
         state.noteOwnWriteCalls.push(path);
         state.timeline.push(`note:${path}`);
+        await state.onNote?.(path);
       },
     },
     state,
