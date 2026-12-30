@@ -220,6 +220,23 @@ export function discFolderNumber(folder: string): number | null {
   return match === null ? null : Number(match[1]);
 }
 
+/** "(Disc 2)", "[CD 2]" or ", Disc 2" at the end of an album tag. */
+const DISC_SUFFIX_PATTERN =
+  /(?:\((?:disc|cd)\s{0,3}(\d{1,2})\)|\[(?:disc|cd)\s{0,3}(\d{1,2})\]|,\s{0,3}(?:disc|cd)\s{0,3}(\d{1,2}))$/i;
+
+/**
+ * An album tag without the disc some taggers write into it (#714 second
+ * review): each disc would be an album of its own. Only a disc and its number:
+ * "(Deluxe)" and "Vol. 2" are part of the title.
+ */
+export function splitDiscSuffix(albumTag: string): { album: string; disc: number | null } {
+  const tag = albumTag.trim();
+  const match = DISC_SUFFIX_PATTERN.exec(tag);
+  const album = match === null ? '' : tag.slice(0, match.index).trim();
+  const disc = Number(match?.[1] ?? match?.[2] ?? match?.[3] ?? 0);
+  return album === '' || disc === 0 ? { album: albumTag, disc: null } : { album, disc };
+}
+
 /** Trailing "(1999)" on an album directory — the 18/19/20 prefix keeps
  *  arbitrary bracketed noise out, mirroring the movie year rules. */
 const YEAR_SUFFIX_PATTERN = /\s\(((?:18|19|20)\d{2})\)$/;

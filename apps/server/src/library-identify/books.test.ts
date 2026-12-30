@@ -341,9 +341,11 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
       movieIdentify: () => Promise.reject(new Error('no movies here')),
       tvIdentify: () => Promise.reject(new Error('no tv here')),
       bookIdentify: (evidence) => identifyBookFile({ store: books, provider }, evidence),
+      musicIdentify: () => Promise.reject(new Error('no music here')),
       promoteVersions: async () => 0,
       readNfo: async () => null,
       readBook,
+      readMusic: async () => ({ tags: null }),
       logger,
       signal: new AbortController().signal,
     });

@@ -28,6 +28,7 @@ function fakeProvider(overrides: Partial<MusicMetadataProvider> = {}): MusicMeta
   return {
     searchArtists: vi.fn().mockResolvedValue([]),
     getArtist: vi.fn().mockResolvedValue(null),
+    searchReleaseGroups: vi.fn().mockResolvedValue([]),
     listReleaseGroups: vi.fn().mockResolvedValue([]),
     getAlbum: vi.fn().mockResolvedValue(null),
     getRelease: vi.fn().mockResolvedValue(null),

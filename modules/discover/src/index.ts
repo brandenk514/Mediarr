@@ -3,19 +3,26 @@ import { z } from 'zod';
 import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
 import {
   DEFAULT_DISCOVER_SETTINGS,
+  DISCOVER_BROWSE_DTO,
   DISCOVER_COLLECTION_DTO,
   DISCOVER_CREDITS_DTO,
   DISCOVER_EPISODES_DTO,
+  DISCOVER_FILTERS,
   DISCOVER_GENRES_DTO,
   DISCOVER_MAX_PAGE,
+  DISCOVER_NAMED_DTO,
+  DISCOVER_NAMES_DTO,
   DISCOVER_PAGE_DTO,
   DISCOVER_PERSON_DETAIL_DTO,
+  DISCOVER_RATINGS_DTO,
   DISCOVER_SEARCH_DTO,
   DISCOVER_SEARCH_MAX_LENGTH,
+  DISCOVER_SERVICES_DTO,
   DISCOVER_TITLE_DETAIL_DTO,
   DISCOVER_TITLE_TYPE,
   ERROR_RESPONSE,
   parseTitleIdSearch,
+  unfitFilters,
   type DiscoverSettings,
   type DiscoverTitleDto,
   type DiscoverTitleType,
@@ -26,6 +33,7 @@ import {
   createDiscoverProvider,
   MAX_TMDB_ID,
   type DiscoverProvider,
+  type TmdbBrowsePage,
   type TmdbPage,
   type TmdbSearch,
   type TmdbTitle,
@@ -71,8 +79,13 @@ const HIDE_IN_LIBRARY = z
   .optional();
 const LIST_QUERY = z.object({ page: PAGE, hideInLibrary: HIDE_IN_LIBRARY });
 const MIXED_QUERY = LIST_QUERY.extend({ type: DISCOVER_TITLE_TYPE.optional() });
-const BROWSE_QUERY = LIST_QUERY.extend({ type: DISCOVER_TITLE_TYPE, genre: TMDB_ID.optional() });
+const TYPE_QUERY = z.object({ type: DISCOVER_TITLE_TYPE });
+/** What a list is called with, and the filters (#523), which the web app reads the same way. */
+const BROWSE_QUERY = LIST_QUERY.extend(TYPE_QUERY.shape).and(
+  DISCOVER_FILTERS.transform((filters) => ({ filters })),
+);
 const SEARCH_QUERY = z.object({ q: z.string().trim().min(1).max(DISCOVER_SEARCH_MAX_LENGTH), page: PAGE });
+const NAME_QUERY = SEARCH_QUERY.pick({ q: true });
 const TITLE_PARAMS = z.object({ type: DISCOVER_TITLE_TYPE, tmdbId: TMDB_ID });
 const ID_PARAMS = z.object({ tmdbId: TMDB_ID });
 const SEASON_PARAMS = z.object({
@@ -81,7 +94,7 @@ const SEASON_PARAMS = z.object({
   seasonNumber: z.string().regex(/^\d{1,4}$/).transform(Number),
 });
 
-const NO_TITLES: TmdbPage = { page: 1, totalPages: 0, titles: [] };
+const NO_TITLES: TmdbBrowsePage = { page: 1, totalPages: 0, totalTitles: 0, titles: [] };
 
 class InvalidInput extends Error {}
 
@@ -235,15 +248,56 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
         );
       });
 
-      // The most popular titles, of one genre or of all.
+      // The titles that match all filters (#523); without any, the most popular ones.
       get('/browse', async (tmdb, req) => {
-        const { type, genre, page, hideInLibrary } = parse(BROWSE_QUERY, req.query);
+        const { type, page, hideInLibrary, filters } = parse(BROWSE_QUERY, req.query);
+        if (unfitFilters(type, filters).length > 0) throw new InvalidInput();
         const settings = await settingsOf(req, hideInLibrary);
-        return pageOf(
-          await mixed(type, () => tmdb.browse(type, genre ?? null, settings.languages, page)),
-          settings,
-        );
+        const isShown = (await shownTypes(type)).length > 0;
+        if (isShown && filters.rating !== undefined) {
+          // TMDB would answer an unknown one with an empty list.
+          const known = await tmdb.ratings(settings.releaseRegion);
+          if (!known.includes(filters.rating)) throw new InvalidInput();
+        }
+        const found = isShown
+          ? await tmdb.browse(type, filters, { ...settings, today: day(0) }, page)
+          : NO_TITLES;
+        return DISCOVER_BROWSE_DTO.parse({
+          ...(await pageOf(found, settings)),
+          totalTitles: found.totalTitles,
+        });
       });
+
+      // What the filters can be set to, besides the genres.
+      get('/services', async (tmdb, req) => {
+        const { type } = parse(TYPE_QUERY, req.query);
+        const { streamingRegion: region } = await settingsOf(req);
+        return DISCOVER_SERVICES_DTO.parse({ region, services: await tmdb.services(type, region) });
+      });
+
+      get('/ratings', async (tmdb, req) => {
+        const { releaseRegion: region } = await settingsOf(req);
+        return DISCOVER_RATINGS_DTO.parse({ region, ratings: await tmdb.ratings(region) });
+      });
+
+      for (const [path, kind] of [['/keywords', 'keyword'], ['/studios', 'studio']] as const) {
+        get(path, async (tmdb, req) => {
+          const { q } = parse(NAME_QUERY, req.query);
+          return DISCOVER_NAMES_DTO.parse({ items: await tmdb.searchNames(kind, q) });
+        });
+      }
+
+      // The name for an id in the address of a page.
+      for (const [path, kind] of [
+        ['/keywords/:tmdbId', 'keyword'],
+        ['/studios/:tmdbId', 'studio'],
+        ['/networks/:tmdbId', 'network'],
+      ] as const) {
+        get(path, async (tmdb, req) => {
+          const { tmdbId } = parse(ID_PARAMS, req.params);
+          return DISCOVER_NAMED_DTO.parse(await tmdb.named(kind, tmdbId));
+        });
+      }
 
       // Nothing is hidden here: someone who looks for a title by name should find it.
       get('/search', async (tmdb, req) => {

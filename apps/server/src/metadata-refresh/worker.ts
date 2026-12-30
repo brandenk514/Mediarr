@@ -6,6 +6,7 @@ import {
 import {
   createMusicRefreshStore,
   runMusicMetadataRefresh,
+  runMusicReleaseGroupBackfill,
   type MusicMetadataProvider,
 } from '@mediarr/module-music';
 import type { MediarrDb } from '@mediarr/db';
@@ -160,8 +161,21 @@ export async function startMetadataRefresh({
     {
       [JOB_NAMES.musicMetadataRefresh]: async (job) => {
         cancelRetry(JOB_NAMES.musicMetadataRefresh);
+        const musicStore = createMusicRefreshStore(db);
+        // The ids that follow (#642): the albums identification filled from
+        // tags get their release groups here — one search per album, clear
+        // matches only — ahead of the date refresh, so an album matched
+        // here gets its calendar date in the same run (the date sweep asks
+        // for every matched album, the newly matched ones included).
+        // The daily run takes only its share of them (#714 review).
+        const isDaily = refreshCutoffDay(job) !== undefined;
+        const backfill = await runMusicReleaseGroupBackfill(musicStore, musicMetadataProvider, {
+          signal: shutdown.signal,
+          day: isDaily ? new Date() : undefined,
+        });
+        logger.info(backfill, 'Music release-group backfill completed');
         const summary = await runMusicMetadataRefresh(
-          createMusicRefreshStore(db),
+          musicStore,
           musicMetadataProvider,
           // The shutdown signal stops the sweep between two albums (#596
           // review); the daily scope asks only for recent or future dates.
@@ -170,8 +184,9 @@ export async function startMetadataRefresh({
         logger.info(summary, 'Music metadata refresh completed');
         // A provider-down early end waits ten minutes, not a day (#596
         // review) — except during a shutdown, which the next boot's
-        // scheduler picks up from.
-        if (summary.endedReason !== undefined && !shutdown.signal.aborted) {
+        // scheduler picks up from. Either sweep's early end is one.
+        const ended = backfill.endedReason ?? summary.endedReason;
+        if (ended !== undefined && !shutdown.signal.aborted) {
           scheduleRetry(JOB_NAMES.musicMetadataRefresh, job.data);
         }
       },

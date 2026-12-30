@@ -382,7 +382,7 @@ export type LibraryFileReason = z.infer<typeof LIBRARY_FILE_REASON>;
 /**
  * One best guess for an unidentified file (#640-#643), stored in
  * `library_files.candidates` and offered by #645's "Choose title". Movies and
- * TV fill it today; books fill it with #643 and music will with #642.
+ * TV fill it today; books fill it with #643 and music with #642.
  */
 export const LIBRARY_FILE_CANDIDATE = z.object({
   /**
@@ -396,6 +396,8 @@ export const LIBRARY_FILE_CANDIDATE = z.object({
   seriesId: z.string().uuid().nullish(),
   /** The same for a tracked book (#643); absent on a guess for a movie or a series. */
   bookId: z.string().uuid().nullish(),
+  /** The same for a tracked album (#642); absent on a guess for another module's row. */
+  albumId: z.string().uuid().nullish(),
   /**
    * The OpenLibrary work key, for a guess from a books provider search (#643):
    * what a person's choice would track the book by. Null for the other modules'
@@ -2719,6 +2721,19 @@ export const MCP_ADD_ARTIST_RESPONSE = z.object({
 });
 export type McpAddArtistResponse = z.infer<typeof MCP_ADD_ARTIST_RESPONSE>;
 
+/**
+ * An MCP set-artist-mbid outcome (#642): a tracked artist given its
+ * MusicBrainz id in Mediarr — the id add_artist's title_conflict asks
+ * for. `already_set` answers an artist that is identified already, with
+ * the id it carries (only a call that asks to replace it overwrites one);
+ * `musicbrainzMbid` is the id the artist carries after the call either way.
+ */
+export const MCP_SET_ARTIST_MBID_RESPONSE = z.object({
+  status: z.enum(['set', 'already_set']),
+  musicbrainzMbid: z.string(),
+});
+export type McpSetArtistMbidResponse = z.infer<typeof MCP_SET_ARTIST_MBID_RESPONSE>;
+
 export const MUSIC_ALBUM_DETAIL_DTO = z.object({
   album: MUSIC_ALBUM_DTO,
   artistName: z.string(),
@@ -2771,6 +2786,30 @@ export const MUSIC_METADATA_SEARCH_HIT = z.object({
   score: z.number().int().nullable(),
 });
 export type MusicMetadataSearchHit = z.infer<typeof MUSIC_METADATA_SEARCH_HIT>;
+
+/**
+ * A MusicBrainz release-group search hit (#642): the album-level search the
+ * release-group backfill runs — "which group is this album", by artist and
+ * title. artistNames carries the credited artists when the search answers
+ * them; the clear-match rule checks the claimed artist against them, and a
+ * hit without credits rests on the title and the query's own artist
+ * qualifier.
+ */
+export const MUSIC_RELEASE_GROUP_SEARCH_HIT = z.object({
+  releaseGroupId: z.string(),
+  title: z.string(),
+  /** MB disambiguation comment; null when the group has none. */
+  disambiguation: z.string().nullable(),
+  /** The group's first-release year; null when MusicBrainz has none. */
+  firstReleaseYear: z.number().int().nullable(),
+  /** The credited artist names, in MB order; empty when the answer omits them. */
+  artistNames: z.array(z.string()),
+  /** The whole credit as MusicBrainz prints it, "Jay-Z & Kanye West"; null when omitted. */
+  artistCredit: z.string().nullable(),
+  /** MB relevance score (0–100); null when the endpoint omits it. */
+  score: z.number().int().nullable(),
+});
+export type MusicReleaseGroupSearchHit = z.infer<typeof MUSIC_RELEASE_GROUP_SEARCH_HIT>;
 
 /** A release-group reference under an artist (M6, issue #39). */
 export const MUSIC_METADATA_RELEASE_REF = z.object({
@@ -4635,8 +4674,137 @@ export const DISCOVER_PAGE_DTO = z.object({
 });
 export type DiscoverPageDto = z.infer<typeof DISCOVER_PAGE_DTO>;
 
+/** A page of titles that match filters (#523). */
+export const DISCOVER_BROWSE_DTO = DISCOVER_PAGE_DTO.extend({
+  /** On all pages, with the ones that are hidden; null when TMDB does not say. */
+  totalTitles: z.number().int().nullable(),
+});
+export type DiscoverBrowseDto = z.infer<typeof DISCOVER_BROWSE_DTO>;
+
+export const DISCOVER_SERIES_STATUS = z.enum([
+  'returning',
+  'planned',
+  'in_production',
+  'ended',
+  'canceled',
+  'pilot',
+]);
+export type DiscoverSeriesStatus = z.infer<typeof DISCOVER_SERIES_STATUS>;
+
+export const DISCOVER_SORT = z.enum([
+  'popularity.desc',
+  'popularity.asc',
+  'date.desc',
+  'date.asc',
+  'score.desc',
+  'score.asc',
+  'title.asc',
+  'title.desc',
+]);
+export type DiscoverSort = z.infer<typeof DISCOVER_SORT>;
+
+/**
+ * So many votes a title needs when its score counts, unless `minVotes` says
+ * otherwise: a single vote of 10 would come before everything else.
+ */
+export const DISCOVER_SCORED_VOTES = 100;
+
+/** As they are in an address: digits only, because "" and " " would count as 0. */
+const wholeNumber = (min: number, max: number) =>
+  z.string().regex(/^\d{1,10}$/).transform(Number).pipe(z.number().min(min).max(max));
+const DISCOVER_ID = wholeNumber(1, 2_147_483_647);
+const DISCOVER_SCORE = z
+  .string()
+  .regex(/^\d{1,2}(\.\d)?$/)
+  .transform(Number)
+  .pipe(z.number().max(10));
+/** So many keywords can be included, and as many left out. */
+export const DISCOVER_MAX_KEYWORDS = 10;
+/** "9715,818". The order means nothing, and is always the same for the cache. */
+const DISCOVER_IDS = z
+  .string()
+  .max(200)
+  .transform((ids) => ids.split(','))
+  .pipe(z.array(DISCOVER_ID).max(DISCOVER_MAX_KEYWORDS))
+  .transform((ids) => [...new Set(ids)].sort((a, b) => a - b));
+
+/**
+ * The filters of Discover (#523) as text, the same in the address of the page
+ * and in the request to the server. Use `unfitFilters` as well: it checks what
+ * one value alone does not show.
+ */
+export const DISCOVER_FILTERS = z.object({
+  genre: DISCOVER_ID.optional(),
+  /** The first release or first episode, both days included. */
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  /** The original language, instead of those in the settings. */
+  language: z.string().refine(isLanguageCode).optional(),
+  /** In minutes; for series, the length of an episode. */
+  minRuntime: wholeNumber(0, 1000).optional(),
+  maxRuntime: wholeNumber(1, 1000).optional(),
+  minScore: DISCOVER_SCORE.optional(),
+  maxScore: DISCOVER_SCORE.optional(),
+  minVotes: wholeNumber(0, 1_000_000).optional(),
+  /** An age rating in the region for release dates. The server knows which there are. */
+  rating: z.string().min(1).max(20).optional(),
+  /** Titles that have all of these. */
+  keywords: DISCOVER_IDS.optional(),
+  /** Titles that have none of these. */
+  withoutKeywords: DISCOVER_IDS.optional(),
+  studio: DISCOVER_ID.optional(),
+  network: DISCOVER_ID.optional(),
+  /** A streaming service, in the region for those. */
+  service: DISCOVER_ID.optional(),
+  status: DISCOVER_SERIES_STATUS.optional(),
+  sort: DISCOVER_SORT.optional(),
+});
+export type DiscoverFilters = z.infer<typeof DISCOVER_FILTERS>;
+
+/** TMDB ignores age ratings for series, and would answer with all of them. */
+const MOVIE_FILTERS = ['rating'] as const;
+const SERIES_FILTERS = ['network', 'status'] as const;
+
+/** The filters that don't go with this type, and both ends of a range in the wrong order. */
+export function unfitFilters(
+  type: DiscoverTitleType,
+  filters: DiscoverFilters,
+): (keyof DiscoverFilters)[] {
+  const { from, to, minRuntime, maxRuntime, minScore, maxScore } = filters;
+  const unfit: (keyof DiscoverFilters)[] = [
+    ...(type === 'movie' ? SERIES_FILTERS : MOVIE_FILTERS),
+  ].filter((name) => filters[name] !== undefined);
+  if (from !== undefined && to !== undefined && from > to) unfit.push('from', 'to');
+  if (minRuntime !== undefined && maxRuntime !== undefined && minRuntime > maxRuntime) {
+    unfit.push('minRuntime', 'maxRuntime');
+  }
+  if (minScore !== undefined && maxScore !== undefined && minScore > maxScore) {
+    unfit.push('minScore', 'maxScore');
+  }
+  return unfit;
+}
+
 export const DISCOVER_GENRE_DTO = z.object({ id: z.number().int(), name: z.string() });
 export type DiscoverGenreDto = z.infer<typeof DISCOVER_GENRE_DTO>;
+
+/** A studio, network, keyword or streaming service (#523), by its id on TMDB. */
+export const DISCOVER_NAMED_DTO = z.object({ id: z.number().int(), name: z.string() });
+export type DiscoverNamedDto = z.infer<typeof DISCOVER_NAMED_DTO>;
+
+/** What a search for keywords or studios finds, best match first. */
+export const DISCOVER_NAMES_DTO = z.object({ items: z.array(DISCOVER_NAMED_DTO) });
+export type DiscoverNamesDto = z.infer<typeof DISCOVER_NAMES_DTO>;
+
+/** The streaming services of the user's region, most used first. The data is JustWatch's. */
+export const DISCOVER_SERVICES_DTO = z.object({
+  region: z.string(),
+  services: z.array(DISCOVER_NAMED_DTO),
+});
+export type DiscoverServicesDto = z.infer<typeof DISCOVER_SERVICES_DTO>;
+
+/** The age ratings that movies get in the user's region, mildest first; empty where TMDB has none. */
+export const DISCOVER_RATINGS_DTO = z.object({ region: z.string(), ratings: z.array(z.string()) });
+export type DiscoverRatingsDto = z.infer<typeof DISCOVER_RATINGS_DTO>;
 
 /** TMDB numbers the genres of movies and series separately. */
 export const DISCOVER_GENRES_DTO = z.object({
@@ -4711,6 +4879,12 @@ export const DISCOVER_TITLE_DETAIL_DTO = DISCOVER_TITLE_DTO.extend({
   collection: z.object({ tmdbId: z.number().int(), name: z.string() }).nullable(),
   /** The seasons of a series, specials last; empty for a movie. */
   seasons: z.array(DISCOVER_SEASON_DTO),
+  /** These three lead to more titles of the same kind (#523). */
+  studios: z.array(DISCOVER_NAMED_DTO),
+  /** The channels and services that a series is made for; empty for a movie. */
+  networks: z.array(DISCOVER_NAMED_DTO),
+  /** What it is about, in TMDB's words. */
+  keywords: z.array(DISCOVER_NAMED_DTO),
   recommendations: z.array(DISCOVER_TITLE_DTO),
   /** Alike by genre and subject. None of them is among the recommendations. */
   similar: z.array(DISCOVER_TITLE_DTO),

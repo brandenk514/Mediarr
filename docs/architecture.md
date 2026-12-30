@@ -369,6 +369,11 @@ themselves are on `/api/v1/modules/discover`.
 - **Hiding** happens after the cache. A page keeps its number and the number of
   pages, so an empty one is not the end of the list. `hideInLibrary=true` or
   `false` on a list goes before the setting.
+- **Filters** (#523) of `GET /modules/discover/browse` are `DISCOVER_FILTERS` in
+  `packages/shared`. An unknown value, a range in the wrong order, and a filter that
+  the type does not have answer 400 without a request to TMDB's lists. An age rating
+  is first looked up in TMDB's list for the region. `/services`, `/ratings`,
+  `/keywords`, `/studios` and `/networks/:id` next to it serve the filter panel.
 
 ## Library scanner
 

@@ -3,6 +3,7 @@ import type {
   MusicMetadata,
   MusicMetadataSearchHit,
   MusicReleaseGroupRef,
+  MusicReleaseGroupSearchHit,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
 
@@ -36,6 +37,17 @@ export interface MusicMetadataProvider {
   searchArtists(query: string): Promise<MusicMetadataSearchHit[]>;
   /** Null when MusicBrainz has no artist with that MBID. */
   getArtist(artistMbid: string): Promise<MusicMetadata | null>;
+  /**
+   * The release groups an artist+album query reads like (#642): the
+   * album-level search the release-group backfill runs — "which group is
+   * this album". MusicBrainz answers with a relevance score, and the
+   * credited artists when it answers them at all; the clear-match rule
+   * checks the claimed artist against the credits.
+   */
+  searchReleaseGroups(
+    artistName: string,
+    albumTitle: string,
+  ): Promise<MusicReleaseGroupSearchHit[]>;
   /**
    * The artist's whole discography. getArtist's `releases` stop at the 25
    * entries MusicBrainz puts in a lookup.

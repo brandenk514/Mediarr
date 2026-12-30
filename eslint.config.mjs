@@ -25,6 +25,7 @@ export default tseslint.config(
       'apps/web/src/components/AudioPlayer.tsx',
       'apps/web/src/components/ContinueRow.tsx',
       'apps/web/src/components/CreatorPage.tsx',
+      'apps/web/src/components/DiscoverFilters.tsx',
       'apps/web/src/components/DiscoverRow.tsx',
       'apps/web/src/components/DiscoverSubPage.tsx',
       'apps/web/src/components/DiscoverTile.tsx',
