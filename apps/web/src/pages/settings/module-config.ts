@@ -80,12 +80,17 @@ import {
  * The module ids that carry a settings tab. The registry says which modules
  * exist; this list says which of them have web settings — a registered
  * module without an entry here gets no tab even once it is registered
- * (games follows M15 with its own settings).
+ * (games follows M15 with its own settings). The tabs are in this order.
  */
-export const SETTINGS_MODULE_IDS = ['tv', 'movies', 'music', 'books'] as const;
+export const SETTINGS_MODULE_IDS = ['discover', 'tv', 'movies', 'music', 'books'] as const;
 
 export function hasModuleSettings(moduleId: string): boolean {
-  return (SETTINGS_MODULE_IDS as readonly string[]).includes(moduleId);
+  return settingsOrder(moduleId) >= 0;
+}
+
+/** Its place among the tabs; -1 without one. */
+export function settingsOrder(moduleId: string): number {
+  return (SETTINGS_MODULE_IDS as readonly string[]).indexOf(moduleId);
 }
 
 /**

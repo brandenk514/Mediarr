@@ -6,7 +6,7 @@ import type { MovieSettingsStore } from './store.js';
  * The movie-module settings API (#519): the country whose TMDB release
  * dates the metadata refresh stores. Mounted admin-only under /api/v1/movies
  * behind requireAuth + requireAdmin, next to the other movie config routes;
- * #522 reuses the key when it adds the Settings-area controls.
+ * the settings of Discover (#522) use the same key.
  */
 export function movieSettingsRoutes({ store }: { store: MovieSettingsStore }): Router {
   const router = Router();

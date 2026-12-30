@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { UserDto } from '@mediarr/shared';
+import {
+  DEFAULT_DISCOVER_SETTINGS,
+  type DiscoverPreferencesDto,
+  type UserDto,
+} from '@mediarr/shared';
 import { AuthProvider } from '../../lib/auth';
 import UsersTab from './UsersTab';
 
@@ -21,22 +25,32 @@ const SAM: UserDto = {
   createdAt: '2026-11-09T12:00:00.000Z',
 };
 
+const DISCOVER: DiscoverPreferencesDto = {
+  own: { releaseRegion: null, streamingRegion: null, languages: null },
+  defaults: DEFAULT_DISCOVER_SETTINGS,
+};
+
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
 let requests: { method: string; path: string; body: unknown }[];
 let users: UserDto[];
+let hidden: string[];
 let me: UserDto;
 let answers: Record<string, Answer>;
 
 beforeEach(() => {
   requests = [];
   users = [ADMIN, SAM];
+  // Leaves out what everyone can choose for Discover, below the users.
+  hidden = ['discover'];
   me = ADMIN;
   answers = {};
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     if (path === '/api/v1/auth/me') return Response.json({ user: me });
+    if (path === '/api/v1/modules/visibility') return Response.json({ hidden });
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     requests.push({ method, path, body });
+    if (path === '/api/v1/discover/preferences') return Response.json(DISCOVER);
     if (method === 'GET') return Response.json(users);
     const answer = answers[`${method} ${path}`] ?? { status: 204 };
     return answer.status === 204
@@ -95,6 +109,14 @@ describe('who is in the list', () => {
     expect(sam.getByText('Joined November 9, 2026.')).toBeVisible();
     expect(sam.getByRole('combobox', { name: 'Role for Sam' })).toHaveValue('user');
     expect(screen.getByRole('heading', { name: 'Users' })).toBeVisible();
+  });
+
+  it.each([ADMIN, SAM])('lets $username choose regions and languages for Discover (#522)', async (user) => {
+    me = user;
+    hidden = [];
+    renderTab();
+    expect(await screen.findByRole('heading', { name: 'What Discover shows you' })).toBeVisible();
+    expect(await screen.findByRole('combobox', { name: 'Original languages' })).toBeVisible();
   });
 
   it('shows everyone else only themselves, and never asks for the others', async () => {
