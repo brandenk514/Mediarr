@@ -17,6 +17,11 @@ function focusable(dialog: HTMLElement): HTMLElement[] {
 /** Open dialogs, the one on top last. Only that one answers the keyboard. */
 const openDialogs: HTMLDialogElement[] = [];
 
+/** For a dialog that listens to keys by itself: whether they are meant for it. */
+export function isTopDialog(dialog: HTMLDialogElement | null): boolean {
+  return dialog !== null && openDialogs.at(-1) === dialog;
+}
+
 interface ModalDialogOptions {
   /** Escape, or the back gesture on a phone. */
   onClose: () => void;

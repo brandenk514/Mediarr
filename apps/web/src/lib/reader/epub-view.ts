@@ -1,4 +1,5 @@
 import {
+  contentWidth,
   placeIn,
   type BookPosition,
   type BookView,
@@ -24,6 +25,18 @@ const MAX_WIDTH = { pages: 1120, scrolling: 700 };
 /** How much of a screen stays in view when scrolling by one. */
 const OVERLAP = 0.1;
 const LINE_STEP = 80;
+
+/**
+ * Whether the page hears of what happens in the frame. Safari runs no listener
+ * in a frame without scripts, not even one of the page (WebKit bug 218086).
+ */
+function hearsEvents(inside: Document): boolean {
+  let isHeard = false;
+  const listener = () => (isHeard = true);
+  inside.addEventListener('reader-check', listener, { once: true });
+  inside.dispatchEvent(new Event('reader-check'));
+  return isHeard;
+}
 
 /** Where to go in a chapter once it is laid out. */
 type Target =
@@ -82,11 +95,12 @@ export function openEpubView(
   frame.srcdoc = FRAME_PAGE;
   frame.title = container.getAttribute('aria-label') ?? '';
   frame.style.cssText = 'display:block;border:0;margin:0 auto;pointer-events:none;background:none';
-  container.append(frame);
 
   let bookStyles: HTMLStyleElement;
   let readerStyles: HTMLStyleElement;
   let flow: HTMLElement;
+  /** Over the frame, with a button for each link; null where the links themselves work. */
+  let linkLayer: HTMLElement | null = null;
 
   const isPaged = () => preferences.layout === 'pages';
 
@@ -97,6 +111,7 @@ export function openEpubView(
     const isOneColumn = width < 2 * MIN_COLUMN + GAP || shown?.isRightToLeft || isPicture;
     const column = isOneColumn ? width : (width - GAP) / 2;
     // In a layer, what is important wins over what is important in the book.
+    // Drawings are made for white paper: black lines would vanish in the dark.
     return `@layer reader {
       html { margin: 0 !important; padding: 0 !important; background: none !important; font-size: ${preferences.size}px !important; color-scheme: ${scheme}; overflow: hidden !important; width: auto !important; height: auto !important; }
       body { box-sizing: border-box !important; display: block !important; position: static !important; float: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; width: ${width}px !important; min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important; background: none !important; color: ${text} !important; font-size: 1rem !important; font-family: ${READER_FONTS[preferences.font]} !important; direction: ltr !important; writing-mode: horizontal-tb !important; overflow: visible !important; overflow-wrap: break-word;
@@ -105,6 +120,7 @@ export function openEpubView(
       body * { color: inherit !important; background-color: transparent !important; background-image: none !important; font-family: inherit !important; text-shadow: none !important; }
       pre, code, kbd, samp, tt, pre *, code * { font-family: ui-monospace, Menlo, Consolas, monospace !important; }
       pre { white-space: pre-wrap !important; }
+      ${scheme === 'dark' ? `img, svg { background-color: ${READER_THEMES.light.background} !important; color: ${READER_THEMES.light.text} !important; }` : ''}
       img, svg { max-width: 100% !important; max-height: ${height}px !important; object-fit: contain; break-inside: avoid; }
       [${LINK_ATTRIBUTE}] { text-decoration: underline; }
       [${LINK_ATTRIBUTE}]:focus-visible { outline: 3px solid ${text}; outline-offset: 2px; }
@@ -117,7 +133,7 @@ export function openEpubView(
     if (shown === null) return;
     const limit = isPaged() ? MAX_WIDTH.pages : MAX_WIDTH.scrolling;
     // Whole and even, so that both columns are whole and no page is off by a fraction.
-    const width = Math.max(2, Math.floor(Math.min(container.clientWidth, limit) / 2) * 2);
+    const width = Math.max(2, Math.floor(Math.min(contentWidth(container), limit) / 2) * 2);
     const height = Math.max(1, Math.floor(container.clientHeight));
     readerStyles.textContent = styles(width, height);
     frame.style.width = `${width}px`;
@@ -130,6 +146,40 @@ export function openEpubView(
     } else {
       frame.style.height = `${Math.ceil(flow.ownerDocument.body.getBoundingClientRect().height)}px`;
     }
+    placeLinkButtons();
+  }
+
+  /**
+   * In Safari, a link with the focus could be neither followed nor left with
+   * Escape. So the focus stays out of the frame there, and goes to buttons of
+   * the page that lie over the links. The mouse goes through them, as elsewhere.
+   */
+  function placeLinkButtons(): void {
+    if (linkLayer === null) return;
+    linkLayer.style.left = `${frame.offsetLeft}px`;
+    linkLayer.style.top = `${frame.offsetTop}px`;
+    const links = [...flow.querySelectorAll(`[${LINK_ATTRIBUTE}]`)];
+    const focused = [...linkLayer.children].indexOf(container.ownerDocument.activeElement!);
+    linkLayer.replaceChildren(
+      ...links.map((link) => {
+        const button = container.ownerDocument.createElement('button');
+        button.type = 'button';
+        button.setAttribute('role', 'link');
+        button.setAttribute('aria-label', (link.textContent ?? '').replace(/\s+/g, ' ').trim());
+        const rect = link.getClientRects()[0];
+        // Hidden in the book.
+        button.hidden = rect === undefined;
+        const { left = 0, top = 0, width = 0, height = 0 } = rect ?? {};
+        button.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${width}px;height:${height}px;padding:0;border:0;background:none`;
+        button.addEventListener('click', () => {
+          container.focus({ preventScroll: true });
+          follow(link);
+        });
+        return button;
+      }),
+    );
+    // A new layout must not take the focus away.
+    (linkLayer.children[focused] as HTMLElement | undefined)?.focus({ preventScroll: true });
   }
 
   /** The page of a paged chapter that something drawn there is on. */
@@ -269,6 +319,10 @@ export function openEpubView(
     });
     for (const url of shown?.images ?? []) URL.revokeObjectURL(url);
     shown = null;
+    if (linkLayer?.contains(container.ownerDocument.activeElement)) {
+      container.focus({ preventScroll: true });
+    }
+    linkLayer?.replaceChildren();
     bookStyles.textContent = css;
     // One chapter that cannot be read must not end the book.
     if (source === null) flow.replaceChildren();
@@ -290,6 +344,12 @@ export function openEpubView(
           return known ? JSON.stringify([to.path, to.fragment]) : null;
         },
       });
+    }
+    if (linkLayer !== null) {
+      for (const link of flow.querySelectorAll(`[${LINK_ATTRIBUTE}]`)) {
+        link.removeAttribute('role');
+        link.removeAttribute('tabindex');
+      }
     }
     const rightToLeft = source !== null && isRightToLeft(source, css);
     flow.dir = rightToLeft ? 'rtl' : 'ltr';
@@ -347,6 +407,16 @@ export function openEpubView(
     open(chapter, fragment === null ? START : { at: 'fragment', fragment });
   }
 
+  /** Follows the link that a key or a click in the frame was on. */
+  function followFrom(event: Event): boolean {
+    const link = (event.target as Element).closest?.(`[${LINK_ATTRIBUTE}]`);
+    if (!link) return false;
+    event.preventDefault();
+    container.focus({ preventScroll: true });
+    follow(link);
+    return true;
+  }
+
   function linkAt(clientX: number, clientY: number): Element | null {
     const inside = frame.contentDocument;
     if (shown === null || !inside) return null;
@@ -381,23 +451,26 @@ export function openEpubView(
       inside.head.append(bookStyles, readerStyles);
       flow = inside.createElement('div');
       inside.body.append(flow);
-      // By keyboard, the focus can be on a link in the text.
-      inside.addEventListener('keydown', (event) => {
-        const target = event.target as Element;
-        if (event.key === 'Enter' && target.hasAttribute?.(LINK_ATTRIBUTE)) {
-          event.preventDefault();
-          container.focus({ preventScroll: true });
-          follow(target);
-        } else {
-          events.onKey(event);
-        }
-      });
+      if (hearsEvents(inside)) {
+        // By keyboard, the focus can be on a link in the text.
+        inside.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' || !followFrom(event)) events.onKey(event);
+        });
+        // The mouse does not reach the frame, but screen readers click on links.
+        inside.addEventListener('click', followFrom);
+      } else {
+        frame.tabIndex = -1;
+        linkLayer = container.ownerDocument.createElement('div');
+        linkLayer.style.cssText = 'position:absolute;pointer-events:none';
+        container.append(linkLayer);
+      }
       observer.observe(container);
       const [chapter, target] = firstTarget();
       open(chapter, target, false);
     },
     { once: true },
   );
+  container.append(frame);
 
   function turnTo(by: 1 | -1): void {
     if (shown === null) return;
@@ -418,8 +491,9 @@ export function openEpubView(
     if (next >= 0 && next <= lastChapter) open(next, by > 0 ? START : { at: 'end' });
   }
 
+  if (book.toc.length > 0) events.onToc(book.toc);
+
   return {
-    toc: book.toc,
     isRightToLeft: () => shown?.isRightToLeft ?? false,
     turn: turnTo,
     turnChapter(by) {
@@ -454,6 +528,7 @@ export function openEpubView(
       for (const url of shown?.images ?? []) URL.revokeObjectURL(url);
       shown = null;
       frame.remove();
+      linkLayer?.remove();
     },
   };
 }

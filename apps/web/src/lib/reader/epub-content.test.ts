@@ -117,6 +117,27 @@ describe('showChapter', () => {
     expect(target.textContent).not.toContain('deep');
   });
 
+  it('keeps the lines and gradients of drawings', () => {
+    const { target } = show(
+      xhtml(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"/><line x1="1" y1="2" x2="3" y2="4" stroke="black"/></svg>',
+      ),
+    );
+    const line = target.querySelector('line')!;
+    expect(['x1', 'y1', 'x2', 'y2'].map((name) => line.getAttribute(name))).toEqual(['1', '2', '3', '4']);
+    expect(target.querySelector('linearGradient')!.getAttribute('y2')).toBe('1');
+  });
+
+  it('keeps the formatting of a chapter that leaves out the namespace', () => {
+    const { target } = show(
+      '<?xml version="1.0"?><html><head><title>x</title></head><body><h1>One</h1><p>First<a id="n"/></p><p>Second</p><img src="cover.png"/></body></html>',
+    );
+    expect(target.querySelectorAll('h1, p')).toHaveLength(3);
+    expect(target.querySelector('img')!.getAttribute('src')).toBe('blob:cover');
+    // As in XML: an empty anchor does not swallow what follows it.
+    expect(target.querySelector('#n')!.textContent).toBe('');
+  });
+
   it('takes the styles of an element, but not over those of the reader', () => {
     const { target } = show(xhtml('<p style="font-size: 12pt !important; color: red">x</p>'));
     expect(target.querySelector('p')!.getAttribute('style')).toBe('font-size: 1rem ; color: red');

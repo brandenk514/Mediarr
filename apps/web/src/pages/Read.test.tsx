@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import type { BookBookDetailDto, ReadingBookDto } from '@mediarr/shared';
 import App from '../App';
+import { Dialog } from '../components/Dialog';
 import { api, ApiError } from '../lib/api';
 import type { BookPosition, BookView, OpenBookOptions } from '../lib/reader/book-view';
 import { openBook } from '../lib/reader/open-book';
@@ -47,14 +48,14 @@ const POSITION: BookPosition = {
   ...{ chapter: { number: 2, count: 3 }, hasPrevious: true, hasNext: true },
 };
 
+const TOC = [
+  { label: 'One', depth: 0 },
+  { label: 'Two', depth: 0 },
+  { label: 'Two and a half', depth: 1 },
+];
 let options: Omit<OpenBookOptions, 'version'>;
 let rightToLeft: boolean;
 const view = {
-  toc: [
-    { label: 'One', depth: 0 },
-    { label: 'Two', depth: 0 },
-    { label: 'Two and a half', depth: 1 },
-  ],
   isRightToLeft: () => rightToLeft,
   turn: vi.fn(),
   turnChapter: vi.fn(),
@@ -84,6 +85,7 @@ beforeEach(() => {
   view.followLink.mockReturnValue(false);
   vi.mocked(openBook).mockImplementation(async (_container, _edition, _signal, own) => {
     options = own;
+    own.events.onToc(TOC);
     own.events.onMove(POSITION, false);
     return view;
   });
@@ -122,7 +124,7 @@ describe('the book reader', () => {
     expect(window.location.pathname).toBe('/books/books/b1');
     expect(view.close).toHaveBeenCalledOnce();
     expect(api.reportProgress).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ title: { type: 'book', id: 'b1' }, place: 'epub:v:1:90', fraction: 0.45 }),
+      expect.objectContaining({ title: { type: 'book', id: 'b1' }, place: 'epub:v:1:90@e1', fraction: 0.45 }),
     );
   });
 
@@ -131,9 +133,38 @@ describe('the book reader', () => {
     const user = await openAt();
     await screen.findByText('Page 2 of 9 in this chapter');
     expect(options.start).toEqual({ place: 'epub:v:2:7', fraction: 0.8 });
+    expect(vi.mocked(openBook).mock.calls[0]![1].id).toBe('e1');
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(view.close).toHaveBeenCalled());
     expect(api.reportProgress).not.toHaveBeenCalled();
+  });
+
+  it('goes on in the edition that the user was reading, unless another one is asked for', async () => {
+    vi.mocked(api.readingBook).mockResolvedValue({ ...BOOK, place: 'pdf:v:7@e2', fraction: 0.5 });
+    await openAt();
+    await screen.findByText('Page 2 of 9 in this chapter');
+    expect(vi.mocked(openBook).mock.calls[0]![1]).toEqual({ id: 'e2', format: 'pdf' });
+    expect(options.start).toEqual({ place: 'pdf:v:7', fraction: 0.5 });
+    cleanup();
+    vi.mocked(openBook).mockClear();
+    await openAt('/read/b1?edition=e1');
+    await screen.findByText('Page 2 of 9 in this chapter');
+    expect(vi.mocked(openBook).mock.calls[0]![1]).toEqual({ id: 'e1', format: 'epub' });
+  });
+
+  it('leaves the keys to a dialog that lies over it', async () => {
+    const user = await openAt();
+    await screen.findByRole('button', { name: 'Contents' });
+    const over = render(
+      <Dialog title="Over the book" onClose={() => undefined}>
+        <button type="button">Inside</button>
+      </Dialog>,
+    );
+    await user.keyboard('{ArrowRight}{PageDown}');
+    expect(view.turn).not.toHaveBeenCalled();
+    over.unmount();
+    await user.keyboard('{ArrowRight}');
+    expect(view.turn).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it('turns pages with the keyboard and the buttons', async () => {
@@ -232,10 +263,16 @@ describe('the book reader', () => {
     expect(screen.getByText('Page 4 of 30')).toBeVisible();
     expect(screen.queryByRole('radio', { name: 'Serif' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Zoom out' }));
-    expect(view.setZoom).not.toHaveBeenCalled();
+    expect(view.setZoom).toHaveBeenLastCalledWith(1);
     await user.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(view.setZoom).toHaveBeenCalledExactlyOnceWith(1.25);
+    expect(view.setZoom).toHaveBeenLastCalledWith(1.25);
     expect(screen.getByText('Zoom, 125%')).toBeVisible();
+    // Another try opens the book anew, with the zoom that the settings show.
+    act(() => options.events.onError(new ApiError(503, null)));
+    view.setZoom.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(openBook).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(view.setZoom).toHaveBeenLastCalledWith(1.25));
     expect(api.setReadingPreferences).not.toHaveBeenCalled();
   });
 

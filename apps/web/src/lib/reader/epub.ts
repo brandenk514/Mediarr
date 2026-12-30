@@ -111,14 +111,26 @@ function replaceEntities(text: string): string {
   });
 }
 
-const PARSER_ERROR = 'parsererror';
+const XHTML = 'http://www.w3.org/1999/xhtml';
+
+/** Null when it is not well-formed, or a web page whose elements would not count as HTML. */
+function parseXml(text: string): Document | null {
+  const xml = new DOMParser().parseFromString(text, 'application/xhtml+xml');
+  if (xml.getElementsByTagName('parsererror').length > 0) return null;
+  const { localName, namespaceURI } = xml.documentElement;
+  const isPage = localName.toLowerCase() === 'html';
+  return isPage && (localName !== 'html' || namespaceURI !== XHTML) ? null : xml;
+}
 
 export function parseMarkup(text: string): Document {
-  const parser = new DOMParser();
-  const xml = parser.parseFromString(replaceEntities(text), 'application/xhtml+xml');
-  if (xml.getElementsByTagName(PARSER_ERROR).length === 0) return xml;
-  // Not well-formed, as many books are in places. HTML forgives that.
-  return parser.parseFromString(text, 'text/html');
+  const source = replaceEntities(text);
+  return (
+    parseXml(source) ??
+    // Some books leave out the namespace. As XML, `<a id="x"/>` still ends where it should.
+    parseXml(source.replace(/<html(?=[\s>])/, `<html xmlns="${XHTML}"`)) ??
+    // Not well-formed, as many books are in places. HTML forgives that.
+    new DOMParser().parseFromString(text, 'text/html')
+  );
 }
 
 const elements = (parent: Document | Element, name: string): Element[] => [

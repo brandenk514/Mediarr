@@ -623,7 +623,11 @@
     "failed": {
       "damaged": "Mediarr cannot read this book. Its file may be damaged.",
       "noFile": "There is no EPUB or PDF of this book in Mediarr's media folders yet.",
-      "protected": "This book is copy-protected or has a password, so Mediarr cannot open it."
+      "page": "This page cannot be shown. The file may be damaged here.",
+      "protected": "This book is copy-protected or has a password, so Mediarr cannot open it.",
+      "reader": "The book reader could not be loaded. Mediarr may have been updated in the meantime, or the connection was lost.",
+      "reload": "Reload page",
+      "title": "The book does not open"
     },
     "font": "Font",
     "fontSans": "Sans serif",

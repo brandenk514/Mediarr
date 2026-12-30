@@ -144,8 +144,10 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   view for each format. An EPUB is a web page from outside: `epub-content.ts`
   copies only listed elements and attributes into a frame that allows neither
   scripts nor network. Never add `allow-scripts` to that frame, and never put
-  anything of a book into the page itself. A place is a number of characters in
-  a chapter, not a page, so it holds on every screen. jsdom lays nothing out:
+  anything of a book but plain text into the page itself. A place is a number of characters in
+  a chapter, not a page, so it holds on every screen; it is saved with the
+  edition it is in. Safari runs no listener in that frame, so there the links
+  are buttons of the page over it. jsdom lays nothing out:
   try changes to the views in a real browser.
 - **Progress in the web app (#614)**: draw a title of the library with
   `LibraryTile`, which adds its progress bar or check mark; `useTileProgress`

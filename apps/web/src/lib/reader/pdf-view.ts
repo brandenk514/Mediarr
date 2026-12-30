@@ -10,12 +10,14 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import PdfJsWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker';
 import {
+  contentWidth,
   placeIn,
   type BookPosition,
   type BookView,
   type OpenBookOptions,
   type TocEntry,
 } from './book-view';
+import { inView, keepSpot } from './sheets';
 import { UnreadableBookError } from './unreadable-book-error';
 
 /** Fonts, character maps and decoders, which vite.config.ts puts there. */
@@ -29,6 +31,8 @@ const OVERLAP = 0.1;
 const SCROLLING_WIDTH = 900;
 /** Browsers draw nothing on a canvas that is too large; an iPhone has the lowest limit. */
 const MAX_CANVAS_PIXELS = 16_000_000;
+/** In points, for as long as no page says its size. */
+const A4 = { width: 595, height: 842 };
 /** More entries than this only slow down opening the book. */
 const MAX_TOC = 2000;
 
@@ -47,6 +51,15 @@ function toUnreadable(error: unknown): unknown {
 }
 
 /**
+ * Whether the file could not be loaded, rather than one page being damaged.
+ * PDF.js never asks again for a part that failed, so the book has to be opened anew.
+ */
+function isConnectionLost(error: unknown): boolean {
+  const { name = '', message = '' } = error instanceof Error ? error : {};
+  return name === 'ResponseException' || /fetch|network|load failed|connection/i.test(message);
+}
+
+/**
  * Shows a PDF with PDF.js (#440), one page at a time or all below each other.
  * PDF.js draws the pages itself: scripts in the file are never run, and links
  * in it do nothing.
@@ -54,7 +67,7 @@ function toUnreadable(error: unknown): unknown {
 export async function openPdfView(
   container: HTMLElement,
   url: string,
-  { version, start, preferences: initial, events }: OpenBookOptions,
+  { version, start, preferences: initial, brokenPageText, events }: OpenBookOptions,
 ): Promise<BookView> {
   const owner = container.ownerDocument;
   const port = new PdfJsWorker();
@@ -85,7 +98,11 @@ export async function openPdfView(
   let firstSize: { width: number; height: number };
   try {
     pdf = await loading.promise;
-    firstSize = sizeOf(await pdf.getPage(1));
+    firstSize = await pdf.getPage(1).then(sizeOf, (error: unknown) => {
+      if (isConnectionLost(error)) throw error;
+      // Damaged like any other page: the rest of the book opens all the same.
+      return A4;
+    });
   } catch (error) {
     void destroy();
     throw toUnreadable(error);
@@ -99,6 +116,8 @@ export async function openPdfView(
   let isClosed = false;
   let expectedTop = 0;
   let scrollFrame = 0;
+  /** Why no more of the file can be loaded; null while it can. */
+  let lost: unknown = null;
 
   const sheets = Array.from({ length: count }, (_, index) => createSheet(index));
   const list = owner.createElement('div');
@@ -125,8 +144,11 @@ export async function openPdfView(
     element.role = 'img';
     let size = firstSize;
     let drawn: { scale: number; stop(): void } | null = null;
+    let proxy: PDFPageProxy | null = null;
+    /** The page is there to be read, whatever its size was then. */
+    let isDone = false;
     const scale = () => {
-      const width = Math.max(1, container.clientWidth);
+      const width = Math.max(1, contentWidth(container));
       const height = Math.max(1, container.clientHeight);
       const fit = isPaged()
         ? Math.min(width / size.width, height / size.height)
@@ -145,7 +167,10 @@ export async function openPdfView(
     function clear(): void {
       drawn?.stop();
       drawn = null;
+      isDone = false;
       element.replaceChildren();
+      // Else PDF.js keeps the pictures of every page that was ever drawn.
+      proxy?.cleanup();
     }
     async function draw(): Promise<void> {
       if (drawn !== null && drawn.scale === scale()) return;
@@ -163,6 +188,7 @@ export async function openPdfView(
       };
       drawn = own;
       const page = await pdf.getPage(index + 1);
+      proxy = page;
       if (isStopped) return;
       const real = sizeOf(page);
       if (real.width !== size.width || real.height !== size.height) {
@@ -174,6 +200,9 @@ export async function openPdfView(
         if (!isPaged() && index < current) {
           scrollTo(container.scrollTop + element.offsetHeight - before);
         }
+        // With smaller pages, more of them are in view.
+        if (!isPaged()) drawNear();
+        if (isStopped) return;
       }
       const viewport = page.getViewport({ scale: own.scale });
       const pixels = viewport.width * viewport.height;
@@ -189,6 +218,7 @@ export async function openPdfView(
       text.className = 'textLayer';
       // The old picture stays until the new one is there.
       element.replaceChildren(canvas, text);
+      isDone = true;
       element.removeAttribute('role');
       textLayer = new TextLayer({
         textContentSource: page.streamTextContent(),
@@ -197,35 +227,70 @@ export async function openPdfView(
       });
       await textLayer.render();
     }
+    /** Only this page: the ones around it can still be read. */
+    function showBroken(): void {
+      const note = owner.createElement('p');
+      note.textContent = brokenPageText;
+      note.style.cssText =
+        'position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:1rem;text-align:center;color:#1b1b22';
+      element.removeAttribute('role');
+      element.replaceChildren(note);
+    }
     return {
       element,
+      isDone: () => isDone,
       resize,
       clear,
       draw() {
         draw().catch((error: unknown) => {
           const { name } = error as Error;
           if (isClosed || name === 'RenderingCancelledException' || name === 'AbortException') return;
-          events.onError(toUnreadable(error));
+          // A page that was drawn before stays, in the size it had.
+          if (isDone) return;
+          if (!isConnectionLost(error)) {
+            showBroken();
+            return;
+          }
+          lost = error;
+          // One further on can wait until the user gets there.
+          const { first, last } = visible();
+          if (index >= first && index <= last) events.onError(toUnreadable(error));
         });
       },
     };
   }
 
-  function scrollTo(top: number): void {
-    container.scrollTo({ top, left: container.scrollLeft, behavior: 'instant' });
+  function scrollTo(top: number, left = container.scrollLeft): void {
+    container.scrollTo({ top, left, behavior: 'instant' });
     expectedTop = container.scrollTop;
+  }
+
+  /** The first and the last page in the window. */
+  function visible(): { first: number; last: number } {
+    if (isPaged()) return { first: current, last: current };
+    const boxes = sheets.map(({ element }) => ({
+      top: element.offsetTop,
+      height: element.offsetHeight,
+    }));
+    return inView(boxes, container.scrollTop, container.clientHeight);
   }
 
   /** Draws the pages in view and those next to them, and forgets the others. */
   function drawNear(): void {
+    const { first, last } = visible();
     const reach = isPaged() ? 1 : 2;
     sheets.forEach((sheet, index) => {
-      if (Math.abs(index - current) > reach + 1) sheet.clear();
+      if (index < first - reach - 1 || index > last + reach + 1) sheet.clear();
     });
-    sheets[current]!.draw();
+    const inWindow = sheets.slice(first, last + 1);
+    if (lost !== null && inWindow.some((sheet) => !sheet.isDone())) {
+      events.onError(toUnreadable(lost));
+      return;
+    }
+    for (const sheet of inWindow) sheet.draw();
     for (let distance = 1; distance <= reach; distance += 1) {
-      sheets[current + distance]?.draw();
-      sheets[current - distance]?.draw();
+      sheets[last + distance]?.draw();
+      sheets[first - distance]?.draw();
     }
   }
 
@@ -255,9 +320,20 @@ export async function openPdfView(
     events.onMove(position(), byUser);
   }
 
+  /** After the pages got another size: what was in the window stays there. */
   function relayOut(): void {
+    const { element } = sheets[current]!;
+    const spot = () => ({
+      down: { offset: element.offsetTop, size: element.offsetHeight, at: container.scrollTop },
+      across: { offset: element.offsetLeft, size: element.offsetWidth, at: container.scrollLeft },
+    });
+    const before = spot();
     layOut();
-    goTo(current, false);
+    const after = spot();
+    const middle = container.clientWidth / 2;
+    scrollTo(keepSpot(before.down, after.down), keepSpot(before.across, after.across, middle));
+    drawNear();
+    events.onMove(position(), false);
   }
 
   const canScrollOn = () =>
@@ -323,19 +399,24 @@ export async function openPdfView(
     });
   }
 
-  await readToc();
   let isFirst = true;
   const observer = new ResizeObserver(() => {
-    // It also tells the size at the start, which `relayOut` below has seen.
+    // It also tells the size at the start, which `layOut` below has seen.
     if (!isFirst) relayOut();
     isFirst = false;
   });
   container.addEventListener('scroll', onScroll, { passive: true });
-  relayOut();
+  layOut();
+  goTo(current, false);
   observer.observe(container);
+  // Finding their pages can take many parts of the file, so the book does not wait for it.
+  void readToc().then(() => {
+    if (isClosed || entries.length === 0) return;
+    events.onToc(entries);
+    events.onMove(position(), false);
+  });
 
   return {
-    toc: entries,
     isRightToLeft: () => false,
     turn(by) {
       const canScroll = by > 0 ? canScrollOn() : container.scrollTop > 2;
@@ -361,9 +442,12 @@ export async function openPdfView(
     setPreferences(next) {
       const isSame = next.layout === preferences.layout;
       preferences = next;
-      if (!isSame) relayOut();
+      if (isSame) return;
+      layOut();
+      goTo(current, false);
     },
     setZoom(next) {
+      if (next === zoom) return;
       zoom = next;
       relayOut();
     },

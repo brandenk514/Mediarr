@@ -28,10 +28,17 @@ import {
 import { hasModifier } from '../components/SeekSlider';
 import { api } from '../lib/api';
 import { isWorthRetrying, readErrorText } from '../lib/error-text';
-import { useModalDialog } from '../lib/modal-dialog';
+import { isTopDialog, useModalDialog } from '../lib/modal-dialog';
 import { usePageTitle } from '../lib/page-title';
 import { refreshProgress } from '../lib/progress';
-import type { BookPosition, BookView } from '../lib/reader/book-view';
+import {
+  editionToOpen,
+  readSavedPlace,
+  savedPlace,
+  type BookPosition,
+  type BookView,
+  type TocEntry,
+} from '../lib/reader/book-view';
 import { openBook } from '../lib/reader/open-book';
 import { createPlaceSaver } from '../lib/reader/place-saver';
 import { fontChoices, layoutChoices, themeChoices } from '../lib/reader/setting-choices';
@@ -50,10 +57,11 @@ type Edition = ReadingBookDto['editions'][number];
 
 interface Opened {
   view: BookView | null;
+  toc: readonly TocEntry[];
   position: BookPosition | null;
   error: unknown;
 }
-const NOTHING: Opened = { view: null, position: null, error: null };
+const NOTHING: Opened = { view: null, toc: [], position: null, error: null };
 
 /** Opens the edition in `container`, saves where the user is, and closes it again. */
 function useBookView(
@@ -63,16 +71,18 @@ function useBookView(
   edition: Edition | undefined,
   preferences: ReadingPreferences | null,
   attempt: number,
+  brokenPageText: string,
   onKey: (event: KeyboardEvent) => void,
 ): Opened {
   const queryClient = useQueryClient();
   const [opened, setOpened] = useState<Opened>(NOTHING);
   const handleKey = useEffectEvent(onKey);
   const start = useEffectEvent(() => ({
-    place: opened.position?.place ?? data!.place,
+    place: opened.position?.place ?? readSavedPlace(data!.place).place,
     fraction: opened.position?.fraction ?? data!.fraction,
   }));
   const currentPreferences = useEffectEvent(() => preferences!);
+  const currentText = useEffectEvent(() => brokenPageText);
   const { id: editionId, format } = edition ?? {};
   useEffect(() => {
     const element = container.current;
@@ -84,14 +94,18 @@ function useBookView(
       if (!stop.signal.aborted) setOpened((before) => ({ ...before, ...part }));
     };
     const from = start();
-    change({ view: null, error: null });
+    change({ view: null, toc: [], error: null });
     openBook(element, { id: editionId, format }, stop.signal, {
       start: from,
       preferences: currentPreferences(),
+      brokenPageText: currentText(),
       events: {
+        onToc: (toc) => change({ toc }),
         onMove(position, byUser) {
           change({ position });
-          if (byUser) saver.moved(position);
+          if (!byUser) return;
+          const { place, fraction } = position;
+          saver.moved({ place: savedPlace(place, editionId), fraction });
         },
         onError: (error) => change({ error }),
         onKey: (event) => handleKey(event),
@@ -225,11 +239,11 @@ function Panel({ id, isWide, children }: { id: string; isWide?: boolean; childre
 }
 
 function Contents({
-  view,
+  toc,
   current,
   onPick,
 }: {
-  view: BookView;
+  toc: readonly TocEntry[];
   current: number;
   onPick: (index: number) => void;
 }) {
@@ -245,7 +259,7 @@ function Contents({
         {t('read.contents')}
       </h3>
       <ul>
-        {view.toc.map(({ label, depth }, index) => (
+        {toc.map(({ label, depth }, index) => (
           <li key={index}>
             <button
               type="button"
@@ -269,12 +283,12 @@ function Contents({
 function placeText(
   t: TFunction,
   { page, pages, chapter, tocIndex }: BookPosition,
-  view: BookView,
+  toc: readonly TocEntry[],
   isPaged: boolean,
 ): string {
   if (chapter === null) return t('read.pageInBook', { page, pages });
   if (isPaged) return t('read.pageInChapter', { page, pages });
-  return view.toc[tocIndex]?.label ?? t('read.chapterOf', chapter); // eslint-disable-line security/detect-object-injection -- the index of an entry
+  return toc[tocIndex]?.label ?? t('read.chapterOf', chapter); // eslint-disable-line security/detect-object-injection -- the index of an entry
 }
 
 type Menu = 'contents' | 'settings';
@@ -304,17 +318,18 @@ export default function Read({ title }: { title: ReadTitle }) {
     refetchOnReconnect: false,
   });
   const book = query.data;
-  const edition = book?.editions.find((one) => editionId === undefined || one.id === editionId);
+  const edition = book && editionToOpen(book.editions, editionId, book.place);
   const { preferences, isFailed, change } = usePreferences(book?.preferences);
   const { theme, layout } = preferences ?? DEFAULT_READING_PREFERENCES;
   const isPaged = layout === 'pages';
-  const { view, position, error: viewError } = useBookView(
+  const { view, toc, position, error: viewError } = useBookView(
     textRef,
     id,
     book,
     edition,
     preferences,
     attempt,
+    t('read.failed.page'),
     onKeyDown,
   );
   usePageTitle(book?.title ?? t('read.text'));
@@ -322,6 +337,8 @@ export default function Read({ title }: { title: ReadTitle }) {
   useEffect(() => {
     if (preferences !== null) view?.setPreferences(preferences);
   }, [view, preferences]);
+  // Also after another try, which opens the book anew.
+  useEffect(() => view?.setZoom?.(zoom), [view, zoom]);
 
   const close = useCloseWatch();
   function closeMenu(): void {
@@ -335,6 +352,8 @@ export default function Read({ title }: { title: ReadTitle }) {
 
   /** From the page, and from links within the text. */
   function onKeyDown(event: KeyboardEvent): void {
+    // The large music player can lie over the book.
+    if (!isTopDialog(dialogRef.current)) return;
     if (event.defaultPrevented || hasModifier(event)) return;
     const { target } = event;
     const isInText = target instanceof Element ? !document.contains(target) : true;
@@ -412,10 +431,6 @@ export default function Read({ title }: { title: ReadTitle }) {
     }
   }
 
-  function changeZoom(next: number): void {
-    setZoom(next);
-    view?.setZoom?.(next);
-  }
   function toggle(next: Menu): void {
     if (menu === next) closeMenu();
     else setMenu(next);
@@ -460,7 +475,7 @@ export default function Read({ title }: { title: ReadTitle }) {
               {book?.author}
             </p>
           </div>
-          {view !== null && view.toc.length > 0 && (
+          {view !== null && toc.length > 0 && (
             <IconButton
               ref={contentsButtonRef}
               label={t('read.contents')}
@@ -490,7 +505,7 @@ export default function Read({ title }: { title: ReadTitle }) {
           <div ref={panelRef}>
             <Panel id={contentsId}>
               <Contents
-                view={view}
+                toc={toc}
                 current={position?.tocIndex ?? -1}
                 onPick={(index) => {
                   setMenu(null);
@@ -510,12 +525,12 @@ export default function Read({ title }: { title: ReadTitle }) {
                   less={{
                     label: t('read.zoomOut'),
                     text: t('read.zoomOutSign'),
-                    onPick: zoom <= ZOOM.min ? null : () => changeZoom(zoom - ZOOM.step),
+                    onPick: zoom <= ZOOM.min ? null : () => setZoom(zoom - ZOOM.step),
                   }}
                   more={{
                     label: t('read.zoomIn'),
                     text: t('read.zoomInSign'),
-                    onPick: zoom >= ZOOM.max ? null : () => changeZoom(zoom + ZOOM.step),
+                    onPick: zoom >= ZOOM.max ? null : () => setZoom(zoom + ZOOM.step),
                   }}
                 />
               ) : (
@@ -641,7 +656,7 @@ export default function Read({ title }: { title: ReadTitle }) {
                   <PreviousPageIcon />
                 </IconButton>
               )}
-              <span className="max-w-[60%] truncate">{placeText(t, position, view, isPaged)}</span>
+              <span className="max-w-[60%] truncate">{placeText(t, position, toc, isPaged)}</span>
               <span
                 role="progressbar"
                 aria-label={t('read.progress')}

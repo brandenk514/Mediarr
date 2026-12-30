@@ -30,6 +30,8 @@ export interface BookPosition extends BookPlace {
 }
 
 export interface BookViewEvents {
+  /** The contents, once they are known; not at all for a book without any. */
+  onToc(toc: readonly TocEntry[]): void;
   /** `byUser` is false for the first one, and when only the layout changed. */
   onMove(position: BookPosition, byUser: boolean): void;
   /** The view cannot go on. */
@@ -39,7 +41,6 @@ export interface BookViewEvents {
 }
 
 export interface BookView {
-  toc: readonly TocEntry[];
   /** Whether "next" is to the left, as in Hebrew and Arabic. */
   isRightToLeft(): boolean;
   /** One page on or back, or a screen when scrolling. */
@@ -64,7 +65,47 @@ export interface OpenBookOptions {
   version: string;
   start: { place: string | null; fraction: number | null };
   preferences: ReadingPreferences;
+  /** Stands where a page of the book cannot be shown. */
+  brokenPageText: string;
   events: BookViewEvents;
+}
+
+/** How wide the content of the view may be: without the padding, which `clientWidth` includes. */
+export function contentWidth(container: HTMLElement): number {
+  const { paddingLeft, paddingRight } = window.getComputedStyle(container);
+  return container.clientWidth - (parseFloat(paddingLeft) || 0) - (parseFloat(paddingRight) || 0);
+}
+
+/** A place as it is saved: with the edition it is in, which is the one to go on with. */
+export function savedPlace(place: string, editionId: string): string {
+  return `${place}@${editionId}`;
+}
+
+/** The two parts of a saved place. */
+export function readSavedPlace(saved: string | null): {
+  place: string | null;
+  editionId: string | null;
+} {
+  const [place = null, editionId = null] = saved?.split('@') ?? [];
+  return { place, editionId };
+}
+
+/**
+ * The edition to open: the one asked for, or else the one the user is in, or
+ * else one of the same format, or else the first.
+ */
+export function editionToOpen<Edition extends { id: string; format: string }>(
+  editions: readonly Edition[],
+  asked: string | undefined,
+  saved: string | null,
+): Edition | undefined {
+  if (asked !== undefined) return editions.find(({ id }) => id === asked);
+  const { place, editionId } = readSavedPlace(saved);
+  return (
+    editions.find(({ id }) => id === editionId) ??
+    editions.find(({ format }) => place?.startsWith(`${format}:`)) ??
+    editions[0]
+  );
 }
 
 /**

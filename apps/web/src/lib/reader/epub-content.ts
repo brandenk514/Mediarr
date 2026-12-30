@@ -100,7 +100,7 @@ function copyAttributes(from: Element, to: Element, source: ChapterSource): void
       if (!from.hasAttribute('lang')) to.setAttribute('lang', value);
     } else if (COMMON_ATTRIBUTES.has(lower)) {
       to.setAttribute(lower, value);
-    } else if (isHtml ? HTML_ATTRIBUTES.has(lower) : /^[a-z][a-z-]*$/i.test(name)) {
+    } else if (isHtml ? HTML_ATTRIBUTES.has(lower) : /^[a-z][a-z\d-]*$/i.test(name)) {
       // Drawings may point at their own parts, such as `url(#gradient)`.
       if (!isHtml && /url\s*\(\s*["']?\s*[^#"'\s]/i.test(value)) continue;
       if (!isHtml && /^(?:src|action|formaction|data|altimg|definitionurl|cdgroup)$/.test(lower)) continue;

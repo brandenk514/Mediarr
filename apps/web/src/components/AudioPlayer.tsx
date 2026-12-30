@@ -106,8 +106,9 @@ function Surroundings({ player }: { player: AudioPlayer }) {
   const userId = useAuth().user?.id;
   useMemory(player, userId);
   const hasList = useAudioState((state) => state.list !== null) ?? false;
-  // The video player has the media keys to itself.
-  useMediaKeys(player, watchAt(useLocation()) === null && hasList);
+  // The video player has the media keys to itself. Music goes on while reading.
+  const over = watchAt(useLocation())?.title.type;
+  useMediaKeys(player, hasList && (over === undefined || over === 'book'));
   useEffect(() => {
     if (!hasList) return;
     const { dataset } = document.documentElement;

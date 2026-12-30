@@ -11,6 +11,7 @@ import {
 import { AudioPlayerProvider } from './components/AudioPlayer';
 import { ToastProvider } from './components/Toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ReadFailed } from './components/ReadFailed';
 import { ApiError } from './lib/api';
 import { AuthProvider, RequireAuth } from './lib/auth';
 import { CoveredContext, NewEntryContext, popUpAt } from './lib/pop-up';
@@ -150,9 +151,11 @@ function Pages() {
       </CoveredContext>
       {watch &&
         (watch.title.type === 'book' ? (
-          <Suspense>
-            <Read key={`${watch.title.id} ${watch.title.editionId}`} title={watch.title} />
-          </Suspense>
+          <ErrorBoundary fallback={<ReadFailed />}>
+            <Suspense>
+              <Read key={`${watch.title.id} ${watch.title.editionId}`} title={watch.title} />
+            </Suspense>
+          </ErrorBoundary>
         ) : (
           <Watch key={playerKey(watch.title)} title={watch.title} />
         ))}
