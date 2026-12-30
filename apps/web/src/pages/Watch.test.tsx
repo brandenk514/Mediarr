@@ -56,6 +56,7 @@ const SERIES = {
 const episode = (number: number, state: 'inLibrary' | 'notAired') => ({
   episodeId: `e${number}`, seasonNumber: 1, episodeNumber: String(number), title: `Case ${number}`,
   airDate: null, stillUrl: null, hasFile: state === 'inLibrary', quality: null, state,
+  canPlay: state === 'inLibrary',
 });
 const SEASON: TvSeriesSeasonDto = {
   seasonNumber: 1,
@@ -466,6 +467,77 @@ describe('the episodes of a series (#612)', () => {
     await user.click(within(list).getByRole('button', { name: /Case 2/ }));
     await startEpisode('e2');
     expect(screen.queryByRole('region', { name: 'Episodes' })).toBeNull();
+  });
+
+  it('starts the current one again when it is picked after its end', async () => {
+    haveEpisodes(2);
+    const user = openAt('/watch/series/show/1/e1');
+    await startEpisode('e1');
+    await user.click(screen.getByRole('button', { name: 'Episodes' }));
+    end();
+    await user.click(screen.getByRole('button', { current: true }));
+    await act(async () => {});
+    expect(address()).toBe('/watch/series/show/1/e1');
+    expect(video().currentTime).toBe(0);
+    expect(video().paused).toBe(false);
+    end();
+    await startEpisode('e2');
+  });
+
+  it('offers only what Mediarr can play itself', async () => {
+    const onServerOnly = { ...episode(2, 'inLibrary'), canPlay: false };
+    vi.mocked(api.tvSeriesSeason).mockResolvedValue({ ...SEASON, episodes: [SEASON.episodes[0]!, onServerOnly] });
+    const user = openAt('/watch/series/show/1/e1');
+    await startEpisode('e1');
+    await user.click(screen.getByRole('button', { name: 'Episodes' }));
+    const list = within(screen.getByRole('region', { name: 'Episodes' }));
+    expect(list.getByText("Not in Mediarr's media folders")).toBeInTheDocument();
+    expect(list.queryByRole('button', { name: /Case 2/ })).toBeNull();
+  });
+
+  it('does not go on while the user moves the handle, nor take its place along', async () => {
+    haveEpisodes(2);
+    openAt('/watch/series/show/1/e1');
+    await startEpisode('e1');
+    const drag = (seconds: number) =>
+      fireEvent.change(screen.getByRole('slider', { name: 'Position' }), { target: { value: String(seconds) } });
+    drag(400);
+    end();
+    await act(async () => {});
+    expect(address()).toBe('/watch/series/show/1/e1');
+    await waitFor(() => expect(video().currentTime).toBe(400));
+
+    // Next is pressed before the handle rests.
+    drag(300);
+    fireEvent.click(screen.getByRole('button', { name: 'Next episode' }));
+    await startEpisode('e2');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(video().currentTime).toBe(0);
+    end();
+    expect(api.startPlayback).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: { type: 'episode', id: 'e2' }, positionMs: 0 }),
+    );
+  });
+
+  it('asks again what comes next when the server did not answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(api.nextEpisode).mockRejectedValue(new TypeError('Failed to fetch'));
+      // One that no other test asked about: the answers are kept.
+      openAt('/watch/series/show/1/e20');
+      await startEpisode('e20');
+      // Once more after a second, and then no more by itself.
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(api.nextEpisode).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: 'Next episode' })).toHaveAttribute('aria-disabled', 'true');
+      haveEpisodes(21);
+      await act(() => vi.advanceTimersByTimeAsync(16_000));
+      expect(screen.getByRole('button', { name: 'Next episode' })).toHaveAttribute('aria-disabled', 'false');
+      end();
+      await startEpisode('e21');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('has none of it for a movie', async () => {

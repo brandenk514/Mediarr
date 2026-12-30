@@ -576,6 +576,53 @@ describe('a title that the server converts', () => {
   });
 });
 
+describe('the player after this one', () => {
+  const next = () => {
+    const first = player;
+    void first.close();
+    player = createVideoPlayer(video, { type: 'movie', id: 'm2' }, (now) => (state = now), {
+      before: first.released(),
+    });
+  };
+
+  it('asks for its title once the session before has ended', async () => {
+    await openAndPlay();
+    let ended = () => {};
+    vi.mocked(api.endPlayback).mockReturnValueOnce(new Promise((resolve) => (ended = resolve)));
+    next();
+    await settle();
+    expect(api.endPlayback).toHaveBeenCalledWith('s1');
+    expect(api.startPlayback).toHaveBeenCalledTimes(1);
+    ended();
+    await settle();
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a session that is only on its way, also over a player in between', async () => {
+    let answer = (_: ReturnType<typeof sessionFixture>) => {};
+    vi.mocked(api.startPlayback).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await open();
+    next();
+    await settle();
+    next();
+    await settle();
+    expect(api.startPlayback).toHaveBeenCalledTimes(1);
+    answer(sessionFixture('late'));
+    await settle();
+    expect(api.endPlayback).toHaveBeenCalledWith('late');
+    // The one in between never needed a session.
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not wait forever', async () => {
+    await openAndPlay();
+    vi.mocked(api.endPlayback).mockReturnValueOnce(new Promise(() => {}));
+    next();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the end', () => {
   it('is said once it is there, until the user goes back', async () => {
     await openAndPlay();

@@ -28,11 +28,17 @@ import { useIsCovered } from '../lib/pop-up';
 /** How many episodes show at first, and how many more are not worth a button. */
 const FIRST_EPISODES = 10;
 const FEW_MORE = 3;
+/**
+ * What the pop-up has just loaded is not loaded again for its tab. Whatever
+ * changes progress in here goes through `refreshProgress`, which counts anyway.
+ */
+const FRESH_MS = 10_000;
 
 function useSeriesProgressQuery(seriesId: string) {
   return useQuery({
     queryKey: ['progress', 'series', seriesId],
     queryFn: () => api.seriesProgress(seriesId),
+    staleTime: FRESH_MS,
   });
 }
 
@@ -303,9 +309,10 @@ function SeasonEpisodes({
  */
 function useOpenedOn(seriesId: string): { episode: ProgressEpisodeDto | null } | undefined {
   const isCovered = useIsCovered();
-  const { data, failureCount } = useSeriesProgressQuery(seriesId);
+  const { data, isStale, isFetchedAfterMount } = useSeriesProgressQuery(seriesId);
   const [opened, setOpened] = useState<{ episode: ProgressEpisodeDto | null }>();
-  const isKnown = data !== undefined || failureCount > 0;
+  // An old answer from before the user went on would open where they were then.
+  const isKnown = !isStale || isFetchedAfterMount;
   const episode = data?.current ?? null;
   const hasMoved = isCovered && episode !== null && episode.id !== opened?.episode?.id;
   if (isKnown && (opened === undefined || hasMoved)) setOpened({ episode });

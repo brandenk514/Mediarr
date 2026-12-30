@@ -57,6 +57,15 @@ export function libraryFileGone(libraryFileId: SQLWrapper): SQL<boolean> {
 }
 
 /**
+ * Whether a player of Mediarr can open the library file a row links to: it
+ * plays only what a scan found and is still there. That is less than having a
+ * file, which an item of a media server is enough for.
+ */
+export function libraryFilePlays(libraryFileId: SQLWrapper): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from library_files lf where lf.id = ${libraryFileId} and lf.gone_at is null)`;
+}
+
+/**
  * The has-file rule as a SQL condition over tv_episodes (#638) — the
  * query-time mirror of `hasFile`. Both columns are nullable and the OR
  * reads NULL as "not set", which is the rule's own meaning; the file-path

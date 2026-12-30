@@ -64,15 +64,16 @@ export function WatchEpisodes({
       {season.data ? (
         <ul>
           {season.data.episodes.map((episode) => {
-            const { episodeId, episodeNumber, title, state } = episode;
+            const { episodeId, episodeNumber, title, state, canPlay } = episode;
             const own = progress?.episodes.find((one) => one.episodeId === episodeId);
             const isCurrent = episodeId === current.id;
-            const canPlay = state === 'inLibrary';
             const facts = isCurrent
               ? t('play.nowPlaying')
               : canPlay
                 ? (timeLeftText(t, own) ?? (own?.played ? t('marks.played') : null))
-                : episodeFacts(t, i18n.language, episode, own);
+                : state === 'inLibrary'
+                  ? t('play.noFile')
+                  : episodeFacts(t, i18n.language, episode, own);
             const numbered = t('series.episodes.number', { number: episodeNumber });
             const content = (
               <>

@@ -94,7 +94,7 @@ export {
   type TvMissingEpisodeRow,
   type TvCalendarStore,
 } from './calendar/store.js';
-export { hasFile, tvEpisodeHasFile, type EpisodeFileSlots } from './library/has-file.js';
+export { hasFile, libraryFilePlays, tvEpisodeHasFile, type EpisodeFileSlots } from './library/has-file.js';
 export {
   createTvSeriesStore,
   pickBestQuality,

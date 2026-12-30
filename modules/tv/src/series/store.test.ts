@@ -407,12 +407,12 @@ describe('a series in parts (issue #590)', () => {
     const season = toSeasonDto(
       1,
       [
-        { ...detailEpisodeRow({ episodeNumber: '10', airDate: null }), missing: false },
-        { ...detailEpisodeRow({ episodeNumber: '2', airDate: past }), missing: true },
-        { ...detailEpisodeRow({ episodeNumber: '3', airDate: past }), missing: false },
-        { ...detailEpisodeRow({ episodeNumber: '4', airDate: day('2027-01-01') }), missing: false },
+        { ...detailEpisodeRow({ episodeNumber: '10', airDate: null }), missing: false, canPlay: false },
+        { ...detailEpisodeRow({ episodeNumber: '2', airDate: past }), missing: true, canPlay: false },
+        { ...detailEpisodeRow({ episodeNumber: '3', airDate: past }), missing: false, canPlay: false },
+        { ...detailEpisodeRow({ episodeNumber: '4', airDate: day('2027-01-01') }), missing: false, canPlay: false },
         // A file counts, whatever the date says.
-        { ...detailEpisodeRow({ episodeNumber: '1', airDate: null, mediaItemId: 'mi' }), missing: false },
+        { ...detailEpisodeRow({ episodeNumber: '1', airDate: null, mediaItemId: 'mi' }), missing: false, canPlay: false },
       ],
       NOW,
     );
@@ -423,5 +423,12 @@ describe('a series in parts (issue #590)', () => {
       ['4', 'notAired'],
       ['10', 'notAired'],
     ]);
+  });
+
+  it('tells a file that only the media server has from one that Mediarr can play (#612)', () => {
+    const row = { ...detailEpisodeRow({ mediaItemId: 'mi' }), missing: false };
+    const season = toSeasonDto(1, [{ ...row, canPlay: false }], NOW);
+    expect(season.episodes[0]).toMatchObject({ state: 'inLibrary', canPlay: false });
+    expect(toSeasonDto(1, [{ ...row, canPlay: true }], NOW).episodes[0]?.canPlay).toBe(true);
   });
 });
