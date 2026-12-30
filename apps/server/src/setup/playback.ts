@@ -5,6 +5,7 @@ import { createMediaFileAccess } from '../media-files/access.js';
 import { playbackRoutes } from '../playback/routes.js';
 import { createPlaybackService } from '../playback/service.js';
 import { createPlaybackSessions } from '../playback/sessions.js';
+import { createPlaybackSettingsStore, playbackSettingsRoutes } from '../playback/settings.js';
 import { createPlaybackStore } from '../playback/store.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import type { AppDeps, Routes } from './context.js';
@@ -17,7 +18,10 @@ export function setupPlayback(routes: Routes, deps: AppDeps): void {
     gate: deps.fsGate,
   });
   const sessions = createPlaybackSessions();
+  const settings = createPlaybackSettingsStore(deps.db);
   const mayOpenModule = createModuleAccess(deps);
+  // Before the rest of /playback, which is for every user.
+  routes.admin('/playback/settings', playbackSettingsRoutes(settings));
   routes.signedIn(
     '/playback',
     playbackRoutes({
@@ -30,6 +34,7 @@ export function setupPlayback(routes: Routes, deps: AppDeps): void {
         }),
         access,
         sessions,
+        conversions: deps.conversions,
         mayOpenModule,
       }),
       sessions,

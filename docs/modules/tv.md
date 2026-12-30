@@ -28,6 +28,21 @@ you stopped. At the top of a series, the button starts the episode you are at.
 The keys and the formats that play are those of
 [movies](/modules/movies#watching).
 
+The list opens on the season and the episode where you are. The check mark next
+to an episode marks it as played or not played, and **Mark season as played** does
+that for a whole season. Both can be undone.
+
+Shortly before the end of an episode, the player offers the next one, and starts
+it when the episode is over. **Cancel** keeps it from doing so.
+
+- After the last episode of a season comes the first one of the next. Specials
+  are not part of the order.
+- Episodes without a file are skipped, and the player says how many.
+- After three episodes without a key, click or movement, the player asks whether
+  you are still watching.
+- **Next episode** and **Episodes**, at the bottom right, go to another episode at
+  any time.
+
 ## Calendar and missing
 
 - **Calendar** — episodes that aired (or will air) in a window, up to 366

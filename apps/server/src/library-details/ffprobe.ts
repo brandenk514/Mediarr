@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LibraryFileReadError } from '@mediarr/shared';
+import { INPUT_FILE, INPUT_LIMITS } from '../media-files/tool-input.js';
 import { runTool, type ToolResult } from '../media-files/run-tool.js';
 import type { AudioTags, AudioTrack, FileDetails, SubtitleTrack, VideoTrack } from './details.js';
 
@@ -17,44 +18,6 @@ const MAX_TEXT_LENGTH = 500;
 /** Postgres' largest integer: 24 days. */
 const MAX_DURATION_MS = 2_147_483_647;
 
-/**
- * The only formats ffprobe may open. Playlists, such as HLS, DASH and concat,
- * are left out: they name further files and addresses to open.
- */
-const FORMATS = [
-  // Video
-  'matroska',
-  'mov',
-  'avi',
-  'mpegts',
-  'mpeg',
-  'mpegvideo',
-  'm4v',
-  'h264',
-  'hevc',
-  'asf',
-  'flv',
-  'rm',
-  'ogg',
-  // Audio
-  'mp3',
-  'flac',
-  'aac',
-  'ac3',
-  'wav',
-  'w64',
-  'aiff',
-  'caf',
-  'ape',
-  'wv',
-  'mpc',
-  'mpc8',
-  'tta',
-  'tak',
-  'dsf',
-  'iff',
-];
-
 const ENTRIES = [
   'error=code',
   'format=format_name,duration,bit_rate',
@@ -66,19 +29,12 @@ const ENTRIES = [
   'stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id',
 ].join(':');
 
-/**
- * The file is handed over open, as descriptor 3, and `fd` is the only protocol
- * allowed. So whatever the file holds, ffprobe opens no other file and no
- * address, and the file's name never becomes an argument.
- */
 const ARGS = [
   ...['-v', 'quiet'],
-  ...['-protocol_whitelist', 'fd'],
-  ...['-format_whitelist', FORMATS.join(',')],
+  ...INPUT_LIMITS,
   ...['-show_entries', ENTRIES],
   ...['-of', 'json=compact=1'],
-  ...['-fd', '3'],
-  ...['-i', 'fd:'],
+  ...INPUT_FILE,
 ];
 
 /** AVERROR(EIO). */

@@ -1,6 +1,6 @@
 import { PLAYBACK_CONTAINER, type PlaybackContainer, type PlaybackFormat } from '@mediarr/shared';
 import { extensionOf } from '../download-import/layout.js';
-import type { FileDetails } from '../library-details/details.js';
+import type { AudioTrack, FileDetails, VideoTrack } from '../library-details/details.js';
 
 /** Which files a browser can play as they are, and which is the best (issue #606). */
 
@@ -32,6 +32,23 @@ export function contentType(container: PlaybackContainer, details: FileDetails):
 /** Colors at half the resolution, the only kind that every browser decodes. */
 const COMMON_PIXELS = /^(?:yuvj?420p|nv12$|p010)/;
 
+/** Whether a player that knows these codecs shows the picture as it should be. */
+export function canPlayPicture(video: VideoTrack, codecs: PlaybackFormat['video']): boolean {
+  const depth = video.bitDepth ?? 8;
+  const known = codecs.some(
+    ({ codec, maxBitDepth }) => codec === video.codec && depth <= maxBitDepth,
+  );
+  if (!known) return false;
+  if (video.pixelFormat !== null && !COMMON_PIXELS.test(video.pixelFormat)) return false;
+  // Without a fallback, a player that ignores Dolby Vision shows green and purple.
+  return video.dolbyVision === null || video.dolbyVision.fallback !== null;
+}
+
+/** The one a browser starts with. */
+export function mainAudio({ audio }: FileDetails): AudioTrack | undefined {
+  return audio.find((entry) => entry.default) ?? audio[0];
+}
+
 export function canPlay(
   details: FileDetails,
   container: PlaybackContainer,
@@ -39,20 +56,9 @@ export function canPlay(
 ): boolean {
   return formats.some((format) => {
     if (format.container !== container) return false;
-    const { video, audio } = details;
-    if (video !== null) {
-      const depth = video.bitDepth ?? 8;
-      const known = format.video.some(
-        ({ codec, maxBitDepth }) => codec === video.codec && depth <= maxBitDepth,
-      );
-      if (!known) return false;
-      if (video.pixelFormat !== null && !COMMON_PIXELS.test(video.pixelFormat)) return false;
-      // Without a fallback, a player that ignores Dolby Vision shows green and purple.
-      if (video.dolbyVision !== null && video.dolbyVision.fallback === null) return false;
-    }
-    // The one a browser starts with. A file with a playable picture and no
-    // playable sound would play in silence.
-    const track = audio.find((entry) => entry.default) ?? audio[0];
+    if (details.video !== null && !canPlayPicture(details.video, format.video)) return false;
+    // A file with a playable picture and no playable sound would play in silence.
+    const track = mainAudio(details);
     return track === undefined || (track.codec !== null && format.audio.includes(track.codec));
   });
 }

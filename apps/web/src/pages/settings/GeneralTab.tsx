@@ -7,6 +7,7 @@
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../lib/auth';
 import { ApiTokensManager } from './ApiTokensManager';
+import { ConversionSettings } from './ConversionSettings';
 import { ModuleVisibilityManager } from './ModuleVisibilityManager';
 import { SystemHealth } from './SystemHealth';
 import { usePageTitle } from '../../lib/page-title';
@@ -20,6 +21,7 @@ export default function GeneralTab() {
   return (
     <>
       {isAdmin && <ModuleVisibilityManager />}
+      {isAdmin && <ConversionSettings />}
       <ApiTokensManager />
       <SystemHealth />
     </>

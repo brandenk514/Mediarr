@@ -54,6 +54,16 @@ export function playbackErrorText(t: TFunction, error: unknown): string {
         return t('play.failed.format');
       case 'tool_missing':
         return t('play.failed.toolMissing');
+      case 'conversion_busy':
+        return t('play.failed.conversionBusy');
+      case 'conversion_failed':
+        return t('play.failed.conversionFailed');
+      case 'conversion_slow':
+        return t('play.failed.conversionSlow');
+      case 'conversion_folder':
+        return t('play.failed.conversionFolder');
+      case 'disk_full':
+        return t('play.failed.diskFull');
       case 'file_unreachable':
         return t('play.failed.unreachable');
       // From here on, only admins are told.

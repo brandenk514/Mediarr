@@ -84,7 +84,9 @@ import type {
   MovieNamingPreviewDto,
   MovieQualityProfileDto,
   MovieWantedResponse,
+  PlaybackNextEpisodeDto,
   PlaybackSessionDto,
+  PlaybackSettings,
   PlaybackStartRequest,
   ProgressLookupDto,
   ProgressNotInterestedRequest,
@@ -844,6 +846,16 @@ export const api = {
     }),
   keepPlaybackAlive: (id: string) =>
     request<void>(`/api/v1/playback/sessions/${id}/keep-alive`, { method: 'POST' }),
+  /** Throws what the server has to say about a stream that does not go on (#609). */
+  checkStream: (url: string) => request<unknown>(url),
+  nextEpisode: (id: string) =>
+    request<PlaybackNextEpisodeDto>(`/api/v1/playback/episodes/${encodeURIComponent(id)}/next`),
+  playbackSettings: () => request<PlaybackSettings>('/api/v1/playback/settings'),
+  setPlaybackSettings: (body: PlaybackSettings) =>
+    request<PlaybackSettings>('/api/v1/playback/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   /** Also arrives when the page is closing, like `reportProgress`. */
   endPlayback: (id: string) =>
     request<void>(`/api/v1/playback/sessions/${id}`, { method: 'DELETE', keepalive: true }),

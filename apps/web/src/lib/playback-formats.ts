@@ -37,17 +37,27 @@ const AUDIO_CODECS: { codec: string; name: string }[] = [
   { codec: 'alac', name: 'alac' },
 ];
 
+type Codecs = Pick<PlaybackFormat, 'video' | 'audio'>;
+
+function codecsOf(mimeType: string, plays: (type: string) => boolean): Codecs | null {
+  const playsCodec = (codec: string) => plays(`${mimeType}; codecs="${codec}"`);
+  const video = VIDEO_CODECS.flatMap(({ codec, bits }) => {
+    const best = bits.find(({ name }) => playsCodec(name));
+    return best === undefined ? [] : [{ codec, maxBitDepth: best.depth }];
+  });
+  if (video.length === 0) return null;
+  const audio = AUDIO_CODECS.filter(({ name }) => playsCodec(name)).map(({ codec }) => codec);
+  return { video, audio };
+}
+
+/** In MP4, by a question of the browser's own. */
+export const playableCodecs = (plays: (type: string) => boolean) => codecsOf('video/mp4', plays);
+
 export function playableVideoFormats(
   video: Pick<HTMLVideoElement, 'canPlayType'> = document.createElement('video'),
 ): PlaybackFormat[] {
   return CONTAINERS.flatMap(({ container, mimeType }) => {
-    const plays = (codec: string) => video.canPlayType(`${mimeType}; codecs="${codec}"`) !== '';
-    const videoCodecs = VIDEO_CODECS.flatMap(({ codec, bits }) => {
-      const best = bits.find(({ name }) => plays(name));
-      return best === undefined ? [] : [{ codec, maxBitDepth: best.depth }];
-    });
-    if (videoCodecs.length === 0) return [];
-    const audio = AUDIO_CODECS.filter(({ name }) => plays(name)).map(({ codec }) => codec);
-    return [{ container, video: videoCodecs, audio }];
+    const codecs = codecsOf(mimeType, (type) => video.canPlayType(type) !== '');
+    return codecs === null ? [] : [{ container, ...codecs }];
   });
 }

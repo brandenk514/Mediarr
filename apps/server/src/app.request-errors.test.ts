@@ -33,6 +33,7 @@ const CONFIG: ServerConfig = {
   loginLockoutBaseSeconds: 60,
   loginLockoutMaxSeconds: 3600,
   backupDir: 'unused-in-tests',
+  conversionDir: 'unused-in-tests',
 };
 
 // Nothing below reaches a route handler: the two error cases die inside
@@ -64,6 +65,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],
+    conversions: {} as AppDeps['conversions'],
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],

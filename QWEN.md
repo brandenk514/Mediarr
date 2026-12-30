@@ -97,10 +97,19 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   belongs.
   Read media files with the `read()` of `MediaFileAccess.open()`, and close them
   with its `close()`: both take their turn at the `FsGate`.
+- **Converting (#609)**: `playback/plan.ts` decides how little has to be
+  converted, `ffmpeg-args.ts` turns that into arguments, and `conversions.ts` runs
+  one ffmpeg for each session, outside the job queue. It writes HLS segments from
+  one position on; a viewer who goes elsewhere gets a new session with `replaces`.
+  A session's time is therefore `conversion.startMs` plus that of the `<video>`.
+  Its folder is made in `index.ts`, not in `createApp`, so that tests make none.
 - **Video player (#608)**: `apps/web/src/pages/Watch.tsx` is the player,
   at `/watch/…` over the page it was opened from (`lib/watch.ts`), and
   `lib/video-player.ts` does the work: session, position, and starting over
-  after a lost connection. Link to it with `PlayLink`. Every player calls
+  after a lost connection. It stays open from one episode to the next (#612), and
+  with it full screen, speed and other choices kept in its state; what belongs to
+  one title goes by the title's id. `nextEpisode` of `playback/store.ts` says what
+  comes next. Link to the player with `PlayLink`. Every player calls
   `takeOver` of `lib/now-playing.ts` when it starts, so that only one plays.
 - **Progress (#607)**: `apps/server/src/progress/` holds what each user watched
   and read, under `/api/v1/progress`. The rules for one title are in `rules.ts`;

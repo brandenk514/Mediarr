@@ -33,8 +33,18 @@ and tells you what is missing and what is worth upgrading.
 **Play** in a movie's pop-up opens the video player, and **Resume** goes on
 where you stopped, on any device. Space plays and pauses, the left and right
 arrow keys skip 10 seconds, up and down change the volume, and Escape goes back.
-Mediarr plays the file from your media folders as it is, so the browser has to
-know its format: MP4 with H.264 and AAC plays everywhere, HEVC or DTS mostly not.
+
+Mediarr plays the file from your media folders as it is when the browser knows
+its format. If not, it converts as little as possible while you watch, usually
+only the sound (Dolby and DTS). Converting the picture, such as HEVC in most
+browsers, takes far more of the server's processor, so an admin limits it in
+**Settings → General → Playing videos** (see
+[resource notes](/operations/deployment#resource-notes)). A 4K picture that has to
+be converted is shown in 1080p, and HDR in normal colors. Dolby Vision files
+without an HDR10 or HLG picture inside cannot be converted.
+
+The **Quality** button in the player offers smaller pictures, for a slow
+connection. It is remembered for the device.
 
 ## Missing and wanted
 

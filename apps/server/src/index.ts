@@ -117,6 +117,10 @@ import { createLibraryScanStore } from './library-scan/store.js';
 import { createLibraryFolderWatcher, type LibraryFolderWatcher } from './library-scan/watcher.js';
 import { startLibraryScans } from './library-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
+import { createMediaFileAccess } from './media-files/access.js';
+import { createConversionFolder } from './playback/conversion-folder.js';
+import { createConversions } from './playback/conversions.js';
+import { createPlaybackSettingsStore } from './playback/settings.js';
 import { createRootFolderMonitor } from './root-folders/monitor.js';
 import { createRootFolderStore } from './root-folders/store.js';
 import { createDownloadGrabStore } from './grabs/store.js';
@@ -453,8 +457,8 @@ async function main(): Promise<void> {
     scanFolder: (rootFolderId, folder) => libraryScans.trigger.scanFolder(rootFolderId, folder),
     // #647: the placement is the import's own write — the watcher must not
     // start a second scan of the folder it landed in.
-    noteOwnWrite: (path) => {
-      libraryWatcher?.noteWrite(path);
+    noteOwnWrite: async (path) => {
+      await libraryWatcher?.noteWrite(path);
     },
   };
   const downloadImportSweep = createDownloadImportSweep(downloadImportDeps, logger);
@@ -1018,6 +1022,14 @@ async function main(): Promise<void> {
 
   const store = createRedisSessionStore(redis);
   const startedAt = Date.now();
+  const conversions = createConversions({
+    folder: createConversionFolder(config.conversionDir, logger),
+    access: createMediaFileAccess({ rootFolderStore: createRootFolderStore(db), gate: fsGate }),
+    settings: createPlaybackSettingsStore(db),
+    logger,
+  });
+  // However the server ends, nothing goes on converting for nobody.
+  process.once('exit', () => conversions.stopAll());
   // One traffic-aggregates instance per process (#266): the middleware
   // counts every request beside the access log, the system stats read it.
   const apiTraffic = createApiTrafficMetrics();
@@ -1051,6 +1063,7 @@ async function main(): Promise<void> {
     libraryWatcher,
     syncLibraryScanSettings,
     fsGate,
+    conversions,
     wantedGets: wantedGets.gets,
     backupService,
     backupStatus,
