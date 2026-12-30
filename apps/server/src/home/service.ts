@@ -67,10 +67,10 @@ export function createHomeService(deps: HomeServiceDeps): HomeService {
 
   /** The first title to go on with that has a backdrop (#614). */
   async function featuredToContinue({ items }: HomeContinueDto): Promise<HomeFeaturedDto | null> {
-    for (const { title, ...play } of items) {
+    for (const { title, canPlay, ...play } of items) {
       if ((title.kind !== 'series' && title.kind !== 'movie') || title.artworkUrl === null) continue;
       const featured = await deps.store.featured(title.kind, title.id);
-      if (featured !== null) return { ...featured, play };
+      if (featured !== null) return { ...featured, play: canPlay ? play : null };
     }
     return null;
   }
@@ -85,6 +85,26 @@ export function createHomeService(deps: HomeServiceDeps): HomeService {
     if (!found?.canPlay) return { ...featured, play: null };
     const { positionMs, durationMs, place, progress, played, episode } = found;
     return { ...featured, play: { positionMs, durationMs, place, progress, played, episode } };
+  }
+
+  /** Like a row, neither of the two may take the page down when it fails. */
+  async function feature(
+    continued: HomeContinueDto,
+    newest: FeaturedTitle | null,
+    session: SessionData,
+  ): Promise<HomeFeaturedDto | null> {
+    try {
+      const started = await featuredToContinue(continued);
+      if (started !== null) return started;
+    } catch (error) {
+      deps.logger.error({ err: error }, 'could not load the title to go on with for Home');
+    }
+    try {
+      return await withPlay(newest, session);
+    } catch (error) {
+      deps.logger.error({ err: error }, 'could not load what plays of the featured title');
+      return newest && { ...newest, play: null };
+    }
   }
 
   return {
@@ -119,7 +139,7 @@ export function createHomeService(deps: HomeServiceDeps): HomeService {
         notInterested,
       );
       return {
-        featured: (await featuredToContinue(continued)) ?? (await withPlay(newest, session)),
+        featured: await feature(continued, newest, session),
         continue: continued,
         rows: filled.map((row) => ({
           id: row.id,

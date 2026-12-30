@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../lib/api';
+import { errorCode } from '../lib/error-text';
 import { giveFocusBack, ToastContext, type NewToast, type Toast } from '../lib/toast';
 import { IconButton } from './Button';
 import { CloseIcon } from './icons';
@@ -21,7 +23,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null);
   const [outlets, setOutlets] = useState<readonly string[]>([]);
   const lastId = useRef(0);
-  const show = useCallback((next: NewToast) => {
+  const show = useCallback((next: NewToast, after?: number) => {
+    if (after !== undefined && after !== lastId.current) return;
     lastId.current += 1;
     setToast({ ...next, id: lastId.current });
   }, []);
@@ -41,7 +44,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 function ToastBox({ toast }: { toast: Toast }) {
   const { t } = useTranslation();
   const { show, dismiss } = use(ToastContext)!;
-  const { text, undo, returnTo } = toast;
+  const { id, text, undo, returnTo } = toast;
   const boxRef = useRef<HTMLDivElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const [isPointed, setPointed] = useState(false);
@@ -66,10 +69,14 @@ function ToastBox({ toast }: { toast: Toast }) {
     return () => clearTimeout(timer);
   }, [isHeld, dismiss]);
 
-  const holdsFocus = () => boxRef.current?.contains(document.activeElement) === true;
+  function returnFocus() {
+    const box = boxRef.current;
+    if (returnTo === undefined || !box?.contains(document.activeElement)) return;
+    giveFocusBack(returnTo, box.closest('dialog'));
+  }
 
   function close() {
-    if (returnTo !== undefined && holdsFocus()) giveFocusBack(returnTo);
+    returnFocus();
     dismiss();
   }
 
@@ -80,10 +87,12 @@ function ToastBox({ toast }: { toast: Toast }) {
       await undo();
       // The tile that comes back is there after the next render.
       await new Promise((resolve) => setTimeout(resolve));
-      if (returnTo !== undefined && holdsFocus()) giveFocusBack(returnTo);
-      show({ text: t('marks.undone') });
-    } catch {
-      show({ text: t('marks.undoFailed') });
+      returnFocus();
+      show({ text: t('marks.undone') }, id);
+    } catch (error) {
+      const text = t('marks.undoFailed');
+      const isTooLate = error instanceof ApiError && errorCode(error) === 'undo_expired';
+      show(isTooLate ? { text } : { text, undo, returnTo }, id);
     }
   }
 

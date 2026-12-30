@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, type Path } from 'react-router-dom';
 import { api, ApiError, onUnauthorized } from './api';
@@ -58,6 +58,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const user = meQuery.data?.user ?? null;
+
+  // What was loaded for one user, such as what they watched, must not show up
+  // for the next one. By now the pages of someone who signed out are gone;
+  // those of a user who took over the session in another tab load again.
+  const userId = user?.id;
+  const lastUserId = useRef(userId);
+  useEffect(() => {
+    const before = lastUserId.current;
+    lastUserId.current = userId;
+    if (before === undefined || before === userId) return;
+    void queryClient.resetQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'me' });
+  }, [userId, queryClient]);
 
   async function login(username: string, password: string): Promise<void> {
     await api.login({ username, password });

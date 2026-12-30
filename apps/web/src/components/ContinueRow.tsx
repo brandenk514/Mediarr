@@ -31,7 +31,7 @@ const ROUND_CLASS =
 
 function ContinueTile({ item }: { item: Item }) {
   const { t } = useTranslation();
-  const { title, episode, positionMs, progress } = item;
+  const { title, episode, positionMs, progress, canPlay } = item;
   const { kind, id, title: name } = title;
   const shape = KIND_SHAPE[kind];
   const isBook = kind === 'book';
@@ -48,10 +48,11 @@ function ContinueTile({ item }: { item: Item }) {
     episode === null
       ? { type: kind, id }
       : episodeToMark(episode.id),
-    { name: marked, played: false },
+    // The next episode takes the place of this one, and then has its button.
+    { name: marked, played: false, markId: id },
   );
   const notInterested = useNotInterestedButton({ type: kind, id }, { name, notInterested: false });
-  const watched = watchedTitle(kind, id, episode);
+  const watched = canPlay ? watchedTitle(kind, id, episode) : null;
   return (
     <div className={TILE_WIDTH[shape]}>
       <PosterTile

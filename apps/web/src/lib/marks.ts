@@ -64,12 +64,15 @@ export function usePlayedButton(
     name,
     played,
     keepsFocus,
+    markId = title.id,
   }: {
     name: string;
     /** What it is now. */
     played: boolean;
     /** For a list where one after the other gets marked. */
     keepsFocus?: boolean;
+    /** By which the focus finds the button again, if the title in its place can change. */
+    markId?: string;
   },
 ): MarkButtonProps {
   const { t } = useTranslation();
@@ -81,8 +84,7 @@ export function usePlayedButton(
       : played
         ? t('marks.nowUnplayed', { name })
         : t('marks.nowPlayed', { name });
-  // Without the id: on Home, the next episode takes the place of this one.
-  return useMark(`played ${name}`)(
+  return useMark(`played ${markId}`)(
     { save: () => api.setPlayed({ title, played: !played }), text },
     { keepsFocus },
   );

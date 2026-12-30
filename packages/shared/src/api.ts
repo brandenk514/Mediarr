@@ -4180,7 +4180,10 @@ export const PROGRESS_SERIES_DTO = z.object({
   notInterested: z.boolean(),
   /** The episode to go on with; null when there is none, or its file is missing. */
   current: PROGRESS_EPISODE_DTO.nullable(),
-  /** What Play starts: `current`, or else the first episode that can play, unplayed ones first. */
+  /**
+   * What Play starts: `current`, or else the first episode that can play,
+   * unplayed ones first. Null when `current` cannot play.
+   */
   play: PROGRESS_EPISODE_DTO.nullable(),
   /** Every episode with a file is played, specials aside. */
   played: z.boolean(),
@@ -4197,6 +4200,8 @@ export const PROGRESS_CONTINUE_DTO = z.object({
       title: HOME_TITLE_DTO,
       /** What plays next of a series; without a position when it is a new one. */
       episode: PROGRESS_EPISODE_DTO.nullable(),
+      /** There is a file that a player of Mediarr can open. */
+      canPlay: z.boolean(),
     }),
   ),
 });

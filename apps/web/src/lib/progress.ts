@@ -2,7 +2,10 @@ import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { ProgressLookupTitleDto, ProgressLookupType } from '@mediarr/shared';
 import { api } from './api';
 
-/** After the user watched or marked something: everything that shows how far they are. */
+/**
+ * After the user watched or marked something, or a title got or lost a file:
+ * everything that shows how far they are, or what plays. Home is part of that.
+ */
 export async function refreshProgress(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['progress'] }),

@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -8,15 +8,18 @@ import type {
   HomeResponseDto,
   MovieLibraryDetailDto,
   ProgressLookupTitleDto,
+  WantedGetDto,
 } from '@mediarr/shared';
 import { Dialog } from '../components/Dialog';
 import { LibraryTile } from '../components/LibraryTile';
 import { ReleaseRows } from '../components/ReleaseRows';
 import { TitleMarks } from '../components/TitleMarks';
 import { ToastOutlet, ToastProvider } from '../components/Toast';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import { releasesByDay } from '../lib/calendar';
+import { useTitleProgress } from '../lib/progress';
+import { useFollowGets } from '../lib/wanted-gets';
 import { calendarItem } from '../test/calendar-item';
 import Home from './Home';
 import MovieDetail from './MovieDetail';
@@ -44,7 +47,7 @@ type Item = HomeContinueDto['items'][number];
 
 function item(kind: Item['title']['kind'], title: string, more: Partial<Item> = {}): Item {
   const tile = { kind, id: title, title, year: null, creator: null, artworkUrl: null, posterUrl: null };
-  return { ...NEW, title: tile, episode: null, ...more };
+  return { ...NEW, title: tile, episode: null, canPlay: true, ...more };
 }
 const episode = (episodeNumber: string) => ({
   ...{ id: `e${episodeNumber}`, seasonNumber: 1, episodeNumber, title: null, stillUrl: null },
@@ -151,6 +154,27 @@ describe('Pick up where you left off (#614)', () => {
     expect(await screen.findByText('Next up, S1 E5')).toBeVisible();
   });
 
+  it('gives the focus to the next episode when the message is dismissed', async () => {
+    vi.mocked(api.home)
+      .mockResolvedValueOnce(homeWith([SHERLOCK]))
+      .mockResolvedValue(homeWith([item('series', 'Sherlock Holmes', { episode: episode('5') })]));
+    const user = show(<Home />);
+    const button = (await row()).getByRole('button', { name: /^Mark Sherlock Holmes, S1 E4/ });
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+    await screen.findByText('Next up, S1 E5');
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByRole('button', { name: 'Mark Sherlock Holmes, S1 E5 as played' })).toHaveFocus();
+  });
+
+  it('has no Play for what only a media server can play', async () => {
+    vi.mocked(api.home).mockResolvedValue(homeWith([{ ...FILM, canPlay: false }]));
+    show(<Home />);
+    const tiles = await row();
+    expect(tiles.getByRole('button', { name: 'Mark Nosferatu as played' })).toBeInTheDocument();
+    expect(tiles.queryByRole('link', { name: /^(Play|Resume)/ })).toBeNull();
+  });
+
   it('takes a title off by keyboard, and brings it and the focus back with Undo', async () => {
     vi.mocked(api.home)
       .mockResolvedValueOnce(homeWith([SHERLOCK, FILM]))
@@ -201,6 +225,37 @@ describe('Pick up where you left off (#614)', () => {
     await user.click(await screen.findByRole('button', { name: /^Undo/ }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Could not undo this.'));
   });
+
+  it('can try Undo again, unless it is too late', async () => {
+    vi.mocked(api.home).mockResolvedValue(homeWith([FILM]));
+    vi.mocked(api.undoMark)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new ApiError(404, { error: 'undo_expired' }));
+    const user = show(<Home />);
+    await user.click((await row()).getByRole('button', { name: 'Mark Nosferatu as played' }));
+    await user.click(await screen.findByRole('button', { name: /^Undo: Nosferatu/ }));
+    await user.click(await screen.findByRole('button', { name: 'Undo: Could not undo this.' }));
+    expect(api.undoMark).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull());
+    expect(screen.getByRole('status')).toHaveTextContent('Could not undo this.');
+  });
+
+  it('keeps a newer message when an earlier Undo is done', async () => {
+    vi.mocked(api.home).mockResolvedValue(homeWith([FILM]));
+    let finish = () => {};
+    vi.mocked(api.undoMark).mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    const user = show(<Home />);
+    const tiles = await row();
+    await user.click(tiles.getByRole('button', { name: 'Mark Nosferatu as played' }));
+    await user.click(await screen.findByRole('button', { name: /^Undo/ }));
+    await user.click(tiles.getByRole('button', { name: 'Not interested in Nosferatu' }));
+    const newer = await screen.findByRole('button', { name: /^Undo: Nosferatu won’t show up/ });
+    const loaded = vi.mocked(api.home).mock.calls.length;
+    await act(async () => finish());
+    await waitFor(() => expect(vi.mocked(api.home).mock.calls.length).toBeGreaterThan(loaded));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(newer).toBeInTheDocument();
+  });
 });
 
 describe('the message', () => {
@@ -231,6 +286,23 @@ describe('the message', () => {
     const dialog = within(screen.getByRole('dialog'));
     expect(await dialog.findByRole('button', { name: /^Undo/ })).toBeInTheDocument();
     expect(dialog.getByRole('status')).toHaveTextContent('Your place is kept.');
+  });
+
+  it('gives the focus back inside the dialog, not to the same title behind it', async () => {
+    const user = show(
+      <>
+        {marks}
+        <Dialog title="Nosferatu" onClose={() => {}}>
+          {marks}
+        </Dialog>
+      </>,
+    );
+    const button = within(screen.getByRole('dialog')).getByRole('button', { name: 'Not interested' });
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Undo/ })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(button).toHaveFocus());
   });
 });
 
@@ -308,5 +380,39 @@ describe('progress on tiles', () => {
     show(<ReleaseRows releases={[...releasesByDay([own, other]).values()].flat()} />);
     expect(await screen.findByRole('link', { name: 'Play Here' })).toBeInTheDocument();
     expect(api.progressLookup).toHaveBeenCalledWith(['movie:a']);
+  });
+});
+
+describe('when a download ends', () => {
+  function Followed() {
+    const queryClient = useQueryClient();
+    useFollowGets('books');
+    const progress = useTitleProgress('book', 'b');
+    const setGets = (items: WantedGetDto[]) =>
+      queryClient.setQueryData(['wanted-gets', 'books'], { items });
+    return (
+      <>
+        <p>{progress.data?.hasFile ? 'has a file' : 'no file'}</p>
+        <button onClick={() => setGets([])}>imported</button>
+      </>
+    );
+  }
+
+  it('asks again what the title can do now', async () => {
+    vi.mocked(api.me).mockResolvedValue({
+      user: { id: 'u1', username: 'sam', role: 'admin', createdAt: '2026-01-01T00:00:00.000Z' },
+    });
+    vi.mocked(api.wantedGets).mockResolvedValue({
+      items: [{ id: 'b', state: 'grabbed', reason: null }],
+    });
+    vi.mocked(api.titleProgress)
+      .mockResolvedValueOnce({ ...NEW, notInterested: false, hasFile: false })
+      .mockResolvedValue({ ...NEW, notInterested: false, hasFile: true });
+    const user = show(<Followed />);
+    await screen.findByText('no file');
+    await waitFor(() => expect(api.wantedGets).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await user.click(screen.getByRole('button', { name: 'imported' }));
+    expect(await screen.findByText('has a file')).toBeInTheDocument();
   });
 });

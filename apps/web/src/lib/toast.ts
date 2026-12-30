@@ -17,7 +17,8 @@ export interface Toast extends NewToast {
 
 interface ToastContextValue {
   toast: Toast | null;
-  show: (toast: NewToast) => void;
+  /** With `after`, the id of an earlier message: only if there was no newer one since. */
+  show: (toast: NewToast, after?: number) => void;
   dismiss: () => void;
   /** The places a message can appear in, the one on top last. */
   outlets: readonly string[];
@@ -31,11 +32,18 @@ export function useShowToast(): (toast: NewToast) => void {
   return use(ToastContext)?.show ?? (() => {});
 }
 
-/** Back to the button that was used, or to the page if that is gone with its tile. */
-export function giveFocusBack(mark: string) {
+/**
+ * Back to the button that was used, or to the page if that is gone with its
+ * tile. In a `dialog`, only to what is in there: the page behind it can have a
+ * button for the same title, but cannot take the focus.
+ */
+export function giveFocusBack(mark: string, dialog: Element | null) {
   const target =
-    [...document.querySelectorAll<HTMLElement>('[data-mark]')].find(
+    [...(dialog ?? document).querySelectorAll<HTMLElement>('[data-mark]')].find(
       (element) => element.dataset.mark === mark,
-    ) ?? document.querySelector<HTMLElement>('main');
+    ) ??
+    (dialog === null
+      ? document.querySelector<HTMLElement>('main')
+      : dialog.querySelector<HTMLElement>('button'));
   target?.focus();
 }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import cookieParser from 'cookie-parser';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
@@ -156,7 +156,11 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
   }
 
   async function addMovie(title = 'Film', filePath: string | null = `/m/${title}.mkv`) {
-    const [movie] = await db.insert(schema.movies).values({ title, filePath }).returning();
+    const libraryFileId = filePath === null ? null : await addLibraryFile();
+    const [movie] = await db
+      .insert(schema.movies)
+      .values({ title, filePath, libraryFileId })
+      .returning();
     return movie!.id;
   }
 
@@ -171,11 +175,13 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
         .returning();
       for (const text of episodes) {
         const episodeNumber = text.replace('!', '');
+        const hasFile = !text.startsWith('!');
         const [episode] = await db
           .insert(schema.tvEpisodes)
           .values({
             ...{ seasonId: season!.id, episodeNumber, providerCreated: true },
-            filePath: text.startsWith('!') ? null : `/tv/${title}/${seasonNumber}x${text}.mkv`,
+            filePath: hasFile ? `/tv/${title}/${seasonNumber}x${text}.mkv` : null,
+            libraryFileId: hasFile ? await addLibraryFile() : null,
           })
           .returning();
         ids[`${seasonNumber}x${episodeNumber}`] = episode!.id;
@@ -589,6 +595,41 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect(second).toMatchObject({ ...NEW, canPlay: false, episode: null });
       const episode = await lookUp(anna, `episode:${show.episode('1x2')[1]}`);
       expect(episode).toMatchObject([{ canPlay: true, episode: null }]);
+    });
+
+    it('offers nothing to play that only a media server has, or whose file is gone', async () => {
+      const show = await addSeries('Show', { 1: ['1', '2', '3'] });
+      const film = await addMovie();
+      const mediaItemId = await addItem('music', 'Item', '/there.mkv');
+      const byServer = { mediaItemId, filePath: null, libraryFileId: null };
+      await db.update(schema.tvEpisodes).set(byServer).where(
+        inArray(
+          schema.tvEpisodes.id,
+          ['1x1', '1x2'].map((name) => show.episode(name)[1]),
+        ),
+      );
+      await watch(anna, ['movie', film], 0.5, ago(20));
+      await db.update(schema.movies).set({ mediaItemId }).where(eq(schema.movies.id, film));
+      await db.update(schema.libraryFiles).set({ goneAt: new Date() }).where(
+        inArray(
+          schema.libraryFiles.id,
+          db.select({ id: schema.movies.libraryFileId }).from(schema.movies),
+        ),
+      );
+      await mark(anna, { type: 'episode', id: show.episode('1x1')[1] });
+      // The second one is next, and has a file, but Play must not skip to the third.
+      expect(await seriesOf(anna, show.id)).toMatchObject({
+        ...{ hasFile: true, current: { episodeNumber: '2' }, play: null },
+      });
+      expect(await lookUp(anna, `series:${show.id}`, `movie:${film}`)).toMatchObject([
+        { canPlay: false, episode: null },
+        { canPlay: false, progress: 0.5 },
+      ]);
+      const { body } = await call<ProgressContinueDto>(anna, 'GET', '/continue');
+      expect(body.items.map(({ title, canPlay }) => [title.title, canPlay])).toEqual([
+        ['Show', false],
+        ['Film', false],
+      ]);
     });
 
     it('goes on with a series, and offers what is left when the next file is missing', async () => {

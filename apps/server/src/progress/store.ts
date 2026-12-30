@@ -99,6 +99,8 @@ export interface ContinueEntry {
   episode: ProgressEpisodeDto | null;
   /** Null for the next episode of a series, when it was never played. */
   state: ProgressState | null;
+  /** A player of Mediarr can open its file. */
+  canPlay: boolean;
   /** When the user last played it, any episode of a series, or the next episode was added. */
   at: Date;
 }
@@ -115,7 +117,10 @@ export interface SeriesOverview {
   played: boolean;
   hasFile: boolean;
   current: ContinueEntry | null;
-  /** `current`, or else the first episode that can play, unplayed ones first. */
+  /**
+   * `current`, or else the first episode that can play, unplayed ones first.
+   * Null when `current` cannot play: Play must not start another one instead.
+   */
   play: ProgressEpisodeDto | null;
 }
 
@@ -203,6 +208,15 @@ function chunks<T>(items: readonly T[]): T[][] {
 /** SQL of `compareEpisodeNumbers` in the TV module: "5-6" sorts as 5, the rest last. */
 const EPISODE_ORDER = sql`coalesce(substring(${tvEpisodes.episodeNumber} from '^[0-9]{1,9}')::int, 2147483647)`;
 const EPISODE_TEXT = sql`${tvEpisodes.episodeNumber} collate "C"`;
+
+/**
+ * Whether a player of Mediarr can open the file: it plays only what a scan
+ * found and is still there, as `playback/store.ts` does. That is less than
+ * having a file, which an item of a media server is enough for.
+ */
+function canPlayFile({ libraryFileId }: typeof tvEpisodes | typeof movies): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from library_files lf where lf.id = ${libraryFileId} and lf.gone_at is null)`;
+}
 
 function bookHasFile(db: Reader): SQL {
   return exists(
@@ -466,7 +480,12 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     seriesIds?: readonly string[],
   ): Promise<ContinueEntry[]> {
     const rows = await db
-      .select({ seriesId: tvSeasons.seriesId, episode: EPISODE, state: STATE })
+      .select({
+        seriesId: tvSeasons.seriesId,
+        episode: EPISODE,
+        state: STATE,
+        canPlay: canPlayFile(tvEpisodes),
+      })
       .from(titleProgress)
       .innerJoin(tvEpisodes, eq(tvEpisodes.id, titleProgress.episodeId))
       .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
@@ -499,9 +518,10 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         EPISODE_TEXT,
       );
     const started = new Map<string, ContinueEntry>();
-    for (const { seriesId: id, episode, state } of rows) {
+    for (const { seriesId: id, episode, state, canPlay } of rows) {
       if (started.has(id)) continue;
-      started.set(id, { title: { type: 'series', id }, episode, state, at: state.recordedAt });
+      const title = { type: 'series' as const, id };
+      started.set(id, { title, episode, state, canPlay, at: state.recordedAt });
     }
     // The episode can be an old one, while the user went on with others.
     for (const { id, at } of await lastFinished(userId, [...started.keys()])) {
@@ -546,6 +566,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       episode_number: string;
       title: string | null;
       still_url: string | null;
+      can_play: boolean;
       at_ms: number;
     }>(sql`
       with finished as (
@@ -574,14 +595,14 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           ${tvSeasons.seasonNumber} desc, ${EPISODE_ORDER} desc, ${EPISODE_TEXT} desc
       )
       select finished.series_id, next.id, next.season_number, next.episode_number, next.title,
-        next.still_url,
+        next.still_url, next.can_play,
         (extract(epoch from greatest(finished.played_at, next.added_at)) * 1000)::float8 as at_ms
       from finished
       cross join lateral (
         select ${tvEpisodes.id} as id, ${tvSeasons.seasonNumber} as season_number,
           ${tvEpisodes.episodeNumber} as episode_number, ${tvEpisodes.title} as title,
           ${tvEpisodes.stillUrl} as still_url, ${tvEpisodes.addedAt} as added_at,
-          ${tvEpisodeHasFile()} as has_file
+          ${tvEpisodeHasFile()} as has_file, ${canPlayFile(tvEpisodes)} as can_play
         from ${tvEpisodes}
         join ${tvSeasons} on ${tvSeasons.id} = ${tvEpisodes.seasonId}
         where ${tvSeasons.seriesId} = finished.series_id
@@ -608,6 +629,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         stillUrl: row.still_url,
       },
       state: null,
+      canPlay: row.can_play,
       at: new Date(row.at_ms),
     }));
   }
@@ -659,7 +681,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         .from(tvEpisodes)
         .innerJoin(tvSeasons, eq(tvSeasons.id, tvEpisodes.seasonId))
         .leftJoin(titleProgress, ofUser)
-        .where(and(withFile, isNotNull(tvEpisodes.filePath)))
+        .where(and(withFile, canPlayFile(tvEpisodes)))
         .orderBy(
           asc(tvSeasons.seriesId),
           desc(isRegular),
@@ -675,7 +697,8 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     return new Map(
       counts.map(({ id, played }) => {
         const current = currents.get(id) ?? null;
-        const play = current?.episode ?? firsts.get(id) ?? null;
+        const first = firsts.get(id) ?? null;
+        const play = current === null ? first : current.canPlay ? current.episode : null;
         return [id, { played, hasFile: true, current, play }];
       }),
     );
@@ -684,20 +707,17 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
   /** Those of the titles whose file a player of Mediarr can open: so far video only. */
   async function playable(type: ProgressTitleType, ids: readonly string[]): Promise<Set<string>> {
     if (type !== 'episode' && type !== 'movie') return new Set();
-    const [table, hasFile] =
-      type === 'episode'
-        ? ([tvEpisodes, tvEpisodeHasFile()] as const)
-        : ([movies, movieHasFile()] as const);
+    const table = type === 'episode' ? tvEpisodes : movies;
     const rows = await db
       .select({ id: table.id })
       .from(table)
-      .where(and(inArray(table.id, [...ids]), isNotNull(table.filePath), hasFile));
+      .where(and(inArray(table.id, [...ids]), canPlayFile(table)));
     return new Set(rows.map((row) => row.id));
   }
 
   async function startedMovies(userId: string): Promise<ContinueEntry[]> {
     const rows = await db
-      .select({ id: movies.id, state: STATE })
+      .select({ id: movies.id, state: STATE, canPlay: canPlayFile(movies) })
       .from(titleProgress)
       .innerJoin(movies, eq(movies.id, titleProgress.movieId))
       .where(
@@ -715,10 +735,11 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
           ),
         ),
       );
-    return rows.map(({ id, state }) => ({
+    return rows.map(({ id, state, canPlay }) => ({
       title: { type: 'movie', id },
       episode: null,
       state,
+      canPlay,
       at: state.recordedAt,
     }));
   }
@@ -750,6 +771,8 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       title: { type: 'book', id },
       episode: null,
       state,
+      // There is no reader yet (#440).
+      canPlay: false,
       at: state.recordedAt,
     }));
   }

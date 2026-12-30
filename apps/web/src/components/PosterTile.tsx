@@ -94,7 +94,10 @@ export function PosterTile({
   progress?: { percent: number; of: 'watched' | 'listened' | 'read' | 'downloaded' };
   /** The user has watched, heard or read it: a check mark on the cover. */
   played?: boolean;
-  /** Round buttons on the cover. With a mouse, they show when it is over the tile. */
+  /**
+   * Round buttons on the cover. With a mouse, they show when it is over the
+   * tile. Until then a tap goes through them: a laptop can have a touch screen.
+   */
   quick?: ReactNode;
   /** A button below the tile, such as Request. */
   action?: ReactNode;
@@ -160,7 +163,7 @@ export function PosterTile({
         </span>
       </TitleLink>
       {quick && (
-        <div className="absolute top-1.5 right-1.5 flex gap-1 motion-safe:transition-opacity [@media(hover:hover)]:not-focus-within:not-group-hover/tile:opacity-0">
+        <div className="absolute top-1.5 right-1.5 flex gap-1 motion-safe:transition-opacity [@media(hover:hover)]:not-focus-within:not-group-hover/tile:pointer-events-none [@media(hover:hover)]:not-focus-within:not-group-hover/tile:opacity-0">
           {quick}
         </div>
       )}

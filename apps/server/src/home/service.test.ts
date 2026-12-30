@@ -34,7 +34,7 @@ const NEW = { positionMs: null, durationMs: null, place: null, progress: null, p
 /** A title the user has started; without artwork unless it is given. */
 function started(kind: 'series' | 'movie' | 'book', title: string, artworkUrl: string | null = null) {
   const tile = { ...entry(kind, title, 1).title, artworkUrl };
-  return { ...NEW, title: tile, episode: null, positionMs: 60_000 };
+  return { ...NEW, title: tile, episode: null, canPlay: true, positionMs: 60_000 };
 }
 
 function setup(
@@ -184,6 +184,14 @@ describe('what to pick up again on Home (#614)', () => {
     expect(toContinue).toHaveBeenCalledWith(expect.any(Number), USER);
   });
 
+  it('has no Play for what a media server alone can play', async () => {
+    const items = [{ ...started('movie', 'Nosferatu', '/wide'), canPlay: false }];
+    const { service } = setup({ ...recent, featured }, [], MODULES, () => [], {
+      toContinue: async () => ({ items }),
+    });
+    expect((await service.home(USER)).featured).toMatchObject({ title: 'Nosferatu', play: null });
+  });
+
   it('features the newest title otherwise, with Play if there is something to play', async () => {
     const lookUp = vi.fn(async (titles: readonly { type: 'series' | string; id: string }[]) => ({
       titles: titles.map(({ id }) => ({
@@ -208,5 +216,25 @@ describe('what to pick up again on Home (#614)', () => {
     expect(home.continue).toEqual({ failed: true, items: [] });
     expect(home.featured?.title).toBe('Newest');
     expect(error).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the page when nothing about progress or the featured title loads', async () => {
+    const fail = async () => {
+      throw new Error('no');
+    };
+    const broken = setup(recent, [], MODULES, () => [], { toContinue: fail, lookUp: fail });
+    const home = await broken.service.home(USER);
+    expect(home).toMatchObject({
+      ...{ continue: { failed: true }, featured: { title: 'Newest', play: null } },
+    });
+    expect(home.rows).toHaveLength(1);
+
+    const items = [started('movie', 'Nosferatu', '/wide')];
+    const other = setup({ ...recent, featured: fail }, [], MODULES, () => [], {
+      toContinue: async () => ({ items }),
+    });
+    expect(await other.service.home(USER)).toMatchObject({
+      ...{ continue: { failed: false, items }, featured: { title: 'Newest' } },
+    });
   });
 });

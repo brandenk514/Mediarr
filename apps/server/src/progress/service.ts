@@ -293,10 +293,10 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       const entries = (await store.toContinue(session.userId, types)).slice(0, limit);
       const byId = await tiles(entries);
       return {
-        items: entries.flatMap(({ title, episode, state }) => {
+        items: entries.flatMap(({ title, episode, state, canPlay }) => {
           const tile = byId.get(title.id);
           // Removed between the two queries.
-          return tile === undefined ? [] : [{ title: tile, episode, ...toStateDto(state) }];
+          return tile === undefined ? [] : [{ title: tile, episode, canPlay, ...toStateDto(state) }];
         }),
       };
     },
