@@ -34,6 +34,7 @@ const CONFIG: ServerConfig = {
   loginLockoutBaseSeconds: 60,
   loginLockoutMaxSeconds: 3600,
   backupDir: 'unused-in-tests',
+  conversionDir: 'unused-in-tests',
 };
 
 interface Counter {
@@ -136,6 +137,7 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],
+    conversions: {} as AppDeps['conversions'],
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],

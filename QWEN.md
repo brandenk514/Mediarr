@@ -97,6 +97,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   belongs.
   Read media files with the `read()` of `MediaFileAccess.open()`, and close them
   with its `close()`: both take their turn at the `FsGate`.
+- **Converting (#609)**: `playback/plan.ts` decides how little has to be
+  converted, `ffmpeg-args.ts` turns that into arguments, and `conversions.ts` runs
+  one ffmpeg for each session, outside the job queue. It writes HLS segments from
+  one position on; a viewer who goes elsewhere gets a new session with `replaces`.
+  A session's time is therefore `conversion.startMs` plus that of the `<video>`.
+  Its folder is made in `index.ts`, not in `createApp`, so that tests make none.
 - **Video player (#608)**: `apps/web/src/pages/Watch.tsx` is the player,
   at `/watch/…` over the page it was opened from (`lib/watch.ts`), and
   `lib/video-player.ts` does the work: session, position, and starting over

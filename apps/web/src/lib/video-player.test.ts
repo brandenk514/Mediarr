@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { breakDown, fakePlayback, loaded, NO_PROGRESS, playTo, sessionFixture } from '../test/video';
 import { api, ApiError } from './api';
 import { takeOver } from './now-playing';
+import { loadSegments, playableSegments } from './segment-stream';
 import { UnplayableError } from './unplayable-error';
 import { createVideoPlayer, type VideoPlayer, type VideoState } from './video-player';
 
@@ -13,8 +14,10 @@ vi.mock('./api', async (importOriginal) => ({
     endPlayback: vi.fn(),
     titleProgress: vi.fn(),
     reportProgress: vi.fn(),
+    checkStream: vi.fn(),
   },
 }));
+vi.mock('./segment-stream', () => ({ loadSegments: vi.fn(), playableSegments: vi.fn() }));
 
 const TITLE = { type: 'movie', id: 'm1' } as const;
 const NETWORK = 2;
@@ -52,6 +55,8 @@ beforeEach(() => {
   vi.mocked(api.endPlayback).mockResolvedValue(undefined);
   vi.mocked(api.reportProgress).mockResolvedValue({ applied: true, state: NO_PROGRESS });
   video = document.createElement('video');
+  vi.mocked(playableSegments).mockReturnValue(null);
+  localStorage.clear();
 });
 
 afterEach(async () => {
@@ -207,7 +212,9 @@ describe('saving the position', () => {
       answer(sessionFixture('late'));
       await settle();
       expect(api.startPlayback).toHaveBeenCalledTimes(2);
-      expect(api.endPlayback).toHaveBeenCalledWith(hasSession ? 's1' : 'late');
+      // Nothing goes on for a page that was left.
+      if (hasSession) expect(api.endPlayback).toHaveBeenCalledWith('s1');
+      else expect(vi.mocked(api.startPlayback).mock.lastCall?.[0].replaces).toBe('late');
       loaded(video, 600);
       expect(state.phase).toBe('ready');
       expect(video.currentTime).toBe(120);
@@ -359,6 +366,7 @@ describe('failing', () => {
     await settle();
     loaded(video, 600);
     breakDown(video, DECODE);
+    await settle();
     expect(state.phase).toBe('failed');
     player.seek(90_000);
     await settle();
@@ -387,5 +395,171 @@ describe('closing', () => {
     await settle();
     expect(api.endPlayback).toHaveBeenCalledWith('late');
     expect(video.hasAttribute('src')).toBe(false);
+  });
+});
+
+describe('a title that the server converts', () => {
+  const SEGMENTS = { video: [{ codec: 'h264', maxBitDepth: 8 }], audio: ['aac'] };
+  const detach = vi.fn();
+  /** What the server was asked for last. */
+  const asked = () => vi.mocked(api.startPlayback).mock.lastCall![0];
+  const breakStream = () => vi.mocked(loadSegments).mock.lastCall![3]();
+
+  /** Streams begin 4 seconds before the place that was asked for. */
+  function convert(picture = true) {
+    vi.mocked(playableSegments).mockReturnValue(SEGMENTS);
+    vi.mocked(loadSegments).mockReturnValue(detach);
+    let count = 0;
+    vi.mocked(api.startPlayback).mockImplementation(async ({ positionMs, maxHeight }) => ({
+      ...sessionFixture(`c${++count}`),
+      conversion: { startMs: Math.max(0, (positionMs ?? 0) - 4_000), picture, sound: true },
+      quality: { options: [1080, 720], current: maxHeight ?? 1080 },
+    }));
+  }
+  function buffered(from: number, to: number) {
+    const ranges = { length: 1, start: () => from, end: () => to };
+    Object.defineProperty(video, 'buffered', { value: ranges, configurable: true });
+  }
+
+  it('counts from where the stream begins, and keeps the length of the title', async () => {
+    convert();
+    await open(120_000);
+    expect(asked()).toMatchObject({ positionMs: 120_000, segments: SEGMENTS, maxHeight: null });
+    expect(loadSegments).toHaveBeenCalledWith(video, sessionFixture('c1').streamUrl, 4, expect.any(Function));
+    loaded(video, 12);
+    expect(video.currentTime).toBe(4);
+    playTo(video, 30);
+    expect(state).toMatchObject({ positionMs: 146_000, durationMs: 600_000, isConverted: true });
+  });
+
+  it('moves within what has loaded, and asks for a new stream for other places', async () => {
+    convert();
+    await openAndPlay(120_000);
+    buffered(0, 60);
+    player.skip(10_000);
+    expect(video.currentTime).toBe(14);
+    expect(api.startPlayback).toHaveBeenCalledTimes(1);
+
+    // Several steps are one move, and the time shows it at once.
+    for (let step = 0; step < 10; step += 1) player.skip(10_000);
+    expect(state).toMatchObject({ phase: 'loading', positionMs: 230_000, isPlaying: true });
+    playTo(video, 15);
+    expect(state.positionMs).toBe(230_000);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+    expect(asked()).toMatchObject({ positionMs: 230_000, replaces: 'c1' });
+    loaded(video, 12);
+    expect(state.phase).toBe('ready');
+    expect(video.currentTime).toBe(4);
+    // Told with the request, not beside it.
+    expect(api.endPlayback).not.toHaveBeenCalled();
+
+    player.seek(1_000);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(asked()).toMatchObject({ positionMs: 1_000, replaces: 'c2' });
+  });
+
+  it('starts over when the user went elsewhere before the stream was there', async () => {
+    convert();
+    vi.mocked(api.titleProgress).mockResolvedValue({ ...NO_PROGRESS, positionMs: 0 });
+    const first = { ...(await api.startPlayback({ title: TITLE, formats: [] })), id: 'first' };
+    let answer = (_: typeof first) => {};
+    vi.mocked(api.startPlayback).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await open(0);
+    player.seek(300_000);
+    answer(first);
+    await settle();
+    expect(asked()).toMatchObject({ positionMs: 300_000, replaces: 'first' });
+  });
+
+  it('changes the quality from the same place, and remembers it on this device', async () => {
+    convert();
+    await openAndPlay(120_000);
+    playTo(video, 30);
+    player.setMaxHeight(720);
+    expect(video.paused).toBe(true);
+    await settle();
+    expect(asked()).toMatchObject({ positionMs: 146_000, maxHeight: 720, replaces: 'c1' });
+    expect(state).toMatchObject({ isPlaying: true, quality: { current: 720 } });
+    await player.close();
+    await open();
+    expect(asked().maxHeight).toBe(720);
+  });
+
+  it('takes the best quality of one title for no limit, unless it has to be asked for', async () => {
+    convert();
+    await openAndPlay();
+    player.setMaxHeight(720);
+    await settle();
+    // The server's own choice for this title, which is less than others have.
+    player.setMaxHeight(1080);
+    await settle();
+    expect(asked().maxHeight).toBeNull();
+    expect(localStorage).toHaveLength(0);
+
+    vi.mocked(api.startPlayback).mockResolvedValue({
+      ...sessionFixture('4k'),
+      quality: { options: [2160, 1080], current: 1080 },
+    });
+    player.retry();
+    await settle();
+    player.setMaxHeight(2160);
+    await settle();
+    expect(asked().maxHeight).toBe(2160);
+  });
+
+  it('begins at the beginning of a stream, wherever the browser would', async () => {
+    convert();
+    await open(0);
+    video.currentTime = 50;
+    loaded(video, 60);
+    expect(video.currentTime).toBe(0);
+  });
+
+  it('has everything converted when the browser cannot play what it said it can', async () => {
+    vi.mocked(playableSegments).mockReturnValue(SEGMENTS);
+    await openAndPlay();
+    breakDown(video, DECODE);
+    await settle();
+    expect(asked().segments).toEqual(SEGMENTS);
+    breakDown(video, DECODE);
+    await settle();
+    expect(asked()).toMatchObject({ formats: [], segments: { video: [], audio: [] } });
+    breakDown(video, DECODE);
+    await settle();
+    expect(state.phase).toBe('failed');
+    expect(state.error).toBeInstanceOf(UnplayableError);
+  });
+
+  it('says what the server knows about a stream that breaks', async () => {
+    convert();
+    await openAndPlay();
+    breakStream();
+    await settle();
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+    vi.mocked(api.checkStream).mockRejectedValue(new ApiError(507, { error: 'disk_full' }));
+    breakStream();
+    await settle();
+    expect(state).toMatchObject({ phase: 'failed', error: { status: 507 } });
+    expect(detach).toHaveBeenCalled();
+    expect(api.endPlayback).toHaveBeenCalledWith('c2');
+  });
+
+  it('gives a slow server time', async () => {
+    convert();
+    await open();
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends the conversion when it closes', async () => {
+    convert();
+    await openAndPlay();
+    await player.close();
+    expect(api.endPlayback).toHaveBeenCalledWith('c1');
+    expect(detach).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -24,6 +24,7 @@ import { createApiTrafficMetrics } from '../lib/api-traffic.js';
 import { createRequestLogging } from '../lib/request-logging.js';
 import { createMediaFileAccess } from '../media-files/access.js';
 import { createFsGate } from '../media-files/fs-gate.js';
+import { ConversionError, type Conversion } from './conversions.js';
 import { playbackRoutes } from './routes.js';
 import { createPlaybackService } from './service.js';
 import { createPlaybackSessions } from './sessions.js';
@@ -43,13 +44,33 @@ let base: string;
 let store: SessionStore;
 let lines: string[];
 let allowed: boolean;
+let conversion: Conversion;
 let traffic: ReturnType<typeof createApiTrafficMetrics>;
+
+/** Part of a conversion; as slow as asked, so that a stream of it stays open. */
+function segment(size: number, delayMs = 0) {
+  return {
+    size,
+    modifiedAt: new Date(0),
+    async read(target: Buffer, position: number) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return CONTENT.copy(target, 0, position % CONTENT.length);
+    },
+    close: vi.fn(async () => undefined),
+  };
+}
 
 beforeEach(async () => {
   folder = await realpath(await mkdtemp(join(tmpdir(), 'mediarr-secret-place-')));
   film = join(folder, 'Film.mp4');
   await writeFile(film, CONTENT);
   allowed = true;
+  conversion = {
+    startMs: 0,
+    playlist: async () => '#EXTM3U\n',
+    open: async (name) => (name === '0.m4s' ? segment(CONTENT.length) : null),
+    stop: vi.fn(),
+  };
   lines = [];
   const entries = new Map<string, string>();
   store = {
@@ -103,6 +124,7 @@ beforeEach(async () => {
         reader: { read: async () => ({ details }), details: async () => ({ details }) },
         access,
         sessions,
+        conversions: { start: async () => conversion },
         mayOpenModule,
       }),
       sessions,
@@ -139,10 +161,14 @@ function call(method: string, path: string, cookie?: string, body?: unknown) {
   });
 }
 
-async function start(cookie: string): Promise<{ id: string; streamUrl: string }> {
+async function start(
+  cookie: string,
+  more: object = {},
+): Promise<{ id: string; streamUrl: string }> {
   const res = await call('POST', '/api/v1/playback/sessions', cookie, {
     title: { type: 'movie', id: TITLE },
     formats: [{ container: 'mp4', video: [{ codec: 'h264', maxBitDepth: 8 }], audio: ['aac'] }],
+    ...more,
   });
   expect(res.status).toBe(201);
   return (await res.json()) as { id: string; streamUrl: string };
@@ -338,5 +364,83 @@ describe('what stays behind', () => {
     expect(lines).toHaveLength(2);
     expect(lines.join('')).not.toContain('secret-place');
     expect(traffic.snapshot().totalRequests).toBe(1);
+  });
+});
+
+describe('a stream in segments', () => {
+  /** This client plays H.264 in segments only. */
+  const SEGMENTS = { formats: [], segments: { video: [{ codec: 'h264', maxBitDepth: 8 }], audio: [] } };
+
+  it('delivers the playlist and its files, and nothing else', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie, SEGMENTS);
+    const playlist = await stream(streamUrl, cookie);
+    expect(playlist.headers.get('content-type')).toContain('application/vnd.apple.mpegurl');
+    expect(playlist.headers.get('cache-control')).toBe('private, no-store');
+    expect(await playlist.text()).toBe('#EXTM3U\n');
+    const file = (name: string) => stream(streamUrl.replace('index.m3u8', name), cookie);
+    const segment = await file('0.m4s');
+    expect(segment.headers.get('content-type')).toBe('video/mp4');
+    expect(Buffer.from(await segment.arrayBuffer()).equals(CONTENT)).toBe(true);
+    for (const name of ['1.m4s', '..%2F..%2FFilm.mp4', 'Film.mp4']) {
+      expect((await file(name)).status).toBe(404);
+    }
+    // The file itself is not what this session is about.
+    expect((await stream(streamUrl.replace('hls/index.m3u8', 'x'), cookie)).status).toBe(404);
+  });
+
+  it('is there for the user who started it, for as long as they may see the title', async () => {
+    const anna = await signIn();
+    const { streamUrl } = await start(anna.cookie, SEGMENTS);
+    const ben = await signIn('ben');
+    const urls = [streamUrl, streamUrl.replace('index.m3u8', '0.m4s')];
+    for (const url of urls) {
+      expect((await stream(url, ben.cookie)).status).toBe(404);
+      expect((await fetch(base + url)).status).toBe(401);
+    }
+    allowed = false;
+    for (const url of urls) expect((await stream(url, anna.cookie)).status).toBe(404);
+  });
+
+  it('ends the conversion with the session', async () => {
+    const { cookie } = await signIn();
+    const { id, streamUrl } = await start(cookie, SEGMENTS);
+    await call('DELETE', `/api/v1/playback/sessions/${id}`, cookie);
+    expect(conversion.stop).toHaveBeenCalledOnce();
+    expect((await stream(streamUrl, cookie)).status).toBe(404);
+  });
+
+  it('keeps no more than some of its files open at once', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie, SEGMENTS);
+    const opened: ReturnType<typeof segment>[] = [];
+    conversion.open = async () => {
+      const file = segment(10 ** 12, 5);
+      opened.push(file);
+      return file;
+    };
+    const answers = [];
+    for (let count = 0; count < 7; count += 1) {
+      answers.push(await stream(streamUrl.replace('index.m3u8', '0.m4s'), cookie));
+    }
+    await vi.waitFor(() => expect(opened[0]!.close).toHaveBeenCalledOnce());
+    for (const file of opened.slice(1)) expect(file.close).not.toHaveBeenCalled();
+    await Promise.all(answers.map((answer) => answer.body?.cancel().catch(() => undefined)));
+    await vi.waitFor(() => {
+      for (const file of opened) expect(file.close).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('says why there is no playlist', async () => {
+    const { cookie } = await signIn();
+    const { streamUrl } = await start(cookie, SEGMENTS);
+    conversion.playlist = async () => null;
+    expect((await stream(streamUrl, cookie)).status).toBe(503);
+    conversion.playlist = async () => {
+      throw new ConversionError('disk_full');
+    };
+    const full = await stream(streamUrl, cookie);
+    expect(full.status).toBe(507);
+    expect(await full.json()).toEqual({ error: 'disk_full' });
   });
 });

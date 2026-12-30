@@ -58,6 +58,7 @@ const CONFIG: ServerConfig = {
   loginLockoutBaseSeconds: OPTIONS.lockoutBaseSeconds,
   loginLockoutMaxSeconds: OPTIONS.lockoutMaxSeconds,
   backupDir: 'unused-in-tests',
+  conversionDir: 'unused-in-tests',
 };
 
 /**

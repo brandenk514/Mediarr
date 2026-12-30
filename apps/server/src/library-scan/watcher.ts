@@ -39,6 +39,9 @@ import type { ScanRootFolder } from './store.js';
  * (#647 review). Symlinks to folders are not followed into — a symlinked
  * media mount is a valid root folder (#604), and what is below one is the
  * schedule's to find.
+ *
+ * On macOS a new watch misses what changes in its first moments, so a folder
+ * that just got one is listed once more a little later (see `watchesStartLate`).
  */
 
 /** How long a folder must be quiet before its scan is queued (#647). */
@@ -85,6 +88,13 @@ export interface LibraryFolderWatcherDeps {
   /** Per-module scan-unit rules; absent means the changed folder itself. */
   scanUnits?: Partial<Record<RootFolderModule, ScanUnitRule>>;
   watchDirectory?: DirectoryWatchFactory;
+  /**
+   * Whether a watch may start only after `watchDirectory` returned, so that
+   * the first changes are lost. True for fs.watch on macOS: libuv starts its
+   * FSEvents stream on another thread, from "now", and does not say when it
+   * runs. Linux and Windows watch from the moment the call returns.
+   */
+  watchesStartLate?: boolean;
   quietMs?: number;
 }
 
@@ -212,9 +222,20 @@ interface PathCheckState {
   running: Set<string>;
 }
 
+/** Per root: the folders whose new watch may have started late, each with the
+ * names that were listed when it got its watch and the names that a change
+ * brought since, and the timer of the second listing. */
+interface LateWatches {
+  timer?: NodeJS.Timeout;
+  folders: Map<string, { listed: ReadonlySet<string>; named: Set<string> }>;
+}
+
 export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): LibraryFolderWatcher {
   const quietMs = deps.quietMs ?? QUIET_MS;
   const watchDirectory = deps.watchDirectory ?? systemWatch;
+  const watchesStartLate =
+    deps.watchesStartLate ??
+    (deps.watchDirectory === undefined && process.platform === 'darwin');
 
   /** The roots being watched, by id; a root leaves it when removed or moved. */
   const roots = new Map<string, ScanRootFolder>();
@@ -231,6 +252,8 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   /** Per root id, the change-path checks of the current quiet window
    * (#647 review). */
   const pathChecks = new Map<string, PathCheckState>();
+  /** Per root id, the folders to list once more. */
+  const lateWatches = new Map<string, LateWatches>();
   /** Roots whose watching failed; the next sync retries them. */
   const failedRoots = new Set<string>();
   /** Dirs whose watch is being taken again after a change named the folder
@@ -395,6 +418,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   ): void {
     if (!enabled || closed || exhausted || !isCurrent(root, generation)) return;
     if (filename !== null) {
+      lateWatches.get(root.id)?.folders.get(dir)?.named.add(filename);
       const full = join(dir, filename);
       // A change that names the watched folder itself is the folder's own
       // deletion, rename or making-again — the watch belongs to the folder
@@ -760,6 +784,9 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       // state, and the schedule covers what the watch would have seen.
       return;
     }
+    if (watchesStartLate) {
+      listAgainLater(root, generation, dir, new Set(entries.map((entry) => entry.name)));
+    }
     for (const entry of entries) {
       // Only directories: a symlink is not followed into (see the header),
       // and files get no watch of their own. The skip check carries this
@@ -769,6 +796,56 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       if (!entry.isDirectory()) continue;
       if (isSkippedFolder(root.moduleId, entry.name, depth)) continue;
       await watchTree(root, generation, join(dir, entry.name), depth + 1);
+    }
+  }
+
+  /** Has the folder listed once more after a quiet period without new
+   * watches; by then its own is running. */
+  function listAgainLater(
+    root: ScanRootFolder,
+    generation: number,
+    dir: string,
+    listed: ReadonlySet<string>,
+  ): void {
+    if (!isCurrent(root, generation)) return;
+    const late: LateWatches = lateWatches.get(root.id) ?? { folders: new Map() };
+    lateWatches.set(root.id, late);
+    late.folders.set(dir, { listed, named: new Set() });
+    clearTimeout(late.timer);
+    late.timer = setTimeout(() => {
+      void findMissedChanges(root, generation, late);
+    }, quietMs);
+  }
+
+  /** Reports what appeared in a folder or left it before its watch was
+   * running, as the lost change would have. Above all a new folder: without a
+   * watch of its own it would hide every later change in it too. A file that
+   * only changed in that moment is left to the schedule. */
+  async function findMissedChanges(
+    root: ScanRootFolder,
+    generation: number,
+    late: LateWatches,
+  ): Promise<void> {
+    // A copy: a folder that gets its watch meanwhile waits for the next timer.
+    for (const [dir, folder] of [...late.folders]) {
+      if (!isCurrent(root, generation)) return;
+      let found: ReadonlySet<string>;
+      try {
+        const names = await deps.gate.run(root.path, () =>
+          readdir(dir), // eslint-disable-line security/detect-non-literal-fs-filename -- a watched folder inside a configured root folder
+        );
+        found = new Set(names);
+      } catch {
+        // Gone or unreadable now: the next change or the schedule covers it.
+        found = folder.listed;
+      }
+      // Watched again meanwhile: that watch has a listing of its own coming.
+      if (late.folders.get(dir) !== folder) continue;
+      late.folders.delete(dir);
+      for (const name of new Set([...folder.listed, ...found])) {
+        if (folder.listed.has(name) === found.has(name) || folder.named.has(name)) continue;
+        onEvent(root, generation, dir, name);
+      }
     }
   }
 
@@ -817,6 +894,8 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
       }
     }
     clearPathChecks(root.id);
+    clearTimeout(lateWatches.get(root.id)?.timer);
+    lateWatches.delete(root.id);
   }
 
   function halt(): void {
@@ -827,6 +906,8 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     roots.clear();
     failedRoots.clear();
     pathChecks.clear();
+    for (const late of lateWatches.values()) clearTimeout(late.timer);
+    lateWatches.clear();
     selfRetakes.clear();
   }
 
