@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MusicAlbumDetailDto } from '@mediarr/shared';
 import App from '../App';
@@ -17,6 +17,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     musicLibrary: vi.fn(),
     musicAlbumDetail: vi.fn(),
     movieLibrary: vi.fn(),
+    movieLibraryDetail: vi.fn(),
     wantedGets: vi.fn(),
     startPlayback: vi.fn(),
     keepPlaybackAlive: vi.fn(),
@@ -125,6 +126,23 @@ describe('the music player', () => {
     expect(api.startPlayback).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves the focus in a pop-up that is still loading', async () => {
+    localStorage.setItem(
+      'mediarr.audio',
+      JSON.stringify({ userId: 'u1', list: { type: 'album', id: 'planets' }, itemId: 't1', positionMs: 0 }),
+    );
+    openAt('/movies');
+    await waitFor(() => expect(hasBar()).toBe(true));
+    vi.mocked(api.movieLibraryDetail).mockReturnValue(new Promise(() => {}));
+    act(() => {
+      window.history.pushState(null, '', '/movies/m1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.contains(bar())).toBe(true);
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }));
+  });
+
   it('offers no Play for a track without a file', async () => {
     openAt('/music/albums/planets');
     await screen.findByRole('button', { name: 'Play Planet 1' });
@@ -160,6 +178,44 @@ describe('the music player', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Music player' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'The Planets' })).toBeTruthy();
+  });
+
+  it('does not seek in the next track when the one before was dragged', async () => {
+    const user = openAt('/music/albums/planets');
+    await user.click(await screen.findByRole('button', { name: 'Listen to The Planets' }));
+    await load();
+    const slider = () => within(bar()).getByRole('slider', { name: 'Position', hidden: true });
+    fireEvent.change(slider(), { target: { value: '150' } });
+    expect(slider().getAttribute('aria-valuetext')).toBe('2:30 of 3:20');
+    await user.click(inBar('Next track'));
+    await load();
+    expect(inBar('Open the player, Planet 3')).toBeTruthy();
+    // Longer than the slider waits.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(playing()!.currentTime).toBe(0);
+    expect(slider().getAttribute('aria-valuetext')).toBe('0:00 of 3:20');
+  });
+
+  it('scrolls the list to the current track, and not the player around it', async () => {
+    // The list shows 0 to 100, and the third row is below that.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = this.matches('dialog li:last-child') ? 260 : 0;
+      return new DOMRect(0, top, 100, this.matches('li') ? 40 : 100);
+    });
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const user = openAt('/music/albums/planets');
+      await user.click(await screen.findByRole('button', { name: 'Play Planet 3' }));
+      await load();
+      await user.click(inBar('Open the player, Planet 3'));
+      const large = screen.getByRole('dialog', { name: 'Music player' });
+      expect(within(large).getByRole('list').scrollTop).toBe(200);
+      expect(large.scrollTop).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
   });
 
   it('comes back after a reload, paused at the same place', async () => {

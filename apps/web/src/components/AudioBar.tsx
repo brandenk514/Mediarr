@@ -23,11 +23,28 @@ export function audioNotice(t: TFunction, state: AudioState): string | null {
   return null;
 }
 
+/** Give it the item's id as its `key`: a seek must not end up in the next one. */
+function BarPosition({ state, player }: { state: AudioState; player: AudioPlayer }) {
+  const durationMs = state.durationMs ?? 0;
+  const { shownMs, moveTo } = useSeek(state.positionMs, durationMs, player.seek);
+  return (
+    <>
+      <div className="flex min-w-0 flex-[1.4] items-center gap-3 text-[15px] text-ink-soft tabular-nums max-sm:hidden">
+        <span aria-hidden="true">{clockText(shownMs)}</span>
+        <SeekSlider positionMs={shownMs} durationMs={durationMs} onMove={moveTo} className="flex-1" />
+        <span aria-hidden="true">{clockText(durationMs)}</span>
+      </div>
+      {/* A phone has no room for the slider, which is in the large player. */}
+      <span className="absolute inset-x-0 top-0 sm:hidden">
+        <ProgressTrack percent={durationMs === 0 ? 0 : (shownMs / durationMs) * 100} />
+      </span>
+    </>
+  );
+}
+
 function Bar({ state, player, open }: { state: AudioState; player: AudioPlayer; open: () => void }) {
   const { t } = useTranslation();
   const { list, index, isPlaying } = state;
-  const durationMs = state.durationMs ?? 0;
-  const { shownMs, moveTo } = useSeek(state.positionMs, durationMs, player.seek);
   const item = list?.items[index]; // eslint-disable-line security/detect-object-injection -- a number of our own
   if (!list || !item) return null;
   const notice = audioNotice(t, state);
@@ -84,11 +101,7 @@ function Bar({ state, player, open }: { state: AudioState; player: AudioPlayer; 
           <NextIcon />
         </IconButton>
       </div>
-      <div className="flex min-w-0 flex-[1.4] items-center gap-3 text-[15px] text-ink-soft tabular-nums max-sm:hidden">
-        <span aria-hidden="true">{clockText(shownMs)}</span>
-        <SeekSlider positionMs={shownMs} durationMs={durationMs} onMove={moveTo} className="flex-1" />
-        <span aria-hidden="true">{clockText(durationMs)}</span>
-      </div>
+      <BarPosition key={item.title.id} state={state} player={player} />
       <IconButton
         label={t('listen.stop')}
         onClick={(event) => {
@@ -100,10 +113,6 @@ function Bar({ state, player, open }: { state: AudioState; player: AudioPlayer; 
       >
         <CloseIcon />
       </IconButton>
-      {/* A phone has no room for the slider, which is in the large player. */}
-      <span className="absolute inset-x-0 top-0 sm:hidden">
-        <ProgressTrack percent={durationMs === 0 ? 0 : (shownMs / durationMs) * 100} />
-      </span>
     </section>
   );
 }

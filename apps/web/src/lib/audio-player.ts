@@ -93,6 +93,14 @@ const BROKEN_FILE_CODES = new Set([
   'file_unreadable',
   'format_not_supported',
   'conversion_failed',
+]);
+
+/**
+ * One file, or a whole drive. The first is all that people who are no admins are
+ * told; without its drive, an admin is told that each file is not there.
+ */
+const UNREACHABLE_CODES = new Set([
+  'file_unreachable',
   'file_outside_root_folder',
   'file_not_found',
   'not_a_file',
@@ -105,9 +113,8 @@ function isAboutFile(error: unknown): boolean {
   return error instanceof ApiError && BROKEN_FILE_CODES.has(errorCode(error) ?? '');
 }
 
-/** All that people who are no admins are told: one file, or a whole drive. */
 const isUnreachable = (error: unknown) =>
-  error instanceof ApiError && errorCode(error) === 'file_unreachable';
+  error instanceof ApiError && UNREACHABLE_CODES.has(errorCode(error) ?? '');
 
 function shuffled(numbers: number[]): number[] {
   const result = [...numbers];
@@ -150,7 +157,8 @@ export function createAudioPlayer(): AudioPlayer {
   /** The items in the order they play in. */
   let order: number[] = [];
   let isUnlocked = false;
-  let unreachableInARow = 0;
+  /** Ids of the items just skipped because their files can't be reached. */
+  let unreachableInARow: string[] = [];
   /** The next item could not be loaded ahead, so it has to wait for its turn. */
   let cannotLoadAhead = false;
 
@@ -199,6 +207,12 @@ export function createAudioPlayer(): AudioPlayer {
     }
   }
 
+  /** The video player may have changed it. */
+  function takeStoredVolume(): void {
+    state = { ...state, volume: storedVolume() };
+    applyVolume();
+  }
+
   function unload(slot: Slot): void {
     // The promise is about a position to save, which tracks don't have.
     void slot.player?.close();
@@ -237,7 +251,7 @@ export function createAudioPlayer(): AudioPlayer {
       error: null,
     });
     if (next.phase === 'ready' && next.isPlaying && (next.positionMs ?? 0) > 0) {
-      unreachableInARow = 0;
+      unreachableInARow = [];
       loadAhead();
     }
   }
@@ -272,11 +286,24 @@ export function createAudioPlayer(): AudioPlayer {
     });
   }
 
+  /** Whether to go on without the current item, whose file can't be reached. */
+  function canSkipUnreachable(): boolean {
+    const id = itemAt(state.index)?.title.id;
+    if (id !== undefined && unreachableInARow.length + 1 < MOST_UNREACHABLE) {
+      unreachableInARow.push(id);
+      return true;
+    }
+    // It is the drive, so nothing is wrong with those that were skipped.
+    const broken = new Set(state.broken);
+    for (const skipped of unreachableInARow) broken.delete(skipped);
+    unreachableInARow = [];
+    change({ broken });
+    return false;
+  }
+
   function onFailed(error: unknown, wasPlaying: boolean): void {
     const { player } = now;
-    const isAway = isUnreachable(error);
-    if (isAway) unreachableInARow += 1;
-    const canSkip = isAway ? unreachableInARow < MOST_UNREACHABLE : isAboutFile(error);
+    const canSkip = isUnreachable(error) ? canSkipUnreachable() : isAboutFile(error);
     if (canSkip) markBroken(state.index);
     const next = canSkip ? following() : null;
     if (next === null) {
@@ -338,12 +365,13 @@ export function createAudioPlayer(): AudioPlayer {
   function play(): void {
     const item = itemAt(state.index);
     if (item === undefined) return;
+    takeStoredVolume();
     if (now.player !== null) {
       now.player.play();
       return;
     }
     unlock();
-    unreachableInARow = 0;
+    unreachableInARow = [];
     const broken = new Set(state.broken);
     broken.delete(item.title.id);
     change({ broken });
@@ -356,7 +384,11 @@ export function createAudioPlayer(): AudioPlayer {
 
   function seek(positionMs: number): void {
     if (now.player !== null) now.player.seek(positionMs);
-    else change({ positionMs: Math.min(Math.max(positionMs, 0), state.durationMs ?? Infinity) });
+    else {
+      const target = Math.min(Math.max(positionMs, 0), state.durationMs ?? Infinity);
+      // The server takes whole numbers only, and a lock screen sends others.
+      change({ positionMs: Math.round(target) });
+    }
   }
 
   applyVolume();
@@ -373,12 +405,11 @@ export function createAudioPlayer(): AudioPlayer {
       const id = first === undefined ? undefined : list.items[first]?.title.id; // eslint-disable-line security/detect-object-injection -- a number of our own
       if (first === undefined || id === undefined) return;
       unlock();
-      unreachableInARow = 0;
+      unreachableInARow = [];
       const known = state.list?.id === list.id ? [...state.broken] : [];
       const broken = new Set(known.filter((other) => other !== id));
-      // The video player may have changed it.
-      state = { ...state, list, index: first, broken, volume: storedVolume() };
-      applyVolume();
+      state = { ...state, list, index: first, broken };
+      takeStoredVolume();
       setOrder(first);
       // It may belong to the list before.
       unload(ahead);

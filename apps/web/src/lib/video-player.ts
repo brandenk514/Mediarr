@@ -428,6 +428,7 @@ export function createVideoPlayer(
   }
 
   function play(): void {
+    takeOver(pause);
     change({ isPlaying: true });
     if (state.phase === 'ready') startVideo();
   }
@@ -565,6 +566,8 @@ export function createVideoPlayer(
   ];
   for (const [target, type, listener] of listeners) target.addEventListener(type, listener);
   const saveTimer = window.setInterval(() => void save(), SAVE_EVERY_MS);
+  // Before it has loaded: a video that starts in the meantime has to stop it.
+  if (title.type === 'track' && state.isPlaying) takeOver(pause);
   void open();
 
   function retry(): void {

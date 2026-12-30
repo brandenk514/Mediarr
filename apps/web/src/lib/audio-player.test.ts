@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from './api';
 import { createAudioPlayer, type AudioList, type AudioPlayer } from './audio-player';
+import { storeVolume } from './device-volume';
 import { takeOver } from './now-playing';
 import { breakDown, fakePlayback, loaded, playTo, sessionFixture } from '../test/video';
 
@@ -218,6 +219,34 @@ describe('createAudioPlayer', () => {
     await settle();
     expect(player.getState().phase).toBe('failed');
     expect(started()).toEqual(['t0', 't1']);
+    // It is the drive: nothing is wrong with the one that was skipped.
+    expect(player.getState().broken.size).toBe(0);
+  });
+
+  it.each(['file_not_found', 'file_not_readable', 'file_io_error', 'file_outside_root_folder'])(
+    'does the same for an admin, who is told %s',
+    async (code) => {
+      for (const id of ['t0', 't1', 't2', 't3']) refuse(id, code, 503);
+      player.start(albumOf(true, true, true, true));
+      await settle();
+      await settle();
+      expect(player.getState().phase).toBe('failed');
+      expect(started()).toEqual(['t0', 't1']);
+      expect(player.getState().broken.size).toBe(0);
+    },
+  );
+
+  it('skips and marks a single file that cannot be reached', async () => {
+    refuse('t0', 'file_not_found', 503);
+    refuse('t2', 'file_not_found', 503);
+    player.start(albumOf(true, true, true, true));
+    await load('t1');
+    // This one plays, so the next failure is not the second in a row.
+    playTo(element('t1')!, 50);
+    player.next();
+    await load('t3');
+    expect(current()).toBe('t3');
+    expect([...player.getState().broken]).toEqual(['t0', 't2']);
   });
 
   it('plays every track once when shuffled, the chosen one first', async () => {
@@ -264,6 +293,59 @@ describe('createAudioPlayer', () => {
     await load('t0');
     takeOver(() => undefined);
     expect(player.getState().isPlaying).toBe(false);
+  });
+
+  it('does not start after all when something else started while it loaded', async () => {
+    player.start(albumOf(true));
+    await settle();
+    const pauseVideo = vi.fn();
+    takeOver(pauseVideo);
+    expect(player.getState().isPlaying).toBe(false);
+    await load('t0');
+    expect(element('t0')!.paused).toBe(true);
+    expect(pauseVideo).not.toHaveBeenCalled();
+  });
+
+  it('goes on as loud as the video player was left', async () => {
+    player.start(albumOf(true, true));
+    await load('t0');
+    player.pause();
+    storeVolume({ level: 0.2, isMuted: false });
+    player.play();
+    expect(player.getState().volume).toEqual({ level: 0.2, isMuted: false });
+    expect(elements.map(({ volume }) => volume)).toEqual([0.2, 0.2]);
+
+    // Also when nothing is loaded.
+    player.pause();
+    player.next();
+    storeVolume({ level: 0.4, isMuted: true });
+    player.play();
+    expect(player.getState().volume).toEqual({ level: 0.4, isMuted: true });
+    expect(elements.map(({ muted }) => muted)).toEqual([true, true]);
+  });
+
+  it('keeps its volume when the browser stores nothing', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage is off', 'SecurityError');
+    });
+    player.start(albumOf(true));
+    await load('t0');
+    player.setVolume({ level: 0.3, isMuted: false });
+    player.pause();
+    player.play();
+    expect(player.getState().volume.level).toBe(0.3);
+    setItem.mockRestore();
+    player.setVolume({ level: 1, isMuted: false });
+  });
+
+  it('asks the server for a whole number of milliseconds', async () => {
+    const settings = { positionMs: 0, durationMs: 200_000, isShuffled: false, isRepeating: false };
+    player.restore(albumOf(true), 0, settings);
+    // As a lock screen sends it.
+    player.seek(61_234.5);
+    player.play();
+    await settle();
+    expect(vi.mocked(api.startPlayback).mock.calls[0]![0].positionMs).toBe(61_235);
   });
 
   it('shows what was there before, and asks the server only on Play', async () => {

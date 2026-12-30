@@ -78,6 +78,19 @@ function VolumeControl({ volume, player }: { volume: Volume; player: AudioPlayer
   );
 }
 
+/**
+ * Scrolls the list to the row. `scrollIntoView` would scroll the whole player as
+ * well, and take the controls out of view.
+ */
+function showInList(row: HTMLElement): void {
+  const list = row.parentElement;
+  if (list === null) return;
+  const { top, bottom } = row.getBoundingClientRect();
+  const box = list.getBoundingClientRect();
+  if (top < box.top) list.scrollTop -= box.top - top;
+  else if (bottom > box.bottom) list.scrollTop += bottom - box.bottom;
+}
+
 function ItemRow({
   item,
   isCurrent,
@@ -92,7 +105,7 @@ function ItemRow({
   const { t } = useTranslation();
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (isCurrent) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (isCurrent && rowRef.current) showInList(rowRef.current);
   }, [isCurrent]);
   const { number, name, durationMs, canPlay, title } = item;
   return (
@@ -235,7 +248,8 @@ export function AudioFull({ onClose }: { onClose: () => void }) {
           <h2 className="mb-2.5 text-[22px] leading-tight font-bold tracking-[-0.015em] wrap-anywhere">
             {list.name}
           </h2>
-          <ul>
+          {/* Beside the controls it scrolls by itself; below them, with the player. */}
+          <ul className="lg:max-h-[max(16rem,calc(100dvh-12rem))] lg:overflow-y-auto">
             {list.items.map((each, index) => (
               <ItemRow
                 key={each.title.id}
