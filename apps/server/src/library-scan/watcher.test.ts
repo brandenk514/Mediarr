@@ -6,7 +6,7 @@
  */
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { RootFolderModule } from '@mediarr/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FsGate } from '../media-files/fs-gate.js';
@@ -594,6 +594,60 @@ describe('createLibraryFolderWatcher (#647)', () => {
     h.watches.get(join(dir, 'Show'))?.emit('e02.mkv');
     await settle();
     expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+  });
+
+  it('takes the watch again when a change names the root folder itself', async () => {
+    // The shape Linux's inotify reports for the deletion of a watched
+    // directory: a change that names the folder itself, arriving while the
+    // watch is still alive to report it. The folder is deleted and made
+    // again under the same path — and a made-again folder can keep the
+    // device and inode of the one that is gone, which is why the event,
+    // not the identity the reconcile compares, has to be the sign (#647
+    // review): the watch that is gone must not be the watch that stays.
+    const dir = await tempTree();
+    const own = basename(dir);
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    expect(h.watches.has(dir)).toBe(true);
+    // The folder is gone and made again, and the change it made arrives
+    // named by the folder's own name — the real watch's report.
+    await rm(dir, { recursive: true });
+    await mkdir(dir);
+    h.watches.get(dir)?.emit(own);
+    await settle();
+    // The watch that belonged to the folder that is gone stopped, and the
+    // folder that is there now is watched — whatever device and inode the
+    // made-again folder kept (#647 review).
+    expect(h.closedDirs).toContain(dir);
+    expect(h.watches.has(dir)).toBe(true);
+    // Changes below the folder that is there now reach the scanner.
+    await mkdir(join(dir, 'Show'));
+    h.watches.get(dir)?.emit('Show');
+    await settle();
+    h.watches.get(join(dir, 'Show'))?.emit('e01.mkv');
+    await settle();
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Show');
+  });
+
+  it('keeps a child of the folder’s own name a child, not the folder itself', async () => {
+    // A change that names the folder's own name is not always the folder
+    // itself: a child may carry the name. The child is there, so the event
+    // is the child's change, and the folder's own watch stands (#647
+    // review) — a re-take on every such event would stop and re-open the
+    // watching for nothing.
+    const dir = await tempTree();
+    const own = basename(dir);
+    await mkdir(join(dir, own));
+    const h = await harness();
+    h.setRoots([{ id: ROOT_ID, moduleId: 'tv', path: dir }]);
+    await h.watcher.setEnabled(true);
+    expect(h.watches.has(dir)).toBe(true);
+    expect(h.watches.has(join(dir, own))).toBe(true);
+    h.watches.get(dir)?.emit(own);
+    await settle();
+    expect(h.closedDirs).not.toContain(dir);
+    expect(h.watches.has(dir)).toBe(true);
   });
 
   it('forgets the scans it had not queued yet when it closes', async () => {

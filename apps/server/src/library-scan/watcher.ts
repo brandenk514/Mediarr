@@ -114,6 +114,12 @@ function relativeTo(rootPath: string, dir: string): string {
   return dir === rootPath ? '' : dir.slice(rootPath.length + 1);
 }
 
+/** The name a path's last segment carries — a folder's own name in the
+ * change that names the folder itself (#647 review). */
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
 /** The fs.watch the watcher uses unless the tests supply one. */
 function systemWatch(
   dir: string,
@@ -224,6 +230,10 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
   const pathChecks = new Map<string, PathCheckState>();
   /** Roots whose watching failed; the next sync retries them. */
   const failedRoots = new Set<string>();
+  /** Dirs whose watch is being taken again after a change named the folder
+   * itself (#647 review): one re-take per folder at a time, so the several
+   * events one deletion makes do not each close and re-open the watch. */
+  const selfRetakes = new Set<string>();
 
   let enabled = false;
   let closed = false;
@@ -379,6 +389,17 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     if (!enabled || closed || exhausted || !isCurrent(root, generation)) return;
     if (filename !== null) {
       const full = join(dir, filename);
+      // A change that names the watched folder itself is the folder's own
+      // deletion, rename or making-again — the watch belongs to the folder
+      // that is there now, and a folder made again can keep the device and
+      // inode of the one that is gone, which is invisible to the identity
+      // the reconcile compares. Linux reports the deletion of a watched
+      // directory this way, while the watch is still alive to report it
+      // (#647 review). The watch is taken again on the folder that is there
+      // now; a child of the same name is told apart by its being there.
+      if (filename === baseName(dir)) {
+        retakeFolderWatch(root, generation, dir, full);
+      }
       // Every named change gets its folder checked at once: a folder that
       // appeared is watched before the first file lands in it, so a copy
       // that is still running feeds the debounce its own quiet (#647) — and
@@ -614,6 +635,73 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     }
   }
 
+  /** Takes the watch of a folder again after a change named the folder
+   * itself: the watch that was running belongs to the folder that is gone
+   * (#647 review). A folder deleted and made again can keep the device and
+   * inode of the one that is gone — on Linux the made-again folder often
+   * does — and then the identity the reconcile compares says the watch is
+   * fine while the watch stopped with the folder that is gone. The event is
+   * the sign: it arrives while the watch is still alive to report it. The
+   * watch is dropped and taken again on the folder that is there now; a
+   * folder that is gone is left to the next reconcile and the changes that
+   * name it. One re-take runs per folder at a time: the events one deletion
+   * makes do not each close and re-open the watch. */
+  function retakeFolderWatch(
+    root: ScanRootFolder,
+    generation: number,
+    dir: string,
+    namedPath: string,
+  ): void {
+    if (selfRetakes.has(dir)) return;
+    selfRetakes.add(dir);
+    void (async () => {
+      try {
+        if (!isCurrent(root, generation)) return;
+        // A child carrying the folder's own name is told apart by its
+        // being there: the event is the child's change, and the folder
+        // itself stands.
+        try {
+          await deps.gate.run(root.path, () =>
+            lstat(namedPath), // eslint-disable-line security/detect-non-literal-fs-filename -- a path a change was named at, inside a configured root folder
+          );
+          return;
+        } catch {
+          // The named path is not a child of the folder: the event named
+          // the folder itself.
+        }
+        if (!isCurrent(root, generation)) return;
+        let stats: Stats;
+        try {
+          stats = await deps.gate.run(root.path, () =>
+            lstat(dir), // eslint-disable-line security/detect-non-literal-fs-filename -- a configured root folder or a directory found below it
+          );
+        } catch {
+          // Gone before the re-take, or the drive did not answer: the
+          // watch belonged to the folder that changed either way, and it
+          // stops — the next reconcile and the changes that name the
+          // folder take the folder that is there again (#647 review).
+          dropWatchesUnder(dir);
+          return;
+        }
+        // The watch that belonged to the folder that is gone stops here,
+        // and the folder that is there now gets one of its own (#647
+        // review): the one below it with it, whatever it is now.
+        dropWatchesUnder(dir);
+        if (!stats.isDirectory()) return;
+        const relative = relativeTo(root.path, dir);
+        const depth = relative === '' ? 0 : relative.split('/').length;
+        try {
+          await watchTree(root, generation, dir, depth, identityOf(stats));
+        } catch {
+          // The folder went away while it was being taken again: it is
+          // dropped, and the next reconcile retries it.
+        }
+      } finally {
+        selfRetakes.delete(dir);
+      }
+    })();
+  }
+
   /** Watches `dir` and everything below it, one gate turn per listing. The
    * identity is the folder's device and inode, taken with the listing when
    * it is not known yet: the watch belongs to the folder that is there now
@@ -728,6 +816,7 @@ export function createLibraryFolderWatcher(deps: LibraryFolderWatcherDeps): Libr
     roots.clear();
     failedRoots.clear();
     pathChecks.clear();
+    selfRetakes.clear();
   }
 
   /** Whether a configured root's watch no longer belongs to the folder that
