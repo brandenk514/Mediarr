@@ -13,7 +13,7 @@ import {
   type BooksMetadataProvider,
 } from '../metadata/types.js';
 import { parseBookFormat, parseBookPath, parseBookQuality } from './filename.js';
-import { foldAuthorName, type BookIdentifyStore } from './identify-store.js';
+import { foldAuthorName, turnPlacedName, type BookIdentifyStore } from './identify-store.js';
 import { resolveByTitle } from './link.js';
 import type { BookRow } from './store.js';
 
@@ -593,8 +593,12 @@ async function identifyWith(
   const authorName = identity.authors[0] ?? null;
   const searchedHits: BookMetadataSearchHit[] = [];
   if (authorName !== null) {
+    // The search asks for the author turned around (#713 review, point 2):
+    // "Herbert, Frank" is sent as "Frank Herbert" — a quoted phrase the
+    // index reads in the other order may find nothing, and the turned
+    // name does not depend on that.
     const search = await providerCall(() =>
-      provider.searchBooks(searchQuery(title, authorName)),
+      provider.searchBooks(searchQuery(title, turnPlacedName(authorName))),
     );
     if ('waiting' in search) {
       return { outcome: 'waiting', reason: search.waiting };
@@ -641,9 +645,14 @@ async function identifyWith(
           ].slice(0, MAX_CANDIDATES),
         };
       }
+      // The author the row is born under is the search result's own name
+      // (#713 review, point 2): the file may claim "Herbert, Frank", and a
+      // row saved as such is a name no lookup of its own finds.
+      const hitAuthor =
+        hit.authorNames.find((name) => foldAuthorName(name) === foldedAuthor) ?? authorName;
       const settled = await createAuthorAndBook(
         store,
-        authorName,
+        hitAuthor,
         null,
         hit.title,
         // The work's year, never the file's claim (#643 review) — a hit

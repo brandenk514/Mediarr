@@ -221,32 +221,51 @@ function findInfoValue(text: string, keyword: string, from: number): string | nu
 }
 
 /**
- * The object number the trailer's `/Info` names, or null (#643 review):
- * `/Title` is also the key of a bookmark's dictionary, so a window full
- * of bookmarks must not name the title — only the object the trailer
- * points at is read. The last `trailer` in the window wins: an
- * incremental update rewrites the trailer, and its `/Info` is the
- * current one. A PDF that carries its cross-reference as a stream has no
- * trailer keyword and answers null — its /Info then goes unread, and the
- * XMP packet, if any, speaks.
+ * The object number the last trailer naming `/Info` gives, or null
+ * (#643 review): `/Title` is also the key of a bookmark's dictionary, so
+ * a window full of bookmarks must not name the title — only the object a
+ * trailer points at is read. The walk goes back from the window's end
+ * (#713 review, point 3): the trailer that names `/Info` last is the
+ * current one — an incremental update rewrites it at the end — but a
+ * linearized PDF's file-end trailer names none while the one at the
+ * file's start does, and a file within one scan window is the same text
+ * in both. Every trailer's region is read once, backwards, each capped
+ * by the trailer after it: one pass whatever the window holds. A PDF
+ * that carries its cross-reference as a stream has no trailer keyword
+ * and answers null — its /Info then goes unread, and the XMP packet, if
+ * any, speaks.
  */
 const INFO_REF = /\/Info\s+(\d{1,10})\s+0\s+R/;
 
 function trailerInfoObject(text: string): number | null {
-  const at = text.lastIndexOf('trailer');
-  if (at === -1) {
-    return null;
+  let from = text.length;
+  let ceiling = text.length;
+  for (;;) {
+    const at = text.lastIndexOf('trailer', from);
+    if (at === -1) {
+      return null;
+    }
+    const startxref = text.indexOf('startxref', at + 'trailer'.length);
+    // The region runs from the trailer to the cross-reference pointer — or
+    // to the trailer after it, so the walk stays one pass when a window is
+    // full of the keyword and names nothing.
+    const stop = Math.min(startxref === -1 ? text.length : startxref, ceiling);
+    if (stop > at) {
+      const match = INFO_REF.exec(text.slice(at, stop));
+      if (match !== null) {
+        const objectNum = Number(match[1]);
+        return Number.isSafeInteger(objectNum) ? objectNum : null;
+      }
+    }
+    if (at === 0) {
+      // The window's first trailer, and it names no /Info. (lastIndexOf's
+      // position is inclusive and never negative: at - 1 skips the trailer
+      // just read without ever asking for a position before the text.)
+      return null;
+    }
+    ceiling = at;
+    from = at - 1;
   }
-  const startxref = text.indexOf('startxref', at + 'trailer'.length);
-  const stop = startxref === -1 ? text.length : startxref;
-  // The region runs from the last trailer to the cross-reference pointer:
-  // small in every real file, and one pass whatever damage follows it.
-  const match = INFO_REF.exec(text.slice(at, stop));
-  if (match === null) {
-    return null;
-  }
-  const objectNum = Number(match[1]);
-  return Number.isSafeInteger(objectNum) ? objectNum : null;
 }
 
 /** An /Info dictionary is small; the object scan caps its regions with it. */

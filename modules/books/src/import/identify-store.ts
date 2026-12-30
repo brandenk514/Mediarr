@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { foldTitle } from '@mediarr/shared';
 import { createBooksAddStore } from '../add-store.js';
 import {
   createBooksImportStore,
@@ -84,23 +85,36 @@ export interface BookIdentifyStore {
 }
 
 /**
- * An author name folded to its identity (#643 review): lowercased, dots
- * turned into spaces, whitespace collapsed, and a "Last, First" spelling
- * turned around — "J.R.R. Tolkien", "J. R. R. Tolkien" and "Tolkien,
- * J.R.R." all fold to "j r r tolkien". Exported for the tests: the fold
- * is the rule, and the rule is tested on its own.
+ * A "Last, First" spelling turned around, the rest of the name untouched
+ * (#713 review, point 2): the search asks OpenLibrary for "Frank Herbert"
+ * rather than "Herbert, Frank" — a quoted phrase the index reads in the
+ * other order may find nothing, and the turned-around name does not
+ * depend on that. A comma with nothing on one side is no placement, and
+ * the name stays as written.
+ */
+export function turnPlacedName(name: string): string {
+  const trimmed = name.trim();
+  const comma = trimmed.indexOf(',');
+  if (comma === -1) {
+    return trimmed;
+  }
+  const last = trimmed.slice(0, comma).trim();
+  const first = trimmed.slice(comma + 1).trim();
+  return last !== '' && first !== '' ? `${first} ${last}` : trimmed;
+}
+
+/**
+ * An author name folded to its identity (#643 review, extended by #713
+ * review, point 1): a "Last, First" spelling turned around and then folded
+ * with the title fold — "J.R.R. Tolkien", "J. R. R. Tolkien" and
+ * "Tolkien, J.R.R." all fold to "j r r tolkien", and the accents,
+ * apostrophes and hyphens the title fold evened out go the same way here:
+ * "Gabriel García Márquez" is "Gabriel Garcia Marquez", "Tim O'Brien" is
+ * "Tim O'Brien", and "Jean-Paul Sartre" is "Jean Paul Sartre". Exported
+ * for the tests: the fold is the rule, and the rule is tested on its own.
  */
 export function foldAuthorName(name: string): string {
-  const spaced = name.replaceAll('.', ' ').replaceAll(/\s+/g, ' ').trim();
-  const comma = spaced.indexOf(',');
-  if (comma !== -1) {
-    const last = spaced.slice(0, comma).trim();
-    const first = spaced.slice(comma + 1).trim();
-    if (last !== '' && first !== '') {
-      return `${first} ${last}`.toLowerCase();
-    }
-  }
-  return spaced.toLowerCase();
+  return foldTitle(turnPlacedName(name));
 }
 
 export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {

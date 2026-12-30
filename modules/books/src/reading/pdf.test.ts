@@ -67,13 +67,16 @@ describe('parsePdfDetails', () => {
   });
 
   it('reads the /Info from the head window when the tail names none', () => {
-    // The linearized PDF (#707 second review, point 4): saved for fast web
-    // view, the /Info-naming trailer sits at the file's START. The tail's
-    // cross-reference names no /Info — the head window's trailer gets the
-    // turn, and the title is read instead of falling to the path's name.
-    const head = `${PDF}${infoObject(info('Dune', 'Frank Herbert'))}${TRAILER}`;
-    const tail = 'xref stream data\ntrailer\n<< /Size 2 >>\nstartxref\n0\n%%EOF\n';
-    expect(parsePdfDetails(window(head), window(tail))).toEqual({
+    // The linearized PDF (#707 second review, point 4, and #713 review,
+    // point 3): saved for fast web view, the /Info-naming trailer sits at
+    // the file's START and the file-end trailer names none. A file within
+    // one scan window is the same text in both windows — reading the
+    // window's last trailer alone missed the title on every small file,
+    // and the walk back to the trailer that names /Info is what answers.
+    const whole =
+      `${PDF}${infoObject(info('Dune', 'Frank Herbert'))}${TRAILER}` +
+      'xref\ntrailer\n<< /Size 2 >>\nstartxref\n0\n%%EOF\n';
+    expect(parsePdfDetails(window(whole), window(whole))).toEqual({
       title: 'Dune',
       author: 'Frank Herbert',
     });
@@ -285,6 +288,18 @@ describe('parsePdfDetails', () => {
     // walked the window once per start position. The hand scan is one pass.
     const tag = '<dc:title ';
     const noise = `${PDF}${tag.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / tag.length))}`;
+    const started = Date.now();
+    const details = parsePdfDetails(window(noise), window(noise));
+    const elapsed = Date.now() - started;
+    expect(details).toEqual({ title: null, author: null });
+    expect(elapsed).toBeLessThan(5000);
+  }, 30_000);
+
+  it('walks a 512KB window full of trailer keywords in one pass', () => {
+    // The backward walk (#713 review, point 3) reads every trailer's
+    // region once, each capped by the trailer after it: a window that
+    // names no /Info is bounded work whatever the keyword count.
+    const noise = `${PDF}${'trailer\n'.repeat(Math.floor(MAX_PDF_SCAN_WINDOW_BYTES / 8))}`;
     const started = Date.now();
     const details = parsePdfDetails(window(noise), window(noise));
     const elapsed = Date.now() - started;

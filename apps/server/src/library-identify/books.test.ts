@@ -30,7 +30,6 @@ import { schema } from '@mediarr/db';
 import {
   BooksMetadataError,
   createBookIdentifyStore,
-  foldAuthorName,
   identifyBookFile,
   MAX_PDF_SCAN_WINDOW_BYTES,
   type BookFileDetails,
@@ -102,6 +101,39 @@ const CATALOG: readonly CatalogEdition[] = [
     authorName: 'William Gibson',
     publishDate: '1984',
   },
+  // The three names #713 review, point 1 named: an accent, a curly
+  // apostrophe and a hyphen the files spell without — the provider's data
+  // carries the real spellings.
+  {
+    editionKey: 'OL66666M',
+    title: 'One Hundred Years of Solitude',
+    workKey: 'OL66666W',
+    isbn13: null,
+    isbn10: null,
+    authorKey: 'OL66666A',
+    authorName: 'Gabriel García Márquez',
+    publishDate: '1967',
+  },
+  {
+    editionKey: 'OL77777M',
+    title: 'The Things They Carried',
+    workKey: 'OL77777W',
+    isbn13: null,
+    isbn10: null,
+    authorKey: 'OL77777A',
+    authorName: 'Tim O’Brien',
+    publishDate: '1990',
+  },
+  {
+    editionKey: 'OL88888M',
+    title: 'Nausea',
+    workKey: 'OL88888W',
+    isbn13: null,
+    isbn10: null,
+    authorKey: 'OL88888A',
+    authorName: 'Jean-Paul Sartre',
+    publishDate: '1964',
+  },
 ];
 
 function editionByIsbn(isbn: string): CatalogEdition | undefined {
@@ -126,11 +158,13 @@ function toEditionMetadata(row: CatalogEdition): BookEditionMetadata {
  * The stand-in OpenLibrary (#643): the catalog's books, answered the way the
  * real client answers — a miss is `not_found`, which the rules read as "no
  * answer, go on". Search parses the title and author qualifiers the rules
- * build and returns the catalog's works under them, folded the same way the
- * clear-match rule folds — titles with the title fold, authors with
- * foldAuthorName (#707 second review, point 2): the provider's own index
- * reads "Herbert, Frank" as one name, as the rule now does. The lookups the
- * identification never calls are present but empty, as the interface asks.
+ * build and returns the catalog's works under them, both folds the title
+ * fold. The author is read as a phrase, the way the real index reads a
+ * quoted one (#713 review, point 2): "Frank Herbert" matches "Frank
+ * Herbert", and "Herbert, Frank" matches nothing — the rules turn the
+ * claim around before they search, and this stand-in holds them to it. The
+ * lookups the identification never calls are present but empty, as the
+ * interface asks.
  */
 function openlibrary(): BooksMetadataProvider {
   return {
@@ -141,14 +175,14 @@ function openlibrary(): BooksMetadataProvider {
         return [];
       }
       const foldedTitle = foldTitle(title);
-      const foldedAuthor = foldAuthorName(author);
+      const foldedAuthor = foldTitle(author);
       const seen = new Set<string>();
       const hits: BookMetadataSearchHit[] = [];
       for (const row of CATALOG) {
         if (
           seen.has(row.workKey) ||
           foldTitle(row.title) !== foldedTitle ||
-          foldAuthorName(row.authorName) !== foldedAuthor
+          foldTitle(row.authorName) !== foldedAuthor
         ) {
           continue;
         }
@@ -538,7 +572,8 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
     // each of its points 1 to 4 — the real reader over real files, the real
     // store's stem check over real rows, the real rules over all of it
     // (#621's "run it for real": the files on disk are the files the
-    // review named).
+    // review named). The review of #713 names files of its own: the three
+    // author spellings, a small linearized PDF, and the Kobo stem.
 
     /** A PDF the authoring tool misnamed — the title and author that name nothing (#643 review). */
     const PDF_TOOL_NAMES =
@@ -565,6 +600,20 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
       bytes.fill(0x20, headBytes.byteLength, total - tailBytes.byteLength);
       bytes.set(tailBytes, total - tailBytes.byteLength);
       return bytes;
+    }
+
+    /**
+     * A linearized PDF within one scan window (#713 review, point 3): the
+     * file-end trailer names no /Info and the one at the file's start
+     * does — and a file this small is the same text in both windows, so
+     * the walk back to the trailer that names /Info is what answers.
+     */
+    function smallLinearizedPdf(title: string, author: string): Uint8Array {
+      return enc(
+        `%PDF-1.4\n1 0 obj\n<< /Title (${title}) /Author (${author}) >>\nendobj\n` +
+          'trailer\n<< /Size 2 /Info 1 0 R >>\nstartxref\n0\n%%EOF\n' +
+          'xref\ntrailer\n<< /Size 2 >>\nstartxref\n0\n%%EOF\n',
+      );
     }
 
     /** The stand-in that goes down after its first search — the outage (#707 point 3). */
@@ -683,6 +732,91 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
       const summary = await run(new Map(), diskReader());
       expect(summary).toMatchObject({ linked: 1, created: 1 });
       expect(await result()).toEqual({ 'Dune.pdf': 'Frank Herbert/Dune[OL11111W] pdf' });
+    });
+
+    it('matches authors whose accents, apostrophes and hyphens differ (#713 review, point 1)', async () => {
+      // #713 review: the fold that reads the comma stopped even out what
+      // the title fold did — an EPUB naming "Gabriel Garcia Marquez"
+      // matched nothing against "Gabriel García Márquez", and the same for
+      // a straight apostrophe and a spaced hyphen. The fold is the
+      // placement turn-around and then the title fold; the search asks for
+      // the turned-around name; the book is born under the provider's own
+      // spelling.
+      const files: Array<[string, string, string]> = [
+        [
+          'Garcia Marquez/One Hundred Years of Solitude.epub',
+          'One Hundred Years of Solitude',
+          'Gabriel Garcia Marquez',
+        ],
+        ['O\'Brien/The Things They Carried.epub', 'The Things They Carried', "Tim O'Brien"],
+        ['Sartre/Nausea.epub', 'Nausea', 'Jean Paul Sartre'],
+      ];
+      for (const [filePath, title, creator] of files) {
+        await mkdir(path.join(dir, filePath.slice(0, filePath.lastIndexOf('/'))), {
+          recursive: true,
+        });
+        await writeFile(path.join(dir, filePath), buildEpub(packageOpf(title, creator)));
+      }
+      await add(files.map(([filePath]) => filePath));
+      const summary = await run(new Map(), diskReader());
+      expect(summary).toMatchObject({ linked: 3, created: 3 });
+      expect(await result()).toEqual({
+        "O'Brien/The Things They Carried.epub":
+          'Tim O’Brien/The Things They Carried[OL77777W] epub',
+        'Garcia Marquez/One Hundred Years of Solitude.epub':
+          'Gabriel García Márquez/One Hundred Years of Solitude[OL66666W] epub',
+        'Sartre/Nausea.epub': 'Jean-Paul Sartre/Nausea[OL88888W] epub',
+      });
+      // The providers' spellings are the rows' names — not the files'.
+      const authors = await database.db.select().from(bookAuthors);
+      expect(authors.map((author) => author.name).sort()).toEqual(
+        ['Gabriel García Márquez', 'Tim O’Brien', 'Jean-Paul Sartre'].sort(),
+      );
+    });
+
+    it('reads a small linearized PDF whose file-end trailer names no /Info (#713 review, point 3)', async () => {
+      // #713 review: in a 2 KB linearized PDF the title was still missed —
+      // both windows hold the whole file, so the single-trailer read found
+      // the file-end trailer twice, and it names no /Info. The walk back
+      // to the trailer that does name it is what answers, and the book is
+      // found through the file's own title.
+      await writeFile(path.join(dir, 'Dune.pdf'), smallLinearizedPdf('Dune', 'Frank Herbert'));
+      await add(['Dune.pdf']);
+      const summary = await run(new Map(), diskReader());
+      expect(summary).toMatchObject({ linked: 1, created: 1 });
+      expect(await result()).toEqual({ 'Dune.pdf': 'Frank Herbert/Dune[OL11111W] pdf' });
+    });
+
+    it('treats a Kobo .kepub.epub as the book beside it (#713 review, smaller point)', async () => {
+      // #713 review: "Dune.epub" and "Dune.kepub.epub" counted as two
+      // books, so the shared metadata.opf was skipped for both. The Kobo
+      // marker comes off with the extension: the folder holds one book,
+      // and the sidecar speaks for it. The package documents carry the
+      // authoring tool's names — without the sidecar, neither file would
+      // match, which is what makes this the sidecar's test.
+      await mkdir(path.join(dir, 'Herbert'), { recursive: true });
+      await writeFile(
+        path.join(dir, 'Herbert', 'Dune.epub'),
+        buildEpub(packageOpf('output', 'Administrator')),
+      );
+      await writeFile(
+        path.join(dir, 'Herbert', 'Dune.kepub.epub'),
+        buildEpub(packageOpf('output', 'Administrator')),
+      );
+      await writeFile(
+        path.join(dir, 'Herbert', 'metadata.opf'),
+        enc(sidecarOpf('Dune', 'Frank Herbert')),
+      );
+      await add(['Herbert/Dune.epub', 'Herbert/Dune.kepub.epub']);
+      const summary = await run(new Map(), diskReader());
+      expect(summary).toMatchObject({ linked: 2, created: 1 });
+      expect(await result()).toEqual({
+        'Herbert/Dune.epub': 'Frank Herbert/Dune[OL11111W] epub',
+        'Herbert/Dune.kepub.epub': 'Frank Herbert/Dune[OL11111W] epub',
+      });
+      // One author, one book — the kepub is a second edition of it.
+      expect(await database.db.select().from(bookAuthors)).toHaveLength(1);
+      expect(await database.db.select().from(bookBooks)).toHaveLength(1);
     });
   });
 });

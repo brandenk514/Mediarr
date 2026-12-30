@@ -14,7 +14,7 @@ import {
   type BookFileEvidence,
   type BookIdentifyDeps,
 } from './identify.js';
-import { foldAuthorName, type BookIdentifyStore } from './identify-store.js';
+import { foldAuthorName, turnPlacedName, type BookIdentifyStore } from './identify-store.js';
 import type { BookEditionFileLinkWrite, BookRefByIsbn } from './store.js';
 
 /**
@@ -1209,6 +1209,9 @@ describe('identifyBookFile — step 5: the OpenLibrary search', () => {
     // scaleHits compared with the title fold, which reads the comma as two
     // names. The author fold reads them as one, and the hit stands: the
     // book is born under the tracked author's name, no second author made.
+    // #713 review, point 2: the search asks for the turned-around name —
+    // the index reads a quoted phrase as written, and "Herbert, Frank" in
+    // the other order may find nothing there.
     const store = fakeStore({
       authors: [{ id: 'author-1', name: 'Frank Herbert', key: null }],
     });
@@ -1222,7 +1225,7 @@ describe('identifyBookFile — step 5: the OpenLibrary search', () => {
       }),
     );
     expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
-    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Herbert, Frank"');
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Frank Herbert"');
     // The tracked author stands; the book is born under his name.
     expect(store.state.authors).toHaveLength(1);
     expect(store.state.books[0]).toMatchObject({
@@ -1231,6 +1234,27 @@ describe('identifyBookFile — step 5: the OpenLibrary search', () => {
       year: 1965,
       workKey: '/works/OL1W',
     });
+  });
+
+  it('saves a new author under the name the search result gives (#713 review, point 2)', async () => {
+    // #713 review: the file's "Herbert, Frank" claim was saved as the new
+    // author's name — a row no lookup of its own finds. The search asks
+    // for the turned-around name, and the row is born under the result's
+    // own spelling.
+    const store = fakeStore();
+    const provider = fakeProvider({
+      searchBooks: vi.fn(async () => [hit({ workKey: '/works/OL1W' })]),
+    });
+    const outcome = await identifyBookFile(
+      depsFor(store, provider),
+      evidence({
+        sidecar: details({ title: 'Dune', authors: ['Herbert, Frank'] }),
+      }),
+    );
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-1', created: true });
+    expect(provider.searchBooks).toHaveBeenCalledWith('title:"Dune" author:"Frank Herbert"');
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.authors[0]?.name).toBe('Frank Herbert');
   });
 
   it('breaks hit years the way the shared rule does — the same year wins', async () => {
@@ -1471,8 +1495,34 @@ describe('foldAuthorName (#643 review: one author, many spellings)', () => {
   it('lowercases and collapses, and swaps only a full "Last, First"', () => {
     expect(foldAuthorName('Frank Herbert')).toBe('frank herbert');
     expect(foldAuthorName('  Frank   Herbert ')).toBe('frank herbert');
-    // A comma with nothing on one side is no swap — the name stays as written.
-    expect(foldAuthorName('Dune,')).toBe('dune,');
+    // A comma with nothing on one side is no swap — the name stays as
+    // written, and the fold leaves its comma no more than the title fold.
+    expect(foldAuthorName('Dune,')).toBe('dune');
+  });
+
+  it('folds the accents, apostrophes and hyphens the title fold evened out (#713 review, point 1)', () => {
+    // #713 review: the fold that reads the comma stopped even out what
+    // the title fold did — these EPUBs identified on main and ended as
+    // no_clear_match here. The fold is the placement turn-around and then
+    // the title fold, so both spellings land on one name.
+    expect(foldAuthorName('Gabriel Garcia Marquez')).toBe(foldAuthorName('Gabriel García Márquez'));
+    expect(foldAuthorName("Tim O'Brien")).toBe(foldAuthorName('Tim O’Brien'));
+    expect(foldAuthorName('Jean Paul Sartre')).toBe(foldAuthorName('Jean-Paul Sartre'));
+  });
+});
+
+describe('turnPlacedName (#713 review, point 2)', () => {
+  it('turns "Last, First" around and leaves every other spelling as written', () => {
+    // The search asks for the turned-around name: a quoted phrase the
+    // index reads in the other order may find nothing, and the turned
+    // name does not depend on that.
+    expect(turnPlacedName('Herbert, Frank')).toBe('Frank Herbert');
+    expect(turnPlacedName('  Herbert, Frank  ')).toBe('Frank Herbert');
+    expect(turnPlacedName('Frank Herbert')).toBe('Frank Herbert');
+    expect(turnPlacedName('J.R.R. Tolkien')).toBe('J.R.R. Tolkien');
+    // A comma with nothing on one side is no placement.
+    expect(turnPlacedName('Dune,')).toBe('Dune,');
+    expect(turnPlacedName('')).toBe('');
   });
 });
 

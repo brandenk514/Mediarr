@@ -166,7 +166,11 @@ function stripExtension(name: string): string {
  */
 export function bookFileStem(filePath: string): string {
   const segments = splitPath(filePath);
-  return stripExtension(segments[segments.length - 1] ?? '');
+  const stem = stripExtension(segments[segments.length - 1] ?? '');
+  // Kobo's double extension: "Dune.kepub.epub" is "Dune.epub" beside it,
+  // not a book of its own (#713 review, the smaller point) — the .kepub
+  // marker comes off with the extension, and the folder's one book stands.
+  return stem.toLowerCase().endsWith('.kepub') ? stem.slice(0, -'.kepub'.length) : stem;
 }
 
 /**
