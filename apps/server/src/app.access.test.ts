@@ -38,6 +38,8 @@ const SIGNED_IN = [
   'GET /playback/episodes/:id/next',
   'POST /playback/sessions',
   'POST /playback/sessions/:id/keep-alive',
+  'GET /playback/sessions/:id/subtitles/:subtitlesId',
+  'PUT /playback/preferences',
   'DELETE /playback/sessions/:id',
   'GET /playback/sessions/:id/stream',
   'GET /playback/sessions/:id/hls/:name',

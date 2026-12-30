@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
-import { access, open, realpath, stat, type FileHandle } from 'node:fs/promises';
+import { access, open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { errnoCode } from '../download-import/fsops.js';
 import type { RootFolderStore } from '../root-folders/store.js';
 import { storedModifiedAt } from './file-time.js';
@@ -65,6 +66,8 @@ export interface MediaFileAccess {
    * of a path (issue #605): it then needs no access to any other file.
    */
   open(storedPath: string): Promise<OpenMediaFile>;
+  /** The names of all files in the folder of this one, itself included. */
+  filesBeside(storedPath: string): Promise<string[]>;
 }
 
 export interface MediaFileAccessDeps {
@@ -152,6 +155,13 @@ export function createMediaFileAccess({
 
   return {
     resolve: (storedPath) => withFile(storedPath, async (file) => file),
+
+    filesBeside: (storedPath) =>
+      withFile(storedPath, async () => {
+        // Where the library has it: a file behind a symlink has other neighbours.
+        const entries = await readdir(dirname(storedPath), { withFileTypes: true }); // eslint-disable-line security/detect-non-literal-fs-filename -- the folder of a file that withFile checked
+        return entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
+      }),
 
     async open(storedPath) {
       let abandoned = false;

@@ -4113,14 +4113,23 @@ export const PLAYBACK_START_REQUEST = z.object({
   positionMs: z.number().int().min(0).max(2_147_483_647).nullish(),
   /** The session that this one takes the place of. It ends first. */
   replaces: z.string().uuid().nullish(),
+  /**
+   * The `index` of an audio track and the `id` of subtitles (issue #611). Null
+   * for no subtitles. Without them, the server goes by what the user chose for
+   * the titles before.
+   */
+  audio: z.number().int().min(0).optional(),
+  subtitles: z.string().max(100).nullable().optional(),
+  /**
+   * The `fileId` of the session that they were picked in. In any other file,
+   * the same number may be another language, so they do not count there.
+   */
+  fileId: z.string().max(100).optional(),
 });
 export type PlaybackStartRequest = z.infer<typeof PLAYBACK_START_REQUEST>;
 
 const PLAYBACK_TRACK = z.object({
-  /** The number of the track in the file. */
-  index: z.number().int(),
-  codec: z.string().nullable(),
-  /** As the file says it, mostly three letters such as `eng`. */
+  /** A language tag such as `en` or `pt-BR`; null when unknown. */
   language: z.string().nullable(),
   name: z.string().nullable(),
   default: z.boolean(),
@@ -4129,6 +4138,8 @@ const PLAYBACK_TRACK = z.object({
 
 export const PLAYBACK_SESSION_DTO = z.object({
   id: z.string().uuid(),
+  /** Another one when the title got another file, or this one was changed. */
+  fileId: z.string(),
   /**
    * For the `src` of a player, while the session lives: the file, which answers
    * range requests, or an HLS playlist when `conversion` is not null.
@@ -4164,15 +4175,78 @@ export const PLAYBACK_SESSION_DTO = z.object({
       hdr: z.enum(['hdr10', 'hlg', 'dolby_vision']).nullable(),
     })
     .nullable(),
+  /** Those that can be played. */
   audio: z.array(
     PLAYBACK_TRACK.extend({
+      /** The number of the track in the file. */
+      index: z.number().int(),
+      codec: z.string().nullable(),
       channels: z.number().int().nullable(),
       audioDescription: z.boolean(),
     }),
   ),
-  subtitles: z.array(PLAYBACK_TRACK.extend({ forced: z.boolean(), hearingImpaired: z.boolean() })),
+  /** Those in the file and those in files next to it, if they can be shown. */
+  subtitles: z.array(
+    PLAYBACK_TRACK.extend({
+      id: z.string(),
+      /** Only for what is said in another language than that of the audio. */
+      forced: z.boolean(),
+      hearingImpaired: z.boolean(),
+      /**
+       * Pictures instead of text. The server draws them into the video, so
+       * showing or hiding them takes a new session.
+       */
+      isPicture: z.boolean(),
+    }),
+  ),
+  /** What plays now. */
+  selection: z.object({
+    audio: z.number().int().nullable(),
+    subtitles: z.string().nullable(),
+    /** Shown as long as `subtitles` is null; they go with the audio. */
+    forcedSubtitles: z.string().nullable(),
+  }),
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
+
+/** GET /playback/sessions/:id/subtitles/:subtitlesId?fromMs=, for those that are text. */
+export const PLAYBACK_CUES_QUERY = z.object({
+  fromMs: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
+});
+export const PLAYBACK_CUES_DTO = z.object({
+  /** In the title's time, sorted by when they start. */
+  cues: z.array(
+    z.object({
+      startMs: z.number().int(),
+      endMs: z.number().int(),
+      /** Plain text with line breaks: never to be read as markup. */
+      text: z.string(),
+    }),
+  ),
+  /** Where to ask for more; null when these are all up to the end. */
+  untilMs: z.number().int().nullable(),
+});
+export type PlaybackCuesDto = z.infer<typeof PLAYBACK_CUES_DTO>;
+export type PlaybackCue = PlaybackCuesDto['cues'][number];
+
+const PLAYBACK_LANGUAGE = z
+  .string()
+  .regex(/^[A-Za-z0-9-]{2,35}$/)
+  .nullable();
+
+/**
+ * PUT /playback/preferences: what the signed-in user wants to hear and read in
+ * the titles to come (issue #611). What is left out stays as it was.
+ */
+export const PLAYBACK_PREFERENCES = z.object({
+  audio: z.object({ language: PLAYBACK_LANGUAGE, audioDescription: z.boolean() }).optional(),
+  /** Null for none. */
+  subtitles: z
+    .object({ language: PLAYBACK_LANGUAGE, forced: z.boolean(), hearingImpaired: z.boolean() })
+    .nullable()
+    .optional(),
+});
+export type PlaybackPreferences = z.infer<typeof PLAYBACK_PREFERENCES>;
 
 /** GET and PUT /playback/settings, for admins: limits on converting (issue #609). */
 export const PLAYBACK_SETTINGS = z.object({

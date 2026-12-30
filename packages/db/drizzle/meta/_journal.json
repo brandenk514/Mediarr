@@ -309,6 +309,13 @@
       "when": 1798571441923,
       "tag": "0043_closed_snowbird",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798610759363,
+      "tag": "0044_lumpy_iceman",
+      "breakpoints": true
     }
   ]
 }

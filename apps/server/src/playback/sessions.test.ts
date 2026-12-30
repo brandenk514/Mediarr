@@ -3,7 +3,7 @@ import { createPlaybackSessions, type PlaybackSource } from './sessions.js';
 
 const SOURCE: PlaybackSource = {
   ...{ userId: 'anna', moduleId: 'movies', path: '/media/film.mp4' },
-  ...{ size: 1, modifiedAt: new Date(0), contentType: 'video/mp4' },
+  ...{ size: 1, modifiedAt: new Date(0), contentType: 'video/mp4', subtitles: new Map() },
 };
 
 beforeEach(() => void vi.useFakeTimers());

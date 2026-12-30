@@ -31,6 +31,9 @@ ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=3:s=1280x720 -f lavfi -i s
   -vf format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc \
   -c:v libx265 -x265-params log-level=none -c:a eac3 hdr.mkv
 ffmpeg -nostdin -loglevel error -f lavfi -i sine=d=1 -metadata title=Song -metadata track=3/12 song.flac
+printf '1\n00:00:02,000 --> 00:00:04,000\nHello\n\n2\n00:04:50,000 --> 00:04:52,000\nBye\n' > text.srt
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=300:s=160x120:r=5 -i text.srt \
+  -c:v libx264 -preset ultrafast -g 25 -c:s srt subtitles.mkv
 printf '#EXTM3U\n#EXTINF:1,\nfile:///tmp/video.mkv\n#EXT-X-ENDLIST\n' > hls.mkv
 printf "ffconcat version 1.0\nfile 'video.mkv'\n" > concat.mkv
 head -c 4096 /dev/urandom > damaged.mkv
@@ -40,6 +43,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, open, stat, writeFile } from 'node:fs/promises';
 import { createProbe } from '/app/apps/server/dist/library-details/ffprobe.js';
 import { createConversions } from '/app/apps/server/dist/playback/conversions.js';
+import { createSubtitleReader } from '/app/apps/server/dist/playback/subtitles.js';
 
 async function read(name) {
   const file = await open(name);
@@ -86,7 +90,7 @@ const conversion = await conversions.start({
   durationMs: hdr.durationMs,
   positionMs: 0,
   plan: {
-    picture: { track: hdr.video, height: 480 },
+    picture: { track: hdr.video, height: 480, subtitles: null },
     sound: { track: hdr.audio[0], convert: true },
   },
 });
@@ -107,6 +111,28 @@ assert.equal(converted.video.hdr, null);
 assert.equal(converted.audio[0].codec, 'aac');
 conversions.stopAll();
 console.log('Video is converted, HDR as well');
+
+// The text of subtitles (#611), without reading on to those minutes later.
+const film = await stat('subtitles.mkv');
+const reader = createSubtitleReader({
+  access: {
+    open: async (path) => {
+      const handle = await open(path);
+      return { handle, size: film.size, modifiedAt: film.mtime, close: () => handle.close() };
+    },
+  },
+});
+const found = await reader.cues(
+  { path: 'subtitles.mkv', size: film.size, modifiedAt: film.mtime },
+  { kind: 'track', index: 1, isAss: false, videoIndex: 0, durationMs: 300_000 },
+  0,
+  new AbortController().signal,
+);
+assert.deepEqual(found, {
+  cues: [{ startMs: 2_000, endMs: 4_000, text: 'Hello' }],
+  untilMs: 90_000,
+});
+console.log('Subtitles are read a piece at a time');
 JS
 node check.mjs
 EOF

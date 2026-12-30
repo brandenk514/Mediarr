@@ -24,6 +24,11 @@ export interface ToolRequest {
   background: boolean;
   /** Kills the program; the call then throws the signal's reason. */
   signal?: AbortSignal;
+  /**
+   * Gets each line that the program writes to its standard error, which is
+   * ignored otherwise. On true, it is asked to finish with what it has.
+   */
+  isEnough?: (line: string) => boolean;
 }
 
 export interface ToolResult {
@@ -52,6 +57,7 @@ export function runTool({
   maxOutputBytes,
   background,
   signal,
+  isEnough,
 }: ToolRequest): Promise<ToolResult> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -59,9 +65,9 @@ export function runTool({
       cwd: '/',
       env: { PATH: process.env.PATH },
       // Its messages can hold parts of the file, so they are not kept.
-      stdio: ['ignore', 'pipe', 'ignore', inputFd],
+      stdio: ['ignore', 'pipe', isEnough === undefined ? 'ignore' : 'pipe', inputFd],
     });
-    const { stdout } = child;
+    const { stdout, stderr } = child;
     // Without a free file descriptor, Node makes no pipes and only reports the
     // error; nobody listening for it would end the server.
     if (!stdout) {
@@ -86,6 +92,7 @@ export function runTool({
       child.kill('SIGKILL');
       grace = setTimeout(() => {
         child.stdout?.destroy();
+        child.stderr?.destroy();
         child.unref();
         settle('stuck');
       }, KILL_GRACE_MS);
@@ -110,6 +117,17 @@ export function runTool({
       if (bytes > maxOutputBytes) kill('too_much_output');
       else chunks.push(chunk);
     });
+    if (stderr && isEnough !== undefined) {
+      let rest = '';
+      let isFinishing = false;
+      stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        if (isFinishing) return;
+        const lines = (rest + chunk).split('\n');
+        rest = lines.pop()!.slice(-1000);
+        isFinishing = lines.some(isEnough);
+        if (isFinishing) child.kill('SIGTERM');
+      });
+    }
     child.on('error', (error: NodeJS.ErrnoException) => {
       // Killing it can fail as well, and then `close` or the grace period follows.
       if (child.pid !== undefined) return;

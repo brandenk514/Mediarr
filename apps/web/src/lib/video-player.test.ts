@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { breakDown, fakePlayback, loaded, NO_PROGRESS, playTo, sessionFixture } from '../test/video';
+import {
+  audioFixture,
+  breakDown,
+  fakePlayback,
+  fakeTextTracks,
+  loaded,
+  NO_PROGRESS,
+  playTo,
+  sessionFixture,
+  subtitlesFixture,
+} from '../test/video';
 import { api, ApiError } from './api';
 import { takeOver } from './now-playing';
 import { loadSegments, playableSegments } from './segment-stream';
@@ -15,6 +25,8 @@ vi.mock('./api', async (importOriginal) => ({
     titleProgress: vi.fn(),
     reportProgress: vi.fn(),
     checkStream: vi.fn(),
+    subtitleCues: vi.fn(),
+    savePlaybackPreferences: vi.fn(),
   },
 }));
 vi.mock('./segment-stream', () => ({ loadSegments: vi.fn(), playableSegments: vi.fn() }));
@@ -623,5 +635,120 @@ describe('the end', () => {
     video.dispatchEvent(new Event('ended'));
     player.play();
     expect(state.hasEnded).toBe(false);
+  });
+});
+
+describe('subtitles and audio', () => {
+  const starts = () => vi.mocked(api.startPlayback).mock.calls.map(([body]) => body);
+  const saves = () => vi.mocked(api.savePlaybackPreferences).mock.calls.map(([body]) => body);
+  const selection = { audio: 1, subtitles: null, forcedSubtitles: null } as const;
+  const ENGLISH = { language: 'en', forced: false, hearingImpaired: false };
+
+  beforeEach(async () => {
+    fakeTextTracks();
+    let count = 0;
+    vi.mocked(api.startPlayback).mockImplementation(async ({ audio = 1, subtitles = null }) => ({
+      ...sessionFixture(`s${++count}`),
+      audio: [audioFixture(1, 'en'), audioFixture(2, 'ja'), audioFixture(3, 'en', { commentary: true })],
+      subtitles: [
+        subtitlesFixture('4', 'en'),
+        subtitlesFixture('5', 'de'),
+        subtitlesFixture('6', 'en', { isPicture: true }),
+      ],
+      selection: { audio, subtitles, forcedSubtitles: null },
+    }));
+    vi.mocked(api.savePlaybackPreferences).mockResolvedValue(undefined);
+    vi.mocked(api.subtitleCues).mockImplementation(async (_session, id) => ({
+      cues: [{ startMs: 0, endMs: 600_000, text: `Text ${id}` }],
+      untilMs: null,
+    }));
+    await openAndPlay(120_000);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows text without a new stream, and remembers the language', async () => {
+    player.setSubtitles('4');
+    expect(state.selection).toEqual({ ...selection, subtitles: '4' });
+    await settle();
+    expect(state.subtitleTexts).toEqual(['Text 4']);
+    player.setSubtitles(null);
+    expect(state.subtitleTexts).toEqual([]);
+    expect(starts()).toHaveLength(1);
+    expect(video.currentTime).toBe(120);
+    expect(saves()).toEqual([{ subtitles: ENGLISH }, { subtitles: null }]);
+  });
+
+  it('starts again at the same place for another audio track, with the same subtitles', async () => {
+    player.setSubtitles('5');
+    playTo(video, 130);
+    player.setAudio(2);
+    expect(state.selection.audio).toBe(2);
+    await settle();
+    loaded(video, 600);
+    await settle();
+    expect(starts()[1]).toMatchObject({ audio: 2, subtitles: '5', positionMs: 130_000, replaces: 's1' });
+    expect(video.currentTime).toBe(130);
+    expect(state).toMatchObject({ phase: 'ready', subtitleTexts: ['Text 5'] });
+    expect(saves().at(-1)).toEqual({ audio: { language: 'ja', audioDescription: false } });
+  });
+
+  it('starts again for subtitles that are part of the picture, and to be rid of them', async () => {
+    player.setSubtitles('6');
+    await settle();
+    expect(starts()[1]).toMatchObject({ subtitles: '6' });
+    expect(state.subtitleTexts).toEqual([]);
+    player.setSubtitles('4');
+    await settle();
+    expect(starts()[2]).toMatchObject({ subtitles: '4' });
+    loaded(video, 600);
+    expect(state.subtitleTexts).toEqual(['Text 4']);
+    expect(api.subtitleCues).toHaveBeenLastCalledWith('s3', '4', 120_000, expect.any(AbortSignal));
+  });
+
+  it('goes back to what played before when the server cannot do it', async () => {
+    const busy = new ApiError(503, { error: 'conversion_busy' });
+    vi.mocked(api.startPlayback).mockRejectedValueOnce(busy);
+    player.setSubtitles('6');
+    await settle();
+    expect(state).toMatchObject({ phase: 'failed', error: busy });
+    expect(saves()).toEqual([]);
+    player.retry();
+    await settle();
+    expect(starts()[2]).not.toHaveProperty('subtitles');
+    expect(state.selection).toEqual(selection);
+  });
+
+  it('drops the numbers it picked when the title gets another file', async () => {
+    player.setSubtitles('5');
+    player.setAudio(2);
+    await settle();
+    expect(starts()[1]).toMatchObject({ audio: 2, subtitles: '5', fileId: 'f1' });
+    const next = vi.mocked(api.startPlayback).getMockImplementation()!;
+    vi.mocked(api.startPlayback).mockImplementation(async (body) => ({ ...(await next(body)), fileId: 'f2' }));
+    player.setMaxHeight(480);
+    await settle();
+    // The server sees which file they are about.
+    expect(starts()[2]).toMatchObject({ audio: 2, subtitles: '5', fileId: 'f1' });
+    player.setMaxHeight(720);
+    await settle();
+    expect(starts()[3]).toMatchObject({ fileId: 'f2' });
+    expect(starts()[3]).not.toHaveProperty('audio');
+    expect(starts()[3]).not.toHaveProperty('subtitles');
+  });
+
+  it('does not want the commentary of every film', async () => {
+    player.setAudio(3);
+    await settle();
+    expect(starts()[1]).toMatchObject({ audio: 3 });
+    expect(saves()).toEqual([]);
+  });
+
+  it('shifts the subtitles', async () => {
+    player.setSubtitles('4');
+    await settle();
+    player.shiftSubtitles(-500);
+    player.shiftSubtitles(-500);
+    expect(state.subtitleDelayMs).toBe(-1_000);
+    expect(state.subtitleTexts).toEqual(['Text 4']);
   });
 });
