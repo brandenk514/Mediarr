@@ -302,12 +302,12 @@ to be of another one and deletes the old title, the progress moves to the new on
 
 ## Requests
 
-With `/api/v1/requests`, users ask for a movie or series that is not in the
-library, and admins decide (#343).
+With `/api/v1/requests`, users ask for a movie, series, album or book that is not
+in the library, and admins decide (#343, #616).
 
 | Route | Who | What it does |
 |---|---|---|
-| `POST /requests` | everyone | asks for a title, by `module` and `tmdbId`; an admin's own request is approved at once |
+| `POST /requests` | everyone | asks for a title, by `module` and `tmdbId`, or `providerId` for `music` (a release group of MusicBrainz) and `books` (a work of OpenLibrary); an admin's own request is approved at once |
 | `GET /requests` | everyone | one's own requests, the newest first; `scope=all` lists everyone's, for admins only; `status`, `library`, `limit` and `offset` narrow it |
 | `DELETE /requests/:id` | everyone | takes back one's own request while it is pending |
 | `POST /requests/:id/approve` | admins | adds the title to the library, monitored |
@@ -322,6 +322,11 @@ library, and admins decide (#343).
   title in the library without a TMDB match may be the same one: an admin has to
   identify that first. When an admin's own request cannot be approved at once,
   the answer has the reason in `approvalError`.
+- **An album or a book** comes with its artist or author. One who is new to the
+  library is added and monitored, but only the requested title is added with them,
+  so nothing else is downloaded. One who is there keeps their quality profile; when
+  they are not monitored, the answer is `creator_not_monitored`. Undo removes an
+  artist or author whom the approval added, unless they have other titles by now.
 - **Undo** of an approval removes the title again. It is refused when the title was
   in the library before, has a file, or had anything grabbed for it. A decision
   cannot be undone either while the library has the title in another way, such as

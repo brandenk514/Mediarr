@@ -1,19 +1,48 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, desc, eq, exists, inArray, ne, not, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  exists,
+  inArray,
+  ne,
+  not,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { onPage, schema, type MediarrDb } from '@mediarr/db';
+import { bookLacksFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
+import { albumHasFile } from '@mediarr/module-music';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import type {
   MediaRequestListQuery,
   MediaRequestModule,
   MediaRequestStatus,
 } from '@mediarr/shared';
+import { removeBook } from '../books-management/store.js';
 import type { RemovalOutcome, Transaction } from '../management/remove.js';
 import { removeMovie } from '../movie-management/store.js';
+import { removeAlbum } from '../music-management/store.js';
 import { removeSeries } from '../tv-series/store.js';
 
-const { mediaRequests, users, movies, tvSeries, tvSeasons, tvEpisodes, downloadGrabs } = schema;
+const {
+  mediaRequests,
+  users,
+  movies,
+  tvSeries,
+  tvSeasons,
+  tvEpisodes,
+  musicArtists,
+  musicAlbums,
+  bookAuthors,
+  bookBooks,
+  downloadGrabs,
+  qualityProfiles,
+} = schema;
 const deciders = alias(users, 'deciders');
 
 interface RequestUser {
@@ -24,10 +53,14 @@ interface RequestUser {
 export interface MediaRequestRow {
   id: string;
   module: MediaRequestModule;
-  tmdbId: number;
+  providerId: string;
   title: string;
   year: number | null;
   posterUrl: string | null;
+  /** The artist or author, by the provider's id; null for movies and series. */
+  creator: { id: string; name: string } | null;
+  /** The album or book in the library, once an approval added or found it. */
+  libraryTitleId: string | null;
   status: MediaRequestStatus;
   requestedBy: RequestUser;
   requestedAt: Date;
@@ -37,7 +70,7 @@ export interface MediaRequestRow {
 
 export type NewMediaRequest = Pick<
   MediaRequestRow,
-  'module' | 'tmdbId' | 'title' | 'year' | 'posterUrl'
+  'module' | 'providerId' | 'title' | 'year' | 'posterUrl' | 'creator'
 > & { requestedBy: string };
 
 export interface RequestFilter {
@@ -77,6 +110,15 @@ export type UndoOutcome =
   | 'already_grabbed'
   | Exclude<RemovalOutcome, 'removed' | 'not_found'>;
 
+/** What an approval added; null for what the library had already. */
+export interface Addition {
+  addedTitleId: string | null;
+  /** Its artist or author. */
+  addedCreatorId: string | null;
+  /** The album or book, added or not; null for movies and series, which have their number. */
+  libraryTitleId: string | null;
+}
+
 export interface MediaRequestStore {
   get(id: string): Promise<MediaRequestRow | null>;
   /** The newest first, and how many there are on all pages. */
@@ -86,36 +128,84 @@ export interface MediaRequestStore {
   /** Deletes a request that is still pending; false when there is none. */
   removePending(id: string): Promise<boolean>;
   /**
-   * Stores and answers the id that the title gets when a pending request is
-   * approved; null when there is no such request. If an approval that was cut
-   * short added the title already, that is the title's id.
+   * Stores and answers the ids that the title and its artist or author get
+   * when a pending request is approved; null when there is no such request. If
+   * an approval that was cut short added them already, those are their ids.
    */
-  reserveTitleId(id: string): Promise<string | null>;
+  reserveIds(id: string): Promise<{ titleId: string; creatorId: string } | null>;
   /** Decides a request that is still pending; false when there is none. */
   decide(
     id: string,
-    decision: {
-      status: 'approved' | 'declined';
-      decidedBy: string;
-      decidedAt: Date;
-      /** The title in the library, if the approval is what added it. */
-      addedTitleId: string | null;
-    },
+    decision: { status: 'approved' | 'declined'; decidedBy: string; decidedAt: Date } & Addition,
   ): Promise<boolean>;
+  /**
+   * The quality profile of each request's artist or author, in their order, or
+   * the module's default when they have none; null for movies and series.
+   */
+  profileNames(rows: MediaRequestRow[]): Promise<(string | null)[]>;
   /** Makes a decided request pending again, and removes the title that its approval added. */
   undo(id: string): Promise<UndoOutcome>;
 }
 
+type StoredRequest = typeof mediaRequests.$inferSelect;
+
+/** Where each module keeps its titles. */
+const LIBRARY = {
+  movies: {
+    table: movies,
+    providerId: sql<string>`${movies.tmdbId}::text`,
+    grabs: downloadGrabs.movieId,
+    remove: removeMovie,
+  },
+  tv: {
+    table: tvSeries,
+    providerId: sql<string>`${tvSeries.tmdbId}::text`,
+    grabs: downloadGrabs.seriesId,
+    remove: removeSeries,
+  },
+  music: {
+    table: musicAlbums,
+    providerId: sql<string>`${musicAlbums.releaseGroupId}`,
+    grabs: downloadGrabs.albumId,
+    remove: removeAlbum,
+  },
+  books: {
+    table: bookBooks,
+    providerId: sql<string>`${bookBooks.workKey}`,
+    grabs: downloadGrabs.bookId,
+    remove: removeBook,
+  },
+};
+
+/** Where music and books keep who made the titles. */
+const CREATORS = {
+  music: {
+    table: musicArtists,
+    providerId: musicArtists.artistMbid,
+    titles: musicAlbums,
+    of: musicAlbums.artistId,
+  },
+  books: {
+    table: bookAuthors,
+    providerId: bookAuthors.authorKey,
+    titles: bookBooks,
+    of: bookBooks.authorId,
+  },
+};
+
+const creatorsOf = (module: MediaRequestModule) =>
+  module === 'music' || module === 'books' ? CREATORS[module] : null;
+
 /** The id of the title in the library, if it is there. */
 async function findTitle(
   tx: Transaction,
-  { module, providerId }: typeof mediaRequests.$inferSelect,
+  { module, providerId }: StoredRequest,
 ): Promise<string | null> {
-  const table = module === 'movies' ? movies : tvSeries;
+  const library = LIBRARY[module];
   const [title] = await tx
-    .select({ id: table.id })
-    .from(table)
-    .where(eq(table.tmdbId, Number(providerId)));
+    .select({ id: library.table.id })
+    .from(library.table)
+    .where(eq(library.providerId, providerId));
   return title?.id ?? null;
 }
 
@@ -123,40 +213,99 @@ async function findTitle(
  * Removes the title that an approval added, unless something happened to it
  * since. Answers why it did not, and has changed nothing then.
  */
-async function removeAdded(
-  tx: Transaction,
-  request: typeof mediaRequests.$inferSelect,
-): Promise<UndoOutcome | null> {
+async function removeAdded(tx: Transaction, request: StoredRequest): Promise<UndoOutcome | null> {
   const id = request.addedTitleId;
   if (id === null) return 'title_not_added';
-  const isMovie = request.module === 'movies';
-  const table = isMovie ? movies : tvSeries;
+  const { table, providerId, grabs, remove } = LIBRARY[request.module];
   // The lock holds off a new grab until this is done.
   const [title] = await tx
-    .select({ tmdbId: table.tmdbId })
+    .select({ providerId })
     .from(table)
     .where(eq(table.id, id))
     .for('update');
   // An admin removed it already.
-  if (title === undefined) return null;
-  if (String(title.tmdbId) !== request.providerId) return 'title_not_added';
-  const [grab] = await tx
-    .select({ id: downloadGrabs.id })
-    .from(downloadGrabs)
-    .where(eq(isMovie ? downloadGrabs.movieId : downloadGrabs.seriesId, id))
-    .limit(1);
-  if (grab !== undefined) return 'already_grabbed';
-  const outcome = await (isMovie ? removeMovie : removeSeries)(tx, id);
-  return outcome === 'removed' || outcome === 'not_found' ? null : outcome;
+  if (title !== undefined) {
+    if (title.providerId !== request.providerId) return 'title_not_added';
+    const [grab] = await tx
+      .select({ id: downloadGrabs.id })
+      .from(downloadGrabs)
+      .where(eq(grabs, id))
+      .limit(1);
+    if (grab !== undefined) return 'already_grabbed';
+    const outcome = await remove(tx, id);
+    if (outcome !== 'removed' && outcome !== 'not_found') return outcome;
+  }
+  await removeAddedCreator(tx, request);
+  return null;
+}
+
+/**
+ * Removes the artist or author that an approval added, once the library has
+ * nothing else of theirs. Until then, Undo of the other requests does it.
+ */
+async function removeAddedCreator(
+  tx: Transaction,
+  { module, addedCreatorId: id }: StoredRequest,
+): Promise<void> {
+  const creators = creatorsOf(module);
+  if (creators === null || id === null) return;
+  // The lock holds off a new title until this is done.
+  await tx
+    .select({ id: creators.table.id })
+    .from(creators.table)
+    .where(eq(creators.table.id, id))
+    .for('update');
+  const titles = await tx
+    .select({ id: creators.titles.id })
+    .from(creators.titles)
+    .where(eq(creators.of, id));
+  if (titles.length === 0) {
+    await tx.delete(creators.table).where(eq(creators.table.id, id));
+    return;
+  }
+  await tx
+    .update(mediaRequests)
+    .set({ addedCreatorId: id })
+    .where(
+      and(
+        eq(mediaRequests.status, 'approved'),
+        inArray(
+          mediaRequests.addedTitleId,
+          titles.map((title) => title.id),
+        ),
+      ),
+    );
 }
 
 export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
   const isPending = (id: string) =>
     and(eq(mediaRequests.id, id), eq(mediaRequests.status, 'pending'));
 
+  /** The library's album or book is known by the provider's id, or by its own. */
+  function ofWork(module: 'music' | 'books', where: SQL): SQL | undefined {
+    const { table, providerId } = LIBRARY[module];
+    return and(
+      eq(mediaRequests.module, module),
+      exists(
+        db
+          .select({ id: table.id })
+          .from(table)
+          .where(
+            and(
+              or(
+                eq(providerId, mediaRequests.providerId),
+                eq(table.id, mediaRequests.libraryTitleId),
+              ),
+              where,
+            ),
+          ),
+      ),
+    );
+  }
+
   /**
    * The title is in the library, with something to watch or without: the same
-   * line that `library-status.ts` of Discover draws, where specials don't count.
+   * line that `library-status.ts` and `work-status.ts` of Discover draw, where specials don't count.
    */
   function inLibrary(library: 'on_the_way' | 'ready'): SQL | undefined {
     const withFile = (hasFile: SQL) => (library === 'ready' ? hasFile : not(hasFile));
@@ -194,6 +343,8 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
             .where(withFile(seriesHasFile)),
         ),
       ),
+      ofWork('music', withFile(albumHasFile(db))),
+      ofWork('books', withFile(not(bookLacksFile(db)))),
     );
   }
 
@@ -217,20 +368,12 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
     requestedBy,
     decidedBy,
   }: Awaited<ReturnType<typeof select>>[number]): MediaRequestRow {
-    const { id, title, year, posterUrl, status, requestedAt, decidedAt } = request;
+    const { id, module, providerId, title, year, posterUrl, status } = request;
+    const { creator, creatorId, libraryTitleId, requestedAt, decidedAt } = request;
     return {
-      id,
-      // Only these two are ever written, until #616.
-      module: request.module as MediaRequestModule,
-      tmdbId: Number(request.providerId),
-      title,
-      year,
-      posterUrl,
-      status,
-      requestedBy,
-      requestedAt,
-      decidedBy,
-      decidedAt,
+      ...{ id, module, providerId, title, year, posterUrl, status },
+      creator: creator === null || creatorId === null ? null : { id: creatorId, name: creator },
+      ...{ libraryTitleId, requestedBy, requestedAt, decidedBy, decidedAt },
     };
   }
 
@@ -254,7 +397,7 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
       return { rows: rows.map(toRow), total: all?.total ?? 0 };
     },
 
-    create: ({ tmdbId, ...request }, limit) =>
+    create: ({ creator, ...request }, limit) =>
       db.transaction(async (tx) => {
         // One at a time per user, so that two requests cannot both take the last place.
         const [user] = await tx
@@ -278,7 +421,7 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
         }
         const [created] = await tx
           .insert(mediaRequests)
-          .values({ ...request, providerId: String(tmdbId) })
+          .values({ ...request, creator: creator?.name, creatorId: creator?.id })
           // The only thing to conflict with: the title is pending already.
           .onConflictDoNothing()
           .returning({ id: mediaRequests.id });
@@ -295,19 +438,54 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
       return removed.length > 0;
     },
 
-    reserveTitleId: (id) =>
+    reserveIds: (id) =>
       db.transaction(async (tx) => {
         const [request] = await tx.select().from(mediaRequests).where(isPending(id)).for('update');
         if (request === undefined) return null;
-        const { addedTitleId } = request;
-        if (addedTitleId !== null && (await findTitle(tx, request)) === addedTitleId) {
-          return addedTitleId;
+        const { addedTitleId, addedCreatorId } = request;
+        const creators = creatorsOf(request.module);
+        async function isOwnCreator(): Promise<boolean> {
+          if (creators === null || addedCreatorId === null) return false;
+          const [row] = await tx
+            .select({ providerId: creators.providerId })
+            .from(creators.table)
+            .where(eq(creators.table.id, addedCreatorId));
+          return row !== undefined && row.providerId === request!.creatorId;
         }
+        const isOwnTitle = addedTitleId !== null && (await findTitle(tx, request)) === addedTitleId;
         // Never one that was used before: that title may be matched to another one now.
-        const newId = randomUUID();
-        await tx.update(mediaRequests).set({ addedTitleId: newId }).where(eq(mediaRequests.id, id));
-        return newId;
+        const titleId = isOwnTitle ? addedTitleId : randomUUID();
+        const creatorId = (await isOwnCreator()) ? addedCreatorId! : randomUUID();
+        await tx
+          .update(mediaRequests)
+          .set({ addedTitleId: titleId, addedCreatorId: creators && creatorId })
+          .where(eq(mediaRequests.id, id));
+        return { titleId, creatorId };
       }),
+
+    async profileNames(rows) {
+      const ofWorks = rows.filter(({ module }) => creatorsOf(module) !== null);
+      if (ofWorks.length === 0) return rows.map(() => null);
+      const namesOf = (module: 'music' | 'books') => {
+        const { table, providerId } = CREATORS[module];
+        const ids = ofWorks.flatMap((row) => (row.module === module && row.creator?.id) || []);
+        return db
+          .select({ creatorId: providerId, name: qualityProfiles.name })
+          .from(table)
+          .innerJoin(qualityProfiles, eq(qualityProfiles.id, table.qualityProfileId))
+          .where(inArray(providerId, ids));
+      };
+      const [music, books, defaults] = await Promise.all([
+        namesOf('music'),
+        namesOf('books'),
+        db.select().from(qualityProfiles).where(eq(qualityProfiles.isDefault, true)),
+      ]);
+      return rows.map(({ module, creator }) => {
+        if (creatorsOf(module) === null) return null;
+        const own = (module === 'music' ? music : books).find((p) => p.creatorId === creator?.id);
+        return (own ?? defaults.find((profile) => profile.module === module))?.name ?? null;
+      });
+    },
 
     async decide(id, { decidedBy, ...decision }) {
       const decided = await db
@@ -348,7 +526,10 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
         if ((await findTitle(tx, request)) !== null) return 'already_in_library';
         await tx
           .update(mediaRequests)
-          .set({ status: 'pending', decidedBy: null, decidedAt: null, addedTitleId: null })
+          .set({
+            ...{ status: 'pending', decidedBy: null, decidedAt: null },
+            ...{ addedTitleId: null, addedCreatorId: null, libraryTitleId: null },
+          })
           .where(eq(mediaRequests.id, id));
         return 'undone';
       }),

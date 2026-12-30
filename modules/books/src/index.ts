@@ -35,7 +35,12 @@ export type {
   OpenLibraryFetchResponse,
 } from './metadata/openlibrary.js';
 export { BooksMetadataError } from './metadata/types.js';
-export type { BooksMetadataErrorReason, BooksMetadataProvider } from './metadata/types.js';
+export type {
+  BooksCatalog,
+  BooksCatalogWork,
+  BooksMetadataErrorReason,
+  BooksMetadataProvider,
+} from './metadata/types.js';
 export {
   runBooksMetadataRefresh,
   type BooksMetadataRefreshSummary,

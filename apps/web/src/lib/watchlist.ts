@@ -41,7 +41,7 @@ export function useWatchlistButton({ type, tmdbId, title: name }: WatchlistedTit
   });
   const mark = useMark(`watchlist ${type} ${tmdbId}`, {
     refresh: () => refreshWatchlist(queryClient),
-    errorText: (error) => watchlistErrorText(t, error),
+    errorText: (error) => watchlistErrorText(t, error, type),
   });
   const title = { module, tmdbId };
   return {

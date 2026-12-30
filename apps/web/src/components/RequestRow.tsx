@@ -5,7 +5,7 @@ import type { MediaRequestDto } from '@mediarr/shared';
 import { useAuth } from '../lib/auth';
 import { addDays, localDay } from '../lib/calendar';
 import { dayText } from '../lib/dates';
-import { useShownTypes } from '../lib/discover';
+import { useShownKinds } from '../lib/discover';
 import { buttonsId, requestAddress, requestKind } from '../lib/requests';
 import { kindText } from '../lib/titles';
 import { ArtworkImage } from './ArtworkImage';
@@ -37,6 +37,15 @@ function askedText(
   return isOwn ? t('requests.asked.youOn', { date }) : t('requests.asked.on', { name, date });
 }
 
+/** "1927 movie", or "Book by H. G. Wells". */
+function whatText(t: TFunction, request: MediaRequestDto): string {
+  const { creator: name, year } = request;
+  const kind = requestKind(request);
+  if (name !== null && kind === 'album') return t('kinds.albumBy', { name });
+  if (name !== null && kind === 'book') return t('kinds.bookBy', { name });
+  return kindText(t, kind, year);
+}
+
 /** One request on the Requests page, with what became of it and what can be done. */
 export function RequestRow({
   request,
@@ -47,7 +56,7 @@ export function RequestRow({
 }: {
   request: MediaRequestDto;
   status?: { text: string; tone?: 'good' };
-  /** There is nothing to watch yet. */
+  /** There is nothing to watch, hear or read yet. */
   dimmed?: boolean;
   /** Why the last thing that was tried did not work. */
   error?: string;
@@ -55,10 +64,10 @@ export function RequestRow({
 }) {
   const { t, i18n } = useTranslation();
   const isOwn = useAuth().user?.id === request.requestedBy.id;
-  const hasDiscover = useShownTypes()?.length !== 0;
-  const { title, posterUrl, year } = request;
+  const shown = useShownKinds();
+  const { title, posterUrl, profileName } = request;
   const kind = requestKind(request);
-  const address = requestAddress(request, hasDiscover);
+  const address = requestAddress(request, shown);
   return (
     <ListRow
       media={
@@ -87,10 +96,13 @@ export function RequestRow({
         <>
           <p>
             {t('requests.detail', {
-              kind: kindText(t, kind, year),
+              kind: whatText(t, request),
               asked: askedText(t, i18n.language, request, isOwn),
             })}
           </p>
+          {profileName !== null && request.status === 'pending' && (
+            <p>{t('requests.profile', { name: profileName })}</p>
+          )}
           {status && (
             <p className={`font-semibold ${status.tone === 'good' ? 'text-good' : 'text-ink'}`}>
               {status.text}

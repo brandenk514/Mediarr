@@ -12,6 +12,8 @@ import { toPlacedName } from '@mediarr/shared';
 
 /** The columns an added author row carries: the provider key + name. */
 export interface BooksTrackedAuthorInsert {
+  /** The id for the row, for who stores it first (#616); a new one without it. */
+  id?: string | undefined;
   authorKey: string;
   /** The provider's name — the wanted sweep matches releases against it. */
   name: string;
@@ -19,6 +21,8 @@ export interface BooksTrackedAuthorInsert {
 
 /** The columns an added book row carries: its parent, provider key, title. */
 export interface BooksTrackedBookInsert {
+  /** As for the author. */
+  id?: string | undefined;
   authorId: string;
   title: string;
   workKey: string;
@@ -142,7 +146,7 @@ export function createBooksAddStore(db: MediarrDb): BooksAddStore {
     async createAuthorTracked(row) {
       const [created] = await db
         .insert(schema.bookAuthors)
-        .values({ authorKey: row.authorKey, name: row.name, monitored: true })
+        .values({ id: row.id, authorKey: row.authorKey, name: row.name, monitored: true })
         .onConflictDoNothing({ target: schema.bookAuthors.authorKey })
         .returning({ id: schema.bookAuthors.id });
       return created ?? null;
@@ -161,6 +165,7 @@ export function createBooksAddStore(db: MediarrDb): BooksAddStore {
       const [created] = await db
         .insert(schema.bookBooks)
         .values({
+          id: row.id,
           authorId: row.authorId,
           title: row.title,
           workKey: row.workKey,

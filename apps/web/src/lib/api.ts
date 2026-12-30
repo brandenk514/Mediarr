@@ -26,6 +26,7 @@ import type {
   CreateUserRequest,
   DiscoverBrowseDto,
   DiscoverCollectionDto,
+  DiscoverCreatorDetailDto,
   DiscoverCreditsDto,
   DiscoverEpisodesDto,
   DiscoverGenresDto,
@@ -41,6 +42,9 @@ import type {
   DiscoverSettings,
   DiscoverTitleDetailDto,
   DiscoverTitleType,
+  DiscoverWorkDto,
+  DiscoverWorkSearchDto,
+  DiscoverWorkType,
   DownloadAcquisitionDefaults,
   DownloadAcquisitionDefaultsRequest,
   DownloadClientDto,
@@ -281,6 +285,16 @@ export const api = {
   discoverNetwork: (id: number) => request<DiscoverNamedDto>(discoverPath(`networks/${id}`)),
   discoverSearch: (q: string, signal?: AbortSignal) =>
     request<DiscoverSearchDto>(discoverPath('search', { q }), { signal }),
+  /** Albums from MusicBrainz or books from OpenLibrary, and who made them (#616). */
+  discoverWorkSearch: (type: DiscoverWorkType, q: string, signal?: AbortSignal) =>
+    request<DiscoverWorkSearchDto>(discoverPath(`works/${type}/search`, { q }), { signal }),
+  discoverWork: (type: DiscoverWorkType, id: string) =>
+    request<DiscoverWorkDto>(discoverPath(`works/${type}/${encodeURIComponent(id)}`)),
+  /** The artist of albums, or the author of books. */
+  discoverCreator: (type: DiscoverWorkType, id: string) =>
+    request<DiscoverCreatorDetailDto>(
+      discoverPath(`works/${type}/creators/${encodeURIComponent(id)}`),
+    ),
   discoverGenres: () => request<DiscoverGenresDto>(discoverPath('genres')),
   discoverTitle: (type: DiscoverTitleType, tmdbId: string) =>
     request<DiscoverTitleDetailDto>(

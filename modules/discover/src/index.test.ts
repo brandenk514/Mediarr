@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModuleContext } from '@mediarr/module-api';
+import { BooksMetadataError } from '@mediarr/module-books';
+import { MusicMetadataError } from '@mediarr/module-music';
 import {
   DEFAULT_DISCOVER_SETTINGS,
   type DiscoverPageDto,
@@ -11,6 +13,8 @@ import {
 import { createTmdbTransport } from '@mediarr/tmdb';
 import type { LibraryStatusStore } from './library-status.js';
 import { createDiscoverModule, type DiscoverModuleOptions } from './index.js';
+import type { WorkStatusStore } from './work-status.js';
+import type { Work, WorkCatalog, WorkCatalogs } from './works.js';
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -1095,5 +1099,76 @@ describe('title details', () => {
         body: { error: 'not_found' },
       });
     }
+  });
+});
+
+describe('albums and books (#616)', () => {
+  const ALBUM_ID = 'f705d323-0008-45e0-b631-f41f3e7189de';
+  const LIGHT: Work = {
+    ...{ type: 'album', providerId: ALBUM_ID, title: 'First Light', note: null, kind: 'album' },
+    ...{ creators: [{ id: 'nova', name: 'Nova Lane' }], releaseDate: '2019', posterUrl: null },
+  };
+  function sources(album: Partial<WorkCatalog> = {}, book: Partial<WorkCatalog> = {}) {
+    const none = {
+      search: vi.fn(async () => ({ works: [], creators: [] })),
+      find: vi.fn(async () => null),
+      creator: vi.fn(async () => null),
+    };
+    const works: WorkCatalogs = { album: { ...none, ...album }, book: { ...none, ...book } };
+    const workStatusStore: WorkStatusStore = {
+      statuses: async () => new Map([[ALBUM_ID, { libraryId: 'a', status: 'missing' }]]),
+    };
+    return { works, workStatusStore, none };
+  }
+  const nova = { id: 'nova', name: 'Nova Lane', note: null };
+
+  it('are found without a TMDB key, with what the library has', async () => {
+    const { get } = await start(null, sources({
+      search: async () => ({ works: [LIGHT, { ...LIGHT, providerId: 'x' }], creators: [nova] }),
+      find: async () => LIGHT,
+      creator: async () => ({ ...nova, works: [LIGHT], isCut: false }),
+    }));
+    const inLibrary = { ...LIGHT, status: 'missing', libraryId: 'a' };
+    expect((await get('/works/album/search?q=light')).body).toEqual({
+      works: [inLibrary, { ...LIGHT, providerId: 'x', status: 'not_in_library', libraryId: null }],
+      creators: [nova],
+    });
+    expect((await get(`/works/album/${ALBUM_ID.toUpperCase()}`)).body).toEqual(inLibrary);
+    expect((await get(`/works/album/creators/${ALBUM_ID}`)).body).toMatchObject({
+      ...{ name: 'Nova Lane', works: [inLibrary], isCut: false },
+    });
+  });
+
+  it('answer with a reason code alone when a provider fails', async () => {
+    const { get } = await start(null, sources(
+      { search: async () => Promise.reject(new MusicMetadataError('rate_limited')) },
+      { search: async () => Promise.reject(new BooksMetadataError('unreachable')) },
+    ));
+    expect(await get('/works/album/search?q=x')).toEqual({ status: 429, body: { error: 'rate_limited' } });
+    expect(await get('/works/book/search?q=x')).toEqual({ status: 502, body: { error: 'unreachable' } });
+    expect(await get('/works/book/OL1W')).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+
+  it('are not looked for in a hidden module', async () => {
+    const { none, ...options } = sources();
+    const { get } = await start(null, { ...options, hiddenModules: async () => ['music'] });
+    expect((await get('/works/album/search?q=x')).body).toEqual({ works: [], creators: [] });
+    expect((await get(`/works/album/${ALBUM_ID}`)).status).toBe(404);
+    expect((await get(`/works/album/creators/${ALBUM_ID}`)).status).toBe(404);
+    expect([none.search, none.find, none.creator].flatMap((asked) => asked.mock.calls)).toEqual([]);
+    await get('/works/book/search?q=x');
+    expect(none.search).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    '/works/movie/search?q=x',
+    '/works/album/search',
+    '/works/album/OL1W',
+    `/works/book/${ALBUM_ID}`,
+    '/works/book/OL1A',
+    '/works/book/creators/OL1W',
+  ])('refuses %s', async (path) => {
+    const { get } = await start(null, sources());
+    expect(await get(path)).toEqual({ status: 400, body: { error: 'invalid_query' } });
   });
 });

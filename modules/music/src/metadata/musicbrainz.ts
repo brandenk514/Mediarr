@@ -7,7 +7,13 @@ import type {
   MusicReleaseGroupSearchHit,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
-import { type MusicAlbumOptions, MusicMetadataError, type MusicMetadataProvider } from './types.js';
+import {
+  type MusicAlbumOptions,
+  type MusicCatalog,
+  type MusicCatalogAlbum,
+  MusicMetadataError,
+  type MusicMetadataProvider,
+} from './types.js';
 
 /**
  * MusicBrainz + Cover Art Archive metadata client — the music metadata
@@ -51,6 +57,9 @@ const DEFAULT_USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const SEARCH_PAGE_SIZE = 20;
 /** The most entries MusicBrainz answers per browse request. */
 const BROWSE_PAGE_SIZE = 100;
+
+/** Pages of one artist's albums that the catalog reads; each takes a second (#616). */
+const CATALOG_MAX_PAGES = 3;
 
 export interface MusicBrainzClientOptions {
   /** Injectable for tests; defaults to global fetch. */
@@ -149,6 +158,43 @@ const releaseGroupBrowseSchema = z.object({
     }),
   ),
 });
+
+const catalogAlbumSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  disambiguation: looseField,
+  'primary-type': looseField,
+  'first-release-date': looseField,
+  'artist-credit': z
+    .array(
+      z.object({
+        name: looseField,
+        artist: z.object({ id: z.string(), name: looseField }).nullish(),
+      }),
+    )
+    .nullish(),
+});
+const catalogSearchSchema = z.object({ 'release-groups': z.array(catalogAlbumSchema).nullish() });
+const catalogBrowseSchema = z.object({
+  'release-group-count': z.number().int(),
+  'release-groups': z.array(catalogAlbumSchema),
+});
+
+function toCatalogAlbum(group: z.infer<typeof catalogAlbumSchema>): MusicCatalogAlbum {
+  return {
+    releaseGroupId: group.id.toLowerCase(),
+    title: group.title,
+    disambiguation: toNullableString(group.disambiguation),
+    primaryType: toNullableString(group['primary-type']),
+    firstReleaseYear: toYear(group['first-release-date']),
+    firstReleaseDate: toNullableString(group['first-release-date']),
+    artists: (group['artist-credit'] ?? []).flatMap(({ name: credited, artist }) => {
+      // The artist's own name, not the one on this cover: the library has it.
+      const name = toNullableString(artist?.name) ?? toNullableString(credited);
+      return artist && name !== null ? [{ artistMbid: artist.id.toLowerCase(), name }] : [];
+    }),
+  };
+}
 
 const releaseGroupSchema = z.object({
   id: z.string(),
@@ -328,6 +374,20 @@ function toSearchPhrase(query: string): string {
   return `"${query.replace(/["\\]/g, '\\$&')}"`;
 }
 
+/**
+ * Albums and EPs that have every word, in the title or in the name of an
+ * artist: "dark side floyd" finds The Dark Side of the Moon.
+ */
+function toAlbumQuery(query: string): string {
+  const words = query.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  // A query of signs alone is looked for as it is: there is an album "÷".
+  const terms = (words.length === 0 ? [query.trim()] : words).map((word) => {
+    const phrase = toSearchPhrase(word);
+    return `(releasegroup:${phrase} OR artist:${phrase} OR artistname:${phrase})`;
+  });
+  return [...terms, '(primarytype:album OR primarytype:ep)'].join(' AND ');
+}
+
 interface CacheEntry {
   expiresAt: number;
   value: unknown;
@@ -335,7 +395,7 @@ interface CacheEntry {
 
 export function createMusicBrainzClient(
   options: MusicBrainzClientOptions = {},
-): MusicMetadataProvider {
+): MusicMetadataProvider & MusicCatalog {
   const fetchImpl: MusicBrainzFetch = options.fetchImpl ?? globalThis.fetch;
   const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   const now = options.now ?? (() => Date.now());
@@ -586,6 +646,41 @@ export function createMusicBrainzClient(
           return groups;
         }
       }
+    },
+
+    async searchAlbums(query: string): Promise<MusicCatalogAlbum[]> {
+      const url = buildMbUrl(['release-group'], { query: toAlbumQuery(query) });
+      const body = await request(url, catalogSearchSchema);
+      return (body['release-groups'] ?? []).map(toCatalogAlbum);
+    },
+
+    async findAlbum(releaseGroupId: string): Promise<MusicCatalogAlbum> {
+      const url = buildMbUrl(['release-group', toPathMbid(releaseGroupId, 'release-group MBID')], {
+        inc: 'artist-credits',
+      });
+      return toCatalogAlbum(await request(url, catalogAlbumSchema));
+    },
+
+    async listAlbums(artistMbid: string): Promise<{ albums: MusicCatalogAlbum[]; isCut: boolean }> {
+      const albums: MusicCatalogAlbum[] = [];
+      for (let page = 0; page < CATALOG_MAX_PAGES; page += 1) {
+        const url = buildMbUrl(['release-group'], {
+          artist: toPathMbid(artistMbid, 'artist MBID'),
+          'release-group-status': 'website-default',
+          type: 'album|ep',
+          inc: 'artist-credits',
+          limit: String(BROWSE_PAGE_SIZE),
+          offset: String(page * BROWSE_PAGE_SIZE),
+        });
+        const body = await request(url, catalogBrowseSchema);
+        const groups = body['release-groups'];
+        albums.push(...groups.map(toCatalogAlbum));
+        const read = page * BROWSE_PAGE_SIZE + groups.length;
+        if (groups.length === 0 || read >= body['release-group-count']) {
+          return { albums, isCut: false };
+        }
+      }
+      return { albums, isCut: true };
     },
 
     async getAlbum(

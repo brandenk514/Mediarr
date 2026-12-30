@@ -8,15 +8,24 @@ import {
 import { useTranslation } from 'react-i18next';
 import {
   LIST_PAGE_LIMIT_MAX,
+  type CreateMediaRequest,
   type DiscoverTitleDto,
+  type DiscoverWorkDto,
   type MediaRequestDto,
   type MediaRequestListQuery,
+  type MediaRequestModule,
   type MediaRequestStatus,
+  type VideoModule,
 } from '@mediarr/shared';
 import { api } from './api';
 import { useAuth } from './auth';
 import { requestErrorText, requestReasonText } from './error-text';
-import { DISCOVER_PATH, refreshLibraryStatus, type VideoType } from './discover';
+import {
+  DISCOVER_PATH,
+  refreshLibraryStatus,
+  type DiscoverType,
+  type VideoType,
+} from './discover';
 import { titleAddress } from './titles';
 import { useShowToast } from './toast';
 
@@ -24,24 +33,37 @@ import { useShowToast } from './toast';
 
 export const REQUESTS_PATH = '/requests';
 
-export type RequestedTitle = Pick<DiscoverTitleDto, 'type' | 'tmdbId' | 'title' | 'status' | 'libraryId'>;
+export type RequestedTitle =
+  | Pick<DiscoverTitleDto, 'type' | 'tmdbId' | 'title' | 'status' | 'libraryId'>
+  /** An album or a book (#616). */
+  | Pick<DiscoverWorkDto, 'type' | 'providerId' | 'title' | 'status' | 'libraryId'>;
 
-export function moduleOf(type: VideoType): MediaRequestDto['module'] {
+export function moduleOf(type: VideoType): VideoModule {
   return type === 'movie' ? 'movies' : 'tv';
 }
 
-export function requestKind({ module }: Pick<MediaRequestDto, 'module'>): VideoType {
-  return module === 'movies' ? 'movie' : 'series';
+/** What the server is asked for. */
+function newRequest(title: RequestedTitle): CreateMediaRequest {
+  if ('tmdbId' in title) return { module: moduleOf(title.type), tmdbId: title.tmdbId };
+  const { type, providerId } = title;
+  return { module: type === 'album' ? 'music' : 'books', providerId };
+}
+
+const KIND_OF = { movies: 'movie', tv: 'series', music: 'album', books: 'book' } as const;
+
+export function requestKind<M extends MediaRequestModule>({ module }: { module: M }) {
+  return KIND_OF[module];
 }
 
 /** Where its title is: in the library or on Discover. Null when that is hidden. */
 export function requestAddress(
-  request: Pick<MediaRequestDto, 'module' | 'tmdbId' | 'libraryId'>,
-  hasDiscover: boolean,
+  request: Pick<MediaRequestDto, 'module' | 'providerId' | 'libraryId'>,
+  /** From `useShownKinds`. */
+  shown: readonly DiscoverType[] | undefined,
 ): string | null {
   const kind = requestKind(request);
   if (request.libraryId !== null) return titleAddress(kind, request.libraryId);
-  return hasDiscover ? `${DISCOVER_PATH}/${kind}/${request.tmdbId}` : null;
+  return shown?.includes(kind) === false ? null : `${DISCOVER_PATH}/${kind}/${request.providerId}`;
 }
 
 /** Where the buttons of a request are on the Requests page. */
@@ -91,7 +113,7 @@ export function usePendingRequests({
   });
 }
 
-/** All that are approved and in the library, without anything to watch yet. */
+/** All that are approved and in the library, without anything to watch, hear or read yet. */
 export function useRequestsOnTheWay() {
   const scope = useRequestScope();
   return useQuery({
@@ -102,7 +124,7 @@ export function useRequestsOnTheWay() {
 
 const PAGE_SIZE = 100;
 
-/** Those that can be watched, a page at a time: over the years, that is most of them. */
+/** Those that can be watched, heard or read, a page at a time: over the years, that is most of them. */
 export function useReadyRequests() {
   const scope = useRequestScope();
   return useInfiniteQuery({
@@ -129,7 +151,7 @@ export function usePendingCount(): number {
 
 /** What an approval or its undoing changes: the title is in the library, or no longer. */
 export async function refreshRequests(queryClient: QueryClient): Promise<void> {
-  for (const key of ['home', 'calendar', 'search', 'movies', 'tv']) {
+  for (const key of ['home', 'calendar', 'search', 'movies', 'tv', 'music', 'books']) {
     void queryClient.invalidateQueries({ queryKey: [key] });
   }
   await refreshLibraryStatus(queryClient);
@@ -151,18 +173,18 @@ export function useTitleRequest(title: RequestedTitle | undefined): {
   if (title === undefined || title.libraryId !== null) {
     return { request: undefined, requestedText: null };
   }
-  const module = moduleOf(title.type);
+  const id = 'tmdbId' in title ? String(title.tmdbId) : title.providerId;
   const request = data?.find(
-    (one) => one.module === module && one.tmdbId === title.tmdbId,
+    (one) => requestKind(one) === title.type && one.providerId === id,
   );
   if (request === undefined) {
     return { request, requestedText: title.status === 'requested' ? t('requests.requested') : null };
   }
-  const { id, username } = request.requestedBy;
+  const { id: askedBy, username } = request.requestedBy;
   return {
     request,
     requestedText:
-      id === userId ? t('requests.requested') : t('requests.by', { name: username }),
+      askedBy === userId ? t('requests.requested') : t('requests.by', { name: username }),
   };
 }
 
@@ -181,7 +203,7 @@ export function useRequestAction(title: RequestedTitle): {
   const show = useShowToast();
   const isAdmin = useRequestScope() === 'all';
   const { request, requestedText } = useTitleRequest(title);
-  const { type, tmdbId, title: name } = title;
+  const { type, title: name } = title;
 
   let next: RequestAction | null = null;
   if (request !== undefined) next = isAdmin ? 'approve' : 'cancel';
@@ -189,12 +211,9 @@ export function useRequestAction(title: RequestedTitle): {
 
   async function save(): Promise<string> {
     if (request === undefined) {
-      const { request: made, approvalError } = await api.createRequest({
-        module: moduleOf(type),
-        tmdbId,
-      });
+      const { request: made, approvalError } = await api.createRequest(newRequest(title));
       if (approvalError !== null) {
-        const reason = requestReasonText(t, approvalError) ?? t('errors.unknown');
+        const reason = requestReasonText(t, approvalError, type) ?? t('errors.unknown');
         return t('requests.done.notApproved', { name, reason });
       }
       return made.status === 'approved'
@@ -213,7 +232,7 @@ export function useRequestAction(title: RequestedTitle): {
     // Which action it is only matters below, while it runs.
     mutationFn: (_action: RequestAction) => save(),
     onSuccess: (text) => show({ text }),
-    onError: (error) => show({ text: requestErrorText(t, error) }),
+    onError: (error) => show({ text: requestErrorText(t, error, type) }),
     // Also after a failure, which often means that somebody else was faster.
     // Until then the button shows the old state, and must not be used again.
     onSettled: () => refreshRequests(queryClient),

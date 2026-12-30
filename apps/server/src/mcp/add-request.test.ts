@@ -203,8 +203,13 @@ function discography(): MusicReleaseGroupRef[] {
 }
 
 /** A music provider over the fixtures; each test overrides what it drives. */
-function musicProvider(overrides: Partial<MusicMetadataProvider> = {}): MusicMetadataProvider {
+type MusicSource = AddRequestDeps['musicMetadataProvider'];
+
+function musicProvider(overrides: Partial<MusicSource> = {}): MusicSource {
   return {
+    findAlbum: async () => {
+      throw new MusicMetadataError('not_found');
+    },
     searchArtists: async () => [],
     getArtist: async () => musicArtistMeta(),
     searchReleaseGroups: async () => [],
@@ -507,6 +512,7 @@ function fakeMusicAddStore() {
     async findUnmatchedByName(name) {
       return state.unmatched.filter((row) => row.name === name).map(({ id }) => ({ id }));
     },
+    isArtistMonitored: async () => true,
     async insertTracked(row) {
       state.inserts.push(row);
       if (state.rows.has(row.artistMbid)) {

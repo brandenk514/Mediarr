@@ -43,7 +43,7 @@ import {
   runBookRegrade,
   runBooksImport,
 } from '@mediarr/module-books';
-import { createDiscoverModule } from '@mediarr/module-discover';
+import { createDiscoverModule, createWorkCatalogs } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
 import { ConfigValidationError, loadConfig } from './config.js';
@@ -1000,6 +1000,8 @@ async function main(): Promise<void> {
   registry.register(
     createDiscoverModule({
       transport: tmdbTransport ?? undefined,
+      // The same clients again: a second one would double the rate (#616).
+      works: createWorkCatalogs({ music: musicMetadataProvider, books: booksMetadataProvider }),
       hiddenModules: () => createModuleVisibilityStore(db).getHidden(),
       settings: ({ session }) => discoverSettings.forUser(session?.userId),
     }),

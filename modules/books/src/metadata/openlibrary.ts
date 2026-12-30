@@ -5,7 +5,12 @@ import type {
   BookMetadataSearchHit,
   BookWorkMetadata,
 } from '@mediarr/shared';
-import { BooksMetadataError, type BooksMetadataProvider } from './types.js';
+import {
+  type BooksCatalog,
+  type BooksCatalogWork,
+  BooksMetadataError,
+  type BooksMetadataProvider,
+} from './types.js';
 
 /**
  * OpenLibrary metadata client — the books metadata provider (M7, issue
@@ -102,12 +107,14 @@ export type OpenLibraryFetch = (
 const looseField = z.unknown().optional();
 
 const searchSchema = z.object({
+  numFound: looseField,
   docs: z
     .array(
       z.object({
         key: z.string(),
         title: looseField,
         author_name: z.array(looseField).nullish(),
+        author_key: z.array(looseField).nullish(),
         first_publish_year: looseField,
         cover_i: looseField,
       }),
@@ -320,6 +327,30 @@ function toSearchQuery(query: string): string {
   return query;
 }
 
+/** The works among search results; what has no title or is only an edition is left out. */
+function toCatalogWorks({ docs }: z.infer<typeof searchSchema>): BooksCatalogWork[] {
+  return (docs ?? []).flatMap((doc) => {
+    const workKey = toBareKey(doc.key, '/works', 'work');
+    const title = toNullableString(doc.title);
+    if (workKey === null || title === null) return [];
+    const names = doc.author_name ?? [];
+    const keys = doc.author_key ?? [];
+    // The two lists go side by side. With one shorter, nobody knows whose is missing.
+    const authors = (names.length === keys.length ? names : []).flatMap((value, index) => {
+      const authorKey = toBareKey(`/authors/${String(keys.at(index))}`, '/authors', 'author');
+      const name = toNullableString(value);
+      return authorKey === null || name === null ? [] : [{ authorKey, name }];
+    });
+    return [
+      {
+        ...{ workKey, title, authors },
+        firstPublishYear: toNullableInt(doc.first_publish_year),
+        coverImageUrl: toCoverImageUrl(doc.cover_i),
+      },
+    ];
+  });
+}
+
 interface CacheEntry {
   expiresAt: number;
   value: unknown;
@@ -327,7 +358,7 @@ interface CacheEntry {
 
 export function createOpenLibraryClient(
   options: OpenLibraryClientOptions = {},
-): BooksMetadataProvider {
+): BooksMetadataProvider & BooksCatalog {
   const fetchImpl: OpenLibraryFetch = options.fetchImpl ?? globalThis.fetch;
   const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   const now = options.now ?? (() => Date.now());
@@ -445,7 +476,36 @@ export function createOpenLibraryClient(
     return parsed.data;
   }
 
+  const search = (query: Record<string, string>) =>
+    request(buildOlUrl(['search.json'], query), searchSchema);
+
   return {
+    async searchWorks(query: string): Promise<BooksCatalogWork[]> {
+      return toCatalogWorks(
+        await search({ q: toSearchQuery(query), limit: String(SEARCH_PAGE_SIZE) }),
+      );
+    },
+
+    // From the search index as well: a work's own record has the keys of its
+    // authors but not their names, and hardly ever a year.
+    async findWork(workKey: string): Promise<BooksCatalogWork | null> {
+      const key = toPathKey(workKey, 'work');
+      const works = toCatalogWorks(await search({ q: `key:"/works/${key}"`, limit: '1' }));
+      return works.find((work) => work.workKey === key) ?? null;
+    },
+
+    async listWorks(authorKey: string): Promise<{ works: BooksCatalogWork[]; isCut: boolean }> {
+      const body = await search({
+        q: `author_key:"${toPathKey(authorKey, 'author')}"`,
+        sort: 'editions',
+        limit: String(AUTHOR_WORKS_PAGE_SIZE),
+      });
+      return {
+        works: toCatalogWorks(body),
+        isCut: (toNullableInt(body.numFound) ?? 0) > (body.docs ?? []).length,
+      };
+    },
+
     async searchBooks(query: string): Promise<BookMetadataSearchHit[]> {
       const url = buildOlUrl(['search.json'], {
         q: toSearchQuery(query),

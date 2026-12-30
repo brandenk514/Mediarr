@@ -788,3 +788,65 @@ describe('createMusicBrainzClient — caching + throttling', () => {
     expect(retried?.coverArtUrl).toBe('https://archive.example/front-500.jpg');
   });
 });
+
+
+describe('the catalog (#616)', () => {
+  const NOVA = { name: 'NOVA', artist: { id: ARTIST_MBID.toUpperCase(), name: 'Nova Lane' } };
+  const group = (id: string, title: string) => ({
+    ...{ id, title, 'primary-type': 'Album', 'first-release-date': '2019-03' },
+    'artist-credit': [NOVA, { name: 'a guest without a record' }],
+  });
+
+  it('asks for every word, in the title or the name of an artist', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: { 'release-groups': [group(GROUP_MBID, 'First Light')] } },
+    ]);
+    await expect(client({ fetchImpl: impl }).searchAlbums('nova  "light" &')).resolves.toEqual([
+      {
+        ...{ releaseGroupId: GROUP_MBID, title: 'First Light', disambiguation: null },
+        ...{ primaryType: 'Album', firstReleaseYear: 2019, firstReleaseDate: '2019-03' },
+        artists: [{ artistMbid: ARTIST_MBID, name: 'Nova Lane' }],
+      },
+    ]);
+    const url = new URL(urls[0]!);
+    expect(url.pathname).toBe('/ws/2/release-group');
+    expect(url.searchParams.get('query')).toBe(
+      '(releasegroup:"nova" OR artist:"nova" OR artistname:"nova") AND ' +
+        String.raw`(releasegroup:"\"light\"" OR artist:"\"light\"" OR artistname:"\"light\"") AND ` +
+        '(primarytype:album OR primarytype:ep)',
+    );
+  });
+
+  it('looks for a title of signs alone as it is', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: {} }]);
+    await expect(client({ fetchImpl: impl }).searchAlbums(' ÷ ')).resolves.toEqual([]);
+    expect(new URL(urls[0]!).searchParams.get('query')).toContain('releasegroup:"÷"');
+  });
+
+  it('finds one album with its artists', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: group(GROUP_MBID, 'First Light') }]);
+    const album = await client({ fetchImpl: impl }).findAlbum(GROUP_MBID);
+    expect(album).toMatchObject({ title: 'First Light', artists: [{ name: 'Nova Lane' }] });
+    expect(new URL(urls[0]!).searchParams.get('inc')).toBe('artist-credits');
+  });
+
+  it('stops after a few pages of an artist, and says so', async () => {
+    const page = (total: number, length: number) => ({
+      status: 200,
+      body: {
+        'release-group-count': total,
+        'release-groups': Array.from({ length }, () => group(GROUP_MBID, 'First Light')),
+      },
+    });
+    const short = fakeFetch([page(120, 100), page(120, 20)]);
+    const all = await client({ fetchImpl: short.impl }).listAlbums(ARTIST_MBID);
+    expect([all.albums.length, all.isCut]).toEqual([120, false]);
+    const params = new URL(short.urls[1]!).searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({
+      ...{ artist: ARTIST_MBID, type: 'album|ep', inc: 'artist-credits', offset: '100' },
+    });
+    const long = fakeFetch([page(5000, 100), page(5000, 100), page(5000, 100)]);
+    const some = await client({ fetchImpl: long.impl }).listAlbums(ARTIST_MBID);
+    expect([some.albums.length, some.isCut]).toEqual([300, true]);
+  });
+});

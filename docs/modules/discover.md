@@ -1,13 +1,16 @@
 # Discover module
 
 Movies and series from [TMDB](https://www.themoviedb.org), whether they are
-in your library or not. Each one says when the library has it already.
+in your library or not. Each one says when the library has it already. Albums
+from [MusicBrainz](https://musicbrainz.org) and books from
+[Open Library](https://openlibrary.org) can be found with the search.
 
 ## What you need
 
 - **`TMDB_API_KEY`** ([configuration](/configuration)). Without it, the
   Discover page says that the key is missing, and the other pages leave
   their Discover rows out.
+- Nothing for albums and books: both providers work without a key.
 
 ## The Discover page
 
@@ -93,32 +96,54 @@ similar titles as well.
   `tvdb:81189`.
 - **Movies** and **TV** end with popular titles that are not in the library.
 
+## Albums and books
+
+The search also lists albums and books that are not in your library, in rows of
+their own, and the artists and authors who match.
+
+- An album or a book opens over the page, with who made it and its year.
+- **An artist or an author** leads to a page with their albums and EPs, or their
+  books, and says which ones are in your library. Singles are not listed.
+- An album or a book that exists in several editions is listed once.
+- MusicBrainz and Open Library allow about one request a second for the whole server.
+  They are asked only after a longer pause in typing, and their rows can take a few
+  seconds. The other rows don't wait for them.
+- The words you search for are sent to both, unless Music or Books is hidden.
+- There are no rows with popular albums or books: neither provider has a list
+  of them that Mediarr uses yet.
+
 ## In your library or not
 
 Titles are matched by their TMDB id, so a movie or series that Mediarr has
-not matched to TMDB yet shows as not in your library.
+not matched to TMDB yet shows as not in your library. Albums and books are matched
+by their MusicBrainz or Open Library id, or by title and artist or author.
 
 | Text | Meaning |
 |---|---|
-| In your library | A movie with a file, or a series with every episode that has aired |
-| Partly in your library | A series with some of its episodes |
+| In your library | A movie or book with a file, a series with every episode that has aired, or an album with every track |
+| Partly in your library | A series with some of its episodes, or an album with some of its tracks |
 | In your library, no file yet | Tracked, with nothing to play |
 | In your library, not released yet | Tracked, and still to come out |
 | Requested | Not in your library, and waiting for an admin's approval |
 
 ## Requests
 
-Every movie and series that is not in the library has a **Request** button.
+Every movie, series, album and book that is not in the library has a **Request** button.
 
 - A request of a user waits until an admin approves it. Until then the user can
   cancel it. An admin's own request is approved at once.
 - **Requests**, in the account menu, lists what waits for approval, what is on
-  the way and what can be watched. Users see their own requests, admins everyone's.
+  the way and what can be played or read. Users see their own requests, admins everyone's.
 - Admins see the number of waiting requests on the account button. They approve
   or decline each one, or approve all, and can undo a decision until they leave
   the page.
 - Approving adds the title to the library, monitored and with the default quality
   profile. If that fails, the request stays in the list and says why.
+- Approving an album or a book adds only that one. An artist or author who is new to
+  the library is added too, without their other titles, and gets the default quality
+  profile. For one who is there already, theirs applies.
+- When your library has the artist or author, but does not monitor them, the approval
+  fails: nothing of theirs is downloaded. Turn on **Monitored** on their page first.
 - **Home** shows what is waiting or approved but has no file yet.
 
 The rules behind it are in the [architecture](/architecture#requests).
@@ -141,4 +166,5 @@ title is on the list. The same button takes the title off again, and both can be
 ## Hiding it
 
 An admin can hide Discover in the settings, like the other modules. Hiding
-TV or Movies takes that type out of Discover too, and hiding both hides it.
+TV or Movies takes that type out of Discover too, and hiding both hides the page.
+Hiding Music or Books takes their titles out of the search.

@@ -13,6 +13,8 @@ import type { TrackedAlbum } from './album-seeds.js';
 
 /** The columns an added artist row carries: the provider key + display name. */
 export interface MusicTrackedArtistInsert {
+  /** The id for the row, for who stores it first (#616); a new one without it. */
+  id?: string | undefined;
   artistMbid: string;
   /** The provider's name — the wanted sweep matches releases against it. */
   name: string;
@@ -22,6 +24,8 @@ export interface MusicTrackedArtistInsert {
 
 /** The columns a seeded album row carries: the release-group ref's. */
 export interface MusicSeededAlbumInsert {
+  /** As for the artist. */
+  id?: string | undefined;
   artistId: string;
   title: string;
   releaseGroupId: string;
@@ -48,6 +52,8 @@ export interface MusicAddStore {
    * folder carries the name as a path can hold it, so that form counts too.
    */
   findUnmatchedByName(name: string): Promise<{ id: string }[]>;
+  /** The wanted sweep skips every album of an artist who is not monitored. */
+  isArtistMonitored(artistId: string): Promise<boolean>;
   /**
    * Inserts a provider-tracked, monitored artist with no file backing.
    * Null when another row already holds the id: the unique index on
@@ -96,10 +102,20 @@ export function createMusicAddStore(db: MediarrDb): MusicAddStore {
         );
     },
 
+    async isArtistMonitored(artistId) {
+      const [row] = await db
+        .select({ monitored: schema.musicArtists.monitored })
+        .from(schema.musicArtists)
+        .where(eq(schema.musicArtists.id, artistId))
+        .limit(1);
+      return row?.monitored ?? false;
+    },
+
     async insertTracked(row) {
       const [created] = await db
         .insert(schema.musicArtists)
         .values({
+          id: row.id,
           artistMbid: row.artistMbid,
           name: row.name,
           sortName: row.sortName,
@@ -124,6 +140,7 @@ export function createMusicAddStore(db: MediarrDb): MusicAddStore {
 
     async insertSeededAlbum(row) {
       await db.insert(schema.musicAlbums).values({
+        id: row.id,
         artistId: row.artistId,
         title: row.title,
         releaseGroupId: row.releaseGroupId,

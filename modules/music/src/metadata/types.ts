@@ -63,6 +63,22 @@ export interface MusicMetadataProvider {
   getRelease(releaseMbid: string): Promise<MusicReleaseMetadata | null>;
 }
 
+/** A release group with who made it, for someone who looks for music to ask for (#616). */
+export interface MusicCatalogAlbum extends MusicReleaseGroupRef {
+  /** The credited artists, in MusicBrainz's order; empty when it names none. */
+  artists: { artistMbid: string; name: string }[];
+}
+
+/** Finding albums that the library does not have (#616), at the same source and pace. */
+export interface MusicCatalog {
+  /** Albums and EPs whose title and artist together have every word of the query. */
+  searchAlbums(query: string): Promise<MusicCatalogAlbum[]>;
+  /** With the current id, where MusicBrainz merged the release group into another. */
+  findAlbum(releaseGroupId: string): Promise<MusicCatalogAlbum>;
+  /** An artist's albums and EPs, up to a limit: some have thousands. */
+  listAlbums(artistMbid: string): Promise<{ albums: MusicCatalogAlbum[]; isCut: boolean }>;
+}
+
 export type MusicMetadataErrorReason =
   | 'not_found'
   | 'rate_limited'

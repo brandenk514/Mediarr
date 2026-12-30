@@ -4628,8 +4628,8 @@ export type DiscoverTitleType = z.infer<typeof DISCOVER_TITLE_TYPE>;
 /**
  * Whether a title is in the library, matched by TMDB id. `not_released` is for
  * a tracked title that is not out yet: a movie by the rule of #519, a series
- * whose first episode has yet to air. Only a series can be `partly_available`:
- * it has episodes, but not every one that has aired. `requested` is for a title
+ * whose first episode has yet to air. A series is `partly_available` when it has
+ * episodes, but not every one that has aired, and an album without all its tracks. `requested` is for a title
  * that is not in the library, but waits for an admin's approval (#343).
  */
 export const DISCOVER_LIBRARY_STATUS = z.enum([
@@ -4987,8 +4987,64 @@ export const DISCOVER_PREFERENCES_DTO = z.object({
 });
 export type DiscoverPreferencesDto = z.infer<typeof DISCOVER_PREFERENCES_DTO>;
 
-/** Requests for titles that are not in the library (#343). Music and books come with #616. */
-export const MEDIA_REQUEST_MODULE = z.enum(['movies', 'tv']);
+/** The albums and books of Discover (#616), which are not from TMDB. */
+export const DISCOVER_WORK_TYPE = z.enum(['album', 'book']);
+export type DiscoverWorkType = z.infer<typeof DISCOVER_WORK_TYPE>;
+
+/** A release group of MusicBrainz: the album, in whichever edition. */
+export const ALBUM_PROVIDER_ID = z.guid().toLowerCase();
+/** A work of OpenLibrary: the book, in whichever edition. */
+export const BOOK_PROVIDER_ID = z.string().regex(/^OL\d{1,15}W$/);
+
+/** An artist or an author, with the id at MusicBrainz or OpenLibrary. */
+export const DISCOVER_CREATOR_DTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Tells people of the same name apart; null when the provider has nothing. */
+  note: z.string().nullable(),
+});
+export type DiscoverCreatorDto = z.infer<typeof DISCOVER_CREATOR_DTO>;
+
+export const DISCOVER_WORK_DTO = z.object({
+  type: DISCOVER_WORK_TYPE,
+  providerId: z.string(),
+  title: z.string(),
+  /** Tells albums of the same name apart; null for books, and when there is nothing to tell. */
+  note: z.string().nullable(),
+  /** Artists or authors, the main one first. */
+  creators: z.array(DISCOVER_CREATOR_DTO.pick({ id: true, name: true })),
+  /** Null for books, and for an album that MusicBrainz has no kind for. */
+  kind: z.enum(['album', 'ep']).nullable(),
+  /** The first release, as exact as it is known: `1973`, `1973-03` or `1973-03-01`. */
+  releaseDate: z.string().nullable(),
+  /** There may be no picture at this address: only MusicBrainz's archive knows. */
+  posterUrl: z.string().nullable(),
+  status: DISCOVER_LIBRARY_STATUS,
+  /** The album or book in the library; null when it is not in there. */
+  libraryId: z.string().nullable(),
+});
+export type DiscoverWorkDto = z.infer<typeof DISCOVER_WORK_DTO>;
+
+export const DISCOVER_WORK_SEARCH_DTO = z.object({
+  /** The best match first. */
+  works: z.array(DISCOVER_WORK_DTO),
+  creators: z.array(DISCOVER_CREATOR_DTO),
+});
+export type DiscoverWorkSearchDto = z.infer<typeof DISCOVER_WORK_SEARCH_DTO>;
+
+export const DISCOVER_CREATOR_DETAIL_DTO = DISCOVER_CREATOR_DTO.extend({
+  works: z.array(DISCOVER_WORK_DTO),
+  /** There are more works than the list has. */
+  isCut: z.boolean(),
+});
+export type DiscoverCreatorDetailDto = z.infer<typeof DISCOVER_CREATOR_DETAIL_DTO>;
+
+/** The modules whose titles come from TMDB. */
+export const VIDEO_MODULE = z.enum(['movies', 'tv']);
+export type VideoModule = z.infer<typeof VIDEO_MODULE>;
+
+/** Requests for titles that are not in the library (#343, and #616 for music and books). */
+export const MEDIA_REQUEST_MODULE = z.enum([...VIDEO_MODULE.options, 'music', 'books']);
 export type MediaRequestModule = z.infer<typeof MEDIA_REQUEST_MODULE>;
 
 export const MEDIA_REQUEST_STATUS = z.enum(['pending', 'approved', 'declined']);
@@ -4998,11 +5054,15 @@ export type MediaRequestStatus = z.infer<typeof MEDIA_REQUEST_STATUS>;
 export const MEDIA_REQUEST_PENDING_LIMIT = 25;
 
 /** The server looks up the title and the poster itself. */
-export const CREATE_MEDIA_REQUEST = z.object({
-  module: MEDIA_REQUEST_MODULE,
-  /** Up to the largest number that the library can store. */
-  tmdbId: z.number().int().positive().max(2_147_483_647),
-});
+export const CREATE_MEDIA_REQUEST = z.union([
+  z.object({
+    module: VIDEO_MODULE,
+    /** Up to the largest number that the library can store. */
+    tmdbId: z.number().int().positive().max(2_147_483_647),
+  }),
+  z.object({ module: z.literal('music'), providerId: ALBUM_PROVIDER_ID }),
+  z.object({ module: z.literal('books'), providerId: BOOK_PROVIDER_ID }),
+]);
 export type CreateMediaRequest = z.infer<typeof CREATE_MEDIA_REQUEST>;
 
 export const MEDIA_REQUEST_LIST_QUERY = LIST_QUERY.pick({ limit: true, offset: true }).extend({
@@ -5022,9 +5082,14 @@ const MEDIA_REQUEST_USER = z.object({ id: z.string(), username: z.string() });
 export const MEDIA_REQUEST_DTO = z.object({
   id: z.string(),
   module: MEDIA_REQUEST_MODULE,
-  tmdbId: z.number().int(),
-  /** The title, year and poster are from when the request was made. */
+  /** The id at the provider: TMDB's number, a release group or an OpenLibrary work. */
+  providerId: z.string(),
+  /** Null for music and books. */
+  tmdbId: z.number().int().nullable(),
+  /** The title, year, poster and creator are from when the request was made. */
   title: z.string(),
+  /** The artist or author; null for movies and series. */
+  creator: z.string().nullable(),
   year: z.number().int().nullable(),
   posterUrl: z.string().nullable(),
   status: MEDIA_REQUEST_STATUS,
@@ -5035,8 +5100,13 @@ export const MEDIA_REQUEST_DTO = z.object({
   decidedAt: z.string().nullable(),
   /** Whether the title can be watched by now, which the request itself does not say. */
   libraryStatus: DISCOVER_LIBRARY_STATUS,
-  /** The movie or series in the library; null when it is not in there. */
+  /** The movie, series, album or book in the library; null when it is not in there. */
   libraryId: z.string().nullable(),
+  /**
+   * The quality profile of the artist or author, or the default of the module
+   * while the library does not know them; null for movies and series.
+   */
+  profileName: z.string().nullable(),
 });
 export type MediaRequestDto = z.infer<typeof MEDIA_REQUEST_DTO>;
 
@@ -5057,9 +5127,9 @@ export const CREATE_MEDIA_REQUEST_RESPONSE = z.object({
 });
 export type CreateMediaRequestResponse = z.infer<typeof CREATE_MEDIA_REQUEST_RESPONSE>;
 
-/** The titles a user wants to remember (#533). Music and books come with #616. */
+/** The titles a user wants to remember (#533): movies and series. */
 export const WATCHLIST_TITLE = z.object({
-  module: MEDIA_REQUEST_MODULE,
+  module: VIDEO_MODULE,
   /** Up to the largest number that the library can store. */
   tmdbId: z.number().int().positive().max(2_147_483_647),
 });
