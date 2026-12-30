@@ -118,7 +118,10 @@ function readElements(text: string): Element[] {
  */
 function attributesOf(attributes: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const match of attributes.matchAll(/([\w:.-]+)\s*=\s*["']([^"']*)["']/g)) {
+  // The name length is capped (#643): an unbounded `[\w:.-]+` backtracks
+  // quadratically on a run of attribute characters that never forms a
+  // `key="value"` pair — the length-cap posture pdf.ts's XMP scan takes.
+  for (const match of attributes.matchAll(/([\w:.-]{1,256})\s*=\s*["']([^"']*)["']/g)) {
     const key = (match[1] ?? '').toLowerCase();
     if (!out.has(key)) {
       out.set(key, match[2] ?? '');

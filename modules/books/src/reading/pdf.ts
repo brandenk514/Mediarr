@@ -238,7 +238,10 @@ function scanXmp(text: string, field: 'title' | 'creator'): string | null {
   let value = inner;
   if (field === 'creator') {
     const listItem = XMP_LIST_ITEM.exec(inner);
-    value = listItem?.[1] ?? inner.replaceAll(/<[^>]*>/g, ' ');
+    // Bounded to the XMP capture's own cap: `inner` never exceeds it, so this
+    // strips what `<[^>]*>` would, and a run of `<` without a `>` cannot turn
+    // the strip quadratic (#643).
+    value = listItem?.[1] ?? inner.replaceAll(/<[^>]{0,2000}>/g, ' ');
   }
   return decodeXmpEntities(value);
 }
