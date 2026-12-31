@@ -2,6 +2,8 @@ import type { Express, RequestHandler } from 'express';
 import { API_PREFIX, type BackupSchedule, type LibraryScanSettings } from '@mediarr/shared';
 import type { createQueue, JobName } from '@mediarr/queue';
 import type { ModuleContext } from '@mediarr/module-api';
+import type { BooksCatalog } from '@mediarr/module-books';
+import type { MusicCatalog } from '@mediarr/module-music';
 import type { MediarrDb } from '@mediarr/db';
 import type { Redis } from 'ioredis';
 import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
@@ -43,7 +45,11 @@ export interface AppDeps {
     | 'movieMetadataProvider'
     | 'musicMetadataProvider'
     | 'booksMetadataProvider'
-  >;
+  > & {
+    // The same two clients also find what the library does not have (#616).
+    musicMetadataProvider: MusicCatalog;
+    booksMetadataProvider: BooksCatalog;
+  };
   startedAt: number;
   /** Every BullMQ queue of the process (#266): the system stats read the job counts from them. */
   queues: ReadonlyArray<ReturnType<typeof createQueue>>;

@@ -330,6 +330,13 @@
       "when": 1798654542912,
       "tag": "0046_kind_changeling",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798671234866,
+      "tag": "0047_cool_captain_britain",
+      "breakpoints": true
     }
   ]
 }

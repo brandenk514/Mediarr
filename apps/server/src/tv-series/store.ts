@@ -86,7 +86,7 @@ export async function removeSeries(tx: Transaction, id: string): Promise<Removal
     .where(and(ofSeries, tvEpisodeHasFile()))
     .limit(1);
   if (withFile !== undefined) return 'has_file';
-  if (await isDownloading(tx, { seriesId: id })) return 'download_running';
+  if (await isDownloading(tx, ['seriesId', id])) return 'download_running';
   await forgetIdentification(
     tx,
     episodes.map(({ libraryFileId }) => libraryFileId),

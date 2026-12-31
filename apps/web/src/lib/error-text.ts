@@ -6,6 +6,7 @@ import {
   type WantedGetReason,
 } from '@mediarr/shared';
 import { ApiError } from './api';
+import type { DiscoverType } from './discover';
 import { UnreadableBookError } from './reader/unreadable-book-error';
 import { UnplayableError } from './unplayable-error';
 
@@ -142,13 +143,13 @@ export function removeErrorText(t: TFunction, error: unknown): string {
 }
 
 /** Why something could not be requested, approved, declined or taken back (#344). */
-export function requestErrorText(t: TFunction, error: unknown): string {
+export function requestErrorText(t: TFunction, error: unknown, type: DiscoverType): string {
   const code = error instanceof ApiError ? errorCode(error) : null;
-  return (code === null ? null : requestReasonText(t, code)) ?? otherErrorText(t, error);
+  return (code === null ? null : requestReasonText(t, code, type)) ?? otherErrorText(t, error);
 }
 
 /** Why a title could not be put on the watchlist or taken off it (#533). */
-export function watchlistErrorText(t: TFunction, error: unknown): string {
+export function watchlistErrorText(t: TFunction, error: unknown, type: DiscoverType): string {
   switch (error instanceof ApiError ? errorCode(error) : null) {
     case 'watchlist_full':
       return t('watchlist.full', { count: WATCHLIST_LIMIT });
@@ -156,12 +157,22 @@ export function watchlistErrorText(t: TFunction, error: unknown): string {
       return t('watchlist.noTmdb');
     default:
       // Looking the title up fails as it does for a request.
-      return requestErrorText(t, error);
+      return requestErrorText(t, error, type);
   }
 }
 
+/** Who knows the titles of each type. Names, the same in every language. */
+const SOURCE: Record<DiscoverType, string> = {
+  movie: 'TMDB',
+  series: 'TMDB',
+  album: 'MusicBrainz',
+  book: 'Open Library',
+};
+
 /** The reason of a failed request (#344) for a code by itself; null for one that is not known here. */
-export function requestReasonText(t: TFunction, code: string): string | null {
+export function requestReasonText(t: TFunction, code: string, type: DiscoverType): string | null {
+  const source = SOURCE[type];
+  const isVideo = type === 'movie' || type === 'series';
   switch (code) {
     case 'already_requested':
       return t('requests.failed.alreadyRequested');
@@ -170,9 +181,15 @@ export function requestReasonText(t: TFunction, code: string): string | null {
     case 'request_limit_reached':
       return t('requests.failed.limit', { count: MEDIA_REQUEST_PENDING_LIMIT });
     case 'title_not_found':
-      return t('requests.failed.unknownTitle');
+      return t('requests.failed.unknownTitle', { source });
     case 'title_conflict':
-      return t('requests.failed.titleConflict');
+      return isVideo ? t('requests.failed.titleConflict') : t('requests.failed.nameConflict');
+    case 'unusable_title':
+      return t('requests.failed.unusableTitle');
+    case 'creator_not_monitored':
+      return type === 'book'
+        ? t('requests.failed.authorNotMonitored')
+        : t('requests.failed.artistNotMonitored');
     case 'not_found':
       return t('requests.failed.gone');
     case 'already_decided':
@@ -190,12 +207,12 @@ export function requestReasonText(t: TFunction, code: string): string | null {
     case 'provider_not_configured':
       return t('requests.failed.noTmdb');
     case 'rate_limited':
-      return t('requests.failed.tmdbBusy');
+      return t('requests.failed.sourceBusy', { source });
     case 'upstream':
     case 'timeout':
     case 'unreachable':
     case 'invalid_response':
-      return t('requests.failed.tmdbDown');
+      return t('requests.failed.sourceDown', { source });
     case 'unauthorized':
       return t('requests.failed.tmdbKey');
     case 'forbidden':

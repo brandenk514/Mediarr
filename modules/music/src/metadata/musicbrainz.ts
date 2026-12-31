@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { createProviderLookups } from '@mediarr/module-api';
 import type {
   MusicAlbumMetadata,
   MusicMetadata,
@@ -7,7 +8,13 @@ import type {
   MusicReleaseGroupSearchHit,
   MusicReleaseMetadata,
 } from '@mediarr/shared';
-import { type MusicAlbumOptions, MusicMetadataError, type MusicMetadataProvider } from './types.js';
+import {
+  type MusicAlbumOptions,
+  type MusicCatalog,
+  type MusicCatalogAlbum,
+  MusicMetadataError,
+  type MusicMetadataProvider,
+} from './types.js';
 
 /**
  * MusicBrainz + Cover Art Archive metadata client — the music metadata
@@ -46,11 +53,24 @@ const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
  * refused as rate_limited rather than left hanging.
  */
 const MAX_QUEUED_REQUESTS = 8;
+
+/**
+ * MusicBrainz also answers 503 while it is busy with others, for many requests
+ * in a row and only for some of them, and asks to try again a second later.
+ */
+const MAX_TRIES_WHILE_BUSY = 3;
+
+/** The most that MusicBrainz sends at once, to choose from. */
+const ALBUM_SEARCH_LIMIT = 100;
+const ALBUMS_SHOWN = 30;
 /** MB's UA policy wants "App/Version (contact)"; the repo URL is the contact. */
 const DEFAULT_USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const SEARCH_PAGE_SIZE = 20;
 /** The most entries MusicBrainz answers per browse request. */
 const BROWSE_PAGE_SIZE = 100;
+
+/** Pages of one artist's albums that the catalog reads; each takes a second (#616). */
+const CATALOG_MAX_PAGES = 3;
 
 export interface MusicBrainzClientOptions {
   /** Injectable for tests; defaults to global fetch. */
@@ -149,6 +169,48 @@ const releaseGroupBrowseSchema = z.object({
     }),
   ),
 });
+
+const catalogAlbumSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  disambiguation: looseField,
+  'primary-type': looseField,
+  'first-release-date': looseField,
+  'artist-credit': z
+    .array(
+      z.object({
+        name: looseField,
+        artist: z.object({ id: z.string(), name: looseField }).nullish(),
+      }),
+    )
+    .nullish(),
+});
+const catalogSearchSchema = z.object({
+  'release-groups': z
+    // `count` is how many releases it has: editions, countries, reissues.
+    .array(catalogAlbumSchema.extend({ count: z.number().nullish().catch(null) }))
+    .nullish(),
+});
+const catalogBrowseSchema = z.object({
+  'release-group-count': z.number().int(),
+  'release-groups': z.array(catalogAlbumSchema),
+});
+
+function toCatalogAlbum(group: z.infer<typeof catalogAlbumSchema>): MusicCatalogAlbum {
+  return {
+    releaseGroupId: group.id.toLowerCase(),
+    title: group.title,
+    disambiguation: toNullableString(group.disambiguation),
+    primaryType: toNullableString(group['primary-type']),
+    firstReleaseYear: toYear(group['first-release-date']),
+    firstReleaseDate: toNullableString(group['first-release-date']),
+    artists: (group['artist-credit'] ?? []).flatMap(({ name: credited, artist }) => {
+      // The artist's own name, not the one on this cover: the library has it.
+      const name = toNullableString(artist?.name) ?? toNullableString(credited);
+      return artist && name !== null ? [{ artistMbid: artist.id.toLowerCase(), name }] : [];
+    }),
+  };
+}
 
 const releaseGroupSchema = z.object({
   id: z.string(),
@@ -328,52 +390,59 @@ function toSearchPhrase(query: string): string {
   return `"${query.replace(/["\\]/g, '\\$&')}"`;
 }
 
-interface CacheEntry {
-  expiresAt: number;
-  value: unknown;
+/**
+ * Albums and EPs that have every word, in the title or in the name of an
+ * artist: "dark side floyd" finds The Dark Side of the Moon.
+ */
+function toAlbumQuery(query: string): string {
+  const words = query.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  // A query of signs alone is looked for as it is: there is an album "÷".
+  const terms = (words.length === 0 ? [query.trim()] : words).map((word) => {
+    const phrase = toSearchPhrase(word);
+    return `(releasegroup:${phrase} OR artist:${phrase} OR artistname:${phrase})`;
+  });
+  return [...terms, '(primarytype:album OR primarytype:ep)'].join(' AND ');
 }
 
 export function createMusicBrainzClient(
   options: MusicBrainzClientOptions = {},
-): MusicMetadataProvider {
+): MusicMetadataProvider & MusicCatalog {
   const fetchImpl: MusicBrainzFetch = options.fetchImpl ?? globalThis.fetch;
   const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? defaultSleep;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const minIntervalMs = options.minRequestIntervalMs ?? DEFAULT_MIN_REQUEST_INTERVAL_MS;
-  const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  const lookups = createProviderLookups({
+    now,
+    ttlMs: options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS,
+  });
 
-  const cache = new Map<string, CacheEntry>();
   // -Infinity so the first request is never throttled.
   let lastRequestAt = Number.NEGATIVE_INFINITY;
   // Serialize slot reservations so parallel calls cannot read the same
   // lastRequestAt and fire together (#299).
   let throttleTail: Promise<void> = Promise.resolve();
   let queuedRequests = 0;
-  // Lookups under way, by URL, so identical parallel calls share one slot.
-  const inFlight = new Map<string, Promise<unknown>>();
 
   const baseHeaders: Record<string, string> = {
     accept: 'application/json',
     'user-agent': userAgent,
   };
 
-  function shareInFlight<T>(url: string, load: () => Promise<T>): Promise<T> {
-    const pending = inFlight.get(url);
-    if (pending) return pending as Promise<T>;
-    const started = load().finally(() => {
-      inFlight.delete(url);
-    });
-    inFlight.set(url, started);
-    return started;
-  }
-
-  async function waitForThrottleSlot(): Promise<void> {
+  /** An abandoned request gives up its place at once, and its turn when that comes. */
+  async function waitForThrottleSlot(abandoned?: AbortSignal): Promise<void> {
+    abandoned?.throwIfAborted();
     if (queuedRequests >= MAX_QUEUED_REQUESTS) {
       throw new MusicMetadataError('rate_limited');
     }
     queuedRequests += 1;
+    let isQueued = true;
+    const leaveQueue = () => {
+      if (isQueued) queuedRequests -= 1;
+      isQueued = false;
+    };
+    abandoned?.addEventListener('abort', leaveQueue, { once: true });
     const previous = throttleTail;
     let release: (() => void) | undefined;
     throttleTail = new Promise<void>((resolve) => {
@@ -381,20 +450,26 @@ export function createMusicBrainzClient(
     });
     await previous;
     try {
+      abandoned?.throwIfAborted();
       const waitMs = lastRequestAt + minIntervalMs - now();
       if (waitMs > 0) {
         await sleep(waitMs);
+        abandoned?.throwIfAborted();
       }
       lastRequestAt = now();
     } finally {
-      queuedRequests -= 1;
+      abandoned?.removeEventListener('abort', leaveQueue);
+      leaveQueue();
       release?.();
     }
   }
 
   /** Single polite throttle for both hosts: MB's guidance, CASA tolerated. */
-  async function throttledFetch(url: string): Promise<MusicBrainzFetchResponse> {
-    await waitForThrottleSlot();
+  async function throttledFetch(
+    url: string,
+    abandoned?: AbortSignal,
+  ): Promise<MusicBrainzFetchResponse> {
+    await waitForThrottleSlot(abandoned);
     try {
       return await fetchImpl(url, {
         headers: baseHeaders,
@@ -405,17 +480,16 @@ export function createMusicBrainzClient(
     }
   }
 
-  async function request<T>(url: string, schema: z.ZodType<T>): Promise<T> {
-    const cached = cache.get(url);
-    const timestamp = now();
-    if (cached && cached.expiresAt > timestamp) {
-      return cached.value as T;
-    }
-    return shareInFlight(url, () => fetchAndCache(url, schema));
-  }
+  /** `signal` says that the caller no longer waits for the answer. */
+  const request = <T>(url: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> =>
+    lookups.get(url, (abandoned) => load(url, schema, abandoned), signal);
 
-  async function fetchAndCache<T>(url: string, schema: z.ZodType<T>): Promise<T> {
-    const response = await throttledFetch(url);
+  async function load<T>(url: string, schema: z.ZodType<T>, abandoned: AbortSignal): Promise<T> {
+    let response = await throttledFetch(url, abandoned);
+    // Each try waits for its turn like any other request.
+    for (let tries = 1; response.status === 503 && tries < MAX_TRIES_WHILE_BUSY; tries += 1) {
+      response = await throttledFetch(url, abandoned);
+    }
 
     if (response.status === 404) {
       throw new MusicMetadataError('not_found');
@@ -449,7 +523,6 @@ export function createMusicBrainzClient(
       throw new MusicMetadataError('invalid_response');
     }
 
-    cache.set(url, { expiresAt: now() + cacheTtlMs, value: parsed.data });
     return parsed.data;
   }
 
@@ -479,29 +552,18 @@ export function createMusicBrainzClient(
   }
 
   /** Cover-art results are cached like MB responses — including "no art". */
-  async function cachedFrontCoverUrl(url: string): Promise<string | null> {
-    const cached = cache.get(url);
-    const timestamp = now();
-    if (cached && cached.expiresAt > timestamp) {
-      return cached.value as string | null;
-    }
-    return shareInFlight(url, async () => {
-      let body: unknown;
-      try {
-        body = await fetchCasaBestEffort(url);
-      } catch {
-        return null;
-      }
-      const coverUrl = body === null ? null : frontCoverUrl(body);
-      cache.set(url, { expiresAt: now() + cacheTtlMs, value: coverUrl });
-      return coverUrl;
-    });
-  }
+  const cachedFrontCoverUrl = (url: string): Promise<string | null> =>
+    lookups
+      .get(url, async () => {
+        const body = await fetchCasaBestEffort(url);
+        return body === null ? null : frontCoverUrl(body);
+      })
+      .catch(() => null);
 
   return {
-    async searchArtists(query: string): Promise<MusicMetadataSearchHit[]> {
+    async searchArtists(query: string, signal?: AbortSignal): Promise<MusicMetadataSearchHit[]> {
       const url = buildMbUrl(['artist'], { query: toSearchPhrase(query) });
-      const body = await request(url, artistSearchSchema);
+      const body = await request(url, artistSearchSchema, signal);
       return (body.artists ?? []).slice(0, SEARCH_PAGE_SIZE).map((hit) => ({
         artistMbid: hit.id,
         name: hit.name,
@@ -586,6 +648,51 @@ export function createMusicBrainzClient(
           return groups;
         }
       }
+    },
+
+    async searchAlbums(query: string, signal?: AbortSignal): Promise<MusicCatalogAlbum[]> {
+      const url = buildMbUrl(['release-group'], {
+        query: toAlbumQuery(query),
+        limit: String(ALBUM_SEARCH_LIMIT),
+      });
+      const body = await request(url, catalogSearchSchema, signal);
+      // All of them have every word. MusicBrainz's own order has the shortest
+      // titles first, which are often tributes and bootlegs: Pink Floyd's was
+      // 21st for "dark side of the moon". What was released most often is what
+      // most people look for.
+      return (body['release-groups'] ?? [])
+        .toSorted((a, b) => (b.count ?? 0) - (a.count ?? 0))
+        .slice(0, ALBUMS_SHOWN)
+        .map(toCatalogAlbum);
+    },
+
+    async findAlbum(releaseGroupId: string): Promise<MusicCatalogAlbum> {
+      const url = buildMbUrl(['release-group', toPathMbid(releaseGroupId, 'release-group MBID')], {
+        inc: 'artist-credits',
+      });
+      return toCatalogAlbum(await request(url, catalogAlbumSchema));
+    },
+
+    async listAlbums(artistMbid: string): Promise<{ albums: MusicCatalogAlbum[]; isCut: boolean }> {
+      const albums: MusicCatalogAlbum[] = [];
+      for (let page = 0; page < CATALOG_MAX_PAGES; page += 1) {
+        const url = buildMbUrl(['release-group'], {
+          artist: toPathMbid(artistMbid, 'artist MBID'),
+          'release-group-status': 'website-default',
+          type: 'album|ep',
+          inc: 'artist-credits',
+          limit: String(BROWSE_PAGE_SIZE),
+          offset: String(page * BROWSE_PAGE_SIZE),
+        });
+        const body = await request(url, catalogBrowseSchema);
+        const groups = body['release-groups'];
+        albums.push(...groups.map(toCatalogAlbum));
+        const read = page * BROWSE_PAGE_SIZE + groups.length;
+        if (groups.length === 0 || read >= body['release-group-count']) {
+          return { albums, isCut: false };
+        }
+      }
+      return { albums, isCut: true };
     },
 
     async getAlbum(

@@ -515,6 +515,22 @@ describe('createMusicBrainzClient — error mapping', () => {
     await expectReason(client({ fetchImpl: impl }).getArtist(ARTIST_MBID), reason);
   });
 
+  it('tries again, but not for ever, while MusicBrainz is busy', async () => {
+    const quick = { minRequestIntervalMs: 0 };
+    const busy = { status: 503, body: {} };
+    const artist = { id: ARTIST_MBID, name: 'Nova Lane' };
+    const soon = fakeFetch([busy, busy, { status: 200, body: artist }]);
+    await expect(
+      createMusicBrainzClient({ fetchImpl: soon.impl, ...quick }).getArtist(ARTIST_MBID),
+    ).resolves.toMatchObject({ name: 'Nova Lane' });
+    const never = fakeFetch([busy]);
+    await expectReason(
+      createMusicBrainzClient({ fetchImpl: never.impl, ...quick }).getArtist(ARTIST_MBID),
+      'rate_limited',
+    );
+    expect(never.urls).toHaveLength(3);
+  });
+
   it('maps an unparseable body, a wrong shape and an MB error body to invalid_response', async () => {
     const badJson = fakeFetch([{ status: 200, jsonError: true }]);
     await expectReason(client({ fetchImpl: badJson.impl }).getArtist(ARTIST_MBID), 'invalid_response');
@@ -757,6 +773,41 @@ describe('createMusicBrainzClient — caching + throttling', () => {
     await expect(provider.searchArtists('later')).resolves.toBeDefined();
   });
 
+  it('gives the places of abandoned searches to others', async () => {
+    let time = 0;
+    const urls: string[] = [];
+    const provider = client({
+      fetchImpl: async (url) => {
+        urls.push(url);
+        // As MusicBrainz answers most of the time when it is busy.
+        const isBusy = url.includes('nova');
+        return { status: isBusy ? 503 : 200, json: async () => (isBusy ? {} : SEARCH_BODY) };
+      },
+      now: () => time,
+      minRequestIntervalMs: 1_100,
+      sleep: async (ms) => {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        time += ms;
+      },
+    });
+    const gone = new AbortController();
+    // Somebody typing: the queue is full, and most of it is for texts of a moment ago.
+    const searches = Promise.allSettled(
+      Array.from({ length: 8 }, (_, index) => provider.searchArtists(`nova ${index}`, gone.signal)),
+    );
+    await expectReason(provider.searchArtists('an approval'), 'rate_limited');
+    gone.abort();
+    await expect(provider.searchArtists('an approval')).resolves.toBeDefined();
+    for (const search of await searches) {
+      expect(search).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    }
+    // Only the one that was sent already, and no second try of it.
+    expect(urls.filter((url) => url.includes('nova')).length).toBeLessThanOrEqual(1);
+    expect(time).toBeLessThanOrEqual(1_100);
+  });
+
   it('does not cache a cover lookup that was refused by a full queue', async () => {
     let openGate: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -786,5 +837,79 @@ describe('createMusicBrainzClient — caching + throttling', () => {
     await Promise.all(searches);
     const retried = await provider.getAlbum(GROUP_MBID);
     expect(retried?.coverArtUrl).toBe('https://archive.example/front-500.jpg');
+  });
+});
+
+
+describe('the catalog (#616)', () => {
+  const NOVA = { name: 'NOVA', artist: { id: ARTIST_MBID.toUpperCase(), name: 'Nova Lane' } };
+  const group = (id: string, title: string) => ({
+    ...{ id, title, 'primary-type': 'Album', 'first-release-date': '2019-03' },
+    'artist-credit': [NOVA, { name: 'a guest without a record' }],
+  });
+
+  it('asks for every word, in the title or the name of an artist', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: { 'release-groups': [group(GROUP_MBID, 'First Light')] } },
+    ]);
+    await expect(client({ fetchImpl: impl }).searchAlbums('nova  "light" &')).resolves.toEqual([
+      {
+        ...{ releaseGroupId: GROUP_MBID, title: 'First Light', disambiguation: null },
+        ...{ primaryType: 'Album', firstReleaseYear: 2019, firstReleaseDate: '2019-03' },
+        artists: [{ artistMbid: ARTIST_MBID, name: 'Nova Lane' }],
+      },
+    ]);
+    const url = new URL(urls[0]!);
+    expect(url.pathname).toBe('/ws/2/release-group');
+    expect(url.searchParams.get('query')).toBe(
+      '(releasegroup:"nova" OR artist:"nova" OR artistname:"nova") AND ' +
+        String.raw`(releasegroup:"\"light\"" OR artist:"\"light\"" OR artistname:"\"light\"") AND ` +
+        '(primarytype:album OR primarytype:ep)',
+    );
+  });
+
+  it('puts what was released most often first', async () => {
+    const found = [
+      { ...group(GROUP_MBID, 'A tribute'), count: 1 },
+      { ...group(GROUP_MBID, 'First Light'), count: 155 },
+      group(GROUP_MBID, 'Not counted'),
+    ];
+    const { impl, urls } = fakeFetch([{ status: 200, body: { 'release-groups': found } }]);
+    const albums = await client({ fetchImpl: impl }).searchAlbums('light');
+    expect(albums.map(({ title }) => title)).toEqual(['First Light', 'A tribute', 'Not counted']);
+    expect(new URL(urls[0]!).searchParams.get('limit')).toBe('100');
+  });
+
+  it('looks for a title of signs alone as it is', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: {} }]);
+    await expect(client({ fetchImpl: impl }).searchAlbums(' ÷ ')).resolves.toEqual([]);
+    expect(new URL(urls[0]!).searchParams.get('query')).toContain('releasegroup:"÷"');
+  });
+
+  it('finds one album with its artists', async () => {
+    const { impl, urls } = fakeFetch([{ status: 200, body: group(GROUP_MBID, 'First Light') }]);
+    const album = await client({ fetchImpl: impl }).findAlbum(GROUP_MBID);
+    expect(album).toMatchObject({ title: 'First Light', artists: [{ name: 'Nova Lane' }] });
+    expect(new URL(urls[0]!).searchParams.get('inc')).toBe('artist-credits');
+  });
+
+  it('stops after a few pages of an artist, and says so', async () => {
+    const page = (total: number, length: number) => ({
+      status: 200,
+      body: {
+        'release-group-count': total,
+        'release-groups': Array.from({ length }, () => group(GROUP_MBID, 'First Light')),
+      },
+    });
+    const short = fakeFetch([page(120, 100), page(120, 20)]);
+    const all = await client({ fetchImpl: short.impl }).listAlbums(ARTIST_MBID);
+    expect([all.albums.length, all.isCut]).toEqual([120, false]);
+    const params = new URL(short.urls[1]!).searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({
+      ...{ artist: ARTIST_MBID, type: 'album|ep', inc: 'artist-credits', offset: '100' },
+    });
+    const long = fakeFetch([page(5000, 100), page(5000, 100), page(5000, 100)]);
+    const some = await client({ fetchImpl: long.impl }).listAlbums(ARTIST_MBID);
+    expect([some.albums.length, some.isCut]).toEqual([300, true]);
   });
 });

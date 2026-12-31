@@ -6,13 +6,14 @@ import { LibraryTile } from '../components/LibraryTile';
 import { PosterTile } from '../components/PosterTile';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { TILE_WIDTH, TileRow } from '../components/TileRow';
+import { WorkRows } from '../components/WorkRows';
 import { api } from '../lib/api';
 import {
   isNew,
   isUnconfigured,
   personAddress,
   useDiscoverSearch,
-  useShownTypes,
+  useShownKinds,
 } from '../lib/discover';
 import { useLibraryQuery } from '../lib/library-search';
 import { usePageTitle } from '../lib/page-title';
@@ -46,9 +47,13 @@ function Results({ results }: { results: SearchResponseDto['results'] }) {
   );
 }
 
-/** What TMDB knows by that name: titles that the library doesn't have, and people. */
-function OnTmdb({ query }: { query: string }) {
+/**
+ * What the providers know by that name (#616): titles that the library doesn't
+ * have, and people. Each row shows as soon as its own provider has answered.
+ */
+function Elsewhere({ query }: { query: string }) {
   const { t } = useTranslation();
+  const shown = useShownKinds();
   const found = useDiscoverSearch(query);
   const people = found.data?.people ?? [];
   return (
@@ -74,6 +79,8 @@ function OnTmdb({ query }: { query: string }) {
           ))}
         </TileRow>
       )}
+      {shown?.includes('album') && <WorkRows type="album" query={query} />}
+      {shown?.includes('book') && <WorkRows type="book" query={query} />}
     </div>
   );
 }
@@ -98,8 +105,9 @@ export default function Search() {
   const query = useLibraryQuery();
   usePageTitle(query === '' ? t('search.title') : t('search.titleFor', { query }));
   // Only TMDB knows these ids. Without Discover it is a search like any other.
-  const hasDiscover = useShownTypes()?.length !== 0;
-  const isIdSearch = hasDiscover && parseTitleIdSearch(query) !== null;
+  const shown = useShownKinds();
+  const hasTmdb = !shown || shown.includes('movie') || shown.includes('series');
+  const isIdSearch = hasTmdb && parseTitleIdSearch(query) !== null;
   // No older results while these load: they would stand under the new text.
   const search = useQuery({
     queryKey: ['search', query],
@@ -149,7 +157,7 @@ export default function Search() {
         (isIdSearch ? (
           <FoundById key={`id ${query}`} query={query} />
         ) : (
-          <OnTmdb key={`new ${query}`} query={query} />
+          <Elsewhere key={`new ${query}`} query={query} />
         ))}
     </div>
   );

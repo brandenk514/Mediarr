@@ -203,8 +203,13 @@ function discography(): MusicReleaseGroupRef[] {
 }
 
 /** A music provider over the fixtures; each test overrides what it drives. */
-function musicProvider(overrides: Partial<MusicMetadataProvider> = {}): MusicMetadataProvider {
+type MusicSource = AddRequestDeps['musicMetadataProvider'];
+
+function musicProvider(overrides: Partial<MusicSource> = {}): MusicSource {
   return {
+    findAlbum: async () => {
+      throw new MusicMetadataError('not_found');
+    },
     searchArtists: async () => [],
     getArtist: async () => musicArtistMeta(),
     searchReleaseGroups: async () => [],
@@ -507,6 +512,7 @@ function fakeMusicAddStore() {
     async findUnmatchedByName(name) {
       return state.unmatched.filter((row) => row.name === name).map(({ id }) => ({ id }));
     },
+    isArtistMonitored: async () => true,
     async insertTracked(row) {
       state.inserts.push(row);
       if (state.rows.has(row.artistMbid)) {
@@ -2094,8 +2100,17 @@ describe('add-request service — music and books (issue #219)', () => {
         });
       });
 
-      it('tracks a new book beside one of another year', async () => {
+      it('answers title_conflict when its year may be that of the edition', async () => {
         const { deps, booksAdd } = withAuthor([unmatchedRow({ year: 2004 })]);
+
+        await expect(
+          createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+        ).resolves.toEqual({ status: 'title_conflict' });
+        expect(booksAdd.state.bookInserts).toEqual([]);
+      });
+
+      it('tracks a new book beside another work of another year', async () => {
+        const { deps, booksAdd } = withAuthor([unmatchedRow({ year: 2004, workKey: 'OL999W' })]);
 
         await expect(
           createAddRequestService(deps).addBook({ workKey: WORK_KEY }),

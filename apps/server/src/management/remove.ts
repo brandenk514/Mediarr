@@ -2,7 +2,7 @@ import { and, eq, gte, inArray, isNotNull, or } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { ManagementError } from './service.js';
 
-/** What the removal of a movie or series shares (#521). */
+/** What the removal of a title shares: movies and series (#521), albums and books (#616). */
 
 export type RemovalOutcome =
   | 'removed'
@@ -38,7 +38,7 @@ export const UNLINKED_GRAB_MS = 60 * 60 * 1000;
 /** Whether the download client still has a download for the title. */
 export async function isDownloading(
   tx: Transaction,
-  title: { movieId: string } | { seriesId: string },
+  [scope, id]: readonly ['movieId' | 'seriesId' | 'albumId' | 'bookId', string],
   now = new Date(),
 ): Promise<boolean> {
   const grabs = schema.downloadGrabs;
@@ -52,7 +52,7 @@ export async function isDownloading(
           isNotNull(grabs.torrentId),
           gte(grabs.createdAt, new Date(now.getTime() - UNLINKED_GRAB_MS)),
         ),
-        'movieId' in title ? eq(grabs.movieId, title.movieId) : eq(grabs.seriesId, title.seriesId),
+        eq(grabs[scope], id),
       ),
     )
     .limit(1);

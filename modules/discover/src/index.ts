@@ -2,9 +2,12 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { MediarrModule, ModuleContext } from '@mediarr/module-api';
 import {
+  ALBUM_PROVIDER_ID,
+  BOOK_PROVIDER_ID,
   DEFAULT_DISCOVER_SETTINGS,
   DISCOVER_BROWSE_DTO,
   DISCOVER_COLLECTION_DTO,
+  DISCOVER_CREATOR_DETAIL_DTO,
   DISCOVER_CREDITS_DTO,
   DISCOVER_EPISODES_DTO,
   DISCOVER_FILTERS,
@@ -20,13 +23,20 @@ import {
   DISCOVER_SERVICES_DTO,
   DISCOVER_TITLE_DETAIL_DTO,
   DISCOVER_TITLE_TYPE,
+  DISCOVER_WORK_DTO,
+  DISCOVER_WORK_SEARCH_DTO,
+  DISCOVER_WORK_TYPE,
   ERROR_RESPONSE,
   parseTitleIdSearch,
   unfitFilters,
   type DiscoverSettings,
   type DiscoverTitleDto,
   type DiscoverTitleType,
+  type DiscoverWorkDto,
+  type DiscoverWorkType,
 } from '@mediarr/shared';
+import { BooksMetadataError } from '@mediarr/module-books';
+import { MusicMetadataError } from '@mediarr/module-music';
 import { TmdbError, type TmdbErrorReason, type TmdbTransport } from '@mediarr/tmdb';
 import { createLibraryStatusStore, type LibraryStatusStore } from './library-status.js';
 import {
@@ -38,22 +48,29 @@ import {
   type TmdbSearch,
   type TmdbTitle,
 } from './tmdb.js';
+import { createWorkStatusStore, type WorkStatusStore } from './work-status.js';
+import type { Work, WorkCatalogs } from './works.js';
 
 export {
   createLibraryStatusStore,
   type LibraryStatus,
   type LibraryStatusStore,
 } from './library-status.js';
+export { createWorkStatusStore, type WorkRef, type WorkStatusStore } from './work-status.js';
+export { createWorkCatalogs, type Work, type WorkCatalog, type WorkCatalogs } from './works.js';
 
 export interface DiscoverModuleOptions {
-  /** The process's TMDB transport (#340); without one the routes answer 503. */
+  /** The process's TMDB transport (#340); without one its routes answer 503. */
   transport?: TmdbTransport;
+  /** Where albums and books are looked up (#616); needs no key. */
+  works?: WorkCatalogs;
   /** The ids of the hidden modules (#166); titles of a hidden one are left out. */
   hiddenModules?: () => Promise<readonly string[]>;
   /** What to show to the user of this request (#522); without it, the defaults. */
   settings?: (req: Request) => Promise<DiscoverSettings>;
   /** Test seam: use this instead of reading ctx.db. */
   statusStore?: LibraryStatusStore;
+  workStatusStore?: WorkStatusStore;
   now?: () => Date;
 }
 
@@ -88,6 +105,15 @@ const SEARCH_QUERY = z.object({ q: z.string().trim().min(1).max(DISCOVER_SEARCH_
 const NAME_QUERY = SEARCH_QUERY.pick({ q: true });
 const TITLE_PARAMS = z.object({ type: DISCOVER_TITLE_TYPE, tmdbId: TMDB_ID });
 const ID_PARAMS = z.object({ tmdbId: TMDB_ID });
+const WORK_TYPE_PARAMS = z.object({ type: DISCOVER_WORK_TYPE });
+const WORK_PARAMS = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('album'), id: ALBUM_PROVIDER_ID }),
+  z.object({ type: z.literal('book'), id: BOOK_PROVIDER_ID }),
+]);
+const CREATOR_PARAMS = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('album'), id: ALBUM_PROVIDER_ID }),
+  z.object({ type: z.literal('book'), id: z.string().regex(/^OL\d{1,15}A$/) }),
+]);
 const SEASON_PARAMS = z.object({
   tmdbId: TMDB_ID,
   // Only digits: "" and " " would count as 0, the specials.
@@ -141,7 +167,8 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
     descriptor: {
       id: 'discover',
       name: 'Discover',
-      description: 'Trending, popular and coming titles from TMDB, and whether they are in the library.',
+      description:
+        'Movies and series from TMDB, albums from MusicBrainz and books from Open Library, and whether they are in the library.',
     },
     createRouter(ctx: ModuleContext): Router {
       const router = Router();
@@ -166,23 +193,32 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
         }));
       }
 
-      function get(
+      function getFrom<P>(
         path: string,
-        answer: (provider: DiscoverProvider, req: Request) => Promise<unknown>,
+        source: P | null,
+        answer: (source: P, req: Request, signal: AbortSignal) => Promise<unknown>,
       ): void {
         router.get(path, async (req: Request, res: Response) => {
           const fail = (status: number, error: string) =>
             res.status(status).json(ERROR_RESPONSE.parse({ error }));
-          if (provider === null) {
+          if (source === null) {
             fail(503, 'provider_not_configured');
             return;
           }
+          // The browser gives up a search when the text changes.
+          const gone = new AbortController();
+          res.once('close', () => gone.abort());
           try {
-            res.json(await answer(provider, req));
+            res.json(await answer(source, req, gone.signal));
           } catch (error) {
+            if (gone.signal.aborted && error instanceof Error && error.name === 'AbortError') return;
             if (error instanceof InvalidInput) {
               fail(400, 'invalid_query');
-            } else if (error instanceof TmdbError) {
+            } else if (
+              error instanceof TmdbError ||
+              error instanceof MusicMetadataError ||
+              error instanceof BooksMetadataError
+            ) {
               fail(STATUS_BY_REASON[error.reason], error.reason);
             } else {
               throw error;
@@ -190,6 +226,11 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
           }
         });
       }
+
+      const get = (
+        path: string,
+        answer: (provider: DiscoverProvider, req: Request) => Promise<unknown>,
+      ) => getFrom(path, provider, answer);
 
       /** `hideInLibrary` is what this list was asked for, instead of the setting. */
       async function settingsOf(req: Request, hideInLibrary?: boolean): Promise<DiscoverSettings> {
@@ -381,6 +422,61 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
         return DISCOVER_COLLECTION_DTO.parse({
           ...collection,
           titles: await withStatus(collection.titles),
+        });
+      });
+
+      const works = options.works ?? null;
+      const workLibrary = options.workStatusStore ?? createWorkStatusStore(ctx.db);
+
+      async function withWorkStatus(type: DiscoverWorkType, found: Work[]): Promise<DiscoverWorkDto[]> {
+        const statuses = await workLibrary.statuses(type, found, now());
+        return found.map((work) => ({
+          ...work,
+          ...(statuses.get(work.providerId) ?? { status: 'not_in_library', libraryId: null }),
+        }));
+      }
+
+      const isWorkShown = async (type: DiscoverWorkType) =>
+        !((await options.hiddenModules?.()) ?? []).includes(type === 'album' ? 'music' : 'books');
+
+      /** As for the titles: "not found" in a hidden module too, without asking anyone. */
+      async function shownWork<T>(
+        type: DiscoverWorkType,
+        load: () => Promise<T | null>,
+      ): Promise<T> {
+        const found = (await isWorkShown(type)) ? await load() : null;
+        if (found === null) throw new TmdbError('not_found');
+        return found;
+      }
+
+      // Each type on its own (#616): both providers take their time, and one
+      // that is down must not hold up the other.
+      getFrom('/works/:type/search', works, async (catalogs, req, signal) => {
+        const { type } = parse(WORK_TYPE_PARAMS, req.params);
+        const { q } = parse(NAME_QUERY, req.query);
+        const found = (await isWorkShown(type))
+          ? await catalogs[type].search(q, signal)
+          : { works: [], creators: [] };
+        return DISCOVER_WORK_SEARCH_DTO.parse({
+          ...found,
+          works: await withWorkStatus(type, found.works),
+        });
+      });
+
+      getFrom('/works/:type/:id', works, async (catalogs, req) => {
+        const { type, id } = parse(WORK_PARAMS, req.params);
+        const found = await shownWork(type, () => catalogs[type].find(id));
+        const [work] = await withWorkStatus(type, [found]);
+        return DISCOVER_WORK_DTO.parse(work);
+      });
+
+      // The artist of the albums, or the author of the books.
+      getFrom('/works/:type/creators/:id', works, async (catalogs, req) => {
+        const { type, id } = parse(CREATOR_PARAMS, req.params);
+        const found = await shownWork(type, () => catalogs[type].creator(id));
+        return DISCOVER_CREATOR_DETAIL_DTO.parse({
+          ...found,
+          works: await withWorkStatus(type, found.works),
         });
       });
 
