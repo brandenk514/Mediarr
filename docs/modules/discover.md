@@ -14,6 +14,8 @@ from [MusicBrainz](https://musicbrainz.org) and books from
 
 ## The Discover page
 
+![The Discover page: a trending film in large, and a row of trending titles](/screenshots/discover.webp)
+
 - One trending title in large, then rows with what is **trending this week**,
   **coming soon** (the next 90 days) and **popular**.
 - **Everything**, **Movies** or **TV** at the top chooses the type.

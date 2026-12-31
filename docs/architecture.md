@@ -10,8 +10,7 @@ running it in production.
 
 - **One app instead of five.** TV, movies, music, and books are modules
   (`modules/*`) implementing a shared module API — not separate services.
-  New media types (games, audiobooks, podcasts, subtitles) arrive the same
-  way.
+  New media types (audiobooks, podcasts) arrive the same way.
 - **Postgres is the source of truth.** Users, libraries, metadata, settings,
   and encrypted media-server credentials live there; the schema is
   migration-versioned and migrations run on server startup.
@@ -26,7 +25,7 @@ running it in production.
 | Workspace | Role |
 |---|---|
 | `apps/server` | Express 5 API: auth, sessions, media servers, libraries, indexers, module registry, queue worker, startup migrations |
-| `apps/web` | React + Vite + Tailwind SPA (Seerr-style dark shell), built to static files and served by nginx |
+| `apps/web` | React + Vite + Tailwind SPA (dark, artwork first; shared parts in `src/components`), built to static files and served by nginx |
 | `packages/shared` | Zod schemas + DTOs shared by server and web — the wire contract |
 | `packages/db` | Drizzle ORM schema, client, and migrations |
 | `packages/module-api` | The `MediarrModule` contract every media module implements |
@@ -65,7 +64,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `unmatched-files`, `title-files`, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `unmatched-files`, `title-files`, `stats`, `home`, `search`, `calendar`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `calendar`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -96,12 +95,14 @@ across module pages:
 
 | Tab | Contents |
 |---|---|
-| **General** | module visibility (#166), API tokens, system health with the version and API prefix |
+| **General** | for admins, which modules are shown (#166) and the limits for converting videos; for everyone, API tokens, and system health with the version |
 | **Infrastructure** | media folders with "Scan now", when Mediarr looks for new files (#645), indexers, download clients, download import; media servers and libraries only while there is one |
+| **Unmatched files** | the files whose title Mediarr is not sure about, and those it ignores (#645) |
 | **Activity** | the scans that are running or waiting, with "Stop" (#645), what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
 | **Backups** | the backups with download and delete, their schedule, and what to know before a restore (#571) |
-| **Users** | every user with their role and password (#599); for anyone but an admin it is called **Account** and shows only themselves |
-| **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
+| **Users** | every user with their role and password (#599); for anyone but an admin it is called **Account** and shows only themselves. Below, everyone chooses the regions and languages of their own Discover (#522) |
+| **Discover** | what Discover shows: regions, languages and what is hidden (#522) |
+| **TV, Movies, Music, Books** | quality profiles and file names — plus matching episodes by file name on the TV tab |
 
 Tabs are deep-linkable (`/settings/tv` and friends). The module tabs derive
 from the server module registry intersected with the web's
@@ -156,7 +157,7 @@ per-module copies: on the server, a shared store/service/route factory
 (`apps/server/src/quality-profiles`) driven by per-module definitions
 (`modules.ts`); on the web, one generic profile manager and naming manager
 driven by `apps/web/src/pages/settings/module-config.ts`. A new media type
-(M11 audiobooks, M12 podcasts, M13 subtitles) adds a definition to each
+(such as audiobooks and podcasts in M24) adds a definition to each
 side — not another copy of the code.
 
 ## Request path
@@ -610,18 +611,34 @@ The server has to be able to read the client's download folder: see
 
 ## Web UI
 
-The SPA (React + TanStack Query) provides per-module library pages (grid +
-detail), the calendar of all media types, wanted lists, release-search
-panels, and the admin [settings area](#settings-architecture) — a tabbed
-shell (General, Infrastructure, Users, one tab per module) with deep-linkable
-sections. The UI ships with the server at the same version; it is not a
-separate API.
+The SPA (React + TanStack Query) is what the [tour of the interface](/interface)
+shows. It ships with the server at the same version; it is not a separate API.
 
-The library, missing and wanted lists can be searched and are shown a page at
-a time. The search, page and view are part of the address, so a list can be
-bookmarked and Back returns to it as it was. Their endpoints take the same
-optional parameters, `q`, `limit` (1–200) and `offset`; without them they
-answer with everything.
+- **Pages** are Home, Discover, one per media type, the calendar, statistics,
+  requests, the watchlist, the search and the [settings](#settings-architecture).
+  Hidden modules have no entry in the navigation.
+- **A title opens in a pop-up** over the page that it was opened from, at an address
+  of its own: opened directly, `/movies/:id` has the library behind it. Artists,
+  authors, people and collections are pages. The video player and the book reader
+  lie over both, so closing them returns to the same place.
+- **The music player** stays in a bar at the bottom while the pages change.
+- **Lists** of the library, of missing titles and of better versions can be searched
+  and are shown a page at a time. The search, page and view are part of the address,
+  so a list can be bookmarked and Back returns to it as it was. Their endpoints take
+  the same optional parameters, `q`, `limit` (1–200) and `offset`; without them they
+  answer with everything.
+- **Colors and font** are theme tokens in `apps/web/src/index.css`, and shared parts
+  are in `apps/web/src/components`. Pages define neither. The approved design is in
+  [docs/design](https://github.com/brandenk514/Mediarr/blob/main/docs/design/README.md).
+
+Three endpoints under `/api/v1` answer for all modules at once, to any signed-in user, and leave
+hidden modules out:
+
+| Route | What it answers |
+|---|---|
+| `GET /home` | the title in large (`featured`), what the user can go on with (`continue`), and rows with the 20 series, movies, albums and books added last. A row that fails says `failed` and does not take the others down. `needsMediaFolder` tells an admin of an empty library to add a folder |
+| `GET /search?q=…` | the titles in the library that match, up to 20 of each kind: exact matches first, then those that start with the text. `truncated` says that there are more. Titles that are not in the library come from [Discover](/modules/discover#on-the-other-pages) |
+| `GET /calendar?start=…&end=…` | releases in the library between two dates, at most 366 days: episodes, movies (in cinemas, digital and on disc), albums and books. `mediaType` (`tv`, `movie`, `music` or `book`) narrows it. Each has a `status`: `in_library`, `missing`, `not_out_yet` or `untracked` |
 
 ## What is not here yet
 
@@ -631,8 +648,10 @@ The roadmap (see the milestone table in the README) puts these further out:
   import places; files already in the library keep their names.
 - **Automatic upgrades** — auto-search looks for missing items only; a better
   file is one press on Upgrade away.
-- **Games module** — M8 was the research spike; the build is M15 (the nav
-  shows a placeholder).
-- **Audiobooks, podcasts, subtitles** — M11–M13.
+- **Audiobooks and podcasts** — M24. The server already accepts folders with
+  audiobooks, but nothing in the interface offers them until they have a page.
+- **Finding subtitles** — M13. Subtitles inside a video or next to it can be shown
+  already.
+- **Downloads for watching offline** — planned for later.
 - **TVDB metadata** — TMDB only for now, behind a provider interface that
   can add TVDB later.

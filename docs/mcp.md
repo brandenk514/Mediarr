@@ -34,7 +34,7 @@ token**. The full token is shown **exactly once**, at creation: copy it then,
 because the server stores only a SHA-256 digest and cannot show it again.
 Each user may hold up to 25 tokens, and the listing shows every token's name,
 display prefix, and last-used time, so you can tell which ones are still
-live.
+live. An admin can switch the list between **Mine** and **All users**.
 
 A token acts with **its user's permissions** and nothing more:
 
@@ -46,9 +46,8 @@ A token acts with **its user's permissions** and nothing more:
 
 Tokens survive password changes and role changes; only **revocation** — from
 the same settings screen, or `DELETE /api/v1/auth/tokens/:id` — or **user
-deletion** ends one. Revocation takes effect on the next request. Admins get
-a "All users" listing on the same screen to oversee (and revoke) every
-user's tokens.
+deletion** ends one. Revocation takes effect on the next request. Under
+**All users**, an admin can revoke every user's tokens.
 
 ### Example agent configs
 
@@ -98,7 +97,7 @@ are available to any signed-in user's token:
 |---|---|
 | `search_library` | Text search across the tracked libraries: TV series, movies, music artists and albums, book authors and books. |
 | `get_item` | Full detail for one tracked entity, by module and library id. |
-| `get_calendar` | TV episodes airing inside a date window. |
+| `get_calendar` | TV episodes airing inside a date window. The other media types are only on the calendar page and its REST route. |
 | `get_missing` | Monitored TV episodes that are past their air date and still missing a file. |
 | `search_metadata` | The metadata provider search of a module — TMDB for TV and movies, MusicBrainz for artists, OpenLibrary for authors and books. |
 | `search_releases` | Indexer releases for a module. Download links are left out because they can carry indexer credentials; each hit carries a `releaseHandle` that `grab_release` consumes. |

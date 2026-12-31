@@ -17,13 +17,16 @@ artist → album → track database on top, with metadata from MusicBrainz.
 
 ## Library and tracking
 
-- **Artist grid** with cover art, an **artist detail** page listing albums,
-  and an **album detail** page listing tracks with disc/track numbering.
-- **Monitored** flags at both levels — per artist and per album.
-- **Wanted** — upgrade candidates only: tracks whose stored quality grade
-  ranks below their artist's effective quality profile cutoff. (A
-  missing-files list for music has no counterpart yet — the wanted view is
-  upgrade-focused for now.)
+- **Music** has three views at the top: **Artists**, **Albums** and **Wanted**. An
+  artist has a page with their albums. An album opens in a pop-up over the page,
+  with its tracks by disc and a **Manage** tab for admins.
+- **Monitored** flags at both levels: on the artist's page, and in the Manage tab
+  of an album.
+- **Wanted** has two lists: **Missing**, the monitored albums of monitored artists
+  that lack files, and **Better version available**, the tracks whose format ranks
+  below the best one of the artist's quality profile. **Get**, **Get all** and
+  **Upgrade** search [right away](/architecture#downloads). Albums that are matched
+  to a media server are not checked for missing tracks.
 
 ## Metadata (MusicBrainz)
 
@@ -33,8 +36,10 @@ artist → album → track database on top, with metadata from MusicBrainz.
 - Matching happens **during library import**; there is no manual-identify
   flow for music (the MusicBrainz ids Jellyfin/Plex carry are authoritative
   when present).
-- There is no scheduled metadata refresh for music — metadata arrives at
-  import time and on demand.
+- A **daily** job looks up release dates, for albums that have none or whose date is
+  recent or still to come, and the MusicBrainz ids of albums without one. It asks
+  once a second, so it can take hours in a large library. Titles and other
+  details are not refreshed.
 
 ## Quality profiles
 
@@ -52,14 +57,13 @@ this format. Files already in your library are never renamed.
 
 ## Release search and grabbing
 
-Artist and album pages can search your configured indexers for releases. On
-album pages, admins can **grab** a result, which sends it to a download
-client, and see the album's grab history.
+**Search releases**, on the page of an artist and in the pop-up of an album, asks your
+configured indexers. For an album, admins can **grab** a result, which sends it to a
+download client, and see the grab history in the Manage tab.
 
 Monitored albums with missing tracks, by a monitored artist, are also
 searched for **automatically**, unless the album is already matched to an item in your
-media server. Upgrade candidates are not: grab those by hand from the album
-page. See [Downloads](/architecture#downloads) for how auto-search and
+media server. Better versions are not: press **Upgrade** for those. See [Downloads](/architecture#downloads) for how auto-search and
 import work.
 
 ## Library import
@@ -88,15 +92,17 @@ ones may need the media server's own MusicBrainz tagging to help.
 
 ## Listening
 
+![An album in a pop-up with its cover, Listen and the tracks, and the music bar at the bottom](/screenshots/album.webp)
+
 **Listen** in an album's pop-up plays the album, and the button at a track
 plays from that track on. The music goes on in a bar at the bottom while you
 visit other pages, and ends when you sign out. Click the cover in the bar for
 the full player with the track list, shuffle, repeat and volume. After a reload
 the bar is back at the same track, paused. Starting a video pauses the music.
 
-The buttons appear only for tracks that Mediarr knows the file of. For now
-those are the ones it imported itself; music that was only synced from a media
-server cannot be played yet. In an album, tracks without a file are skipped and
+The buttons appear only for tracks whose file is in one of your media folders:
+Mediarr links them when it scans the folder or imports a download. Music that was
+only synced from a media server cannot be played. In an album, tracks without a file are skipped and
 marked, and so are files that turn out to be damaged.
 
 Browsers play FLAC, MP3, AAC, Ogg and WAV as they are. Formats that your
@@ -122,10 +128,10 @@ let a page change the volume.
 
 | Route | What it shows |
 |---|---|
-| `/music` | Artist grid and the wanted view |
-| `/music/artists/:id` | Artist detail with albums and release search |
-| `/music/albums/:id` | Album pop-up over the page it was opened from: tracks by disc, listening, release search and grabs |
-| `/settings/music` | Music settings tab: quality profiles (per artist), naming |
+| `/music` | Artists, albums, and **Wanted**: missing albums and better versions |
+| `/music/artists/:id` | Page of an artist: albums, monitored, quality profile, release search |
+| `/music/albums/:id` | Album in a pop-up: listening, tracks by disc; Manage tab with files, release search and grabs |
+| `/settings/music` | Quality profiles (per artist) and file names |
 
 Reads are available to any signed-in user; imports, regrade, grabs, naming,
 monitored toggles, and profile assignment are **admin-only** (the music
@@ -134,9 +140,8 @@ settings tab and artist/album pages — module settings follow the
 
 ## Limits worth knowing
 
-- The wanted view lists upgrade candidates only. Missing items are searched
-  for automatically but not listed there yet.
-- No manual identify and no metadata-refresh job — matching happens at
-  import; lookups are on demand.
-- No audio-tag reading during import.
+- An album cannot be given another match by hand, only its files: **Wrong title** in
+  the Manage tab moves them to another album.
+- The library import from a media server reads no tags. A scan of your media
+  folders does.
 - Files already in your library are never renamed.

@@ -10,6 +10,8 @@ themselves — are a separate, admin-only surface, not part of this page.
 
 ## The page
 
+![The Statistics page: how complete each media type is, and files by quality](/screenshots/statistics.webp)
+
 The media-type switch at the top — **All**, then one entry per visible
 module — is part of the address, so a view can be bookmarked and the Back
 button returns to it. **All** sums the visible modules; its percent is

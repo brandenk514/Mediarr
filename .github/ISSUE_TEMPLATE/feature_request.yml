@@ -31,7 +31,8 @@ body:
         - Movies module
         - Music module
         - Books module
-        - Games module
+        - Discover and requests
+        - Playing and reading
         - Media servers (Plex/Jellyfin)
         - Download clients
         - Web UI

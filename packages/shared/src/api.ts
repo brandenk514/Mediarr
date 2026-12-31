@@ -1235,8 +1235,7 @@ export type TvCalendarResponse = z.infer<typeof TV_CALENDAR_RESPONSE_DTO>;
 
 /**
  * The media types the cross-module calendar lists (#596). Audiobooks and
- * podcasts join when their modules land; games never belong here — a game
- * has no release date a calendar places.
+ * podcasts join when their modules land.
  */
 export const CALENDAR_MEDIA_TYPE = z.enum(['tv', 'movie', 'music', 'book']);
 export type CalendarMediaType = z.infer<typeof CALENDAR_MEDIA_TYPE>;
@@ -2028,10 +2027,9 @@ export type IndexerRelease = z.infer<typeof INDEXER_RELEASE>;
  * block at 7020 — the older mirror labels the 7000 block "Other" where the
  * Torznab 1.3 spec names it "Books"; the ids are identical either way.
  * Mags (7010) and Comics (7030) share the books block but are content
- * types the module doesn't track; games join with their module (M15);
- * music audiobooks (3030) stay out until M11. The map gates category-aware
- * indexers only: rss feed providers are not category-aware (#243) and the
- * intersection never skips them.
+ * types the module doesn't track; music audiobooks (3030) stay out until
+ * M11. The map gates category-aware indexers only: rss feed providers are
+ * not category-aware (#243) and the intersection never skips them.
  */
 export const INDEXER_MEDIA_TYPE_CATEGORIES: Record<string, number[]> = {
   tv: [5000, 5030, 5040],
