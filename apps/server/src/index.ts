@@ -117,6 +117,7 @@ import { createLibraryScanSettingsStore } from './library-scan/settings.js';
 import { createLibraryScanStore } from './library-scan/store.js';
 import { createLibraryFolderWatcher, type LibraryFolderWatcher } from './library-scan/watcher.js';
 import { startLibraryScans } from './library-scan/worker.js';
+import { startAudiobookScans } from './audiobooks-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createMediaFileAccess } from './media-files/access.js';
 import { createConversionFolder } from './playback/conversion-folder.js';
@@ -919,6 +920,20 @@ async function main(): Promise<void> {
     booksMetadataProvider,
     logger,
   });
+  // The audiobook grouping (#404): its own queue and worker too — grouping
+  // a whole library writes the module's rows for every book it finds, and
+  // the shared worker's two slots must not hold up health checks behind
+  // it. It walks no folder: the library scans record the files, and this
+  // groups their rows, so it follows each scan that ends (#404). Boot
+  // groups what the last run left, idempotently — a second run of an
+  // unchanged library writes nothing.
+  const audiobookScans = await startAudiobookScans({
+    db,
+    redis,
+    connection,
+    monitor: rootFolderMonitor,
+    logger,
+  });
   // Scans of the media folders (#637) have a queue and worker of their own.
   const libraryScans = await startLibraryScans({
     db,
@@ -931,6 +946,9 @@ async function main(): Promise<void> {
       await fileReading.start();
       // A scan may have added the files identification settles (#640).
       await libraryIdentify.start();
+      // A scan may have added the files the audiobook grouping sorts into
+      // books (#404).
+      await audiobookScans.start();
     },
   });
   // The schedule and the watching settings (#647): one row for every media
@@ -1069,6 +1087,7 @@ async function main(): Promise<void> {
     queues: [
       queue,
       libraryScans.queue,
+      audiobookScans.queue,
       fileReading.queue,
       libraryIdentify.queue,
       metadataRefresh.queue,
@@ -1114,7 +1133,7 @@ async function main(): Promise<void> {
     // process through the whole run — Docker kills it after ten seconds.
     await Promise.all([metadataRefresh.close(), worker.close(), libraryScans.close(), wantedGets.close()]);
     // After the scans, which start them when they end.
-    await Promise.all([fileReading.close(), libraryIdentify.close()]);
+    await Promise.all([fileReading.close(), libraryIdentify.close(), audiobookScans.close()]);
     await queue.close();
     await redis.quit();
     await db.$client.end();

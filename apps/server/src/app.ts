@@ -8,6 +8,7 @@ import { healthRoutes } from './routes/health.js';
 import { SERVER_VERSION } from './version.js';
 import type { AppDeps } from './setup/context.js';
 import { createAddRequest } from './setup/add-request.js';
+import { setupAudiobooks } from './setup/audiobooks.js';
 import { setupAuth } from './setup/auth.js';
 import { setupBackups } from './setup/backups.js';
 import { setupBooks } from './setup/books.js';
@@ -94,6 +95,7 @@ export function createApp(deps: AppDeps): Express {
   setupMovies(routes, deps);
   setupMusic(routes, deps);
   setupBooks(routes, deps);
+  setupAudiobooks(routes, deps);
   setupWanted(routes, deps);
   setupModules(routes, deps);
   setupStats(routes, deps);

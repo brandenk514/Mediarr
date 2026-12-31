@@ -36,6 +36,14 @@ export const LIBRARY_IDENTIFY_QUEUE_NAME = 'mediarr-library-identify';
  * identification (#640) are.
  */
 export const METADATA_REFRESH_QUEUE_NAME = 'mediarr-metadata-refresh';
+/**
+ * Audiobook grouping (#404): grouping the files a scan recorded into books
+ * writes the module's rows for a whole library. The shared worker runs two
+ * jobs at a time, so it must not hold up health checks and downloads; apart
+ * from the shared ones, the way the scans (#637) and the identification
+ * (#640) are. It walks no folder — the library scans (#661) do that.
+ */
+export const AUDIOBOOK_SCAN_QUEUE_NAME = 'mediarr-audiobook-scan';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
@@ -44,6 +52,7 @@ export const QUEUE_NAMES = [
   WANTED_GET_QUEUE_NAME,
   LIBRARY_IDENTIFY_QUEUE_NAME,
   METADATA_REFRESH_QUEUE_NAME,
+  AUDIOBOOK_SCAN_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -79,6 +88,8 @@ export const JOB_NAMES = {
   mediaFileRead: 'media-file.read',
   wantedGet: 'wanted.get',
   libraryFileIdentify: 'library-file.identify',
+  /** Groups the files a scan recorded into audiobook books (#404). */
+  audiobooksScan: 'audiobooks.scan',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

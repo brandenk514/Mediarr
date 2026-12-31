@@ -1,0 +1,429 @@
+/** The grouping writes the module's rows in SQL, so this needs Postgres, as in CI. */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { asc, eq, inArray } from 'drizzle-orm';
+import { schema } from '@mediarr/db';
+import { openTestDatabase } from '../library-scan/test-stores.js';
+import { createAudiobookScanStore } from './store.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const OFF = { subtitleFromFolder: false };
+
+describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', () => {
+  let database: Awaited<ReturnType<typeof openTestDatabase>>;
+  let nextInode = 10;
+  beforeAll(async () => {
+    database = await openTestDatabase(databaseUrl!);
+  }, 60_000);
+  afterAll(() => database?.close());
+
+  const {
+    audiobooks,
+    audiobookAuthors,
+    audiobookNarrators,
+    audiobookSeries,
+    audiobookBookAuthors,
+    audiobookBookNarrators,
+    audiobookBookSeries,
+    audiobookFiles,
+    libraryFiles,
+    rootFolders,
+  } = schema;
+
+  /** Each test gets a root folder of its own: the store matches within one. */
+  async function root(path: string) {
+    const [row] = await database.db
+      .insert(rootFolders)
+      .values({ moduleId: 'audiobooks', path })
+      .returning();
+    return row!;
+  }
+
+  async function file(rootFolderId: string, path: string) {
+    const inode = String(nextInode++);
+    const [row] = await database.db
+      .insert(libraryFiles)
+      .values({
+        rootFolderId,
+        module: 'audiobooks',
+        path,
+        size: 5_000_000,
+        modifiedAt: new Date(1_700_000_000_000 + Number(inode)),
+        inode,
+        device: '1',
+      })
+      .returning();
+    return row!;
+  }
+
+  /** The books of one root folder, by the files that link them (#404's rule). */
+  async function booksOf(rootFolderId: string) {
+    const linked = await database.db
+      .selectDistinct({ bookId: audiobookFiles.bookId })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+      .where(eq(libraryFiles.rootFolderId, rootFolderId));
+    const ids = linked.map(({ bookId }) => bookId);
+    if (ids.length === 0) return [];
+    const rows = await database.db
+      .select()
+      .from(audiobooks)
+      .where(inArray(audiobooks.id, ids));
+    return rows.sort((a, b) => ((a.path ?? '') < (b.path ?? '') ? -1 : 1));
+  }
+
+  /** Everything the scan owns for one root folder, in a stable order. */
+  async function snapshotOf(rootFolderId: string) {
+    const books = await booksOf(rootFolderId);
+    const ids = books.map(({ id }) => id);
+    if (ids.length === 0) return { books, files: [], authors: [], narrators: [], series: [] };
+    const [files, authors, narrators, series] = await Promise.all([
+      database.db
+        .select({
+          id: audiobookFiles.id,
+          bookId: audiobookFiles.bookId,
+          role: audiobookFiles.role,
+          discNumber: audiobookFiles.discNumber,
+          trackNumber: audiobookFiles.trackNumber,
+          playOrder: audiobookFiles.playOrder,
+          path: libraryFiles.path,
+        })
+        .from(audiobookFiles)
+        .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+        .where(inArray(audiobookFiles.bookId, ids)),
+      database.db
+        .select({
+          bookId: audiobookBookAuthors.bookId,
+          name: audiobookAuthors.name,
+          position: audiobookBookAuthors.position,
+        })
+        .from(audiobookBookAuthors)
+        .innerJoin(audiobookAuthors, eq(audiobookBookAuthors.authorId, audiobookAuthors.id))
+        .where(inArray(audiobookBookAuthors.bookId, ids)),
+      database.db
+        .select({
+          bookId: audiobookBookNarrators.bookId,
+          name: audiobookNarrators.name,
+          position: audiobookBookNarrators.position,
+        })
+        .from(audiobookBookNarrators)
+        .innerJoin(audiobookNarrators, eq(audiobookBookNarrators.narratorId, audiobookNarrators.id))
+        .where(inArray(audiobookBookNarrators.bookId, ids)),
+      database.db
+        .select({
+          bookId: audiobookBookSeries.bookId,
+          name: audiobookSeries.name,
+          sequence: audiobookBookSeries.sequence,
+        })
+        .from(audiobookBookSeries)
+        .innerJoin(audiobookSeries, eq(audiobookBookSeries.seriesId, audiobookSeries.id))
+        .where(inArray(audiobookBookSeries.bookId, ids)),
+    ]);
+    const byPath = <T extends { path?: string | null }>(rows: T[]) =>
+      [...rows].sort((a, b) => ((a.path ?? '') < (b.path ?? '') ? -1 : 1));
+    return { books, files: byPath(files), authors, narrators, series };
+  }
+
+  /** The credits of one book, in position order (#404 review). */
+  async function creditsOf(bookId: string) {
+    const [authors, narrators] = await Promise.all([
+      database.db
+        .select({ name: audiobookAuthors.name, position: audiobookBookAuthors.position })
+        .from(audiobookBookAuthors)
+        .innerJoin(audiobookAuthors, eq(audiobookBookAuthors.authorId, audiobookAuthors.id))
+        .where(eq(audiobookBookAuthors.bookId, bookId))
+        .orderBy(asc(audiobookBookAuthors.position)),
+      database.db
+        .select({ name: audiobookNarrators.name, position: audiobookBookNarrators.position })
+        .from(audiobookBookNarrators)
+        .innerJoin(audiobookNarrators, eq(audiobookBookNarrators.narratorId, audiobookNarrators.id))
+        .where(eq(audiobookBookNarrators.bookId, bookId))
+        .orderBy(asc(audiobookBookNarrators.position)),
+    ]);
+    return { authors, narrators };
+  }
+
+  it('makes two folders carrying the same ASIN two books (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/reprints');
+    await file(folder.id, 'Good Omens [B08N5WRWNW]/01 - Part 1.mp3');
+    // The same ASIN in another folder — and in another case: reprints and
+    // dirty data repeat ASINs, so the column is an index, not a unique.
+    await file(folder.id, 'Good Omens Reprint [b08n5wrwnw]/01 - Part 1.mp3');
+
+    const summary = await store.scanRootFolder(folder.id, OFF);
+    expect(summary).toMatchObject({ files: 2, books: 2, booksAdded: 2 });
+
+    const books = await booksOf(folder.id);
+    expect(books).toHaveLength(2);
+    // Compared by title, not by folder path: the bracketed token sorts
+    // after the plain word, which says nothing about the books.
+    expect(
+      books
+        .map(({ title, asin }) => ({ title, asin }))
+        .sort((a, b) => (a.title < b.title ? -1 : 1)),
+    ).toEqual([
+      { title: 'Good Omens', asin: 'B08N5WRWNW' },
+      { title: 'Good Omens Reprint', asin: 'B08N5WRWNW' },
+    ]);
+  });
+
+  it('keeps the book when its folder is renamed under it (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/rename');
+    const moved = await file(
+      folder.id,
+      'Terry Pratchett/Going Postal [B0015T963C]/01 - Prologue.mp3',
+    );
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ books: 1, booksAdded: 1, filesAdded: 1 });
+    const [book] = await booksOf(folder.id);
+    expect(book!.path).toBe('/media/rename/Terry Pratchett/Going Postal [B0015T963C]');
+
+    // The scanner keeps the file row across the move and records the new
+    // path (#661), so the book is still matched by the files' links.
+    await db
+      .update(libraryFiles)
+      .set({ path: 'Terry Pratchett/Going Postal 2/01 - Prologue.mp3' })
+      .where(eq(libraryFiles.id, moved.id));
+
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({
+      books: 1,
+      booksAdded: 0,
+      booksUpdated: 1,
+      filesAdded: 0,
+      filesUpdated: 0,
+    });
+    const after = await booksOf(folder.id);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.id).toBe(book!.id);
+    expect(after[0]!.path).toBe('/media/rename/Terry Pratchett/Going Postal 2');
+  });
+
+  it('writes nothing on a second scan of an unchanged library (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/idempotent');
+    await file(folder.id, 'Author/Book {Narrator One}/01 - One.mp3');
+    await file(folder.id, 'Author/Book {Narrator One}/cover.png');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ books: 1, booksAdded: 1, filesAdded: 2 });
+    const before = await snapshotOf(folder.id);
+
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({
+      files: 2,
+      books: 1,
+      booksAdded: 0,
+      booksUpdated: 0,
+      filesAdded: 0,
+      filesUpdated: 0,
+      linksRewritten: 0,
+      booksMarkedMissing: 0,
+      booksRestored: 0,
+    });
+    expect(await snapshotOf(folder.id)).toEqual(before);
+  });
+
+  it('leaves the books of a root folder untouched when the scan sees no files (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/unmounted');
+    const a = await file(folder.id, 'Author/Book/01 - One.mp3');
+    const b = await file(folder.id, 'Author/Book/02 - Two.mp3');
+    await store.scanRootFolder(folder.id, OFF);
+
+    // The mount came off: the scanner's first miss marks the files (#637).
+    // The grouping must not read that as a lost library.
+    await db
+      .update(libraryFiles)
+      .set({ missingSince: new Date() })
+      .where(inArray(libraryFiles.id, [a.id, b.id]));
+
+    const summary = await store.scanRootFolder(folder.id, OFF);
+    expect(summary).toMatchObject({
+      files: 0,
+      books: 0,
+      booksAdded: 0,
+      booksUpdated: 0,
+      booksMarkedMissing: 0,
+      booksRestored: 0,
+    });
+    const books = await booksOf(folder.id);
+    expect(books).toHaveLength(1);
+    expect(books[0]!.missingSince).toBeNull();
+  });
+
+  it('flags the book whose files are gone, and restores it when they return (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/missing');
+    await file(folder.id, 'Book A/01 - One.mp3');
+    const b = await file(folder.id, 'Book B/01 - One.mp3');
+    await store.scanRootFolder(folder.id, OFF);
+
+    // Book B's files go missing while the folder still holds Book A's, so
+    // the empty-folder guard does not apply and B is flagged.
+    await db.update(libraryFiles).set({ missingSince: new Date() }).where(eq(libraryFiles.id, b.id));
+    const flagged = await store.scanRootFolder(folder.id, OFF);
+    expect(flagged).toMatchObject({ files: 1, books: 1, booksMarkedMissing: 1 });
+    const books = await booksOf(folder.id);
+    const bookB = books.find(({ path }) => path === '/media/missing/Book B')!;
+    const bookA = books.find(({ path }) => path === '/media/missing/Book A')!;
+    expect(bookB.missingSince).not.toBeNull();
+    expect(bookA.missingSince).toBeNull();
+
+    // A later scan that still misses it flags it not again, and the stamp
+    // stays the first miss's.
+    const again = await store.scanRootFolder(folder.id, OFF);
+    expect(again).toMatchObject({ booksMarkedMissing: 0, booksRestored: 0 });
+    const stillMissing = (await booksOf(folder.id)).find(({ id }) => id === bookB.id)!;
+    expect(stillMissing.missingSince).toEqual(bookB.missingSince);
+
+    // The files come back: the book is restored, never deleted along the way.
+    await db.update(libraryFiles).set({ missingSince: null }).where(eq(libraryFiles.id, b.id));
+    const restored = await store.scanRootFolder(folder.id, OFF);
+    expect(restored).toMatchObject({ books: 2, booksMarkedMissing: 0, booksRestored: 1 });
+    const back = (await booksOf(folder.id)).find(({ id }) => id === bookB.id)!;
+    expect(back.missingSince).toBeNull();
+    expect(back.id).toBe(bookB.id);
+  });
+
+  it('keeps the credit order the folder names, and rewrites only on a change (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/credits');
+    const renamed = await file(
+      folder.id,
+      'Terry Pratchett & Neil Gaiman/Good Omens {Stephen Briggs} [B08N5WRWNW]/01 - Part 1.mp3',
+    );
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ books: 1, booksAdded: 1 });
+    const [book] = await booksOf(folder.id);
+    const credits = await creditsOf(book!.id);
+    expect(credits.authors).toEqual([
+      { name: 'Terry Pratchett', position: 1 },
+      { name: 'Neil Gaiman', position: 2 },
+    ]);
+    expect(credits.narrators).toEqual([{ name: 'Stephen Briggs', position: 1 }]);
+
+    // The credits are reused, not duplicated.
+    const authorRows = await db
+      .select({ id: audiobookAuthors.id })
+      .from(audiobookAuthors)
+      .where(inArray(audiobookAuthors.name, ['Terry Pratchett', 'Neil Gaiman']));
+    expect(authorRows).toHaveLength(2);
+
+    // A second scan of the same folder writes nothing — not even the order.
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ linksRewritten: 0 });
+
+    // The folder is renamed with the credits the other way round: the book
+    // keeps its id and the positions swap.
+    await db
+      .update(libraryFiles)
+      .set({
+        path: 'Neil Gaiman & Terry Pratchett/Good Omens {Stephen Briggs} [B08N5WRWNW]/01 - Part 1.mp3',
+      })
+      .where(eq(libraryFiles.id, renamed.id));
+    const third = await store.scanRootFolder(folder.id, OFF);
+    expect(third).toMatchObject({ books: 1, booksAdded: 0, linksRewritten: 1 });
+    const swapped = await creditsOf(book!.id);
+    expect(swapped.authors).toEqual([
+      { name: 'Neil Gaiman', position: 1 },
+      { name: 'Terry Pratchett', position: 2 },
+    ]);
+  });
+
+  it('links the series folder with its sequence, and guesses nothing without one (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/series');
+    await file(folder.id, 'Isaac Asimov/Foundation/6. Foundation and Empire/01 - One.mp3');
+    // Two folders above the book are author and series; one is only the
+    // author, and "Vol 3" then stays part of the title.
+    await file(folder.id, 'Isaac Asimov/Vol 3 - standalone/01 - One.mp3');
+
+    const summary = await store.scanRootFolder(folder.id, OFF);
+    expect(summary).toMatchObject({ books: 2, booksAdded: 2 });
+    const books = await booksOf(folder.id);
+    const inSeries = books.find(({ path }) => path === '/media/series/Isaac Asimov/Foundation/6. Foundation and Empire')!;
+    const alone = books.find(({ path }) => path === '/media/series/Isaac Asimov/Vol 3 - standalone')!;
+    expect(inSeries.title).toBe('Foundation and Empire');
+    expect(alone.title).toBe('Vol 3 - standalone');
+
+    const [seriesRows, aloneRows] = await Promise.all([
+      db
+        .select({ name: audiobookSeries.name, sequence: audiobookBookSeries.sequence })
+        .from(audiobookBookSeries)
+        .innerJoin(audiobookSeries, eq(audiobookBookSeries.seriesId, audiobookSeries.id))
+        .where(eq(audiobookBookSeries.bookId, inSeries.id)),
+      db
+        .select({ id: audiobookBookSeries.bookId })
+        .from(audiobookBookSeries)
+        .where(eq(audiobookBookSeries.bookId, alone.id)),
+    ]);
+    expect(seriesRows).toEqual([{ name: 'Foundation', sequence: '6' }]);
+    expect(aloneRows).toEqual([]);
+  });
+
+  it('seeds the publish date from the year and keeps a locked field (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/year');
+    const renamed = await file(folder.id, 'Author/(1980) - Good Omens/01 - One.mp3');
+
+    await store.scanRootFolder(folder.id, OFF);
+    const [book] = await booksOf(folder.id);
+    expect(book!.title).toBe('Good Omens');
+    expect(book!.publishDate).toBe('1980-01-01');
+    expect(book!.publishPrecision).toBe('year');
+
+    // A person locks the title; the folder gains another name and year.
+    await db.update(audiobooks).set({ lockedFields: ['title'] }).where(eq(audiobooks.id, book!.id));
+    await db
+      .update(libraryFiles)
+      .set({ path: 'Author/(1981) - Other Name/01 - One.mp3' })
+      .where(eq(libraryFiles.id, renamed.id));
+
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ books: 1, booksAdded: 0, booksUpdated: 1 });
+    const after = (await booksOf(folder.id))[0]!;
+    expect(after.title).toBe('Good Omens');
+    // The year seeds the date only while none was reported (#407); a locked
+    // title never changes, and the date keeps the year it was seeded from.
+    expect(after.publishDate).toBe('1980-01-01');
+    expect(after.publishPrecision).toBe('year');
+    expect(after.path).toBe('/media/year/Author/(1981) - Other Name');
+  });
+
+  it('answers the rescan target of a book, of a loose file, or nothing (#404)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/rescan');
+    await file(folder.id, 'Author/Book/01 - One.mp3');
+    await file(folder.id, 'Standalone.mp3');
+    await store.scanRootFolder(folder.id, OFF);
+
+    const books = await booksOf(folder.id);
+    const nested = books.find(({ path }) => path === '/media/rescan/Author/Book')!;
+    // A loose file's book sits in the root folder itself.
+    const loose = books.find(({ path }) => path === '/media/rescan')!;
+    expect(await store.rescanTarget(nested.id)).toEqual({
+      rootFolderId: folder.id,
+      folder: 'Author/Book',
+    });
+    expect(await store.rescanTarget(loose.id)).toEqual({ rootFolderId: folder.id, folder: '' });
+    expect(await store.rescanTarget(randomUUID())).toBeNull();
+
+    // A book without files has nothing to rescan.
+    const [orphan] = await db.insert(audiobooks).values({ title: 'Orphan' }).returning();
+    expect(await store.rescanTarget(orphan!.id)).toBeNull();
+  });
+});

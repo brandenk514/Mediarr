@@ -351,6 +351,13 @@
       "when": 1798728679686,
       "tag": "0049_dapper_morbius",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798730414103,
+      "tag": "0050_easy_sersi",
+      "breakpoints": true
     }
   ]
 }

@@ -3621,6 +3621,50 @@ export const AUDIOBOOK_DTO = z.object({
 export type AudiobookDto = z.infer<typeof AUDIOBOOK_DTO>;
 
 /**
+ * The audiobook scan (M24, issue #404). The scan groups the files a
+ * library scan (#637/#661) recorded into books — one folder one book, the
+ * folders below it its discs, the folders above it its author and series.
+ * The trigger starts the library scans of the audiobook root folders; the
+ * grouping follows each of them, on a queue of its own.
+ */
+
+/** Starts the audiobook scan: every audiobook root folder, or one by id. */
+export const AUDIOBOOK_SCAN_REQUEST = z.strictObject({
+  /** The root folder to scan; omitted scans every audiobook root folder. */
+  rootFolderId: z.string().uuid().optional(),
+});
+export type AudiobookScanRequest = z.infer<typeof AUDIOBOOK_SCAN_REQUEST>;
+
+/** The library scans the trigger started; the grouping follows each of them. */
+export const AUDIOBOOK_SCAN_STARTED_RESPONSE = z.object({
+  jobs: z.array(z.object({ rootFolderId: z.string(), jobId: z.string() })),
+});
+export type AudiobookScanStartedResponse = z.infer<typeof AUDIOBOOK_SCAN_STARTED_RESPONSE>;
+
+/**
+ * The audiobook settings (#404), in the generic settings table under
+ * 'audiobooks.*' keys, the way the other module settings are stored.
+ */
+export const AUDIOBOOK_SETTINGS = z.object({
+  /**
+   * `Title - Subtitle` in a folder name is a subtitle. Off by default
+   * (#404): a dash inside a title stays part of it until an admin turns
+   * this on.
+   */
+  subtitleFromFolder: z.boolean(),
+});
+export type AudiobookSettings = z.infer<typeof AUDIOBOOK_SETTINGS>;
+
+/** The effective settings when no settings row exists yet (#404). */
+export const DEFAULT_AUDIOBOOK_SETTINGS: AudiobookSettings = { subtitleFromFolder: false };
+
+/** Settings edit request; omitted fields keep their stored value (#404). */
+export const AUDIOBOOK_SETTINGS_REQUEST = z.object({
+  subtitleFromFolder: z.boolean().optional(),
+});
+export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST>;
+
+/**
  * Library statistics (M18, issue #260) — the data contracts behind the
  * Statistics page and the daily snapshot rollup. Every definition here was
  * settled in #510: "have" and "missing" use each module's file-state unit
