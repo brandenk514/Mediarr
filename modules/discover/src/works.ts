@@ -97,6 +97,15 @@ function fromBook(work: BooksCatalogWork): Work {
   };
 }
 
+/** The makers of the works found whose names have all the words of the search. */
+function creatorsNamed(query: string, works: readonly Work[]): DiscoverCreatorDto[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = works
+    .flatMap(({ creators }) => creators)
+    .filter(({ name }) => words.every((word) => name.toLowerCase().includes(word)));
+  return [...new Map(found.map((one) => [one.id, { ...one, note: null }])).values()];
+}
+
 /** Nobody can be asked for a work of nobody: the library keeps both by their maker. */
 const listed = (works: Work[]) => withoutRepeats(works.filter(({ creators }) => creators.length > 0));
 
@@ -106,15 +115,19 @@ export function createWorkCatalogs({ music, books }: WorkCatalogClients): WorkCa
   return {
     album: {
       async search(query) {
+        // MusicBrainz is often busy for one of the two. The albums are what was
+        // asked for, and they name some of the artists as well.
         const [albums, artists] = await Promise.all([
           music.searchAlbums(query),
-          music.searchArtists(query),
+          music.searchArtists(query).catch(() => null),
         ]);
+        const works = albums.map(fromAlbum);
         return {
-          works: listed(albums.map(fromAlbum)),
-          creators: artists.map(({ artistMbid, name, disambiguation }) => ({
-            ...{ id: artistMbid.toLowerCase(), name, note: disambiguation },
-          })),
+          works: listed(works),
+          creators:
+            artists?.map(({ artistMbid, name, disambiguation }) => ({
+              ...{ id: artistMbid.toLowerCase(), name, note: disambiguation },
+            })) ?? creatorsNamed(query, works),
         };
       },
       async find(providerId) {
@@ -136,16 +149,8 @@ export function createWorkCatalogs({ music, books }: WorkCatalogClients): WorkCa
     book: {
       async search(query) {
         const works = (await books.searchWorks(query)).map(fromBook);
-        // Those of the books found, when the words are in the name: one more
-        // request would answer with many people who wrote nothing.
-        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-        const authors = new Map(
-          works
-            .flatMap(({ creators }) => creators)
-            .filter(({ name }) => words.every((word) => name.toLowerCase().includes(word)))
-            .map((author) => [author.id, { ...author, note: null }]),
-        );
-        return { works: listed(works), creators: [...authors.values()] };
+        // One more request would answer with many people who wrote nothing.
+        return { works: listed(works), creators: creatorsNamed(query, works) };
       },
       async find(providerId) {
         const found = await books.findWork(providerId);

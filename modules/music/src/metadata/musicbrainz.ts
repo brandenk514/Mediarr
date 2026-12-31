@@ -52,6 +52,16 @@ const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
  * refused as rate_limited rather than left hanging.
  */
 const MAX_QUEUED_REQUESTS = 8;
+
+/**
+ * MusicBrainz also answers 503 while it is busy with others, for many requests
+ * in a row and only for some of them, and asks to try again a second later.
+ */
+const MAX_TRIES_WHILE_BUSY = 3;
+
+/** The most that MusicBrainz sends at once, to choose from. */
+const ALBUM_SEARCH_LIMIT = 100;
+const ALBUMS_SHOWN = 30;
 /** MB's UA policy wants "App/Version (contact)"; the repo URL is the contact. */
 const DEFAULT_USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const SEARCH_PAGE_SIZE = 20;
@@ -174,7 +184,12 @@ const catalogAlbumSchema = z.object({
     )
     .nullish(),
 });
-const catalogSearchSchema = z.object({ 'release-groups': z.array(catalogAlbumSchema).nullish() });
+const catalogSearchSchema = z.object({
+  'release-groups': z
+    // `count` is how many releases it has: editions, countries, reissues.
+    .array(catalogAlbumSchema.extend({ count: z.number().nullish().catch(null) }))
+    .nullish(),
+});
 const catalogBrowseSchema = z.object({
   'release-group-count': z.number().int(),
   'release-groups': z.array(catalogAlbumSchema),
@@ -475,7 +490,11 @@ export function createMusicBrainzClient(
   }
 
   async function fetchAndCache<T>(url: string, schema: z.ZodType<T>): Promise<T> {
-    const response = await throttledFetch(url);
+    let response = await throttledFetch(url);
+    // Each try waits for its turn like any other request.
+    for (let tries = 1; response.status === 503 && tries < MAX_TRIES_WHILE_BUSY; tries += 1) {
+      response = await throttledFetch(url);
+    }
 
     if (response.status === 404) {
       throw new MusicMetadataError('not_found');
@@ -649,9 +668,19 @@ export function createMusicBrainzClient(
     },
 
     async searchAlbums(query: string): Promise<MusicCatalogAlbum[]> {
-      const url = buildMbUrl(['release-group'], { query: toAlbumQuery(query) });
+      const url = buildMbUrl(['release-group'], {
+        query: toAlbumQuery(query),
+        limit: String(ALBUM_SEARCH_LIMIT),
+      });
       const body = await request(url, catalogSearchSchema);
-      return (body['release-groups'] ?? []).map(toCatalogAlbum);
+      // All of them have every word. MusicBrainz's own order has the shortest
+      // titles first, which are often tributes and bootlegs: Pink Floyd's was
+      // 21st for "dark side of the moon". What was released most often is what
+      // most people look for.
+      return (body['release-groups'] ?? [])
+        .toSorted((a, b) => (b.count ?? 0) - (a.count ?? 0))
+        .slice(0, ALBUMS_SHOWN)
+        .map(toCatalogAlbum);
     },
 
     async findAlbum(releaseGroupId: string): Promise<MusicCatalogAlbum> {

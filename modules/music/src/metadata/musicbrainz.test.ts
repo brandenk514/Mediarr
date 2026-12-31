@@ -515,6 +515,22 @@ describe('createMusicBrainzClient — error mapping', () => {
     await expectReason(client({ fetchImpl: impl }).getArtist(ARTIST_MBID), reason);
   });
 
+  it('tries again, but not for ever, while MusicBrainz is busy', async () => {
+    const quick = { minRequestIntervalMs: 0 };
+    const busy = { status: 503, body: {} };
+    const artist = { id: ARTIST_MBID, name: 'Nova Lane' };
+    const soon = fakeFetch([busy, busy, { status: 200, body: artist }]);
+    await expect(
+      createMusicBrainzClient({ fetchImpl: soon.impl, ...quick }).getArtist(ARTIST_MBID),
+    ).resolves.toMatchObject({ name: 'Nova Lane' });
+    const never = fakeFetch([busy]);
+    await expectReason(
+      createMusicBrainzClient({ fetchImpl: never.impl, ...quick }).getArtist(ARTIST_MBID),
+      'rate_limited',
+    );
+    expect(never.urls).toHaveLength(3);
+  });
+
   it('maps an unparseable body, a wrong shape and an MB error body to invalid_response', async () => {
     const badJson = fakeFetch([{ status: 200, jsonError: true }]);
     await expectReason(client({ fetchImpl: badJson.impl }).getArtist(ARTIST_MBID), 'invalid_response');
@@ -815,6 +831,18 @@ describe('the catalog (#616)', () => {
         String.raw`(releasegroup:"\"light\"" OR artist:"\"light\"" OR artistname:"\"light\"") AND ` +
         '(primarytype:album OR primarytype:ep)',
     );
+  });
+
+  it('puts what was released most often first', async () => {
+    const found = [
+      { ...group(GROUP_MBID, 'A tribute'), count: 1 },
+      { ...group(GROUP_MBID, 'First Light'), count: 155 },
+      group(GROUP_MBID, 'Not counted'),
+    ];
+    const { impl, urls } = fakeFetch([{ status: 200, body: { 'release-groups': found } }]);
+    const albums = await client({ fetchImpl: impl }).searchAlbums('light');
+    expect(albums.map(({ title }) => title)).toEqual(['First Light', 'A tribute', 'Not counted']);
+    expect(new URL(urls[0]!).searchParams.get('limit')).toBe('100');
   });
 
   it('looks for a title of signs alone as it is', async () => {

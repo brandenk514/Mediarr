@@ -53,6 +53,19 @@ describe('albums', () => {
     expect(creators).toEqual([{ id: 'nova', name: 'Nova Lane', note: 'the duo' }]);
   });
 
+  it('are listed while the search for artists fails, with the artists they name', async () => {
+    const music = {
+      searchAlbums: async () => [album('1', 'First Light')],
+      searchArtists: unused,
+    };
+    const { works, creators } = await catalogs({ music }).album.search('nova');
+    expect(works.map(({ title }) => title)).toEqual(['First Light']);
+    expect(creators).toEqual([{ id: 'nova', name: 'Nova Lane', note: null }]);
+    await expect(
+      catalogs({ music: { ...music, searchAlbums: unused } }).album.search('nova'),
+    ).rejects.toThrow('not asked for');
+  });
+
   it('of an artist go before the EPs, the newest first', async () => {
     const found = await catalogs({
       music: {
