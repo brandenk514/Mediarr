@@ -70,6 +70,7 @@ function facts(
  * The title to go on with, or else the newest, across the top of the page and under the navigation. The
  * layers over the picture keep the text readable whatever the picture is: one
  * behind the navigation, one behind the text, and one that ends in the page.
+ * Try changes with a white picture and the text at its longest.
  */
 function Featured({ title }: { title: HomeFeaturedDto }) {
   const { t } = useTranslation();
@@ -88,8 +89,8 @@ function Featured({ title }: { title: HomeFeaturedDto }) {
         fetchPriority="high"
         className="absolute inset-0 size-full object-cover object-[50%_20%]"
       />
-      <div className="absolute inset-x-0 top-0 h-60 bg-linear-to-b from-canvas/85 via-canvas/70 to-transparent min-[84rem]:h-44" />
-      <div className="absolute inset-0 bg-linear-to-t from-canvas via-canvas/75 to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:to-transparent" />
+      <div className="absolute inset-x-0 top-0 h-68 bg-linear-to-b from-canvas/85 via-canvas/75 via-75% to-transparent md:h-60 md:via-50% min-[84rem]:h-44" />
+      <div className="absolute inset-0 bg-linear-to-t from-canvas via-canvas/75 to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:via-[max(50%,38rem)] md:to-transparent" />
       <div className="absolute inset-x-0 bottom-0 h-1/3 bg-linear-to-t from-canvas to-transparent" />
       <div className="relative min-w-0 space-y-4">
         <h1 className="line-clamp-3 max-w-140 pb-[0.12em] text-[clamp(2.25rem,5.4vw,4.75rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">

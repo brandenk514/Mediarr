@@ -15,7 +15,9 @@ import {
   type DownloadAcquisitionDefaultsRequest,
   type RootFolderModule,
 } from '@mediarr/shared';
-import { MODULE_LABEL, downloadDefaultsErrorText } from './helpers';
+import { SHOWN_MODULES } from '../../lib/media-types';
+import { moduleLabel } from '../../lib/module-label';
+import { downloadDefaultsErrorText } from './helpers';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 
@@ -108,7 +110,7 @@ export function DownloadClientDefaults() {
       ) : (
         <form onSubmit={handleSubmit}>
           <div>
-            {ROOT_FOLDER_MODULE.options.map((moduleId) => {
+            {SHOWN_MODULES.map((moduleId) => {
               // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
               const clientValue = current.defaultClients[moduleId] ?? '';
               // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
@@ -116,8 +118,7 @@ export function DownloadClientDefaults() {
               return (
                 <SettingsRow
                   key={moduleId}
-                  // eslint-disable-next-line security/detect-object-injection -- fixed module-label record keyed by ROOT_FOLDER_MODULE options
-                  title={MODULE_LABEL[moduleId]}
+                  title={moduleLabel(t, moduleId)}
                 >
                   <div className="mt-3 grid gap-4 sm:grid-cols-2">
                     <SelectField

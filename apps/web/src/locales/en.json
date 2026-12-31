@@ -555,7 +555,7 @@
     "listen": "Listen",
     "listenNamed": "Listen to {{name}}",
     "next": "Next track",
-    "open": "Open the player, {{name}}",
+    "open": "Open the player:",
     "pauseNamed": "Pause {{name}}",
     "player": "Music player",
     "previous": "Previous track",
@@ -1207,6 +1207,7 @@
       "title": "What Discover shows"
     },
     "edit": "Edit",
+    "editNamed": "Edit {{name}}",
     "fields": {
       "baseUrl": "Base URL",
       "keepStoredSecret": "Leave blank to keep the stored one.",
@@ -1655,6 +1656,7 @@
     "addedNote": "{{scope}} in your library.",
     "addedTitle": "Added by month",
     "all": "All",
+    "chart": "Chart",
     "decadeLabel": "{{decade}}s",
     "decadeNote": "{{scope}} in your library.",
     "decadeTitle": "Release decade",

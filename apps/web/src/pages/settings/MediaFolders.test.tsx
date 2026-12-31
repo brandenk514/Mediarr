@@ -347,3 +347,27 @@ describe('finding new files', () => {
     expect(screen.queryByLabelText('Time')).toBeNull();
   });
 });
+
+it('offers audiobooks only to a folder that is one already', async () => {
+  const user = userEvent.setup();
+  const audiobooks = folder({ id: 'audio', moduleId: 'audiobooks', path: '/media/audio' });
+  answers.set('GET /api/v1/root-folders', ok([audiobooks]));
+  renderPage(ADD_MEDIA_FOLDER);
+  const types = async (dialogName: string) => {
+    const dialog = within(await screen.findByRole('dialog', { name: dialogName }));
+    const type = dialog.getByRole('combobox', { name: 'Media type' });
+    return {
+      type,
+      names: within(type)
+        .getAllByRole('option')
+        .map(({ textContent }) => textContent),
+    };
+  };
+  expect((await types('Add media folder')).names).toEqual(['TV', 'Movies', 'Music', 'Books']);
+
+  await user.keyboard('{Escape}');
+  await user.click(await screen.findByRole('button', { name: 'Edit /media/audio' }));
+  const edited = await types('Edit media folder');
+  expect(edited.names).toContain('Audiobooks');
+  expect(edited.type).toHaveValue('audiobooks');
+});

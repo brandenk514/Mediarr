@@ -79,8 +79,7 @@ import {
 /**
  * The module ids that carry a settings tab. The registry says which modules
  * exist; this list says which of them have web settings — a registered
- * module without an entry here gets no tab even once it is registered
- * (games follows M15 with its own settings). The tabs are in this order.
+ * module without an entry here gets no tab. The tabs are in this order.
  */
 export const SETTINGS_MODULE_IDS = ['discover', 'tv', 'movies', 'music', 'books'] as const;
 
@@ -92,16 +91,6 @@ export function hasModuleSettings(moduleId: string): boolean {
 export function settingsOrder(moduleId: string): number {
   return (SETTINGS_MODULE_IDS as readonly string[]).indexOf(moduleId);
 }
-
-/**
- * Web-only module stubs the visibility setting can hide (#166). Empty
- * since #213 removed the last one — the games stub — until M15 lands the
- * real module; the mechanism stays so a future roadmap stub can be hidden
- * without the server registry knowing it. The visibility API validates id
- * shape, not registry membership; an id the registry does know never
- * appears twice.
- */
-export const WEB_ONLY_MODULES: readonly { id: string; name: string }[] = [];
 
 /** Fields every module's quality-profile DTO carries, whatever the allow-list holds. */
 export type ProfileFields<TQuality> = {

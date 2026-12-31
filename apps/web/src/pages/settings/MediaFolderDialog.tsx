@@ -15,6 +15,7 @@ import {
   isOutOfReach,
   refreshMediaFolders,
 } from '../../lib/library-scans';
+import { SHOWN_MODULES } from '../../lib/media-types';
 import { moduleLabel } from '../../lib/module-label';
 import { useDiscardGuard } from './DiscardChanges';
 
@@ -32,6 +33,10 @@ export function MediaFolderDialog({
   const queryClient = useQueryClient();
   const [moduleId, setModuleId] = useState<RootFolderModule>(initial?.moduleId ?? ROOT_FOLDER_MODULE.enum.tv);
   const [path, setPath] = useState(initial?.path ?? '');
+  // A folder that already has another type keeps it.
+  const types = ROOT_FOLDER_MODULE.options.filter(
+    (module) => SHOWN_MODULES.includes(module) || module === initial?.moduleId,
+  );
   const isDirty = useRef(false);
   const guard = useDiscardGuard(() => isDirty.current, onClose);
 
@@ -92,7 +97,7 @@ export function MediaFolderDialog({
             value={moduleId}
             onChange={(event) => setModuleId(event.target.value as RootFolderModule)}
           >
-            {ROOT_FOLDER_MODULE.options.map((module) => (
+            {types.map((module) => (
               <option key={module} value={module}>
                 {moduleLabel(t, module)}
               </option>

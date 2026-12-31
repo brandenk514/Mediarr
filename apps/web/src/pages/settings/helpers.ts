@@ -95,15 +95,6 @@ export function syncErrorText(code: string | null): string {
   }
 }
 
-export const MODULE_LABEL: Record<string, string> = {
-  tv: 'TV',
-  movies: 'Movies',
-  music: 'Music',
-  books: 'Books',
-  audiobooks: 'Audiobooks',
-  games: 'Games',
-};
-
 /** Maps the static user/password API codes to user-facing text. */
 export function userErrorText(error: unknown): string {
   if (error instanceof ApiError) {
@@ -807,6 +798,7 @@ export function bookMoveQuality(
   return next;
 }
 
+// The old look, for the Plex and Jellyfin sections until #648 removes them.
 export const inputClass =
   'w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-indigo-500';
 export const labelClass = 'mb-1 block text-sm font-medium text-zinc-300';
