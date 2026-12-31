@@ -81,8 +81,7 @@ recover access, the users table in Postgres is the source of truth — see
    **Settings → Infrastructure**, and the files that Mediarr could not place under
    **Settings → Unmatched files**.
 2. **Add metadata.** With `TMDB_API_KEY` set, movies and series get their pictures and
-   descriptions, and Discover works. New movies show only their title until the next
-   daily refresh; **Refresh details** under **Settings → Activity** starts it at once.
+   descriptions right after a scan, and Discover works.
 3. **Put it behind TLS.** Mediarr is *not* designed to be exposed directly
    to the internet — run it behind a reverse proxy on a trusted network.
    See [deployment](/operations/deployment). On a home network without a
