@@ -41,6 +41,7 @@ export function ListSearch({ label }: { label: string }) {
   return (
     <form
       role="search"
+      aria-label={label}
       onSubmit={(event) => {
         event.preventDefault();
         send(text.trim());

@@ -115,7 +115,7 @@ describe.each(ALL_PATHS)('GET %s', (path) => {
     const res = await fetch(`${baseUrl}${path}?q=%20`);
     expect(res.status).toBe(200);
     for (const { sql } of queries) {
-      expect(sql).not.toMatch(/ilike|limit|offset|count\(\*\)/);
+      expect(sql).not.toMatch(/ilike|limit \$|offset|count\(\*\)/);
     }
   });
 });

@@ -397,6 +397,7 @@ describe('GET /wanted (issue #45)', () => {
           authorName: 'Andy Weir',
           bookTitle: 'The Martian',
           coverItemId: 'mi-1',
+          coverVersion: null,
         },
       ],
       profiles: [

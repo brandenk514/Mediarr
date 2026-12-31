@@ -1,9 +1,10 @@
 import { and, asc, count, eq, exists, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { artworkVersion, containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   BOOK_FILE_QUALITY,
   BOOK_QUALITY,
+  artworkUrl,
   mediaItemArtworkPath,
   type BookAuthorDto,
   type BookDto,
@@ -56,12 +57,14 @@ export interface BookEditionCandidateRow {
   bookTitle: string;
   /** The media-server item whose picture is the book's cover (#594). */
   coverItemId: string | null;
+  /** The cover that Mediarr keeps (#644). */
+  coverVersion: string | null;
 }
 
 /** An edition row inside a book detail (#46): no profile/author joins. */
 export type BookEditionLibraryRow = Omit<
   BookEditionCandidateRow,
-  'authorQualityProfileId' | 'authorName' | 'bookTitle' | 'coverItemId'
+  'authorQualityProfileId' | 'authorName' | 'bookTitle' | 'coverItemId' | 'coverVersion'
 >;
 
 /** An author row in full BOOK_AUTHOR_DTO shape (#46 library views). */
@@ -90,6 +93,8 @@ export interface BookLibraryRow {
 /** A book with its cover and what is there of it (#594). */
 export interface BookStatsRow extends BookLibraryRow {
   coverItemId: string | null;
+  /** The cover that Mediarr keeps (#644). */
+  coverVersion: string | null;
   hasFile: boolean;
   /** Null when no edition with a file has a known format. */
   formats: string[] | null;
@@ -195,8 +200,10 @@ export function bookCoverUrl(
   return first?.mediaItemId ? mediaItemArtworkPath(first.mediaItemId) : null;
 }
 
-const itemArtwork = (mediaItemId: string | null) =>
-  mediaItemId === null ? null : mediaItemArtworkPath(mediaItemId);
+/** The cover that Mediarr keeps of a book (#644), or else the media server's. */
+const coverOf = (bookId: string, version: string | null, mediaItemId: string | null) =>
+  artworkUrl('book', bookId, 'cover', version) ??
+  (mediaItemId === null ? null : mediaItemArtworkPath(mediaItemId));
 
 /** Wanted rows carry the hierarchy context (#46); the edition fields pass through. */
 export function toBookWantedEditionDto(
@@ -206,7 +213,7 @@ export function toBookWantedEditionDto(
     ...toBookEditionDto(row),
     authorName: row.authorName,
     bookTitle: row.bookTitle,
-    coverUrl: itemArtwork(row.coverItemId),
+    coverUrl: coverOf(row.bookId, row.coverVersion, row.coverItemId),
     preferredQuality: row.preferredQuality,
   };
 }
@@ -239,7 +246,7 @@ export function toBookDto(row: BookLibraryRow): BookDto {
 export function toBookLibraryBookDto(row: BookStatsRow): BookLibraryBookDto {
   return {
     ...toBookDto(row),
-    coverUrl: itemArtwork(row.coverItemId),
+    coverUrl: coverOf(row.id, row.coverVersion, row.coverItemId),
     hasFile: row.hasFile,
     formats: row.formats ?? [],
     missing: row.missing,
@@ -306,6 +313,7 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
         ...BOOK_COLUMNS,
         authorName: bookAuthors.name,
         coverItemId: coverItem(),
+        coverVersion: artworkVersion('book', 'cover'),
         hasFile: sql<boolean>`${exists(
           db.select({ id: bookEditions.id }).from(bookEditions).where(withFile()),
         )}`,
@@ -345,6 +353,7 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
           authorName: schema.bookAuthors.name,
           bookTitle: schema.bookBooks.title,
           coverItemId: coverItem(),
+        coverVersion: artworkVersion('book', 'cover'),
         })
         .from(schema.bookEditions)
         .innerJoin(schema.bookBooks, eq(schema.bookEditions.bookId, schema.bookBooks.id))
@@ -463,6 +472,7 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
           book: BOOK_COLUMNS,
           authorName: schema.bookAuthors.name,
           qualityProfileName: schema.qualityProfiles.name,
+          coverVersion: artworkVersion('book', 'cover'),
         })
         .from(schema.bookBooks)
         .innerJoin(schema.bookAuthors, eq(schema.bookBooks.authorId, schema.bookAuthors.id))
@@ -484,10 +494,11 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
         .leftJoin(schema.mediaItems, eq(schema.bookEditions.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.bookEditions.bookId, bookId))
         .orderBy(asc(schema.bookEditions.isbn13), asc(schema.bookEditions.isbn10));
+      const { coverVersion, ...rest } = row;
       return {
-        ...row,
+        ...rest,
         book: toBookDto(row.book),
-        coverUrl: bookCoverUrl(editions),
+        coverUrl: artworkUrl('book', bookId, 'cover', coverVersion) ?? bookCoverUrl(editions),
         editions: editions.map(toBookEditionDto),
       };
     },

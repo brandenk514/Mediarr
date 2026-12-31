@@ -12,7 +12,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { artworkVersion, containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   QUALITY,
   allQualities,
@@ -154,6 +154,8 @@ export function createTvUpgradeStore(db: MediarrDb): TvUpgradeStore {
             seriesTitle: schema.tvSeries.title,
             seriesPosterUrl: schema.tvSeries.posterUrl,
             seriesBackdropPath: schema.tvSeries.backdropPath,
+            seriesCoverVersion: artworkVersion('series', 'cover'),
+            seriesBackdropVersion: artworkVersion('series', 'backdrop'),
             qualityProfileId: schema.tvSeries.qualityProfileId,
             seasonNumber: schema.tvSeasons.seasonNumber,
             episodeNumber: schema.tvEpisodes.episodeNumber,

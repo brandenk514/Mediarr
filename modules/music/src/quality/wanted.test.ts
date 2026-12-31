@@ -23,6 +23,7 @@ function track(overrides: Partial<MusicTrackCandidateRow> = {}): MusicTrackCandi
     albumTitle: 'Please Please Me',
     albumMediaItemId: null,
     albumMediaItemThumbKey: null,
+    albumArtworkVersion: null,
     ...overrides,
   };
 }

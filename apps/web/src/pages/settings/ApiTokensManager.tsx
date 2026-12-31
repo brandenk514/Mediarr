@@ -118,7 +118,7 @@ export function ApiTokensManager() {
           . {t('settings.general.apiTokens.permissions')}{' '}
           <a
             href="https://brandenk514.github.io/Mediarr/mcp.html"
-            className="text-accent-ink underline-offset-2 hover:underline"
+            className="text-accent-ink underline underline-offset-2"
             target="_blank"
             rel="noreferrer"
           >

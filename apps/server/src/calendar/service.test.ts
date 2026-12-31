@@ -30,6 +30,8 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     quality: null,
     seriesPosterUrl: null,
     seriesBackdropPath: null,
+    seriesCoverVersion: null,
+    seriesBackdropVersion: null,
     ...overrides,
   };
 }
@@ -37,6 +39,7 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
 function movieRow(overrides: Partial<CalendarMovieRow> = {}): CalendarMovieRow {
   return {
     id: 'movie-1',
+    coverVersion: null,
     title: 'Dune',
     posterUrl: null,
     monitored: true,

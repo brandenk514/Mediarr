@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
-import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { artworkVersion, containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import type {
   ListQuery,
   TvEpisodeQuality,
@@ -13,7 +13,7 @@ import type {
   TvSeriesStatsDto,
   TvSeriesSummaryDto,
 } from '@mediarr/shared';
-import { backdropUrlsFor } from '@mediarr/shared';
+import { artworkUrl, backdropUrlsFor } from '@mediarr/shared';
 import { parseEpisodeQuality, tvMissingEpisodes } from '../calendar/store.js';
 import { hasFile, libraryFileGone, libraryFilePlays } from '../library/has-file.js';
 import { qualityRank } from '../quality/grade.js';
@@ -50,6 +50,9 @@ export interface TvSeriesLibraryRow {
   mediaItemId: string | null;
   /** That item's synced backdrop key; gates the proxy URLs like movies'. */
   mediaItemBackdropKey: string | null;
+  /** The pictures from the series' folder (#644), for what TMDB has none of. */
+  coverVersion: string | null;
+  backdropVersion: string | null;
   status: string | null;
   network: string | null;
   firstAiredAt: Date | null;
@@ -351,11 +354,14 @@ export function toSeriesListItemDto(entry: TvSeriesLibraryEntry): TvSeriesListIt
     monitored: entry.monitored,
     qualityProfileId: entry.qualityProfileId,
     qualityProfileName: entry.qualityProfileName,
-    posterUrl: entry.posterUrl,
+    posterUrl: entry.posterUrl ?? artworkUrl('series', entry.id, 'cover', entry.coverVersion),
     // Wide artwork (#586): TMDB path when stored, the backdrop of one
     // episode's media item through the proxy otherwise — a series row
     // carries no item link of its own, the episodes stand in (#586 review).
-    ...backdropUrlsFor(entry),
+    ...backdropUrlsFor({
+      ...entry,
+      own: { kind: 'series', id: entry.id, version: entry.backdropVersion },
+    }),
     status: entry.status,
     network: entry.network,
     firstAiredAt: entry.firstAiredAt?.toISOString() ?? null,
@@ -393,6 +399,8 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         overview: schema.tvSeries.overview,
         posterUrl: schema.tvSeries.posterUrl,
         backdropPath: schema.tvSeries.backdropPath,
+        coverVersion: artworkVersion('series', 'cover'),
+        backdropVersion: artworkVersion('series', 'backdrop'),
         status: schema.tvSeries.status,
         network: schema.tvSeries.network,
         firstAiredAt: schema.tvSeries.firstAiredAt,

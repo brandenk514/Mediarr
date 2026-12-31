@@ -41,6 +41,12 @@ does nothing in `.env` until you update the file as well:
   run. Keep changes of your own in a `compose.override.yml`, so that they
   survive this.
 
+One line to check for is `artwork:/var/lib/mediarr/artwork` with its volume
+`artwork` (#644), where Mediarr keeps [covers](/architecture#covers). Without it
+everything works, but the covers stay inside the container, and after every
+upgrade Mediarr has to find and download them all again. The volume needs no
+backup, and rolling back needs nothing done to it.
+
 ## Pinning versions
 
 `MEDIARR_VERSION` in `.env` pins the image tag the stack runs (default:

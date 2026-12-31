@@ -55,6 +55,9 @@ services:
       # Backups land on their own volume (#568). Keep this line: without it
       # they stay inside the container and disappear on the next upgrade.
       - backups:/var/backups/mediarr
+      # The covers that Mediarr keeps (#644). It fills this again when it is
+      # empty, so it needs no backup.
+      - artwork:/var/lib/mediarr/artwork
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,3 +81,4 @@ volumes:
   # Stands in for the media folder while MEDIARR_DATA_DIR is not set.
   no-media:
   backups:
+  artwork:

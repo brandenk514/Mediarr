@@ -100,6 +100,7 @@ export function QualityProfilesManager<
               actions={
                 <>
                   <Button
+                    aria-label={t('settings.editNamed', { name: profile.name })}
                     ref={profile.id === editing?.id ? editButtonRef : undefined}
                     onClick={() => {
                       setActionError(null);

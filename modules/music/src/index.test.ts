@@ -69,6 +69,8 @@ function fakeLibraryStore(
 function artistRow(overrides: Partial<MusicArtistListRow> = {}): MusicArtistListRow {
   return {
     id: ARTIST_ID,
+    artworkVersion: null,
+    albumCover: null,
     artistMbid: ARTIST_MBID,
     name: 'The Beatels',
     sortName: 'Beatels, The',
@@ -88,6 +90,7 @@ function artistRow(overrides: Partial<MusicArtistListRow> = {}): MusicArtistList
 function albumRow(overrides: Partial<MusicAlbumListRow> = {}): MusicAlbumListRow {
   return {
     id: ALBUM_ID,
+    artworkVersion: null,
     artistId: ARTIST_ID,
     title: 'Please Please Me',
     releaseMbid: RELEASE_MBID,
@@ -373,6 +376,7 @@ describe('GET /wanted (issue #41)', () => {
           albumTitle: 'Please Please Me',
           albumMediaItemId: 'mi-7',
           albumMediaItemThumbKey: 'tag-album',
+          albumArtworkVersion: null,
         },
       ],
       profiles: [

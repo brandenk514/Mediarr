@@ -74,6 +74,7 @@ export async function startLibraryIdentify({
   tvMetadataProvider,
   booksMetadataProvider,
   onSeriesCreated,
+  onFinished,
   logger,
 }: {
   db: MediarrDb;
@@ -92,6 +93,8 @@ export async function startLibraryIdentify({
    * missing until their files are linked.
    */
   onSeriesCreated: () => Promise<unknown>;
+  /** After every run: files may have a title now, whose cover is still to be found (#644). */
+  onFinished: () => Promise<void>;
   logger: Logger;
 }): Promise<LibraryIdentify> {
   const store = createLibraryIdentifyStore(db);
@@ -167,6 +170,7 @@ export async function startLibraryIdentify({
           // The daily refresh fills them in as well.
           logger.warn(describeJobFailure(undefined, error), 'TV metadata refresh did not start');
         }
+        await onFinished();
         // A rejected key stays rejected until a restart, which starts a run.
         if (endedReason !== undefined && endedReason !== 'unauthorized' && !shutdown.signal.aborted) {
           retry = setTimeout(() => void start(), RETRY_MS);

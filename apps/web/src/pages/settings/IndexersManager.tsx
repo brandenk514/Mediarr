@@ -201,6 +201,7 @@ export function IndexersManager() {
                         {t('settings.infrastructure.test')}
                       </Button>
                       <Button
+                        aria-label={t('settings.editNamed', { name: indexer.name })}
                         ref={indexer.id === editing?.id ? editButtonRef : undefined}
                         onClick={() => {
                           setActionError(null);

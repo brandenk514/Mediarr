@@ -111,6 +111,16 @@ describe('GeneralTab modules section (#166)', () => {
     );
   });
 
+  it('leaves out a module that has no page yet', async () => {
+    vi.mocked(api.modules).mockResolvedValue([
+      ...MODULES,
+      { id: 'audiobooks', name: 'Audiobooks', description: '', path: '/api/v1/modules/audiobooks' },
+    ]);
+    renderGeneralTab();
+    expect(await screen.findByRole('switch', { name: 'TV visible' })).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Audiobooks visible' })).toBeNull();
+  });
+
   it('PUTs the toggled list when a hidden module becomes visible', async () => {
     const user = userEvent.setup();
     renderGeneralTab();

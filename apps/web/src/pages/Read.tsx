@@ -212,12 +212,11 @@ function Stepper({
         {[less, more].map((step) => (
           <Button
             key={step.label}
-            aria-label={step.label}
             aria-disabled={step.onPick === null}
             className="min-w-13"
             onClick={() => step.onPick?.()}
           >
-            {step.text}
+            <span className="sr-only">{step.label}</span> {step.text}
           </Button>
         ))}
       </span>
@@ -465,7 +464,7 @@ export default function Read({ title }: { title: ReadTitle }) {
       className="fixed inset-0 size-full max-h-none max-w-none overflow-hidden pb-[var(--audio-bar,0px)] text-base **:focus-visible:outline-current"
     >
       <div className="relative flex h-full flex-col">
-        <header className="flex items-center gap-2.5 px-[clamp(8px,2vw,28px)] py-3.5">
+        <div className="flex items-center gap-2.5 px-[clamp(8px,2vw,28px)] py-3.5">
           <IconButton label={t('read.back')} onClick={close} className={BAR_BUTTON}>
             <PreviousPageIcon />
           </IconButton>
@@ -499,7 +498,7 @@ export default function Read({ title }: { title: ReadTitle }) {
               <span aria-hidden="true">{t('read.settingsSign')}</span>
             </IconButton>
           )}
-        </header>
+        </div>
 
         {menu === 'contents' && view !== null && (
           <div ref={panelRef}>

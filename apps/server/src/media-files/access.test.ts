@@ -62,6 +62,19 @@ describe('createMediaFileAccess', () => {
     await expect(codeOf(outside)).resolves.toBe('file_outside_root_folder');
   });
 
+  it('lists the files in a folder, but only inside a root folder', async () => {
+    await mkdir(join(media, 'Show', 'Extras'));
+    const access = accessTo(media);
+    await expect(access.filesIn(join(media, 'Show'))).resolves.toEqual(['S01E01.mkv']);
+    await expect(codeOf(access.filesIn(join(base, 'media-private')))).resolves.toBe(
+      'file_outside_root_folder',
+    );
+    await symlink(join(base, 'media-private'), join(media, 'Link'));
+    await expect(codeOf(access.filesIn(join(media, 'Link')))).resolves.toBe(
+      'file_outside_root_folder',
+    );
+  });
+
   it('reads a part of an open file, in the turn of its root folder', async () => {
     const folders: string[] = [];
     let broken = false;

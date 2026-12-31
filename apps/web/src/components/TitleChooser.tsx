@@ -89,6 +89,7 @@ export function TitleChooser({
   mark,
   asksEpisode = false,
   currentTitleId,
+  heading: Heading = 'h4',
   onMatched,
 }: {
   module: MatchedModule;
@@ -99,6 +100,8 @@ export function TitleChooser({
   asksEpisode?: boolean;
   /** The title that the files have now. */
   currentTitleId?: string;
+  /** Its headings: `h3` on a page whose files have no heading above them. */
+  heading?: 'h3' | 'h4';
   onMatched: () => void;
 }) {
   const { t } = useTranslation();
@@ -165,9 +168,9 @@ export function TitleChooser({
   return (
     <div className="space-y-4 rounded-lg bg-surface px-4.5 py-4">
       <div className="space-y-2">
-        <h4 className="text-[15px] font-medium text-ink-soft">
+        <Heading className="text-[15px] font-medium text-ink-soft">
           {questionText(t, module, fileIds.length)}
-        </h4>
+        </Heading>
         <SearchForm
           label={searchHint(t, module)}
           buttonLabel={t('unmatched.searchAt', { provider: providerName(t, module) })}
@@ -224,9 +227,9 @@ export function TitleChooser({
       )}
       {!isLoading && !isNoAnswer && titles !== undefined && (
         <div className="space-y-2">
-          <h4 className="text-[15px] font-semibold text-ink-soft">
+          <Heading className="text-[15px] font-semibold text-ink-soft">
             {found === undefined ? t('unmatched.guesses') : t('unmatched.found')}
-          </h4>
+          </Heading>
           {titles.length === 0 ? (
             <p role="status" className="text-ink-soft">
               {found === undefined ? t('unmatched.noGuesses') : t('manage.match.none')}

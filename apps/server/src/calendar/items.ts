@@ -1,6 +1,10 @@
 import { movieIsReleased, utcToday } from '@mediarr/module-movies';
-import { hasFile as tvEpisodeHasFile, type TvCalendarEpisodeRow } from '@mediarr/module-tv';
-import { backdropUrlsFor } from '@mediarr/shared';
+import {
+  hasFile as tvEpisodeHasFile,
+  seriesArtworkUrls,
+  type TvCalendarEpisodeRow,
+} from '@mediarr/module-tv';
+import { artworkUrl } from '@mediarr/shared';
 import type {
   CalendarItemDto,
   CalendarItemStatus,
@@ -33,6 +37,8 @@ export interface CalendarMovieRow {
   id: string;
   title: string;
   posterUrl: string | null;
+  /** The picture from the movie's folder (#644), when TMDB has none. */
+  coverVersion: string | null;
   monitored: boolean;
   theatricalReleaseDate: string | null;
   digitalReleaseDate: string | null;
@@ -148,8 +154,7 @@ export function toTvCalendarItem(row: TvCalendarEpisodeRow, now: Date): Calendar
     stillUrl: row.stillUrl,
     // The series' artwork, as the missing list (#593) carries it — an
     // episode without a still shows its series' poster (#596 review).
-    seriesPosterUrl: row.seriesPosterUrl,
-    seriesBackdropUrl: backdropUrlsFor({ backdropPath: row.seriesBackdropPath }).backdropUrl,
+    ...seriesArtworkUrls(row),
   };
 }
 
@@ -193,7 +198,7 @@ export function toMovieCalendarItems(
     }
     items.push({
       ...emptyItem('movie', row.id, row.title, date, status),
-      posterUrl: row.posterUrl,
+      posterUrl: row.posterUrl ?? artworkUrl('movie', row.id, 'cover', row.coverVersion),
       releaseDateType,
     });
   }

@@ -1,6 +1,8 @@
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { artistAlbumCover, artworkVersion, schema, type MediarrDb } from '@mediarr/db';
 import {
+  artistArtworkUrl,
+  artworkUrl,
   authorPhotoUrl,
   backdropUrlsFor,
   mediaItemArtworkPath,
@@ -73,6 +75,8 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: tvSeries.title,
           overview: tvSeries.overview,
           posterUrl: tvSeries.posterUrl,
+          coverVersion: artworkVersion('series', 'cover'),
+          backdropVersion: artworkVersion('series', 'backdrop'),
           backdropPath: tvSeries.backdropPath,
           firstAiredAt: tvSeries.firstAiredAt,
           createdAt: tvSeries.createdAt,
@@ -87,6 +91,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           backdropPath: row.backdropPath,
           mediaItemId: items.get(row.id)?.mediaItemId,
           mediaItemBackdropKey: items.get(row.id)?.mediaItemBackdropKey,
+          own: { kind: 'series', id: row.id, version: row.backdropVersion },
         });
         return {
           title: {
@@ -97,7 +102,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
             year: row.firstAiredAt?.getUTCFullYear() ?? null,
             creator: null,
             artworkUrl: backdrop.backdropUrl,
-            posterUrl: row.posterUrl,
+            posterUrl: row.posterUrl ?? artworkUrl('series', row.id, 'cover', row.coverVersion),
           },
           createdAt: row.createdAt,
           overview: row.overview,
@@ -115,6 +120,8 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: movies.title,
           overview: movies.overview,
           posterUrl: movies.posterUrl,
+          coverVersion: artworkVersion('movie', 'cover'),
+          backdropVersion: artworkVersion('movie', 'backdrop'),
           backdropPath: movies.backdropPath,
           year: movies.year,
           quality: movies.quality,
@@ -126,7 +133,10 @@ export function createTitleStore(db: MediarrDb): TitleStore {
         .leftJoin(mediaItems, eq(mediaItems.id, movies.mediaItemId))
         .where(inArray(movies.id, ids));
       return rows.map((row) => {
-        const backdrop = backdropUrlsFor(row);
+        const backdrop = backdropUrlsFor({
+          ...row,
+          own: { kind: 'movie', id: row.id, version: row.backdropVersion },
+        });
         return {
           title: {
             kind: 'movie',
@@ -136,7 +146,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
             year: row.year,
             creator: null,
             artworkUrl: backdrop.backdropUrl,
-            posterUrl: row.posterUrl,
+            posterUrl: row.posterUrl ?? artworkUrl('movie', row.id, 'cover', row.coverVersion),
           },
           createdAt: row.createdAt,
           overview: row.overview,
@@ -152,6 +162,8 @@ export function createTitleStore(db: MediarrDb): TitleStore {
         .select({
           id: musicArtists.id,
           name: musicArtists.name,
+          artworkVersion: artworkVersion('artist', 'cover'),
+          albumCover: artistAlbumCover(),
           mediaItemId: musicArtists.mediaItemId,
           thumbKey: mediaItems.thumbKey,
           createdAt: musicArtists.createdAt,
@@ -167,7 +179,10 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: row.name,
           year: null,
           creator: null,
-          artworkUrl: itemArtwork(row.mediaItemId, row.thumbKey),
+          artworkUrl: artistArtworkUrl({
+            ...row,
+            mediaItemUrl: itemArtwork(row.mediaItemId, row.thumbKey),
+          }),
           posterUrl: null,
         },
         createdAt: row.createdAt,
@@ -182,6 +197,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: musicAlbums.title,
           year: musicAlbums.year,
           artist: musicArtists.name,
+          artworkVersion: artworkVersion('album', 'cover'),
           mediaItemId: musicAlbums.mediaItemId,
           thumbKey: mediaItems.thumbKey,
           createdAt: musicAlbums.createdAt,
@@ -198,7 +214,9 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: row.title,
           year: row.year,
           creator: row.artist,
-          artworkUrl: itemArtwork(row.mediaItemId, row.thumbKey),
+          artworkUrl:
+            artworkUrl('album', row.id, 'cover', row.artworkVersion) ??
+            itemArtwork(row.mediaItemId, row.thumbKey),
           posterUrl: null,
         },
         createdAt: row.createdAt,
@@ -240,6 +258,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
             title: bookBooks.title,
             year: bookBooks.year,
             author: bookAuthors.name,
+            coverVersion: artworkVersion('book', 'cover'),
             createdAt: bookBooks.createdAt,
           })
           .from(bookBooks)
@@ -267,7 +286,9 @@ export function createTitleStore(db: MediarrDb): TitleStore {
             title: row.title,
             year: row.year,
             creator: row.author,
-            artworkUrl: coverItem === undefined ? null : mediaItemArtworkPath(coverItem),
+            artworkUrl:
+              artworkUrl('book', row.id, 'cover', row.coverVersion) ??
+              (coverItem === undefined ? null : mediaItemArtworkPath(coverItem)),
             posterUrl: null,
           },
           createdAt: row.createdAt,

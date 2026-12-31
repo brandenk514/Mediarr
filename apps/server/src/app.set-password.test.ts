@@ -117,6 +117,7 @@ beforeEach(async () => {
     store,
     config: {
       nodeEnv: 'test',
+      artworkDir: '/nonexistent',
       logLevel: 'trace',
       trustProxyHops: 1,
       allowInsecureHttp: false,
@@ -145,6 +146,7 @@ beforeEach(async () => {
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     libraryScanControl: {} as AppDeps['libraryScanControl'],
     startLibraryIdentify: async () => {},
+    startArtwork: vi.fn(async () => {}),
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],

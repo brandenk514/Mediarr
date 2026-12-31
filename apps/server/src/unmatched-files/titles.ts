@@ -38,7 +38,7 @@ const ofLibrary = (module: MatchedModule, { id, ...title }: LibraryTitle): Found
   ...title,
   titleId: id,
   posterUrl:
-    module === 'music' && title.providerId !== null
+    title.posterUrl === null && module === 'music' && title.providerId !== null
       ? `https://coverartarchive.org/release-group/${title.providerId}/front-500`
       : title.posterUrl,
 });

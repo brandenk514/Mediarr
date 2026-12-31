@@ -77,6 +77,7 @@ function fakeAccess(files: Map<string, OpenMediaFile | MediaFileError>): MediaFi
       return found;
     },
     filesBeside: async () => [],
+    filesIn: async () => [],
   };
 }
 

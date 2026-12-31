@@ -26,7 +26,6 @@ import DiscoverCredits from './pages/DiscoverCredits';
 import DiscoverPerson from './pages/DiscoverPerson';
 import DiscoverTitle from './pages/DiscoverTitle';
 import DiscoverWork from './pages/DiscoverWork';
-import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
 import BooksTab from './pages/settings/BooksTab';
 import DiscoverTab from './pages/settings/DiscoverTab';
@@ -72,11 +71,6 @@ const queryClient = new QueryClient({
   },
 });
 
-// Every shipped module (TV #104, Movies #38, Music #42, Books #46) has a
-// real page; the games stub was removed with #213 until M15 lands the real
-// module. The stub mechanism stays for future roadmap modules.
-const MODULE_ROUTES: { path: string; name: string; milestone: string }[] = [];
-
 /**
  * The page for the address, with a title's pop-up over it (`lib/pop-up.ts`),
  * and the video player or the book reader over both (`lib/watch.ts`).
@@ -118,13 +112,6 @@ function Pages() {
             <Route path="requests" element={<Requests />} />
             <Route path="watchlist" element={<Watchlist />} />
             <Route path="stats" element={<Statistics />} />
-            {MODULE_ROUTES.map((mod) => (
-              <Route
-                key={mod.path}
-                path={mod.path}
-                element={<ModulePage name={mod.name} milestone={mod.milestone} />}
-              />
-            ))}
             {/* Tabbed settings area (issue #206, #117 decision): the shell
                 lives in pages/Settings.tsx, the sections under
                 pages/settings/. Module tabs derive from the server module

@@ -55,10 +55,10 @@ function Bar({ state, player, open }: { state: AudioState; player: AudioPlayer; 
     >
       <button
         type="button"
-        aria-label={t('listen.open', { name: item.name })}
         onClick={open}
         className="flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3.5 rounded-md text-left"
       >
+        <span className="sr-only">{t('listen.open')}</span>
         <span className="size-14 shrink-0 overflow-hidden rounded-md max-sm:size-11">
           <ArtworkImage
             src={list.artwork}

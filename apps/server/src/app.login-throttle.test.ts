@@ -36,6 +36,7 @@ const CONFIG: ServerConfig = {
   loginLockoutMaxSeconds: 3600,
   backupDir: 'unused-in-tests',
   conversionDir: 'unused-in-tests',
+  artworkDir: '/nonexistent-artwork',
 };
 
 interface Counter {
@@ -137,6 +138,7 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     libraryScanControl: {} as AppDeps['libraryScanControl'],
     startLibraryIdentify: async () => {},
+    startArtwork: vi.fn(async () => {}),
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],

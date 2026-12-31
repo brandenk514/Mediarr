@@ -64,11 +64,13 @@ const SIGNED_IN = [
   'POST /watchlist/undo/:undoId',
   'PUT /watchlist/:module/:tmdbId',
   'DELETE /watchlist/:module/:tmdbId',
+  'GET /artwork/:kind/:titleId/:type',
   'GET /modules/sample/things',
 ];
 
 const CONFIG = {
   nodeEnv: 'test',
+  artworkDir: '/nonexistent',
   logLevel: 'fatal',
   trustProxyHops: 1,
   allowInsecureHttp: false,
@@ -128,6 +130,7 @@ beforeAll(async () => {
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     libraryScanControl: {} as AppDeps['libraryScanControl'],
     startLibraryIdentify: async () => {},
+    startArtwork: vi.fn(async () => {}),
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],

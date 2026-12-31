@@ -40,6 +40,7 @@ function editionRow(overrides: Partial<BookEditionCandidateRow> = {}): BookEditi
     authorName: 'J.R.R. Tolkien',
     bookTitle: 'The Hobbit',
     coverItemId: null,
+    coverVersion: null,
     ...overrides,
   };
 }
@@ -151,7 +152,7 @@ describe('toBookAuthorDto / toBookDto (issue #46)', () => {
 
 describe('toBookLibraryBookDto (issue #594)', () => {
   it('adds the cover and what is there', () => {
-    const stats = { coverItemId: 'mi-1', hasFile: true, formats: ['epub'], missing: false };
+    const stats = { coverItemId: 'mi-1', coverVersion: null, hasFile: true, formats: ['epub'], missing: false };
     expect(toBookLibraryBookDto({ ...bookRow(), ...stats })).toEqual({
       ...toBookDto(bookRow()),
       coverUrl: mediaItemArtworkPath('mi-1'),
@@ -162,7 +163,7 @@ describe('toBookLibraryBookDto (issue #594)', () => {
   });
 
   it('has no cover and no formats for a book without a file', () => {
-    const stats = { coverItemId: null, hasFile: false, formats: null, missing: true };
+    const stats = { coverItemId: null, coverVersion: null, hasFile: false, formats: null, missing: true };
     expect(toBookLibraryBookDto({ ...bookRow(), ...stats })).toMatchObject({
       coverUrl: null,
       formats: [],

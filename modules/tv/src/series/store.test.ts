@@ -46,6 +46,8 @@ function seriesRow(overrides: Partial<TvSeriesLibraryRow> = {}): TvSeriesLibrary
     // exercise it override both.
     mediaItemId: null,
     mediaItemBackdropKey: null,
+    coverVersion: null,
+    backdropVersion: null,
     status: 'Returning Series',
     network: 'Netflix',
     firstAiredAt: null,

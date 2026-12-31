@@ -127,7 +127,9 @@ export function TitleFiles({ module, titleId }: TitleFilesQuery) {
                     <Button
                       data-mark={mark}
                       aria-expanded={isOpen}
-                      aria-label={t('title.files.wrongTitleNamed', { name: file.name })}
+                      aria-label={t(isOpen ? 'unmatched.closeNamed' : 'title.files.wrongTitleNamed', {
+                        name: file.name,
+                      })}
                       onClick={() => setOpen(isOpen ? null : file.id)}
                     >
                       {isOpen ? t('unmatched.close') : t('title.files.wrongTitle')}

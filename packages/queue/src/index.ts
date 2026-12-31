@@ -44,6 +44,11 @@ export const METADATA_REFRESH_QUEUE_NAME = 'mediarr-metadata-refresh';
  * (#640) are. It walks no folder — the library scans (#661) do that.
  */
 export const AUDIOBOOK_SCAN_QUEUE_NAME = 'mediarr-audiobook-scan';
+/**
+ * Finding covers (issue #644): the providers are asked slowly, so a first run
+ * over a large library takes hours.
+ */
+export const ARTWORK_QUEUE_NAME = 'mediarr-artwork';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
@@ -53,6 +58,7 @@ export const QUEUE_NAMES = [
   LIBRARY_IDENTIFY_QUEUE_NAME,
   METADATA_REFRESH_QUEUE_NAME,
   AUDIOBOOK_SCAN_QUEUE_NAME,
+  ARTWORK_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -90,6 +96,7 @@ export const JOB_NAMES = {
   libraryFileIdentify: 'library-file.identify',
   /** Groups the files a scan recorded into audiobook books (#404). */
   audiobooksScan: 'audiobooks.scan',
+  artworkRefresh: 'artwork.refresh',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

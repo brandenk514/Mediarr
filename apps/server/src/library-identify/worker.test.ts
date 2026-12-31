@@ -55,6 +55,7 @@ describe('the metadata refresh after new series (#641)', () => {
       tvMetadataProvider: {} as TvIdentifyProvider,
       booksMetadataProvider: {} as BooksMetadataProvider,
       onSeriesCreated,
+      onFinished: async () => {},
       logger: { info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     });
 

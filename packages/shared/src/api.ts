@@ -15,6 +15,48 @@ export function mediaItemArtworkPath(mediaItemId: string): string {
   return `${API_PREFIX}/media-servers/items/${mediaItemId}/artwork`;
 }
 
+/** What Mediarr keeps pictures of (issue #644), and which. */
+export const ARTWORK_KIND = z.enum(['movie', 'series', 'artist', 'album', 'book']);
+export type ArtworkKind = z.infer<typeof ARTWORK_KIND>;
+export const ARTWORK_TYPE = z.enum(['cover', 'backdrop']);
+export type ArtworkType = z.infer<typeof ARTWORK_TYPE>;
+
+/** The widths that Mediarr keeps of each picture; the first is the default. */
+export const ARTWORK_WIDTHS = {
+  cover: [600],
+  backdrop: [780, 1280],
+} as const satisfies Record<ArtworkType, readonly number[]>;
+
+/**
+ * The address of a picture that Mediarr keeps, for signed-in users; null when
+ * it has none. The version makes browsers ask again once the picture is another.
+ */
+export function artworkUrl(
+  kind: ArtworkKind,
+  titleId: string,
+  type: ArtworkType,
+  version: string | null | undefined,
+  width: number = ARTWORK_WIDTHS[type][0], // eslint-disable-line security/detect-object-injection -- a key of the table above
+): string | null {
+  if (!version) return null;
+  return `${API_PREFIX}/artwork/${kind}/${titleId}/${type}?width=${width}&v=${version}`;
+}
+
+/** An artist's own picture, the media server's, or else the cover of one of their albums. */
+export function artistArtworkUrl(artist: {
+  id: string;
+  artworkVersion: string | null;
+  mediaItemUrl: string | null;
+  albumCover: { albumId: string; version: string } | null;
+}): string | null {
+  const { albumCover } = artist;
+  return (
+    artworkUrl('artist', artist.id, 'cover', artist.artworkVersion) ??
+    artist.mediaItemUrl ??
+    (albumCover && artworkUrl('album', albumCover.albumId, 'cover', albumCover.version))
+  );
+}
+
 const AUTHOR_PHOTO_BASE = 'https://covers.openlibrary.org';
 /** Same OLID discipline as the books module client: bare author OLIDs only. */
 const AUTHOR_OLID_PATTERN = /^OL\d+A$/;
@@ -777,7 +819,8 @@ export function mediaServerArtworkUrl(
 
 /**
  * The two backdrop URLs a library or detail DTO carries (issue #586): the
- * stored TMDB path wins; with none but a synced media-server item that has
+ * stored TMDB path wins, then the picture Mediarr keeps from the title's
+ * folder (#644); with neither but a synced media-server item that has
  * a backdrop recorded (`mediaItemBackdropKey` — the synced
  * media_items.backdrop_key), the item's own backdrop rides the artwork
  * proxy; with neither, both are null and the web falls back to the poster
@@ -792,11 +835,20 @@ export function backdropUrlsFor(source: {
   mediaItemId?: string | null;
   /** The linked item's synced backdrop key; null/empty means no picture. */
   mediaItemBackdropKey?: string | null;
+  /** The title's own backdrop (#644). */
+  own?: { kind: ArtworkKind; id: string; version: string | null };
 }): { backdropUrl: string | null; backdropUrlLarge: string | null } {
   if (source.backdropPath !== null) {
     return {
       backdropUrl: tmdbImageUrlAt(BACKDROP_TILE_WIDTH, source.backdropPath),
       backdropUrlLarge: tmdbImageUrlAt(BACKDROP_FEATURED_WIDTH, source.backdropPath),
+    };
+  }
+  if (source.own?.version) {
+    const { kind, id, version } = source.own;
+    return {
+      backdropUrl: artworkUrl(kind, id, 'backdrop', version, BACKDROP_TILE_WIDTH),
+      backdropUrlLarge: artworkUrl(kind, id, 'backdrop', version, BACKDROP_FEATURED_WIDTH),
     };
   }
   // Destructured into consts on purpose: tsc narrows a direct check on a

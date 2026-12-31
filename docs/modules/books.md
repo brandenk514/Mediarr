@@ -16,8 +16,8 @@ tracking requires Jellyfin (with its books plugin).
 :::
 - **No API key** — OpenLibrary is anonymous, so book metadata works out of
   the box. Mediarr self-throttles (~1 request/s) and sends the required
-  descriptive User-Agent; cover art comes from OpenLibrary's deterministic
-  cover URLs.
+  descriptive User-Agent; covers come from your folders and EPUBs, or
+  else from OpenLibrary ([covers](/architecture#covers)).
 - At least one **indexer** (Torznab/Newznab/RSS/scraper) for release search — optional.
 
 ## Library and tracking

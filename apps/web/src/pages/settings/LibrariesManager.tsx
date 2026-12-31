@@ -2,12 +2,15 @@
 // Settings.tsx into the Infrastructure tab (issue #206).
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import type { MediaLibraryDto } from '@mediarr/shared';
-import { apiErrorText, MODULE_LABEL, secondaryButtonClass, syncErrorText } from './helpers';
+import { moduleLabel } from '../../lib/module-label';
+import { apiErrorText, secondaryButtonClass, syncErrorText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
 
 export function LibrariesManager() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // Sync jobs run asynchronously; polling keeps rows and statuses live —
   // faster while anything is mid-flight, slower when idle. Polling pauses
@@ -76,7 +79,7 @@ export function LibrariesManager() {
                   <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
                     {library.moduleId === null
                       ? 'No module'
-                      : (MODULE_LABEL[library.moduleId] ?? library.moduleId)}
+                      : moduleLabel(t, library.moduleId)}
                   </span>
                 </div>
                 <p className="truncate text-xs text-zinc-500">
