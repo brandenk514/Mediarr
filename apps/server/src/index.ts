@@ -113,6 +113,10 @@ import { loadChosenTitles } from './library-identify/chosen-titles.js';
 import { createAddedTitlesRefresh, retryAddedMovies } from './library-identify/added-titles.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
+import { createSourceJobs } from './library-source/jobs.js';
+import { createLibrarySourceService } from './library-source/service.js';
+import { bootLibrarySource, createLibrarySourceStore } from './library-source/settings.js';
+import { createWorkGate } from './library-source/work-gate.js';
 import { syncLibraryScanSchedule } from './library-scan/schedule.js';
 import { createLibraryScanSettingsStore } from './library-scan/settings.js';
 import { createLibraryScanStore } from './library-scan/store.js';
@@ -523,6 +527,18 @@ async function main(): Promise<void> {
     music: createModuleImportGuard(),
     books: createModuleImportGuard(),
   };
+  // Where the library comes from (#646): the jobs below ask at every run, so a
+  // switch needs no restart.
+  const { source } = await bootLibrarySource(db);
+  logger.info({ source }, 'Library source');
+  const librarySourceStore = createLibrarySourceStore(db);
+  const workGate = createWorkGate();
+  const sourceJobs = createSourceJobs({
+    store: librarySourceStore,
+    gate: workGate,
+    rootFolders: createRootFolderStore(db),
+    logger,
+  });
   const worker = createWorker(connection, {
     // The outcome outlives the job: every attempt is recorded as the last
     // backup result in settings (#568), so the API can show a failure that
@@ -534,7 +550,7 @@ async function main(): Promise<void> {
       scheduleStore: backupScheduleStore,
       logger,
     }),
-    [JOB_NAMES.moduleSync]: async (job) => {
+    [JOB_NAMES.moduleSync]: sourceJobs.withMediaServer(JOB_NAMES.moduleSync, async (job) => {
       const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
       logger.info(summary, 'Module sync job completed');
       // Library attribution chains after sync (#29): placed files reach the
@@ -552,8 +568,8 @@ async function main(): Promise<void> {
         },
         logger,
       );
-    },
-    [JOB_NAMES.libraryScan]: async (job) => {
+    }),
+    [JOB_NAMES.libraryScan]: sourceJobs.withMediaServer(JOB_NAMES.libraryScan, async (job) => {
       // Post-import catch-up (#294): request the media-server scans, then
       // queue the delayed re-sync that runs after they have scanned — the
       // walk chains the module imports (#289) and the library catches up
@@ -570,11 +586,11 @@ async function main(): Promise<void> {
         logger,
       );
       logger.info(result, 'Library scan job completed');
-    },
-    [JOB_NAMES.mediaServerHealth]: async () => {
+    }),
+    [JOB_NAMES.mediaServerHealth]: sourceJobs.withMediaServer(JOB_NAMES.mediaServerHealth, async () => {
       const sweep = await runMediaServerHealthCheck(mediaServerHealthService, logger);
       logger.info(sweep, 'Media server health sweep completed');
-    },
+    }),
     [JOB_NAMES.indexerHealth]: async (job) => {
       const sweep = await runIndexerHealthJob(
         job.data,
@@ -601,11 +617,13 @@ async function main(): Promise<void> {
       const summary = await runStatsSnapshot({ store: statsSnapshotStore });
       logger.info(summary, 'Stats snapshot completed');
     },
-    [JOB_NAMES.tvWantedSearch]: oneAtATime(async () => {
-      const summary = await runTvWantedSearch(tvWantedSearchDeps, logger);
-      logger.info(summary, 'TV wanted-episode search completed');
-    }),
-    [JOB_NAMES.tvImport]: async () => {
+    [JOB_NAMES.tvWantedSearch]: oneAtATime(
+      sourceJobs.search('tv', async () => {
+        const summary = await runTvWantedSearch(tvWantedSearchDeps, logger);
+        logger.info(summary, 'TV wanted-episode search completed');
+      }),
+    ),
+    [JOB_NAMES.tvImport]: sourceJobs.withMediaServer(JOB_NAMES.tvImport, async () => {
       await runModuleImport(moduleImportGuards.tv, logger, 'TV', async () => {
         // The opt-in is read per run (issue #98): a settings change applies
         // to the next import without a restart.
@@ -616,43 +634,49 @@ async function main(): Promise<void> {
         });
         logger.info(summary, 'TV import completed');
       });
-    },
-    [JOB_NAMES.movieWantedSearch]: oneAtATime(async () => {
-      const summary = await runMovieWantedSearch(movieWantedSearchDeps, logger);
-      logger.info(summary, 'Movie wanted search completed');
     }),
-    [JOB_NAMES.musicWantedSearch]: oneAtATime(async () => {
-      const summary = await runMusicWantedSearch(musicWantedSearchDeps, logger);
-      logger.info(summary, 'Music wanted search completed');
-    }),
-    [JOB_NAMES.booksWantedSearch]: oneAtATime(async () => {
-      const summary = await runBookWantedSearch(bookWantedSearchDeps, logger);
-      logger.info(summary, 'Books wanted search completed');
-    }),
-    [JOB_NAMES.movieImport]: async () => {
+    [JOB_NAMES.movieWantedSearch]: oneAtATime(
+      sourceJobs.search('movies', async () => {
+        const summary = await runMovieWantedSearch(movieWantedSearchDeps, logger);
+        logger.info(summary, 'Movie wanted search completed');
+      }),
+    ),
+    [JOB_NAMES.musicWantedSearch]: oneAtATime(
+      sourceJobs.search('music', async () => {
+        const summary = await runMusicWantedSearch(musicWantedSearchDeps, logger);
+        logger.info(summary, 'Music wanted search completed');
+      }),
+    ),
+    [JOB_NAMES.booksWantedSearch]: oneAtATime(
+      sourceJobs.search('books', async () => {
+        const summary = await runBookWantedSearch(bookWantedSearchDeps, logger);
+        logger.info(summary, 'Books wanted search completed');
+      }),
+    ),
+    [JOB_NAMES.movieImport]: sourceJobs.withMediaServer(JOB_NAMES.movieImport, async () => {
       await runModuleImport(moduleImportGuards.movies, logger, 'Movie', async () => {
         const summary = await runMovieImport(createMovieImportStore(db), {
           chosenTitleOf: await loadChosenTitles(db, 'movies'),
         });
         logger.info(summary, 'Movie import completed');
       });
-    },
-    [JOB_NAMES.musicImport]: async () => {
+    }),
+    [JOB_NAMES.musicImport]: sourceJobs.withMediaServer(JOB_NAMES.musicImport, async () => {
       await runModuleImport(moduleImportGuards.music, logger, 'Music', async () => {
         const summary = await runMusicImport(createMusicImportStore(db), {
           chosenTitleOf: await loadChosenTitles(db, 'music'),
         });
         logger.info(summary, 'Music import completed');
       });
-    },
-    [JOB_NAMES.booksImport]: async () => {
+    }),
+    [JOB_NAMES.booksImport]: sourceJobs.withMediaServer(JOB_NAMES.booksImport, async () => {
       await runModuleImport(moduleImportGuards.books, logger, 'Books', async () => {
         const summary = await runBooksImport(createBooksImportStore(db), {
           chosenTitleOf: await loadChosenTitles(db, 'books'),
         });
         logger.info(summary, 'Books import completed');
       });
-    },
+    }),
     [JOB_NAMES.movieMetadataRefresh]: async (job) => {
       const result = await runMovieMetadataRefreshJob(
         createMovieRefreshStore(db),
@@ -933,6 +957,7 @@ async function main(): Promise<void> {
     // MCP tools, the way the movie and TV providers ride along.
     booksMetadataProvider,
     onFinished: artwork.start,
+    workGate,
     onTitlesAdded: createAddedTitlesRefresh({
       enqueueJob: async (jobName, data, opts) =>
         String((await queue.add(jobName, data, opts)).id),
@@ -1033,9 +1058,33 @@ async function main(): Promise<void> {
       books: createModuleGet(bookWantedSweep(bookWantedSearchDeps), bookWantedSearchDeps, logger),
     },
     sweepQueue: queue,
+    isPaused: async () => (await librarySourceStore.get()).searchesPaused,
     redis,
     connection,
     logger,
+  });
+  const librarySource = createLibrarySourceService({
+    db,
+    store: librarySourceStore,
+    gate: workGate,
+    rootFolders: rootFolderStore,
+    monitor: rootFolderMonitor,
+    scans: createLibraryScanStore(db),
+    control: libraryScans.control,
+    async onSwitched(to) {
+      logger.info({ source: to }, 'Library source switched');
+      if (to === 'media_server') {
+        // The daily one is the backstop.
+        await queue
+          .add(JOB_NAMES.moduleSync, {}, { removeOnComplete: true, removeOnFail: true })
+          .catch(() => logger.warn('The sync after switching back did not start'));
+        return;
+      }
+      // Files that got no title by their path may get one now that its place is
+      // free, and pictures no longer come from the media server.
+      await libraryIdentify.start();
+      await artwork.start();
+    },
   });
   logger.info('Queue worker started');
 
@@ -1124,6 +1173,8 @@ async function main(): Promise<void> {
     rootFolderMonitor,
     libraryScanTrigger: libraryScans.trigger,
     libraryScanControl: libraryScans.control,
+    librarySource,
+    librarySourceStore,
     startLibraryIdentify: libraryIdentify.start,
     startArtwork: artwork.start,
     libraryWatcher,

@@ -405,6 +405,7 @@
       "import": "It was downloaded, but could not be imported. The grab history under Manage says why.",
       "nothingFound": "Nothing suitable found.",
       "profile": "Its quality profile can’t be used. Choose another one under Manage.",
+      "searchesPaused": "Automatic searches are paused since the switch to your media folders. Go through the result in Settings, under Infrastructure, first.",
       "severalEpisodes": "This is more than one episode, which Mediarr can’t search for by itself. Search for a release under Manage.",
       "someIndexers": "Nothing suitable found, but not every indexer answered. Try again later."
     },
@@ -1506,6 +1507,104 @@
         "hintOutro": " container solves Cloudflare challenges for protected indexers: challenged searches and health checks retry through it; everything else stays direct.",
         "off": "Off",
         "urlField": "Solver URL"
+      },
+      "switch": {
+        "back": {
+          "action": "Switch back",
+          "confirm": "Your library comes from the media server again, as before the switch. What you changed since then stays, such as what is monitored and new files.",
+          "title": "Switch back to the media server?"
+        },
+        "check": {
+          "again": "Check again",
+          "error": "Could not check your library.",
+          "files": {
+            "books_one": "{{found, number}} of {{count, number}} book file found",
+            "books_other": "{{found, number}} of {{count, number}} book files found",
+            "movies_one": "{{found, number}} of {{count, number}} movie found",
+            "movies_other": "{{found, number}} of {{count, number}} movies found",
+            "music_one": "{{found, number}} of {{count, number}} track found",
+            "music_other": "{{found, number}} of {{count, number}} tracks found",
+            "tv_one": "{{found, number}} of {{count, number}} episode found",
+            "tv_other": "{{found, number}} of {{count, number}} episodes found"
+          },
+          "folderFound": "{{found, number}} of {{total, number}} files found in {{mediaFolder}}",
+          "folderNotFound_one": "Its only file was not found",
+          "folderNotFound_other": "None of its {{count, number}} files were found",
+          "folders": "Folders of your media server",
+          "nothing": "There are no titles from a media server, so there is nothing to take over.",
+          "running": "Comparing your library with your media folders…",
+          "start": "Check my library"
+        },
+        "confirm": {
+          "accept": "Switch all the same",
+          "action": "Switch to media folders",
+          "missing_one": "{{count, number}} title has no file in your media folders.",
+          "missing_other": "{{count, number}} titles have no file in your media folders.",
+          "text": "Your titles keep their files, matches, monitoring, quality profiles, requests and history. Automatic searches wait until you have gone through the result, and you can switch back.",
+          "title": "Switch to your media folders?"
+        },
+        "description": "Support for Plex and Jellyfin ends with the next version of Mediarr. Before you update to it, switch to your media folders: Mediarr then finds and plays the files itself. The check compares both and changes nothing.",
+        "failed": {
+          "already": "Somebody else has just switched. Reload the page to see the result.",
+          "busy": "Mediarr is busy with your library, such as looking up files or searching. Try again in a few minutes.",
+          "changed": "Something has changed since the check. Check again."
+        },
+        "missing": {
+          "episodes_one": "{{count, number}} episode",
+          "episodes_other": "{{count, number}} episodes",
+          "more_one": "And {{count, number}} more title.",
+          "more_other": "And {{count, number}} more titles.",
+          "notMonitored": "not monitored",
+          "show_one": "Show {{count, number}} title without a file",
+          "show_other": "Show {{count, number}} titles without a file",
+          "tracks_one": "{{count, number}} track",
+          "tracks_other": "{{count, number}} tracks"
+        },
+        "newFiles_one": "{{count, number}} file that the media server doesn’t have",
+        "newFiles_other": "{{count, number}} files that the media server doesn’t have",
+        "note": {
+          "text": "Your library comes from your media folders since {{when}}. Until the next version you can still switch back to the media server.",
+          "title": "Switched from a media server"
+        },
+        "notice": {
+          "check": "Go to the switch",
+          "ends": "Support for Plex and Jellyfin ends with the next version. Switch to your media folders before you update.",
+          "paused": "You switched to your media folders. Automatic searches are paused until you have gone through the result.",
+          "review": "See the result"
+        },
+        "problem": {
+          "folderNotFound": "{{module}}: nothing from {{path}} was found. If its files still exist, mount that folder for Mediarr and add it below as a media folder.",
+          "folderUnreachable": "{{module}}: Mediarr can’t reach {{path}}. Check that it is mounted.",
+          "noMediaFolder": "{{module}}: there is no media folder. Add the folder with these files below, or their titles will have no file.",
+          "nothingFound": "{{module}}: none of the files from your media server were found. The folder is probably not mounted, or another one than your media server uses. Your media server has them in {{path}}.",
+          "notScanned": "{{module}}: {{path}} hasn’t been scanned completely yet. Scan it below, then check again.",
+          "scanning": "{{module}}: {{path}} is still being scanned. Check again when that is done."
+        },
+        "problemsBlocking": "You can’t switch yet",
+        "problemsToConfirm": "Look at this before you switch",
+        "result": {
+          "noFolder": "No media folder, so Mediarr doesn’t search for these",
+          "paused_one": "Automatic searches are paused. Once you start them, Mediarr looks for {{count, number}} monitored title that has no file. If its file still exists, switch back and check your media folders first.",
+          "paused_other": "Automatic searches are paused. Once you start them, Mediarr looks for {{count, number}} monitored titles that have no file. If their files still exist, switch back and check your media folders first.",
+          "pausedNothing": "Mediarr has everything it needs. Automatic searches are still paused; start them when you are ready.",
+          "resume": "Start searches",
+          "resumeError": "Could not start the searches.",
+          "title": "Your library now comes from your media folders",
+          "waiting_one": "Mediarr is still looking up {{count, number}} file, so this can change.",
+          "waiting_other": "Mediarr is still looking up {{count, number}} files, so this can change."
+        },
+        "status": {
+          "allFound": "All found",
+          "missing_one": "{{count, number}} title without a file",
+          "missing_other": "{{count, number}} titles without a file",
+          "nothing": "Nothing found"
+        },
+        "switching": "Switching. This can take a minute for a large library.",
+        "title": "Switch to your media folders",
+        "unidentified_one": "{{count, number}} unmatched file",
+        "unidentified_other": "{{count, number}} unmatched files",
+        "waiting_one": "{{count, number}} file still being looked up",
+        "waiting_other": "{{count, number}} files still being looked up"
       },
       "test": "Test",
       "testConnection": "Test connection"

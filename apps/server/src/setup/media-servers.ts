@@ -9,6 +9,7 @@ import {
 import { createLibraryStore } from '../libraries/store.js';
 import { createLibraryService } from '../libraries/service.js';
 import { libraryRoutes } from '../libraries/routes.js';
+import { onlyWithMediaServer } from '../library-source/routes.js';
 import type { AppDeps, Routes } from './context.js';
 
 /** Media servers, their artwork, and the libraries synced from them. */
@@ -29,6 +30,7 @@ export function setupMediaServers(routes: Routes, deps: AppDeps): void {
   );
   // Media-server management is admin-only: credentials and library topology
   // are infrastructure configuration, not user content.
+  const isUsed = onlyWithMediaServer(deps.librarySourceStore);
   const mediaServerStore = createMediaServerStore(deps.db);
   const mediaServerService = createMediaServerService({
     store: mediaServerStore,
@@ -41,8 +43,9 @@ export function setupMediaServers(routes: Routes, deps: AppDeps): void {
   });
   routes.admin(
     '/media-servers',
+    isUsed,
     mediaServerRoutes({ service: mediaServerService, sync: libraryService }),
   );
   // Library listing and sync triggers are infrastructure configuration too.
-  routes.admin('/libraries', libraryRoutes({ service: libraryService }));
+  routes.admin('/libraries', isUsed, libraryRoutes({ service: libraryService }));
 }

@@ -6,17 +6,19 @@
 //
 // Plex and Jellyfin are dropped (#636). An install that still has a media
 // server finds it, and its libraries, at the bottom as they always were, until
-// #646 has switched it over and #648 removes them.
+// an admin has switched it over at the top (#646). #648 removes them.
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { useLibrarySource } from '../../lib/library-source';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { DownloadClientDefaults } from './DownloadClientDefaults';
 import { DownloadImportManager } from './DownloadImportManager';
 import { FindingNewFiles } from './FindingNewFiles';
 import { IndexersManager } from './IndexersManager';
 import { LibrariesManager } from './LibrariesManager';
+import { LibrarySwitch, LibrarySwitchedNote } from './LibrarySwitch';
 import { MediaServersManager } from './MediaServersManager';
 import { MediaFolders } from './MediaFolders';
 import { UnreachableFolders } from './UnreachableFolders';
@@ -33,12 +35,14 @@ export default function InfrastructureTab() {
     <>
       {isAdmin && <UnreachableFolders />}
       <InfrastructureBanner />
+      {isAdmin && <LibrarySwitch />}
       <MediaFolders />
       {isAdmin && <FindingNewFiles />}
       <IndexersManager />
       <DownloadClientsManager />
       <DownloadClientDefaults />
       <DownloadImportManager />
+      {isAdmin && <LibrarySwitchedNote />}
       {isAdmin && <LegacyMediaServers />}
     </>
   );
@@ -47,6 +51,8 @@ export default function InfrastructureTab() {
 function LegacyMediaServers() {
   const { t } = useTranslation();
   const servers = useQuery({ queryKey: ['media-servers'], queryFn: api.mediaServers });
+  const source = useLibrarySource();
+  if (source.data?.source !== 'media_server') return null;
   if (servers.data?.length === 0 || (servers.data === undefined && !servers.isError)) return null;
   return (
     <>

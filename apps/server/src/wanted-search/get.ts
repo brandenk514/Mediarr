@@ -223,6 +223,8 @@ export function createWantedGets(
     enqueue(job: WantedGetJob): Promise<void>;
     /** Starts the module's sweep now instead of at its next turn. */
     startSweep(module: WantedModule): Promise<void>;
+    /** Whether the sweeps wait for an admin (#646). */
+    isPaused(): Promise<boolean>;
   },
   now: () => number = Date.now,
 ): WantedGets {
@@ -269,6 +271,7 @@ export function createWantedGets(
     },
 
     async getAll(module, query) {
+      if (await queue.isPaused()) throw new WantedGetError(409, 'searches_paused');
       await of(module).checkReady();
       const queued = await of(module).askForAll(query);
       if (queued > 0) await startSweep(module);

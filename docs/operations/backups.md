@@ -12,7 +12,7 @@ rebuildable runtime state. Backing the instance up therefore means one
 | `.env` | `CREDENTIAL_KEY` (the AES-256-GCM key decrypting every stored credential — media-server tokens, indexer API keys, download-client passwords), `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, pins. | **Yes — keep it with your backups, offline.** |
 | Redis | Login sessions (7-day TTL), BullMQ job queues, caches. | No — losing it means users sign in again and in-flight jobs need re-triggering. Nothing durable is only in Redis. |
 | Covers | The `artwork` volume (`ARTWORK_DIR`): smaller copies of the pictures in your media folders and files, and covers from the Cover Art Archive and Open Library. | No. Mediarr fills an empty volume again, see [covers](/architecture#covers). |
-| Your media files | The actual library files, served by Plex/Jellyfin. | Not by Mediarr — back them up with whatever protects your media servers. |
+| Your media files | The files in your media folders. | Not by Mediarr. Back them up yourself. |
 
 ::: warning `CREDENTIAL_KEY` is not in the database.
 The encrypted credentials in Postgres — media-server tokens, indexer API

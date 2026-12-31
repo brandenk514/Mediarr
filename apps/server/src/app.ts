@@ -19,6 +19,7 @@ import { setupErrors } from './setup/errors.js';
 import { setupHome } from './setup/home.js';
 import { setupIndexers } from './setup/indexers.js';
 import { setupLibraryScans } from './setup/library-scans.js';
+import { setupLibrarySource } from './setup/library-source.js';
 import { setupMcp } from './setup/mcp.js';
 import { setupArtwork } from './setup/artwork.js';
 import { setupMediaServers } from './setup/media-servers.js';
@@ -85,6 +86,7 @@ export function createApp(deps: AppDeps): Express {
   setupDiscover(routes, deps);
   setupArtwork(routes, deps);
   setupMediaServers(routes, deps);
+  setupLibrarySource(routes, deps);
   setupIndexers(routes, deps);
   setupDownloads(routes, deps);
   setupRootFolders(routes, deps);

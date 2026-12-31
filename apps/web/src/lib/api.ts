@@ -69,6 +69,9 @@ import type {
   LibraryScanListResponse,
   LibraryScanRequest,
   LibraryScanSettings,
+  LibrarySourceDto,
+  LibrarySwitchCheck,
+  LibrarySwitchRequest,
   LibraryScanStartedResponse,
   LoginRequest,
   MediaLibraryDto,
@@ -495,6 +498,18 @@ export const api = {
     request<TitleFilesDto>(`/api/v1/title-files?${new URLSearchParams({ module, titleId })}`),
   scanTitleFolder: (title: TitleFilesQuery) =>
     request<void>('/api/v1/title-files/scan', { method: 'POST', body: JSON.stringify(title) }),
+  // Where the library comes from, and the switch to the media folders (#646).
+  librarySource: () => request<LibrarySourceDto>('/api/v1/library-source'),
+  checkLibrarySwitch: () => request<LibrarySwitchCheck>('/api/v1/library-source/check'),
+  switchLibrary: (body: LibrarySwitchRequest) =>
+    request<LibrarySourceDto>('/api/v1/library-source/switch', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  switchLibraryBack: () =>
+    request<LibrarySourceDto>('/api/v1/library-source/switch-back', { method: 'POST' }),
+  resumeSearches: () =>
+    request<LibrarySourceDto>('/api/v1/library-source/resume-searches', { method: 'POST' }),
   libraryScanSettings: () => request<LibraryScanSettings>('/api/v1/library-scans/settings'),
   setLibraryScanSettings: (body: LibraryScanSettings) =>
     request<LibraryScanSettings>('/api/v1/library-scans/settings', {

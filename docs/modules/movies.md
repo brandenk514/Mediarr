@@ -1,13 +1,15 @@
 # Movies module
 
 Movie library tracking — the Radarr-parity module. It watches the movie
-libraries your media server exposes, keeps a tracked movie database on top,
+files in your media folders, keeps a tracked movie database on top,
 and tells you what is missing and what is worth upgrading.
 
 ## What you need
 
-- A synced **Plex or Jellyfin** movie library
-  ([how syncing works](/architecture#media-server-integration)).
+- A **media folder** with your movies
+  ([getting started](/getting-started)). An older install can have a synced
+  Plex or Jellyfin library until it
+  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
 - **`TMDB_API_KEY`** for metadata (search, movie details). Without it,
   metadata routes answer `provider_not_configured` — everything else keeps
   working.

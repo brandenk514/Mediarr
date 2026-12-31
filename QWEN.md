@@ -111,6 +111,13 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   a file back to the title that the server takes it for. In
   the web app, `TitleChooser` asks which title files are, on the page and in the
   Manage tabs.
+- **Where the library comes from (#646)**: `library.source` in `settings`, through
+  `apps/server/src/library-source/`. Start a job that writes titles from a media
+  server only through `withMediaServer`, and one that searches for wanted titles
+  through `search` (both in `jobs.ts` there): they keep it from running during
+  the switch, after it, and while the searches are paused. `library_switch_rows`
+  holds what the switch changed; a new column that links a title to a file has to
+  be handled in `switch.ts` too, or switching back loses it. #648 removes it all.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
   file once into `library_file_details`. For a player, call
   `FileReader.details(fileId)`, which reads the file at once if need be. To read

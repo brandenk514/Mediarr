@@ -24,6 +24,7 @@ const SWEEP_JOBS: Record<WantedModule, JobName> = {
 export function startWantedGets({
   modules,
   sweepQueue,
+  isPaused,
   redis,
   connection,
   logger,
@@ -31,6 +32,8 @@ export function startWantedGets({
   modules: Record<WantedModule, ModuleGet>;
   /** The queue that the sweeps run on. */
   sweepQueue: ReturnType<typeof createQueue>;
+  /** Whether the sweeps wait for an admin (#646). */
+  isPaused(): Promise<boolean>;
   redis: Redis;
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   logger: Logger;
@@ -38,6 +41,7 @@ export function startWantedGets({
   const queue = createQueue(connection, WANTED_GET_QUEUE_NAME);
   const ephemeral = { removeOnComplete: true, removeOnFail: true };
   const gets = createWantedGets(modules, {
+    isPaused,
     async enqueue(job) {
       // Not deduplicated here: the tracker keeps two presses apart, and a press
       // right after a search ends must not be dropped as part of it.

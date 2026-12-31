@@ -1,13 +1,15 @@
 # Music module
 
 Music library tracking — the Lidarr-parity module. It watches the music
-libraries your media server exposes and keeps a tracked
+files in your media folders and keeps a tracked
 artist → album → track database on top, with metadata from MusicBrainz.
 
 ## What you need
 
-- A synced **Plex or Jellyfin** music library
-  ([how syncing works](/architecture#media-server-integration)).
+- A **media folder** with your music
+  ([getting started](/getting-started)). An older install can have a synced
+  Plex or Jellyfin library until it
+  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
 - **No API key** — MusicBrainz is anonymous, so music metadata works out of
   the box. Mediarr self-throttles to MusicBrainz's rate limit (~1 request/s)
   and sends the required descriptive User-Agent; album covers come from

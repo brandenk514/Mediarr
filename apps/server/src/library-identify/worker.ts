@@ -31,6 +31,7 @@ import {
 } from '@mediarr/queue';
 import type { Logger } from '../lib/logger.js';
 import { createMediaFileAccess } from '../media-files/access.js';
+import type { WorkGate } from '../library-source/work-gate.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import { createProbe } from '../library-details/ffprobe.js';
 import { createFileReader } from '../library-details/reader.js';
@@ -76,6 +77,7 @@ export async function startLibraryIdentify({
   booksMetadataProvider,
   onTitlesAdded,
   onFinished,
+  workGate,
   logger,
 }: {
   db: MediarrDb;
@@ -92,6 +94,8 @@ export async function startLibraryIdentify({
   onTitlesAdded: Record<AddedTitlesModule, () => Promise<unknown>>;
   /** After every run: files may have a title now, whose cover is still to be found (#644). */
   onFinished: () => Promise<void>;
+  /** The switch of the library's source (#646) waits for a run to end, and a run for the switch. */
+  workGate: Pick<WorkGate, 'run'>;
   logger: Logger;
 }): Promise<LibraryIdentify> {
   const store = createLibraryIdentifyStore(db);
@@ -166,7 +170,7 @@ export async function startLibraryIdentify({
           added.add(module);
           await orWarn(() => redis.set(refreshDueKey(module), '1'));
         }
-        const { endedReason } = await runLibraryIdentify({
+        const { endedReason } = await workGate.run(() => runLibraryIdentify({
           store,
           movieIdentify: async (evidence) => {
             const outcome = await movieIdentify(evidence);
@@ -197,7 +201,7 @@ export async function startLibraryIdentify({
           readMusic,
           logger,
           signal: shutdown.signal,
-        });
+        }));
         // Series wait for a run that finished: the episodes that their details
         // add count as missing until their files are linked.
         if (endedReason === undefined && !shutdown.signal.aborted) await refreshIfDue('tv');
