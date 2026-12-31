@@ -35,14 +35,16 @@ the page, the API and an agent always answer with the same numbers.
 
 Each module counts one kind of unit — TV counts **episodes**, movies count
 **movies**, music counts **albums**, books count **books** — and splits
-that unit into *have* and *missing*:
+that unit into *have* and *missing*. An item that is linked to a
+media-server item counts as having its file, even when Mediarr knows no
+path for it:
 
 | Module | What counts as missing |
 |---|---|
-| TV | Monitored episodes that have aired and carry no file. Season-0 specials and unaired episodes are never missing — the TV page's own rule, so both pages show the same number |
+| TV | Monitored episodes that have aired, with no file and no media-server item. Season-0 specials and unaired episodes are never missing — the TV page's own rule, so both pages show the same number |
 | Movies | Monitored, released movies with no file and no media-server item. A movie that is not released yet is not missing |
-| Music | Monitored albums of monitored artists that carry a track without a file — or carry no tracks at all — and are not linked to a media-server item |
-| Books | Monitored books of monitored authors that have no edition with a file |
+| Music | Monitored albums of monitored artists that are not linked to a media-server item, and have either no tracks at all or a track with neither a file nor a media-server item |
+| Books | Monitored books of monitored authors that have no edition with a file or a media-server item |
 
 In every module, *have* is the rest of the same population: everything
 the rule counts, minus the missing. Unmonitored items sit in neither
@@ -67,12 +69,14 @@ count yet".
 ### Added
 
 "Added" counts **titles** — series, movies, albums and books, never
-individual episodes, tracks or editions. A title's added date is the
-media-server item it is linked to's added date — for a series or a book,
-the earliest among its episodes or editions — and the day Mediarr first
-saw the row when there is no link. The **Added by month** chart covers
-the last 6 months, the current one included, and shows a zero for a month
-nothing was added.
+individual episodes, tracks or editions. A title gets its added
+date when its file is linked: a media-server item brings the server's own
+added date, and a file that Mediarr imported or identified itself takes
+the day Mediarr linked it. For a series or a book, the earliest date among
+its episodes or editions counts. A title with no such date counts from the
+day Mediarr first saw it. The **Added by month** chart covers the last
+6 months, the current one included, and shows a zero for a month nothing
+was added.
 
 ### Quality
 
@@ -90,15 +94,15 @@ is left out of the chart; the API reports how many there are
 ### Grabbed size — and why it is not your library size
 
 Mediarr knows the size of the releases **it grabbed itself** — the size
-the download client reported — and nothing else. It does not measure the
-files in your library: the media lives on your disks and media servers,
+the indexer listed for the release — and nothing else. It does not measure
+the files in your library: the media lives on your disks and media servers,
 and Mediarr keeps no running total of their size. The grabbed figures
 answer "how much did Mediarr download for you", not "how big is your
 library".
 
 - **Failed grabs are left out** of the size, and the chart's note says
-  how many grabs had no known size — releases whose size the client never
-  reported.
+  how many grabs had no known size — releases the indexer listed
+  without a size.
 - Figures are **per day**, never running totals. Grab rows are deleted
   with their download client, album or book, so an all-time total could
   go down; a per-day figure cannot.
