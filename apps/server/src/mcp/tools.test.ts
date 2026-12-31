@@ -10,6 +10,15 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import {
+  STATS_QUALITY_UNGRADED,
+  type McpStatsTvModuleResponse,
+  type StatsMoviesModuleDto,
+  type StatsModuleStatsDto,
+  type StatsOverviewResponseDto,
+  type StatsPipelineDto,
+  type StatsTvModuleDto,
+} from '@mediarr/shared';
 import { BooksMetadataError } from '@mediarr/module-books';
 import { MovieMetadataError } from '@mediarr/module-movies';
 import { MusicMetadataError } from '@mediarr/module-music';
@@ -29,6 +38,7 @@ import { GrabError } from '../grabs/service.js';
 import type { Logger } from '../lib/logger.js';
 import { ManagementError } from '../management/service.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
+import { StatsError, type StatsModuleResponseDto } from '../stats/service.js';
 import type {
   AddArtistOutcome,
   AddAuthorOutcome,
@@ -310,6 +320,88 @@ function fakeReleaseHandleStore(): ReleaseHandleStore & { values: Map<string, st
   };
 }
 
+/** The neutral stats answers (#265): empty-but-valid payloads the shared
+ * DTOs accept, shaped per module like the service's — the registration
+ * shape and neutral tool runs succeed with them. */
+function neutralStatsOverview(): StatsOverviewResponseDto {
+  return {
+    modules: [],
+    totals: {
+      grabbed: 0,
+      imported: 0,
+      downloading: 0,
+      failed: 0,
+      grabbedBytes: 0,
+      grabbedUnknownSize: 0,
+      imports: { succeeded: 0, failed: 0, filesImported: 0, filesSkipped: 0 },
+    },
+    libraries: [],
+  };
+}
+
+function neutralModuleStats(moduleId: string): StatsModuleResponseDto {
+  const shared = {
+    moduleId,
+    have: 0,
+    missing: 0,
+    percent: null,
+    monitored: 0,
+    titles: 0,
+    unmatched: 0,
+    addedPerMonth: [],
+    decades: [],
+    titlesWithoutYear: 0,
+    quality: [],
+    pipeline: {
+      grabbed: 0,
+      imported: 0,
+      downloading: 0,
+      failed: 0,
+      grabbedBytes: 0,
+      grabbedUnknownSize: 0,
+      imports: { succeeded: 0, failed: 0, filesImported: 0, filesSkipped: 0 },
+    },
+  };
+  switch (moduleId) {
+    case 'tv':
+      return {
+        ...shared,
+        unit: 'episodes',
+        series: 0,
+        seasons: 0,
+        episodes: 0,
+        episodesAiringInNext7Days: 0,
+        perSeriesCompletion: [],
+      };
+    case 'movies':
+      return {
+        ...shared,
+        unit: 'movies',
+        movies: 0,
+        collections: 0,
+        monitoredCollections: 0,
+      };
+    case 'music':
+      return {
+        ...shared,
+        unit: 'albums',
+        artists: 0,
+        albums: 0,
+        tracks: 0,
+        playtimeMs: 0,
+      };
+    default:
+      return {
+        ...shared,
+        unit: 'books',
+        authors: 0,
+        books: 0,
+        editions: 0,
+        booksWithoutFiles: 0,
+      };
+  }
+}
+
 /** Neutral stubs: transport-level tests never drive a tool, and the
  * behaviour tests override exactly what they assert on. */
 function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
@@ -368,6 +460,12 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
     grab: { grab: async () => neutralGrabOutcome() },
     /** In-memory handle store (#504): mint/resolve without Redis. */
     releaseHandles: fakeReleaseHandleStore(),
+    /** Neutral stats stub (#265): empty-but-valid answers; the stats-tool
+     * tests override what they assert on. */
+    stats: {
+      overview: async () => neutralStatsOverview(),
+      moduleStats: async (moduleId) => neutralModuleStats(moduleId),
+    },
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as unknown as Logger,
     ...overrides,
   };
@@ -405,6 +503,7 @@ describe('MCP read tools (issue #217)', () => {
         'get_missing',
         'search_metadata',
         'search_releases',
+        'get_library_stats',
         'add_series',
         'add_movie',
         'add_artist',
@@ -434,6 +533,7 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('get_missing')).toEqual(['limit', 'offset']);
       expect(shapeOf('search_metadata')).toEqual(['module', 'query']);
       expect(shapeOf('search_releases')).toEqual(['query', 'module', 'limit']);
+      expect(shapeOf('get_library_stats')).toEqual(['module', 'limit', 'offset']);
       expect(shapeOf('add_series')).toEqual(['tmdbId']);
       expect(shapeOf('add_movie')).toEqual(['tmdbId']);
       expect(shapeOf('add_artist')).toEqual(['artistMbid']);
@@ -1027,6 +1127,252 @@ describe('MCP read tools (issue #217)', () => {
         module: 'tv',
       });
       expectToolError(result, 'indexer_search_unavailable');
+    });
+  });
+
+  describe('get_library_stats (M18 stretch, #265)', () => {
+    const ADMIN_CTX: McpToolContext = {
+      userId: SERIES_ID,
+      username: 'admin-owner',
+      role: 'admin',
+    };
+    const USER_CTX: McpToolContext = {
+      userId: MOVIE_ID,
+      username: 'agent-owner',
+      role: 'user',
+    };
+
+    const pipeline: StatsPipelineDto = {
+      grabbed: 4,
+      imported: 3,
+      downloading: 1,
+      failed: 0,
+      grabbedBytes: 1_000_000,
+      grabbedUnknownSize: 0,
+      imports: { succeeded: 3, failed: 0, filesImported: 12, filesSkipped: 0 },
+    };
+
+    /** The shared set the overview's modules and /stats/:module both carry. */
+    const sharedStats: StatsModuleStatsDto = {
+      moduleId: 'tv',
+      unit: 'episodes',
+      have: 27,
+      missing: 5,
+      percent: 84,
+      monitored: 30,
+      titles: 12,
+      unmatched: 1,
+      addedPerMonth: [{ month: '2026-12', count: 2 }],
+      decades: [{ decade: 2020, count: 12 }],
+      titlesWithoutYear: 0,
+      quality: [{ label: STATS_QUALITY_UNGRADED, count: 1 }],
+      pipeline,
+    };
+
+    const tvStats: StatsTvModuleDto = {
+      ...sharedStats,
+      series: 12,
+      seasons: 30,
+      episodes: 32,
+      episodesAiringInNext7Days: 2,
+      perSeriesCompletion: [
+        { seriesId: SERIES_ID, seriesTitle: 'Severance', have: 27, missing: 5 },
+      ],
+    };
+
+    const moviesStats: StatsMoviesModuleDto = {
+      ...sharedStats,
+      moduleId: 'movies',
+      unit: 'movies',
+      movies: 3,
+      collections: 1,
+      monitoredCollections: 1,
+    };
+
+    const overview: StatsOverviewResponseDto = {
+      modules: [sharedStats],
+      totals: pipeline,
+      libraries: [
+        { name: 'TV Shows', moduleId: 'tv', lastSyncAt: '2026-12-25T04:00:00Z', itemCount: 120 },
+      ],
+    };
+
+    it('answers the overview with the caller\'s role passed to the service', async () => {
+      const overviewFn = vi.fn(async () => overview);
+      const deps = stubDeps({
+        stats: { overview: overviewFn, moduleStats: async () => tvStats },
+      });
+
+      const admin = await tool(deps, 'get_library_stats').run({}, ADMIN_CTX);
+      expect(overviewFn).toHaveBeenLastCalledWith(true);
+      expect(admin.isError).toBeUndefined();
+      expect(payload(admin)).toEqual(overview);
+
+      const user = await tool(deps, 'get_library_stats').run({}, USER_CTX);
+      expect(overviewFn).toHaveBeenLastCalledWith(false);
+      expect(payload(user)).toEqual(overview);
+
+      // A missing context fails closed to the user view, like the mutation
+      // tools' gate does.
+      const anonymous = await tool(deps, 'get_library_stats').run({});
+      expect(overviewFn).toHaveBeenLastCalledWith(false);
+      expect(payload(anonymous)).toEqual(overview);
+    });
+
+    it('answers one module\'s stat set through moduleStats', async () => {
+      const moduleStats = vi.fn(async () => tvStats);
+      const deps = stubDeps({
+        stats: { overview: async () => overview, moduleStats },
+      });
+
+      const result = await tool(deps, 'get_library_stats').run({ module: 'tv' }, USER_CTX);
+
+      expect(moduleStats).toHaveBeenCalledWith('tv');
+      expect(result.isError).toBeUndefined();
+      expect(payload(result)).toEqual({
+        ...tvStats,
+        perSeriesCompletion: {
+          items: tvStats.perSeriesCompletion,
+          total: 1,
+          truncated: false,
+        },
+      });
+    });
+
+    describe('the per-series list', () => {
+      const allSeries = Array.from({ length: 120 }, (_, index) => ({
+        seriesId: `series-${index}`,
+        seriesTitle: `Series ${String(index).padStart(3, '0')}`,
+        have: index,
+        missing: 1,
+      }));
+
+      async function listFor(args: Record<string, unknown>, series = allSeries) {
+        const deps = stubDeps({
+          stats: {
+            overview: async () => overview,
+            moduleStats: async () => ({ ...tvStats, series: 120, perSeriesCompletion: series }),
+          },
+        });
+        const result = await tool(deps, 'get_library_stats').run(
+          { module: 'tv', ...args },
+          USER_CTX,
+        );
+        expect(result.isError).toBeUndefined();
+        const body = payload(result) as McpStatsTvModuleResponse;
+        // Paging the list leaves the module's own counts whole.
+        expect(body).toMatchObject({ series: 120, have: 27, missing: 5 });
+        return body.perSeriesCompletion;
+      }
+
+      it('answers 100 series by default and says that there are more', async () => {
+        expect(await listFor({})).toEqual({
+          items: allSeries.slice(0, 100),
+          total: 120,
+          truncated: true,
+        });
+      });
+
+      it('answers the rest from offset', async () => {
+        expect(await listFor({ offset: 100 })).toEqual({
+          items: allSeries.slice(100),
+          total: 120,
+          truncated: false,
+        });
+      });
+
+      it('answers the page that limit and offset ask for', async () => {
+        expect(await listFor({ limit: 2, offset: 3 })).toEqual({
+          items: allSeries.slice(3, 5),
+          total: 120,
+          truncated: true,
+        });
+      });
+
+      it('is not truncated when the page ends with the last series', async () => {
+        expect(await listFor({ limit: 20, offset: 100 })).toMatchObject({
+          total: 120,
+          truncated: false,
+        });
+      });
+
+      it('answers an empty page past the end, and for a library without series', async () => {
+        expect(await listFor({ offset: 500 })).toEqual({
+          items: [],
+          total: 120,
+          truncated: false,
+        });
+        expect(await listFor({}, [])).toEqual({ items: [], total: 0, truncated: false });
+      });
+    });
+
+    it('validates the module mode against that module\'s own DTO', async () => {
+      const moduleStats = vi.fn(async () => moviesStats);
+      const deps = stubDeps({
+        stats: { overview: async () => overview, moduleStats },
+      });
+
+      const result = await tool(deps, 'get_library_stats').run({ module: 'movies' }, USER_CTX);
+
+      expect(moduleStats).toHaveBeenCalledWith('movies');
+      expect(payload(result)).toEqual(moviesStats);
+      // The tv mode answering the movies shape: the tv DTO rejects it, and
+      // the guard — not the agent — hears about the corruption.
+      const mismatch = await tool(deps, 'get_library_stats').run({ module: 'tv' }, USER_CTX);
+      expectToolError(mismatch, 'internal_error');
+    });
+
+    it('answers not_found when the service throws the registry 404', async () => {
+      const notFound = (): never => {
+        throw new StatsError(404, 'not_found');
+      };
+      const deps = stubDeps({
+        stats: { overview: notFound, moduleStats: notFound },
+      });
+
+      expectToolError(await tool(deps, 'get_library_stats').run({}, USER_CTX), 'not_found');
+      expectToolError(
+        await tool(deps, 'get_library_stats').run({ module: 'tv' }, USER_CTX),
+        'not_found',
+      );
+    });
+
+    it('lets an unmapped StatsError code and an unexpected failure escape to the guard', async () => {
+      const errorSpy = vi.fn();
+      const deps = stubDeps({
+        logger: { error: errorSpy } as unknown as Logger,
+        stats: {
+          overview: async () => overview,
+          // A future code the whitelist does not carry reaches the agent as
+          // internal_error, never as the raw code.
+          moduleStats: async () => {
+            throw new StatsError(503, 'redis_down');
+          },
+        },
+      });
+      const unmapped = await tool(deps, 'get_library_stats').run({ module: 'tv' }, USER_CTX);
+      expectToolError(unmapped, 'internal_error');
+
+      const thrown = stubDeps({
+        logger: { error: errorSpy } as unknown as Logger,
+        stats: {
+          overview: async () => {
+            throw new Error('connection pool exhausted');
+          },
+          moduleStats: async () => tvStats,
+        },
+      });
+      const unexpected = await tool(thrown, 'get_library_stats').run({}, USER_CTX);
+      expectToolError(unexpected, 'internal_error');
+      expect(errorSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers internal_error for a module id outside the tracked four', async () => {
+      // The tool vocabulary is closed like the other tools' (#265): the
+      // stats engine answers four modules, and a fifth has no stat set yet.
+      const deps = stubDeps({ logger: { error: vi.fn() } as unknown as Logger });
+      const result = await tool(deps, 'get_library_stats').run({ module: 'games' }, USER_CTX);
+      expectToolError(result, 'internal_error');
     });
   });
 
