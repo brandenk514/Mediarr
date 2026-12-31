@@ -3569,6 +3569,20 @@ export const STATS_TV_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
 });
 export type StatsTvModuleDto = z.infer<typeof STATS_TV_MODULE_DTO>;
 
+/**
+ * The MCP get_library_stats output for TV (#265): the module's stat set with
+ * the per-series list paged, because a tool answer lands in the agent's
+ * context whole. The page facts sit beside the list they describe: a bare
+ * `total` among the module's own counts would read as one of them.
+ */
+export const MCP_STATS_TV_MODULE_RESPONSE = STATS_TV_MODULE_DTO.extend({
+  perSeriesCompletion: z.object({
+    items: z.array(STATS_SERIES_COMPLETION_DTO),
+    ...MCP_PAGE_FIELDS,
+  }),
+});
+export type McpStatsTvModuleResponse = z.infer<typeof MCP_STATS_TV_MODULE_RESPONSE>;
+
 /** The movies module's own figures (#262); collections are Radarr parity. */
 export const STATS_MOVIES_MODULE_DTO = STATS_MODULE_STATS_DTO.extend({
   movies: STATS_COUNT,
