@@ -7,12 +7,14 @@ import { DownloadClientDefaults } from './DownloadClientDefaults';
 
 vi.mock('../../lib/auth', () => ({ useAuth: () => ({ user: { role: 'admin' } }) }));
 
+const CLIENT_ID = '3f0c8a52-6d1e-4b7a-9c35-2e8f7a1b4d60';
+
 const DEFAULTS: DownloadAcquisitionDefaults = {
-  defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: 'c1' },
-  categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books', audiobooks: 'spoken' },
+  defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: CLIENT_ID },
+  categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books', audiobooks: 'audiobooks' },
 };
 
-it('leaves audiobooks out, and keeps what is stored for them', async () => {
+it('leaves audiobooks out of the form and of what it saves', async () => {
   const user = userEvent.setup();
   const saved: unknown[] = [];
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
@@ -29,6 +31,14 @@ it('leaves audiobooks out, and keeps what is stored for them', async () => {
   expect(await screen.findByText('Books')).toBeVisible();
   expect(screen.queryByText('Audiobooks')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Save defaults' }));
-  await vi.waitFor(() => expect(saved).toEqual([DEFAULTS]));
+  // The server keeps what the request does not name.
+  await vi.waitFor(() =>
+    expect(saved).toEqual([
+      {
+        defaultClients: { tv: null, movies: null, music: null, books: null },
+        categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books' },
+      },
+    ]),
+  );
   vi.unstubAllGlobals();
 });
