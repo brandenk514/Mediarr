@@ -52,8 +52,12 @@ export async function startLibraryScans({
   gate: FsGate;
   monitor: RootFolderMonitor;
   logger: Logger;
-  /** After every scan, also one that stopped: it may have added files. */
-  onScanned: () => Promise<void>;
+  /**
+   * After every scan, also one that stopped: it may have added files. The
+   * scanned request comes along, so a caller can tell which root folder
+   * ended (#404 review — the audiobook grouping follows only its own).
+   */
+  onScanned: (request: ScanRequest) => Promise<void>;
 }): Promise<LibraryScans> {
   const store = createLibraryScanStore(db);
   const scanner = createLibraryScanner({ store, gate, monitor });
@@ -94,7 +98,7 @@ export async function startLibraryScans({
             onProgress,
           }),
         );
-        await onScanned();
+        await onScanned(request);
       },
       // The scheduled sweep (#647): a scan of every root folder, the way the
       // manual trigger answers. The scheduler that fires it lives on this

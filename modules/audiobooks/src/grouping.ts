@@ -95,6 +95,32 @@ function stemOf(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+/**
+ * The first number a file's name holds, as a number (#404 review); null
+ * when the name holds none. The extension stays out of it: "Chapter 10"
+ * holds the number 10, whatever the extension.
+ */
+function nameNumber(path: string): number | null {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const match = /(\d+(?:\.\d+)?)/.exec(stemOf(name));
+  if (match === null) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Compares two files by the numbers their names hold, as numbers (#404
+ * review): "Chapter 2" plays before "Chapter 10". Names that hold no
+ * number, or hold the same one, compare equal — the path then decides,
+ * so the order never depends on the rows' order in the database.
+ */
+function compareNameNumbers(a: string, b: string): number {
+  const left = nameNumber(a);
+  const right = nameNumber(b);
+  if (left === null || right === null) return 0;
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
 /** The folders above a book folder, by depth: `Author/Series/Title` and below it. */
 function foldersAbove(segments: readonly string[]): { author: string | null; series: string | null } {
   const depth = segments.length;
@@ -144,9 +170,9 @@ function bookFolder(
   });
   const found: FoundFile[] = [];
   collectFiles(folderPath, node, null, found);
-  // The tracks play in disc order, then track number, then by name; the
-  // files that do not play follow the audio in the list, without a play
-  // order.
+  // The tracks play in disc order, then track number, then by the numbers
+  // their names hold, then by path (#404 review); the files that do not
+  // play follow the audio in the list, without a play order.
   const audio = found.filter(({ role }) => role === 'audio');
   audio.sort((a, b) => {
     const disc = (a.discNumber ?? 0) - (b.discNumber ?? 0);
@@ -156,8 +182,12 @@ function bookFolder(
     if (a.trackNumber !== null || b.trackNumber !== null) {
       if (a.trackNumber === null) return 1;
       if (b.trackNumber === null) return -1;
-      return (a.trackNumber ?? 0) - (b.trackNumber ?? 0);
+      const track = (a.trackNumber ?? 0) - (b.trackNumber ?? 0);
+      if (track !== 0) return track;
+      // Equal track numbers ("1-01", "1-02"): on to the names' numbers.
     }
+    const byName = compareNameNumbers(a.path, b.path);
+    if (byName !== 0) return byName;
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   });
   const files: AudiobookGroupFile[] = audio.map((file, index) => ({

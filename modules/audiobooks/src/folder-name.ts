@@ -6,16 +6,19 @@
  * tokens audiobookshelf users write into folder names:
  *   - `[B0015T963C]` anywhere → the ASIN;
  *   - a trailing `{Narrator}` → the narrator(s), in order;
- *   - `Vol 3`, `Book 2`, `6. Title`, `0.5 - Title` → the series sequence,
- *     but only when the book sits in a series folder — without one the
- *     tokens stay part of the title ("101 Dalmatians" is a title that
- *     starts with a number, not volume 101);
- *   - `1980 - Title`, `(1980) - Title` → the published year;
+ *   - `Vol 3`, `Book 2`, `6. Title`, `0.5 - Title`, the range `1-3` and
+ *     the tail ` - Volume 3` → the series sequence, but only when the
+ *     book sits in a series folder — without one the tokens stay part of
+ *     the title ("101 Dalmatians" is a title that starts with a number,
+ *     not volume 101);
+ *   - `1980 - Title`, `(1980) - Title` → the published year; a folder
+ *     may carry a sequence and a year together (#404 review);
  *   - `Title - Subtitle` → the subtitle, behind a setting that is off by
  *     default (#404).
  *
  * Author folder names carry several names in credit order — "Terry
- * Pratchett & Neil Gaiman" — which splitCredits keeps (#404 review).
+ * Pratchett & Neil Gaiman" — which splitCredits keeps, and "Last, First"
+ * lists it inverts (#404 review).
  * Everything absent is reported as null; nothing is ever guessed across
  * fields.
  */
@@ -56,18 +59,23 @@ export interface AudiobookNameOptions {
 const ASIN_TOKEN = /\[([A-Z0-9]{10})\]/gi;
 const ASIN_SHAPE = /^B0[A-Z0-9]{8}$/i;
 
-/** The trailing `{Narrator}` token (#404): braces, never nested. */
-const NARRATOR_TOKEN = /\{([^{}]*)\}\s*$/;
+/**
+ * The trailing `{Narrator}` token (#404): braces, never nested. The name
+ * is collapsed and trimmed before the tokens run, so the token sits at
+ * the very end.
+ */
+const NARRATOR_TOKEN = /\{([^{}]*)\}$/;
 
 /**
  * `Vol 3`, `Volume 2`, `Book 1`, `#4` — the keyword marks a sequence
  * number. The digit runs carry an explicit bound of three characters: a
  * longer sequence number is absurd, and the bound keeps the backtracking
  * linear (the repo's regex idiom — do not "simplify" the bounds back to
- * unbounded runs).
+ * unbounded runs). A range inside the keyword carries no spaces around
+ * its dash: `1-3` is the range's own shape (#404 review).
  */
 // eslint-disable-next-line security/detect-unsafe-regex -- bounded runs of disjoint characters; safe-regex rejects any nesting, bounded or not
-const SEQUENCE_KEYWORD = /^(?:vol\.?|volume|book|#)\s*(\d{1,3}(?:\.\d{1,3})?(?:\s*[-–]\s*\d{1,3}(?:\.\d{1,3})?)?)\b/i;
+const SEQUENCE_KEYWORD = /^(?:vol\.?|volume|book|#)\s*(\d{1,3}(?:\.\d{1,3})?(?:-\d{1,3}(?:\.\d{1,3})?)?)\b/i;
 
 /**
  * A four-digit year ahead of the title: parenthesised it is a year
@@ -79,15 +87,34 @@ const YEAR_PREFIX = /^(\d{4})\s*[-–.]\s*/;
 
 /**
  * A bare sequence number needs its separator: `6. Title` and `0.5 - Title`
- * are numbers, `101 Dalmatians` is a title. A range (`1-3`) rides along
- * because omnibus editions are named for what they cover. The digit runs
- * carry the same explicit bound as the keyword regex above.
+ * are numbers, `101 Dalmatians` is a title. The digit runs carry the same
+ * explicit bound as the keyword regex above.
  */
 // eslint-disable-next-line security/detect-unsafe-regex -- bounded runs of disjoint characters; safe-regex rejects any nesting, bounded or not
-const SEQUENCE_NUMBER = /^(\d{1,3}(?:\.\d{1,3})?(?:\s*[-–]\s*\d{1,3}(?:\.\d{1,3})?)?)\s*(?:[-–]\s*|\.\s*)/;
+const SEQUENCE_NUMBER = /^(\d{1,3}(?:\.\d{1,3})?(?:-\d{1,3}(?:\.\d{1,3})?)?)\s*(?:[-–]\s*|\.\s*)/;
 
-/** `Title - Subtitle`, spaces around the dash; a hyphen inside a title stays. */
-const SUBTITLE_SEPARATOR = /\s+[-–]\s+/;
+/**
+ * A range with no spaces around its dash (`1-3`): an omnibus edition is
+ * named for what it covers, and the range is one sequence value (#404
+ * review — it is the spaced form that made `3 - 11.22.63` read as the
+ * number "3 - 11.22"). Checked ahead of `SEQUENCE_NUMBER`, which would
+ * otherwise split a range at its dash.
+ */
+const SEQUENCE_RANGE = /^(\d{1,3})-(\d{1,3})/;
+
+/**
+ * The keyword number at the end, behind its separator: "Blood of the Fold
+ * - Volume 3" carries the number the folder's tail names (#404 review).
+ */
+// eslint-disable-next-line security/detect-unsafe-regex -- bounded runs of disjoint characters; safe-regex rejects any nesting, bounded or not
+const SEQUENCE_KEYWORD_TRAILING = /[-–] (?:vol\.?|volume|book|#) ?(\d{1,3}(?:\.\d{1,3})?(?:-\d{1,3}(?:\.\d{1,3})?)?)$/i;
+
+/**
+ * `Title - Subtitle`, a single space around the dash; a hyphen inside a
+ * title stays. The name's white space is collapsed before this runs, so
+ * the pattern never needs a run of its own (#404 review).
+ */
+const SUBTITLE_SEPARATOR = / [-–] /;
 
 /** A disc folder: `CD1`, `Disc 2`, `disk_3` (#404's multi-disc sets). */
 const DISC_FOLDER = /^(?:cd|disc|disk)[\s._-]*(\d+)$/i;
@@ -95,36 +122,123 @@ const DISC_FOLDER = /^(?:cd|disc|disk)[\s._-]*(\d+)$/i;
 /** A leading track number of a file inside a book folder (`01 - Chapter`). */
 const TRACK_NUMBER = /^(\d{1,3})(?:\D|$)/;
 
-/** A separator left behind by a token that was taken off. */
-const TRAILING_SEPARATOR = /[\s]*[-–.][\s]*$/;
+/**
+ * A separator left behind by a token that was taken off. The name's white
+ * space is collapsed before this runs, so one optional space is all a
+ * separator can carry (#404 review).
+ */
+const TRAILING_SEPARATOR = / ?[-–.]$/;
 
 /** The same at the front, when the token taken off stood ahead of it. */
-const LEADING_SEPARATOR = /^\s*[-–.]\s*/;
+const LEADING_SEPARATOR = /^[-–.] ?/;
+
+/**
+ * A CJK name: the commas and ampersands inside one are not credit
+ * separators, so the list comes back as it was split (#404 review,
+ * following audiobookshelf).
+ */
+const CJK_NAME = /[一-鿿぀-ヿ㏰-㏿]/;
 
 /**
  * Splits a credit list into its names, in order: "Terry Pratchett & Neil
  * Gaiman" keeps its order (#404 review). Empty entries drop; a repeated
  * name keeps its first place, which the link's primary key would not
  * allow twice.
+ *
+ * One separator kind decides the split, in audiobookshelf's priority
+ * order — "&" first, then " and ", then ";", and a comma only as the last
+ * resort — and every chunk is then split on commas: "A; B" and "A and B"
+ * are two names, not one (#404 review).
+ *
+ * A list whose first entry is a surname with no space of its own — "Tolkien,
+ * J.R.R.", "Kishimi, Ichiro & Koga, Fumitake" — is "Last, First", and each
+ * pair inverts (#404 review). A mixed list inverts only when every chunk is
+ * one clean pair; a chunk that carries an empty entry — "A, , B & B" —
+ * keeps its parts as they come. audiobookshelf drops the last part of an
+ * odd list instead; here every part stays ("A & B, C" is three names,
+ * #404 review's own table).
  */
 export function splitCredits(names: string): string[] {
-  const result: string[] = [];
-  for (const name of names.split(/[&,]/)) {
-    const trimmed = name.trim();
-    if (trimmed !== '' && !result.includes(trimmed)) result.push(trimmed);
+  const input = names.trim();
+  if (input === '') return [];
+  let chunks: readonly string[];
+  if (input.includes('&')) chunks = input.split('&');
+  else if (input.includes(' and ')) chunks = input.split(' and ');
+  else if (input.includes(';')) chunks = input.split(';');
+  else chunks = [input];
+  const parts: string[] = [];
+  for (const chunk of chunks) {
+    for (const part of chunk.split(',')) {
+      const cleaned = part.trim();
+      if (cleaned !== '' && !parts.includes(cleaned)) parts.push(cleaned);
+    }
   }
-  return result;
+  // "Last, First" pairs invert: the first entry is a surname's shape — no
+  // space of its own, and short enough to be one (#404 review).
+  const commaSeparated = input.includes(',');
+  const surnameFirst = parts.length > 1 && !parts[0]!.includes(' ') && parts[0]!.length <= 32;
+  if (!commaSeparated || !surnameFirst || CJK_NAME.test(input) || parts.length % 2 !== 0) {
+    return parts;
+  }
+  if (chunks.length > 1) {
+    // A mixed list inverts only when every chunk is one clean pair; a
+    // chunk with an empty entry keeps its parts as they come.
+    const everyChunkIsAPair = chunks.every(
+      (chunk) => chunk.split(',').filter((part) => part.trim() !== '').length === 2,
+    );
+    if (!everyChunkIsAPair) return parts;
+  }
+  const inverted: string[] = [];
+  for (let index = 0; index < parts.length; index += 2) {
+    inverted.push(`${parts[index + 1]} ${parts[index]}`);
+  }
+  return inverted;
+}
+
+/**
+ * The sequence number a folder name starts with: the keyword form, then a
+ * range, then a bare number (#404). Returns the sequence and the name
+ * left behind, with the separator the token stood behind cleaned away;
+ * null when the name starts with none.
+ */
+function takeLeadingSequence(name: string): { sequence: string; rest: string } | null {
+  const keyword = SEQUENCE_KEYWORD.exec(name);
+  if (keyword !== null) {
+    return {
+      sequence: keyword[1] ?? '',
+      // The separator the keyword stood behind comes off first: the name
+      // left behind starts with a space, and the pattern reads a dash or
+      // a dot only at the very front.
+      rest: name.slice(keyword[0].length).trim().replace(LEADING_SEPARATOR, '').trim(),
+    };
+  }
+  const range = SEQUENCE_RANGE.exec(name);
+  if (range !== null) {
+    return { sequence: `${range[1] ?? ''}-${range[2] ?? ''}`, rest: name.slice(range[0].length).trim() };
+  }
+  const number = SEQUENCE_NUMBER.exec(name);
+  if (number !== null) {
+    return { sequence: number[1] ?? '', rest: name.slice(number[0].length).trim() };
+  }
+  return null;
 }
 
 /**
  * Parses what a book's folder name (or a loose file's stem) carries. The
  * tokens come off in the order they are written: the ASIN and the
- * narrator first, then the sequence or the year prefix, then the subtitle.
- * A name left empty by the tokens keeps itself as the title — a dirty
- * folder never crashes a scan, and never yields a titleless book.
+ * narrator first, then the sequence or the year prefix — a folder may
+ * carry both, "Vol 1 - 1994 - Wizards First Rule" (#404 review) — then
+ * the subtitle. A name left empty by the tokens keeps itself as the
+ * title — a dirty folder never crashes a scan, and never yields a
+ * titleless book.
  */
 export function parseAudiobookName(name: string, options: AudiobookNameOptions): AudiobookNameParse {
-  let rest = name.trim();
+  // Every run of white space collapses to a single space before any
+  // pattern runs (#404 review): the patterns below then only ever meet
+  // single spaces, which keeps them simple — and linear on a folder
+  // name's longest run of tabs, which is what CodeQL's polynomial
+  // regex query measures.
+  let rest = name.replace(/\s+/g, ' ').trim();
   let asin: string | null = null;
   for (const token of rest.matchAll(ASIN_TOKEN)) {
     if (ASIN_SHAPE.test(token[1] ?? '')) {
@@ -132,6 +246,7 @@ export function parseAudiobookName(name: string, options: AudiobookNameOptions):
       rest = rest.replace(token[0], ' ');
     }
   }
+  rest = rest.trim();
   const narrators: string[] = [];
   const narrator = NARRATOR_TOKEN.exec(rest);
   if (narrator !== null) {
@@ -141,24 +256,35 @@ export function parseAudiobookName(name: string, options: AudiobookNameOptions):
   let sequence: string | null = null;
   let year: number | null = null;
   if (options.allowSequence) {
-    const keyword = SEQUENCE_KEYWORD.exec(rest);
-    if (keyword !== null) {
-      sequence = keyword[1] ?? null;
-      rest = rest.slice(keyword[0].length).trim();
+    const leading = takeLeadingSequence(rest);
+    if (leading !== null) {
+      sequence = leading.sequence;
+      rest = leading.rest;
     }
   }
-  if (sequence === null) {
-    const found = YEAR_PARENTHESISED.exec(rest) ?? YEAR_PREFIX.exec(rest);
-    if (found !== null) {
-      year = Number(found[1]);
-      rest = rest.slice(found[0].length).trim();
+  // The year is read whatever the sequence already took: "Vol 1 - 1994 -
+  // Wizards First Rule" carries both (#404 review).
+  const found = YEAR_PARENTHESISED.exec(rest) ?? YEAR_PREFIX.exec(rest);
+  if (found !== null) {
+    year = Number(found[1]);
+    rest = rest.slice(found[0].length).trim();
+    // The year may have stood ahead of the sequence number: "1995 - Book
+    // 2 - Stone of Tears" (#404 review).
+    if (sequence === null && options.allowSequence) {
+      const retry = takeLeadingSequence(rest);
+      if (retry !== null) {
+        sequence = retry.sequence;
+        rest = retry.rest;
+      }
     }
   }
   if (sequence === null && options.allowSequence) {
-    const number = SEQUENCE_NUMBER.exec(rest);
-    if (number !== null) {
-      sequence = number[1] ?? null;
-      rest = rest.slice(number[0].length).trim();
+    // The number may sit at the end, behind its separator: "Blood of the
+    // Fold - Volume 3" (#404 review).
+    const trailing = SEQUENCE_KEYWORD_TRAILING.exec(rest);
+    if (trailing !== null) {
+      sequence = trailing[1] ?? '';
+      rest = rest.slice(0, trailing.index).trim();
     }
   }
   let subtitle: string | null = null;
@@ -170,9 +296,9 @@ export function parseAudiobookName(name: string, options: AudiobookNameOptions):
     }
   }
   rest = rest
-    .replace(/\s+/g, ' ')
     .trim()
     .replace(LEADING_SEPARATOR, '')
+    .trim()
     .replace(TRAILING_SEPARATOR, '')
     .trim();
   return {

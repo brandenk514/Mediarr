@@ -238,4 +238,30 @@ describe('groupAudiobookFiles', () => {
     expect(forward).toEqual(['Alpha', 'Mid', 'Zeta']);
     expect(backward).toEqual(forward);
   });
+
+  it('orders files with the same leading number by their path, whatever order they come in (#404 review)', () => {
+    // "1-01" and "1-02" carry the same leading number: the sort must not
+    // return 0 for them and keep the database's order — a reversed input
+    // would play the book backwards (#404 review).
+    const paths = ['Book/1-01.mp3', 'Book/1-02.mp3'];
+    const forward = one(paths).files.map(({ path }) => path);
+    const backward = one([...paths].reverse()).files.map(({ path }) => path);
+    expect(forward).toEqual(['Book/1-01.mp3', 'Book/1-02.mp3']);
+    expect(backward).toEqual(forward);
+  });
+
+  it('orders chapters by their numbers, as numbers (#404 review)', () => {
+    // "Chapter 2" plays before "Chapter 10": the numbers compare as
+    // numbers, not as text.
+    const book = one([
+      'Author/Series/Book/Chapter 10.mp3',
+      'Author/Series/Book/Chapter 2.mp3',
+      'Author/Series/Book/Chapter 1.mp3',
+    ]);
+    expect(book.files.map(({ path }) => path)).toEqual([
+      'Author/Series/Book/Chapter 1.mp3',
+      'Author/Series/Book/Chapter 2.mp3',
+      'Author/Series/Book/Chapter 10.mp3',
+    ]);
+  });
 });

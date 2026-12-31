@@ -403,6 +403,196 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
     expect(after.path).toBe('/media/year/Author/(1981) - Other Name');
   });
 
+  it('gives a second loose file a book of its own (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/loose');
+    await file(folder.id, 'Standalone.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ files: 1, books: 1, booksAdded: 1 });
+    const [book] = await booksOf(folder.id);
+    // A loose file's book stores its file's path: every loose book once
+    // had the root folder as its path, and the match by path then took
+    // the first loose book there (#404 review).
+    expect(book!.path).toBe('/media/loose/Standalone.mp3');
+
+    await file(folder.id, 'Second.mp3');
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({
+      files: 2,
+      books: 2,
+      booksAdded: 1,
+      booksUpdated: 0,
+      filesAdded: 1,
+      filesUpdated: 0,
+    });
+
+    const books = await booksOf(folder.id);
+    expect(books.map(({ path, title }) => ({ path, title }))).toEqual([
+      { path: '/media/loose/Second.mp3', title: 'Second' },
+      { path: '/media/loose/Standalone.mp3', title: 'Standalone' },
+    ]);
+    // The first book keeps its id, and each file links its own book.
+    const other = books.find(({ id }) => id !== book!.id)!;
+    expect(other.title).toBe('Second');
+    const links = await db
+      .select({ bookId: audiobookFiles.bookId, path: libraryFiles.path })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+      .where(eq(libraryFiles.rootFolderId, folder.id));
+    expect(
+      links
+        .map(({ bookId, path }) => ({ bookId, path }))
+        .sort((a, b) => (a.path < b.path ? -1 : 1)),
+    ).toEqual([
+      { bookId: other.id, path: 'Second.mp3' },
+      { bookId: book!.id, path: 'Standalone.mp3' },
+    ]);
+  });
+
+  it('separates two books a stray file merged, and stays separated (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/stray');
+    await file(folder.id, 'Book A/01 - One.mp3');
+    const b = await file(folder.id, 'Book A/02 - Two.mp3');
+    await file(folder.id, 'Book B/01 - One.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ books: 2, booksAdded: 2 });
+    const books = await booksOf(folder.id);
+    const bookA = books.find(({ path }) => path === '/media/stray/Book A')!;
+    const bookB = books.find(({ path }) => path === '/media/stray/Book B')!;
+
+    // A file moves out of Book A into the root folder: the scanner keeps
+    // its row and its link (#661), so the loose group and the Book A
+    // group both point at one book — the merge (#404 review).
+    await db.update(libraryFiles).set({ path: '02 - Two.mp3' }).where(eq(libraryFiles.id, b.id));
+
+    // One book is matched to only one group in a scan: the loose group
+    // takes the book its file points at — and keeps its id — while the
+    // Book A group, whose book is taken, gets a new one. The file it kept
+    // is re-pointed to it, not duplicated, and the moved file settles as
+    // the loose book's only track (#403, #404 review).
+    const split = await store.scanRootFolder(folder.id, OFF);
+    expect(split).toMatchObject({ books: 3, booksAdded: 1, filesUpdated: 2 });
+    const after = await booksOf(folder.id);
+    expect(after).toHaveLength(3);
+    const looseBook = after.find(({ path }) => path === '/media/stray/02 - Two.mp3')!;
+    expect(looseBook.id).toBe(bookA.id);
+    expect(looseBook.title).toBe('02 - Two');
+    const aBook = after.find(({ path }) => path === '/media/stray/Book A')!;
+    expect(aBook.id).not.toBe(bookA.id);
+    expect(aBook.title).toBe('Book A');
+    // Book B is untouched: it keeps its id and its folder.
+    const bBook = after.find(({ path }) => path === '/media/stray/Book B')!;
+    expect(bBook.id).toBe(bookB.id);
+
+    // A later scan of the settled library writes nothing — the merge
+    // never overwrites itself again (#404 review).
+    const again = await store.scanRootFolder(folder.id, OFF);
+    expect(again).toMatchObject({
+      books: 3,
+      booksAdded: 0,
+      booksUpdated: 0,
+      filesAdded: 0,
+      filesUpdated: 0,
+      linksRewritten: 0,
+      booksMarkedMissing: 0,
+    });
+  });
+
+  it('keeps the books when the root folder is removed and added again (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/readd');
+    await file(folder.id, 'Author/Book/01 - One.mp3');
+    await file(folder.id, 'Standalone.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ books: 2, booksAdded: 2 });
+    const before = await booksOf(folder.id);
+    const bookA = before.find(({ path }) => path === '/media/readd/Author/Book')!;
+    const looseBook = before.find(({ path }) => path === '/media/readd/Standalone.mp3')!;
+
+    // The folder goes away and comes back: its file rows cascade away
+    // with it, the books stay, and only their paths say they are the
+    // same books (#404 review) — the library must not double.
+    await db.delete(rootFolders).where(eq(rootFolders.id, folder.id));
+    const again = await root('/media/readd');
+    await file(again.id, 'Author/Book/01 - One.mp3');
+    await file(again.id, 'Standalone.mp3');
+
+    const second = await store.scanRootFolder(again.id, OFF);
+    expect(second).toMatchObject({
+      files: 2,
+      books: 2,
+      booksAdded: 0,
+      booksUpdated: 0,
+      filesAdded: 2,
+      filesUpdated: 0,
+      booksMarkedMissing: 0,
+    });
+    const after = await booksOf(again.id);
+    expect(after).toHaveLength(2);
+    expect(after.map(({ id }) => id).sort()).toEqual([bookA.id, looseBook.id].sort());
+    // The books carry no missing mark from the gap.
+    expect(after.every(({ missingSince }) => missingSince === null)).toBe(true);
+  });
+
+  it('keeps a removed author while the field is locked (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/locked-author');
+    await file(folder.id, 'Terry Pratchett/Good Omens/01 - One.mp3');
+
+    await store.scanRootFolder(folder.id, OFF);
+    const [book] = await booksOf(folder.id);
+    expect((await creditsOf(book!.id)).authors).toEqual([
+      { name: 'Terry Pratchett', position: 1 },
+    ]);
+
+    // A person locks the authors and removes the one the scan wrote.
+    await db
+      .update(audiobooks)
+      .set({ lockedFields: ['authors'] })
+      .where(eq(audiobooks.id, book!.id));
+    await db.delete(audiobookBookAuthors).where(eq(audiobookBookAuthors.bookId, book!.id));
+
+    // The folder still names the author, but the field is locked: the
+    // scan must not put the removed author back (#404 review).
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ books: 1, booksAdded: 0, linksRewritten: 0 });
+    expect((await creditsOf(book!.id)).authors).toEqual([]);
+  });
+
+  it('keeps an ASIN and a subtitle the folder does not name (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/asin');
+    const renamed = await file(folder.id, 'Good Omens [B0015T963C]/01 - One.mp3');
+
+    await store.scanRootFolder(folder.id, OFF);
+    const [book] = await booksOf(folder.id);
+    expect(book!.asin).toBe('B0015T963C');
+    // Matching (#409) gave the book a subtitle the folder never carried.
+    await db.update(audiobooks).set({ subtitle: 'Unabridged' }).where(eq(audiobooks.id, book!.id));
+
+    // The folder loses its ASIN token: the scan writes only a value the
+    // folder has, so the ASIN and the subtitle stay (#404 review).
+    await db
+      .update(libraryFiles)
+      .set({ path: 'Good Omens/01 - One.mp3' })
+      .where(eq(libraryFiles.id, renamed.id));
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ books: 1, booksAdded: 0 });
+    const after = (await booksOf(folder.id))[0]!;
+    expect(after.id).toBe(book!.id);
+    expect(after.asin).toBe('B0015T963C');
+    expect(after.subtitle).toBe('Unabridged');
+  });
+
   it('answers the rescan target of a book, of a loose file, or nothing (#404)', async () => {
     const { db } = database;
     const store = createAudiobookScanStore(db);
@@ -413,12 +603,14 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
 
     const books = await booksOf(folder.id);
     const nested = books.find(({ path }) => path === '/media/rescan/Author/Book')!;
-    // A loose file's book sits in the root folder itself.
-    const loose = books.find(({ path }) => path === '/media/rescan')!;
+    // A loose file's book stores its file's path (#404 review).
+    const loose = books.find(({ path }) => path === '/media/rescan/Standalone.mp3')!;
     expect(await store.rescanTarget(nested.id)).toEqual({
       rootFolderId: folder.id,
       folder: 'Author/Book',
     });
+    // The loose file's book sits in the root folder itself: the whole
+    // folder's scan is its rescan.
     expect(await store.rescanTarget(loose.id)).toEqual({ rootFolderId: folder.id, folder: '' });
     expect(await store.rescanTarget(randomUUID())).toBeNull();
 

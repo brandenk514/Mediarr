@@ -1,5 +1,5 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { and, asc, eq, inArray, isNull, like } from 'drizzle-orm';
+import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';
 import {
   groupAudiobookFiles,
   type AudiobookGroup,
@@ -16,11 +16,25 @@ import type { Transaction } from '../management/remove.js';
  *     scanner keeps file rows across moves and renames (#661), so a moved
  *     folder's files still point at their book and the book keeps its id,
  *     with the edits and the listening progress hanging off it; then by
- *     the folder path, then by the files' inodes;
+ *     the folder path, then by the files' inodes. One book is matched to
+ *     only one group in a scan (#404 review): a book a group already took
+ *     is out, and the group whose files pointed at it takes the book that
+ *     was in its folder before, or a new one — two folders merged by a
+ *     stray file separate again;
+ *   - a loose file's book stores its file's path in `path`: every loose
+ *     book once had the root folder as its path, and the match by path
+ *     took the first loose book there (#404 review). The path also loads
+ *     books that have no files — a root folder removed and added again
+ *     leaves the books behind while the file rows cascade away (#404
+ *     review) — so the library does not double;
  *   - the author, narrator and series links carry the credit's order
  *     (#404 review): "Terry Pratchett & Neil Gaiman" keeps which name
  *     comes first, and the scan rewrites a book's links only when they
- *     changed;
+ *     changed, only when the folder names a credit, and never over a
+ *     locked field;
+ *   - the scan writes only a value the folder has: a folder that names no
+ *     ASIN or subtitle leaves the book's alone — an ASIN from matching
+ *     (#409) survives the next scan (#404 review);
  *   - a second scan of an unchanged library writes nothing;
  *   - books are flagged missing, never deleted — and a root folder whose
  *     files the scan did not see at all (empty, or unmounted under an
@@ -86,6 +100,24 @@ interface PresentRow {
   device: string;
 }
 
+/**
+ * The tables one scan's matching compares against, built once per scan:
+ * rebuilding them per book grew the scan with the square of the library
+ * (#404 review). `claimed` also is the matched set the missing marks
+ * skip.
+ */
+interface ScanContext {
+  /** A present file row, by its path and by its id. */
+  rowByPath: Map<string, string>;
+  rowById: Map<string, PresentRow>;
+  /** The book a library file row points at, by the file row's id. */
+  fileBook: Map<string, string>;
+  /** A book's file row, by the library file's id. */
+  fileRowByFile: Map<string, AudiobookFileRow>;
+  /** The books a group of this scan already matched: one book, one group. */
+  claimed: Set<string>;
+}
+
 function emptySummary(rootFolderId: string): AudiobookScanSummary {
   return {
     rootFolderId,
@@ -141,14 +173,31 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     rootFolders,
   } = schema;
 
-  /** The books this root folder holds, oldest first — the deterministic order every tie breaks on. */
-  async function loadExisting(rootFolderId: string): Promise<ExistingBook[]> {
+  /**
+   * The books this root folder holds, oldest first — the deterministic
+   * order every tie breaks on. A book enters through its files' links, or
+   * through its path: a root folder removed and added again leaves the
+   * books behind while its file rows cascade away, and only the path says
+   * they are the same books (#404 review). A loose file's book stores its
+   * file's path, so the path names it too.
+   */
+  async function loadExisting(rootFolderId: string, rootPath: string): Promise<ExistingBook[]> {
     const linked = await db
       .selectDistinct({ bookId: audiobookFiles.bookId })
       .from(audiobookFiles)
       .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
       .where(eq(libraryFiles.rootFolderId, rootFolderId));
-    const bookIds = linked.map(({ bookId }) => bookId);
+    // LIKE escapes the root's own wildcards; the trailing % is the one
+    // that matches the rest of the path. PostgreSQL's LIKE reads the
+    // backslash escape by default — the one escapeLikePattern writes.
+    const escaped = escapeLikePattern(rootPath);
+    const underRoot = await db
+      .select({ id: audiobooks.id })
+      .from(audiobooks)
+      .where(like(audiobooks.path, `${escaped}/%`));
+    const bookIds = [
+      ...new Set([...linked.map(({ bookId }) => bookId), ...underRoot.map(({ id }) => id)]),
+    ];
     if (bookIds.length === 0) return [];
     const bookRows = await db
       .select()
@@ -235,51 +284,60 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     rootPath: string,
     group: AudiobookGroup,
     existing: ExistingBook[],
-    presentRows: PresentRow[],
+    ctx: ScanContext,
     summary: AudiobookScanSummary,
   ): Promise<string> {
-    const absFolder = group.folder === '' ? rootPath : `${rootPath}/${group.folder}`;
-    const rowByPath = new Map(presentRows.map(({ id, path }) => [path, id]));
-    const rowById = new Map(presentRows.map(({ id, ...row }) => [id, row]));
+    const { rowByPath, rowById, fileBook, fileRowByFile, claimed } = ctx;
+    // A loose file's book sits at its file's path: every loose book once
+    // had the root folder as its path, and the match by path then took
+    // the first loose book there (#404 review).
+    const absPath = `${rootPath}/${group.looseFile ?? group.folder}`;
     const fileIds = group.files
       .map(({ path }) => rowByPath.get(path))
       .filter((id): id is string => id !== undefined);
+    // The books this group may still take: one book is matched to only
+    // one group in a scan (#404 review) — a book a group already matched
+    // is out, and the group whose files pointed at it takes the book that
+    // was in its folder before, or a new one.
+    const candidates = existing.filter(({ row }) => !claimed.has(row.id));
 
     // The files' current book: the scanner keeps rows across moves (#661),
     // so a renamed folder's files still point at their book.
-    const fileBook = new Map<string, string>();
-    for (const book of existing) {
-      for (const file of book.files) fileBook.set(file.libraryFileId, book.row.id);
-    }
     const linkedIds = [
       ...new Set(
-        fileIds.map((id) => fileBook.get(id)).filter((bookId): bookId is string => bookId !== undefined),
+        fileIds
+          .map((id) => fileBook.get(id))
+          .filter((bookId): bookId is string => bookId !== undefined && !claimed.has(bookId)),
       ),
     ];
     // One book, or the book holding the most of the group's files; the
     // oldest book breaks a tie, the load order's rule.
     let book: ExistingBook | undefined;
     if (linkedIds.length === 1) {
-      book = existing.find(({ row }) => row.id === linkedIds[0]);
+      book = candidates.find(({ row }) => row.id === linkedIds[0]);
     } else if (linkedIds.length > 1) {
       const counts = new Map<string, number>();
       for (const id of fileIds) {
         const bookId = fileBook.get(id);
-        if (bookId !== undefined) counts.set(bookId, (counts.get(bookId) ?? 0) + 1);
+        if (bookId !== undefined && !claimed.has(bookId)) {
+          counts.set(bookId, (counts.get(bookId) ?? 0) + 1);
+        }
       }
       let bestId: string | undefined;
       let bestCount = 0;
-      for (const candidate of existing) {
+      for (const candidate of candidates) {
         const count = counts.get(candidate.row.id) ?? 0;
         if (count > bestCount) {
           bestCount = count;
           bestId = candidate.row.id;
         }
       }
-      book = existing.find(({ row }) => row.id === bestId);
+      book = candidates.find(({ row }) => row.id === bestId);
     }
-    // The folder path, for a book whose files left no links.
-    if (book === undefined) book = existing.find(({ row }) => row.path === absFolder);
+    // The folder path, for a book whose files left no links. Every group
+    // sits at its own path — a loose file's book at its file's — so the
+    // match takes the book that was in that folder (#404 review).
+    if (book === undefined) book = candidates.find(({ row }) => row.path === absPath);
     // The files' inodes, for a book whose folder and links are both gone:
     // the same file under another name is the same book (#404).
     if (book === undefined) {
@@ -293,7 +351,7 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
       );
       let best: ExistingBook | undefined;
       let bestCount = 0;
-      for (const candidate of existing) {
+      for (const candidate of candidates) {
         const overlap = candidate.files.filter(({ inode, device }) => inodes.has(`${device}:${inode}`))
           .length;
         if (overlap > bestCount) {
@@ -318,23 +376,34 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
           title: group.title,
           subtitle: group.subtitle,
           asin: group.asin,
-          path: absFolder,
+          path: absPath,
           publishDate: group.year === null ? null : `${group.year}-01-01`,
           publishPrecision: group.year === null ? null : 'year',
         })
         .returning();
       if (inserted === undefined) throw new Error('Audiobook insert returned no row');
       bookId = inserted.id;
+      claimed.add(bookId);
       summary.booksAdded += 1;
     } else {
       bookId = current.id;
+      claimed.add(bookId);
       const patch: Partial<AudiobookRow> = {};
       if (!locked.includes('title') && current.title !== group.title) patch.title = group.title;
-      if (!locked.includes('subtitle') && current.subtitle !== group.subtitle) {
+      // Only a value the folder carries is written: a folder that names no
+      // ASIN or subtitle leaves the book's alone — an ASIN from matching
+      // (#409) would otherwise be gone after the next scan (#404 review).
+      if (
+        !locked.includes('subtitle') &&
+        group.subtitle !== null &&
+        current.subtitle !== group.subtitle
+      ) {
         patch.subtitle = group.subtitle;
       }
-      if (!locked.includes('asin') && current.asin !== group.asin) patch.asin = group.asin;
-      if (current.path !== absFolder) patch.path = absFolder;
+      if (!locked.includes('asin') && group.asin !== null && current.asin !== group.asin) {
+        patch.asin = group.asin;
+      }
+      if (current.path !== absPath) patch.path = absPath;
       if (current.missingSince !== null) {
         patch.missingSince = null;
         summary.booksRestored += 1;
@@ -351,71 +420,70 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
 
     // The credits, in the order the folder names them (#404 review): the
     // links are rewritten only when the order or the names changed, so a
-    // second scan of an unchanged library writes nothing.
-    const desiredAuthors: Array<{ authorId: string; position: number }> = [];
-    for (const [index, name] of group.authors.entries()) {
-      desiredAuthors.push({ authorId: await findOrCreateAuthor(tx, name), position: index + 1 });
-    }
-    if (
-      !sameCredits(
-        (book?.authors ?? []).map(({ authorId, position }) => ({ id: authorId, position })),
-        desiredAuthors.map(({ authorId, position }) => ({ id: authorId, position })),
-      )
-    ) {
-      await tx.delete(audiobookBookAuthors).where(eq(audiobookBookAuthors.bookId, bookId));
-      if (desiredAuthors.length > 0) {
+    // second scan of an unchanged library writes nothing. A locked field
+    // keeps its value — with the authors locked a scan put a removed
+    // author back before (#404 review) — and a folder that names no credit
+    // leaves the book's credits alone, the way it leaves an ASIN it does
+    // not name (#404 review): only a value the folder has is written.
+    if (!locked.includes('authors') && group.authors.length > 0) {
+      const desiredAuthors: Array<{ authorId: string; position: number }> = [];
+      for (const [index, name] of group.authors.entries()) {
+        desiredAuthors.push({ authorId: await findOrCreateAuthor(tx, name), position: index + 1 });
+      }
+      if (
+        !sameCredits(
+          (book?.authors ?? []).map(({ authorId, position }) => ({ id: authorId, position })),
+          desiredAuthors.map(({ authorId, position }) => ({ id: authorId, position })),
+        )
+      ) {
+        await tx.delete(audiobookBookAuthors).where(eq(audiobookBookAuthors.bookId, bookId));
         await tx
           .insert(audiobookBookAuthors)
           .values(desiredAuthors.map(({ authorId, position }) => ({ bookId, authorId, position })));
+        summary.linksRewritten += 1;
       }
-      summary.linksRewritten += 1;
     }
-    const desiredNarrators: Array<{ narratorId: string; position: number }> = [];
-    for (const [index, name] of group.narrators.entries()) {
-      desiredNarrators.push({
-        narratorId: await findOrCreateNarrator(tx, name),
-        position: index + 1,
-      });
-    }
-    if (
-      !sameCredits(
-        (book?.narrators ?? []).map(({ narratorId, position }) => ({ id: narratorId, position })),
-        desiredNarrators.map(({ narratorId, position }) => ({ id: narratorId, position })),
-      )
-    ) {
-      await tx.delete(audiobookBookNarrators).where(eq(audiobookBookNarrators.bookId, bookId));
-      if (desiredNarrators.length > 0) {
+    if (!locked.includes('narrators') && group.narrators.length > 0) {
+      const desiredNarrators: Array<{ narratorId: string; position: number }> = [];
+      for (const [index, name] of group.narrators.entries()) {
+        desiredNarrators.push({
+          narratorId: await findOrCreateNarrator(tx, name),
+          position: index + 1,
+        });
+      }
+      if (
+        !sameCredits(
+          (book?.narrators ?? []).map(({ narratorId, position }) => ({ id: narratorId, position })),
+          desiredNarrators.map(({ narratorId, position }) => ({ id: narratorId, position })),
+        )
+      ) {
+        await tx.delete(audiobookBookNarrators).where(eq(audiobookBookNarrators.bookId, bookId));
         await tx
           .insert(audiobookBookNarrators)
           .values(desiredNarrators.map(({ narratorId, position }) => ({ bookId, narratorId, position })));
+        summary.linksRewritten += 1;
       }
-      summary.linksRewritten += 1;
     }
-    const desiredSeries: Array<{ seriesId: string; sequence: string | null }> = [];
-    if (group.series !== null) {
-      desiredSeries.push({ seriesId: await findOrCreateSeries(tx, group.series), sequence: group.sequence });
-    }
-    const currentSeries = book?.series ?? [];
-    const seriesChanged = !sameOrder(currentSeries, desiredSeries, (a, b) =>
-      a.seriesId === b.seriesId && a.sequence === b.sequence,
-    );
-    if (seriesChanged) {
-      await tx.delete(audiobookBookSeries).where(eq(audiobookBookSeries.bookId, bookId));
-      if (desiredSeries.length > 0) {
+    if (!locked.includes('series') && group.series !== null) {
+      const desiredSeries: Array<{ seriesId: string; sequence: string | null }> = [
+        { seriesId: await findOrCreateSeries(tx, group.series), sequence: group.sequence },
+      ];
+      const currentSeries = book?.series ?? [];
+      const seriesChanged = !sameOrder(currentSeries, desiredSeries, (a, b) =>
+        a.seriesId === b.seriesId && a.sequence === b.sequence,
+      );
+      if (seriesChanged) {
+        await tx.delete(audiobookBookSeries).where(eq(audiobookBookSeries.bookId, bookId));
         await tx
           .insert(audiobookBookSeries)
           .values(desiredSeries.map(({ seriesId, sequence }) => ({ bookId, seriesId, sequence })));
+        summary.linksRewritten += 1;
       }
-      summary.linksRewritten += 1;
     }
 
     // The book's files: one library file belongs to one book, so a file
     // that regrouped into another book has its row re-pointed, not
     // duplicated (#403).
-    const fileRowByFile = new Map<string, AudiobookFileRow>();
-    for (const candidate of existing) {
-      for (const file of candidate.files) fileRowByFile.set(file.libraryFileId, file);
-    }
     for (const file of group.files) {
       const libraryFileId = rowByPath.get(file.path);
       if (libraryFileId === undefined) continue;
@@ -481,19 +549,42 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         options,
       );
       summary.books = groups.length;
-      const existing = await loadExisting(rootFolderId);
+      const existing = await loadExisting(rootFolderId, root.path);
+      // The matching tables are built once per scan (#404 review): every
+      // book rebuilding them from the whole root folder's files grew the
+      // scan with the square of the library.
+      const rowByPath = new Map<string, string>();
+      const rowById = new Map<string, PresentRow>();
+      for (const row of presentRows) {
+        rowByPath.set(row.path, row.id);
+        rowById.set(row.id, row);
+      }
+      const fileBook = new Map<string, string>();
+      const fileRowByFile = new Map<string, AudiobookFileRow>();
+      for (const candidate of existing) {
+        for (const file of candidate.files) {
+          fileBook.set(file.libraryFileId, candidate.row.id);
+          fileRowByFile.set(file.libraryFileId, file);
+        }
+      }
+      const ctx: ScanContext = {
+        rowByPath,
+        rowById,
+        fileBook,
+        fileRowByFile,
+        claimed: new Set(),
+      };
       const seenAt = new Date();
       await db.transaction(async (tx) => {
-        const matched = new Set<string>();
         for (const group of groups) {
-          matched.add(await writeGroup(tx, root.path, group, existing, presentRows, summary));
+          await writeGroup(tx, root.path, group, existing, ctx, summary);
         }
         // The books whose folder this scan did not find are flagged, never
         // deleted (#404): the first scan that misses them sets it, a later
         // one that finds them clears it. The timestamp stays the first
         // miss's, like the file rows' (#661).
         for (const candidate of existing) {
-          if (matched.has(candidate.row.id) || candidate.row.missingSince !== null) continue;
+          if (ctx.claimed.has(candidate.row.id) || candidate.row.missingSince !== null) continue;
           await tx
             .update(audiobooks)
             .set({ missingSince: seenAt })
@@ -512,7 +603,7 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         .limit(1);
       if (book === undefined) return null;
       const [file] = await db
-        .select({ rootFolderId: libraryFiles.rootFolderId })
+        .select({ rootFolderId: libraryFiles.rootFolderId, path: libraryFiles.path })
         .from(audiobookFiles)
         .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
         .where(eq(audiobookFiles.bookId, bookId))
@@ -524,6 +615,13 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         .where(eq(rootFolders.id, file.rootFolderId))
         .limit(1);
       if (root === undefined) return null;
+      // A loose file's book stores its file's path (#404 review): a file
+      // sitting at the book's path is the loose book's own, and the whole
+      // root folder's scan is its rescan. The file's path is relative to
+      // the root folder, the book's is absolute.
+      if (book.path !== null && book.path === `${root.path}/${file.path}`) {
+        return { rootFolderId: root.id, folder: '' };
+      }
       const folder =
         book.path !== null && book.path !== root.path ? book.path.slice(root.path.length + 1) : '';
       return { rootFolderId: root.id, folder };

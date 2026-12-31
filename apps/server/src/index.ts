@@ -936,9 +936,9 @@ async function main(): Promise<void> {
   // a whole library writes the module's rows for every book it finds, and
   // the shared worker's two slots must not hold up health checks behind
   // it. It walks no folder: the library scans record the files, and this
-  // groups their rows, so it follows each scan that ends (#404). Boot
-  // groups what the last run left, idempotently — a second run of an
-  // unchanged library writes nothing.
+  // groups their rows, so it follows scans of audiobook folders only
+  // (#404 review) — a scan of another medium has no books to regroup, and
+  // the grouping reads every book's rows.
   const audiobookScans = await startAudiobookScans({
     db,
     redis,
@@ -946,6 +946,7 @@ async function main(): Promise<void> {
     monitor: rootFolderMonitor,
     logger,
   });
+  const rootFolderStore = createRootFolderStore(db);
   // Scans of the media folders (#637) have a queue and worker of their own.
   const libraryScans = await startLibraryScans({
     db,
@@ -954,13 +955,17 @@ async function main(): Promise<void> {
     gate: fsGate,
     monitor: rootFolderMonitor,
     logger,
-    onScanned: async () => {
+    onScanned: async (request) => {
       await fileReading.start();
       // A scan may have added the files identification settles (#640).
       await libraryIdentify.start();
-      // A scan may have added the files the audiobook grouping sorts into
-      // books (#404).
-      await audiobookScans.start();
+      // The audiobook grouping follows scans of audiobook folders only
+      // (#404 review): it reads every book's rows, so a scan of another
+      // medium running it spent the library's time for nothing.
+      const folder = await rootFolderStore.getById(request.rootFolderId);
+      if (folder?.moduleId === 'audiobooks') {
+        await audiobookScans.start();
+      }
     },
   });
   // The schedule and the watching settings (#647): one row for every media
@@ -972,7 +977,7 @@ async function main(): Promise<void> {
   // library up to date when file events do not arrive (NFS, SMB, Docker).
   libraryWatcher = createLibraryFolderWatcher({
     gate: fsGate,
-    rootFolders: createRootFolderStore(db),
+    rootFolders: rootFolderStore,
     trigger: libraryScans.trigger,
     logger,
   });

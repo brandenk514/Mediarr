@@ -24,6 +24,31 @@ describe('splitCredits', () => {
     expect(splitCredits('A & B, C')).toEqual(['A', 'B', 'C']);
   });
 
+  it('inverts a "Last, First" list (#404 review)', () => {
+    // The first entry is a surname with no space of its own: the list is
+    // "Last, First" and each pair inverts.
+    expect(splitCredits('Tolkien, J.R.R.')).toEqual(['J.R.R. Tolkien']);
+    expect(splitCredits('Kishimi, Ichiro & Koga, Fumitake')).toEqual([
+      'Ichiro Kishimi',
+      'Fumitake Koga',
+    ]);
+    // A first entry with a space is a name as it comes.
+    expect(splitCredits('Terry Pratchett, Neil Gaiman')).toEqual(['Terry Pratchett', 'Neil Gaiman']);
+  });
+
+  it('splits a list on the separator it uses (#404 review)', () => {
+    expect(splitCredits('A; B')).toEqual(['A', 'B']);
+    expect(splitCredits('A and B')).toEqual(['A', 'B']);
+    // A chunk that carries an empty entry keeps its parts as they come,
+    // even when the first one is a surname's shape.
+    expect(splitCredits('A, , B & B')).toEqual(['A', 'B']);
+  });
+
+  it('keeps a CJK list as it comes (#404 review)', () => {
+    // The commas inside one CJK list are not credit separators.
+    expect(splitCredits('王小明, 李四')).toEqual(['王小明', '李四']);
+  });
+
   it('drops empty entries and repeats', () => {
     expect(splitCredits('')).toEqual([]);
     expect(splitCredits('  ')).toEqual([]);
@@ -110,6 +135,57 @@ describe('parseAudiobookName', () => {
       sequence: null,
       title: '101 Dalmatians',
     });
+  });
+
+  it('reads the sequence and the year a folder carries together (#404 review)', () => {
+    expect(parseAudiobookName('Vol 1 - 1994 - Wizards First Rule', IN_SERIES)).toMatchObject({
+      sequence: '1',
+      year: 1994,
+      title: 'Wizards First Rule',
+    });
+    expect(parseAudiobookName('1995 - Book 2 - Stone of Tears', IN_SERIES)).toMatchObject({
+      sequence: '2',
+      year: 1995,
+      title: 'Stone of Tears',
+    });
+  });
+
+  it('reads a range and a trailing keyword number (#404 review)', () => {
+    // A range carries no spaces around its dash, and is one sequence value.
+    expect(parseAudiobookName('1-3 Title', IN_SERIES)).toMatchObject({
+      sequence: '1-3',
+      title: 'Title',
+    });
+    expect(parseAudiobookName('Vol 1-3 Title', IN_SERIES)).toMatchObject({
+      sequence: '1-3',
+      title: 'Title',
+    });
+    // The number may sit at the end, behind its separator.
+    expect(parseAudiobookName('Blood of the Fold - Volume 3', IN_SERIES)).toMatchObject({
+      sequence: '3',
+      title: 'Blood of the Fold',
+    });
+  });
+
+  it('reads a spaced dash as a separator, not part of a number (#404 review)', () => {
+    // "3 - 11.22.63" is the number 3 and the title "11.22.63": a range's
+    // dash carries no spaces around it, so the spaced form cannot ride
+    // along inside a number.
+    expect(parseAudiobookName('3 - 11.22.63', IN_SERIES)).toMatchObject({
+      sequence: '3',
+      title: '11.22.63',
+    });
+  });
+
+  it('collapses every run of white space before the tokens run (#404 review)', () => {
+    // CodeQL's polynomial-regex query measures a folder name's longest
+    // run of tabs; the collapse keeps every pattern linear on it, and the
+    // single-space separators below still read the name.
+    const started = performance.now();
+    const parsed = parseAudiobookName(`Title\t-\tSub${'\t'.repeat(50_000)}`, WITH_SUBTITLE);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(parsed.title).toBe('Title');
+    expect(parsed.subtitle).toBe('Sub');
   });
 
   it('splits the subtitle only behind the setting', () => {

@@ -90,9 +90,10 @@ export async function startAudiobookScans({
     }
   }
 
-  // Goes on where the last shutdown cut it off: the grouping is idempotent,
-  // a second run of an unchanged library writes nothing (#404).
-  await start();
+  // No boot-time run: the grouping follows scans of audiobook folders only
+  // (#404 review). The rows it wrote last run persist, so a restart leaves
+  // the library as the last scan left it, and a scan that resumes after an
+  // interruption re-triggers it through the library scan's onScanned.
   return {
     queue,
     start,
