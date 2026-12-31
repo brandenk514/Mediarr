@@ -14,12 +14,15 @@ on top, and tells you what aired, what is missing, and what to look for.
 
 ## Library and tracking
 
-- **Series grid** with cover art, and a **series detail** page listing
-  seasons and episodes with per-series stats. Season 0 holds specials.
-- **Monitored** flag per series — monitored series feed the missing list and
-  the metadata refresh.
+- **TV** shows the library as a grid of covers with a search. A series opens in a
+  pop-up over the page. Its **Episodes** tab lists one season at a time, with
+  what is missing; season 0 holds the specials. Its **Manage** tab is for admins.
+- **Monitored** flag per series, in the Manage tab. Monitored series feed the
+  **Wanted** view and the metadata refresh.
 - Episodes track their file state from the synced media-server items; an
   episode whose file disappears in Jellyfin/Plex stops counting as present.
+
+![The pop-up of a series: Resume, the marks, the description and the list of episodes](/screenshots/series.webp)
 
 ## Watching
 
@@ -45,10 +48,14 @@ it when the episode is over. **Cancel** keeps it from doing so.
 
 ## Calendar and missing
 
-- **Calendar** — episodes that aired (or will air) in a window, up to 366
-  days per query.
-- **Missing** — monitored episodes with no file, as of now. This is the
-  "what should I go find" list. Specials (season 0) are left out.
+- **Calendar** is a page of its own in the navigation and covers
+  [all media types](/interface#calendar). Below the weeks it lists the missing
+  episodes.
+- **Wanted**, at the top of the TV page, has two lists: **Missing**, the monitored
+  episodes that have aired and have no file, without specials, and **Better version
+  available**, the episodes whose file ranks below the best quality of the
+  series' profile. **Get**, **Get all** and **Upgrade** search
+  [right away](/architecture#downloads).
 
 ## Series from your folders
 
@@ -74,14 +81,13 @@ episodes by itself.
 
 ## Metadata (TMDB)
 
-- Search TMDB for a series, view season/episode details, and attach the
-  result to a tracked series.
 - A **daily refresh** job keeps tracked series' metadata current — it runs
-  only when a TMDB key is configured; it can also be triggered manually
-  (admin).
-- **Manual identify**: if a series was matched to the wrong TMDB entry (or
-  not matched at all), an admin can reassign it — the replacement flows
-  through on the next refresh.
+  only when a TMDB key is configured; an admin can also start it
+  with **Refresh details** under **Settings → Activity**. New series that a scan
+  finds are refreshed right after it.
+- **Replace match**, in the Manage tab, gives a series another TMDB entry when it was
+  matched to the wrong one. It is called **Identify** while there is no match. New
+  details arrive with the next refresh.
 - **Remove**: an admin can take a series that was added by mistake out of the
   library, in the Manage tab. Only without files, because the next scan would
   bring it back and Mediarr deletes no media, and not while a download for it
@@ -103,9 +109,9 @@ this format. Files already in your library are never renamed.
 
 ## Release search and grabbing
 
-The series detail page can search your configured indexers for releases of
-that series. Admins can **grab** a result, which sends it to a download
-client, and see the series' grab history on the same page.
+**Search releases**, in the pop-up of a series, asks your configured indexers for
+releases of it. Admins can **grab** a result, which sends it to a download
+client, and see the series' grab history in the Manage tab.
 
 Monitored episodes that have aired and have no file are also searched for
 **automatically**, as long as their series is monitored. Specials
@@ -133,14 +139,14 @@ attribution is by provider ids, paths, and filenames only.
 
 | Route | What it shows |
 |---|---|
-| `/tv` | Series grid, missing episodes, better versions |
+| `/tv` | The library, and **Wanted**: missing episodes and better versions |
 | `/calendar` | Releases of every media type in four weeks, missing episodes |
-| `/tv/series/:id` | Series in a pop-up: episodes by season with what is missing; monitored toggle, identify, release search, grabs |
-| `/settings/tv` | TV settings tab: quality profiles, episode naming, series attribution |
+| `/tv/series/:id` | Series in a pop-up: episodes by season with what is missing; Manage tab with quality profile, match, files, release search and grabs |
+| `/settings/tv` | Quality profiles, episode file names, matching episodes by file name |
 
 Reads are available to any signed-in user; imports, refresh, regrade,
 grabs, naming, identify, removal, monitored toggles, and profile assignment are
-**admin-only** (the TV settings tab and series detail — module settings
+**admin-only** (the TV settings tab and the Manage tab — module settings
 follow the [settings architecture](/architecture#settings-architecture)).
 
 ## Limits worth knowing

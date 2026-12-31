@@ -6,23 +6,23 @@ changes; it maps the pieces so you don't reinvent what exists.
 ## What this is
 
 Mediarr: a self-hosted, modular media management suite (TV, Movies, Music,
-Books, Games) targeting Sonarr/Radarr/Lidarr/Readarr parity, with a Seerr-style
-UI. Postgres + Redis backed. TypeScript monorepo (npm workspaces). GPL-3.0.
+Books) targeting Sonarr/Radarr/Lidarr/Readarr parity, with its own players and a
+dark web app led by artwork. Postgres + Redis backed. TypeScript monorepo (npm workspaces). GPL-3.0.
 
 ## Repository map
 
 ```
 apps/server        Express 5 API (auth, health, module registry, queue worker)
-apps/web           React + Vite + Tailwind SPA (Seerr-style dark shell)
+apps/web           React + Vite + Tailwind SPA (dark, artwork first; design in docs/design)
 packages/shared    Zod schemas + DTOs shared by server and web (@mediarr/shared)
 packages/db        Drizzle ORM schema, client, migrations (@mediarr/db)
 packages/queue     BullMQ queue/worker wrappers + Redis URL parsing (@mediarr/queue)
 packages/tmdb      TMDB transport shared by the TV/movies metadata clients (@mediarr/tmdb)
 packages/module-api  The MediarrModule contract every media module implements
-modules/tv         TV module (Sonarr parity; complete in M3)
-modules/movies     Movies module (Radarr parity; M5 in flight)
-modules/music      Music module (Lidarr parity; M6 in flight)
-modules/books      Books module (Readarr parity; M7 in flight)
+modules/tv         TV module (Sonarr parity)
+modules/movies     Movies module (Radarr parity)
+modules/music      Music module (Lidarr parity)
+modules/books      Books module (Readarr parity)
 modules/audiobooks Audiobooks module (audiobookshelf parity; M24 in flight)
 modules/discover   Discover module: titles of TMDB, MusicBrainz and OpenLibrary with their library status (M20)
 ```
@@ -80,6 +80,19 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   sets `last_seen_at` to now, or a scan that is running takes them for missing.
   `LibraryScanControl` (`jobs.ts`) knows how far a scan is and stops it (#645);
   a stopped scan ends before the step that marks files as missing.
+- **Look of the web app (M23, #581)**: the colors, the font and the side margin are
+  Tailwind theme tokens in `apps/web/src/index.css`, which says what each is for
+  (`bg-surface`, `text-ink-muted`, `border-line`). Shared parts are in
+  `apps/web/src/components/`: `Button`, `fields.tsx`, `Dialog`, `TitlePopUp`,
+  `TileRow`, `TileGrid`, `PosterTile`, `ListRow`, `Tabs`, `ViewPills`, `Switch`,
+  `states.tsx` for loading, empty and failed, and `icons.tsx`. Settings pages also
+  use `pages/settings/SettingsSection.tsx`. Pages do not define colors, buttons,
+  fields or dialogs of their own, and do not use Tailwind's colors such as `zinc-*`:
+  extend the shared part. `docs/design/README.md` has the approved screens. Yellow
+  is for the main action, white for Play, Resume, Listen and Read.
+- **Pop-ups and addresses**: a movie, series, album or book opens over the page that
+  it was opened from, at an address of its own (`lib/pop-up.ts`). Link to one with
+  `TitleLink`. Artists, authors, people and collections are pages.
 - **Media folders in the web app (#645)**: the interface says "media folder",
   the code and the API say root folder. Reading them, their scans and the texts
   about both go through `apps/web/src/lib/library-scans.ts`.
@@ -247,7 +260,8 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   user-facing module content. Never add a new flat top-level path for a
   module-only resource.
 - Settings structure: admin settings are the tabbed area at `/settings`
-  (General / Infrastructure / Users / one tab per module; module tabs derive
+  (General / Infrastructure / Unmatched files / Activity / Backups / Users / one
+  tab per module; module tabs derive
   from the module registry ∩ the web's `SETTINGS_MODULE_IDS`, minus the
   hidden modules of #166). Storage: the generic `settings` table with
   dot-namespaced `<module>.<setting>` keys (module visibility lives under
