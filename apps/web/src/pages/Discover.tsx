@@ -43,7 +43,8 @@ function Featured({ title }: { title: DiscoverTitleDto }) {
         fetchPriority="high"
         className="absolute inset-0 size-full object-cover object-[50%_20%]"
       />
-      <div className="absolute inset-0 bg-linear-to-t from-canvas/95 via-canvas/75 to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:to-transparent" />
+      {/* The middle of it is where the text ends, so that a white picture leaves 4.5:1. */}
+      <div className="absolute inset-0 bg-linear-to-t from-canvas/95 via-canvas/65 via-[calc(100%-6rem)] to-canvas/10 md:bg-linear-to-r md:from-canvas/90 md:via-canvas/65 md:via-[max(50%,38rem)] md:to-transparent" />
       <div className="relative min-w-0 space-y-3.5">
         <h2 className="line-clamp-3 max-w-140 pb-[0.12em] text-[clamp(2rem,4.4vw,4rem)] leading-[1.08] font-bold tracking-[-0.035em] text-balance">
           {title.title}

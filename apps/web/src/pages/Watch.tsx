@@ -772,7 +772,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
         )}
 
         <div
-          className={`pointer-events-none absolute inset-x-0 top-0 flex items-center gap-4 bg-linear-to-b from-black/80 to-transparent px-[clamp(8px,2.4vw,34px)] pt-4 pb-14 duration-300 motion-safe:transition-opacity ${isShown ? '' : 'opacity-0'}`}
+          className={`pointer-events-none absolute inset-x-0 top-0 flex items-center gap-4 bg-linear-to-b from-black/80 via-black/60 via-[calc(100%-3.5rem)] to-transparent px-[clamp(8px,2.4vw,34px)] pt-4 pb-14 duration-300 motion-safe:transition-opacity ${isShown ? '' : 'opacity-0'}`}
         >
           <IconButton
             label={t('play.back')}
@@ -789,7 +789,7 @@ export default function Watch({ title }: { title: WatchedTitle }) {
 
         {(phase !== 'failed' || canSeekOn) && (
           <div
-            className={`pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 to-transparent px-[clamp(14px,3vw,40px)] pt-16 pb-5 duration-300 motion-safe:transition-opacity ${isShown ? '' : 'opacity-0'}`}
+            className={`pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 via-black/60 via-[calc(100%-4rem)] to-transparent px-[clamp(14px,3vw,40px)] pt-16 pb-5 duration-300 motion-safe:transition-opacity ${isShown ? '' : 'opacity-0'}`}
           >
             <div className={`space-y-1.5 ${isShown ? 'pointer-events-auto' : ''}`}>
               <SeekBar

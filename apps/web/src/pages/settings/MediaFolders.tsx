@@ -163,6 +163,7 @@ function FolderList() {
                         {t('settings.infrastructure.folders.scan')}
                       </Button>
                       <Button
+                        aria-label={t('settings.editNamed', { name: folder.path })}
                         ref={
                           open !== NEW && folder.id === open?.id ? editButtonRef : undefined
                         }

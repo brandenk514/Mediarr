@@ -15,8 +15,6 @@ import { SEARCH_MAX_LENGTH } from '../lib/list-params';
 
 const CALENDAR_PATH = '/calendar';
 
-// No games entry until M15 lands the real module — the stub was removed
-// with #213, not hidden behind the visibility setting (#166).
 const NAV_ITEMS: (NavItem & { moduleId?: string })[] = [
   { to: '/', label: 'Home', end: true },
   { to: DISCOVER_PATH, label: 'Discover' },

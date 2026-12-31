@@ -152,7 +152,8 @@ export function TitlePopUp({
       onClose={close}
       closeOnOutsideClick
       banner={
-        <div className="relative aspect-video overflow-hidden bg-raised sm:aspect-[2.1]">
+        // On a phone on its side, the main action stays in sight below it.
+        <div className="relative aspect-video max-h-[55dvh] w-full overflow-hidden bg-raised sm:aspect-[2.1]">
           {title && <Artwork {...title} />}
         </div>
       }

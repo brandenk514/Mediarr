@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 /*
- * Colors and font of the redesign (docs/design/README.md). New and redesigned
- * components use these names (`bg-surface`, `text-ink-muted`, `border-line`),
- * not `zinc-*` or `indigo-*`. theme.test.ts checks their contrast.
+ * Colors and font of the redesign (docs/design/README.md). Components use
+ * these names (`bg-surface`, `text-ink-muted`, `border-line`), not the colors
+ * of Tailwind such as `zinc-*`. theme.test.ts checks their contrast.
  */
 @theme {
   --font-sans: "Inter Variable", "Helvetica Neue", Arial, sans-serif;

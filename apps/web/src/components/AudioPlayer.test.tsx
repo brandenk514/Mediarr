@@ -96,7 +96,7 @@ describe('the music player', () => {
     await user.click(await screen.findByRole('button', { name: 'Listen to The Planets' }));
     await load();
     const audio = playing()!;
-    expect(inBar('Open the player, Planet 1')).toBeTruthy();
+    expect(inBar(/^Open the player:\s*Planet 1/)).toBeTruthy();
     expect(document.documentElement.dataset.audioBar).toBe('');
 
     await user.keyboard('{Escape}');
@@ -165,7 +165,7 @@ describe('the music player', () => {
     await user.click(await screen.findByRole('button', { name: 'Listen to The Planets' }));
     await load();
     act(() => playTo(playing()!, 65));
-    await user.click(inBar('Open the player, Planet 1'));
+    await user.click(inBar(/^Open the player:\s*Planet 1/));
     const large = screen.getByRole('dialog', { name: 'Music player' });
     const position = within(large).getByRole('slider', { name: 'Position' });
     expect(position.getAttribute('aria-valuetext')).toBe('1:05 of 3:20');
@@ -191,7 +191,7 @@ describe('the music player', () => {
     expect(slider().getAttribute('aria-valuetext')).toBe('2:30 of 3:20');
     await user.click(inBar('Next track'));
     await load();
-    expect(inBar('Open the player, Planet 3')).toBeTruthy();
+    expect(inBar(/^Open the player:\s*Planet 3/)).toBeTruthy();
     // Longer than the slider waits.
     await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
     expect(playing()!.currentTime).toBe(0);
@@ -210,7 +210,7 @@ describe('the music player', () => {
       const user = openAt('/music/albums/planets');
       await user.click(await screen.findByRole('button', { name: 'Play Planet 3' }));
       await load();
-      await user.click(inBar('Open the player, Planet 3'));
+      await user.click(inBar(/^Open the player:\s*Planet 3/));
       const large = screen.getByRole('dialog', { name: 'Music player' });
       expect(within(large).getByRole('list').scrollTop).toBe(200);
       expect(large.scrollTop).toBe(0);
@@ -233,7 +233,7 @@ describe('the music player', () => {
 
     openAt('/movies');
     await waitFor(() => expect(hasBar()).toBe(true));
-    expect(inBar('Open the player, Planet 3')).toBeTruthy();
+    expect(inBar(/^Open the player:\s*Planet 3/)).toBeTruthy();
     expect(within(bar()).getByRole('slider', { hidden: true }).getAttribute('aria-valuetext')).toBe('0:42 of 3:20');
     expect(inBar('Play')).toBeTruthy();
     expect(api.startPlayback).not.toHaveBeenCalled();

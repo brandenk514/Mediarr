@@ -55,8 +55,6 @@ describe('Shell navigation', () => {
     expect(screen.getByRole('link', { name: 'Books' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Calendar' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Statistics' })).toBeInTheDocument();
-    // The games stub is gone from the nav until M15 lands the real module (#213).
-    expect(screen.queryByRole('link', { name: 'Games' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
   });
 

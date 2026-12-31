@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import type { ModuleVisibilityRequest } from '@mediarr/shared';
 import { api } from '../../lib/api';
 import { Switch } from '../../components/Switch';
-import { WEB_ONLY_MODULES } from './module-config';
+import { hasPage } from '../../lib/media-types';
 import { moduleVisibilityErrorText } from './helpers';
 import { ErrorMessage } from '../../components/Message';
 import { SettingsRow, SettingsSection } from './SettingsSection';
@@ -51,12 +51,7 @@ export function ModuleVisibilityManager() {
   // when no save is pending: the query cache is the source of truth then.
   const pendingHiddenRef = useRef<string[] | null>(null);
   const currentHidden = pendingHiddenRef.current ?? hidden;
-  // The registry says which modules exist; any web-only stubs (none since
-  // #213 removed the games stub) join the list so the setting can hide
-  // them too — an id the registry already knows never appears twice.
-  const registryRows = (modules.data ?? []).map((mod) => ({ id: mod.id, name: mod.name }));
-  const registryIds = new Set(registryRows.map((row) => row.id));
-  const rows = [...registryRows, ...WEB_ONLY_MODULES.filter((mod) => !registryIds.has(mod.id))];
+  const rows = (modules.data ?? []).filter(({ id }) => hasPage(id));
 
   function handleToggle(moduleId: string) {
     setError(null);
