@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ROOT_FOLDER_MODULE, type LibraryScanDto, type RootFolderDto } from '@mediarr/shared';
 import { Button } from '../../components/Button';
 import { ErrorMessage } from '../../components/Message';
@@ -27,6 +27,7 @@ import {
   useMediaFolders,
 } from '../../lib/library-scans';
 import { moduleLabel } from '../../lib/module-label';
+import { unmatchedAddress } from '../../lib/unmatched-files';
 import { MediaFolderDialog } from './MediaFolderDialog';
 import { RowStatus, SettingsRow, SettingsSection } from './SettingsSection';
 import { useSettingsFocus } from './settings-focus';
@@ -212,6 +213,7 @@ function statusOf(t: TFunction, folder: RootFolderDto, scan: LibraryScanDto | un
       text: t('settings.infrastructure.folders.status.unmatched', {
         count: scan.files.unidentified,
       }),
+      to: unmatchedAddress(folder.moduleId),
     } as const;
   }
   if (scan.files.new > 0) {
@@ -249,7 +251,19 @@ function FolderRow({
           )}
         </>
       }
-      status={status !== null && <RowStatus tone={status.tone}>{status.text}</RowStatus>}
+      status={
+        status !== null && (
+          <RowStatus tone={status.tone}>
+            {status.to === undefined ? (
+              status.text
+            ) : (
+              <Link to={status.to} className="underline underline-offset-3">
+                {status.text}
+              </Link>
+            )}
+          </RowStatus>
+        )
+      }
       actions={actions}
     />
   );

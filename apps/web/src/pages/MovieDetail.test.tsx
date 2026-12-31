@@ -29,6 +29,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       setMovieQualityProfile: vi.fn(),
       movieQualityProfiles: vi.fn(),
       movieGrabs: vi.fn(),
+      titleFiles: vi.fn(async () => ({ files: [] })),
       movieGrabRelease: vi.fn(),
       setMovieCollectionMonitored: vi.fn(),
     },
