@@ -30,7 +30,7 @@ export function MediaFolderDialog({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [moduleId, setModuleId] = useState<RootFolderModule>(initial?.moduleId ?? 'tv');
+  const [moduleId, setModuleId] = useState<RootFolderModule>(initial?.moduleId ?? ROOT_FOLDER_MODULE.enum.tv);
   const [path, setPath] = useState(initial?.path ?? '');
   const isDirty = useRef(false);
   const guard = useDiscardGuard(() => isDirty.current, onClose);

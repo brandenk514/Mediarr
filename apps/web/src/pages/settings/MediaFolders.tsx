@@ -31,6 +31,9 @@ import { MediaFolderDialog } from './MediaFolderDialog';
 import { RowStatus, SettingsRow, SettingsSection } from './SettingsSection';
 import { useSettingsFocus } from './settings-focus';
 
+/** The dialog is open for a folder that is not there yet. */
+const NEW = 'new';
+
 const byModuleAndPath = (a: RootFolderDto, b: RootFolderDto) =>
   ROOT_FOLDER_MODULE.options.indexOf(a.moduleId) - ROOT_FOLDER_MODULE.options.indexOf(b.moduleId) ||
   a.path.localeCompare(b.path);
@@ -56,7 +59,7 @@ function FolderList() {
   // Home's "Add a media folder" opens the dialog right away.
   const navigate = useNavigate();
   const isSentToAdd = useLocation().state === ADD_MEDIA_FOLDER;
-  const [open, setOpen] = useState<RootFolderDto | 'new' | null>(isSentToAdd ? 'new' : null);
+  const [open, setOpen] = useState<RootFolderDto | typeof NEW | null>(isSentToAdd ? NEW : null);
   const { addButtonRef, editButtonRef, returnFocus } = useSettingsFocus();
 
   const scan = useMutation({
@@ -103,7 +106,7 @@ function FolderList() {
             // Hidden and not unmounted while the dialog is up: the focus comes
             // back to it, and its name is that of the button in the dialog.
             hidden={open !== null}
-            onClick={() => setOpen('new')}
+            onClick={() => setOpen(NEW)}
           >
             {t('settings.infrastructure.folders.add')}
           </Button>
@@ -159,7 +162,7 @@ function FolderList() {
                       </Button>
                       <Button
                         ref={
-                          open !== 'new' && folder.id === open?.id ? editButtonRef : undefined
+                          open !== NEW && folder.id === open?.id ? editButtonRef : undefined
                         }
                         onClick={() => setOpen(folder)}
                       >
@@ -175,8 +178,8 @@ function FolderList() {
       )}
       {open !== null && (
         <MediaFolderDialog
-          key={open === 'new' ? 'new' : open.id}
-          initial={open === 'new' ? null : open}
+          key={open === NEW ? NEW : open.id}
+          initial={open === NEW ? null : open}
           onClose={close}
           returnFocus={returnFocus}
         />
