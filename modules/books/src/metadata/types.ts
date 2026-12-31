@@ -70,7 +70,8 @@ export interface BooksCatalogWork {
 
 /** Finding books that the library does not have (#616), at the same source and pace. */
 export interface BooksCatalog {
-  searchWorks(query: string): Promise<BooksCatalogWork[]>;
+  /** `signal` says that nobody waits for the answer any more; it rejects with an AbortError then. */
+  searchWorks(query: string, signal?: AbortSignal): Promise<BooksCatalogWork[]>;
   /** Null when OpenLibrary has no work with that key. */
   findWork(workKey: string): Promise<BooksCatalogWork | null>;
   /** An author's works, those with the most editions first, up to a limit. */

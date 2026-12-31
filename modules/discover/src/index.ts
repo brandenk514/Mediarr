@@ -196,7 +196,7 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
       function getFrom<P>(
         path: string,
         source: P | null,
-        answer: (source: P, req: Request) => Promise<unknown>,
+        answer: (source: P, req: Request, signal: AbortSignal) => Promise<unknown>,
       ): void {
         router.get(path, async (req: Request, res: Response) => {
           const fail = (status: number, error: string) =>
@@ -205,9 +205,13 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
             fail(503, 'provider_not_configured');
             return;
           }
+          // The browser gives up a search when the text changes.
+          const gone = new AbortController();
+          res.once('close', () => gone.abort());
           try {
-            res.json(await answer(source, req));
+            res.json(await answer(source, req, gone.signal));
           } catch (error) {
+            if (gone.signal.aborted && error instanceof Error && error.name === 'AbortError') return;
             if (error instanceof InvalidInput) {
               fail(400, 'invalid_query');
             } else if (
@@ -447,11 +451,11 @@ export function createDiscoverModule(options: DiscoverModuleOptions = {}): Media
 
       // Each type on its own (#616): both providers take their time, and one
       // that is down must not hold up the other.
-      getFrom('/works/:type/search', works, async (catalogs, req) => {
+      getFrom('/works/:type/search', works, async (catalogs, req, signal) => {
         const { type } = parse(WORK_TYPE_PARAMS, req.params);
         const { q } = parse(NAME_QUERY, req.query);
         const found = (await isWorkShown(type))
-          ? await catalogs[type].search(q)
+          ? await catalogs[type].search(q, signal)
           : { works: [], creators: [] };
         return DISCOVER_WORK_SEARCH_DTO.parse({
           ...found,

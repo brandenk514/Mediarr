@@ -880,7 +880,8 @@
       "sourceDown": "{{source}} did not answer. Try again later.",
       "titleConflict": "Your library has a title without a TMDB match that may be this one. Identify that title first.",
       "tmdbKey": "TMDB refused this server’s key. Whoever runs the server has to check it.",
-      "unknownTitle": "{{source}} no longer has this title."
+      "unknownTitle": "{{source}} no longer has this title.",
+      "unusableTitle": "This title has nothing but signs that a file name can’t hold, so its files could never be recognized. It can’t be requested."
     },
     "loading": "Loading requests…",
     "moreError": "Could not load older requests.",

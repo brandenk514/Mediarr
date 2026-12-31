@@ -2100,8 +2100,17 @@ describe('add-request service — music and books (issue #219)', () => {
         });
       });
 
-      it('tracks a new book beside one of another year', async () => {
+      it('answers title_conflict when its year may be that of the edition', async () => {
         const { deps, booksAdd } = withAuthor([unmatchedRow({ year: 2004 })]);
+
+        await expect(
+          createAddRequestService(deps).addBook({ workKey: WORK_KEY }),
+        ).resolves.toEqual({ status: 'title_conflict' });
+        expect(booksAdd.state.bookInserts).toEqual([]);
+      });
+
+      it('tracks a new book beside another work of another year', async () => {
+        const { deps, booksAdd } = withAuthor([unmatchedRow({ year: 2004, workKey: 'OL999W' })]);
 
         await expect(
           createAddRequestService(deps).addBook({ workKey: WORK_KEY }),

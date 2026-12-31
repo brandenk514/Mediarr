@@ -83,6 +83,7 @@ async function start(answers: Answers | null, options: DiscoverModuleOptions = {
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
+    base,
     requests,
     logged,
     statusStore,
@@ -1147,6 +1148,29 @@ describe('albums and books (#616)', () => {
     expect(await get('/works/album/search?q=x')).toEqual({ status: 429, body: { error: 'rate_limited' } });
     expect(await get('/works/book/search?q=x')).toEqual({ status: 502, body: { error: 'unreachable' } });
     expect(await get('/works/book/OL1W')).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+
+  it('are no longer looked for once the browser gives up', async () => {
+    let asked: (signal: AbortSignal | undefined) => void = () => undefined;
+    const signal = new Promise<AbortSignal | undefined>((resolve) => (asked = resolve));
+    const { get, base, logged } = await start(null, sources({
+      search: (_query, gone) => {
+        asked(gone);
+        return new Promise((_resolve, reject) => {
+          gone?.addEventListener('abort', () => reject(gone.reason));
+        });
+      },
+      find: async () => LIGHT,
+    }));
+    const browser = new AbortController();
+    const search = fetch(`${base}/works/album/search?q=x`, { signal: browser.signal });
+    const gone = await signal;
+    expect(gone?.aborted).toBe(false);
+    browser.abort();
+    await expect(search).rejects.toThrow();
+    await vi.waitFor(() => expect(gone?.aborted).toBe(true));
+    expect((await get(`/works/album/${ALBUM_ID}`)).status).toBe(200);
+    expect(logged).not.toHaveBeenCalled();
   });
 
   it('are not looked for in a hidden module', async () => {

@@ -61,7 +61,12 @@ export interface AudioSettings {
 export interface AudioPlayer {
   getState(): AudioState;
   subscribe(listener: () => void): () => void;
-  /** Has to be called from a click: phones allow no other sound. Without an index, from the start. */
+  /**
+   * Lets the player start by itself from now on. Has to be called from a click:
+   * phones allow no sound otherwise. For a click that has to wait before `start`.
+   */
+  unlock(): void;
+  /** Has to be called from a click, or after `unlock`. Without an index, from the start. */
   start(list: AudioList, index?: number): void;
   /** Shows a list, paused, unless something else is there already. */
   restore(list: AudioList, index: number, settings: AudioSettings): void;
@@ -399,6 +404,7 @@ export function createAudioPlayer(): AudioPlayer {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    unlock,
     start(list, index) {
       const playable = list.items.flatMap(({ canPlay }, at) => (canPlay ? [at] : []));
       const first = index ?? (state.isShuffled ? shuffled(playable)[0] : playable[0]);

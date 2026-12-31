@@ -184,6 +184,8 @@ export function requestReasonText(t: TFunction, code: string, type: DiscoverType
       return t('requests.failed.unknownTitle', { source });
     case 'title_conflict':
       return isVideo ? t('requests.failed.titleConflict') : t('requests.failed.nameConflict');
+    case 'unusable_title':
+      return t('requests.failed.unusableTitle');
     case 'creator_not_monitored':
       return type === 'book'
         ? t('requests.failed.authorNotMonitored')

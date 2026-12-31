@@ -70,6 +70,8 @@ export function AlbumListenButton({ id, name }: { id: string; name: string }) {
   const show = useShowToast();
   const [isBusy, setIsBusy] = useState(false);
   async function start() {
+    // Now, as the browser no longer counts this as a click once the album is here.
+    audio?.player.unlock();
     setIsBusy(true);
     try {
       const detail = await queryClient.fetchQuery({

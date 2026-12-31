@@ -773,6 +773,41 @@ describe('createMusicBrainzClient — caching + throttling', () => {
     await expect(provider.searchArtists('later')).resolves.toBeDefined();
   });
 
+  it('gives the places of abandoned searches to others', async () => {
+    let time = 0;
+    const urls: string[] = [];
+    const provider = client({
+      fetchImpl: async (url) => {
+        urls.push(url);
+        // As MusicBrainz answers most of the time when it is busy.
+        const isBusy = url.includes('nova');
+        return { status: isBusy ? 503 : 200, json: async () => (isBusy ? {} : SEARCH_BODY) };
+      },
+      now: () => time,
+      minRequestIntervalMs: 1_100,
+      sleep: async (ms) => {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        time += ms;
+      },
+    });
+    const gone = new AbortController();
+    // Somebody typing: the queue is full, and most of it is for texts of a moment ago.
+    const searches = Promise.allSettled(
+      Array.from({ length: 8 }, (_, index) => provider.searchArtists(`nova ${index}`, gone.signal)),
+    );
+    await expectReason(provider.searchArtists('an approval'), 'rate_limited');
+    gone.abort();
+    await expect(provider.searchArtists('an approval')).resolves.toBeDefined();
+    for (const search of await searches) {
+      expect(search).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+    }
+    // Only the one that was sent already, and no second try of it.
+    expect(urls.filter((url) => url.includes('nova')).length).toBeLessThanOrEqual(1);
+    expect(time).toBeLessThanOrEqual(1_100);
+  });
+
   it('does not cache a cover lookup that was refused by a full queue', async () => {
     let openGate: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {

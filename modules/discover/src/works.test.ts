@@ -148,12 +148,23 @@ describe('findInLibrary', () => {
     ['the name, next to the id of a release', {}, { providerId: 'release', year: 2019 }, true],
     ['the name as a folder has it', { title: 'Light/Dark' }, { title: 'light dark' }, true],
     ['the known link', { title: 'X', libraryId: 'a' }, {}, true],
-    ['not the name in another year', {}, { year: 1994 }, false],
-    ['not the name with another date', {}, { date: '1994-01-01' }, false],
+    ['the name in another year', {}, { providerId: 'other', year: 1994 }, true],
+    ['not a name of nothing but signs', { title: '?' }, { title: '"::"' }, false],
     ['not the name by another artist', {}, { creatorName: 'Other' }, false],
     ['not the name by a namesake', {}, { creatorId: 'other' }, false],
   ] as [string, Partial<WorkRef>, Partial<typeof row>, boolean][])('goes by %s', (_, ref, over, isFound) => {
-    const found = findInLibrary({ ...work('1', 'Light'), ...ref }, [{ ...row, ...over }]);
+    const found = findInLibrary('album', { ...work('1', 'Light'), ...ref }, [{ ...row, ...over }]);
+    expect(found !== undefined).toBe(isFound);
+  });
+
+  it.each([
+    ['an identified book', { providerId: 'other', year: 1994 }, false],
+    ['its date', { providerId: 'other', date: '1994-01-01' }, false],
+    ['the same year', { providerId: 'other', year: 2019 }, true],
+    // It can be the year of the edition.
+    ['a book without a key', { year: 1994 }, true],
+  ] as [string, object, boolean][])('tells books apart by the year of %s', (_, over, isFound) => {
+    const found = findInLibrary('book', work('1', 'Light'), [{ ...row, ...over }]);
     expect(found !== undefined).toBe(isFound);
   });
 });

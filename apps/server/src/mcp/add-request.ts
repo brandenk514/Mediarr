@@ -174,7 +174,13 @@ export type AddWorkOutcome =
    * for the title; and monitoring them would look for all that is missing.
    */
   | { status: 'creator_not_monitored' }
-  | { status: 'tracked'; id: string; creatorId: string };
+  /** Nothing of the title can be in a path, so its files could never be told to be its. */
+  | { status: 'unusable_title' }
+  /** `providerId` is the current one, where the provider merged the one that was asked for. */
+  | { status: 'tracked'; id: string; creatorId: string; providerId: string };
+
+/** Why a book of a request is not added, besides what `addBook` answers. */
+type BookRequestRefusal = { status: 'creator_not_monitored' | 'unusable_title' };
 
 /** The artist detail the add answers: the library store's own read shape. */
 export type MusicArtistDetail = {
@@ -329,6 +335,24 @@ function pickUnambiguousArtistMatch(
  */
 function looseTitle(title: string): string {
   return (title.split(/[:(]/)[0] ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Whose the title of a request becomes when the library has several of its
+ * makers: the first one that is monitored, else the first. Null when it has none.
+ */
+async function pickCreator<Key>(
+  keys: readonly Key[],
+  find: (key: Key) => Promise<{ id: string } | null>,
+  isMonitored: (id: string) => Promise<boolean>,
+): Promise<{ id: string } | null> {
+  let first: { id: string } | null = null;
+  for (const key of keys) {
+    const creator = await find(key);
+    if (creator !== null && (await isMonitored(creator.id))) return creator;
+    first ??= creator;
+  }
+  return first;
 }
 
 export function createAddRequestService(deps: AddRequestDeps): AddRequestService {
@@ -667,11 +691,11 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
   async function addBook(
     input: AddBookInput,
     request: Omit<AddRequestedBookInput, 'providerId'>,
-  ): Promise<AddBookOutcome | { status: 'creator_not_monitored' }>;
+  ): Promise<AddBookOutcome | BookRequestRefusal>;
   async function addBook(
     input: AddBookInput,
     request?: Omit<AddRequestedBookInput, 'providerId'>,
-  ): Promise<AddBookOutcome | { status: 'creator_not_monitored' }> {
+  ): Promise<AddBookOutcome | BookRequestRefusal> {
     const provider = deps.booksMetadataProvider;
     // Idempotent re-add: no seeding — a book's editions are the import
     // engine's ISBN attribution (#175), never the add's guess.
@@ -693,14 +717,18 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     if (author === undefined || (meta.authors.length !== 1 && request === undefined)) {
       return { status: 'ambiguous_author' };
     }
+    if (request !== undefined && titleKey(meta.title) === '') {
+      return { status: 'unusable_title' };
+    }
     // Find-or-create the author row — the movie flow's collection
     // pattern: one getAuthor call, only when no row holds the key. A work
     // whose author OpenLibrary no longer resolves has nothing to track
     // under.
-    let trackedAuthor: { id: string } | null = null;
-    for (const { authorKey } of meta.authors) {
-      trackedAuthor ??= await deps.booksAddStore.findAuthorByKey(authorKey);
-    }
+    let trackedAuthor = await pickCreator(
+      meta.authors,
+      ({ authorKey }) => deps.booksAddStore.findAuthorByKey(authorKey),
+      (id) => deps.booksAddStore.isAuthorMonitored(id),
+    );
     if (trackedAuthor === null) {
       const authorMeta = await provider.getAuthor(author.authorKey);
       if (authorMeta === null) {
@@ -730,14 +758,18 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     // titles, so only an equal year proves the match, and only two known
     // years that differ rule it out. A book with another work key counts
     // too: OpenLibrary often lists one book as several works.
-    const rivals = (await deps.booksAddStore.listBooks(authorId)).filter(
-      (book) =>
-        titleKey(book.title) === titleKey(meta.title) &&
-        (book.year === null ||
-          year === null ||
-          book.year === year),
+    const sameTitle = (await deps.booksAddStore.listBooks(authorId)).filter(
+      (book) => titleKey(book.title) === titleKey(meta.title),
+    );
+    const rivals = sameTitle.filter(
+      (book) => book.year === null || year === null || book.year === year,
     );
     const [rival] = rivals;
+    // The year of a book without a work key comes from its file or a media
+    // server and is often the edition's, so another one proves nothing.
+    if (rival === undefined && sameTitle.some((book) => book.workKey === null)) {
+      return { status: 'title_conflict' };
+    }
     if (rival !== undefined && rival.workKey !== input.workKey) {
       const certain =
         rivals.length === 1 &&
@@ -1058,31 +1090,33 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       if (first === undefined) {
         return { status: 'not_found' };
       }
-      // A title with nothing a path can hold could never receive its files.
       if (titleKey(album.title) === '') {
-        return { status: 'title_conflict' };
+        return { status: 'unusable_title' };
       }
-      // An album of several artists goes to one that the library has.
-      let artistId: string | undefined;
-      for (const { artistMbid } of album.artists) {
-        artistId ??= (await deps.musicAddStore.findByMbid(artistMbid))?.id;
-      }
-      if (artistId === undefined) {
-        const artist = await resolveArtist(first.artistMbid, newCreatorId);
-        if (artist.status !== 'resolved') {
-          return artist;
+      let artist = await pickCreator(
+        album.artists,
+        ({ artistMbid }) => deps.musicAddStore.findByMbid(artistMbid),
+        (id) => deps.musicAddStore.isArtistMonitored(id),
+      );
+      if (artist === null) {
+        const resolved = await resolveArtist(first.artistMbid, newCreatorId);
+        if (resolved.status !== 'resolved') {
+          return resolved;
         }
-        artistId = artist.id;
+        artist = resolved;
       }
-      const creatorId = artistId;
+      const creatorId = artist.id;
       if (!(await deps.musicAddStore.isArtistMonitored(creatorId))) {
         return { status: 'creator_not_monitored' };
       }
+      const tracked = (id: string): AddWorkOutcome => ({
+        ...{ status: 'tracked', id, creatorId, providerId: album.releaseGroupId },
+      });
       return oneAtATime(creatorId, async () => {
         const albums = await deps.musicAddStore.listAlbums(creatorId);
         const held = albums.find((row) => row.releaseGroupId === album.releaseGroupId);
         if (held !== undefined) {
-          return { status: 'tracked', id: held.id, creatorId };
+          return tracked(held.id);
         }
         const plan = planAlbumSeeds(albums, [album]);
         const [match] = plan.matches;
@@ -1091,13 +1125,13 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
             match.albumId,
             match.releaseGroupId,
           );
-          return { status: 'tracked', id: match.albumId, creatorId };
+          return tracked(match.albumId);
         }
         if (plan.inserts.length === 0) {
           return { status: 'title_conflict' };
         }
         await insertAlbum(creatorId, album, newId);
-        return { status: 'tracked', id: newId, creatorId };
+        return tracked(newId);
       });
     },
 
@@ -1106,9 +1140,9 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       if (added.status === 'ambiguous_author') {
         return { status: 'not_found' };
       }
-      return added.status === 'tracked'
-        ? { status: 'tracked', id: added.detail.book.id, creatorId: added.detail.book.authorId }
-        : added;
+      if (added.status !== 'tracked') return added;
+      const { id, authorId: creatorId } = added.detail.book;
+      return { status: 'tracked', id, creatorId, providerId };
     },
   };
 }

@@ -53,6 +53,10 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
   let seasonFailure: Error | null;
   /** Runs while TMDB is asked for a title. */
   let meanwhile: () => Promise<unknown>;
+  /** Runs while MusicBrainz or OpenLibrary is asked for something. */
+  let meanwhileAtWorks: () => Promise<unknown>;
+  /** The albums that MusicBrainz merged into another one, by the id they had. */
+  let merged: Map<string, string>;
 
   const movieProvider: MovieMetadataProvider = {
     searchMovies: async () => [],
@@ -107,7 +111,11 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
   beforeAll(async () => {
     database = await openTestDatabase(databaseUrl!);
     db = database.db;
-    const clients = createTestWorks(() => areWorksDown);
+    const clients = createTestWorks({
+      isDown: () => areWorksDown,
+      meanwhile: () => meanwhileAtWorks(),
+      currentId: (id) => merged.get(id) ?? id,
+    });
     const service = (hasKey: boolean) => {
       const metadataProviders = {
         musicMetadataProvider: clients.music,
@@ -159,6 +167,8 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
     failure = null;
     seasonFailure = null;
     meanwhile = async () => undefined;
+    meanwhileAtWorks = async () => undefined;
+    merged = new Map();
     await db.delete(schema.users);
     await db.delete(schema.movies);
     await db.delete(schema.tvSeries);
@@ -800,11 +810,41 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
       await db.insert(schema.bookBooks).values([
         { authorId: author!.id, title: 'The Long Field' },
         // From another year, so it is another book.
-        { authorId: author!.id, title: 'Short Road', year: 1999 },
+        { authorId: author!.id, title: 'Short Road', year: 1999, workKey: 'OL99W' },
       ]);
       expect(await refusal(askWork(anna, 'music', 1))).toEqual([409, 'already_in_library']);
       expect(await refusal(askWork(anna, 'books', 1))).toEqual([409, 'already_in_library']);
       await askedWork(anna, 'books', 2);
+    });
+
+    it('refuses what the library has from another year, where that proves nothing', async () => {
+      const [artist] = await db
+        .insert(schema.musicArtists)
+        .values({ artistMbid: artistId(1), name: 'Nova Lane' })
+        .returning();
+      await db.insert(schema.musicAlbums).values({
+        ...{ artistId: artist!.id, title: 'First Light', releaseGroupId: albumId(1), year: 2019 },
+      });
+      const [author] = await db.insert(schema.bookAuthors).values({ name: 'Ida Quill' }).returning();
+      const [book] = await db
+        .insert(schema.bookBooks)
+        .values({ authorId: author!.id, title: 'Short Road' })
+        .returning();
+      // An artist has one album of each title, so this one could never be approved.
+      expect(await refusal(askWork(anna, 'music', 7))).toEqual([409, 'already_in_library']);
+      // The year of an edition, as media servers have it.
+      const request = await askedWork(anna, 'books', 1);
+      await db.update(schema.bookBooks).set({ year: 2012 });
+      expect(await refusal(askWork(anna, 'books', 2))).toEqual([409, 'already_in_library']);
+      await db.update(schema.bookBooks).set({ title: 'The Long Field' });
+      expect((await change(ada, request, 'approve')).body.libraryId).toBe(book!.id);
+      expect(await titlesOf.books()).toEqual(['The Long Field']);
+    });
+
+    it('refuses a title that no file could be told to have', async () => {
+      expect(await refusal(askWork(anna, 'music', 6))).toEqual([409, 'unusable_title']);
+      expect(await refusal(askWork(anna, 'books', 6))).toEqual([409, 'unusable_title']);
+      expect((await list(anna)).total).toBe(0);
     });
 
     it('takes an album that was merged into another one as that one', async () => {
@@ -874,6 +914,54 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
       expect(await titlesOf.music()).toEqual([]);
       expect(await creatorsOf.music()).toEqual(['The Tall Ships']);
       expect(await creatorsOf.books()).toEqual(['Ida Quill']);
+    });
+
+    it('prefers one that is monitored', async () => {
+      await db.insert(schema.musicArtists).values([
+        { artistMbid: artistId(1), name: 'Nova Lane', monitored: false },
+        { artistMbid: artistId(2), name: 'The Tall Ships' },
+      ]);
+      await db.insert(schema.bookAuthors).values([
+        { authorKey: 'OL2A', name: 'Tom Reed', monitored: false },
+        { authorKey: 'OL1A', name: 'Ida Quill' },
+      ]);
+      await approved('music', 3);
+      await approved('books', 3);
+      const [album] = await albums();
+      const [book] = await books();
+      expect((await artists()).find(({ id }) => id === album!.artistId)?.name).toBe('The Tall Ships');
+      expect((await authors()).find(({ id }) => id === book!.authorId)?.name).toBe('Ida Quill');
+    });
+
+    it('undoes an album that was merged into another one while the request waited', async () => {
+      const request = await askedWork(anna, 'music', 2);
+      merged.set(albumId(2), albumId(8));
+      expect((await change(ada, request, 'approve')).body).toMatchObject({
+        ...{ status: 'approved', providerId: albumId(8), libraryStatus: 'missing' },
+      });
+      expect(await albums()).toMatchObject([{ releaseGroupId: albumId(8) }]);
+      expect((await change(ada, request, 'undo')).body.status).toBe('pending');
+      expect([await albums(), await artists()]).toEqual([[], []]);
+    });
+
+    it.each(EACH)('%s: undo waits for an approval of the same maker', async (module, _, second) => {
+      const makers = async () => [...(await artists()), ...(await authors())].map(({ id }) => id);
+      const first = await approved(module, 1);
+      const [maker] = await makers();
+      const other = await askedWork(anna, module, 2);
+      let undone: ReturnType<typeof change> | undefined;
+      meanwhileAtWorks = async () => {
+        undone ??= change(ada, first, 'undo');
+        // Time enough for it to remove the maker, if nothing stops it.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      };
+      expect((await change(axel, other, 'approve')).status).toBe(200);
+      expect((await undone!).status).toBe(200);
+      expect(await makers()).toEqual([maker]);
+      expect(await titlesOf[module]()).toEqual([second]);
+      // The maker goes with the last title all the same.
+      expect((await change(ada, other, 'undo')).status).toBe(200);
+      expect(await makers()).toEqual([]);
     });
 
     it('finds a title that came by name while the request waited', async () => {

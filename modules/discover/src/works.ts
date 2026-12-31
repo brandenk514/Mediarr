@@ -22,7 +22,11 @@ export interface CreatorWorks extends DiscoverCreatorDto {
 
 /** One provider. Its failures come as they are: `MusicMetadataError`, `BooksMetadataError`. */
 export interface WorkCatalog {
-  search(query: string): Promise<{ works: Work[]; creators: DiscoverCreatorDto[] }>;
+  /** `signal` says that nobody waits for the answer any more. */
+  search(
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<{ works: Work[]; creators: DiscoverCreatorDto[] }>;
   /** Null when there is none with this id, or nobody is known to have made it. */
   find(providerId: string): Promise<Work | null>;
   creator(id: string): Promise<CreatorWorks | null>;
@@ -37,7 +41,7 @@ export interface WorkCatalogClients {
 
 const yearOf = ({ releaseDate }: Pick<Work, 'releaseDate'>) => releaseDate?.slice(0, 4) ?? null;
 
-/** The library can hold two of one title when it knows that they are from different years. */
+/** Two of one title and maker are different works when they are known to be from different years. */
 export function mayBeSameYear(a: string | null, b: string | null): boolean {
   return a === null || b === null || a === b;
 }
@@ -114,12 +118,12 @@ const KIND_ORDER = ['album', 'ep', null];
 export function createWorkCatalogs({ music, books }: WorkCatalogClients): WorkCatalogs {
   return {
     album: {
-      async search(query) {
+      async search(query, signal) {
         // MusicBrainz is often busy for one of the two. The albums are what was
         // asked for, and they name some of the artists as well.
         const [albums, artists] = await Promise.all([
-          music.searchAlbums(query),
-          music.searchArtists(query).catch(() => null),
+          music.searchAlbums(query, signal),
+          music.searchArtists(query, signal).catch(() => null),
         ]);
         const works = albums.map(fromAlbum);
         return {
@@ -147,8 +151,8 @@ export function createWorkCatalogs({ music, books }: WorkCatalogClients): WorkCa
       },
     },
     book: {
-      async search(query) {
-        const works = (await books.searchWorks(query)).map(fromBook);
+      async search(query, signal) {
+        const works = (await books.searchWorks(query, signal)).map(fromBook);
         // One more request would answer with many people who wrote nothing.
         return { works: listed(works), creators: creatorsNamed(query, works) };
       },

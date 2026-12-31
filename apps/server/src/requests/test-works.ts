@@ -30,6 +30,11 @@ const ALBUMS = [
   { number: 2, title: 'Second Sun', date: '2021', type: 'Album', by: credit(1) },
   { number: 3, title: 'Together', date: '2020-05', type: 'EP', by: credit(1, 2) },
   { number: 4, title: 'By nobody', date: '', type: 'Album', by: [] },
+  // There is no fifth.
+  { number: 6, title: '?', date: '2017', type: 'Album', by: credit(1) },
+  { number: 7, title: 'First Light', date: '1994-05', type: 'Album', by: credit(1) },
+  // What the second is merged into, when a test says so.
+  { number: 8, title: 'Second Sun', date: '2021', type: 'Album', by: credit(1) },
 ].map(({ number, title, date, type, by }) => ({
   id: albumId(number),
   title,
@@ -48,9 +53,11 @@ const WORKS = [
   { key: 'OL11W', title: 'Short Road', year: 1960, by: ['OL1A'] },
   { key: 'OL12W', title: 'Two Hands', year: 1970, by: ['OL2A', 'OL1A'] },
   { key: 'OL13W', title: 'By nobody', year: 1980, by: [] },
+  // There is no fifth.
+  { key: 'OL15W', title: '?', year: 1990, by: ['OL1A'] },
 ];
 
-function musicBrainz({ pathname, searchParams }: URL): unknown {
+function musicBrainz({ pathname, searchParams }: URL, currentId: (id: string) => string): unknown {
   const [, , , kind, id] = pathname.split('/');
   if (kind === 'artist') {
     if (id === undefined) return { artists: [] };
@@ -58,7 +65,7 @@ function musicBrainz({ pathname, searchParams }: URL): unknown {
     return name && { id, name, 'sort-name': name };
   }
   if (id !== undefined && searchParams.get('inc') === 'artist-credits') {
-    return ALBUMS.find((album) => album.id === (id === MERGED_ALBUM_ID ? albumId(1) : id));
+    return ALBUMS.find((album) => album.id === currentId(id));
   }
   return undefined;
 }
@@ -90,16 +97,30 @@ function openLibrary({ pathname, searchParams }: URL): unknown {
     : { key: `/authors/${author}`, name };
 }
 
-/** `isDown` is asked before each answer. */
-export function createTestWorks(isDown: () => boolean = () => false) {
+export interface TestWorksOptions {
+  /** Asked before each answer. */
+  isDown?: () => boolean;
+  /** Runs before each answer. */
+  meanwhile?: () => Promise<unknown>;
+  /** The id that MusicBrainz has for an album now. */
+  currentId?: (id: string) => string;
+}
+
+export function createTestWorks({
+  isDown = () => false,
+  meanwhile = async () => undefined,
+  currentId = (id) => id,
+}: TestWorksOptions = {}) {
   const from = (answer: (url: URL) => unknown) => async (address: string) => {
+    await meanwhile();
     if (isDown()) return { status: 503, json: async () => ({}) };
     const body = answer(new URL(address));
     return { status: body === undefined ? 404 : 200, json: async () => body ?? {} };
   };
+  const idNow = (id: string) => currentId(id === MERGED_ALBUM_ID ? albumId(1) : id);
   const quick = { minRequestIntervalMs: 0, cacheTtlMs: 0 };
   return {
-    music: createMusicBrainzClient({ ...quick, fetchImpl: from(musicBrainz) }),
+    music: createMusicBrainzClient({ ...quick, fetchImpl: from((url) => musicBrainz(url, idNow)) }),
     books: createOpenLibraryClient({ ...quick, fetchImpl: from(openLibrary) }),
   };
 }

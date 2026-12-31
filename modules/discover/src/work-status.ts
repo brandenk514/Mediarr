@@ -35,11 +35,18 @@ const namesOf = ({ name }: { name: string }) => [name, toPlacedName(name)];
 
 /**
  * The library's own title for a work. Imports know albums and books by name
- * only, so without the id it is the title by the same artist or author, unless
- * the years are known to differ. Adding goes by the same rule: it would refuse
- * a second one.
+ * only, so without the id it is the title by the same artist or author. Adding
+ * goes by the same rule: it would refuse a second one.
+ *
+ * Another year tells books apart only once the library's one is identified:
+ * until then its year is often that of the edition. Albums it never tells
+ * apart, as an artist has each title once (`planAlbumSeeds`).
  */
-export function findInLibrary(work: WorkRef, rows: readonly LibraryWork[]): LibraryWork | undefined {
+export function findInLibrary(
+  type: DiscoverWorkType,
+  work: WorkRef,
+  rows: readonly LibraryWork[],
+): LibraryWork | undefined {
   const isByCreator = (row: LibraryWork) =>
     work.creators.some((creator) =>
       row.creatorId === null
@@ -47,14 +54,21 @@ export function findInLibrary(work: WorkRef, rows: readonly LibraryWork[]): Libr
         : creator.id === row.creatorId,
     );
   const yearOf = ({ year, date }: LibraryWork) => String(year ?? date?.slice(0, 4) ?? '') || null;
+  const isFromAnotherYear = (row: LibraryWork) =>
+    type === 'book' &&
+    row.providerId !== null &&
+    !mayBeSameYear(yearOf(row), work.releaseDate?.slice(0, 4) ?? null);
+  const key = titleKey(work.title);
   return (
     rows.find((row) => row.providerId === work.providerId) ??
     rows.find((row) => row.id === work.libraryId) ??
     rows.find(
       (row) =>
-        titleKey(row.title) === titleKey(work.title) &&
+        // Titles of nothing but signs have the same, empty key.
+        key !== '' &&
+        titleKey(row.title) === key &&
         isByCreator(row) &&
-        mayBeSameYear(yearOf(row), work.releaseDate?.slice(0, 4) ?? null),
+        !isFromAnotherYear(row),
     )
   );
 }
@@ -154,7 +168,7 @@ export function createWorkStatusStore(db: MediarrDb): WorkStatusStore {
       );
       // What the library has says more than a request that nobody decided yet.
       for (const work of works) {
-        const row = findInLibrary(work, rows);
+        const row = findInLibrary(type, work, rows);
         if (row) statuses.set(work.providerId, { libraryId: row.id, status: statusOf(row, now) });
       }
       return statuses;

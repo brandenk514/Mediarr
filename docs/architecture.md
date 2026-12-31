@@ -324,9 +324,16 @@ in the library, and admins decide (#343, #616).
   the answer has the reason in `approvalError`.
 - **An album or a book** comes with its artist or author. One who is new to the
   library is added and monitored, but only the requested title is added with them,
-  so nothing else is downloaded. One who is there keeps their quality profile; when
+  so nothing else is downloaded. A title of several goes to one whom the library
+  has, a monitored one first. One who is there keeps their quality profile; when
   they are not monitored, the answer is `creator_not_monitored`. Undo removes an
   artist or author whom the approval added, unless they have other titles by now.
+- **The same name** by the same artist or author counts as the same title, because
+  imports and searches know albums and books by name. An artist has one album of
+  each title, whatever the year. A book from another year is another book only when
+  the library's one has its OpenLibrary key: until then its year may be that of the
+  edition. A title that a path cannot hold, such as "?", is refused with
+  `unusable_title`.
 - **Undo** of an approval removes the title again. It is refused when the title was
   in the library before, has a file, or had anything grabbed for it. A decision
   cannot be undone either while the library has the title in another way, such as

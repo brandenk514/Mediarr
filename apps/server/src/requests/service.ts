@@ -1,6 +1,7 @@
 import {
   MEDIA_REQUEST_MODULE,
   MEDIA_REQUEST_PENDING_LIMIT,
+  titleKey,
   type CreateMediaRequest,
   type CreateMediaRequestResponse,
   type MediaRequestDto,
@@ -73,6 +74,7 @@ const REFUSALS = {
   not_found: 404,
   title_conflict: 409,
   creator_not_monitored: 409,
+  unusable_title: 409,
 } as const;
 
 export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaRequestService {
@@ -185,11 +187,22 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
   ) => deps.queue(`${module}:${providerId}`, work);
 
   /**
+   * An approval can find an artist or author whom an undo is about to remove
+   * with their last title. Which of its makers it goes by, only the provider
+   * says, so what changes the library's music happens one after the other, and
+   * the same for books. Always within `forTitle`.
+   */
+  const inTurn = <T>(
+    { module }: Pick<MediaRequestRow, 'module'>,
+    work: () => Promise<T>,
+  ) => (isVideo(module) ? work() : deps.queue(`${module} library`, work));
+
+  /**
    * Adds the title and answers what of it this request added. The ids are
    * stored before anything is added: when an approval is cut short after that,
    * the next one still knows the title as its own.
    */
-  async function add(request: MediaRequestRow): Promise<Addition> {
+  async function add(request: MediaRequestRow): Promise<Addition & { providerId?: string }> {
     const { id, module, providerId } = request;
     const reserved = await store.reserveIds(id);
     if (reserved === null) throw new CodedError(404, 'not_found');
@@ -226,7 +239,10 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
         }
       }
     });
-    if (outcome.status === 'tracked') return own(outcome.id, outcome.creatorId);
+    if (outcome.status === 'tracked') {
+      const addition = own(outcome.id, outcome.creatorId);
+      return 'providerId' in outcome ? { ...addition, providerId: outcome.providerId } : addition;
+    }
     const { status } = outcome;
     throw new CodedError(REFUSALS[status], status === 'not_found' ? 'title_not_found' : status);
   }
@@ -239,13 +255,13 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
   ): Promise<void> {
     const request = await find(id);
     if (request.status !== 'pending') throw new CodedError(409, 'already_decided');
-    const addition =
-      status === 'approved'
-        ? await add(request)
-        : { addedTitleId: null, addedCreatorId: null, libraryTitleId: null };
-    const decision = { status, decidedBy: session.userId, decidedAt: now(), ...addition };
-    // Nobody else decides it meanwhile, but it goes away with the user who made it.
-    if (!(await store.decide(id, decision))) throw new CodedError(404, 'not_found');
+    async function keep(addition: Addition): Promise<void> {
+      const decision = { status, decidedBy: session.userId, decidedAt: now(), ...addition };
+      // Nobody else decides it meanwhile, but it goes away with the user who made it.
+      if (!(await store.decide(id, decision))) throw new CodedError(404, 'not_found');
+    }
+    if (status === 'approved') await inTurn(request, async () => keep(await add(request)));
+    else await keep({ addedTitleId: null, addedCreatorId: null, libraryTitleId: null });
   }
 
   async function decideAndAnswer(
@@ -286,7 +302,11 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
         await refuseKnown({ module, providerId, title: '', creators: [], releaseDate: null });
         const { title, details } = await lookUp(request);
         // An album or book can also be there by its name, or by a newer id.
-        if (!isVideo(module)) await refuseKnown(title);
+        if (!isVideo(module)) {
+          await refuseKnown(title);
+          // Approving would refuse it: no file could ever be told to be of this title.
+          if (titleKey(title.title) === '') throw new CodedError(409, 'unusable_title');
+        }
         const created = await store.create(
           { ...details, requestedBy: session.userId },
           isAdmin(session) ? null : { pending: MEDIA_REQUEST_PENDING_LIMIT, modules },
@@ -319,7 +339,10 @@ export function createMediaRequestService(deps: MediaRequestServiceDeps): MediaR
     decline: (id, session) => decideAndAnswer(id, 'declined', session),
 
     async undo(id, session) {
-      const outcome: UndoOutcome = await forTitle(await find(id), () => store.undo(id));
+      const request = await find(id);
+      const outcome: UndoOutcome = await forTitle(request, () =>
+        inTurn(request, () => store.undo(id)),
+      );
       if (outcome !== 'undone') throw new CodedError(409, outcome);
       return answer(id, session);
     },

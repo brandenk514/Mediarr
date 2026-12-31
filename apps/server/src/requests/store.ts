@@ -136,7 +136,13 @@ export interface MediaRequestStore {
   /** Decides a request that is still pending; false when there is none. */
   decide(
     id: string,
-    decision: { status: 'approved' | 'declined'; decidedBy: string; decidedAt: Date } & Addition,
+    decision: {
+      status: 'approved' | 'declined';
+      decidedBy: string;
+      decidedAt: Date;
+      /** The title's current id, where the provider merged the one that was asked for. */
+      providerId?: string;
+    } & Addition,
   ): Promise<boolean>;
   /**
    * The quality profile of each request's artist or author, in their order, or
