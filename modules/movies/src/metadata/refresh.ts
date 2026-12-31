@@ -1,5 +1,9 @@
 import type { MovieMetadata } from '@mediarr/shared';
-import { MovieMetadataError, type MovieMetadataProvider } from './types.js';
+import {
+  MovieMetadataError,
+  type MovieMetadataErrorReason,
+  type MovieMetadataProvider,
+} from './types.js';
 import type { MovieMetadataValues, MovieRefreshStore } from './refresh-store.js';
 
 /**
@@ -55,6 +59,21 @@ export function reportedReleaseDates(meta: MovieMetadata): ReportedReleaseDates 
   };
 }
 
+/**
+ * The answers that say nothing about the movie, only that the provider cannot
+ * tell now. The others — a movie that is gone, an unparseable answer — would
+ * be the same a little later.
+ */
+const NO_ANSWER_REASONS: ReadonlySet<MovieMetadataErrorReason> = new Set([
+  'unauthorized',
+  'rate_limited',
+  'upstream',
+  'timeout',
+  'unreachable',
+]);
+/** After as many in a row, a run over new movies leaves the rest to its retry. */
+const MAX_FAILURES_IN_A_ROW = 3;
+
 export interface MovieMetadataRefreshOptions {
   /**
    * ISO 3166-1 country whose release dates the run stores (#519), asked
@@ -80,6 +99,8 @@ export interface MovieMetadataRefreshSummary {
   collectionsCreated: number;
   /** Movies whose collection link changed to a provider-reported one. */
   moviesCollectionLinked: number;
+  /** Why the provider could not tell about at least one movie; absent when it always could. */
+  unansweredReason?: MovieMetadataErrorReason;
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -115,7 +136,9 @@ export async function runMovieMetadataRefresh(
   const movies = await store.listIdentifiedMovies({
     withoutDetails: options.withoutDetails ?? false,
   });
+  let failuresInARow = 0;
   for (const movie of movies) {
+    if (options.withoutDetails === true && failuresInARow === MAX_FAILURES_IN_A_ROW) break;
     summary.moviesScanned += 1;
     try {
       // The release dates ride this one request (#519 review): the TMDB
@@ -124,6 +147,7 @@ export async function runMovieMetadataRefresh(
       const meta = await provider.getMovie(movie.tmdbId, {
         releaseDateCountry: options.releaseDateCountry,
       });
+      failuresInARow = 0;
       if (meta === null) {
         summary.moviesFailed += 1;
         continue;
@@ -178,6 +202,12 @@ export async function runMovieMetadataRefresh(
       // Anything that isn't a provider failure is a bug; fail loudly.
       if (error instanceof MovieMetadataError) {
         summary.moviesFailed += 1;
+        if (NO_ANSWER_REASONS.has(error.reason)) {
+          summary.unansweredReason = error.reason;
+          failuresInARow += 1;
+        } else {
+          failuresInARow = 0;
+        }
         continue;
       }
       throw error;

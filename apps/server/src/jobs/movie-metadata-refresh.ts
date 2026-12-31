@@ -36,16 +36,21 @@ export async function runMovieMetadataRefreshJob(
   settings: MovieSettingsStore,
   /** `withoutDetails`: only the movies that a scan has just found. */
   data?: { withoutDetails?: boolean },
+  /**
+   * Starts such a run again later. The daily run comes back by itself, but this
+   * one was the only one to ask about the movies that got no answer.
+   */
+  retryLater?: () => Promise<unknown>,
 ): Promise<MovieMetadataRefreshRunResult> {
   if (provider === null) {
     return { status: 'provider_not_configured' };
   }
   const { releaseDateCountry } = await settings.getSettings();
-  return {
-    status: 'refreshed',
-    summary: await runMovieMetadataRefresh(store, provider, {
-      releaseDateCountry,
-      withoutDetails: data?.withoutDetails === true,
-    }),
-  };
+  const withoutDetails = data?.withoutDetails === true;
+  const summary = await runMovieMetadataRefresh(store, provider, {
+    releaseDateCountry,
+    withoutDetails,
+  });
+  if (withoutDetails && summary.unansweredReason !== undefined) await retryLater?.();
+  return { status: 'refreshed', summary };
 }

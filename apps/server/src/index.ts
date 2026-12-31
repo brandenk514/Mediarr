@@ -110,7 +110,7 @@ import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startArtwork } from './artwork/worker.js';
 import { startFileReading } from './library-details/worker.js';
 import { loadChosenTitles } from './library-identify/chosen-titles.js';
-import { createAddedTitlesRefresh } from './library-identify/added-titles.js';
+import { createAddedTitlesRefresh, retryAddedMovies } from './library-identify/added-titles.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
 import { syncLibraryScanSchedule } from './library-scan/schedule.js';
@@ -660,6 +660,10 @@ async function main(): Promise<void> {
         // the next refresh without a restart.
         createMovieSettingsStore(db),
         job.data as { withoutDetails?: boolean } | undefined,
+        () =>
+          retryAddedMovies(async (jobName, data, opts) =>
+            String((await queue.add(jobName, data, opts)).id),
+          ),
       );
       if (result.status === 'refreshed') {
         logger.info(result.summary, 'Movie metadata refresh completed');

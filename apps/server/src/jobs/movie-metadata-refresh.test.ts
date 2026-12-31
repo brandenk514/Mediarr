@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { StoredDataError } from '@mediarr/db';
 import type { MovieMetadata } from '@mediarr/shared';
-import type {
-  MovieMetadataProvider,
-  MovieRefreshRow,
-  MovieRefreshStore,
+import {
+  MovieMetadataError,
+  type MovieMetadataProvider,
+  type MovieRefreshRow,
+  type MovieRefreshStore,
 } from '@mediarr/module-movies';
 import type { MovieSettingsStore } from '../movie-settings/store.js';
 import {
@@ -124,6 +125,28 @@ describe('runMovieMetadataRefreshJob', () => {
       [{ withoutDetails: true }],
       [{ withoutDetails: false }],
     ]);
+  });
+
+  it('asks for new movies again later when TMDB gave no answer, and leaves the full run to the next day', async () => {
+    const down = fakeProvider({
+      getMovie: vi.fn().mockRejectedValue(new MovieMetadataError('unreachable')),
+    });
+    const retryLater = vi.fn(async () => {});
+    const run = (provider: MovieMetadataProvider, data: { withoutDetails?: boolean }) =>
+      runMovieMetadataRefreshJob(
+        fakeStore([movieRow()]),
+        provider,
+        fakeSettings(),
+        data,
+        retryLater,
+      );
+    await run(down, {});
+    await run(fakeProvider({ getMovie: vi.fn().mockResolvedValue(meta()) }), {
+      withoutDetails: true,
+    });
+    expect(retryLater).not.toHaveBeenCalled();
+    await run(down, { withoutDetails: true });
+    expect(retryLater).toHaveBeenCalledTimes(1);
   });
 
   it('fails loudly when the stored country is corrupted (#519)', async () => {

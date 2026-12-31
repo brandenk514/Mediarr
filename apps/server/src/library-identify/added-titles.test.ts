@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { JOB_NAMES } from '@mediarr/queue';
-import { createAddedTitlesRefresh } from './added-titles.js';
+import { createTvMetadataRefreshTrigger } from '../tv-refresh/routes.js';
+import { createAddedTitlesRefresh, retryAddedMovies } from './added-titles.js';
 
 describe('createAddedTitlesRefresh', () => {
   it('asks for the new movies and albums alone, with another run after one that is running', async () => {
@@ -19,10 +20,37 @@ describe('createAddedTitlesRefresh', () => {
 
     expect(enqueueJob.mock.calls).toEqual([
       [JOB_NAMES.movieMetadataRefresh, { withoutDetails: true }, options('movies-refresh-added')],
-      [JOB_NAMES.tvMetadataRefresh, {}, options('tv-refresh-added')],
+      [JOB_NAMES.tvMetadataRefresh, {}, options('tv-metadata-refresh')],
     ]);
     expect(enqueueMetadataRefreshJob.mock.calls).toEqual([
       [JOB_NAMES.musicMetadataRefresh, { added: true }, options('music-refresh-added')],
     ]);
+  });
+
+  it('shares the id of the TV refresh with the manual trigger, so that two never overlap', async () => {
+    const enqueueJob = vi.fn(async (..._args: unknown[]) => 'job');
+    await createAddedTitlesRefresh({ enqueueJob, enqueueMetadataRefreshJob: enqueueJob }).tv();
+    await createTvMetadataRefreshTrigger(enqueueJob)();
+    const [scan, manual] = enqueueJob.mock.calls.map(
+      ([, , opts]) => (opts as { deduplication: { id: string } }).deduplication.id,
+    );
+    expect(scan).toBe(manual);
+  });
+});
+
+describe('retryAddedMovies', () => {
+  it('waits in the queue, and does not hold up the run after the next scan', async () => {
+    const enqueue = vi.fn(async () => 'job');
+    await retryAddedMovies(enqueue);
+    expect(enqueue).toHaveBeenCalledWith(
+      JOB_NAMES.movieMetadataRefresh,
+      { withoutDetails: true },
+      {
+        deduplication: { id: 'movies-refresh-added-retry', keepLastIfActive: true },
+        delay: 10 * 60 * 1000,
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    );
   });
 });

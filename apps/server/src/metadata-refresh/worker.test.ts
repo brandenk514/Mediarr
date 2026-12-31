@@ -1,5 +1,33 @@
-import { describe, expect, it } from 'vitest';
-import { dailyCutoffDay, refreshAddedSince, refreshCutoffDay } from './worker.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MediarrDb } from '@mediarr/db';
+import type { BooksMetadataProvider } from '@mediarr/module-books';
+import type { MusicMetadataProvider } from '@mediarr/module-music';
+import { JOB_NAMES } from '@mediarr/queue';
+import type { Redis } from 'ioredis';
+import type { Logger } from '../lib/logger.js';
+import type { AddedAlbumsResult } from './added-albums.js';
+import { dailyCutoffDay, refreshCutoffDay, startMetadataRefresh } from './worker.js';
+
+const mocks = vi.hoisted(() => ({
+  add: vi.fn(async (..._args: unknown[]) => ({ id: 'job' })),
+  runAdded: vi.fn(),
+  handlers: {} as Record<string, (job: { data: unknown }) => Promise<void>>,
+}));
+
+vi.mock('./added-albums.js', async (original) => ({
+  ...(await original<object>()),
+  runAddedAlbumsRefresh: mocks.runAdded,
+}));
+vi.mock('@mediarr/queue', async (original) => ({
+  ...(await original<object>()),
+  createQueue: () => ({ add: mocks.add, upsertJobScheduler: vi.fn(), close: vi.fn() }),
+  createWorker: (_connection: unknown, handlers: typeof mocks.handlers) => {
+    mocks.handlers = handlers;
+    return { close: vi.fn() };
+  },
+  attachJobFailureLogging: vi.fn(),
+  attachJobOutcomeRecording: vi.fn(),
+}));
 
 describe('dailyCutoffDay (#596 review — the daily scope)', () => {
   it('is the day two weeks before the evaluation day', () => {
@@ -31,15 +59,67 @@ describe('refreshCutoffDay (#596 review — the daily run vs the manual one)', (
     expect(refreshCutoffDay({})).toBeUndefined();
   });
 });
-describe('refreshAddedSince — the run after a library scan', () => {
-  it('takes the albums of the last day, and leaves the other runs as they were', () => {
-    const now = new Date('2026-12-31T12:00:00.000Z');
-    expect(refreshAddedSince({ data: { added: true } }, now)).toEqual(
-      new Date('2026-12-30T12:00:00.000Z'),
+
+describe('the runs after a library scan', () => {
+  const ADDED = [
+    JOB_NAMES.musicMetadataRefresh,
+    { added: true },
+    expect.objectContaining({
+      deduplication: { id: 'music-refresh-added', keepLastIfActive: true },
+    }),
+  ];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.add.mockClear();
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  async function start() {
+    const worker = await startMetadataRefresh({
+      ...({ db: {}, connection: {} } as { db: MediarrDb; connection: never }),
+      redis: { set: vi.fn(), get: vi.fn(async () => null) } as unknown as Redis,
+      musicMetadataProvider: {} as MusicMetadataProvider,
+      booksMetadataProvider: {} as BooksMetadataProvider,
+      onAlbumsMatched: async () => {},
+      logger: { info: vi.fn(), warn: vi.fn() } as unknown as Logger,
+    });
+    const run = (result: AddedAlbumsResult) => {
+      mocks.runAdded.mockResolvedValueOnce(result);
+      return mocks.handlers[JOB_NAMES.musicMetadataRefresh]!({ data: { added: true } });
+    };
+    return { worker, run };
+  }
+
+  it('goes on at the start with what a shutdown cut off', async () => {
+    const { worker } = await start();
+    expect(mocks.add.mock.calls).toEqual([ADDED]);
+    await worker.close();
+  });
+
+  it('leaves further albums to another run, which waits for its turn', async () => {
+    const { worker, run } = await start();
+    mocks.add.mockClear();
+    await run('done');
+    await run('interrupted');
+    expect(mocks.add).not.toHaveBeenCalled();
+    await run('more');
+    expect(mocks.add.mock.calls).toEqual([ADDED]);
+    await worker.close();
+  });
+
+  it('tries again ten minutes later when MusicBrainz gave no answer', async () => {
+    const { worker, run } = await start();
+    mocks.add.mockClear();
+    await run('unanswered');
+    expect(mocks.add).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(mocks.add).toHaveBeenCalledTimes(1);
+    expect(mocks.add).toHaveBeenCalledWith(
+      JOB_NAMES.musicMetadataRefresh,
+      { added: true },
+      expect.anything(),
     );
-    expect(refreshCutoffDay({ data: { added: true } })).toBeUndefined();
-    expect(refreshAddedSince({ data: { daily: true } }, now)).toBeUndefined();
-    expect(refreshAddedSince({ data: {} }, now)).toBeUndefined();
-    expect(refreshAddedSince({}, now)).toBeUndefined();
+    await worker.close();
   });
 });

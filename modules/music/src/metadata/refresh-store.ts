@@ -1,4 +1,4 @@
-import { and, eq, gte, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { DatePrecision } from '@mediarr/shared';
 
@@ -37,7 +37,19 @@ export interface AlbumReleaseDateValues {
   firstReleasePrecision: DatePrecision | null;
 }
 
+/**
+ * A place in the albums by the time they came into the library: all up to this
+ * one are done. The time is Postgres's own text, because a Date would drop its
+ * microseconds and find the same album again.
+ */
+export interface AddedAlbumsCursor {
+  createdAt: string;
+  id: string;
+}
+
 export interface MusicRefreshStore {
+  /** The next albums after `after`, in the order in which they were added. */
+  listAddedAlbums(after: AddedAlbumsCursor, limit: number): Promise<AddedAlbumsCursor[]>;
   /**
    * Every album with a MusicBrainz release-group id, in title order. With
    * `cutoffDay` (YYYY-MM-DD, #596 review's daily scope) only the albums
@@ -46,9 +58,13 @@ export interface MusicRefreshStore {
    * still be corrected, and a month- or year-precision date counts as its
    * period's last day, so an album announced for "2027" stays in the
    * daily scope until that year is over (#596 review). The albums with an
-   * older date wait for the full sweep.
+   * older date wait for the full sweep. With `albumIds` only those of them
+   * that have no date yet.
    */
-  listAlbumsWithReleaseGroup(cutoffDay?: string, addedSince?: Date): Promise<MusicRefreshRow[]>;
+  listAlbumsWithReleaseGroup(
+    cutoffDay?: string,
+    albumIds?: readonly string[],
+  ): Promise<MusicRefreshRow[]>;
   /**
    * Writes the release date fetched for `releaseGroupId`. False — without
    * writing — when the album no longer carries that id: a re-match during
@@ -63,9 +79,10 @@ export interface MusicRefreshStore {
   /**
    * Every album WITHOUT a release-group id, in title order (#642): the
    * albums identification filled from tags and MusicBrainz has not keyed
-   * yet. The backfill takes a daily run's share from it.
+   * yet. The backfill takes a daily run's share from it. With `albumIds` only
+   * those among them.
    */
-  listAlbumsWithoutReleaseGroup(addedSince?: Date): Promise<MusicUnmatchedAlbumRow[]>;
+  listAlbumsWithoutReleaseGroup(albumIds?: readonly string[]): Promise<MusicUnmatchedAlbumRow[]>;
   /**
    * Gives an album its release-group id, only when it carries none and no
    * other album holds it (#642's conflict guard, the artist form of it):
@@ -78,7 +95,17 @@ export interface MusicRefreshStore {
 
 export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
   return {
-    async listAlbumsWithReleaseGroup(cutoffDay, addedSince) {
+    async listAddedAlbums(after, limit) {
+      const { id, createdAt } = schema.musicAlbums;
+      return db
+        .select({ id, createdAt: sql<string>`${createdAt}::text` })
+        .from(schema.musicAlbums)
+        .where(sql`(${createdAt}, ${id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`)
+        .orderBy(asc(createdAt), asc(id))
+        .limit(limit);
+    },
+
+    async listAlbumsWithReleaseGroup(cutoffDay, albumIds) {
       // or()/isNull() are typed undefined-only-when-empty, so the array
       // carries that: and() drops the undefined when there is no cutoff.
       const conditions: Array<SQL | undefined> = [isNotNull(schema.musicAlbums.releaseGroupId)];
@@ -101,8 +128,11 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
           or(isNull(schema.musicAlbums.firstReleaseDate), gte(periodEnd, cutoffDay)),
         );
       }
-      if (addedSince !== undefined) {
-        conditions.push(gte(schema.musicAlbums.createdAt, addedSince));
+      if (albumIds !== undefined) {
+        conditions.push(
+          inArray(schema.musicAlbums.id, [...albumIds]),
+          isNull(schema.musicAlbums.firstReleaseDate),
+        );
       }
       const rows = await db
         .select({
@@ -134,7 +164,7 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
       return updated !== undefined;
     },
 
-    async listAlbumsWithoutReleaseGroup(addedSince) {
+    async listAlbumsWithoutReleaseGroup(albumIds) {
       return db
         .select({
           id: schema.musicAlbums.id,
@@ -150,7 +180,7 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
         .where(
           and(
             isNull(schema.musicAlbums.releaseGroupId),
-            addedSince && gte(schema.musicAlbums.createdAt, addedSince),
+            albumIds && inArray(schema.musicAlbums.id, [...albumIds]),
           ),
         )
         .orderBy(schema.musicAlbums.title);

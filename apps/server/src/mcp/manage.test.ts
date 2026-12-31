@@ -323,13 +323,13 @@ describe('MCP manage service (issue #220)', () => {
       });
     });
 
-    it('enqueues the metadata refreshes with their fixed job ids', async () => {
+    it('enqueues the metadata refreshes with their fixed dedupe ids', async () => {
       const enqueueJob = vi.fn(async (): Promise<string> => JOB_ID);
       const manage = createMcpManageService(stubDeps({ enqueueJob }));
 
       await manage.triggerMetadataRefresh('tv');
       expect(enqueueJob).toHaveBeenCalledWith(JOB_NAMES.tvMetadataRefresh, {}, {
-        jobId: 'tv-metadata-refresh',
+        deduplication: { id: 'tv-metadata-refresh' },
         removeOnComplete: true,
         removeOnFail: true,
       });

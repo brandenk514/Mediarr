@@ -5,7 +5,7 @@
  * (#596 review: "the one for 1 needs the real SQL").
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 import type { BookEditionMetadata } from '@mediarr/shared';
 import {
@@ -336,28 +336,51 @@ describe.skipIf(databaseUrl === undefined)('the refresh after a library scan in 
     expect(await idsOf()).toEqual([1, 2, 3, 4]);
   });
 
-  it('takes only the albums that are new', async () => {
+  it('takes the albums in the order they were added, each of them once', async () => {
     const { db } = database;
     const [artist] = await db.insert(schema.musicArtists).values({ name: 'Artist' }).returning();
-    const old = new Date('2026-01-01T00:00:00.000Z');
+    const at = (time: string) => sql`${`2026-06-01 ${time}+00`}::timestamptz`;
     const album = { artistId: artist!.id };
     await db.insert(schema.musicAlbums).values([
-      { ...album, title: 'Old', createdAt: old },
-      { ...album, title: 'New' },
-      { ...album, title: 'Old with id', releaseGroupId: 'old-group', createdAt: old },
-      { ...album, title: 'New with id', releaseGroupId: 'new-group' },
+      { ...album, title: 'Before', createdAt: at('10:00:00') },
+      // The same millisecond, and then the very same time.
+      { ...album, title: 'First', createdAt: at('12:00:00.000001') },
+      { ...album, title: 'Second', releaseGroupId: 'g2', createdAt: at('12:00:00.000002') },
+      { ...album, title: 'Third', releaseGroupId: 'g3', createdAt: at('12:00:00.000003') },
+      { ...album, title: 'Fourth', createdAt: at('12:00:00.000003') },
+      {
+        ...{ ...album, title: 'Dated', releaseGroupId: 'g5', createdAt: at('13:00:00') },
+        firstReleaseDate: '1999-01-01',
+      },
     ]);
     const store = createMusicRefreshStore(db);
-    const since = new Date('2026-06-01T00:00:00.000Z');
-    const titles = async (addedSince?: Date) =>
-      (await store.listAlbumsWithoutReleaseGroup(addedSince)).map(({ title }) => title);
-    const groups = async (addedSince?: Date) =>
-      (await store.listAlbumsWithReleaseGroup(undefined, addedSince)).map(
-        ({ releaseGroupId }) => releaseGroupId,
-      );
-    expect(await titles(since)).toEqual(['New']);
-    expect(await titles()).toEqual(['New', 'Old']);
-    expect(await groups(since)).toEqual(['new-group']);
-    expect(await groups()).toEqual(['new-group', 'old-group']);
+    const titles = new Map(
+      (await db.select().from(schema.musicAlbums)).map(({ id, title }) => [id, title]),
+    );
+    const found: string[] = [];
+    const ids: string[] = [];
+    let cursor = {
+      createdAt: '2026-06-01T11:00:00.000Z',
+      id: '00000000-0000-0000-0000-000000000000',
+    };
+    for (;;) {
+      const page = await store.listAddedAlbums(cursor, 1);
+      if (page.length === 0) break;
+      cursor = page[0]!;
+      ids.push(cursor.id);
+      found.push(titles.get(cursor.id)!);
+    }
+    expect(found.slice(0, 2)).toEqual(['First', 'Second']);
+    expect(found.slice(2, 4).sort()).toEqual(['Fourth', 'Third']);
+    expect(found.slice(4)).toEqual(['Dated']);
+
+    const unmatched = await store.listAlbumsWithoutReleaseGroup(ids);
+    expect(unmatched.map(({ title }) => title)).toEqual(['First', 'Fourth']);
+    // Not the one that has its date already.
+    const undated = await store.listAlbumsWithReleaseGroup(undefined, ids);
+    expect(undated.map(({ releaseGroupId }) => releaseGroupId)).toEqual(['g2', 'g3']);
+    // The other runs go on asking for all of them.
+    expect(await store.listAlbumsWithoutReleaseGroup()).toHaveLength(3);
+    expect(await store.listAlbumsWithReleaseGroup()).toHaveLength(3);
   });
 });
