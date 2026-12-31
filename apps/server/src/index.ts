@@ -110,8 +110,8 @@ import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startArtwork } from './artwork/worker.js';
 import { startFileReading } from './library-details/worker.js';
 import { loadChosenTitles } from './library-identify/chosen-titles.js';
+import { createAddedTitlesRefresh, retryAddedMovies } from './library-identify/added-titles.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
-import { createTvMetadataRefreshTrigger } from './tv-refresh/routes.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
 import { syncLibraryScanSchedule } from './library-scan/schedule.js';
 import { createLibraryScanSettingsStore } from './library-scan/settings.js';
@@ -653,13 +653,18 @@ async function main(): Promise<void> {
         logger.info(summary, 'Books import completed');
       });
     },
-    [JOB_NAMES.movieMetadataRefresh]: async () => {
+    [JOB_NAMES.movieMetadataRefresh]: async (job) => {
       const result = await runMovieMetadataRefreshJob(
         createMovieRefreshStore(db),
         refreshMovieProvider,
         // Read per run (#519): a release-date-country change applies to
         // the next refresh without a restart.
         createMovieSettingsStore(db),
+        job.data as { withoutDetails?: boolean } | undefined,
+        () =>
+          retryAddedMovies(async (jobName, data, opts) =>
+            String((await queue.add(jobName, data, opts)).id),
+          ),
       );
       if (result.status === 'refreshed') {
         logger.info(result.summary, 'Movie metadata refresh completed');
@@ -895,6 +900,20 @@ async function main(): Promise<void> {
     booksMetadataProvider,
     logger,
   });
+  // The music and books metadata refreshes (#596 review) get a queue and
+  // worker of their own: on the shared worker's two slots a large-library
+  // sweep ran for hours every day and held up every other job behind it.
+  // The process's provider instances ride along, so the throttle and cache
+  // stay shared with the module routes and the MCP tools.
+  const metadataRefresh = await startMetadataRefresh({
+    db,
+    redis,
+    connection,
+    musicMetadataProvider,
+    booksMetadataProvider,
+    onAlbumsMatched: artwork.start,
+    logger,
+  });
   // Identification of the files in the root folders (#640, #641, #643):
   // the movie, TV and book rules from the modules, the NFO, name and ebook
   // rules here, on a queue of its own. It rides the background transport
@@ -914,22 +933,11 @@ async function main(): Promise<void> {
     // MCP tools, the way the movie and TV providers ride along.
     booksMetadataProvider,
     onFinished: artwork.start,
-    onSeriesCreated: createTvMetadataRefreshTrigger(async (jobName, data, opts) =>
-      String((await queue.add(jobName, data, opts)).id),
-    ),
-    logger,
-  });
-  // The music and books metadata refreshes (#596 review) get a queue and
-  // worker of their own: on the shared worker's two slots a large-library
-  // sweep ran for hours every day and held up every other job behind it.
-  // The process's provider instances ride along, so the throttle and cache
-  // stay shared with the module routes and the MCP tools.
-  const metadataRefresh = await startMetadataRefresh({
-    db,
-    redis,
-    connection,
-    musicMetadataProvider,
-    booksMetadataProvider,
+    onTitlesAdded: createAddedTitlesRefresh({
+      enqueueJob: async (jobName, data, opts) =>
+        String((await queue.add(jobName, data, opts)).id),
+      enqueueMetadataRefreshJob: metadataRefresh.enqueue,
+    }),
     logger,
   });
   // The audiobook grouping (#404): its own queue and worker too — grouping

@@ -36,6 +36,7 @@ import { createProbe } from '../library-details/ffprobe.js';
 import { createFileReader } from '../library-details/reader.js';
 import { createFileDetailsStore } from '../library-details/store.js';
 import { createRootFolderStore } from '../root-folders/store.js';
+import type { AddedTitlesModule } from './added-titles.js';
 import { createBookReader } from './book-reader.js';
 import { runLibraryIdentify } from './job.js';
 import { createMusicReader } from './music-reader.js';
@@ -47,8 +48,8 @@ import { createLibraryIdentifyStore } from './store.js';
 const INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** After a run that ended early because the provider did not answer. */
 const RETRY_MS = 10 * 60 * 1000;
-/** Set while new series wait for their details, so that a restart does not forget them (#641). */
-const REFRESH_DUE_KEY = 'library-identify:tv-refresh-due';
+/** Set while new titles wait for their details, so that a restart does not forget them (#641). */
+const refreshDueKey = (module: AddedTitlesModule) => `library-identify:${module}-refresh-due`;
 
 export interface LibraryIdentify {
   /** For the system stats, which count the jobs of every queue. */
@@ -73,7 +74,7 @@ export async function startLibraryIdentify({
   metadataProvider,
   tvMetadataProvider,
   booksMetadataProvider,
-  onSeriesCreated,
+  onTitlesAdded,
   onFinished,
   logger,
 }: {
@@ -87,12 +88,8 @@ export async function startLibraryIdentify({
   tvMetadataProvider: TvIdentifyProvider | null;
   /** The books provider (#643): OpenLibrary — always present, it needs no key. */
   booksMetadataProvider: BooksMetadataProvider;
-  /**
-   * After a run that finished, once series were added: their details and episode titles are still to
-   * be filled in. Not before, because the episodes that this adds count as
-   * missing until their files are linked.
-   */
-  onSeriesCreated: () => Promise<unknown>;
+  /** Once titles were added, whose details are still to be filled in. */
+  onTitlesAdded: Record<AddedTitlesModule, () => Promise<unknown>>;
   /** After every run: files may have a title now, whose cover is still to be found (#644). */
   onFinished: () => Promise<void>;
   logger: Logger;
@@ -126,6 +123,29 @@ export async function startLibraryIdentify({
   const queue = createQueue(connection, LIBRARY_IDENTIFY_QUEUE_NAME);
   const shutdown = new AbortController();
   let retry: NodeJS.Timeout | undefined;
+  /** Without a TMDB API key there is nobody to ask about movies and series. */
+  const canRefresh: Record<AddedTitlesModule, boolean> = {
+    movies: metadataProvider !== null,
+    tv: tvMetadataProvider !== null,
+    music: true,
+  };
+
+  /** A failure is logged, not thrown: the daily refresh fills the details in as well. */
+  async function orWarn(task: () => Promise<unknown>): Promise<void> {
+    try {
+      await task();
+    } catch (error) {
+      logger.warn(describeJobFailure(undefined, error), 'Metadata refresh did not start');
+    }
+  }
+
+  const refreshIfDue = (module: AddedTitlesModule) =>
+    orWarn(async () => {
+      const key = refreshDueKey(module);
+      if (!canRefresh[module] || (await redis.exists(key)) === 0) return;
+      await onTitlesAdded[module]();
+      await redis.del(key);
+    });
   const worker = createWorker(
     connection,
     {
@@ -140,36 +160,47 @@ export async function startLibraryIdentify({
         // One identifier per run (#642): the album-folder memory is the
         // run's own, the TV identifier's pattern (#641).
         const identifyMusic = createMusicIdentifier({ store: music });
-        let hasNewSeries = false;
+        const added = new Set<AddedTitlesModule>();
+        async function markAdded(module: AddedTitlesModule): Promise<void> {
+          if (added.has(module)) return;
+          added.add(module);
+          await orWarn(() => redis.set(refreshDueKey(module), '1'));
+        }
         const { endedReason } = await runLibraryIdentify({
           store,
-          movieIdentify,
+          movieIdentify: async (evidence) => {
+            const outcome = await movieIdentify(evidence);
+            // Not only for a new movie: a known one may have got its TMDB id just now.
+            if (outcome.outcome === 'linked' || outcome.outcome === 'version') {
+              await markAdded('movies');
+            }
+            return outcome;
+          },
           tvIdentify: async (file) => {
             const outcome = await identifyTv(file);
-            hasNewSeries ||= outcome.outcome === 'linked' && outcome.created;
+            if (outcome.outcome === 'linked' && outcome.created) await markAdded('tv');
             return outcome;
           },
           bookIdentify,
-          musicIdentify: identifyMusic,
+          musicIdentify: async (evidence, options) => {
+            const outcome = await identifyMusic(evidence, options);
+            if (outcome.outcome === 'linked' && outcome.created) await markAdded('music');
+            return outcome;
+          },
           promoteVersions: () => promoteSurvivingVersions(movies),
+          // Not at the end of the run: reading a large music library takes hours.
+          onModuleDone: async (module) => {
+            if (module === 'movies' || module === 'music') await refreshIfDue(module);
+          },
           readNfo,
           readBook,
           readMusic,
           logger,
           signal: shutdown.signal,
         });
-        try {
-          if (hasNewSeries) await redis.set(REFRESH_DUE_KEY, '1');
-          // A run that was cut short left files unlinked: the one that finishes does it.
-          const isFinished = endedReason === undefined && !shutdown.signal.aborted;
-          if (isFinished && tvMetadataProvider !== null && (await redis.exists(REFRESH_DUE_KEY)) > 0) {
-            await onSeriesCreated();
-            await redis.del(REFRESH_DUE_KEY);
-          }
-        } catch (error) {
-          // The daily refresh fills them in as well.
-          logger.warn(describeJobFailure(undefined, error), 'TV metadata refresh did not start');
-        }
+        // Series wait for a run that finished: the episodes that their details
+        // add count as missing until their files are linked.
+        if (endedReason === undefined && !shutdown.signal.aborted) await refreshIfDue('tv');
         await onFinished();
         // A rejected key stays rejected until a restart, which starts a run.
         if (endedReason !== undefined && endedReason !== 'unauthorized' && !shutdown.signal.aborted) {

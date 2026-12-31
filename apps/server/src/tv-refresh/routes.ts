@@ -5,14 +5,20 @@ import { ERROR_RESPONSE, SYNC_JOB_DTO } from '@mediarr/shared';
 /**
  * TV metadata-refresh trigger (issue #103). Same shape as the TV import
  * trigger: admin-only mount, answers 202 with the job id that will run. The
- * fixed dedupe id collapses concurrent triggers into one job (BullMQ jobIds).
+ * fixed dedupe id collapses concurrent triggers into one job. The refresh after
+ * a library scan has the same id: both go through every series, so two of them
+ * must not run side by side on the shared worker.
  */
-const TV_METADATA_REFRESH_JOB_ID = 'tv-metadata-refresh';
+export const TV_METADATA_REFRESH_DEDUPE_ID = 'tv-metadata-refresh';
 
 export type TvMetadataRefreshEnqueue = (
   jobName: JobName,
   data: unknown,
-  opts?: { jobId?: string; removeOnComplete?: boolean; removeOnFail?: boolean },
+  opts?: {
+    deduplication?: { id: string };
+    removeOnComplete?: boolean;
+    removeOnFail?: boolean;
+  },
 ) => Promise<string>;
 
 export function createTvMetadataRefreshTrigger(
@@ -20,7 +26,7 @@ export function createTvMetadataRefreshTrigger(
 ): () => Promise<string> {
   return () =>
     enqueueJob(JOB_NAMES.tvMetadataRefresh, {}, {
-      jobId: TV_METADATA_REFRESH_JOB_ID,
+      deduplication: { id: TV_METADATA_REFRESH_DEDUPE_ID },
       removeOnComplete: true,
       removeOnFail: true,
     });

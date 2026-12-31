@@ -173,7 +173,7 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
       store: createLibraryIdentifyStore(db),
       ...{ tvIdentify: tv, movieIdentify: never, bookIdentify: never, musicIdentify: never },
       ...{ readNfo: async () => null, readBook: never, readMusic: never },
-      ...{ promoteVersions: async () => 0, logger, signal: new AbortController().signal },
+      ...{ promoteVersions: async () => 0, onModuleDone: async () => {}, logger, signal: new AbortController().signal },
     });
   }
 

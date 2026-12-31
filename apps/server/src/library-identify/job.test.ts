@@ -84,6 +84,7 @@ function depsFor(
     bookIdentify?: LibraryIdentifyDeps['bookIdentify'];
     musicIdentify?: LibraryIdentifyDeps['musicIdentify'];
     promoteVersions?: () => Promise<number>;
+    onModuleDone?: LibraryIdentifyDeps['onModuleDone'];
     readNfo?: (file: PendingFileRow) => Promise<MovieFileEvidence['nfo']>;
     readBook?: ReadBook;
     readMusic?: ReadMusic;
@@ -117,6 +118,7 @@ function depsFor(
         candidates: [],
       })),
     promoteVersions: overrides.promoteVersions ?? (async () => 0),
+    onModuleDone: overrides.onModuleDone ?? (async () => {}),
     readNfo: overrides.readNfo ?? (async () => null),
     readBook: overrides.readBook ?? (async () => ({ sidecar: null, file: null, fileStatus: 'ok' })),
     readMusic: overrides.readMusic ?? (async () => ({ tags: null })),
@@ -131,6 +133,34 @@ function depsFor(
 }
 
 describe('runLibraryIdentify', () => {
+  it('says when a module is done, also the one that the provider ended', async () => {
+    const calls: string[] = [];
+    const { store } = fakeStore([
+      fileRow('m', 'a.mkv'),
+      ...['b1', 'b2', 'b3'].map((id) => fileRow(id, `${id}.epub`, { module: 'books' })),
+      fileRow('s', 'a.flac', { module: 'music' }),
+    ]);
+    const { endedReason } = await runLibraryIdentify(
+      depsFor(store, {
+        movieIdentify: async () => {
+          calls.push('movie file');
+          return { outcome: 'linked', movieId: 'movie', created: true };
+        },
+        bookIdentify: async () => {
+          calls.push('book file');
+          return { outcome: 'waiting', reason: 'unreachable' };
+        },
+        onModuleDone: async (module) => void calls.push(`${module} done`),
+      }),
+    );
+
+    expect(endedReason).toBe('unreachable');
+    expect(calls).toEqual([
+      ...['movie file', 'movies done', 'tv done'],
+      ...['book file', 'book file', 'book file', 'books done'],
+    ]);
+  });
+
   it('stores guesses for a file that was unidentified before, once they are new (#645)', async () => {
     const guesses = [{ tmdbId: 7, movieId: null, title: 'X', year: null }];
     // Postgres gives the keys back in another order.
