@@ -6,11 +6,12 @@
  * tokens audiobookshelf users write into folder names:
  *   - `[B0015T963C]` anywhere → the ASIN;
  *   - a trailing `{Narrator}` → the narrator(s), in order;
- *   - `Vol 3`, `Book 2`, `6. Title`, `0.5 - Title`, the range `1-3` and
- *     the tail ` - Volume 3` → the series sequence, but only when the
- *     book sits in a series folder — without one the tokens stay part of
- *     the title ("101 Dalmatians" is a title that starts with a number,
- *     not volume 101);
+ *   - `Vol 3`, `Book 2` and the tail ` - Volume 3` → the series sequence,
+ *     and `6. Title`, `0.5 - Title` and the range `1-3 - Omnibus` behind
+ *     their spaced separator — only when the book sits in a series
+ *     folder: without one the tokens stay part of the title, and a
+ *     number that runs into more of itself ("11.22.63", "1-1984") is a
+ *     title, not a sequence (#404 review);
  *   - `1980 - Title`, `(1980) - Title` → the published year; a folder
  *     may carry a sequence and a year together (#404 review);
  *   - `Title - Subtitle` → the subtitle, behind a setting that is off by
@@ -86,21 +87,16 @@ const YEAR_PARENTHESISED = /^\((\d{4})\)\s*[-–.]?\s*/;
 const YEAR_PREFIX = /^(\d{4})\s*[-–.]\s*/;
 
 /**
- * A bare sequence number needs its separator: `6. Title` and `0.5 - Title`
- * are numbers, `101 Dalmatians` is a title. The digit runs carry the same
- * explicit bound as the keyword regex above.
+ * A bare sequence number needs its separator with the spaces: `6. Title`,
+ * `0.5 - Title` and the range `1-3 - Omnibus` are numbers, while
+ * `101 Dalmatians` is a title and `11.22.63`, `1-1984` and `9-1-1
+ * Emergency` carry a longer number — a version, a year, a callsign —
+ * not a sequence (#404 review). The range part keeps `1-3` one sequence
+ * value, and the digit runs carry the same explicit bound as the keyword
+ * regex above.
  */
 // eslint-disable-next-line security/detect-unsafe-regex -- bounded runs of disjoint characters; safe-regex rejects any nesting, bounded or not
-const SEQUENCE_NUMBER = /^(\d{1,3}(?:\.\d{1,3})?(?:-\d{1,3}(?:\.\d{1,3})?)?)\s*(?:[-–]\s*|\.\s*)/;
-
-/**
- * A range with no spaces around its dash (`1-3`): an omnibus edition is
- * named for what it covers, and the range is one sequence value (#404
- * review — it is the spaced form that made `3 - 11.22.63` read as the
- * number "3 - 11.22"). Checked ahead of `SEQUENCE_NUMBER`, which would
- * otherwise split a range at its dash.
- */
-const SEQUENCE_RANGE = /^(\d{1,3})-(\d{1,3})/;
+const SEQUENCE_NUMBER = /^(\d{1,3}(?:\.\d{1,3})?(?:-\d{1,3}(?:\.\d{1,3})?)?)(?: [-–] |\. )/;
 
 /**
  * The keyword number at the end, behind its separator: "Blood of the Fold
@@ -197,9 +193,9 @@ export function splitCredits(names: string): string[] {
 
 /**
  * The sequence number a folder name starts with: the keyword form, then a
- * range, then a bare number (#404). Returns the sequence and the name
- * left behind, with the separator the token stood behind cleaned away;
- * null when the name starts with none.
+ * bare number or range (#404). Returns the sequence and the name left
+ * behind, with the separator the token stood behind cleaned away; null
+ * when the name starts with none.
  */
 function takeLeadingSequence(name: string): { sequence: string; rest: string } | null {
   const keyword = SEQUENCE_KEYWORD.exec(name);
@@ -211,10 +207,6 @@ function takeLeadingSequence(name: string): { sequence: string; rest: string } |
       // a dot only at the very front.
       rest: name.slice(keyword[0].length).trim().replace(LEADING_SEPARATOR, '').trim(),
     };
-  }
-  const range = SEQUENCE_RANGE.exec(name);
-  if (range !== null) {
-    return { sequence: `${range[1] ?? ''}-${range[2] ?? ''}`, rest: name.slice(range[0].length).trim() };
   }
   const number = SEQUENCE_NUMBER.exec(name);
   if (number !== null) {

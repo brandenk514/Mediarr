@@ -96,30 +96,13 @@ function stemOf(name: string): string {
 }
 
 /**
- * The first number a file's name holds, as a number (#404 review); null
- * when the name holds none. The extension stays out of it: "Chapter 10"
- * holds the number 10, whatever the extension.
+ * Compares two file paths with every number in them as a number (#404
+ * review): "Chapter 2" plays before "Chapter 10", and "1-3" before
+ * "1-10" — the whole path compares, so the first number alone decides
+ * nothing. Paths the collator calls equal compare by their text, so the
+ * order never depends on the rows' order in the database.
  */
-function nameNumber(path: string): number | null {
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  const match = /(\d+(?:\.\d+)?)/.exec(stemOf(name));
-  if (match === null) return null;
-  const value = Number(match[1]);
-  return Number.isFinite(value) ? value : null;
-}
-
-/**
- * Compares two files by the numbers their names hold, as numbers (#404
- * review): "Chapter 2" plays before "Chapter 10". Names that hold no
- * number, or hold the same one, compare equal — the path then decides,
- * so the order never depends on the rows' order in the database.
- */
-function compareNameNumbers(a: string, b: string): number {
-  const left = nameNumber(a);
-  const right = nameNumber(b);
-  if (left === null || right === null) return 0;
-  return left === right ? 0 : left < right ? -1 : 1;
-}
+const PATH_COLLATOR = new Intl.Collator('en', { numeric: true });
 
 /** The folders above a book folder, by depth: `Author/Series/Title` and below it. */
 function foldersAbove(segments: readonly string[]): { author: string | null; series: string | null } {
@@ -170,9 +153,10 @@ function bookFolder(
   });
   const found: FoundFile[] = [];
   collectFiles(folderPath, node, null, found);
-  // The tracks play in disc order, then track number, then by the numbers
-  // their names hold, then by path (#404 review); the files that do not
-  // play follow the audio in the list, without a play order.
+  // The tracks play in disc order, then track number, then by the whole
+  // path with its numbers as numbers, then by path (#404 review); the
+  // files that do not play follow the audio in the list, without a play
+  // order.
   const audio = found.filter(({ role }) => role === 'audio');
   audio.sort((a, b) => {
     const disc = (a.discNumber ?? 0) - (b.discNumber ?? 0);
@@ -184,9 +168,9 @@ function bookFolder(
       if (b.trackNumber === null) return -1;
       const track = (a.trackNumber ?? 0) - (b.trackNumber ?? 0);
       if (track !== 0) return track;
-      // Equal track numbers ("1-01", "1-02"): on to the names' numbers.
+      // Equal track numbers ("1-01", "1-02"): on to the paths' numbers.
     }
-    const byName = compareNameNumbers(a.path, b.path);
+    const byName = PATH_COLLATOR.compare(a.path, b.path);
     if (byName !== 0) return byName;
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   });

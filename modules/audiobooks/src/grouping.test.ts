@@ -264,4 +264,20 @@ describe('groupAudiobookFiles', () => {
       'Author/Series/Book/Chapter 10.mp3',
     ]);
   });
+
+  it('orders by every number in the name, not just the first (#404 review)', () => {
+    // "Book 1 Chapter 10" and "1-10" carry their first number already:
+    // the whole path compares with its numbers as numbers, so the later
+    // numbers decide too (#404 review).
+    const chapters = one([
+      'Author/Series/Book/Book 1 Chapter 10.mp3',
+      'Author/Series/Book/Book 1 Chapter 2.mp3',
+    ]);
+    expect(chapters.files.map(({ path }) => path)).toEqual([
+      'Author/Series/Book/Book 1 Chapter 2.mp3',
+      'Author/Series/Book/Book 1 Chapter 10.mp3',
+    ]);
+    const tracks = one(['Book/1-10.mp3', 'Book/1-3.mp3']);
+    expect(tracks.files.map(({ path }) => path)).toEqual(['Book/1-3.mp3', 'Book/1-10.mp3']);
+  });
 });

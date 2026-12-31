@@ -12,15 +12,20 @@ import type { Transaction } from '../management/remove.js';
  * the module's rows. The walk is the library scanner's (#637/#661) — this
  * reads the file rows it recorded and writes the books, in place:
  *
- *   - a book is matched to its group by the files' links first — the
- *     scanner keeps file rows across moves and renames (#661), so a moved
- *     folder's files still point at their book and the book keeps its id,
- *     with the edits and the listening progress hanging off it; then by
- *     the folder path, then by the files' inodes. One book is matched to
- *     only one group in a scan (#404 review): a book a group already took
- *     is out, and the group whose files pointed at it takes the book that
- *     was in its folder before, or a new one — two folders merged by a
- *     stray file separate again;
+ *   - a book is matched to its group by the book that has no files and
+ *     sits at the group's folder path first: a stray file that merged two
+ *     folders leaves the folder's own book behind while the group's files
+ *     point at the merged one, and the links consulted first would hand
+ *     the group the merged book and leave the folder's own missing for
+ *     good (#404 review); then by the files' links — the scanner keeps
+ *     file rows across moves and renames (#661), so a moved folder's
+ *     files still point at their book and the book keeps its id, with the
+ *     edits and the listening progress hanging off it; then by the folder
+ *     path, then by the files' inodes. One book is matched to only one
+ *     group in a scan (#404 review): a book a group already took is out,
+ *     and the group whose files pointed at it takes the book that was in
+ *     its folder before, or a new one — two folders merged by a stray
+ *     file separate again;
  *   - a loose file's book stores its file's path in `path`: every loose
  *     book once had the root folder as its path, and the match by path
  *     took the first loose book there (#404 review). The path also loads
@@ -301,6 +306,16 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     // was in its folder before, or a new one.
     const candidates = existing.filter(({ row }) => !claimed.has(row.id));
 
+    // The book that was in this group's folder, ahead of the files'
+    // links: a book with no files sits at its path — a stray file that
+    // merged two folders and is gone again leaves the folder's own book
+    // behind while the group's files point at the merged one (#404
+    // review). The links consulted first would hand the group the merged
+    // book that won, and the folder's own book would stay missing for
+    // good. The "no files" condition matters: a renamed folder still has
+    // to be found by its links.
+    let book = candidates.find(({ row, files }) => files.length === 0 && row.path === absPath);
+
     // The files' current book: the scanner keeps rows across moves (#661),
     // so a renamed folder's files still point at their book.
     const linkedIds = [
@@ -312,27 +327,28 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     ];
     // One book, or the book holding the most of the group's files; the
     // oldest book breaks a tie, the load order's rule.
-    let book: ExistingBook | undefined;
-    if (linkedIds.length === 1) {
-      book = candidates.find(({ row }) => row.id === linkedIds[0]);
-    } else if (linkedIds.length > 1) {
-      const counts = new Map<string, number>();
-      for (const id of fileIds) {
-        const bookId = fileBook.get(id);
-        if (bookId !== undefined && !claimed.has(bookId)) {
-          counts.set(bookId, (counts.get(bookId) ?? 0) + 1);
+    if (book === undefined) {
+      if (linkedIds.length === 1) {
+        book = candidates.find(({ row }) => row.id === linkedIds[0]);
+      } else if (linkedIds.length > 1) {
+        const counts = new Map<string, number>();
+        for (const id of fileIds) {
+          const bookId = fileBook.get(id);
+          if (bookId !== undefined && !claimed.has(bookId)) {
+            counts.set(bookId, (counts.get(bookId) ?? 0) + 1);
+          }
         }
-      }
-      let bestId: string | undefined;
-      let bestCount = 0;
-      for (const candidate of candidates) {
-        const count = counts.get(candidate.row.id) ?? 0;
-        if (count > bestCount) {
-          bestCount = count;
-          bestId = candidate.row.id;
+        let bestId: string | undefined;
+        let bestCount = 0;
+        for (const candidate of candidates) {
+          const count = counts.get(candidate.row.id) ?? 0;
+          if (count > bestCount) {
+            bestCount = count;
+            bestId = candidate.row.id;
+          }
         }
+        book = candidates.find(({ row }) => row.id === bestId);
       }
-      book = candidates.find(({ row }) => row.id === bestId);
     }
     // The folder path, for a book whose files left no links. Every group
     // sits at its own path — a loose file's book at its file's — so the

@@ -151,10 +151,12 @@ describe('parseAudiobookName', () => {
   });
 
   it('reads a range and a trailing keyword number (#404 review)', () => {
-    // A range carries no spaces around its dash, and is one sequence value.
-    expect(parseAudiobookName('1-3 Title', IN_SERIES)).toMatchObject({
+    // A range carries no spaces around its dash, and is one sequence
+    // value — behind its spaced separator, like a bare number (#404
+    // review).
+    expect(parseAudiobookName('1-3 - Omnibus', IN_SERIES)).toMatchObject({
       sequence: '1-3',
-      title: 'Title',
+      title: 'Omnibus',
     });
     expect(parseAudiobookName('Vol 1-3 Title', IN_SERIES)).toMatchObject({
       sequence: '1-3',
@@ -164,6 +166,30 @@ describe('parseAudiobookName', () => {
     expect(parseAudiobookName('Blood of the Fold - Volume 3', IN_SERIES)).toMatchObject({
       sequence: '3',
       title: 'Blood of the Fold',
+    });
+  });
+
+  it('keeps a number that runs into more of itself as the title (#404 review)', () => {
+    // "11.22.63", "1-1984" and "9-1-1 Emergency" carry a longer number —
+    // a version, a year, a callsign — not a sequence: a number or range
+    // without a keyword counts only behind " - " or ". ", with the space
+    // (#404 review).
+    expect(parseAudiobookName('11.22.63', IN_SERIES)).toMatchObject({
+      sequence: null,
+      title: '11.22.63',
+    });
+    expect(parseAudiobookName('1-1984', IN_SERIES)).toMatchObject({
+      sequence: null,
+      title: '1-1984',
+    });
+    expect(parseAudiobookName('9-1-1 Emergency', IN_SERIES)).toMatchObject({
+      sequence: null,
+      title: '9-1-1 Emergency',
+    });
+    // A range whose separator lacks the spaces stays a title too.
+    expect(parseAudiobookName('1-3 Title', IN_SERIES)).toMatchObject({
+      sequence: null,
+      title: '1-3 Title',
     });
   });
 

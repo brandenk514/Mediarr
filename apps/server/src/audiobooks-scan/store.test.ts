@@ -503,6 +503,58 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
     });
   });
 
+  it('gives each folder its own book back when a stray file merges and separates again (#404 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/stray-merge');
+    await file(folder.id, 'A/B1/01 - One.mp3');
+    await file(folder.id, 'A/B2/01 - One.mp3');
+    await file(folder.id, 'A/B2/02 - Two.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ books: 2, booksAdded: 2 });
+    const books = await booksOf(folder.id);
+    const bookB1 = books.find(({ path }) => path === '/media/stray-merge/A/B1')!;
+    const bookB2 = books.find(({ path }) => path === '/media/stray-merge/A/B2')!;
+
+    // The stray file in A makes the whole of A one book: the folder holds
+    // audio itself, so B1 and B2 are no books of their own anymore, and
+    // the book holding the most files wins the merge (#404 review) —
+    // B1's book is left with no files, at its path.
+    const stray = await file(folder.id, 'A/x.mp3');
+    const merged = await store.scanRootFolder(folder.id, OFF);
+    expect(merged).toMatchObject({ books: 1, booksAdded: 0, booksMarkedMissing: 1 });
+
+    // The stray file goes away: the folders separate again, and each
+    // folder takes back the book that was in it — by its path, ahead of
+    // the files' links, which point at the merged book (#404 review).
+    await db.delete(libraryFiles).where(eq(libraryFiles.id, stray.id));
+    const split = await store.scanRootFolder(folder.id, OFF);
+    expect(split).toMatchObject({ books: 2, booksAdded: 0, booksMarkedMissing: 0 });
+    const after = await booksOf(folder.id);
+    expect(after).toHaveLength(2);
+    const b1Book = after.find(({ path }) => path === '/media/stray-merge/A/B1')!;
+    const b2Book = after.find(({ path }) => path === '/media/stray-merge/A/B2')!;
+    // Both original ids, on their own paths — the edits and the listening
+    // progress hang off them, not off the merged book's.
+    expect(b1Book.id).toBe(bookB1.id);
+    expect(b2Book.id).toBe(bookB2.id);
+    expect(after.every(({ missingSince }) => missingSince === null)).toBe(true);
+
+    // A later scan of the settled library writes nothing.
+    const settled = await store.scanRootFolder(folder.id, OFF);
+    expect(settled).toMatchObject({
+      books: 2,
+      booksAdded: 0,
+      booksUpdated: 0,
+      filesAdded: 0,
+      filesUpdated: 0,
+      linksRewritten: 0,
+      booksMarkedMissing: 0,
+      booksRestored: 0,
+    });
+  });
+
   it('keeps the books when the root folder is removed and added again (#404 review)', async () => {
     const { db } = database;
     const store = createAudiobookScanStore(db);
