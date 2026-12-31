@@ -55,7 +55,7 @@ export const definition1337x: ScraperDefinition = {
   },
   // The site's own category-search slugs — capitalized, as the page's
   // category filter emits them. Books maps none: the empty-category URL
-  // answers a healthy empty page (verified). Games joins when M15 ships.
+  // answers a healthy empty page (verified).
   categories: { tv: 'TV', movies: 'Movies', music: 'Music' },
   // Two pages: the site answers 20–40 rows per page depending on the
   // search shape, and every page is a solver round-trip when the solver

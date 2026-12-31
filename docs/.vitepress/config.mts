@@ -23,6 +23,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Getting started', link: '/getting-started' },
+          { text: 'Tour of the interface', link: '/interface' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'Library statistics', link: '/statistics' },
           { text: 'Agent access (MCP)', link: '/mcp' },
@@ -53,6 +54,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Getting started', link: '/getting-started' },
+          { text: 'Tour of the interface', link: '/interface' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'Library statistics', link: '/statistics' },
           { text: 'Agent access (MCP)', link: '/mcp' },
