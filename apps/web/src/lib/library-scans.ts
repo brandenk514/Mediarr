@@ -122,6 +122,8 @@ export function lossText(
       return t('settings.infrastructure.folders.loss.music', { missing, count, path });
     case 'books':
       return t('settings.infrastructure.folders.loss.books', { missing, count, path });
+    case 'audiobooks':
+      return t('settings.infrastructure.folders.loss.audiobooks', { missing, count, path });
   }
 }
 
@@ -136,6 +138,8 @@ export function outOfReachText(t: TFunction, module: RootFolderModule): string {
       return t('settings.infrastructure.folders.outOfReach.music');
     case 'books':
       return t('settings.infrastructure.folders.outOfReach.books');
+    case 'audiobooks':
+      return t('settings.infrastructure.folders.outOfReach.audiobooks');
   }
 }
 

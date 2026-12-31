@@ -1387,6 +1387,8 @@
         },
         "loading": "Loading the media folders…",
         "loss": {
+          "audiobooks_one": "{{missing}} of {{count}} audiobook file is gone from {{path}}",
+          "audiobooks_other": "{{missing}} of {{count}} audiobook files are gone from {{path}}",
           "books_one": "{{missing}} of {{count}} book file is gone from {{path}}",
           "books_other": "{{missing}} of {{count}} book files are gone from {{path}}",
           "confirm": "They are really gone",
@@ -1401,6 +1403,7 @@
         },
         "module": "Media type",
         "outOfReach": {
+          "audiobooks": "Its audiobooks stay in your library, but they can’t play until the folder is back.",
           "books": "Its books stay in your library, but they can’t be opened until the folder is back.",
           "movies": "Its movies stay in your library, but they can’t play until the folder is back.",
           "music": "Its music stays in your library, but it can’t play until the folder is back.",
