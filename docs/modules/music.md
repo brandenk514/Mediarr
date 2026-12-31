@@ -38,8 +38,8 @@ artist → album → track database on top, with metadata from MusicBrainz.
   when present).
 - A **daily** job looks up release dates, for albums that have none or whose date is
   recent or still to come, and the MusicBrainz ids of albums without one. It asks
-  once a second, so it can take hours in a large library. Titles and other
-  details are not refreshed.
+  once a second, so it can take hours in a large library. New albums that a scan
+  finds are looked up right after it. Titles and other details are not refreshed.
 
 ## Quality profiles
 

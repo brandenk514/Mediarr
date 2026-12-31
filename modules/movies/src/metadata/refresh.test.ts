@@ -395,3 +395,33 @@ describe('runMovieMetadataRefresh — release dates (#519)', () => {
     });
   });
 });
+
+describe('runMovieMetadataRefresh — the movies that a scan has just found', () => {
+  const movies = ['a', 'b', 'c', 'd', 'e'].map((id, index) => movieRow({ id, tmdbId: index }));
+
+  it('stops after three movies in a row without an answer, and says why', async () => {
+    const getMovie = vi.fn().mockRejectedValue(new MovieMetadataError('upstream'));
+    const summary = await runMovieMetadataRefresh(fakeStore({ movies }), fakeProvider(getMovie), {
+      withoutDetails: true,
+    });
+    expect(getMovie).toHaveBeenCalledTimes(3);
+    expect(summary).toMatchObject({ moviesScanned: 3, unansweredReason: 'upstream' });
+  });
+
+  it('says so for a single movie as well, but not when TMDB does not know it', async () => {
+    const run = (reason: 'timeout' | 'invalid_response') =>
+      runMovieMetadataRefresh(
+        fakeStore({ movies: [movieRow()] }),
+        fakeProvider(async () => Promise.reject(new MovieMetadataError(reason))),
+        { withoutDetails: true },
+      );
+    expect((await run('timeout')).unansweredReason).toBe('timeout');
+    expect(await run('invalid_response')).not.toHaveProperty('unansweredReason');
+  });
+
+  it('does not end the full run', async () => {
+    const getMovie = vi.fn().mockRejectedValue(new MovieMetadataError('timeout'));
+    await runMovieMetadataRefresh(fakeStore({ movies }), fakeProvider(getMovie));
+    expect(getMovie).toHaveBeenCalledTimes(5);
+  });
+});

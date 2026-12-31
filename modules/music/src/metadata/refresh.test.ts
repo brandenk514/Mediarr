@@ -48,6 +48,7 @@ function fakeStore(state: Partial<FakeState> = {}): MusicRefreshStore & { state:
   };
   const store: MusicRefreshStore & { state: FakeState } = {
     state: full,
+    listAddedAlbums: vi.fn(async () => []),
     listAlbumsWithReleaseGroup: vi.fn(async () => full.albums),
     updateAlbumReleaseDate: vi.fn(
       async (albumId: string, releaseGroupId: string, values: AlbumReleaseDateValues) => {
@@ -247,14 +248,14 @@ describe("runMusicMetadataRefresh — the review's run-shape rules (#596)", () =
       cutoffDay: '2026-12-01',
     });
 
-    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith('2026-12-01');
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith('2026-12-01', undefined);
   });
 
   it('asks for every album when there is no cutoff — the full sweep', async () => {
     const store = fakeStore();
     await runMusicMetadataRefresh(store, fakeProvider(async () => meta()));
 
-    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith(undefined);
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith(undefined, undefined);
   });
 
   it('stops the run after three provider-down answers in a row, skipping the rest', async () => {
@@ -627,5 +628,31 @@ describe('runMusicReleaseGroupBackfill — #714 review', () => {
     // A retry on the same day goes over the same albums; the full refresh over all.
     expect(await searched(new Date('2026-12-30T20:00Z'))).toEqual(days[0]);
     expect(await searched()).toHaveLength(unmatched.length);
+  });
+});
+
+describe('the runs over new albums', () => {
+  it('ask the store for these albums alone', async () => {
+    const store = fakeStore();
+    const options = { albumIds: ['a', 'b'] };
+    await runMusicReleaseGroupBackfill(store, fakeProvider(async () => null), options);
+    await runMusicMetadataRefresh(store, fakeProvider(async () => null), options);
+    expect(store.listAlbumsWithoutReleaseGroup).toHaveBeenCalledWith(['a', 'b']);
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith(undefined, ['a', 'b']);
+  });
+
+  it('say when not one album got an answer, however few they were', async () => {
+    const down = async () => Promise.reject(new MusicMetadataError('unreachable'));
+    const provider = fakeProvider(down, down);
+    const unmatched = [{ id: 'a', title: 'A', artistName: 'B', year: null }];
+    const store = fakeStore({ albums: [albumRow()], unmatched });
+    expect((await runMusicReleaseGroupBackfill(store, provider)).unansweredReason).toBe('unreachable');
+    expect((await runMusicMetadataRefresh(store, provider)).unansweredReason).toBe('unreachable');
+
+    const getAlbum = vi.fn().mockResolvedValueOnce(meta()).mockImplementation(down);
+    const two = fakeStore({ albums: [albumRow(), albumRow({ id: 'album-2' })] });
+    expect(await runMusicMetadataRefresh(two, fakeProvider(getAlbum))).not.toHaveProperty(
+      'unansweredReason',
+    );
   });
 });

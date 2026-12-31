@@ -47,7 +47,11 @@ describe('createTvMetadataRefreshTrigger', () => {
     expect(enqueueJob).toHaveBeenCalledWith(
       JOB_NAMES.tvMetadataRefresh,
       {},
-      { jobId: 'tv-metadata-refresh', removeOnComplete: true, removeOnFail: true },
+      {
+        deduplication: { id: 'tv-metadata-refresh' },
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
     );
   });
 });

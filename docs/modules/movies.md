@@ -64,9 +64,8 @@ connection. It is remembered for the device.
 - **Replace match**, in the Manage tab, gives a movie another TMDB entry when it was
   matched to the wrong one. It is called **Identify** while there is no match.
 - Details, pictures and release dates are refreshed **every day** when a TMDB key is
-  configured. A movie that a scan just added shows its title only until then. To
-  get the rest at once, press **Refresh details** next to Movies under
-  **Settings → Activity**.
+  configured, or at once with **Refresh details** next to Movies under
+  **Settings → Activity**. New movies that a scan finds get theirs right after it.
 
 ## Quality profiles
 

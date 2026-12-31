@@ -51,6 +51,7 @@ export {
 } from './metadata/refresh.js';
 export {
   createMusicRefreshStore,
+  type AddedAlbumsCursor,
   type AlbumReleaseDateValues,
   type MusicRefreshRow,
   type MusicRefreshStore,

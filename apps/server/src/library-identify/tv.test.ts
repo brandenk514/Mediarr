@@ -179,6 +179,7 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
       bookIdentify: () => Promise.reject(new Error('no books here')),
       musicIdentify: () => Promise.reject(new Error('no music here')),
       promoteVersions: async () => 0,
+      onModuleDone: async () => {},
       readNfo: async () => null,
       readBook: async () => ({ sidecar: null, file: null, fileStatus: 'ok' }),
       readMusic: async () => ({ tags: null }),
