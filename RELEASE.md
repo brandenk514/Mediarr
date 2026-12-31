@@ -98,7 +98,7 @@ can contain tables and columns the older code has never seen. Take the
 backup first — it is the rollback.
 
 **The upgrade path is tested, not assumed.** On every pull request, CI's
-`upgrade-path` job builds the latest release tag's schema with that tag's own
+`upgrade-path` job builds the latest stable release tag's schema with that tag's own
 migrator, upgrades it with the current code, and boots the server against the
 result: the health endpoint, an admin login round-trip through the migrated
 schema, and the migration journal are all checked (issue #55).

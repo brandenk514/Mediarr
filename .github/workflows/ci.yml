@@ -94,7 +94,7 @@ jobs:
 
   # Upgrade-path guard (issue #55): the clean-database step above proves the
   # schema builds from nothing; this proves an EXISTING install survives an
-  # upgrade. The database is first brought to the latest release tag's schema
+  # upgrade. The database is first brought to the latest stable tag's schema
   # with that tag's own migrator, then the current code migrates it forward on
   # startup and the server must come up healthy against the result.
   upgrade-path:
@@ -127,12 +127,14 @@ jobs:
         with:
           # Full history so the previous release tag can be checked out below.
           fetch-depth: 0
-      - name: Resolve the latest release tag
+      - name: Resolve the latest stable release tag
         id: prev-tag
         run: |
-          tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | head -n 1)
+          # Stable tags only: most installs come from one, and a pre-release
+          # sorts above its own final release here (v0.11.0-beta > v0.11.0).
+          tag=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
           if [ -z "$tag" ]; then
-            echo "::error::No v* release tag found — cannot build the N-1 database"
+            echo "::error::No stable v* release tag found — cannot build the N-1 database"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -216,8 +218,15 @@ jobs:
           # pg_dump wrote the file directly: no manifest, so the command had
           # to read the version from the archive itself — and an older
           # archive must report that pending migrations apply (#569 review).
-          if ! grep -q 'pending migrations apply' <<< "$out"; then
-            echo "::error::The manifest-less dump did not report its older schema"
+          # Right after a release there is no newer migration yet, and the
+          # command must say that the schemas match instead.
+          if [ "$N1_COUNT" -lt "$(find packages/db/drizzle -maxdepth 1 -name '*.sql' | wc -l)" ]; then
+            expected='pending migrations apply'
+          else
+            expected="the backup matches this version's schema"
+          fi
+          if ! grep -qF "$expected" <<< "$out"; then
+            echo "::error::The manifest-less dump did not report: $expected"
             exit 1
           fi
           schema=$(psql postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore -tAc 'select count(*) from drizzle.__drizzle_migrations')

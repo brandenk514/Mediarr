@@ -25,7 +25,7 @@ traffic**. That startup migration is the only supported upgrade mechanism —
 there is no separate `migrate` step to run.
 
 The upgrade path is tested, not assumed: CI's `upgrade-path` job builds the
-latest release tag's schema with that tag's own migrator on every pull
+latest stable release tag's schema with that tag's own migrator on every pull
 request, upgrades it with the current code, boots the server against the
 result, and verifies the health endpoint, an admin login round-trip, and the
 migration journal.
