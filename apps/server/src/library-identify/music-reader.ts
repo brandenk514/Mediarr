@@ -31,7 +31,7 @@ export interface MusicReadResult {
   tags: MusicFileTags | null;
 }
 
-export type ReadMusic = (file: Pick<PendingFileRow, 'id'>) => Promise<MusicReadResult>;
+export type ReadMusic = (file: PendingFileRow) => Promise<MusicReadResult>;
 
 /** A damaged file that changed this recently may still be copied. */
 const SETTLED_AFTER_MS = 15 * 60 * 1000;
@@ -44,7 +44,7 @@ export function createMusicReader({
   fileReader: Pick<FileReader, 'details'>;
   store: Pick<FileDetailsStore, 'file'>;
   now?: () => Date;
-}): ReadMusic {
+}): (file: Pick<PendingFileRow, 'id'>) => Promise<MusicReadResult> {
   /**
    * Whether the file has stayed as it is: the error is stored about the version
    * that the last scan saw, and that version is not brand new.

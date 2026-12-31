@@ -99,7 +99,7 @@ function depsFor(
         outcome: 'waiting',
         reason: 'invalid_response',
       })),
-    tvIdentify: overrides.tvIdentify ?? (async () => ({ outcome: 'version' })),
+    tvIdentify: overrides.tvIdentify ?? (async () => ({ outcome: 'version', seriesId: 'series' })),
     bookIdentify:
       overrides.bookIdentify ??
       (async (): Promise<BookIdentifyOutcome> => ({
