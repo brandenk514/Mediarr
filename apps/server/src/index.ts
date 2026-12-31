@@ -1071,6 +1071,7 @@ async function main(): Promise<void> {
     rootFolderMonitor,
     libraryScanTrigger: libraryScans.trigger,
     libraryScanControl: libraryScans.control,
+    startLibraryIdentify: libraryIdentify.start,
     libraryWatcher,
     syncLibraryScanSettings,
     fsGate,

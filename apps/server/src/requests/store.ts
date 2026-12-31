@@ -156,7 +156,7 @@ export interface MediaRequestStore {
 type StoredRequest = typeof mediaRequests.$inferSelect;
 
 /** Where each module keeps its titles. */
-const LIBRARY = {
+export const LIBRARY = {
   movies: {
     table: movies,
     providerId: sql<string>`${movies.tmdbId}::text`,
@@ -199,7 +199,7 @@ const CREATORS = {
   },
 };
 
-const creatorsOf = (module: MediaRequestModule) =>
+export const creatorsOf = (module: MediaRequestModule) =>
   module === 'music' || module === 'books' ? CREATORS[module] : null;
 
 /** The id of the title in the library, if it is there. */
@@ -249,9 +249,9 @@ async function removeAdded(tx: Transaction, request: StoredRequest): Promise<Und
  * Removes the artist or author that an approval added, once the library has
  * nothing else of theirs. Until then, Undo of the other requests does it.
  */
-async function removeAddedCreator(
+export async function removeAddedCreator(
   tx: Transaction,
-  { module, addedCreatorId: id }: StoredRequest,
+  { module, addedCreatorId: id }: Pick<StoredRequest, 'module' | 'addedCreatorId'>,
 ): Promise<void> {
   const creators = creatorsOf(module);
   if (creators === null || id === null) return;

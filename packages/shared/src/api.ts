@@ -5227,3 +5227,127 @@ export const WATCHLIST_REMOVE_RESPONSE = z.object({
   undoId: z.string().nullable(),
 });
 export type WatchlistRemoveResponse = z.infer<typeof WATCHLIST_REMOVE_RESPONSE>;
+
+/** Which files the "Unmatched files" page shows (#645): one media type's, or the ignored ones of all. */
+export const UNMATCHED_LIST = z.enum([...ROOT_FOLDER_MODULE.options, 'ignored']);
+export type UnmatchedList = z.infer<typeof UNMATCHED_LIST>;
+export const UNMATCHED_LIST_QUERY = z.object({ list: UNMATCHED_LIST });
+
+/** The most files that one list has, and that can be ignored at once. */
+export const UNMATCHED_LIST_LIMIT = 20_000;
+/** The most files that can be matched to a title at once. */
+export const UNMATCHED_MATCH_LIMIT = 2000;
+
+/** One file, or the files of one series or album folder. */
+export const UNMATCHED_ENTRY = z.object({
+  module: ROOT_FOLDER_MODULE,
+  fileIds: z.array(z.string()),
+  /** The name of the folder, or of a single file. */
+  name: z.string(),
+  /** The folder on the server. */
+  path: z.string(),
+  /** The names of the first few files. */
+  fileNames: z.array(z.string()),
+  /** Null for a file that was ignored before Mediarr looked at it. */
+  reason: LIBRARY_FILE_REASON.nullable(),
+});
+export type UnmatchedEntry = z.infer<typeof UNMATCHED_ENTRY>;
+
+export const UNMATCHED_LIST_DTO = z.object({
+  /** How many files each list has. */
+  counts: z.record(UNMATCHED_LIST, z.number()),
+  entries: z.array(UNMATCHED_ENTRY),
+});
+export type UnmatchedListDto = z.infer<typeof UNMATCHED_LIST_DTO>;
+
+const FILE_IDS = z.array(z.string().uuid()).min(1);
+
+/** A title that files can be matched to: the library's, or one that the match would add to it. */
+export const TITLE_CHOICE = z.object({
+  /** The id in the library; null when it is not there yet. */
+  titleId: z.string().nullable(),
+  /** The id at TMDB, MusicBrainz or OpenLibrary. */
+  providerId: z.string().nullable(),
+  title: z.string(),
+  year: z.number().nullable(),
+  /** The artist or the author. */
+  creator: z.string().nullable(),
+  posterUrl: z.string().nullable(),
+  /** For series: how many seasons there are, without the specials. */
+  seasons: z.number().nullable(),
+  /** For series: how many of the files have a number that it has an episode for. */
+  episodesFit: z.object({ fit: z.number(), of: z.number() }).nullable(),
+});
+export type TitleChoice = z.infer<typeof TITLE_CHOICE>;
+
+export const TITLE_GUESSES_REQUEST = z.object({
+  module: ROOT_FOLDER_MODULE,
+  fileIds: FILE_IDS.max(UNMATCHED_MATCH_LIMIT),
+});
+export const TITLE_SEARCH_REQUEST = TITLE_GUESSES_REQUEST.extend({
+  query: z.string().trim().min(1).max(300),
+});
+export const TITLE_CHOICES_DTO = z.object({
+  titles: z.array(TITLE_CHOICE),
+  /** Why the provider was not asked or did not answer; the library's own titles are there anyway. */
+  providerError: z.string().nullable(),
+});
+export type TitleChoicesDto = z.infer<typeof TITLE_CHOICES_DTO>;
+
+export const MATCH_FILES_REQUEST = z.object({
+  module: ROOT_FOLDER_MODULE,
+  fileIds: FILE_IDS.max(UNMATCHED_MATCH_LIMIT),
+  title: z.union([
+    z.object({ titleId: z.string().uuid() }),
+    z.object({ providerId: z.string().min(1).max(100), year: z.number().int().nullable() }),
+  ]),
+  /** For one TV file whose name does not say which episode it is. */
+  episode: z
+    .object({
+      season: z.number().int().min(0).max(9999),
+      episode: z.number().int().min(0).max(99_999),
+    })
+    .nullable(),
+});
+export type MatchFilesRequest = z.infer<typeof MATCH_FILES_REQUEST>;
+
+export const MATCH_FILES_RESPONSE = z.object({
+  titleId: z.string(),
+  title: z.string(),
+  /** The files that changed, for Undo. */
+  fileIds: z.array(z.string()),
+  /** How many of them belong to the series now, but to no episode: they stay on the list. */
+  withoutEpisode: z.number(),
+  /** The titles that lost their last file, so that Mediarr no longer looks for them. */
+  stoppedMonitoring: z.array(z.string()),
+});
+export type MatchFilesResponse = z.infer<typeof MATCH_FILES_RESPONSE>;
+
+export const FILE_IDS_REQUEST = z.object({ fileIds: FILE_IDS.max(UNMATCHED_LIST_LIMIT) });
+
+/** Which title the "Files" of a Manage tab are about. */
+export const TITLE_FILES_QUERY = z.object({
+  module: ROOT_FOLDER_MODULE,
+  titleId: z.string().uuid(),
+});
+export type TitleFilesQuery = z.infer<typeof TITLE_FILES_QUERY>;
+
+export const TITLE_FILE = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** The whole path on the server. */
+  path: z.string(),
+  size: z.number(),
+  /** What the file's name says; null when it says nothing. */
+  quality: z.union([QUALITY, MUSIC_FILE_QUALITY, BOOK_FILE_QUALITY]).nullable(),
+  /**
+   * `default` and `other` where the title has several versions of the same
+   * thing; `no_episode` for one that belongs to the series, but to no episode.
+   */
+  role: z.enum(['default', 'other', 'no_episode']).nullable(),
+  /** Whether the last scan did not find it. */
+  isMissing: z.boolean(),
+});
+export type TitleFile = z.infer<typeof TITLE_FILE>;
+export const TITLE_FILES_DTO = z.object({ files: z.array(TITLE_FILE) });
+export type TitleFilesDto = z.infer<typeof TITLE_FILES_DTO>;

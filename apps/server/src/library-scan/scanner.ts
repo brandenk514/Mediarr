@@ -157,7 +157,7 @@ function factsOf(
   // Links made by an identification, and an admin's choice to ignore, stay,
   // unless the file now belongs to another module.
   if (row?.state === 'ignored' || (row?.state === 'identified' && row.module === facts.module)) {
-    return { ...facts, state: row.state, reason: null };
+    return { ...facts, state: row.state, reason: row.reason as LibraryFileFacts['reason'] };
   }
   if (!file.validName) return { ...facts, state: 'unidentified', reason: 'name_not_utf8' };
   if (row?.state === 'unidentified' && !retry && row.module === facts.module) {

@@ -7,6 +7,7 @@ import type {
   LibraryFileState,
   RootFolderModule,
 } from '@mediarr/shared';
+import { parseChoice, type StoredChoice } from './choice.js';
 
 const { libraryFiles, musicTracks, rootFolders, tvEpisodes } = schema;
 
@@ -35,6 +36,8 @@ export interface PendingFileRow {
   state: LibraryFileState;
   reason: string | null;
   firstSeenAt: Date;
+  /** The title a person chose for it (#645); null when Mediarr decides. */
+  chosen: { titleId: string; episode: StoredChoice['episode'] } | null;
 }
 
 export interface LibraryIdentifyStore {
@@ -80,6 +83,15 @@ export interface LibraryIdentifyStore {
     state: Extract<LibraryFileState, 'identified' | 'unidentified'>,
     reason: LibraryFileReason | null,
     candidates: LibraryFileCandidates | null,
+    settled: {
+      /** The title it was identified as; null for none. */
+      titleId: string | null;
+      /**
+       * The choice that the decision was made with. One that a person made
+       * meanwhile stays, and one whose title is gone from the library ends.
+       */
+      chosen: PendingFileRow['chosen'];
+    },
   ): Promise<void>;
 }
 
@@ -132,7 +144,7 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
               gt(libraryFiles.rootFolderId, after.rootFolderId),
               and(eq(libraryFiles.rootFolderId, after.rootFolderId), gt(libraryFiles.path, after.path)),
             );
-      return db
+      const rows = await db
         .select({
           id: libraryFiles.id,
           rootFolderId: libraryFiles.rootFolderId,
@@ -142,6 +154,8 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
           state: libraryFiles.state,
           reason: libraryFiles.reason,
           firstSeenAt: libraryFiles.firstSeenAt,
+          titleId: libraryFiles.titleId,
+          choice: libraryFiles.choice,
         })
         .from(libraryFiles)
         .innerJoin(rootFolders, eq(rootFolders.id, libraryFiles.rootFolderId))
@@ -155,6 +169,13 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
         )
         .orderBy(asc(libraryFiles.rootFolderId), asc(libraryFiles.path))
         .limit(limit);
+      return rows.map(({ titleId, choice, ...row }) => {
+        const stored = parseChoice(choice);
+        return {
+          ...row,
+          chosen: titleId !== null && stored !== null ? { titleId, episode: stored.episode } : null,
+        };
+      });
     },
 
     async isAloneInFolder({ id, rootFolderId, path }) {
@@ -213,11 +234,20 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
       return siblings.every((sibling) => bookFileStem(sibling.path) === stem);
     },
 
-    async setFileState(id, state, reason, candidates) {
+    async setFileState(id, state, reason, candidates, { titleId, chosen }) {
       await db
         .update(libraryFiles)
-        .set({ state, reason, candidates })
-        .where(and(eq(libraryFiles.id, id), sql`${libraryFiles.state} <> 'ignored'`));
+        .set({
+          ...{ state, reason, candidates, titleId },
+          ...(chosen !== null && chosen.titleId !== titleId && { choice: null }),
+        })
+        .where(
+          and(
+            eq(libraryFiles.id, id),
+            ne(libraryFiles.state, 'ignored'),
+            chosen === null ? isNull(libraryFiles.choice) : eq(libraryFiles.titleId, chosen.titleId),
+          ),
+        );
     },
   };
 }

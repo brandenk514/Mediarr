@@ -158,6 +158,11 @@ export interface AddWorkInput {
   /** The ids for the library rows that this call creates, as `newId` above. */
   newId: string;
   newCreatorId: string;
+  /**
+   * The files of the title are there already (#645), so it does not matter
+   * whether anything looks for the titles of its artist or author.
+   */
+  hasFiles?: boolean;
 }
 
 export interface AddRequestedBookInput extends AddWorkInput {
@@ -749,7 +754,11 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       }
     }
     const authorId = trackedAuthor.id;
-    if (request !== undefined && !(await deps.booksAddStore.isAuthorMonitored(authorId))) {
+    if (
+      request !== undefined &&
+      !request.hasFiles &&
+      !(await deps.booksAddStore.isAuthorMonitored(authorId))
+    ) {
       return { status: 'creator_not_monitored' };
     }
     // The work's own record hardly ever has a year; the search index does.
@@ -1084,7 +1093,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
 
     addBook: (input) => addBook(input),
 
-    async addRequestedAlbum({ providerId, newId, newCreatorId }) {
+    async addRequestedAlbum({ providerId, newId, newCreatorId, hasFiles = false }) {
       const album = await deps.musicMetadataProvider.findAlbum(providerId);
       const [first] = album.artists;
       if (first === undefined) {
@@ -1106,7 +1115,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         artist = resolved;
       }
       const creatorId = artist.id;
-      if (!(await deps.musicAddStore.isArtistMonitored(creatorId))) {
+      if (!hasFiles && !(await deps.musicAddStore.isArtistMonitored(creatorId))) {
         return { status: 'creator_not_monitored' };
       }
       const tracked = (id: string): AddWorkOutcome => ({

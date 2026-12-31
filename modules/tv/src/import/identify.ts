@@ -66,13 +66,21 @@ export interface TvLibraryFile {
   path: string;
   state: LibraryFileState;
   firstSeenAt: Date;
+  /** What a person chose for the file (#645); it outranks every rule here. */
+  choice?: TvFileChoice | null;
+}
+
+export interface TvFileChoice {
+  seriesId: string;
+  /** For a file whose name does not say which episode it is; null to go by the name. */
+  episode: { season: number; episode: number } | null;
 }
 
 export type TvIdentifyOutcome =
   /** `created`: the series is new. */
-  | { outcome: 'linked'; created: boolean }
+  | { outcome: 'linked'; seriesId: string; created: boolean }
   /** Every episode in it has a better file, or one of its own. */
-  | { outcome: 'version' }
+  | { outcome: 'version'; seriesId: string }
   | {
       outcome: 'unidentified';
       reason: Extract<LibraryFileReason, 'no_clear_match' | 'no_episode_number'>;
@@ -137,6 +145,33 @@ async function ask<T>(question: Promise<T>): Promise<T | null> {
     if (error.reason === 'not_found') return null;
     throw new ProviderWait(error.reason);
   }
+}
+
+/**
+ * What the files of one series in a folder have in common, for a list that shows
+ * them as one (#645); the same for the files that are decided together.
+ */
+export function seriesUnitOf(
+  path: string,
+  parseIds: TvIdentifyDeps['parseIds'],
+): { key: string; folder: string | null; name: string | null } {
+  const { key, folder, folderName, name } = unitOf(path, parseIds);
+  return {
+    key: `${folder ?? ''}\0${key}`,
+    folder: folderName === null ? null : folder,
+    name: folderName ?? name?.written ?? null,
+  };
+}
+
+/**
+ * The season and episodes that a file's name says outright; null for a name with
+ * a date, or a number without a season. For showing how well a series fits (#645).
+ */
+export function numberedEpisodesOf(path: string): { season: number; episodes: number[] } | null {
+  const numbering = readNumbering(path, fileSeriesName(path));
+  if (numbering === null || numbering.kind === 'date') return null;
+  const season = numbering.season ?? placeOf(path).season;
+  return season === null ? null : { season, episodes: numbering.episodes };
 }
 
 function yearOf(date: Date | null): number | null {
@@ -580,6 +615,13 @@ export function createTvIdentifier({
     }
   }
 
+  /** Null when nobody chose, or the series is not in the library any more. */
+  async function chosenSeries({ choice }: TvLibraryFile): Promise<Series | null> {
+    if (!choice) return null;
+    const row = (await store.listSeries()).find(({ id }) => id === choice.seriesId);
+    return row === undefined ? null : toSeries(row);
+  }
+
   async function identify(file: TvLibraryFile): Promise<TvIdentifyOutcome> {
     const existing = await store.episodesOfFile({
       fileId: file.id,
@@ -591,24 +633,32 @@ export function createTvIdentifier({
         await store.linkEpisodeFile(linkOf(file, row.seasonId, row.episodeNumber, row));
       }
       await fillIn(file, existing);
-      return { outcome: 'linked', created: false };
+      return { outcome: 'linked', seriesId: existing[0]!.seriesId, created: false };
     }
 
     const unit = unitOf(file.path, parseIds);
     const place = placeOf(file.path);
     const numbering = readNumbering(file.path, unit.name ?? fileSeriesName(file.path));
-    if (numbering === null || (numbering.kind === 'bare' && place.onDisc)) {
-      return { outcome: 'unidentified', reason: 'no_episode_number', candidates: [] };
+    const chosen = await chosenSeries(file);
+    const episode = chosen === null ? null : (file.choice?.episode ?? null);
+    if (
+      episode === null &&
+      (numbering === null || (numbering.kind === 'bare' && place.onDisc))
+    ) {
+      const candidates = chosen === null ? [] : [toCandidate(chosen)];
+      return { outcome: 'unidentified', reason: 'no_episode_number', candidates };
     }
 
     const unitKey = [file.rootFolderId, unit.folder ?? '', unit.key].join('\0');
-    const series = await remember(decisions, unitKey, () => decide(file, unit));
+    const series = chosen ?? (await remember(decisions, unitKey, () => decide(file, unit)));
     if ('candidates' in series) {
       return { outcome: 'unidentified', reason: 'no_clear_match', candidates: series.candidates };
     }
 
     let found: { season: number; episodes: number[] } | null;
-    if (numbering.kind === 'numbered') {
+    if (episode !== null || numbering === null) {
+      found = episode && { season: episode.season, episodes: [episode.episode] };
+    } else if (numbering.kind === 'numbered') {
       found = numbering;
     } else {
       const catalogue = await catalogueOf(
@@ -634,7 +684,9 @@ export function createTvIdentifier({
     }
     const season = await store.findOrCreateSeason(series.id, found.season);
     const linked = await link(file, season.id, found.episodes);
-    return linked ? { outcome: 'linked', created } : { outcome: 'version' };
+    return linked
+      ? { outcome: 'linked', seriesId: series.id, created }
+      : { outcome: 'version', seriesId: series.id };
   }
 
   return async (file) => {

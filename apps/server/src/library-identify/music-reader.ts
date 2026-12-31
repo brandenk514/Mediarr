@@ -31,7 +31,7 @@ export interface MusicReadResult {
   tags: MusicFileTags | null;
 }
 
-export type ReadMusic = (file: PendingFileRow) => Promise<MusicReadResult>;
+export type ReadMusic = (file: Pick<PendingFileRow, 'id'>) => Promise<MusicReadResult>;
 
 /** A damaged file that changed this recently may still be copied. */
 const SETTLED_AFTER_MS = 15 * 60 * 1000;
