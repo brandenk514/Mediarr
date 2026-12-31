@@ -11,6 +11,7 @@ import type {
 import { buttonClass } from '../components/Button';
 import { ContinueRow } from '../components/ContinueRow';
 import { InfoIcon } from '../components/icons';
+import { ListRow, RowList } from '../components/ListRow';
 import { LibraryTile } from '../components/LibraryTile';
 import { PlayLink } from '../components/PlayLink';
 import type { TileShape } from '../components/PosterTile';
@@ -23,6 +24,7 @@ import { WatchlistButton } from '../components/WatchlistButton';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { DISCOVER_PATH, isNew, useTrending } from '../lib/discover';
+import { ADD_MEDIA_FOLDER } from '../lib/library-scans';
 import { usePageTitle } from '../lib/page-title';
 import { timeLeftText } from '../lib/play-time';
 import { kindText, titleAddress } from '../lib/titles';
@@ -188,25 +190,68 @@ function SomethingNew() {
   );
 }
 
-/** Before there is anything to show: what an admin can do about it, if anything. */
-function EmptyLibrary({ needsMediaServer }: { needsMediaServer: boolean }) {
+/** An admin's first visit: without a media folder there is nothing to show, ever. */
+function FirstRun() {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-12 py-[clamp(2rem,7vw,6rem)]">
+      <div className="space-y-6">
+        <h1 className="max-w-[17ch] text-[clamp(2.5rem,5.4vw,4.75rem)] leading-[1.05] font-bold tracking-[-0.035em] text-balance">
+          {t('home.firstRun.title')}
+        </h1>
+        <p className="max-w-[54ch] text-[19px] leading-normal text-ink-soft">
+          {t('home.firstRun.text')}
+        </p>
+        <Link
+          to="/settings/infrastructure"
+          state={ADD_MEDIA_FOLDER}
+          className={buttonClass('accent', 'large')}
+        >
+          {t('home.firstRun.add')}
+        </Link>
+      </div>
+      <section className="max-w-190 space-y-3">
+        <h2 className="text-[22px] font-bold tracking-tight">{t('home.firstRun.later')}</h2>
+        <RowList>
+          <ListRow
+            title={t('home.firstRun.downloads.title')}
+            detail={t('home.firstRun.downloads.text')}
+            actions={
+              <Link to="/settings/infrastructure" className={buttonClass()}>
+                {t('home.firstRun.downloads.action')}
+              </Link>
+            }
+          />
+          <ListRow
+            title={t('home.firstRun.people.title')}
+            detail={t('home.firstRun.people.text')}
+            actions={
+              <Link to="/settings/users" className={buttonClass()}>
+                {t('home.firstRun.people.action')}
+              </Link>
+            }
+          />
+        </RowList>
+      </section>
+    </div>
+  );
+}
+
+/** There are media folders, but no titles yet: for an admin, where to see why. */
+function EmptyLibrary() {
   const { t } = useTranslation();
   const isAdmin = useAuth().user?.role === 'admin';
-  if (needsMediaServer) {
-    return (
-      <EmptyState
-        action={
-          <Link to="/settings/infrastructure" className={buttonClass('accent')}>
-            {t('home.empty.addMediaServer')}
-          </Link>
-        }
-      >
-        {t('home.empty.noMediaServer')}
-      </EmptyState>
-    );
-  }
+  if (!isAdmin) return <EmptyState>{t('home.empty.nothingYet')}</EmptyState>;
   return (
-    <EmptyState>{isAdmin ? t('home.empty.nothingSynced') : t('home.empty.nothingYet')}</EmptyState>
+    <EmptyState
+      action={
+        <Link to="/settings/infrastructure" className={buttonClass()}>
+          {t('home.empty.showFolders')}
+        </Link>
+      }
+    >
+      {t('home.empty.nothingFound')}
+    </EmptyState>
   );
 }
 
@@ -230,14 +275,24 @@ export default function Home() {
     );
   }
 
-  const { featured, rows, needsMediaServer, continue: started } = home.data;
+  const { featured, rows, needsMediaFolder, continue: started } = home.data;
+  if (rows.length === 0 && needsMediaFolder) {
+    return (
+      <>
+        <FirstRun />
+        <div className="-mx-gutter">
+          <RequestsOnTheWay />
+        </div>
+      </>
+    );
+  }
   if (rows.length === 0) {
     return (
       <div className="space-y-4 py-[clamp(2rem,8vw,7rem)]">
         <h1 className="text-[clamp(2rem,4vw,3.25rem)] leading-tight font-bold tracking-[-0.03em]">
           {t('home.empty.title')}
         </h1>
-        <EmptyLibrary needsMediaServer={needsMediaServer} />
+        <EmptyLibrary />
         <div className="-mx-gutter pt-6">
           <RequestsOnTheWay />
         </div>

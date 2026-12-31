@@ -54,3 +54,24 @@ export function monthText(month: string, language: string): string {
     timeZone: 'UTC',
   });
 }
+
+/**
+ * A recent moment in the user's own time zone, to go on a sentence with:
+ * "today at 4:00 AM", "yesterday at 9:40 PM", and the date before that.
+ */
+export function dayTimeText(isoTime: string, language: string, now = new Date()): string {
+  const moment = new Date(isoTime);
+  // Counted in calendar days; a day can have 23 or 25 hours.
+  const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const daysAgo = Math.round((day(now) - day(moment)) / 86_400_000);
+  if (daysAgo !== 0 && daysAgo !== 1) return dateTimeText(isoTime, language);
+  const parts = new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'short' })
+    .formatToParts(moment);
+  // The language's own way to join a day and a time, with the day in words.
+  const isOfDate = (type: string) => ['weekday', 'era', 'year', 'month', 'day'].includes(type);
+  const first = parts.findIndex(({ type }) => isOfDate(type));
+  const last = parts.findLastIndex(({ type }) => isOfDate(type));
+  const text = (some: typeof parts) => some.map(({ value }) => value).join('');
+  const name = new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(-daysAgo, 'day');
+  return `${text(parts.slice(0, first))}${name}${text(parts.slice(last + 1))}`;
+}

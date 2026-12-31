@@ -1,8 +1,7 @@
 # Getting started
 
-Mediarr manages your TV, movie, music, and book library — metadata, quality
-profiles, missing-item tracking — alongside the media servers (Plex or
-Jellyfin) that actually serve playback. This page gets a fresh instance
+Mediarr finds the TV, movies, music and books in your media folders, adds
+metadata, tracks what is missing and plays them. This page gets a fresh instance
 running; the [module guides](/modules/tv) cover what each media type does
 once it is up.
 
@@ -74,11 +73,10 @@ recover access, the users table in Postgres is the source of truth — see
 
 ## 5. First steps
 
-1. **Connect your media server.** Mediarr integrates with Plex and Jellyfin:
-   register the server so its libraries sync into Mediarr, which is what the
-   media-type modules import from. See the
-   [architecture overview](/architecture#media-server-integration) for how
-   the pieces fit.
+1. **Show Mediarr where your media is.** Mount your media in `compose.yml`
+   ([deployment](/operations/deployment)), then choose **Add a media folder** on
+   Home and give the path as the container sees it, such as `/media/tv`.
+   Mediarr scans the folder right away.
 2. **Add metadata.** With `TMDB_API_KEY` set, TV and movie metadata lookups
    work; without it those routes answer `provider_not_configured`.
 3. **Put it behind TLS.** Mediarr is *not* designed to be exposed directly

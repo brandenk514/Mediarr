@@ -31,17 +31,24 @@ export function SettingsSection({
   );
 }
 
+const STATUS_COLOR = {
+  good: 'text-good',
+  problem: 'text-problem',
+  attention: 'text-accent-ink',
+  muted: 'text-ink-muted',
+};
+
 /** A row's right-hand state word: "Connected", "Not responding", "Off". */
 export function RowStatus({
   tone,
   children,
 }: {
-  tone: 'good' | 'problem' | 'muted';
+  /** `attention`: something waits for the admin. */
+  tone: 'good' | 'problem' | 'attention' | 'muted';
   children: ReactNode;
 }) {
-  const color =
-    tone === 'good' ? 'text-good' : tone === 'problem' ? 'text-problem' : 'text-ink-muted';
-  return <span className={`text-[15px] font-medium ${color}`}>{children}</span>;
+  // eslint-disable-next-line security/detect-object-injection -- tone is one of the keys
+  return <span className={`text-[15px] font-medium ${STATUS_COLOR[tone]}`}>{children}</span>;
 }
 
 /**

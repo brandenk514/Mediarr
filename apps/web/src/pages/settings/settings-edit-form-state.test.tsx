@@ -10,10 +10,11 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { MediaServersManager } from './MediaServersManager';
 import { IndexersManager } from './IndexersManager';
 import { DownloadClientsManager } from './DownloadClientsManager';
-import { RootFoldersManager } from './RootFoldersManager';
+import { MediaFolders } from './MediaFolders';
 import { QualityProfilesManager } from './QualityProfilesManager';
 import { UsersManager } from './UsersManager';
 import { FlareSolverrSettings } from './FlareSolverrSettings';
@@ -45,6 +46,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
       updateDownloadClient: vi.fn(),
       rootFolders: vi.fn(),
       libraries: vi.fn(),
+      libraryScans: vi.fn(),
       updateRootFolder: vi.fn(),
       qualityProfiles: vi.fn(),
       updateQualityProfile: vi.fn(),
@@ -197,7 +199,9 @@ type UserEvent = ReturnType<typeof userEvent.setup>;
 function renderManager(manager: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={queryClient}>{manager}</QueryClientProvider>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>{manager}</MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -236,6 +240,7 @@ beforeEach(() => {
   vi.mocked(api.updateDownloadClient).mockReset();
   vi.mocked(api.rootFolders).mockReset();
   vi.mocked(api.libraries).mockReset();
+  vi.mocked(api.libraryScans).mockResolvedValue({ scans: [] });
   vi.mocked(api.updateRootFolder).mockReset();
   vi.mocked(api.qualityProfiles).mockReset();
   vi.mocked(api.updateQualityProfile).mockReset();
@@ -395,18 +400,18 @@ describe('settings manager edit forms (#279)', () => {
     vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A, FOLDER_B]);
     vi.mocked(api.libraries).mockResolvedValue([]);
     vi.mocked(api.updateRootFolder).mockResolvedValue(FOLDER_B);
-    renderManager(<RootFoldersManager />);
+    renderManager(<MediaFolders />);
 
     await clickRowEdit(user, 0);
     expect(screen.getByLabelText('Path')).toHaveValue('/media/tv-a');
 
     await clickRowEdit(user, 1);
-    expect(await screen.findByRole('heading', { name: 'Edit root folder' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Module')).toHaveValue('movies');
+    expect(await screen.findByRole('heading', { name: 'Edit media folder' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Media type')).toHaveValue('movies');
     expect(screen.getByLabelText('Path')).toHaveValue('/media/movies-b');
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('button', { name: 'Add root folder' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Add media folder' })).toBeInTheDocument();
     expect(vi.mocked(api.updateRootFolder)).toHaveBeenCalledWith('rf-b', {
       moduleId: 'movies',
       path: '/media/movies-b',
@@ -474,7 +479,7 @@ describe('settings manager edit forms (#279)', () => {
     },
     {
       name: 'root folders',
-      manager: <RootFoldersManager />,
+      manager: <MediaFolders />,
       arrange: (save: Promise<never>) => {
         vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A, FOLDER_B]);
         vi.mocked(api.libraries).mockResolvedValue([]);
@@ -540,7 +545,7 @@ describe('settings manager focus (#392)', () => {
     { name: 'media servers', manager: <MediaServersManager />, add: 'Add media server', field: 'Name' },
     { name: 'indexers', manager: <IndexersManager />, add: 'Add indexer', field: 'Name' },
     { name: 'download clients', manager: <DownloadClientsManager />, add: 'Add download client', field: 'Name' },
-    { name: 'root folders', manager: <RootFoldersManager />, add: 'Add root folder', field: 'Module' },
+    { name: 'root folders', manager: <MediaFolders />, add: 'Add media folder', field: 'Media type' },
     {
       name: 'quality profiles',
       manager: <QualityProfilesManager config={TV_QUALITY_PROFILES} />,
@@ -591,7 +596,9 @@ describe('settings manager focus (#392)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <RootFoldersManager />
+        <MemoryRouter>
+          <MediaFolders />
+        </MemoryRouter>
       </QueryClientProvider>,
     );
 
@@ -599,13 +606,13 @@ describe('settings manager focus (#392)', () => {
     await client.invalidateQueries({ queryKey: ['root-folders'] });
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('button', { name: 'Add root folder' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Add media folder' })).toHaveFocus();
   });
 
   it('stays in the form when the save fails, and announces why (#391)', async () => {
     const user = userEvent.setup();
     vi.mocked(api.updateRootFolder).mockRejectedValue(new ApiError(500, { error: 'internal' }));
-    renderManager(<RootFoldersManager />);
+    renderManager(<MediaFolders />);
 
     await clickRowEdit(user, 0);
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -614,14 +621,14 @@ describe('settings manager focus (#392)', () => {
   });
 });
 
-describe('root folder states (#604)', () => {
+describe('media folder states (#604)', () => {
   it('says what does not work in a folder, and nothing about one that is fine', async () => {
     vi.mocked(api.rootFolders).mockResolvedValue([
       { ...FOLDER_A, state: 'read_only' },
       FOLDER_B,
     ]);
     vi.mocked(api.libraries).mockResolvedValue([]);
-    renderManager(<RootFoldersManager />);
+    renderManager(<MediaFolders />);
     expect(await screen.findByText(/^Read-only: files can be scanned and played/)).toBeVisible();
     expect(screen.getAllByText(/^(Read-only|Not found|No answer|Not checked)/)).toHaveLength(1);
   });
@@ -736,7 +743,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
         finishSave = resolve;
       }),
     );
-    renderManager(<RootFoldersManager />);
+    renderManager(<MediaFolders />);
 
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -747,7 +754,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     // Nothing closes while the save is in flight.
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('heading', { name: 'Edit root folder' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Edit media folder' })).toBeInTheDocument();
 
     // The list follows the save and the dialog closes with it: the refetch
     // lands on the new row without a manual reload.
@@ -757,7 +764,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     });
     expect(await screen.findByText('/media/tv-new')).toBeInTheDocument();
     expect(
-      await screen.findByRole('button', { name: 'Add root folder' }),
+      await screen.findByRole('button', { name: 'Add media folder' }),
     ).toBeInTheDocument();
   });
 

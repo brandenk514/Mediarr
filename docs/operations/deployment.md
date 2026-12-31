@@ -70,7 +70,7 @@ services:
       - /mnt/nas/music:/media/nas/music:ro
 ```
 
-Then add `/media/disk2/movies` and `/media/nas/music` as root folders. Three
+Then add `/media/disk2/movies` and `/media/nas/music` as media folders. Three
 things to know:
 
 - `:ro` mounts a folder read-only. Mediarr can still scan and play it, but
@@ -94,7 +94,7 @@ land in the writable layer and vanish on the next rebuild, so wire the mount
 first, then save the root folder.
 
 **They are checked again every five minutes and before each import.** The
-result is shown under **Settings → Infrastructure → Root folders**. While a
+result is shown under **Settings → Infrastructure → Media folders**. While a
 folder is read-only or cannot be reached, imports into it fail with
 `root_folder_read_only` or `root_folder_unavailable`, nothing is copied, and
 Mediarr tries again by itself.

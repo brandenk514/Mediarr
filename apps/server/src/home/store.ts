@@ -28,7 +28,7 @@ import { createTitleStore, type VideoRow } from '../titles/store.js';
  * looked up.
  */
 
-const { mediaServers } = schema;
+const { rootFolders } = schema;
 const { tvSeries, tvSeasons, tvEpisodes, movies } = schema;
 const { musicAlbums, bookBooks, bookEditions } = schema;
 
@@ -51,7 +51,7 @@ export interface HomeStore {
   recentBooks(count: number): Promise<HomeEntry[]>;
   /** How a title looks when featured; null when it can't be, or is gone. */
   featured(kind: FeaturedTitle['kind'], id: string): Promise<FeaturedTitle | null>;
-  hasMediaServer(): Promise<boolean>;
+  hasRootFolder(): Promise<boolean>;
 }
 
 /** A title with the date it was added, as the row that carries it. */
@@ -318,8 +318,8 @@ export function createHomeStore(db: MediarrDb): HomeStore {
       return series === undefined ? null : featuredSeries(series, seasons);
     },
 
-    async hasMediaServer() {
-      const [row] = await db.select({ id: mediaServers.id }).from(mediaServers).limit(1);
+    async hasRootFolder() {
+      const [row] = await db.select({ id: rootFolders.id }).from(rootFolders).limit(1);
       return row !== undefined;
     },
   };

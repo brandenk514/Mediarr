@@ -346,7 +346,7 @@ describe('album grab capability (#161)', () => {
     });
     await openManage();
 
-    expect(await screen.findByText(/^Import failed: this kind of media has no root folder/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Import failed: there’s no media folder for this download’s category/)).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 
