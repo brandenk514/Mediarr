@@ -45,7 +45,7 @@ Early alpha. The library, the players, Discover with requests, downloads with au
 | M20 | Discover module: browse and request new titles | [Seerr](https://github.com/seerr-team/seerr) | in progress |
 | M21 | Platform features: backups, translations, notifications | — | in progress |
 | M22 | Playing video and music and reading books in Mediarr | — | in progress |
-| M23 | Web redesign | — | complete (next beta) |
+| M23 | Web redesign | — | complete (v0.11.0-beta.2) |
 | M24 | Audiobooks and podcasts (formerly M11 and M12) | [Audiobookshelf](https://github.com/advplyr/audiobookshelf) | in progress |
 | M25 | A library from your own folders, without Plex or Jellyfin | — | in progress |
 
