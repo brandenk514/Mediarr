@@ -288,13 +288,16 @@ jobs:
             cosign attest --yes --type spdxjson --predicate "sbom-$image.spdx.json" "$ref@$digest"
 
             # Self-proof: the exact commands a third party runs must pass
-            # before the release is considered done.
+            # before the release is considered done. Their stdout repeats the
+            # whole SBOM on one line, which took the runner 4 to 10
+            # minutes per image at 1.4 MB and never ended at 8.7 MB
+            # (v0.11.0-beta). The exit code decides; errors go to stderr.
             cosign verify "$ref@$digest" \
               --certificate-oidc-issuer "$issuer" \
-              --certificate-identity-regexp "$identity"
+              --certificate-identity-regexp "$identity" > /dev/null
             cosign verify-attestation --type spdxjson "$ref@$digest" \
               --certificate-oidc-issuer "$issuer" \
-              --certificate-identity-regexp "$identity"
+              --certificate-identity-regexp "$identity" > /dev/null
             echo "${image}_digest=$digest" >> "$GITHUB_OUTPUT"
             echo "::endgroup::"
           done
@@ -327,7 +330,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          # A tag like v0.8.0-beta is a pre-release: like the images' :latest,
+          # GitHub's "Latest" stays on the last stable release.
+          flags=()
+          case "$GITHUB_REF_NAME" in
+            *-*) flags+=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"
           # The SBOMs ride along as readable files; the cosign attestations
           # above are their verifiable form.
           gh release upload "$GITHUB_REF_NAME" sbom-server.spdx.json sbom-web.spdx.json
