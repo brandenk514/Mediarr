@@ -456,6 +456,7 @@ Mediarr finds and keeps covers itself (#644). It takes the first that there is:
 - **The providers are asked slowly**, one question every one to three seconds, in
   the background. No page waits for them, and a title without a cover shows its
   placeholder. A title they have no cover of is asked for again after 30 days.
+  One that got no answer is asked for again in the next run, after all the others.
 - **A new picture** in a folder is found within a day, or as soon as a file next to
   it is new.
 

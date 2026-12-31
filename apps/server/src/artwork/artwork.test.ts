@@ -27,7 +27,12 @@ import { createMusicLibraryStore, toMusicArtistDto } from '@mediarr/module-music
 import { createTvSeriesStore, toSeriesListItemDto } from '@mediarr/module-tv';
 import { buildZip, enc } from '../library-identify/test-book-files.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
-import { createMediaFileAccess } from '../media-files/access.js';
+import {
+  createMediaFileAccess,
+  MediaFileError,
+  type MediaFileAccess,
+  type MediaFileErrorCode,
+} from '../media-files/access.js';
 import { createFsGate } from '../media-files/fs-gate.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import { createTitleStore } from '../titles/store.js';
@@ -149,14 +154,29 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
   }
 
   const store = () => createArtworkStore(db);
-  const look = (isNextWaiting?: () => boolean) =>
+  const disk = () =>
+    createMediaFileAccess({
+      rootFolderStore: createRootFolderStore(db),
+      gate: createFsGate(),
+    });
+  /** The disk, where everything with `part` in its path fails. */
+  function failingAt(part: string, code: MediaFileErrorCode): MediaFileAccess {
+    const access = disk();
+    const check = (path: string) => {
+      if (path.includes(part)) throw new MediaFileError(code);
+      return path;
+    };
+    return {
+      ...access,
+      open: async (path) => access.open(check(path)),
+      filesIn: async (path) => access.filesIn(check(path)),
+    };
+  }
+  const look = (isNextWaiting?: () => boolean, access = disk()) =>
     runArtwork({
       store: store(),
       cache: createArtworkCache(cacheFolder),
-      access: createMediaFileAccess({
-        rootFolderStore: createRootFolderStore(db),
-        gate: createFsGate(),
-      }),
+      access,
       provider: { cover },
       logger: { info: () => undefined, warn: () => undefined },
       signal: new AbortController().signal,
@@ -302,6 +322,121 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
     expect(cover).not.toHaveBeenCalled();
   });
 
+  it('skips only the album whose file cannot be read, not its whole disk', async () => {
+    const artist = await addArtist();
+    const ids: string[] = [];
+    for (const title of ['Bad', 'Good', 'Last']) {
+      await sample('plain.mp3', `music/Abba/${title}/1.mp3`);
+      await sample('red.jpg', `music/Abba/${title}/cover.jpg`);
+      ids.push(await addAlbum(artist, title, [`Abba/${title}/1.mp3`]));
+    }
+    expect(await look(undefined, failingAt('Bad/cover.jpg', 'file_io_error'))).toMatchObject({
+      found: 2,
+      skipped: 1,
+    });
+    // It can be asked for: the disk is there.
+    expect(cover).toHaveBeenCalledOnce();
+
+    await look();
+    for (const id of ids) expect((await rowOf(id))?.source).toBe('folder');
+  });
+
+  it('asks the provider for an album whose folder can never be listed', async () => {
+    const artist = await addArtist();
+    for (const title of ['Bad', 'Good']) await sample('plain.mp3', `music/Abba/${title}/1.mp3`);
+    await sample('red.jpg', 'music/Abba/Good/cover.jpg');
+    const bad = await addAlbum(artist, 'Bad', ['Abba/Bad/1.mp3']);
+    cover.mockResolvedValue(await readFile(join(samples, 'green.png')));
+
+    // Nothing on the disk answers: it may be away, and have a cover.
+    await look(undefined, failingAt('Abba', 'file_not_found'));
+    expect(cover).not.toHaveBeenCalled();
+
+    await addAlbum(artist, 'Good', ['Abba/Good/1.mp3']);
+    await look(undefined, failingAt('Bad', 'file_not_found'));
+    expect(cover).toHaveBeenCalledOnce();
+    expect((await rowOf(bad))?.source).toBe('provider');
+  });
+
+  it('looks into a file again after ffmpeg was killed', async () => {
+    const artist = await addArtist();
+    await sample('covered.mp3', 'music/Abba/One/1.mp3');
+    const album = await addAlbum(artist, 'One', ['Abba/One/1.mp3']);
+    const tools = join(base, 'tools');
+    await mkdir(tools);
+    await writeFile(join(tools, 'ffmpeg'), '#!/bin/sh\nkill -9 $$\n', { mode: 0o755 });
+    vi.stubEnv('PATH', `${tools}:${process.env.PATH ?? ''}`);
+    try {
+      expect(await look()).toMatchObject({ found: 0, skipped: 1 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await look();
+    expect((await rowOf(album))?.source).toBe('file');
+  });
+
+  it('forgets a picture that is lost while its disk is away', async () => {
+    const artist = await addArtist();
+    await sample('plain.mp3', 'music/Abba/One/1.mp3');
+    await sample('red.jpg', 'music/Abba/One/cover.jpg');
+    const album = await addAlbum(artist, 'One', ['Abba/One/1.mp3']);
+    await look();
+    await rm(cacheFolder, { recursive: true });
+    await look(undefined, failingAt('Abba', 'folder_unresponsive'));
+    expect(await rowOf(album)).toMatchObject({ version: null });
+    expect(cover).not.toHaveBeenCalled();
+    await look();
+    expect((await rowOf(album))?.source).toBe('folder');
+  });
+
+  it('does not let a few titles that always fail hold up the others', async () => {
+    const artist = await addArtist();
+    const ids: string[] = [];
+    for (const title of ['1', '2', '3', '4', '5']) ids.push(await addAlbum(artist, title, []));
+    const groups = await db.select().from(musicAlbums);
+    const failing = new Set(
+      groups.filter(({ title }) => Number(title) <= 3).map(({ releaseGroupId }) => releaseGroupId),
+    );
+    const green = await readFile(join(samples, 'green.png'));
+    cover.mockImplementation(async (request) => {
+      if (request.from === 'coverartarchive' && failing.has(request.releaseGroupId)) {
+        throw new CoverProviderError('bad_answer');
+      }
+      return green;
+    });
+    await look();
+    later(6);
+    await look();
+    for (const id of ids.slice(3)) expect((await rowOf(id))?.source).toBe('provider');
+    expect((await rowOf(ids[0]!))?.providerFailedAt).not.toBeNull();
+  });
+
+  it('keeps a cover of the same book when a later answer has none', async () => {
+    const [author] = await db.insert(bookAuthors).values({ name: 'Herbert' }).returning();
+    const [book] = await db
+      .insert(bookBooks)
+      .values({ authorId: author!.id, title: 'Dune', workKey: 'OL1W' })
+      .returning();
+    const addEdition = (isbn13: string) =>
+      db.insert(bookEditions).values({ bookId: book!.id, isbn13 });
+    await addEdition('9780140328721');
+    cover.mockResolvedValue(await readFile(join(samples, 'green.png')));
+    await look();
+    const { version } = (await rowOf(book!.id))!;
+    expect(version).not.toBeNull();
+
+    cover.mockResolvedValue(null);
+    await addEdition('9780140328722');
+    await look();
+    expect(cover).toHaveBeenCalledTimes(2);
+    expect(await rowOf(book!.id)).toMatchObject({ source: 'provider', version });
+
+    // Another work: that was not its cover.
+    await db.update(bookBooks).set({ workKey: 'OL2W' });
+    await look();
+    expect(await rowOf(book!.id)).toMatchObject({ source: null, version: null });
+  });
+
   it('asks again soon after a failure, and only much later after a no', async () => {
     const artist = await addArtist();
     for (const title of ['1', '2', '3', '4', '5']) await addAlbum(artist, title, []);
@@ -425,6 +560,27 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
     ]);
     expect(await readdir(join(cacheFolder, 'tv'))).toEqual([]);
     expect(await readdir(join(cacheFolder, 'movies'))).toHaveLength(2);
+  });
+
+  it('takes no picture from a folder shared with titles that TMDB has pictures of', async () => {
+    const art = { posterUrl: 'https://image.tmdb.org/p.jpg', backdropPath: '/b.jpg' };
+    await sample('red.jpg', 'movies/Alien Collection/poster.jpg');
+    const ids: string[] = [];
+    for (const [title, values] of [
+      ['Alien', art],
+      ['Aliens', {}],
+    ] as const) {
+      await sample('plain.mp3', `movies/Alien Collection/${title}.mkv`);
+      const libraryFileId = await addFile('movies', `Alien Collection/${title}.mkv`);
+      const [movie] = await db
+        .insert(movies)
+        .values({ title, libraryFileId, ...values })
+        .returning();
+      ids.push(movie!.id);
+    }
+    expect(await look()).toMatchObject({ found: 0 });
+    expect(await rowOf(ids[0]!)).toBeUndefined();
+    expect(await rowOf(ids[1]!)).toMatchObject({ version: null });
   });
 
   it('does nothing when it cannot write its folder', async () => {

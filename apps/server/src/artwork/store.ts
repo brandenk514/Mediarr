@@ -12,7 +12,7 @@ export type ArtworkRow = typeof artwork.$inferSelect;
 export interface ArtworkTitle {
   kind: ArtworkKind;
   id: string;
-  /** What is wanted of it. */
+  /** What is wanted of it; empty for one that is only here because it owns its folders. */
   types: readonly ArtworkType[];
   /** Whose files those in `folders` are: an album's artist has none of its own. */
   folders: readonly TitleFolder[];
@@ -23,7 +23,7 @@ export interface ArtworkTitle {
 }
 
 export interface ArtworkStore {
-  /** Every title that needs a picture from Mediarr, those with files first. */
+  /** Every title, those with files first. */
   titles(): Promise<ArtworkTitle[]>;
   rows(): Promise<ArtworkRow[]>;
   save(row: ArtworkRow): Promise<void>;
@@ -142,7 +142,8 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
         .select({ id: bookBooks.id, workKey: bookBooks.workKey })
         .from(bookBooks);
       const editions = await editionsByBook();
-      // Only for what TMDB has no picture of.
+      // Only for what TMDB has no picture of. The others are here with nothing
+      // wanted: a folder that they share is not that of one title.
       const videos = async (kind: 'movie' | 'series', table: typeof movies | typeof tvSeries) => {
         const rows = await db
           .select({
@@ -150,8 +151,7 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
             posterUrl: table.posterUrl,
             backdropPath: table.backdropPath,
           })
-          .from(table)
-          .where(or(isNull(table.posterUrl), isNull(table.backdropPath)));
+          .from(table);
         return rows.map(({ id, posterUrl, backdropPath }) =>
           title(
             kind,
@@ -201,14 +201,17 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
     rows: () => db.select().from(artwork),
 
     async save(row) {
-      const { checkedAt, source, sourceKey, version, filesKey, providerKey, providerCheckedAt } =
-        row;
+      const { checkedAt, source, sourceKey, version, filesKey } = row;
+      const { providerKey, providerCheckedAt, providerFailedAt } = row;
       await db
         .insert(artwork)
         .values(row)
         .onConflictDoUpdate({
           target: [artwork.kind, artwork.titleId, artwork.type],
-          set: { checkedAt, source, sourceKey, version, filesKey, providerKey, providerCheckedAt },
+          set: {
+            ...{ checkedAt, source, sourceKey, version, filesKey },
+            ...{ providerKey, providerCheckedAt, providerFailedAt },
+          },
         });
     },
 

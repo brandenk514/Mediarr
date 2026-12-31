@@ -1,5 +1,5 @@
 {
-  "id": "031b3c56-c2d7-4de4-ac7b-06fc74ac548e",
+  "id": "f93d5ed9-bee2-4f0a-a6d1-9fa267a3993c",
   "prevId": "fe2a073c-9a90-4420-b5fc-c4973fb45baa",
   "version": "7",
   "dialect": "postgresql",
@@ -153,6 +153,12 @@
         },
         "provider_checked_at": {
           "name": "provider_checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_failed_at": {
+          "name": "provider_failed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

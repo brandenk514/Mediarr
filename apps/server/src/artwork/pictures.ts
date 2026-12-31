@@ -95,6 +95,8 @@ async function draw(
     );
     // The disk does not answer; that says nothing about the picture.
     if (end === 'stuck') throw new MediaFileError('folder_unresponsive');
+    // Neither does an ffmpeg that was too slow or was killed.
+    if (end === 'timed_out' || end === 'crashed') throw new MediaFileError('file_io_error');
     if (end !== 'exited' || pictureFormat(output) !== 'jpeg_pipe') return null;
     pictures.set(width, output);
   }

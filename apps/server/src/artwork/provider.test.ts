@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BooksMetadataError } from '@mediarr/module-books';
 import { MAX_PICTURE_BYTES } from './pictures.js';
-import { createCoverProvider, type CoverRequest } from './provider.js';
+import { createCoverProvider, isSameTitle, type CoverRequest } from './provider.js';
 
 const GROUP = '1b022e01-4da6-387b-8658-8678046e4cef';
 const RELEASE = '2b022e01-4da6-387b-8658-8678046e4cef';
@@ -69,6 +69,17 @@ describe('the providers of covers (#644)', () => {
     expect(rests).toEqual([1000, 1000]);
   });
 
+  it('takes a smaller copy or the original when the large copy is missing', async () => {
+    const moved = () => to('https://archive.org/download/x.jpg');
+    const { cover, asked } = provider([moved, none, moved, none, moved, picture]);
+    expect(await cover(album)).not.toBeNull();
+    expect(asked.filter((url) => url.includes('coverartarchive'))).toEqual(
+      ['front-1200', 'front-500', 'front'].map(
+        (front) => `https://coverartarchive.org/release-group/${GROUP}/${front}`,
+      ),
+    );
+  });
+
   it('tells "has no cover" from "did not answer"', async () => {
     await expect(provider([]).cover(album)).rejects.toMatchObject({
       code: 'unreachable',
@@ -132,5 +143,26 @@ describe('the providers of covers (#644)', () => {
     await expect(failing('timeout')).rejects.toMatchObject({
       code: 'unreachable',
     });
+  });
+});
+
+describe('isSameTitle (#644)', () => {
+  it('goes by the release group, or else by the release', () => {
+    const release = { ...album, releaseGroupId: null };
+    expect(isSameTitle(release, album)).toBe(true);
+    expect(isSameTitle(album, { ...album, releaseMbid: null })).toBe(true);
+    expect(isSameTitle(album, { ...album, releaseGroupId: RELEASE })).toBe(false);
+    expect(isSameTitle(release, { ...release, releaseMbid: GROUP })).toBe(false);
+  });
+
+  it('goes by the work, or else by an edition that both have', () => {
+    const edition = { editionKey: null, isbn: '9780140328721' };
+    const book: CoverRequest = { from: 'openlibrary', workKey: null, editions: [edition] };
+    const known = { ...book, workKey: 'OL1W' };
+    expect(isSameTitle(book, known)).toBe(true);
+    expect(isSameTitle(known, { ...known, editions: [] })).toBe(true);
+    expect(isSameTitle(known, { ...known, workKey: 'OL2W' })).toBe(false);
+    expect(isSameTitle(book, { ...known, editions: [] })).toBe(false);
+    expect(isSameTitle(book, album)).toBe(false);
   });
 });

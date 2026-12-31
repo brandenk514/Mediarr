@@ -8,6 +8,7 @@ CREATE TABLE "artwork" (
 	"files_key" text,
 	"provider_key" text,
 	"provider_checked_at" timestamp with time zone,
+	"provider_failed_at" timestamp with time zone,
 	"checked_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "artwork_kind_title_id_type_pk" PRIMARY KEY("kind","title_id","type")
 );

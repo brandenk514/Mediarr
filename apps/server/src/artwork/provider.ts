@@ -29,12 +29,35 @@ export interface CoverProvider {
   cover(request: CoverRequest, signal: AbortSignal): Promise<Uint8Array | null>;
 }
 
+/**
+ * Whether an earlier request was for the same title, so that a picture from it
+ * still fits. More editions or another release do not make it another title.
+ */
+export function isSameTitle(before: CoverRequest, now: CoverRequest): boolean {
+  if (before.from === 'coverartarchive' && now.from === 'coverartarchive') {
+    return before.releaseGroupId !== null && now.releaseGroupId !== null
+      ? before.releaseGroupId === now.releaseGroupId
+      : before.releaseMbid !== null && before.releaseMbid === now.releaseMbid;
+  }
+  if (before.from !== 'openlibrary' || now.from !== 'openlibrary') return false;
+  if (before.workKey !== null && now.workKey !== null) return before.workKey === now.workKey;
+  return before.editions.some(({ editionKey, isbn }) =>
+    now.editions.some(
+      (other) =>
+        (editionKey !== null && editionKey === other.editionKey) ||
+        (isbn !== null && isbn === other.isbn),
+    ),
+  );
+}
+
 const USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 /** Between two requests. Open Library allows 100 covers by ISBN or edition in five minutes. */
 const PACE_MS = { coverartarchive: 1000, openlibrary: 3100 };
 /** The Internet Archive holds the pictures, and is often slow. */
 const TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 5;
+/** Of the Cover Art Archive, best first. The last is the original, of any size. */
+const FRONTS = ['front-1200', 'front-500', 'front'];
 /** Enough to find a cover, for a book with dozens of editions. */
 const MAX_EDITIONS = 3;
 
@@ -65,7 +88,11 @@ export function createCoverProvider({
   fetchImpl?: typeof fetch;
   rest?: (ms: number, signal: AbortSignal) => Promise<void>;
 }): CoverProvider {
-  async function download(address: string, signal: AbortSignal): Promise<Uint8Array | null> {
+  /** `moved_away`: the provider has the picture, but nothing is where it sends us. */
+  async function download(
+    address: string,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | 'moved_away' | null> {
     const limit = AbortSignal.timeout(TIMEOUT_MS);
     try {
       let url = new URL(address);
@@ -85,7 +112,7 @@ export function createCoverProvider({
         }
         if (response.status === 404) {
           await response.body?.cancel();
-          return null;
+          return redirects === 0 ? null : 'moved_away';
         }
         if (!response.ok || response.body === null) {
           await response.body?.cancel();
@@ -112,26 +139,33 @@ export function createCoverProvider({
 
   return {
     async cover(request, signal) {
+      async function ask(address: string) {
+        await rest(PACE_MS[request.from], signal);
+        return download(address, signal);
+      }
       async function first(addresses: readonly string[]): Promise<Uint8Array | null> {
         for (const address of addresses) {
-          await rest(PACE_MS[request.from], signal);
-          const picture = await download(address, signal);
-          if (picture !== null) return picture;
+          const picture = await ask(address);
+          if (picture !== null && picture !== 'moved_away') return picture;
         }
         return null;
       }
       if (request.from === 'coverartarchive') {
         // The one that the group of all releases shows, or else that of this release.
-        return first(
-          Object.entries({
-            'release-group': request.releaseGroupId,
-            release: request.releaseMbid,
-          }).flatMap(([entity, id]) =>
-            id !== null && MBID.test(id)
-              ? [`https://coverartarchive.org/${entity}/${id}/front-1200`]
-              : [],
-          ),
-        );
+        for (const [entity, id] of [
+          ['release-group', request.releaseGroupId],
+          ['release', request.releaseMbid],
+        ]) {
+          if (!entity || !id || !MBID.test(id)) continue;
+          for (const front of FRONTS) {
+            const picture = await ask(`https://coverartarchive.org/${entity}/${id}/${front}`);
+            // Smaller copies can be missing where there is an original.
+            if (picture === 'moved_away') continue;
+            if (picture !== null) return picture;
+            break;
+          }
+        }
+        return null;
       }
       const editions = request.editions.flatMap(({ editionKey, isbn }) => {
         if (editionKey !== null && EDITION_KEY.test(editionKey)) return [`olid/${editionKey}`];

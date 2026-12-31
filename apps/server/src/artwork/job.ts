@@ -19,7 +19,12 @@ import {
   versionOf,
   type Pictures,
 } from './pictures.js';
-import { CoverProviderError, type CoverProvider } from './provider.js';
+import {
+  CoverProviderError,
+  isSameTitle,
+  type CoverProvider,
+  type CoverRequest,
+} from './provider.js';
 import type { ArtworkRow, ArtworkStore, ArtworkTitle } from './store.js';
 
 /** A `cover.jpg` that somebody adds changes no file that the scans know. */
@@ -37,11 +42,13 @@ const NOT_NOW: ReadonlySet<MediaFileErrorCode> = new Set([
   'folder_busy',
   'file_io_error',
 ]);
+/** These are about the whole root folder, not about one file in it. */
+const OFFLINE: ReadonlySet<MediaFileErrorCode> = new Set(['folder_unresponsive', 'folder_busy']);
 
 export interface ArtworkSummary {
   /** Pictures that are new or others than before. */
   found: number;
-  /** Titles whose folder did not answer. */
+  /** Titles whose folder or files could not be read. */
   skipped: number;
   /** Files of the cache that nothing needs any more. */
   removed: number;
@@ -105,6 +112,10 @@ export async function runArtwork({
   }
   /** Root folders that did not answer in this run. */
   const offline = new Set<string>();
+  /** Those with a folder that could be listed: not a disk that is unmounted. */
+  const answering = new Set<string>();
+  /** Titles that could not be looked at in this run. */
+  const unseen = new Set<ArtworkTitle>();
 
   async function save(row: ArtworkRow, found?: Found): Promise<void> {
     if (found === undefined) {
@@ -123,7 +134,7 @@ export async function runArtwork({
   const newRow = ({ kind, id }: ArtworkTitle, type: ArtworkType): ArtworkRow => ({
     ...{ kind, titleId: id, type, checkedAt: now() },
     ...{ source: null, sourceKey: null, version: null },
-    ...{ filesKey: null, providerKey: null, providerCheckedAt: null },
+    ...{ filesKey: null, providerKey: null, providerCheckedAt: null, providerFailedAt: null },
   });
 
   async function opened<T>(path: string, task: (file: OpenMediaFile) => Promise<T>): Promise<T> {
@@ -162,7 +173,10 @@ export async function runArtwork({
     );
     for (const { rootPath, folder, names } of places) {
       const path = posix.join(rootPath, folder);
-      for (const name of picturesAmong(await access.filesIn(path), names)) {
+      const files = await access.filesIn(path);
+      // The root folder itself is there without its disk as well, but empty.
+      if (folder !== '' || files.length > 0) answering.add(rootPath);
+      for (const name of picturesAmong(files, names)) {
         const found = await attempt(posix.join(path, name), async (open) => {
           const sourceKey = await open((file) =>
             Promise.resolve(
@@ -227,19 +241,21 @@ export async function runArtwork({
     }
     const hasNewFiles = row.filesKey !== title.filesKey;
     if (!hasNewFiles && now().getTime() - row.checkedAt.getTime() < LOOK_AGAIN_MS) return;
-    if (title.folders.some(({ rootPath }) => offline.has(rootPath))) {
+    /** The title keeps what it has, unless that is lost. */
+    async function skip(): Promise<void> {
       summary.skipped += 1;
-      return;
+      unseen.add(title);
+      if (isLost) await save(row);
     }
+    if (title.folders.some(({ rootPath }) => offline.has(rootPath))) return skip();
     let found: Awaited<ReturnType<typeof findInFiles>>;
     try {
       found = await findInFiles(title, row, hasNewFiles);
     } catch (error) {
       if (!(error instanceof MediaFileError)) throw error;
       // Also when a folder is not there: the disk may be unmounted.
-      if (NOT_NOW.has(error.code)) for (const { rootPath } of title.folders) offline.add(rootPath);
-      summary.skipped += 1;
-      return;
+      if (OFFLINE.has(error.code)) for (const { rootPath } of title.folders) offline.add(rootPath);
+      return skip();
     }
     const looked = { ...row, filesKey: title.filesKey, checkedAt: now() };
     if (found === 'kept') await save(looked);
@@ -250,14 +266,30 @@ export async function runArtwork({
     } else await save(row.source === 'provider' ? looked : without(looked));
   }
 
+  const coverRowOf = ({ kind, id }: ArtworkTitle) =>
+    rows.get(keyOf({ kind, titleId: id, type: 'cover' }));
+
+  /** Its disk is away, and may have a cover. Otherwise only this title cannot be read. */
+  const mayComeBack = (title: ArtworkTitle) =>
+    unseen.has(title) &&
+    title.folders.some(({ rootPath }) => offline.has(rootPath) || !answering.has(rootPath));
+
+  /**
+   * Those that got no answer come last, the longest ago first: a few that never
+   * get one must not look like a provider that is down to all the others.
+   */
+  function inTurn(): ArtworkTitle[] {
+    const failedAt = (title: ArtworkTitle) => coverRowOf(title)?.providerFailedAt?.getTime() ?? 0;
+    return titles.toSorted((a, b) => failedAt(a) - failedAt(b));
+  }
+
   async function askProviders(): Promise<void> {
     const failures = new Map<string, number>();
-    for (const title of titles) {
+    for (const title of inTurn()) {
       const { request } = title;
       if (request === null || (failures.get(request.from) ?? 0) >= MAX_FAILURES) continue;
-      const row = rows.get(keyOf({ ...title, titleId: title.id, type: 'cover' }));
-      // Its folder did not answer, and may have a cover.
-      if (row === undefined && title.filesKey !== null) continue;
+      if (mayComeBack(title)) continue;
+      const row = coverRowOf(title);
       if (row?.source === 'folder' || row?.source === 'file') continue;
       const providerKey = JSON.stringify(request);
       if (row?.providerKey === providerKey && row.providerCheckedAt !== null) {
@@ -270,17 +302,26 @@ export async function runArtwork({
         const bytes = await provider.cover(request, signal);
         const pictures =
           bytes && (await cache.asFile(bytes, (open) => fromPictureFile(open, 'cover', signal)));
-        const asked = {
-          ...without(row ?? newRow(title, 'cover')),
-          ...{ providerKey, providerCheckedAt: now() },
-        };
-        await save(
-          asked,
-          pictures ? { source: 'provider', sourceKey: request.from, pictures } : undefined,
-        );
+        const answered = { providerKey, providerCheckedAt: now(), providerFailedAt: null };
+        const before = row ?? newRow(title, 'cover');
+        if (pictures) {
+          const found = { source: 'provider' as const, sourceKey: request.from, pictures };
+          await save({ ...without(before), ...answered }, found);
+        } else {
+          // What it gave for the same title before is better than nothing.
+          const isKept =
+            before.version !== null &&
+            before.providerKey !== null &&
+            isSameTitle(JSON.parse(before.providerKey) as CoverRequest, request);
+          await save({ ...(isKept ? before : without(before)), ...answered });
+        }
         failures.delete(request.from);
       } catch (error) {
-        if (!(error instanceof CoverProviderError)) throw error;
+        const isDrawing = error instanceof MediaFileError;
+        if (!isDrawing && !(error instanceof CoverProviderError)) throw error;
+        await save({ ...(row ?? newRow(title, 'cover')), providerFailedAt: now() });
+        // The provider did answer.
+        if (isDrawing) continue;
         const count = (failures.get(request.from) ?? 0) + 1;
         failures.set(request.from, count);
         if (count === MAX_FAILURES) {

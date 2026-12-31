@@ -17,6 +17,8 @@ const QUERY = z.object({
 /** Its address has the version, so the picture at it never changes. */
 const CACHE_VERSION = 'private, max-age=2592000, immutable';
 const CACHE_LATEST = 'private, max-age=300';
+/** One run looks for everything that is lost, and holds up the questions to the providers. */
+const LOST_PAUSE_MS = 60 * 60 * 1000;
 
 /**
  * GET /artwork/:kind/:titleId/:type (issue #644), for signed-in users: the
@@ -28,13 +30,16 @@ export function artworkRoutes({
   store,
   cache,
   onLost,
+  now = Date.now,
 }: {
   store: Pick<ArtworkStore, 'version'>;
   cache: Pick<ArtworkCache, 'read'>;
   /** The cache was emptied: the pictures have to be made again. */
   onLost: () => Promise<void>;
+  now?: () => number;
 }): Router {
   const router = Router();
+  let lostAt = Number.NEGATIVE_INFINITY;
   router.get('/:kind/:titleId/:type', async (req, res, next) => {
     const params = PARAMS.safeParse(req.params);
     const query = QUERY.safeParse(req.query);
@@ -53,7 +58,10 @@ export function artworkRoutes({
       const version = await store.version(kind, titleId, type);
       const picture = version && (await cache.read({ kind, titleId, type, version }, width));
       if (!picture) {
-        if (version) void onLost();
+        if (version && now() - lostAt >= LOST_PAUSE_MS) {
+          lostAt = now();
+          void onLost();
+        }
         res.status(404).set('Cache-Control', 'no-store').json({ error: 'no_artwork' });
         return;
       }

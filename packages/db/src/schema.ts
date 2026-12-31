@@ -169,6 +169,8 @@ export const artwork = pgTable(
     // The ids that the provider was last asked for, and when it answered.
     providerKey: text('provider_key'),
     providerCheckedAt: timestamp('provider_checked_at', { withTimezone: true }),
+    // When it was last asked without an answer; null once it answers.
+    providerFailedAt: timestamp('provider_failed_at', { withTimezone: true }),
     checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.kind, table.titleId, table.type] })],
