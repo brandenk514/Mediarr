@@ -78,9 +78,10 @@ export function RequestButton({ title, look }: { title: RequestedTitle; look: Lo
 export function RequestControl({ title }: { title: RequestedTitle }) {
   const { requestedText } = useTitleRequest(title);
   return (
-    <div className="flex min-h-11 items-center justify-between gap-2">
+    // Below a square or book cover there is too little room for both in one line.
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
       {requestedText !== null && (
-        <p className="min-w-0 px-0.5 font-semibold wrap-anywhere text-ink-soft">{requestedText}</p>
+        <p className="max-w-full min-w-0 px-0.5 font-semibold wrap-anywhere text-ink-soft">{requestedText}</p>
       )}
       <RequestButton title={title} look="tile" />
     </div>

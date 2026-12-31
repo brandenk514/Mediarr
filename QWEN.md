@@ -23,7 +23,7 @@ modules/tv         TV module (Sonarr parity; complete in M3)
 modules/movies     Movies module (Radarr parity; M5 in flight)
 modules/music      Music module (Lidarr parity; M6 in flight)
 modules/books      Books module (Readarr parity; M7 in flight)
-modules/discover   Discover module: TMDB titles with their library status (M20)
+modules/discover   Discover module: titles of TMDB, MusicBrainz and OpenLibrary with their library status (M20)
 ```
 
 Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` →
@@ -168,6 +168,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   changes what the library has of a title calls `refreshLibraryStatus`. The page keeps
   what was just decided in its place (`lib/request-decisions.ts`). If a button goes
   away when it is used, `watchFocus` of `lib/lost-focus.ts` finds the focus a place.
+- **Albums and books in Discover and requests (#616)**: `modules/discover/src/works.ts`
+  asks MusicBrainz and OpenLibrary through the one client of each that the process has
+  (`deps.metadataProviders`), because their limit is for the whole server. Never make a
+  second client. In the web app they are "works" (`lib/works.ts`), each type with its own
+  query, so that a slow provider holds up nobody. A requested title is added without the
+  other titles of its artist or author: `addRequestedAlbum` and `addRequestedBook`.
 - **Watchlist (#533)**: `apps/server/src/watchlist/`, under `/api/v1/watchlist`. No
   route takes a user id: keep it that way. In the web app, `PosterTile` adds the
   bookmark itself to a movie or series when it gets a `tmdbId`, so pass it wherever a

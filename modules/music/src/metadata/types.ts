@@ -34,7 +34,8 @@ export interface MusicAlbumOptions {
  * no counterpart here.
  */
 export interface MusicMetadataProvider {
-  searchArtists(query: string): Promise<MusicMetadataSearchHit[]>;
+  /** `signal` says that nobody waits for the answer any more; it rejects with an AbortError then. */
+  searchArtists(query: string, signal?: AbortSignal): Promise<MusicMetadataSearchHit[]>;
   /** Null when MusicBrainz has no artist with that MBID. */
   getArtist(artistMbid: string): Promise<MusicMetadata | null>;
   /**
@@ -61,6 +62,25 @@ export interface MusicMetadataProvider {
   getAlbum(releaseGroupId: string, options?: MusicAlbumOptions): Promise<MusicAlbumMetadata | null>;
   /** Null when MusicBrainz has no release with that MBID. */
   getRelease(releaseMbid: string): Promise<MusicReleaseMetadata | null>;
+}
+
+/** A release group with who made it, for someone who looks for music to ask for (#616). */
+export interface MusicCatalogAlbum extends MusicReleaseGroupRef {
+  /** The credited artists, in MusicBrainz's order; empty when it names none. */
+  artists: { artistMbid: string; name: string }[];
+}
+
+/** Finding albums that the library does not have (#616), at the same source and pace. */
+export interface MusicCatalog {
+  /**
+   * Albums and EPs whose title and artist together have every word of the
+   * query. `signal` as for `searchArtists`.
+   */
+  searchAlbums(query: string, signal?: AbortSignal): Promise<MusicCatalogAlbum[]>;
+  /** With the current id, where MusicBrainz merged the release group into another. */
+  findAlbum(releaseGroupId: string): Promise<MusicCatalogAlbum>;
+  /** An artist's albums and EPs, up to a limit: some have thousands. */
+  listAlbums(artistMbid: string): Promise<{ albums: MusicCatalogAlbum[]; isCut: boolean }>;
 }
 
 export type MusicMetadataErrorReason =

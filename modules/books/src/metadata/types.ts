@@ -58,6 +58,26 @@ export interface BooksMetadataProvider {
   getEditionByIsbn(isbn: string): Promise<BookEditionMetadata | null>;
 }
 
+/** A work with who wrote it, for someone who looks for a book to ask for (#616). */
+export interface BooksCatalogWork {
+  workKey: string;
+  title: string;
+  /** In OpenLibrary's order; empty when it names none. */
+  authors: { authorKey: string; name: string }[];
+  firstPublishYear: number | null;
+  coverImageUrl: string | null;
+}
+
+/** Finding books that the library does not have (#616), at the same source and pace. */
+export interface BooksCatalog {
+  /** `signal` says that nobody waits for the answer any more; it rejects with an AbortError then. */
+  searchWorks(query: string, signal?: AbortSignal): Promise<BooksCatalogWork[]>;
+  /** Null when OpenLibrary has no work with that key. */
+  findWork(workKey: string): Promise<BooksCatalogWork | null>;
+  /** An author's works, those with the most editions first, up to a limit. */
+  listWorks(authorKey: string): Promise<{ works: BooksCatalogWork[]; isCut: boolean }>;
+}
+
 export type BooksMetadataErrorReason =
   | 'not_found'
   | 'rate_limited'

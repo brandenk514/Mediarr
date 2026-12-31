@@ -7,6 +7,12 @@ import {
   type ListQuery,
 } from '@mediarr/shared';
 
+export {
+  createProviderLookups,
+  type ProviderLookups,
+  type ProviderLookupsOptions,
+} from './provider-lookups.js';
+
 /**
  * Minimal logging surface modules may use. The server adapts pino to this,
  * so modules never depend on a logging library directly.

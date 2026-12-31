@@ -10,15 +10,17 @@ import { EmptyState } from '../components/states';
 import { TileGrid } from '../components/TileGrid';
 import { TmdbNotice } from '../components/TmdbNotice';
 import { api } from '../lib/api';
-import { captionText, comingOn, DISCOVER_PATH, useShownTypes } from '../lib/discover';
+import { captionText, comingOn, DISCOVER_PATH, useShownKinds, useShownTypes } from '../lib/discover';
 import { usePageTitle } from '../lib/page-title';
 import { GRID_PAGE_SIZE, usePagedList } from '../lib/paged-list';
 import { requestAddress, requestKind } from '../lib/requests';
 import { kindText } from '../lib/titles';
 import { WATCHLIST_PATH } from '../lib/watchlist';
 
-function Tile({ title: saved, hasDiscover }: { title: WatchlistTitleDto; hasDiscover: boolean }) {
+function Tile({ title: saved }: { title: WatchlistTitleDto }) {
   const { t, i18n } = useTranslation();
+  const shown = useShownKinds();
+  const asked = { ...saved, providerId: String(saved.tmdbId) };
   const { libraryStatus: status, year, ...rest } = saved;
   const type = requestKind(saved);
   const title = { ...rest, type, status, score: null };
@@ -28,7 +30,7 @@ function Tile({ title: saved, hasDiscover }: { title: WatchlistTitleDto; hasDisc
     <DiscoverTile
       title={title}
       caption={isComing ? captionText(t, i18n.language, title) : kindText(t, type, year)}
-      to={requestAddress(saved, hasDiscover) ?? WATCHLIST_PATH}
+      to={requestAddress(asked, shown) ?? WATCHLIST_PATH}
     />
   );
 }
@@ -81,7 +83,7 @@ export default function Watchlist() {
                   <Tile
                     key={`${title.module} ${title.tmdbId}`}
                     title={title}
-                    hasDiscover={hasDiscover}
+                   
                   />
                 ))}
               </TileGrid>

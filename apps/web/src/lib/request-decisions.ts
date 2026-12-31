@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { MediaRequestDto } from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { errorCode, requestErrorText } from './error-text';
-import { refreshRequests } from './requests';
+import { refreshRequests, requestKind } from './requests';
 import { useShowToast } from './toast';
 
 export type Decision = 'approve' | 'decline' | 'undo' | 'cancel';
@@ -56,7 +56,7 @@ export function useDecisions() {
     try {
       await save(request, decision);
     } catch (error) {
-      const text = requestErrorText(t, error);
+      const text = requestErrorText(t, error, requestKind(request));
       const code = error instanceof ApiError ? errorCode(error) : null;
       if (code !== null && GONE.includes(code)) show({ text });
       else {

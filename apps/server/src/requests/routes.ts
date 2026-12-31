@@ -15,7 +15,7 @@ import type { MediaRequestService } from './service.js';
 
 const ID = z.object({ id: z.string().uuid() });
 
-/** Asking for a movie or series that is not in the library (#343). */
+/** Asking for a title that is not in the library (#343, #616). */
 export function mediaRequestRoutes(service: MediaRequestService): Router {
   const router = Router();
 

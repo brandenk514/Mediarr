@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   backdropUrlsFor,
+  VIDEO_MODULE,
   WATCHLIST_TITLE,
   type ListQuery,
-  type MediaRequestModule,
+  type VideoModule,
   type WatchlistAddResponse,
   type WatchlistDto,
   type WatchlistIdsDto,
@@ -57,11 +58,11 @@ function checkOutcome(outcome: AddOutcome): void {
 export function createWatchlistService(deps: WatchlistServiceDeps): WatchlistService {
   const { store, library, undos } = deps;
   const now = deps.now ?? (() => new Date());
-  const shownModules = createShownModules(deps);
+  const shownModules = createShownModules(deps, VIDEO_MODULE.options);
   // The user is part of the key, so that an id is of no use to anyone else.
   const undoKey = (userId: string, undoId: string) => `watchlist-undo:${userId}:${undoId}`;
 
-  function statusesOf(module: MediaRequestModule, rows: WatchlistRow[], at: Date) {
+  function statusesOf(module: VideoModule, rows: WatchlistRow[], at: Date) {
     const ids = rows.filter((row) => row.module === module).map(({ tmdbId }) => tmdbId);
     return library.statuses(typeOf(module), ids, at);
   }

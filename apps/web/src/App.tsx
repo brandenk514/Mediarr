@@ -21,9 +21,11 @@ import Home from './pages/Home';
 import Discover from './pages/Discover';
 import DiscoverBrowse from './pages/DiscoverBrowse';
 import DiscoverCollection from './pages/DiscoverCollection';
+import DiscoverCreator from './pages/DiscoverCreator';
 import DiscoverCredits from './pages/DiscoverCredits';
 import DiscoverPerson from './pages/DiscoverPerson';
 import DiscoverTitle from './pages/DiscoverTitle';
+import DiscoverWork from './pages/DiscoverWork';
 import ModulePage from './pages/ModulePage';
 import Settings from './pages/Settings';
 import BooksTab from './pages/settings/BooksTab';
@@ -100,6 +102,8 @@ function Pages() {
             <Route path="discover" element={<Discover />} />
             <Route path="discover/browse" element={<DiscoverBrowse />} />
             <Route path="discover/person/:id" element={<DiscoverPerson />} />
+            <Route path="discover/artist/:id" element={<DiscoverCreator type="album" />} />
+            <Route path="discover/author/:id" element={<DiscoverCreator type="book" />} />
             <Route path="discover/collection/:id" element={<DiscoverCollection />} />
             <Route path="discover/movie/:id/credits" element={<DiscoverCredits type="movie" />} />
             <Route path="discover/series/:id/credits" element={<DiscoverCredits type="series" />} />
@@ -148,6 +152,8 @@ function Pages() {
           <Routes location={location}>
             <Route path="discover/movie/:id" element={<DiscoverTitle type="movie" onUnknown={onUnknown} />} />
             <Route path="discover/series/:id" element={<DiscoverTitle type="series" onUnknown={onUnknown} />} />
+            <Route path="discover/album/:id" element={<DiscoverWork type="album" onUnknown={onUnknown} />} />
+            <Route path="discover/book/:id" element={<DiscoverWork type="book" onUnknown={onUnknown} />} />
             <Route path="movies/:id" element={<MovieDetail onUnknown={onUnknown} />} />
             <Route path="tv/series/:id" element={<TvSeriesDetail onUnknown={onUnknown} />} />
             <Route path="music/albums/:id" element={<AlbumDetail onUnknown={onUnknown} />} />

@@ -63,7 +63,7 @@ export function trackCanPlay(): SQL<boolean> {
  * The db builds the subquery — the same shape the wanted store's
  * missingAlbums uses.
  */
-export function albumHasFile(db: MediarrDb): SQL {
+export function albumHasFile(db: Pick<MediarrDb, 'select'>): SQL {
   const albums = schema.musicAlbums;
   const tracks = schema.musicTracks;
   return or(

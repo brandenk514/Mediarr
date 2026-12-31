@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { MediaRequestDto } from '@mediarr/shared';
-import { useShownTypes } from '../lib/discover';
+import { useShownKinds } from '../lib/discover';
 import {
   requestAddress,
   requestKind,
@@ -29,7 +29,7 @@ export function waitingForText(t: TFunction, { status, libraryStatus }: MediaReq
  */
 export function RequestsOnTheWay() {
   const { t } = useTranslation();
-  const hasDiscover = useShownTypes()?.length !== 0;
+  const shown = useShownKinds();
   const pending = usePendingRequests();
   const approved = useRequestsOnTheWay();
   // Together: what comes later goes in front, and would leave the row scrolled away from its start.
@@ -59,7 +59,7 @@ export function RequestsOnTheWay() {
           tmdbId={request.tmdbId}
           artwork={null}
           poster={request.posterUrl}
-          to={requestAddress(request, hasDiscover) ?? REQUESTS_PATH}
+          to={requestAddress(request, shown) ?? REQUESTS_PATH}
           caption={waitingForText(t, request)}
           dimmed
         />

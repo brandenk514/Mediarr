@@ -41,7 +41,7 @@ export type {
   MusicBrainzFetchResponse,
 } from './metadata/musicbrainz.js';
 export { MusicMetadataError } from './metadata/types.js';
-export type { MusicMetadataProvider } from './metadata/types.js';
+export type { MusicCatalog, MusicCatalogAlbum, MusicMetadataProvider } from './metadata/types.js';
 export {
   runMusicMetadataRefresh,
   type MusicMetadataRefreshSummary,

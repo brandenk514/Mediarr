@@ -11,6 +11,9 @@ import { matchPath, parsePath, useLocation, useNavigate, type Location } from 'r
 const LIBRARY_BELOW: Record<string, string> = {
   '/discover/movie/:id': '/discover',
   '/discover/series/:id': '/discover',
+  // Discover itself has no albums or books to show below them.
+  '/discover/album/:id': '/music',
+  '/discover/book/:id': '/books',
   '/movies/:id': '/movies',
   '/tv/series/:id': '/tv',
   '/music/albums/:id': '/music',

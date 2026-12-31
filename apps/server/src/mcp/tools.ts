@@ -130,7 +130,7 @@ export interface McpToolDeps {
   /** The module-capability indexer fan-out; absent when the server wires none. */
   indexerSearch?: IndexerSearch;
   /** The add-request service (slice D, #218/#219) behind the add tools. */
-  addRequest: AddRequestService;
+  addRequest: Omit<AddRequestService, 'addRequestedAlbum' | 'addRequestedBook'>;
   /** The manage service (slice E, #220) behind the manage tools. */
   manage: McpManageService;
   /** The grab service (#504) behind grab_release. */
