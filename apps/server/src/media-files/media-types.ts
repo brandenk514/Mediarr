@@ -1,3 +1,4 @@
+import { parseAudiobookFileRole } from '@mediarr/module-audiobooks';
 import { parseBookFormat } from '@mediarr/module-books';
 import { parseMusicQuality } from '@mediarr/module-music';
 import type { RootFolderModule } from '@mediarr/shared';
@@ -37,7 +38,7 @@ const MORE_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
   'rmvb',
 ]);
 const MORE_MUSIC_EXTENSIONS: ReadonlySet<string> = new Set(['wma', 'ape', 'wv', 'mpc', 'dsf', 'dff']);
-/** Comics and older e-book formats. Audiobooks come with M11. */
+/** Comics and older e-book formats; the audiobooks module carries its own vocabulary (#403). */
 const MORE_BOOK_EXTENSIONS: ReadonlySet<string> = new Set([
   'azw4',
   'cb7',
@@ -61,6 +62,13 @@ export function isMediaFile(moduleId: RootFolderModule, filePath: string): boole
     case 'books':
       // Same for the books module's ebook vocabulary.
       return parseBookFormat(filePath) !== null;
+    case 'audiobooks': {
+      // A download places what a book plays and reads — its audio files
+      // and ebook editions (#403); covers and sidecars ride along with a
+      // scan, in isLibraryFile below.
+      const role = parseAudiobookFileRole(filePath);
+      return role === 'audio' || role === 'ebook';
+    }
     case 'tv':
     case 'movies':
       return VIDEO_EXTENSIONS.has(extensionOf(filePath));
@@ -75,6 +83,11 @@ export function isLibraryFile(moduleId: RootFolderModule, filePath: string): boo
       return MORE_MUSIC_EXTENSIONS.has(extensionOf(filePath));
     case 'books':
       return MORE_BOOK_EXTENSIONS.has(extensionOf(filePath));
+    case 'audiobooks':
+      // The role vocabulary answers everything a scan of a book's folder
+      // records — audio, ebook, cover and sidecar alike (#403, #404);
+      // no library-only extension sits beside it.
+      return parseAudiobookFileRole(filePath) !== null;
     case 'tv':
     case 'movies':
       return MORE_VIDEO_EXTENSIONS.has(extensionOf(filePath));

@@ -261,8 +261,8 @@ describe('rss release grabs end-to-end (#243)', () => {
       remotePathMappings: [],
     };
     const defaults: DownloadAcquisitionDefaults = {
-      defaultClients: { tv: 'c1', movies: null, music: null, books: null },
-      categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books' },
+      defaultClients: { tv: 'c1', movies: null, music: null, books: null, audiobooks: null },
+      categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books', audiobooks: 'audiobooks' },
     };
     const grabStore: DownloadGrabStore = {
       async insert(row, episodeIds) {

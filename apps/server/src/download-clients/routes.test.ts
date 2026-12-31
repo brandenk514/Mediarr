@@ -115,12 +115,14 @@ function createFakeDefaultsStore(): DownloadDefaultsStore {
         movies: rows.get(defaultClientKey('movies')) ?? null,
         music: rows.get(defaultClientKey('music')) ?? null,
         books: rows.get(defaultClientKey('books')) ?? null,
+        audiobooks: rows.get(defaultClientKey('audiobooks')) ?? null,
       };
       const categories: DownloadAcquisitionDefaults['categories'] = {
         tv: rows.get(categoryKey('tv')) ?? defaultCategoryFor('tv'),
         movies: rows.get(categoryKey('movies')) ?? defaultCategoryFor('movies'),
         music: rows.get(categoryKey('music')) ?? defaultCategoryFor('music'),
         books: rows.get(categoryKey('books')) ?? defaultCategoryFor('books'),
+        audiobooks: rows.get(categoryKey('audiobooks')) ?? defaultCategoryFor('audiobooks'),
       };
       return { defaultClients, categories };
     },
@@ -499,8 +501,14 @@ describe('download-client defaults + seed routes (#33)', () => {
     const res = await fetch(`${base}/download-clients/defaults`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      defaultClients: { tv: null, movies: null, music: null, books: null },
-      categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books' },
+      defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: null },
+      categories: {
+        tv: 'tv',
+        movies: 'movies',
+        music: 'music',
+        books: 'books',
+        audiobooks: 'audiobooks',
+      },
     });
   });
 

@@ -35,6 +35,11 @@ const REASON_FAULT: Readonly<Record<DownloadImportReason, 'release' | 'local'>> 
   // them in the library (#639). A local fault: the data arrived, and the
   // re-run places nothing — it re-links what is in place.
   link_failed: 'local',
+  // The module manages its library, but the download import does not
+  // support it yet (#403, until #415). A local fault: the data could
+  // arrive and nothing would place it — any other release would fail the
+  // same way, and fetching one only fills the disk.
+  module_not_supported: 'local',
 };
 
 /**

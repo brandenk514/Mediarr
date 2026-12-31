@@ -101,6 +101,7 @@ export const MODULE_LABEL: Record<string, string> = {
   movies: 'Movies',
   music: 'Music',
   books: 'Books',
+  audiobooks: 'Audiobooks',
   games: 'Games',
 };
 

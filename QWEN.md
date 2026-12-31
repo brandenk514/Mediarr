@@ -23,12 +23,14 @@ modules/tv         TV module (Sonarr parity; complete in M3)
 modules/movies     Movies module (Radarr parity; M5 in flight)
 modules/music      Music module (Lidarr parity; M6 in flight)
 modules/books      Books module (Readarr parity; M7 in flight)
+modules/audiobooks Audiobooks module (audiobookshelf parity; M24 in flight)
 modules/discover   Discover module: titles of TMDB, MusicBrainz and OpenLibrary with their library status (M20)
 ```
 
 Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` →
 `module-tv` → `module-movies` → `module-music` → `module-books` →
-`module-discover` → `server` → `web` (root `npm run build` encodes this).
+`module-audiobooks` → `module-discover` → `server` → `web` (root
+`npm run build` encodes this).
 
 ## Key design decisions
 

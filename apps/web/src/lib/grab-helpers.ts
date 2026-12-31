@@ -50,5 +50,7 @@ export function grabFailureText(t: TFunction, reason: DownloadImportReason): str
       return t('grabs.failed.link');
     case 'link_failed':
       return t('grabs.failed.libraryRecord');
+    case 'module_not_supported':
+      return t('grabs.failed.moduleNotSupported');
   }
 }

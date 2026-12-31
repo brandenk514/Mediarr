@@ -423,6 +423,18 @@ async function importTorrent(
     };
   }
   const moduleId = classification.moduleId;
+  if (moduleId === 'audiobooks') {
+    // #403: the module manages its library, but the download import does
+    // not support it until #415 — the torrent is recorded as failed with
+    // a static reason, never guessed into another module.
+    return {
+      status: 'failed',
+      reason: 'module_not_supported',
+      moduleId,
+      filesImported: 0,
+      filesSkipped: 0,
+    };
+  }
   if (torrent.downloadPath === null) {
     return {
       status: 'failed',
@@ -781,6 +793,9 @@ async function buildContext(
     movies: effectiveFormat('movies', storedMovies),
     music: effectiveFormat('music', storedMusic),
     books: effectiveFormat('books', storedBooks),
+    // #403/#415: audiobooks carry no naming format or setting yet, and
+    // the pipeline fails an audiobook torrent before it reads this entry.
+    audiobooks: effectiveFormat('audiobooks', null),
   };
   const rootFolders = await deps.rootFolderStore.list();
   return {

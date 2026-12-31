@@ -315,6 +315,13 @@ export function planTarget(
         ? renderBookTarget(attribution, rootPath, format, filePath)
         : null;
     }
+    case 'audiobooks':
+      // The audiobook layout — author folders, book folders, a naming
+      // format — arrives with the download import's slice (#415). Until
+      // then the pipeline fails an audiobook torrent with
+      // module_not_supported before placement, and a call here answers
+      // "cannot attribute", never guessing (#403).
+      return null;
   }
 }
 
@@ -337,5 +344,10 @@ export function effectiveFormat(
       return stored ?? MUSIC_NAMING_DEFAULT_FORMAT;
     case 'books':
       return stored ?? BOOK_NAMING_DEFAULT_FORMAT;
+    case 'audiobooks':
+      // No default format until the download import supports the module
+      // (#415); the pipeline fails an audiobook torrent before it reads a
+      // format, so the empty stand-in is never rendered (#403).
+      return stored ?? '';
   }
 }

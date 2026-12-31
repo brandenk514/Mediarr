@@ -204,8 +204,8 @@ function createHarness(options: ServiceHarnessOptions = {}) {
   const grabStore = createFakeGrabStore();
   const addCalls: Array<{ clientId: string; request: TorrentAddRequest }> = [];
   const defaults: DownloadAcquisitionDefaults = {
-    defaultClients: { tv: 'c1', movies: null, music: null, books: null },
-    categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books' },
+    defaultClients: { tv: 'c1', movies: null, music: null, books: null, audiobooks: null },
+    categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books', audiobooks: 'audiobooks' },
     ...options.defaults,
   };
   const rootFolders = new Map(
@@ -373,7 +373,7 @@ describe('createGrabService — grab', () => {
     const { service, addCalls } = createHarness({
       clients: [clientDto(), clientDto({ id: 'c2', name: 'Backup' })],
       defaults: {
-        defaultClients: { tv: 'c1', movies: null, music: null, books: null },
+        defaultClients: { tv: 'c1', movies: null, music: null, books: null, audiobooks: null },
       },
     });
     const result = await service.grab(grabRequest({ clientId: 'c2' }));
@@ -384,7 +384,7 @@ describe('createGrabService — grab', () => {
   it('answers no_default_client when the module has no default client', async () => {
     const { service } = createHarness({
       defaults: {
-        defaultClients: { tv: null, movies: null, music: null, books: null },
+        defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: null },
       },
     });
     expect(await grabErrorCode(service.grab(grabRequest()))).toBe('400:no_default_client');
@@ -654,7 +654,7 @@ describe('createGrabService — detail-page resolution (#252)', () => {
       },
       {
         options: {
-          defaults: { defaultClients: { tv: null, movies: null, music: null, books: null } },
+          defaults: { defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: null } },
         },
         request: grabRequest({ downloadUrl: DETAIL_URL }),
         code: '400:no_default_client',
@@ -700,7 +700,7 @@ describe('createGrabService — movie scope (#145)', () => {
     return createHarness({
       moduleId: 'movies',
       defaults: {
-        defaultClients: { tv: null, movies: 'c1', music: null, books: null },
+        defaultClients: { tv: null, movies: 'c1', music: null, books: null, audiobooks: null },
       },
       ...options,
     });
@@ -739,7 +739,7 @@ describe('createGrabService — movie scope (#145)', () => {
     const { service } = createHarness({
       moduleId: 'movies',
       defaults: {
-        defaultClients: { tv: 'c1', movies: null, music: null, books: null },
+        defaultClients: { tv: 'c1', movies: null, music: null, books: null, audiobooks: null },
       },
     });
     expect(await grabErrorCode(service.grab(movieGrabRequest()))).toBe('400:no_default_client');
@@ -758,7 +758,7 @@ describe('createGrabService — music scope (#161)', () => {
     return createHarness({
       moduleId: 'music',
       defaults: {
-        defaultClients: { tv: null, movies: null, music: 'c1', books: null },
+        defaultClients: { tv: null, movies: null, music: 'c1', books: null, audiobooks: null },
       },
       ...options,
     });
@@ -799,7 +799,7 @@ describe('createGrabService — music scope (#161)', () => {
     const { service } = createHarness({
       moduleId: 'music',
       defaults: {
-        defaultClients: { tv: 'c1', movies: null, music: null, books: null },
+        defaultClients: { tv: 'c1', movies: null, music: null, books: null, audiobooks: null },
       },
     });
     expect(await grabErrorCode(service.grab(musicGrabRequest()))).toBe('400:no_default_client');
@@ -818,7 +818,7 @@ describe('createGrabService — book scope (#176)', () => {
     return createHarness({
       moduleId: 'books',
       defaults: {
-        defaultClients: { tv: null, movies: null, music: null, books: 'c1' },
+        defaultClients: { tv: null, movies: null, music: null, books: 'c1', audiobooks: null },
       },
       ...options,
     });
@@ -860,7 +860,7 @@ describe('createGrabService — book scope (#176)', () => {
     const { service } = createHarness({
       moduleId: 'books',
       defaults: {
-        defaultClients: { tv: 'c1', movies: null, music: null, books: null },
+        defaultClients: { tv: 'c1', movies: null, music: null, books: null, audiobooks: null },
       },
     });
     expect(await grabErrorCode(service.grab(bookGrabRequest()))).toBe('400:no_default_client');
