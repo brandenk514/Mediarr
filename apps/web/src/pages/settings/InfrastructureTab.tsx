@@ -1,23 +1,25 @@
-// Infrastructure tab (issue #598): the global media-server plumbing in the
-// order of docs/design/settings-infrastructure.webp — media servers,
-// libraries, indexers (the Cloudflare solver is one of their rows), download
-// clients, root folders, the default download client and import settings.
-// The not-responding banner sits on top. Every manager keeps its own gate:
-// the section is out of a non-admin's sidebar, but its address still works.
+// Infrastructure tab (issues #598, #645): the media folders and everything that
+// downloads are made with, in the order of
+// docs/design/settings-infrastructure.webp. What does not respond is on top.
+// Every manager keeps its own gate: the section is out of a non-admin's
+// sidebar, but its address still works.
 //
-// Media servers and libraries are exempt from the restyle (#636, 2026-12-26):
-// Plex and Jellyfin are dropped, so those two managers stay exactly as they
-// are — old sections, old gating — until #648 removes them and #645 adds
-// "Media folders" in their place.
+// Plex and Jellyfin are dropped (#636). An install that still has a media
+// server finds it, and its libraries, at the bottom as they always were, until
+// #646 has switched it over and #648 removes them.
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { DownloadClientDefaults } from './DownloadClientDefaults';
 import { DownloadImportManager } from './DownloadImportManager';
+import { FindingNewFiles } from './FindingNewFiles';
 import { IndexersManager } from './IndexersManager';
 import { LibrariesManager } from './LibrariesManager';
 import { MediaServersManager } from './MediaServersManager';
-import { RootFoldersManager } from './RootFoldersManager';
+import { MediaFolders } from './MediaFolders';
+import { UnreachableFolders } from './UnreachableFolders';
 import { InfrastructureBanner } from './InfrastructureBanner';
 import { usePageTitle } from '../../lib/page-title';
 
@@ -29,40 +31,37 @@ export default function InfrastructureTab() {
 
   return (
     <>
+      {isAdmin && <UnreachableFolders />}
       <InfrastructureBanner />
+      <MediaFolders />
+      {isAdmin && <FindingNewFiles />}
+      <IndexersManager />
+      <DownloadClientsManager />
+      <DownloadClientDefaults />
+      <DownloadImportManager />
+      {isAdmin && <LegacyMediaServers />}
+    </>
+  );
+}
 
-      {/* Legacy sections (#636): untouched managers, old chrome, old gating. */}
+function LegacyMediaServers() {
+  const { t } = useTranslation();
+  const servers = useQuery({ queryKey: ['media-servers'], queryFn: api.mediaServers });
+  if (servers.data?.length === 0 || (servers.data === undefined && !servers.isError)) return null;
+  return (
+    <>
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <h2 className="mb-2 text-lg font-semibold">
           {t('settings.infrastructure.mediaServers.title')}
         </h2>
-        {isAdmin ? (
-          <MediaServersManager />
-        ) : (
-          <p className="text-sm text-zinc-400">
-            {t('settings.infrastructure.mediaServers.adminOnly')}
-          </p>
-        )}
+        <MediaServersManager />
       </section>
-
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-6">
         <h2 className="mb-2 text-lg font-semibold">
           {t('settings.infrastructure.libraries.title')}
         </h2>
-        {isAdmin ? (
-          <LibrariesManager />
-        ) : (
-          <p className="text-sm text-zinc-400">
-            {t('settings.infrastructure.libraries.adminOnly')}
-          </p>
-        )}
+        <LibrariesManager />
       </section>
-
-      <IndexersManager />
-      <DownloadClientsManager />
-      <RootFoldersManager />
-      <DownloadClientDefaults />
-      <DownloadImportManager />
     </>
   );
 }

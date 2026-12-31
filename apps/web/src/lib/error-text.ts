@@ -18,7 +18,7 @@ export function errorCode({ body }: ApiError): string | null {
   return typeof error === 'string' ? error : null;
 }
 
-function otherErrorText(t: TFunction, error: unknown): string {
+export function otherErrorText(t: TFunction, error: unknown): string {
   return error instanceof ApiError
     ? t('errors.request', { status: error.status })
     : t('errors.unknown');

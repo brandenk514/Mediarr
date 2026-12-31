@@ -10,7 +10,7 @@ import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
 import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
-import type { LibraryScanTrigger } from '../library-scan/jobs.js';
+import type { LibraryScanControl, LibraryScanTrigger } from '../library-scan/jobs.js';
 import type { LibraryFolderWatcher } from '../library-scan/watcher.js';
 import type { MetadataRefreshEnqueue } from '../metadata-refresh/worker.js';
 import type { McpToolDeps } from '../mcp/tools.js';
@@ -65,6 +65,8 @@ export interface AppDeps {
   rootFolderMonitor: RootFolderMonitor;
   /** Starts scans of root folders (#637), on their own queue. */
   libraryScanTrigger: LibraryScanTrigger;
+  /** The progress of the scans, and stopping them (#645). */
+  libraryScanControl: LibraryScanControl;
   /** Watches the media folders for changes and re-scans the folder that
    * changed (#647); the root-folder service and the settings routes drive it. */
   libraryWatcher: LibraryFolderWatcher;

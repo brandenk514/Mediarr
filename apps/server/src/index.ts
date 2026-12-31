@@ -1070,6 +1070,7 @@ async function main(): Promise<void> {
     importLock,
     rootFolderMonitor,
     libraryScanTrigger: libraryScans.trigger,
+    libraryScanControl: libraryScans.control,
     libraryWatcher,
     syncLibraryScanSettings,
     fsGate,

@@ -51,7 +51,7 @@ function setup(
     recentAlbums: vi.fn(async () => []),
     recentBooks: vi.fn(async () => []),
     featured: vi.fn(async () => null),
-    hasMediaServer: vi.fn(async () => true),
+    hasRootFolder: vi.fn(async () => true),
     ...store,
   };
   const service = createHomeService({
@@ -147,19 +147,19 @@ describe('home service (#587)', () => {
     ]);
     expect(home.featured?.title).toBe('Metropolis');
     // A failed row is not an empty library.
-    expect(home.needsMediaServer).toBe(false);
+    expect(home.needsMediaFolder).toBe(false);
     expect(error).toHaveBeenCalledWith({ err: failure, row: 'recent-series' }, expect.any(String));
     expect(JSON.stringify(home)).not.toContain('relation');
   });
 
   it('tells only an admin with an empty library that a media server is missing', async () => {
-    const none = { hasMediaServer: async () => false };
-    expect((await setup(none).service.home(ADMIN)).needsMediaServer).toBe(true);
-    expect((await setup(none).service.home(USER)).needsMediaServer).toBe(false);
-    expect((await setup().service.home(ADMIN)).needsMediaServer).toBe(false);
+    const none = { hasRootFolder: async () => false };
+    expect((await setup(none).service.home(ADMIN)).needsMediaFolder).toBe(true);
+    expect((await setup(none).service.home(USER)).needsMediaFolder).toBe(false);
+    expect((await setup().service.home(ADMIN)).needsMediaFolder).toBe(false);
     // Titles that came in as downloads: the page isn't empty.
     const withTitles = { ...none, recentBooks: async () => [entry('book', 'Dracula', 1)] };
-    expect((await setup(withTitles).service.home(ADMIN)).needsMediaServer).toBe(false);
+    expect((await setup(withTitles).service.home(ADMIN)).needsMediaFolder).toBe(false);
   });
 });
 

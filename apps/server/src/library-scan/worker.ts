@@ -15,9 +15,11 @@ import type { FsGate } from '../media-files/fs-gate.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import {
+  createLibraryScanControl,
   createLibraryScanTrigger,
   resumeLibraryScans,
   runLibraryScan,
+  type LibraryScanControl,
   type LibraryScanEnqueue,
   type LibraryScanTrigger,
 } from './jobs.js';
@@ -29,6 +31,7 @@ export interface LibraryScans {
   /** For the system stats, which count the jobs of every queue. */
   queue: ReturnType<typeof createQueue>;
   trigger: LibraryScanTrigger;
+  control: LibraryScanControl;
   /** Ends a running scan instead of waiting for it: it can take hours. */
   close(): Promise<void>;
 }
@@ -66,17 +69,31 @@ export async function startLibraryScans({
     logger.warn(describeJobFailure(undefined, error), 'Interrupted library scans did not start again');
   }
   const shutdown = new AbortController();
+  const control = createLibraryScanControl({
+    // `prioritized` and `delayed` stay empty: scans have neither.
+    waiting: () => queue.getJobs(['waiting']),
+    // BullMQ keeps the request that came in meanwhile under this key, and has
+    // no call of its own to take it back.
+    forgetNext: async (id) => {
+      await redis.del(queue.toKey(`dn:${id}`));
+    },
+    endCutOff: (rootFolderId) => store.endCutOff(rootFolderId, new Date()),
+  });
   const rootFolders = createRootFolderStore(db);
   const worker = createWorker(
     connection,
     {
       [JOB_NAMES.rootFolderScan]: async (job) => {
-        await runLibraryScan(job.data as ScanRequest, {
-          scanner,
-          trigger,
-          logger,
-          signal: shutdown.signal,
-        });
+        const request = job.data as ScanRequest;
+        await control.track(request, (stopped, onProgress) =>
+          runLibraryScan(request, {
+            scanner,
+            trigger,
+            logger,
+            signal: AbortSignal.any([shutdown.signal, stopped]),
+            onProgress,
+          }),
+        );
         await onScanned();
       },
       // The scheduled sweep (#647): a scan of every root folder, the way the
@@ -96,6 +113,7 @@ export async function startLibraryScans({
   return {
     queue,
     trigger,
+    control,
     async close() {
       shutdown.abort();
       await worker.close();

@@ -146,7 +146,7 @@ export function createHomeService(deps: HomeServiceDeps): HomeService {
           failed: row.failed,
           items: row.entries.map((entry) => entry.title),
         })),
-        needsMediaServer: isAdmin && filled.length === 0 && !(await deps.store.hasMediaServer()),
+        needsMediaFolder: isAdmin && filled.length === 0 && !(await deps.store.hasRootFolder()),
       };
     },
   };

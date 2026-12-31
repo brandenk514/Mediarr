@@ -339,6 +339,21 @@ export const ROOT_FOLDER_REQUEST = z.object({
 });
 export type RootFolderRequest = z.infer<typeof ROOT_FOLDER_REQUEST>;
 
+/** Asks whether the server can use a folder, before it is saved (issue #645). */
+export const ROOT_FOLDER_CHECK_REQUEST = z.object({
+  path: ROOT_FOLDER_REQUEST.shape.path,
+  /** The root folder that is being edited: its own path is no conflict. */
+  rootFolderId: z.string().uuid().optional(),
+});
+export type RootFolderCheckRequest = z.infer<typeof ROOT_FOLDER_CHECK_REQUEST>;
+
+export const ROOT_FOLDER_CHECK_RESPONSE = z.object({
+  /** As it would be saved. */
+  path: z.string(),
+  state: ROOT_FOLDER_STATE,
+});
+export type RootFolderCheckResponse = z.infer<typeof ROOT_FOLDER_CHECK_RESPONSE>;
+
 /**
  * What is known about a file in a root folder (issue #637). `new` waits to be
  * identified, `ignored` is an admin's choice.
@@ -448,6 +463,8 @@ export const LIBRARY_SCAN_REASON = z.enum([
   'folder_empty',
   /** More files are gone than an admin has confirmed. */
   'many_missing',
+  /** An admin stopped it (issue #645). */
+  'stopped_by_admin',
   'internal_error',
 ]);
 export type LibraryScanReason = z.infer<typeof LIBRARY_SCAN_REASON>;
@@ -474,6 +491,17 @@ export const LIBRARY_SCAN_COUNTS = z.object({
 });
 export type LibraryScanCounts = z.infer<typeof LIBRARY_SCAN_COUNTS>;
 
+/** The files of a root folder that are there, by what is known about them. */
+export const LIBRARY_FILE_COUNTS = z.object({
+  /** They belong to a title. */
+  identified: z.number().int(),
+  unidentified: z.number().int(),
+  ignored: z.number().int(),
+  /** Found, and not looked at yet. */
+  new: z.number().int(),
+});
+export type LibraryFileCounts = z.infer<typeof LIBRARY_FILE_COUNTS>;
+
 /** The latest scan of a whole root folder. */
 export const LIBRARY_SCAN_DTO = z.object({
   rootFolderId: z.string(),
@@ -486,6 +514,17 @@ export const LIBRARY_SCAN_DTO = z.object({
   /** When a scan last completed. */
   completedAt: z.string().nullable(),
   counts: LIBRARY_SCAN_COUNTS,
+  /** Another scan has to end before this folder's starts. */
+  waiting: z.boolean(),
+  /** How far a scan of the whole folder is; null when none is running. */
+  progress: z
+    .object({
+      checked: z.number().int(),
+      /** How many files there were before; null when the folder is new. New files come on top. */
+      total: z.number().int().nullable(),
+    })
+    .nullable(),
+  files: LIBRARY_FILE_COUNTS,
 });
 export type LibraryScanDto = z.infer<typeof LIBRARY_SCAN_DTO>;
 
@@ -4772,8 +4811,8 @@ export const HOME_RESPONSE_DTO = z.object({
       items: z.array(HOME_TITLE_DTO),
     }),
   ),
-  /** Nothing to show and no media server yet. Only ever true for an admin. */
-  needsMediaServer: z.boolean(),
+  /** Nothing to show and no root folder yet. Only ever true for an admin. */
+  needsMediaFolder: z.boolean(),
 });
 export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
 

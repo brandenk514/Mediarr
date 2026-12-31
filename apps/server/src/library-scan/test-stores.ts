@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { createDb, runMigrations, schema, type MediarrDb } from '@mediarr/db';
-import type { LibraryFileState } from '@mediarr/shared';
+import type { LibraryFileCounts, LibraryFileState } from '@mediarr/shared';
 import {
   createLibraryScanStore,
+  NO_FILES,
   type LibraryFileRow,
   type LibraryScanRow,
   type LibraryScanStore,
@@ -68,6 +69,20 @@ export function createMemoryStore(): TestStore {
         finishedAt,
         completedAt: reason === null ? finishedAt : scan.completedAt,
       });
+    },
+    async endCutOff(id, finishedAt) {
+      const scan = scans.get(id);
+      if (scan?.status !== 'running') return;
+      Object.assign(scan, { status: 'stopped', reason: 'stopped_by_admin', finishedAt });
+    },
+    async fileCounts() {
+      const counts = new Map<string, LibraryFileCounts>();
+      for (const file of sorted()) {
+        if (file.missingSince !== null) continue;
+        const folder = counts.get(file.rootFolderId) ?? NO_FILES;
+        counts.set(file.rootFolderId, { ...folder, [file.state]: folder[file.state] + 1 });
+      }
+      return counts;
     },
     countPresent: async (id) =>
       sorted().filter((f) => f.rootFolderId === id && f.missingSince === null).length,

@@ -238,7 +238,7 @@ beforeEach(() => {
     stats: { total: 0, aired: 0, withFile: 0, missing: 0 }, seasons: [], newestSeason: null,
   }) as TvSeriesSummaryDto);
   vi.mocked(api.home).mockResolvedValue({
-    featured: null, rows: [], continue: { failed: false, items: [] }, needsMediaServer: false,
+    featured: null, rows: [], continue: { failed: false, items: [] }, needsMediaFolder: false,
   });
 });
 

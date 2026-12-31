@@ -429,9 +429,9 @@
       "moduleNotSupported": "Import failed: Mediarr cannot import this kind of media from downloads yet.",
       "noFiles": "Import failed: the download has no media files.",
       "refused": "Not sent: the download client didn’t accept the release.",
-      "rootFolder": "Import failed: this kind of media has no root folder. Add one in Settings, under Infrastructure.",
-      "rootFolderReadOnly": "Import failed: the root folder is read-only. Mediarr tries again by itself.",
-      "rootFolderUnavailable": "Import failed: the root folder can’t be reached. Mediarr tries again by itself.",
+      "rootFolder": "Import failed: there’s no media folder for this download’s category. Add one in Settings, under Infrastructure.",
+      "rootFolderReadOnly": "Import failed: the media folder is read-only. Mediarr tries again by itself.",
+      "rootFolderUnavailable": "Import failed: the media folder can’t be reached. Mediarr tries again by itself.",
       "savePath": "Import failed: the download client didn’t say where the files are.",
       "stale": "Import failed: the download didn’t finish within 30 days."
     },
@@ -452,10 +452,9 @@
       "title": "Pick up where you left off"
     },
     "empty": {
-      "addMediaServer": "Add a media server",
-      "noMediaServer": "Mediarr fills your library from Plex or Jellyfin. Connect a media server in Settings to get started.",
-      "nothingSynced": "No titles have come in from your media server yet. They appear here once its libraries are synced.",
+      "nothingFound": "Mediarr hasn’t found any titles in your media folders yet. They appear here as it finds them.",
       "nothingYet": "The library is still empty. New titles show up here as soon as they are added.",
+      "showFolders": "Show media folders",
       "title": "Nothing here yet"
     },
     "error": "Could not load Home.",
@@ -463,6 +462,22 @@
       "moreInfo": "More info",
       "seasons_one": "{{count}} season",
       "seasons_other": "{{count}} seasons"
+    },
+    "firstRun": {
+      "add": "Add a media folder",
+      "downloads": {
+        "action": "Set up downloads",
+        "text": "Connect a download client and indexers, so Mediarr can fill requests.",
+        "title": "Get what’s missing"
+      },
+      "later": "When you’re ready",
+      "people": {
+        "action": "Add people",
+        "text": "Everyone gets their own account, history and requests.",
+        "title": "Share it"
+      },
+      "text": "Add a folder for each kind of media you have. Mediarr finds the files, adds covers and descriptions, and plays them right here.",
+      "title": "Show Mediarr where your media is"
     },
     "loading": "Loading…",
     "recentAlbums": {
@@ -1033,7 +1048,7 @@
           "busy": "Another import is running. Try again in a moment.",
           "changed": "This import changed in the meantime.",
           "client": "The download client isn’t answering.",
-          "folder": "Mediarr hasn’t been able to check the root folder yet. Try again in a moment.",
+          "folder": "Mediarr hasn’t been able to check the media folder yet. Try again in a moment.",
           "gone": "The download is no longer in its client, so there is nothing to import.",
           "unfinished": "The download isn’t finished."
         },
@@ -1058,19 +1073,28 @@
       "jobs": {
         "description": "These run on their own. Start one here if you don’t want to wait.",
         "error": "Could not load the kinds of media.",
-        "import": "Import library",
-        "importNamed": "Import library: {{module}}",
         "noTmdb": "TMDB is not set up on this server, so there are no details to refresh.",
         "refresh": "Refresh details",
         "refreshNamed": "Refresh details: {{module}}",
         "regrade": "Check quality again",
         "regradeNamed": "Check quality again: {{module}}",
+        "scan": "Scan folders",
+        "scanNamed": "Scan folders: {{module}}",
         "started": {
-          "import": "Mediarr is importing this library in the background.",
           "refresh": "Mediarr is refreshing the details in the background.",
-          "regrade": "Mediarr is checking the quality in the background."
+          "regrade": "Mediarr is checking the quality in the background.",
+          "scan": "Mediarr is looking for new files in the background."
         },
         "title": "Library jobs"
+      },
+      "scans": {
+        "ended": "The scan ended before it could be stopped.",
+        "progress": "Scanning {{module}}",
+        "stop": "Stop",
+        "stopNamed": "Stop scanning {{name}}",
+        "stopped": "The scan is stopped. Nothing was marked as missing.",
+        "stopping": "Stopping…",
+        "title": "Scanning now"
       }
     },
     "backups": {
@@ -1317,6 +1341,98 @@
         "saved": "Settings saved.",
         "title": "Importing downloads"
       },
+      "folders": {
+        "add": "Add media folder",
+        "adminOnly": "Only admins can manage media folders.",
+        "check": "Check folder",
+        "checkAgain": "Check again",
+        "checkAgainNamed": "Check again: {{path}}",
+        "checked_one": "Checked {{count, number}} file",
+        "checked_other": "Checked {{count, number}} files",
+        "checkedOf_one": "Checked {{checked, number}} of {{count, number}} file",
+        "checkedOf_other": "Checked {{checked, number}} of {{count, number}} files",
+        "deleteConsequence": "Mediarr stops looking in this folder, and the titles in it can’t play any more. The files stay on your disk.",
+        "description": "Mediarr finds your files here, works out what they are and plays them. It never changes a file while scanning.",
+        "editTitle": "Edit media folder",
+        "empty": "There are no media folders yet. Add one for each kind of media you have.",
+        "error": "Could not load the media folders.",
+        "facts": "{{files}}. {{last}}",
+        "failed": {
+          "changed": "That has changed in the meantime.",
+          "gone": "This media folder no longer exists.",
+          "none": "There’s no media folder for this kind of media yet. Add one under Infrastructure.",
+          "notChecked": "Mediarr couldn’t check this folder, because other media folders don’t answer. Bring them back online, or remove them and restart Mediarr. Then save again.",
+          "overlap": "This folder is inside another media folder, or the other way around. They can’t share files.",
+          "path": "The path has to start with / and can’t have “.” or “..” in it, such as /media/tv.",
+          "taken": "Another media folder has this path already."
+        },
+        "inLibrary_one": "{{count, number}} file in your library",
+        "inLibrary_other": "{{count, number}} files in your library",
+        "last": {
+          "added_one": "Scanned {{when}}, {{count, number}} new",
+          "added_other": "Scanned {{when}}, {{count, number}} new",
+          "failed": "The last scan failed. Scan again, or wait for the next one",
+          "missing_one": "Scanned {{when}}, {{count}} missing",
+          "missing_other": "Scanned {{when}}, {{count}} missing",
+          "never": "Not scanned yet",
+          "notFound_one": "Scanned {{when}}, {{count}} not found",
+          "notFound_other": "Scanned {{when}}, {{count}} not found",
+          "nothingNew": "Scanned {{when}}, nothing new",
+          "scanned": "Last scanned {{when}}",
+          "stopped": "The last scan was stopped",
+          "waiting": "Waiting for another scan to end"
+        },
+        "loading": "Loading the media folders…",
+        "loss": {
+          "books_one": "{{missing}} of {{count}} book file is gone from {{path}}",
+          "books_other": "{{missing}} of {{count}} book files are gone from {{path}}",
+          "confirm": "They are really gone",
+          "confirmNamed": "They are really gone: {{path}}",
+          "explanation": "That is a lot at once, so Mediarr hasn’t marked anything as missing yet. Is a disk disconnected?",
+          "movies_one": "{{missing}} of {{count}} movie file is gone from {{path}}",
+          "movies_other": "{{missing}} of {{count}} movie files are gone from {{path}}",
+          "music_one": "{{missing}} of {{count}} music file is gone from {{path}}",
+          "music_other": "{{missing}} of {{count}} music files are gone from {{path}}",
+          "tv_one": "{{missing}} of {{count}} TV file is gone from {{path}}",
+          "tv_other": "{{missing}} of {{count}} TV files are gone from {{path}}"
+        },
+        "module": "Media type",
+        "outOfReach": {
+          "books": "Its books stay in your library, but they can’t be opened until the folder is back.",
+          "movies": "Its movies stay in your library, but they can’t play until the folder is back.",
+          "music": "Its music stays in your library, but it can’t play until the folder is back.",
+          "title": "Mediarr can’t reach {{path}}",
+          "tv": "Its series stay in your library, but they can’t play until the folder is back."
+        },
+        "pathHint": "The path as Mediarr sees it. With Docker, mount the folder in your compose file first.",
+        "scan": "Scan now",
+        "scanAll": "Scan all now",
+        "scanNamed": "Scan now: {{path}}",
+        "scansError": "Could not load what the scans found.",
+        "state": {
+          "diskError": "The disk or network share reported an error. Check that it is online.",
+          "fine": "Mediarr can reach this folder.",
+          "noAnswer": "The disk or network share doesn’t answer. Check that it is online.",
+          "noPermission": "Mediarr isn’t allowed to read this folder. Check its owner and permissions.",
+          "notAFolder": "This path is a file, not a folder.",
+          "notChecked": "Mediarr couldn’t check this folder yet, because others don’t answer.",
+          "notFound": "There is no such folder on the Mediarr server. With Docker, check that it is mounted.",
+          "readOnly": "Read-only: files can be scanned and played, but downloads can’t be imported into this folder."
+        },
+        "status": {
+          "matching_one": "Looking up {{count, number}}",
+          "matching_other": "Looking up {{count, number}}",
+          "notChecked": "Not checked",
+          "outOfReach": "Can’t reach it",
+          "scanning": "Scanning",
+          "unmatched_one": "{{count, number}} unmatched",
+          "unmatched_other": "{{count, number}} unmatched",
+          "upToDate": "Up to date",
+          "waitingForYou": "Waiting for you"
+        },
+        "title": "Media folders",
+        "unmapped": "These have titles from your media server, but no media folder, so downloads for them have nowhere to go: {{modules}}."
+      },
       "indexers": {
         "add": "Add indexer",
         "addTitle": "Add indexer",
@@ -1348,35 +1464,30 @@
         "title": "Indexers"
       },
       "libraries": {
-        "adminOnly": "Only admins can view libraries.",
         "title": "Libraries"
       },
       "mediaServers": {
-        "adminOnly": "Only admins can manage media servers.",
         "title": "Media servers"
       },
-      "notResponding": "Not responding",
-      "rootFolders": {
-        "add": "Add root folder",
-        "addTitle": "Add root folder",
-        "adminOnly": "Only admins can manage root folders.",
-        "deleteConsequence": "It will be removed from library management. Files on disk are not deleted.",
-        "editTitle": "Edit root folder",
-        "empty": "No root folders defined yet. A root folder says where a module’s content lives — e.g. /media/tv for TV shows.",
-        "module": "Module",
-        "noLibraries": "No libraries synced",
-        "noRootFolder": "No root folder defined.",
-        "notChecked": "Not checked",
-        "problem": "Problem",
-        "syncedLibraries_one": "{{count}} synced library",
-        "syncedLibraries_other": "{{count}} synced libraries",
-        "title": "Root folders",
-        "unmappedMany_one": "{{count}} module has synced libraries but no root folder.",
-        "unmappedMany_other": "{{count}} modules have synced libraries but no root folder.",
-        "unmappedNote": "Imported content would have nowhere to go until one is defined.",
-        "unmappedOne": "{{module}} has synced libraries but no root folder.",
-        "writable": "Writable"
+      "newFiles": {
+        "daily": "Every day",
+        "day": "Day",
+        "error": "Could not load when Mediarr scans.",
+        "every12Hours": "Every 12 hours",
+        "loading": "Loading…",
+        "never": "Only when I start it",
+        "save": "Save changes",
+        "saved": "Your changes are saved.",
+        "time": "Time",
+        "timeError": "Enter a time, such as 04:00.",
+        "timeHint": "In the server’s time zone, {{timeZone}}.",
+        "title": "Finding new files",
+        "watch": "Watch the folders for changes",
+        "watchNote": "New files show up soon after they finish copying. Some network drives don’t report changes, so keep the schedule on.",
+        "weekly": "Every week",
+        "when": "Scan every media folder"
       },
+      "notResponding": "Not responding",
       "solver": {
         "blankDisables": "Leave the URL blank to disable the solver.",
         "configured": "Configured",

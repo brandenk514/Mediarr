@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ClientDownloadDto, DownloadImportDto, UserDto } from '@mediarr/shared';
+import type { ClientDownloadDto, DownloadImportDto, LibraryScanDto, UserDto } from '@mediarr/shared';
 import { AuthProvider } from '../../lib/auth';
 import ActivityTab from './ActivityTab';
 
@@ -46,6 +46,21 @@ const imported = (over: Partial<DownloadImportDto>): DownloadImportDto =>
     ...over,
   }) as DownloadImportDto;
 
+const scanOf = (over: Partial<LibraryScanDto>): LibraryScanDto => ({
+  rootFolderId: 'rf-1',
+  moduleId: 'tv',
+  status: 'completed',
+  reason: null,
+  startedAt: null,
+  finishedAt: null,
+  completedAt: null,
+  counts: { files: 0, added: 0, changed: 0, moved: 0, restored: 0, missing: 0, unreadable: 0 },
+  waiting: false,
+  progress: null,
+  files: { identified: 0, unidentified: 0, ignored: 0, new: 0 },
+  ...over,
+});
+
 type Answer = { status: number; body?: unknown };
 let requests: string[];
 /** Everything that was read. */
@@ -76,6 +91,8 @@ beforeEach(() => {
       'GET /api/v1/modules',
       ok(['tv', 'movies', 'music', 'books'].map((id) => ({ id, displayName: id }))),
     ],
+    ['GET /api/v1/library-scans', ok({ scans: [] })],
+    ['GET /api/v1/root-folders', ok([])],
     ['GET /api/v1/modules/visibility', ok({ hidden: ['music'] })],
   ]);
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
@@ -380,28 +397,85 @@ describe('recent imports', () => {
 describe('library jobs', () => {
   it('starts a job, for the kinds of media that are shown', async () => {
     const user = userEvent.setup();
-    for (const path of ['tv', 'books/regrade'])
-      answers.set(`POST /api/v1/${path}`, { status: 202, body: { jobId: 'x' } });
+    answers.set('POST /api/v1/library-scans', { status: 202, body: { jobs: [] } });
+    answers.set('POST /api/v1/books/regrade', { status: 202, body: { jobId: 'x' } });
     answers.set('POST /api/v1/movies/metadata/refresh', {
       status: 503,
       body: { error: 'provider_not_configured' },
     });
     renderTab();
-    await user.click(await screen.findByRole('button', { name: 'Import library: TV' }));
-    expect(await screen.findByText(/is importing this library/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Scan folders: TV' }));
+    expect(await screen.findByText(/is looking for new files/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Check quality again: Books' }));
     expect(await screen.findByText(/is checking the quality/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Refresh details: Movies' }));
     expect(await screen.findByText(/no details to refresh/)).toBeInTheDocument();
     expect(requests).toEqual([
-      'POST /api/v1/tv',
+      'POST /api/v1/library-scans',
       'POST /api/v1/books/regrade',
       'POST /api/v1/movies/metadata/refresh',
     ]);
     expect(screen.queryByRole('button', { name: /Refresh details: Books/ })).toBeNull();
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /Import library: Music/ })).toBeNull(),
+      expect(screen.queryByRole('button', { name: /Scan folders: Music/ })).toBeNull(),
     );
+  });
+});
+
+describe('running scans', () => {
+  it('shows how far a scan is, stops it, and says so once it has ended', async () => {
+    const user = userEvent.setup();
+    const tv = scanOf({ progress: { checked: 40, total: 120 }, status: 'running' });
+    answers.set('GET /api/v1/library-scans', ok({ scans: [tv] }));
+    answers.set('POST /api/v1/library-scans/rf-1/stop', { status: 202, body: {} });
+    renderTab();
+    expect(await screen.findByText('Checked 40 of 120 files')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Stop scanning TV' }));
+    expect(requests).toEqual(['POST /api/v1/library-scans/rf-1/stop']);
+    // The server still finishes the file it is at.
+    expect(screen.getByText('Checked 40 of 120 files')).toBeVisible();
+    expect(screen.queryByText(/The scan is stopped/)).toBeNull();
+
+    answers.set(
+      'GET /api/v1/library-scans',
+      ok({ scans: [scanOf({ status: 'stopped', reason: 'stopped_by_admin' })] }),
+    );
+    expect(
+      await screen.findByText(/The scan is stopped/, undefined, { timeout: 4000 }),
+    ).toBeVisible();
+    expect(screen.queryByText('Checked 40 of 120 files')).toBeNull();
+  });
+
+  it.each([
+    [
+      'says when it had ended just before',
+      { progress: { checked: 119, total: 120 }, status: 'running', startedAt: '2026-12-01T12:00:00.000Z' },
+      { startedAt: '2026-12-01T12:00:00.000Z' },
+      /ended before it could be stopped/,
+    ],
+    ['takes a waiting one off the list', { waiting: true }, {}, /The scan is stopped/],
+    [
+      'says when a waiting one ran after all',
+      { waiting: true },
+      { startedAt: '2026-12-01T12:00:00.000Z' },
+      /ended before it could be stopped/,
+    ],
+  ] as const)('%s', async (_name, before, after, message) => {
+    const user = userEvent.setup();
+    answers.set('GET /api/v1/library-scans', ok({ scans: [scanOf(before)] }));
+    answers.set('POST /api/v1/library-scans/rf-1/stop', { status: 202, body: {} });
+    renderTab();
+    const stop = await screen.findByRole('button', { name: 'Stop scanning TV' });
+    answers.set('GET /api/v1/library-scans', ok({ scans: [scanOf(after)] }));
+    await user.click(stop);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getAllByText(/ended before|is stopped/)).toHaveLength(1);
+  });
+
+  it('is not there without one', async () => {
+    renderTab();
+    await screen.findByRole('button', { name: 'Scan folders: TV' });
+    expect(screen.queryByRole('heading', { name: 'Scanning now' })).toBeNull();
   });
 });
 

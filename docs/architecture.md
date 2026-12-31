@@ -97,8 +97,8 @@ across module pages:
 | Tab | Contents |
 |---|---|
 | **General** | module visibility (#166), API tokens, system health with the version and API prefix |
-| **Infrastructure** | media servers, libraries, root folders, indexers, download clients, download import |
-| **Activity** | what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
+| **Infrastructure** | media folders with "Scan now", when Mediarr looks for new files (#645), indexers, download clients, download import; media servers and libraries only while there is one |
+| **Activity** | the scans that are running or waiting, with "Stop" (#645), what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
 | **Backups** | the backups with download and delete, their schedule, and what to know before a restore (#571) |
 | **Users** | every user with their role and password (#599); for anyone but an admin it is called **Account** and shows only themselves |
 | **One tab per module** | quality profiles and naming format — plus a series-attribution opt-in on the TV tab |
@@ -404,10 +404,14 @@ themselves are on `/api/v1/modules/discover`.
 
 Mediarr is moving to a library of its own that needs no media server (#636).
 The first part is a scanner that lists the media files of each root folder in
-`library_files`. Nothing uses that table yet, and no scan starts by itself: an
-admin starts one with `POST /api/v1/library-scans` and a body of
-`{"moduleId": "tv"}` or `{"rootFolderId": "…"}`. `GET /api/v1/library-scans`
-answers the latest scan of every root folder.
+`library_files`. In the interface a root folder is a "media folder". A scan
+starts when a folder is added, on the schedule, when files change on the disk,
+and from **Settings → Infrastructure**, which sends `POST /api/v1/library-scans`
+with `{"moduleId": "tv"}` or `{"rootFolderId": "…"}`. `GET /api/v1/library-scans`
+answers the latest scan of every root folder, how far a running one is, and how
+many files are in the library, unmatched, ignored or still to be looked up.
+`POST /api/v1/library-scans/<root folder>/stop` stops a scan, or takes a waiting
+one off the list; it answers `not_running` when there is none.
 
 - **It only reads.** A scan changes no file and no modification time, and only
   writes to the database what changed.
@@ -423,8 +427,9 @@ answers the latest scan of every root folder.
 - **A missing disk is not a missing library.** A scan of a folder that is empty,
   cannot be read or goes away in between marks nothing. When more than 10 files
   and more than 20 % of a root folder are gone at once, the scan stops with
-  `many_missing` until an admin confirms it with
+  `many_missing` until an admin confirms it in Settings, or with
   `POST /api/v1/library-scans/<root folder>/confirm-missing`.
+- **A stopped scan** keeps the files it found and marks nothing as missing.
 
 ### What is inside the files
 

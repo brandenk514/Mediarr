@@ -66,6 +66,10 @@ import type {
   IndexerSolverDto,
   IndexerTestResult,
   ListQuery,
+  LibraryScanListResponse,
+  LibraryScanRequest,
+  LibraryScanSettings,
+  LibraryScanStartedResponse,
   LoginRequest,
   MediaLibraryDto,
   MediaRequestDto,
@@ -119,6 +123,8 @@ import type {
   QualityProfileRequest,
   ReadingBookDto,
   ReadingPreferences,
+  RootFolderCheckRequest,
+  RootFolderCheckResponse,
   RootFolderDto,
   RootFolderModule,
   RootFolderRequest,
@@ -426,6 +432,32 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  /** Whether the server can use a folder that is not saved yet (#645). */
+  checkFolderPath: (body: RootFolderCheckRequest) =>
+    request<RootFolderCheckResponse>('/api/v1/root-folders/check', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  checkRootFolder: (id: string) =>
+    request<RootFolderDto>(`/api/v1/root-folders/${id}/check`, { method: 'POST' }),
+  libraryScans: () => request<LibraryScanListResponse>('/api/v1/library-scans'),
+  startLibraryScan: (body: LibraryScanRequest) =>
+    request<LibraryScanStartedResponse>('/api/v1/library-scans', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  stopLibraryScan: (rootFolderId: string) =>
+    request<void>(`/api/v1/library-scans/${rootFolderId}/stop`, { method: 'POST' }),
+  confirmMissingFiles: (rootFolderId: string) =>
+    request<LibraryScanStartedResponse>(`/api/v1/library-scans/${rootFolderId}/confirm-missing`, {
+      method: 'POST',
+    }),
+  libraryScanSettings: () => request<LibraryScanSettings>('/api/v1/library-scans/settings'),
+  setLibraryScanSettings: (body: LibraryScanSettings) =>
+    request<LibraryScanSettings>('/api/v1/library-scans/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
   deleteRootFolder: (id: string) =>
     request<void>(`/api/v1/root-folders/${id}`, { method: 'DELETE' }),
   // Indexer management (M4, issue #80). API keys are write-only: the DTO
@@ -518,8 +550,6 @@ export const api = {
     request<DownloadImportDto | DownloadImportRunning>(`/api/v1/download-imports/${id}/retry`, {
       method: 'POST',
     }),
-  importLibrary: (module: RootFolderModule) =>
-    request<SyncJobDto>(`/api/v1/${module}`, { method: 'POST' }),
   refreshDetails: (module: 'tv' | 'movies') =>
     request<SyncJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
   regradeLibrary: (module: RootFolderModule) =>
