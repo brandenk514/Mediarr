@@ -72,6 +72,6 @@ export async function forgetIdentification(
   if (ids.length === 0) return;
   await tx
     .update(schema.libraryFiles)
-    .set({ state: 'new', reason: null, candidates: null })
+    .set({ state: 'new', reason: null, candidates: null, titleId: null, choice: null })
     .where(and(inArray(schema.libraryFiles.id, ids), eq(schema.libraryFiles.state, 'identified')));
 }

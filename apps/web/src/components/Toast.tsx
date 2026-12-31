@@ -91,7 +91,8 @@ function ToastBox({ toast }: { toast: Toast }) {
       show({ text: t('marks.undone') }, id);
     } catch (error) {
       const text = t('marks.undoFailed');
-      const isTooLate = error instanceof ApiError && errorCode(error) === 'undo_expired';
+      const code = error instanceof ApiError ? errorCode(error) : null;
+      const isTooLate = code === 'undo_expired' || code === 'nothing_to_undo';
       show(isTooLate ? { text } : { text, undo, returnTo }, id);
     }
   }

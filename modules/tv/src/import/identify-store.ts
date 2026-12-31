@@ -25,6 +25,7 @@ export interface TvIdentifyEpisodeRow {
 
 /** An episode with the file it has now. */
 export interface TvEpisodeFileRow {
+  seriesId: string;
   seasonId: string;
   seasonNumber: number;
   episodeNumber: string;
@@ -73,6 +74,7 @@ export interface TvIdentifyStore {
 const { libraryFiles, tvEpisodes, tvSeasons, tvSeries } = schema;
 
 const FILE_ROW = {
+  seriesId: tvSeasons.seriesId,
   seasonId: tvEpisodes.seasonId,
   seasonNumber: tvSeasons.seasonNumber,
   episodeNumber: tvEpisodes.episodeNumber,

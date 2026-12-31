@@ -154,13 +154,17 @@ function factsOf(
     inode: file.inode,
     device: file.device,
   };
-  // Links made by an identification, and an admin's choice to ignore, stay,
-  // unless the file now belongs to another module.
-  if (row?.state === 'ignored' || (row?.state === 'identified' && row.module === facts.module)) {
-    return { ...facts, state: row.state, reason: null };
+  const isSameModule = row?.module === facts.module;
+  // Links made by an identification stay, unless the file now belongs to
+  // another module. An admin's choice to ignore stays even then, but not the
+  // reason: it would send the file back to a state of the old module (#645).
+  if (row !== null && isSameModule && (row.state === 'ignored' || row.state === 'identified')) {
+    return { ...facts, state: row.state, reason: row.reason as LibraryFileFacts['reason'] };
   }
-  if (!file.validName) return { ...facts, state: 'unidentified', reason: 'name_not_utf8' };
-  if (row?.state === 'unidentified' && !retry && row.module === facts.module) {
+  const nameReason = file.validName ? null : 'name_not_utf8';
+  if (row?.state === 'ignored') return { ...facts, state: 'ignored', reason: nameReason };
+  if (nameReason !== null) return { ...facts, state: 'unidentified', reason: nameReason };
+  if (row?.state === 'unidentified' && !retry && isSameModule) {
     return { ...facts, state: row.state, reason: row.reason as LibraryFileFacts['reason'] };
   }
   return { ...facts, state: 'new', reason: null };

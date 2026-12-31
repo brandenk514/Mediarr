@@ -228,6 +228,15 @@ export const libraryFiles = pgTable(
     // #643), shaped by LIBRARY_FILE_CANDIDATES in @mediarr/shared; null
     // otherwise. #645 offers them for a person to choose.
     candidates: jsonb('candidates'),
+    // The movie, series, album or book, by `module`, that the file was
+    // identified as; no foreign key, because there are four tables. The links
+    // of the titles decide what plays. This also knows the files that no
+    // episode or track uses, because another one is better (#645).
+    titleId: uuid('title_id'),
+    // Set when a person decided about the file, shaped by StoredChoice in
+    // apps/server/src/library-identify/choice.ts: identification keeps to it,
+    // and Undo finds what was there before (#645).
+    choice: jsonb('choice'),
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
     // A scan does not write rows that did not change. While the file is there,
     // the last scan of its root folder that completed saw it as well.
@@ -244,6 +253,7 @@ export const libraryFiles = pgTable(
     index().on(table.inode),
     index().on(table.rootFolderId, table.size),
     index().on(table.module, table.state),
+    index().on(table.titleId),
   ],
 );
 

@@ -5,6 +5,7 @@ import { SearchField } from './fields';
 /** A search that starts with Enter or its button, because it asks other servers. */
 export function SearchForm({
   label,
+  buttonLabel = label,
   query,
   onChange,
   onSearch,
@@ -12,6 +13,8 @@ export function SearchForm({
 }: {
   /** Names the field and the button: a tab can hold several searches. */
   label: string;
+  /** For a label that says what to type, which is no name for the button. */
+  buttonLabel?: string;
   query: string;
   onChange: (query: string) => void;
   /** Never called with an empty query. */
@@ -37,7 +40,7 @@ export function SearchForm({
         className="min-w-0 flex-1"
       />
       {/* aria-disabled, not disabled: searching must not drop the keyboard focus. */}
-      <Button type="submit" aria-label={label} aria-disabled={blocked}>
+      <Button type="submit" aria-label={buttonLabel} aria-disabled={blocked}>
         {t('manage.search')}
       </Button>
     </form>

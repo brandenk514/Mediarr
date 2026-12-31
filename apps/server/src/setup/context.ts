@@ -4,6 +4,7 @@ import type { createQueue, JobName } from '@mediarr/queue';
 import type { ModuleContext } from '@mediarr/module-api';
 import type { BooksCatalog } from '@mediarr/module-books';
 import type { MusicCatalog } from '@mediarr/module-music';
+import type { TvIdentifyProvider } from '@mediarr/module-tv';
 import type { MediarrDb } from '@mediarr/db';
 import type { Redis } from 'ioredis';
 import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
@@ -49,6 +50,8 @@ export interface AppDeps {
     // The same two clients also find what the library does not have (#616).
     musicMetadataProvider: MusicCatalog;
     booksMetadataProvider: BooksCatalog;
+    // Finds a series by its IMDb id as well (#645).
+    tvMetadataProvider: TvIdentifyProvider | null;
   };
   startedAt: number;
   /** Every BullMQ queue of the process (#266): the system stats read the job counts from them. */
@@ -67,6 +70,8 @@ export interface AppDeps {
   libraryScanTrigger: LibraryScanTrigger;
   /** The progress of the scans, and stopping them (#645). */
   libraryScanControl: LibraryScanControl;
+  /** Looks at the files that have no title yet (#640), after a person changed some of them (#645). */
+  startLibraryIdentify(): Promise<void>;
   /** Watches the media folders for changes and re-scans the folder that
    * changed (#647); the root-folder service and the settings routes drive it. */
   libraryWatcher: LibraryFolderWatcher;

@@ -32,6 +32,7 @@ export default function Settings() {
   const sections = [
     { path: 'general', label: t('settings.sections.general'), adminOnly: false },
     { path: 'infrastructure', label: t('settings.sections.infrastructure'), adminOnly: true },
+    { path: 'unmatched', label: t('settings.sections.unmatched'), adminOnly: true },
     { path: 'activity', label: t('settings.sections.activity'), adminOnly: true },
     { path: 'backups', label: t('settings.sections.backups'), adminOnly: true },
     {

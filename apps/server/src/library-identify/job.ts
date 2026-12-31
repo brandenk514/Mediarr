@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { describeJobFailure } from '@mediarr/queue';
 import type {
   BookFileEvidence,
@@ -15,7 +16,7 @@ import type {
   MovieMetadataErrorReason,
 } from '@mediarr/module-movies';
 import type { TvIdentifyOutcome, TvLibraryFile } from '@mediarr/module-tv';
-import type { RootFolderModule } from '@mediarr/shared';
+import type { LibraryFileCandidates, RootFolderModule } from '@mediarr/shared';
 import { MediaFileError } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
 import type { ReadBook } from './book-reader.js';
@@ -24,10 +25,41 @@ import { parseNameIds, titleFolderOf } from './names.js';
 import type { ReadNfo } from './nfo-reader.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 
+/** The movie, series, album or book that an outcome names. */
+export function titleOf(
+  outcome: Extract<
+    MovieIdentifyOutcome | TvIdentifyOutcome | BookIdentifyOutcome | MusicIdentifyOutcome,
+    { outcome: 'linked' | 'version' }
+  >,
+): string {
+  if ('movieId' in outcome) return outcome.movieId;
+  if ('seriesId' in outcome) return outcome.seriesId;
+  return 'albumId' in outcome ? outcome.albumId : outcome.bookId;
+}
+
+export function withTvChoice(file: PendingFileRow): TvLibraryFile {
+  const { chosen, ...row } = file;
+  return {
+    ...row,
+    choice: chosen === null ? null : { seriesId: chosen.titleId, episode: chosen.episode },
+  };
+}
+
 /** The modules whose files identification knows how to settle (#640, #641, #643, #642). */
 const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv', 'books', 'music'];
 
 const PAGE_SIZE = 100;
+
+/**
+ * Whether the guesses are other ones than the stored ones (#645). None at all
+ * says nothing: a provider that did not answer gives none either.
+ */
+function hasNewGuesses(
+  stored: LibraryFileCandidates | null,
+  guesses: LibraryFileCandidates,
+): boolean {
+  return guesses.length > 0 && !isDeepStrictEqual(stored, JSON.parse(JSON.stringify(guesses)));
+}
 
 /**
  * The provider answers that end the run when they come several times in a
@@ -186,32 +218,48 @@ export async function runLibraryIdentify({
     try {
       const outcome =
         file.module === 'tv'
-          ? await tvIdentify(file)
+          ? await tvIdentify(withTvChoice(file))
           : file.module === 'books'
             ? await identifyBook(file)
             : file.module === 'music'
-              ? await identifyMusic(file, { canComeBack })
+              ? await identifyMusic(file, {
+                  canComeBack,
+                  chosenAlbumId: file.chosen?.titleId ?? null,
+                })
               : await identifyMovie(file);
       if (outcome.outcome === 'later') {
         later.push({ file, isAlbumTagged: outcome.isAlbumTagged });
         return null;
       }
       summary.processed += 1;
+      const settled = (titleId: string | null) => ({ titleId, chosen: file.chosen });
       switch (outcome.outcome) {
         case 'linked':
           summary.linked += 1;
           if (outcome.created) summary.created += 1;
-          await store.setFileState(file.id, 'identified', null, null);
+          await store.setFileState(file.id, 'identified', null, null, settled(titleOf(outcome)));
           break;
         case 'version':
           summary.versions += 1;
-          await store.setFileState(file.id, 'identified', null, null);
+          await store.setFileState(file.id, 'identified', null, null, settled(titleOf(outcome)));
           break;
         case 'unidentified':
           summary.unidentified += 1;
-          // TV files are tried again with every run (#641).
-          if (file.state !== 'unidentified' || file.reason !== outcome.reason) {
-            await store.setFileState(file.id, 'unidentified', outcome.reason, outcome.candidates);
+          // TV files are tried again with every run (#641), and written only
+          // when that changes something.
+          if (
+            file.state !== 'unidentified' ||
+            file.reason !== outcome.reason ||
+            hasNewGuesses(file.candidates, outcome.candidates)
+          ) {
+            await store.setFileState(
+              file.id,
+              'unidentified',
+              outcome.reason,
+              outcome.candidates,
+              // The series that a person chose stays: only the episode is not known.
+              settled(outcome.reason === 'no_episode_number' ? (file.chosen?.titleId ?? null) : null),
+            );
           }
           break;
         case 'waiting':

@@ -16,6 +16,8 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * lookup — and is null for stand-alone movies.
  */
 export interface MovieTrackedInsert {
+  /** Whether Mediarr looks for it, which it does unless this says otherwise (#645). */
+  monitored?: boolean | undefined;
   /** The id for the new row; a random one without it. */
   id?: string;
   tmdbId: number;
@@ -79,7 +81,7 @@ export function createMovieAddStore(db: MediarrDb): MovieAddStore {
           theatricalReleaseDate: row.theatricalReleaseDate,
           digitalReleaseDate: row.digitalReleaseDate,
           physicalReleaseDate: row.physicalReleaseDate,
-          monitored: true,
+          monitored: row.monitored ?? true,
         })
         .onConflictDoNothing({ target: schema.movies.tmdbId })
         .returning({ id: schema.movies.id });

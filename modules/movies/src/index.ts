@@ -68,6 +68,7 @@ export {
 export { linkImportedMovieFile, type ImportedMovieFileLink } from './import/link.js';
 export {
   identifyMovieFile,
+  linkChosenMovieFile,
   promoteSurvivingVersions,
   type MovieFileEvidence,
   type MovieIdentifyDeps,

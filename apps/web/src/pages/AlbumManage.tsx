@@ -8,6 +8,7 @@ import { ErrorMessage } from '../components/Message';
 import { api } from '../lib/api';
 import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
+import { TitleFiles } from '../components/TitleFiles';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 
 /**
@@ -62,6 +63,7 @@ export function AlbumManage({
       )}
       {actionError !== null && <ErrorMessage className="text-base">{actionError}</ErrorMessage>}
       {children}
+      {isAdmin && <TitleFiles module="music" titleId={album.id} />}
 
       <ReleaseSearchPanel
         initialQuery={releaseQuery}

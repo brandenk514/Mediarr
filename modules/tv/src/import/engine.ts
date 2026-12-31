@@ -1,3 +1,4 @@
+import type { ChosenTitleOf } from '@mediarr/shared';
 import {
   baseName,
   parseEpisodePath,
@@ -13,7 +14,8 @@ import type { TvEpisodeLinkRow, TvImportItemRow, TvImportStore } from './store.j
  * rows. Filename parsing (#87) is the fallback when the server didn't
  * report numbering itself.
  *
- * Attribution order per item:
+ * Attribution order per item (after the series, and the episode, that a person
+ * chose for the file, #645, which no server fact changes):
  *   1. series — the series-level TMDB id first (issue #278: read from the
  *      synced SERIES item — an episode item's own ProviderIds.Tmdb is its
  *      EPISODE id, which is not the series id), then exact title, then the
@@ -47,6 +49,8 @@ export interface TvImportOptions {
    * behaves exactly as before the option existed.
    */
   filenameSeriesAttribution?: boolean;
+  /** The series that people chose for files (#645). */
+  chosenTitleOf?: ChosenTitleOf;
 }
 
 export interface TvImportSummary {
@@ -163,6 +167,7 @@ export async function runTvImport(
   store: TvImportStore,
   options: TvImportOptions = {},
 ): Promise<TvImportSummary> {
+  const { chosenTitleOf = () => null } = options;
   const items = await store.listEpisodeItems();
   // Issue #278: map title → series-level TMDB id from the synced series
   // items. First wins on a repeated title (the store's title lookups are
@@ -194,7 +199,8 @@ export async function runTvImport(
   for (const { details } of items) {
     const title = asString(details?.seriesTitle);
     const path = asString(details?.filePath);
-    if (title === null || path === null) continue;
+    // A file with a chosen series says nothing about the others of its title.
+    if (title === null || path === null || chosenTitleOf(path) !== null) continue;
     const paths = pathsByTitle.get(title);
     if (paths === undefined) pathsByTitle.set(title, [path]);
     else paths.push(path);
@@ -205,66 +211,7 @@ export async function runTvImport(
   const seriesByTitle = new Map<string, string | null>();
   const seasonCache = new Map<string, string | null>();
 
-  for (const item of items) {
-    const details = item.details ?? {};
-
-    const filePath = asString(details.filePath);
-    if (filePath === null) {
-      unparsed.push({ itemId: item.id, reason: 'no_file' });
-      continue;
-    }
-    let seriesTitle = asString(details.seriesTitle);
-    let attributedFromFilename = false;
-    if (seriesTitle === null && options.filenameSeriesAttribution === true) {
-      // Opt-in fallback (#98): the filename prefix before the episode
-      // token stands in for a missing parent series. Media-server data
-      // always wins; a fixed library layout never reaches this branch.
-      const derived = parseSeriesTitle(filePath);
-      if (derived !== null) {
-        seriesTitle = derived;
-        attributedFromFilename = true;
-      }
-    }
-    if (seriesTitle === null) {
-      unparsed.push({ itemId: item.id, reason: 'no_series' });
-      continue;
-    }
-
-    const episodeTmdbId = providerTmdbId(details);
-    if (episodeTmdbId !== null) {
-      const known = episodeTmdbIdsByTitle.get(seriesTitle) ?? new Set<number>();
-      known.add(episodeTmdbId);
-      episodeTmdbIdsByTitle.set(seriesTitle, known);
-    }
-
-    // Numbering: walker data wins; filename parsing is the fallback.
-    const walkerSeason = typeof details.seasonNumber === 'number' ? details.seasonNumber : null;
-    const walkerEpisode = typeof details.episodeNumber === 'number' ? details.episodeNumber : null;
-    const walkerEpisodeEnd =
-      typeof details.episodeNumberEnd === 'number' ? details.episodeNumberEnd : null;
-    let seasonNumber: number;
-    let episodes: number[];
-    if (walkerSeason !== null && walkerEpisode !== null) {
-      seasonNumber = walkerSeason;
-      if (
-        walkerEpisodeEnd !== null &&
-        walkerEpisodeEnd > walkerEpisode &&
-        walkerEpisodeEnd - walkerEpisode <= 50
-      ) {
-        episodes = expandWalkerRange(filePath, walkerSeason, walkerEpisode, walkerEpisodeEnd);
-      } else {
-        episodes = [walkerEpisode];
-      }
-    } else {
-      const parsed = parseEpisodePath(filePath);
-      if (parsed.kind === 'unparsed') {
-        unparsed.push({ itemId: item.id, reason: parsed.reason });
-        continue;
-      }
-      seasonNumber = parsed.seasonNumber;
-      episodes = parsed.episodes;
-    }
-
+  async function findOrCreateSeries(seriesTitle: string, filePath: string): Promise<string> {
     // Series: the series-level TMDB id first (issue #278 — from the synced
     // series item, never the episode's own id), exact title second, create
     // as last resort.
@@ -300,6 +247,83 @@ export async function runTvImport(
     } else {
       seriesMatched += 1;
     }
+    return seriesId;
+  }
+
+  for (const item of items) {
+    const details = item.details ?? {};
+
+    const filePath = asString(details.filePath);
+    if (filePath === null) {
+      unparsed.push({ itemId: item.id, reason: 'no_file' });
+      continue;
+    }
+    const chosen = chosenTitleOf(filePath);
+    let seriesTitle = asString(details.seriesTitle);
+    let attributedFromFilename = false;
+    if (chosen === null && seriesTitle === null && options.filenameSeriesAttribution === true) {
+      // Opt-in fallback (#98): the filename prefix before the episode
+      // token stands in for a missing parent series. Media-server data
+      // always wins; a fixed library layout never reaches this branch.
+      const derived = parseSeriesTitle(filePath);
+      if (derived !== null) {
+        seriesTitle = derived;
+        attributedFromFilename = true;
+      }
+    }
+    const attribution = chosen ?? (seriesTitle === null ? null : { seriesTitle });
+    if (attribution === null) {
+      unparsed.push({ itemId: item.id, reason: 'no_series' });
+      continue;
+    }
+
+    const episodeTmdbId = providerTmdbId(details);
+    if (episodeTmdbId !== null && seriesTitle !== null) {
+      const known = episodeTmdbIdsByTitle.get(seriesTitle) ?? new Set<number>();
+      known.add(episodeTmdbId);
+      episodeTmdbIdsByTitle.set(seriesTitle, known);
+    }
+
+    // Numbering: walker data wins; filename parsing is the fallback.
+    const walkerSeason = typeof details.seasonNumber === 'number' ? details.seasonNumber : null;
+    const walkerEpisode = typeof details.episodeNumber === 'number' ? details.episodeNumber : null;
+    const walkerEpisodeEnd =
+      typeof details.episodeNumberEnd === 'number' ? details.episodeNumberEnd : null;
+    let seasonNumber: number;
+    let episodes: number[];
+    // The server numbers the episodes of the series that it takes the file for.
+    const ownNumbers = chosen === null ? null : parseEpisodePath(filePath);
+    if (chosen !== null && chosen.episode !== null) {
+      seasonNumber = chosen.episode.season;
+      episodes = [chosen.episode.episode];
+    } else if (ownNumbers?.kind === 'parsed') {
+      ({ seasonNumber, episodes } = ownNumbers);
+    } else if (walkerSeason !== null && walkerEpisode !== null) {
+      seasonNumber = walkerSeason;
+      if (
+        walkerEpisodeEnd !== null &&
+        walkerEpisodeEnd > walkerEpisode &&
+        walkerEpisodeEnd - walkerEpisode <= 50
+      ) {
+        episodes = expandWalkerRange(filePath, walkerSeason, walkerEpisode, walkerEpisodeEnd);
+      } else {
+        episodes = [walkerEpisode];
+      }
+    } else {
+      const parsed = parseEpisodePath(filePath);
+      if (parsed.kind === 'unparsed') {
+        unparsed.push({ itemId: item.id, reason: parsed.reason });
+        continue;
+      }
+      seasonNumber = parsed.seasonNumber;
+      episodes = parsed.episodes;
+    }
+
+    const seriesId =
+      'titleId' in attribution
+        ? attribution.titleId
+        : await findOrCreateSeries(attribution.seriesTitle, filePath);
+    if ('titleId' in attribution) seriesMatched += 1;
 
     // Season: find-or-create, cached per series+season.
     const seasonKey = `${seriesId}:${seasonNumber}`;

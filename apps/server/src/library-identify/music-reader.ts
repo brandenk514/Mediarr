@@ -44,7 +44,7 @@ export function createMusicReader({
   fileReader: Pick<FileReader, 'details'>;
   store: Pick<FileDetailsStore, 'file'>;
   now?: () => Date;
-}): ReadMusic {
+}): (file: Pick<PendingFileRow, 'id'>) => Promise<MusicReadResult> {
   /**
    * Whether the file has stayed as it is: the error is stored about the version
    * that the last scan saw, and that version is not brand new.

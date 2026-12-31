@@ -29,6 +29,8 @@ function fileRow(id: string, path: string, overrides: Partial<PendingFileRow> = 
     state: 'new',
     reason: null,
     firstSeenAt: new Date(0),
+    candidates: null,
+    chosen: null,
     ...overrides,
   };
 }
@@ -98,7 +100,7 @@ function depsFor(
         outcome: 'waiting',
         reason: 'invalid_response',
       })),
-    tvIdentify: overrides.tvIdentify ?? (async () => ({ outcome: 'version' })),
+    tvIdentify: overrides.tvIdentify ?? (async () => ({ outcome: 'version', seriesId: 'series' })),
     bookIdentify:
       overrides.bookIdentify ??
       (async (): Promise<BookIdentifyOutcome> => ({
@@ -129,6 +131,30 @@ function depsFor(
 }
 
 describe('runLibraryIdentify', () => {
+  it('stores guesses for a file that was unidentified before, once they are new (#645)', async () => {
+    const guesses = [{ tmdbId: 7, movieId: null, title: 'X', year: null }];
+    // Postgres gives the keys back in another order.
+    const same = [{ year: null, title: 'X', movieId: null, tmdbId: 7 }];
+    const waiting = { module: 'tv', state: 'unidentified', reason: 'no_episode_number' } as const;
+    const { store, states } = fakeStore([
+      fileRow('lf-none', 'a.mkv', waiting),
+      fileRow('lf-same', 'b.mkv', { ...waiting, candidates: same }),
+      fileRow('lf-lost', 'c.mkv', { ...waiting, candidates: same }),
+    ]);
+    await runLibraryIdentify(
+      depsFor(store, {
+        tvIdentify: async ({ id }) => ({
+          ...{ outcome: 'unidentified', reason: 'no_episode_number' },
+          // TMDB did not answer for the last one.
+          candidates: id === 'lf-lost' ? [] : guesses,
+        }),
+      }),
+    );
+    expect(states).toEqual([
+      { id: 'lf-none', state: 'unidentified', reason: 'no_episode_number', candidates: guesses },
+    ]);
+  });
+
   it('settles each outcome the way the table records it', async () => {
     const { store, states } = fakeStore([
       fileRow('lf-a', 'a.mkv'),

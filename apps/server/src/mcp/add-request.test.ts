@@ -765,7 +765,9 @@ describe('add-request service (issue #218)', () => {
         throw new Error('unreachable');
       }
       expect(outcome.detail.series.id).toBe('series-1');
-      expect(tvAdd.state.inserts).toEqual([{ tmdbId: 95557, title: 'Severance' }]);
+      expect(tvAdd.state.inserts).toEqual([
+        { tmdbId: 95557, title: 'Severance', monitored: true },
+      ]);
       // The seeding is the sweep's one implementation: specials first and
       // unmonitored (#297), then season 1's provider rows marked
       // providerCreated (#131).
@@ -959,7 +961,9 @@ describe('add-request service (issue #218)', () => {
       // still succeeds — no conflict re-find happens.
       expect(outcome).toMatchObject({ status: 'tracked', created: true });
       expect(insertTracked).toHaveBeenCalledOnce();
-      expect(insertTracked).toHaveBeenCalledWith({ tmdbId: 95557, title: 'Severance' });
+      expect(insertTracked).toHaveBeenCalledWith({
+        ...{ tmdbId: 95557, title: 'Severance', monitored: true },
+      });
       expect(findByTmdbId).toHaveBeenCalledOnce();
     });
 
@@ -1069,6 +1073,7 @@ describe('add-request service (issue #218)', () => {
       expect(movieAdd.state.inserts).toEqual([
         {
           tmdbId: 27205,
+          monitored: true,
           title: 'Inception',
           year: 2010,
           overview: 'A thief who steals secrets dreams them.',
@@ -1929,7 +1934,10 @@ describe('add-request service — music and books (issue #219)', () => {
       // The book goes in under the created author with the provider's year —
       // and no editions: attribution is the import engine's ISBN job.
       expect(booksAdd.state.bookInserts).toEqual([
-        { authorId: 'author-1', title: 'A Wizard of Earthsea', workKey: WORK_KEY, year: 1968 },
+        {
+          ...{ authorId: 'author-1', title: 'A Wizard of Earthsea', workKey: WORK_KEY },
+          ...{ year: 1968, monitored: true },
+        },
       ]);
     });
 

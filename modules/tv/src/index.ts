@@ -65,6 +65,9 @@ export {
 export { linkImportedEpisodeFile, type ImportedEpisodeFileLink } from './import/link.js';
 export {
   createTvIdentifier,
+  numberedEpisodesOf,
+  seriesUnitOf,
+  type TvFileChoice,
   type TvIdentifyDeps,
   type TvIdentifyOutcome,
   type TvLibraryFile,

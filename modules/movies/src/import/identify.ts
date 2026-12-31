@@ -368,8 +368,8 @@ export async function promoteSurvivingVersions(
  * set-when-null (#357's rule, and a person's id is never overwritten).
  */
 async function settleLink(
-  deps: MovieIdentifyDeps,
-  evidence: MovieFileEvidence,
+  deps: Pick<MovieIdentifyDeps, 'store' | 'now'>,
+  evidence: Pick<MovieFileEvidence, 'fileId' | 'filePath' | 'absolutePath'>,
   movie: MovieRow,
   identity: MovieIdentity,
   created: boolean,
@@ -513,6 +513,19 @@ async function searchClaim(
     clear = clearTitleYearMatch({ title: folded, year: claim.year }, scaleHits(hits, folded));
   }
   return { hits, clear };
+}
+
+/**
+ * Gives a file to the movie that a person chose for it (#645). Which file
+ * plays stays a matter of quality, as for every other version.
+ */
+export function linkChosenMovieFile(
+  deps: Pick<MovieIdentifyDeps, 'store' | 'now'>,
+  evidence: Pick<MovieFileEvidence, 'fileId' | 'filePath' | 'absolutePath'>,
+  movie: MovieRow,
+): Promise<MovieIdentifyOutcome> {
+  // The file's own claims do not count: they are what the person corrects.
+  return settleLink(deps, evidence, movie, { tmdbId: null, imdbId: null, claims: [] }, false);
 }
 
 export async function identifyMovieFile(

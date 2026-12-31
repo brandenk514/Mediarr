@@ -14,6 +14,7 @@ import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
 import { refreshProgress } from '../lib/progress';
 import { useTmdbMatch } from '../lib/tmdb-match';
+import { TitleFiles } from '../components/TitleFiles';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 
 /**
@@ -124,6 +125,7 @@ export function TvSeriesManage({
         />
       )}
       {children}
+      {isAdmin && <TitleFiles module="tv" titleId={series.id} />}
 
       <ReleaseSearchPanel
         initialQuery={series.title}
