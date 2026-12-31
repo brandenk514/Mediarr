@@ -46,6 +46,7 @@ import {
   MCP_RELEASE_SEARCH_RESPONSE,
   MCP_SET_ARTIST_MBID_RESPONSE,
   MCP_SET_MONITORED_RESPONSE,
+  MCP_STATS_TV_MODULE_RESPONSE,
   MOVIE_LIBRARY_DETAIL_DTO,
   MOVIE_METADATA_SEARCH_HIT,
   MOVIE_QUALITY_PROFILE_DTO,
@@ -397,8 +398,9 @@ const RELEASE_QUERY_SCHEMA = z.string().trim().min(1).max(200);
 const RELEASE_LIMIT_SCHEMA = z.coerce.number().int().positive().max(100);
 
 // A tool answer lands in the agent's context whole, so every episode list is
-// paged: a library with a large backlog has thousands of missing episodes.
-const EPISODE_PAGE_SHAPE = {
+// paged: a library with a large backlog has thousands of missing episodes. The
+// per-series list of the TV statistics is as long as the library, so it is too.
+const PAGE_SHAPE = {
   limit: z.coerce.number().int().positive().max(500).optional(),
   offset: z.coerce.number().int().nonnegative().optional(),
 };
@@ -415,9 +417,9 @@ const GET_ITEM_INPUT = z.object({
 const GET_CALENDAR_INPUT = z.object({
   start: z.string().optional(),
   end: z.string().optional(),
-  ...EPISODE_PAGE_SHAPE,
+  ...PAGE_SHAPE,
 });
-const GET_MISSING_INPUT = z.object(EPISODE_PAGE_SHAPE);
+const GET_MISSING_INPUT = z.object(PAGE_SHAPE);
 const SEARCH_METADATA_INPUT = z.object({
   module: MODULE_SCHEMA,
   query: METADATA_QUERY_SCHEMA,
@@ -433,6 +435,8 @@ const SEARCH_RELEASES_INPUT = z.object({
 // inputs.
 const GET_LIBRARY_STATS_INPUT = z.object({
   module: MODULE_SCHEMA.optional(),
+  // They page the TV answer's per-series list; no other answer has one.
+  ...PAGE_SHAPE,
 });
 // Matches the module routes' TMDB id bounds (issues #23/#34). There is no
 // title input: the tracked title is what the wanted sweeps match releases
@@ -503,9 +507,8 @@ const MODULE_PROFILE_DTO = {
   books: BOOK_QUALITY_PROFILE_DTO,
 } as const;
 
-/** The per-module stat DTO the module mode validates its answer against (#265). */
+/** The stat DTO each module's answer is validated against (#265); TV's is paged, in the tool. */
 const STATS_MODULE_DTO = {
-  tv: STATS_TV_MODULE_DTO,
   movies: STATS_MOVIES_MODULE_DTO,
   music: STATS_MUSIC_MODULE_DTO,
   books: STATS_BOOKS_MODULE_DTO,
@@ -513,8 +516,8 @@ const STATS_MODULE_DTO = {
 
 /** Default search_library cap per entity type; the REST grids paginate none. */
 const SEARCH_LIMIT_DEFAULT = 25;
-/** Default get_calendar / get_missing page size. */
-const EPISODE_LIMIT_DEFAULT = 100;
+/** Default page size of get_calendar, get_missing and the per-series statistics. */
+const PAGE_LIMIT_DEFAULT = 100;
 /** Default search_releases cap over the merged fan-out. */
 const RELEASE_LIMIT_DEFAULT = 50;
 const MS_PER_DAY = 86_400_000;
@@ -527,7 +530,7 @@ function page<T>(
   input: { limit?: number; offset?: number },
 ): { items: T[]; total: number; truncated: boolean } {
   const offset = input.offset ?? 0;
-  const end = offset + (input.limit ?? EPISODE_LIMIT_DEFAULT);
+  const end = offset + (input.limit ?? PAGE_LIMIT_DEFAULT);
   return { items: items.slice(offset, end), total: items.length, truncated: items.length > end };
 }
 
@@ -793,7 +796,10 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'route. With module it answers that module\'s full stat set: the shared ' +
         'figures plus its own (series, seasons, episodes and per-series completion ' +
         'for tv; movies and collections for movies; artists, albums, tracks and ' +
-        'playtime for music; authors, books and editions for books). A hidden ' +
+        'playtime for music; authors, books and editions for books). The per-series ' +
+        'list is sorted by title and holds at most limit series (default 100); its ' +
+        'total counts them all, and when its truncated is true, pass offset for more. ' +
+        'limit and offset change nothing else. A hidden ' +
         'module is left out of the overview and still answers here, like ' +
         '/stats/:module. Answers not_found for a module id the registry does not ' +
         'know.',
@@ -811,6 +817,15 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
             return toolResult(STATS_OVERVIEW_RESPONSE_DTO.parse(overview));
           }
           const moduleStats = await deps.stats.moduleStats(input.module);
+          if (input.module === 'tv') {
+            const tvStats = STATS_TV_MODULE_DTO.parse(moduleStats);
+            return toolResult(
+              MCP_STATS_TV_MODULE_RESPONSE.parse({
+                ...tvStats,
+                perSeriesCompletion: page(tvStats.perSeriesCompletion, input),
+              }),
+            );
+          }
           return toolResult(STATS_MODULE_DTO[input.module].parse(moduleStats));
         } catch (error) {
           const reason = statsToolError(error);

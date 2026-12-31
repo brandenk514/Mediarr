@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   STATS_QUALITY_UNGRADED,
+  type McpStatsTvModuleResponse,
   type StatsMoviesModuleDto,
   type StatsModuleStatsDto,
   type StatsOverviewResponseDto,
@@ -532,7 +533,7 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('get_missing')).toEqual(['limit', 'offset']);
       expect(shapeOf('search_metadata')).toEqual(['module', 'query']);
       expect(shapeOf('search_releases')).toEqual(['query', 'module', 'limit']);
-      expect(shapeOf('get_library_stats')).toEqual(['module']);
+      expect(shapeOf('get_library_stats')).toEqual(['module', 'limit', 'offset']);
       expect(shapeOf('add_series')).toEqual(['tmdbId']);
       expect(shapeOf('add_movie')).toEqual(['tmdbId']);
       expect(shapeOf('add_artist')).toEqual(['artistMbid']);
@@ -1228,7 +1229,81 @@ describe('MCP read tools (issue #217)', () => {
 
       expect(moduleStats).toHaveBeenCalledWith('tv');
       expect(result.isError).toBeUndefined();
-      expect(payload(result)).toEqual(tvStats);
+      expect(payload(result)).toEqual({
+        ...tvStats,
+        perSeriesCompletion: {
+          items: tvStats.perSeriesCompletion,
+          total: 1,
+          truncated: false,
+        },
+      });
+    });
+
+    describe('the per-series list', () => {
+      const allSeries = Array.from({ length: 120 }, (_, index) => ({
+        seriesId: `series-${index}`,
+        seriesTitle: `Series ${String(index).padStart(3, '0')}`,
+        have: index,
+        missing: 1,
+      }));
+
+      async function listFor(args: Record<string, unknown>, series = allSeries) {
+        const deps = stubDeps({
+          stats: {
+            overview: async () => overview,
+            moduleStats: async () => ({ ...tvStats, series: 120, perSeriesCompletion: series }),
+          },
+        });
+        const result = await tool(deps, 'get_library_stats').run(
+          { module: 'tv', ...args },
+          USER_CTX,
+        );
+        expect(result.isError).toBeUndefined();
+        const body = payload(result) as McpStatsTvModuleResponse;
+        // Paging the list leaves the module's own counts whole.
+        expect(body).toMatchObject({ series: 120, have: 27, missing: 5 });
+        return body.perSeriesCompletion;
+      }
+
+      it('answers 100 series by default and says that there are more', async () => {
+        expect(await listFor({})).toEqual({
+          items: allSeries.slice(0, 100),
+          total: 120,
+          truncated: true,
+        });
+      });
+
+      it('answers the rest from offset', async () => {
+        expect(await listFor({ offset: 100 })).toEqual({
+          items: allSeries.slice(100),
+          total: 120,
+          truncated: false,
+        });
+      });
+
+      it('answers the page that limit and offset ask for', async () => {
+        expect(await listFor({ limit: 2, offset: 3 })).toEqual({
+          items: allSeries.slice(3, 5),
+          total: 120,
+          truncated: true,
+        });
+      });
+
+      it('is not truncated when the page ends with the last series', async () => {
+        expect(await listFor({ limit: 20, offset: 100 })).toMatchObject({
+          total: 120,
+          truncated: false,
+        });
+      });
+
+      it('answers an empty page past the end, and for a library without series', async () => {
+        expect(await listFor({ offset: 500 })).toEqual({
+          items: [],
+          total: 120,
+          truncated: false,
+        });
+        expect(await listFor({}, [])).toEqual({ items: [], total: 0, truncated: false });
+      });
     });
 
     it('validates the module mode against that module\'s own DTO', async () => {

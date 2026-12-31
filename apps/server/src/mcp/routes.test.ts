@@ -410,7 +410,7 @@ describe('MCP endpoint (issue #216)', () => {
         tools.tools.find((tool) => tool.name === 'get_library_stats')?.inputSchema?.properties ??
           {},
       ),
-    ).toEqual(['module']);
+    ).toEqual(['module', 'limit', 'offset']);
     expect(
       Object.keys(
         tools.tools.find((tool) => tool.name === 'add_series')?.inputSchema?.properties ?? {},
@@ -456,6 +456,21 @@ describe('MCP endpoint (issue #216)', () => {
     // overview comes back through the wire and the DTO validation intact.
     const stats = await client.callTool({ name: 'get_library_stats', arguments: {} });
     expect(jsonText(stats)).toEqual(neutralStatsOverview());
+
+    // The TV answer pages its per-series list, and the wire takes the inputs.
+    const tvStats = await client.callTool({
+      name: 'get_library_stats',
+      arguments: { module: 'tv', limit: 10, offset: 0 },
+    });
+    expect(jsonText(tvStats)).toEqual({
+      ...neutralModuleStats('tv'),
+      perSeriesCompletion: { items: [], total: 0, truncated: false },
+    });
+    const zeroLimit = await client.callTool({
+      name: 'get_library_stats',
+      arguments: { module: 'tv', limit: 0 },
+    });
+    expect(zeroLimit.isError).toBe(true);
 
     await client.close();
   });

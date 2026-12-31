@@ -102,7 +102,7 @@ are available to any signed-in user's token:
 | `get_missing` | Monitored TV episodes that are past their air date and still missing a file. |
 | `search_metadata` | The metadata provider search of a module — TMDB for TV and movies, MusicBrainz for artists, OpenLibrary for authors and books. |
 | `search_releases` | Indexer releases for a module. Download links are left out because they can carry indexer credentials; each hit carries a `releaseHandle` that `grab_release` consumes. |
-| `get_library_stats` | Library statistics — the cross-module overview by default, or one module's stat set when `module` names it. The overview's libraries list is admin-only, like the REST route. |
+| `get_library_stats` | Library statistics — the cross-module overview by default, or one module's stat set when `module` names it. The overview's libraries list is admin-only, like the REST route. For TV, the per-series list is paged with `limit` and `offset`. |
 
 The tools below are **admin-only** — the token's user must be an admin:
 
