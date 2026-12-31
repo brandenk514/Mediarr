@@ -76,6 +76,11 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   row with `gone_at` is gone; `missing_since` alone may be a bad mount. To scan
   one folder, call `LibraryScanTrigger.scanFolder`. Work that adds rows itself
   sets `last_seen_at` to now, or a scan that is running takes them for missing.
+  `LibraryScanControl` (`jobs.ts`) knows how far a scan is and stops it (#645);
+  a stopped scan ends before the step that marks files as missing.
+- **Media folders in the web app (#645)**: the interface says "media folder",
+  the code and the API say root folder. Reading them, their scans and the texts
+  about both go through `apps/web/src/lib/library-scans.ts`.
 - **Identifying files (#640, #641)**: `apps/server/src/library-identify/` runs
   over the files without a title; the rules are in `import/identify.ts` of the
   module. TV decides the series once per folder. A TV file that is `identified`

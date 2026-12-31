@@ -37,6 +37,11 @@ async function mount(scans: LibraryScanRow[] = [STOPPED], stored?: LibraryScanSe
     getSettings: vi.fn(async () => stored ?? DEFAULT_LIBRARY_SCAN_SETTINGS),
     setSettings: vi.fn(async () => {}),
   };
+  const control = {
+    running: () => ({ rootFolderId: MUSIC, progress: { checked: 25, total: 41 } }),
+    waiting: async () => new Set([TV_2]),
+    stop: vi.fn(async (id: string) => id === MUSIC),
+  };
   const syncSettings = vi.fn(async (_settings: LibraryScanSettings) => {});
   const app = express();
   app.use(express.json());
@@ -48,8 +53,11 @@ async function mount(scans: LibraryScanRow[] = [STOPPED], stored?: LibraryScanSe
       },
       store: {
         scans: async (id) => scans.filter((scan) => id === undefined || scan.rootFolderId === id),
+        fileCounts: async () =>
+          new Map([[TV, { identified: 27, unidentified: 14, ignored: 0, new: 0 }]]),
       },
       trigger,
+      control,
       settings: settingsStore,
       syncSettings,
     }),
@@ -65,7 +73,7 @@ async function mount(scans: LibraryScanRow[] = [STOPPED], stored?: LibraryScanSe
     });
     return { status: response.status, body: (await response.json()) as unknown };
   };
-  return { call, trigger, settingsStore, syncSettings };
+  return { call, trigger, control, settingsStore, syncSettings };
 }
 
 describe('library scan routes', () => {
@@ -80,6 +88,27 @@ describe('library scan routes', () => {
       ],
     });
     expect(JSON.stringify(body)).not.toContain('/media');
+  });
+
+  it('says what is running and waiting, and what is known about the files (#645)', async () => {
+    const { call } = await mount();
+    const { body } = await call('GET', '/');
+    const none = { identified: 0, unidentified: 0, ignored: 0, new: 0 };
+    expect((body as { scans: unknown[] }).scans).toMatchObject([
+      { waiting: false, progress: null, files: { identified: 27, unidentified: 14 } },
+      { waiting: true, progress: null, files: none },
+      { waiting: false, progress: { checked: 25, total: 41 }, files: none },
+    ]);
+  });
+
+  it('stops a scan, and says when there is none (#645)', async () => {
+    const { call, control } = await mount();
+    expect((await call('POST', `/${MUSIC}/stop`)).status).toBe(202);
+    expect(control.stop).toHaveBeenCalledWith(MUSIC);
+    expect(await call('POST', `/${TV}/stop`)).toEqual({
+      status: 409, body: { error: 'not_running' },
+    });
+    expect((await call('POST', '/x/stop')).status).toBe(400);
   });
 
   it('starts scans for one root folder or for a module', async () => {

@@ -32,11 +32,11 @@ const HOME: HomeResponseDto = {
     { id: 'recent-albums', failed: false, items: [title('album', 'The Planets', { creator: 'Gustav Holst' })] },
     { id: 'recent-books', failed: false, items: [title('book', 'Dracula', { creator: 'Bram Stoker' })] },
   ],
-  needsMediaServer: false,
+  needsMediaFolder: false,
 };
 
 const EMPTY: HomeResponseDto = {
-  featured: null, continue: { failed: false, items: [] }, rows: [], needsMediaServer: false,
+  featured: null, continue: { failed: false, items: [] }, rows: [], needsMediaFolder: false,
 };
 
 function renderHome(role: UserDto['role'] = 'user') {
@@ -134,13 +134,26 @@ describe('Home (issue #587)', () => {
     expect(await screen.findByRole('heading', { name: 'Metropolis' })).toBeVisible();
   });
 
-  it('sends an admin without a media server to Settings', async () => {
-    vi.mocked(api.home).mockResolvedValue({ ...EMPTY, needsMediaServer: true });
+  it('sends an admin without a media folder to Settings', async () => {
+    vi.mocked(api.home).mockResolvedValue({ ...EMPTY, needsMediaFolder: true });
     renderHome('admin');
-    expect(await screen.findByRole('link', { name: 'Add a media server' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Add a media folder' })).toHaveAttribute(
       'href',
       '/settings/infrastructure',
     );
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Show Mediarr where your media is' }),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Add people' })).toHaveAttribute(
+      'href',
+      '/settings/users',
+    );
+  });
+
+  it('shows an admin the media folders while nothing was found in them', async () => {
+    vi.mocked(api.home).mockResolvedValue(EMPTY);
+    renderHome('admin');
+    expect(await screen.findByRole('link', { name: 'Show media folders' })).toBeVisible();
   });
 
   it('tells everyone else that the library is still empty', async () => {

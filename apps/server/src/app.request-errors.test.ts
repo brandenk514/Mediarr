@@ -63,6 +63,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
+    libraryScanControl: {} as AppDeps['libraryScanControl'],
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],

@@ -14,6 +14,7 @@ import {
 } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type {
+  LibraryFileCounts,
   LibraryFileReason,
   LibraryFileState,
   LibraryScanCounts,
@@ -90,6 +91,8 @@ export interface LibraryScanStore {
   scans(rootFolderId?: string): Promise<LibraryScanRow[]>;
   begin(rootFolderId: string, startedAt: Date): Promise<void>;
   finish(rootFolderId: string, scan: FinishedScan): Promise<void>;
+  /** The files that are not missing, by state, for each root folder that has any. */
+  fileCounts(): Promise<Map<string, LibraryFileCounts>>;
   /** How many files of the root folder are not missing. */
   countPresent(rootFolderId: string): Promise<number>;
   /** The rows of the root folder, or of one folder in it, by the bytes of their paths. */
@@ -151,6 +154,8 @@ export interface LibraryScanStore {
 }
 
 const PAGE_SIZE = 1000;
+
+export const NO_FILES: LibraryFileCounts = { identified: 0, unidentified: 0, ignored: 0, new: 0 };
 
 function chunks<T>(items: readonly T[], size = PAGE_SIZE): T[][] {
   const result: T[][] = [];
@@ -222,6 +227,24 @@ export function createLibraryScanStore(db: MediarrDb): LibraryScanStore {
           ...counts,
         })
         .where(eq(libraryScans.rootFolderId, rootFolderId));
+    },
+
+    async fileCounts() {
+      const rows = await db
+        .select({
+          rootFolderId: libraryFiles.rootFolderId,
+          state: libraryFiles.state,
+          files: count(),
+        })
+        .from(libraryFiles)
+        .where(isNull(libraryFiles.missingSince))
+        .groupBy(libraryFiles.rootFolderId, libraryFiles.state);
+      const counts = new Map<string, LibraryFileCounts>();
+      for (const { rootFolderId, state, files } of rows) {
+        const folder = counts.get(rootFolderId) ?? NO_FILES;
+        counts.set(rootFolderId, { ...folder, [state]: files });
+      }
+      return counts;
     },
 
     async countPresent(rootFolderId) {

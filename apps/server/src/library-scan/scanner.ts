@@ -51,6 +51,15 @@ export interface ScanRequest {
   confirmedMissing?: number;
 }
 
+/** The reason of the signal that ends a scan because an admin stopped it (issue #645). */
+export const STOPPED_BY_ADMIN = Symbol('stopped by an admin');
+
+export interface ScanProgress {
+  checked: number;
+  /** How many files the folder had; null when there were none. */
+  total: number | null;
+}
+
 export interface ScanResult {
   reason: LibraryScanReason | null;
   counts: LibraryScanCounts;
@@ -67,9 +76,14 @@ export interface ScannerDeps {
 export interface LibraryScanner {
   /**
    * Null when the root folder does not exist (any more). Throws ScanAborted when
-   * `signal` ends the scan. Scans must not overlap: the worker runs one at a time.
+   * `signal` ends the scan, unless its reason is STOPPED_BY_ADMIN: that is a
+   * result. Scans must not overlap: the worker runs one at a time.
    */
-  scan(request: ScanRequest, signal: AbortSignal): Promise<ScanResult | null>;
+  scan(
+    request: ScanRequest,
+    signal: AbortSignal,
+    onProgress?: (progress: ScanProgress) => void,
+  ): Promise<ScanResult | null>;
 }
 
 const STOP_REASONS: Readonly<Record<RootFolderState, LibraryScanReason | null>> = {
@@ -205,6 +219,7 @@ export function createLibraryScanner({
     startedAt: Date,
     counts: LibraryScanCounts,
     signal: AbortSignal,
+    onProgress: (progress: ScanProgress) => void,
   ): Promise<void> {
     const walk = createWalk(
       {
@@ -214,6 +229,9 @@ export function createLibraryScanner({
       { root: folder.path, moduleId: folder.moduleId, folder: within, signal },
     );
     const present = await store.countPresent(folder.id);
+    const reportProgress = () =>
+      onProgress({ checked: counts.files, total: present === 0 ? null : present });
+    reportProgress();
     /** Rows whose file was not found: not marked so far, and marked by an earlier scan. */
     const missing = new Set<string>();
     const stillMissing = new Set<string>();
@@ -321,6 +339,7 @@ export function createLibraryScanner({
     let row = await rows.next();
     for await (const file of walk.files()) {
       counts.files += 1;
+      reportProgress();
       const path = Buffer.from(file.path);
       let order = -1;
       while (row.done !== true) {
@@ -344,6 +363,7 @@ export function createLibraryScanner({
 
     counts.unreadable = walk.unreadable.size + walk.tooLong;
     await walk.verifyRoot();
+    if (signal.aborted) throw new ScanAborted();
     counts.missing = missing.size;
     if (missing.size > confirmedMissing) {
       const isEmpty = within === '' ? counts.files === 0 : !walk.rootHasEntries;
@@ -362,7 +382,7 @@ export function createLibraryScanner({
   }
 
   return {
-    async scan(request, signal) {
+    async scan(request, signal, onProgress = () => {}) {
       const folder = await store.rootFolder(request.rootFolderId);
       if (folder === null) return null;
       const isWhole = (request.folder ?? '') === '';
@@ -386,13 +406,15 @@ export function createLibraryScanner({
       };
       try {
         if (isWhole) await store.begin(folder.id, startedAt);
-        await compare(folder, request, startedAt, counts, signal);
+        await compare(folder, request, startedAt, counts, signal, onProgress);
         return await finish(null);
       } catch (error) {
+        const isStopped = error instanceof ScanAborted && signal.reason === STOPPED_BY_ADMIN;
         // `running` stays, which starts it again with the server.
-        if (error instanceof ScanAborted) throw error;
+        if (error instanceof ScanAborted && !isStopped) throw error;
         // Removed while it was scanned, and its rows with it.
         if ((await store.rootFolder(folder.id)) === null) return null;
+        if (isStopped) return finish('stopped_by_admin');
         if (error instanceof ScanStopped) return finish(error.code);
         await finish('internal_error');
         throw error;

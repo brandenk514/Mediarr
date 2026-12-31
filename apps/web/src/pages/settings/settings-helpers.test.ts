@@ -55,7 +55,6 @@ import {
   qualityKey,
   qualityProfileErrorText,
   removeQuality,
-  rootFolderErrorText,
   solverSettingsErrorText,
   syncErrorText,
   testResultText,
@@ -132,30 +131,6 @@ describe('apiTokenErrorText (issue #221)', () => {
   it('falls back for unknown codes and non-errors', () => {
     expect(apiTokenErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
     expect(apiTokenErrorText('nope')).toBe('Something went wrong.');
-  });
-});
-
-describe('rootFolderErrorText', () => {
-  it('maps root-folder codes', () => {
-    expect(rootFolderErrorText(apiError(422, 'invalid_path'))).toContain('absolute');
-    expect(rootFolderErrorText(apiError(409, 'path_conflict'))).toContain('exact path');
-    expect(rootFolderErrorText(apiError(409, 'path_overlap'))).toContain('overlaps');
-  });
-
-  it('maps the save-time path check codes (issue #337)', () => {
-    expect(rootFolderErrorText(apiError(400, 'path_not_found'))).toContain('does not exist');
-    expect(rootFolderErrorText(apiError(400, 'not_a_directory'))).toContain('not a directory');
-    expect(rootFolderErrorText(apiError(400, 'path_not_readable'))).toContain('cannot read');
-    expect(rootFolderErrorText(apiError(503, 'path_io_error'))).toContain('reported an error');
-    expect(rootFolderErrorText(apiError(503, 'path_not_checked'))).toContain('other root folders');
-    // Removing them is not enough: their hung calls keep the threads.
-    expect(rootFolderErrorText(apiError(503, 'path_not_checked'))).toContain('restart');
-    expect(rootFolderErrorText(apiError(503, 'path_unresponsive'))).toContain('no answer');
-  });
-
-  it('falls back for unknown codes and non-errors', () => {
-    expect(rootFolderErrorText(apiError(500, 'weird'))).toBe('Request failed (HTTP 500).');
-    expect(rootFolderErrorText(undefined)).toBe('Something went wrong.');
   });
 });
 

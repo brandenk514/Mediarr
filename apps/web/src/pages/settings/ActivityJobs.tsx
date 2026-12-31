@@ -1,6 +1,6 @@
 // The jobs of each library that otherwise run by themselves (#600). The server
 // keeps each to one at a time, so a second press never starts a second one.
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { ROOT_FOLDER_MODULE, type RootFolderModule } from '@mediarr/shared';
@@ -9,17 +9,17 @@ import { ListRow, RowList } from '../../components/ListRow';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
 import { ErrorState } from '../../components/states';
 import { api, ApiError } from '../../lib/api';
-import { manageErrorText } from '../../lib/error-text';
+import { errorCode, manageErrorText } from '../../lib/error-text';
+import { folderErrorText, refreshMediaFolders } from '../../lib/library-scans';
 import { moduleLabel } from '../../lib/module-label';
 import { SettingsSection } from './SettingsSection';
 
-type Job = 'import' | 'refresh' | 'regrade';
+type Job = 'scan' | 'refresh' | 'regrade';
 
-/** Adding or replacing a job (#645 scans the folders instead of importing) is done here. */
-function startJob(job: Job, module: RootFolderModule) {
+function startJob(job: Job, module: RootFolderModule): Promise<unknown> {
   switch (job) {
-    case 'import':
-      return api.importLibrary(module);
+    case 'scan':
+      return api.startLibraryScan({ moduleId: module });
     case 'refresh':
       return api.refreshDetails(module as 'tv' | 'movies');
     case 'regrade':
@@ -29,15 +29,15 @@ function startJob(job: Job, module: RootFolderModule) {
 
 const jobsOf = (module: RootFolderModule): Job[] =>
   // Only TMDB has details that change, such as air dates.
-  module === 'tv' || module === 'movies' ? ['import', 'refresh', 'regrade'] : ['import', 'regrade'];
+  module === 'tv' || module === 'movies' ? ['scan', 'refresh', 'regrade'] : ['scan', 'regrade'];
 
 function jobText(t: TFunction, job: Job, module: string) {
   switch (job) {
-    case 'import':
+    case 'scan':
       return {
-        label: t('settings.activity.jobs.import'),
-        named: t('settings.activity.jobs.importNamed', { module }),
-        started: t('settings.activity.jobs.started.import'),
+        label: t('settings.activity.jobs.scan'),
+        named: t('settings.activity.jobs.scanNamed', { module }),
+        started: t('settings.activity.jobs.started.scan'),
       };
     case 'refresh':
       return {
@@ -55,10 +55,14 @@ function jobText(t: TFunction, job: Job, module: string) {
 }
 
 function jobErrorText(t: TFunction, error: unknown): string {
-  const code = error instanceof ApiError ? (error.body as { error?: unknown } | null)?.error : null;
-  return code === 'provider_not_configured'
-    ? t('settings.activity.jobs.noTmdb')
-    : manageErrorText(t, error);
+  switch (error instanceof ApiError ? errorCode(error) : null) {
+    case 'provider_not_configured':
+      return t('settings.activity.jobs.noTmdb');
+    case 'no_root_folder':
+      return folderErrorText(t, error);
+    default:
+      return manageErrorText(t, error);
+  }
 }
 
 export function ActivityJobs() {
@@ -97,9 +101,14 @@ export function ActivityJobs() {
 
 function JobRow({ module }: { module: RootFolderModule }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const name = moduleLabel(t, module);
   const start = useMutation({
     mutationFn: (job: Job) => startJob(job, module),
+    // "Scanning now" shows it at once.
+    onSuccess: (_answer, job) => {
+      if (job === 'scan') void refreshMediaFolders(queryClient);
+    },
   });
 
   return (

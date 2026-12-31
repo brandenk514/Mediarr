@@ -1,6 +1,6 @@
 import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
-import { ROOT_FOLDER_REQUEST } from '@mediarr/shared';
+import { ROOT_FOLDER_CHECK_REQUEST, ROOT_FOLDER_REQUEST } from '@mediarr/shared';
 import { RootFolderError, type RootFolderService } from './service.js';
 
 export interface RootFolderRouteDeps {
@@ -37,6 +37,34 @@ export function rootFolderRoutes(deps: RootFolderRouteDeps): Router {
         return;
       }
       res.status(201).json(await deps.service.create(parsed.data));
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
+  // Whether the server can use a folder that is not saved yet (#645). The
+  // answer is a state, also when it cannot; only a path that a save would
+  // refuse whatever the disk says is an error.
+  router.post('/check', async (req, res, next) => {
+    try {
+      const parsed = ROOT_FOLDER_CHECK_REQUEST.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      res.json(await deps.service.checkPath(parsed.data));
+    } catch (error) {
+      respondError(res, next, error);
+    }
+  });
+
+  router.post('/:id/check', async (req, res, next) => {
+    try {
+      if (!ROOT_FOLDER_ID_SCHEMA.safeParse(req.params.id).success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      res.json(await deps.service.check(req.params.id));
     } catch (error) {
       respondError(res, next, error);
     }

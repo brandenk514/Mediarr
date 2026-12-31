@@ -28,7 +28,6 @@ import type {
   MediaServerHealth,
   MediaServerTestResult,
   MediaServerType,
-  RootFolderState,
   MovieNamingFormatParse,
   MusicNamingFormatParse,
   MusicQuality,
@@ -139,62 +138,6 @@ export function apiTokenErrorText(error: unknown): string {
         return 'That token no longer exists.';
       case 'invalid_request':
         return 'Check the inputs — token names are 1-100 characters.';
-      default:
-        return `Request failed (HTTP ${error.status}).`;
-    }
-  }
-  return 'Something went wrong.';
-}
-
-/** What is wrong with a root folder, for admins; null when nothing is. */
-export function rootFolderStateText(state: RootFolderState): string | null {
-  switch (state) {
-    case 'writable':
-      return null;
-    case 'read_only':
-      return 'Read-only: files can be scanned and played, but downloads cannot be imported into this folder.';
-    case 'not_found':
-      return 'Not found on the Mediarr server. Check that the folder is mounted into the container.';
-    case 'not_a_directory':
-      return 'This path is not a folder.';
-    case 'no_permission':
-      return 'The Mediarr server is not allowed to read this folder. Check its ownership and permissions.';
-    case 'unresponsive':
-      return 'No answer from the disk or network share. Check that it is online.';
-    case 'io_error':
-      return 'The disk or network share reported an error. Check that it is online.';
-    case 'unknown':
-      return 'Not checked yet.';
-  }
-}
-
-/** Maps the static root-folder API codes to user-facing text. */
-export function rootFolderErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const code = (error.body as { error?: string } | null)?.error;
-    switch (code) {
-      case 'invalid_path':
-        return 'The path must be absolute and free of "." and ".." segments — e.g. /media/tv.';
-      case 'path_conflict':
-        return 'Another root folder already uses that exact path.';
-      case 'path_overlap':
-        return 'That path overlaps an existing root folder — root folders must not contain each other.';
-      case 'path_not_found':
-        return 'That path does not exist on the Mediarr server — mount the folder into the container or correct the path. Mediarr never creates missing root folders.';
-      case 'not_a_directory':
-        return 'That path exists but is not a directory — a root folder must point at a directory.';
-      case 'path_not_readable':
-        return 'The Mediarr server cannot read that path — check its ownership and permissions.';
-      case 'path_unresponsive':
-        return 'The Mediarr server got no answer from that path in time — check that the disk or network share behind it is online, then save again.';
-      case 'path_io_error':
-        return 'The disk or network share behind that path reported an error — check that it is online, then save again.';
-      case 'path_not_checked':
-        return 'Mediarr could not check that path because other root folders do not answer — bring their disks or network shares back online, or remove those folders and restart the Mediarr server, then save again.';
-      case 'invalid_request':
-        return 'Check the module and path.';
-      case 'not_found':
-        return 'That root folder no longer exists.';
       default:
         return `Request failed (HTTP ${error.status}).`;
     }

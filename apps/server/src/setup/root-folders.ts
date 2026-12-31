@@ -14,6 +14,7 @@ export function setupRootFolders(routes: Routes, deps: AppDeps): void {
       service: createRootFolderService({
         store: createRootFolderStore(deps.db),
         monitor: deps.rootFolderMonitor,
+        scan: (id) => deps.libraryScanTrigger.scan(id),
         // Folders added, moved or removed are followed by the watcher without
         // a restart (#647). Run-and-forgotten: watching a large folder takes
         // as long as it takes, and a save must not wait for it.

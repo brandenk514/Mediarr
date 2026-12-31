@@ -20,7 +20,7 @@ import type { RootFolderState } from '@mediarr/shared';
 import { createFsOps } from '../download-import/fsops.js';
 import { createFsGate, FsGateError, type FsGate } from '../media-files/fs-gate.js';
 import { createRootFolderMonitor } from '../root-folders/monitor.js';
-import { createLibraryScanner, type ScanRequest } from './scanner.js';
+import { createLibraryScanner, STOPPED_BY_ADMIN, type ScanRequest } from './scanner.js';
 import type { LibraryScanStore, ScanRootFolder } from './store.js';
 import {
   createMemoryStore,
@@ -683,6 +683,35 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     expect(await test.store.scans()).toMatchObject([{ status: 'running' }]);
     expect(await scan()).toMatchObject({ reason: null, counts: { files: 5, missing: 0 } });
     expect(await paths()).toHaveLength(5);
+  });
+
+  it('ends when an admin stops it, and marks nothing as missing (#645)', async () => {
+    await many(5);
+    await scan();
+    const before = (await test.store.scans())[0]!.completedAt;
+    clock += 60_000;
+    await rm(join(root, 'Film 0'), { recursive: true });
+    const stop = new AbortController();
+    const progress: Array<{ checked: number; total: number | null }> = [];
+    const result = await scanner(test.store).scan(
+      { rootFolderId: folder.id },
+      stop.signal,
+      (now) => {
+        progress.push(now);
+        // The last file: only the marking is left to do.
+        if (now.checked === 4) stop.abort(STOPPED_BY_ADMIN);
+      },
+    );
+    expect(result).toMatchObject({ reason: 'stopped_by_admin', counts: { missing: 0 } });
+    expect(progress.at(0)).toEqual({ checked: 0, total: 5 });
+    expect(progress.at(-1)).toEqual({ checked: 4, total: 5 });
+    expect(await test.store.scans()).toMatchObject([
+      { status: 'stopped', reason: 'stopped_by_admin', completedAt: before },
+    ]);
+    expect((await test.rows()).filter(({ missingSince }) => missingSince !== null)).toEqual([]);
+    expect(await test.store.fileCounts()).toEqual(
+      new Map([[folder.id, { identified: 0, unidentified: 0, ignored: 0, new: 5 }]]),
+    );
   });
 
   it('notices that the root folder was edited or removed in the meantime', async () => {

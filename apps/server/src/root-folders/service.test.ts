@@ -404,3 +404,54 @@ describe('createRootFolderService watcher notification (#647)', () => {
     ).resolves.toMatchObject({ path: '/media/movies' });
   });
 });
+
+describe('checking a folder and scanning it (issue #645)', () => {
+  function setup(state: RootFolderState = 'writable') {
+    const scan = vi.fn(async (_id: string) => 'job');
+    const { monitor, checked } = monitorFinding(state);
+    const store = createFakeStore([row('tv', 'tv', '/media/tv')]);
+    return { service: createRootFolderService({ store, monitor, scan }), scan, checked };
+  }
+
+  it('looks for the files of a folder that is new, moved or for another module', async () => {
+    const { service, scan } = setup();
+    const { id } = await service.create({ moduleId: 'movies', path: '/media/movies' });
+    expect(scan.mock.calls).toEqual([[id]]);
+    await service.update('tv', { moduleId: 'tv', path: '/media/tv/' });
+    expect(scan).toHaveBeenCalledTimes(1);
+    await service.update('tv', { moduleId: 'tv', path: '/media/series' });
+    await service.update('tv', { moduleId: 'movies', path: '/media/series' });
+    expect(scan).toHaveBeenCalledTimes(3);
+  });
+
+  it('saves a folder also when no scan can be started', async () => {
+    const { service, scan } = setup();
+    scan.mockRejectedValue(new Error('redis is down'));
+    await expect(
+      service.create({ moduleId: 'movies', path: '/media/movies' }),
+    ).resolves.toMatchObject({ path: '/media/movies' });
+  });
+
+  it('answers the state of a path without saving it', async () => {
+    const { service, scan } = setup('not_found');
+    expect(await service.checkPath({ path: '/media//films/' })).toEqual({
+      path: '/media/films',
+      state: 'not_found',
+    });
+    expect(await service.list()).toHaveLength(1);
+    expect(scan).not.toHaveBeenCalled();
+    await expectError(service.checkPath({ path: '/media/tv' }), 409, 'path_conflict');
+    // The folder that is being edited.
+    expect(await service.checkPath({ path: '/media/tv', rootFolderId: 'tv' })).toMatchObject({
+      state: 'not_found',
+    });
+    await expectError(service.checkPath({ path: 'media' }), 400, 'invalid_path');
+  });
+
+  it('checks a saved folder again', async () => {
+    const { service, checked } = setup('unresponsive');
+    expect(await service.check('tv')).toMatchObject({ id: 'tv', state: 'unresponsive' });
+    expect(checked).toEqual(['/media/tv']);
+    await expectError(service.check('gone'), 404, 'not_found');
+  });
+});

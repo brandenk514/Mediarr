@@ -14,6 +14,7 @@ export function setupLibraryScans(routes: Routes, deps: AppDeps): void {
       rootFolderStore: createRootFolderStore(deps.db),
       store: createLibraryScanStore(deps.db),
       trigger: deps.libraryScanTrigger,
+      control: deps.libraryScanControl,
       settings: createLibraryScanSettingsStore(deps.db),
       syncSettings: deps.syncLibraryScanSettings,
     }),

@@ -10,14 +10,15 @@ import {
   type LibraryScanSettings,
 } from '@mediarr/shared';
 import type { RootFolderRow, RootFolderStore } from '../root-folders/store.js';
-import type { LibraryScanTrigger } from './jobs.js';
+import type { LibraryScanControl, LibraryScanTrigger } from './jobs.js';
 import { mergeSettingsUpdate, type LibraryScanSettingsStore } from './settings.js';
-import type { LibraryScanRow, LibraryScanStore } from './store.js';
+import { NO_FILES, type LibraryScanRow, type LibraryScanStore } from './store.js';
 
 export interface LibraryScanRouteDeps {
   rootFolderStore: Pick<RootFolderStore, 'list' | 'getById'>;
-  store: Pick<LibraryScanStore, 'scans'>;
+  store: Pick<LibraryScanStore, 'scans' | 'fileCounts'>;
   trigger: LibraryScanTrigger;
+  control: LibraryScanControl;
   /** The scan schedule and watching settings (#647). */
   settings: LibraryScanSettingsStore;
   /** Re-applies the Redis scheduler and the folder watcher from the settings
@@ -28,7 +29,11 @@ export interface LibraryScanRouteDeps {
 
 const ID_SCHEMA = z.string().uuid();
 
-function toDto(folder: RootFolderRow, scan: LibraryScanRow | undefined): LibraryScanDto {
+function toDto(
+  folder: RootFolderRow,
+  scan: LibraryScanRow | undefined,
+  now: Pick<LibraryScanDto, 'waiting' | 'progress' | 'files'>,
+): LibraryScanDto {
   return {
     rootFolderId: folder.id,
     moduleId: folder.moduleId,
@@ -46,6 +51,7 @@ function toDto(folder: RootFolderRow, scan: LibraryScanRow | undefined): Library
       missing: scan?.missing ?? 0,
       unreadable: scan?.unreadable ?? 0,
     },
+    ...now,
   };
 }
 
@@ -55,11 +61,23 @@ export function libraryScanRoutes(deps: LibraryScanRouteDeps): Router {
 
   router.get('/', async (_req, res, next) => {
     try {
-      const [folders, scans] = await Promise.all([deps.rootFolderStore.list(), deps.store.scans()]);
+      const [folders, scans, files, waiting] = await Promise.all([
+        deps.rootFolderStore.list(),
+        deps.store.scans(),
+        deps.store.fileCounts(),
+        deps.control.waiting(),
+      ]);
+      const running = deps.control.running();
       const byFolder = new Map(scans.map((scan) => [scan.rootFolderId, scan]));
       res.json(
         LIBRARY_SCAN_LIST_RESPONSE.parse({
-          scans: folders.map((folder) => toDto(folder, byFolder.get(folder.id))),
+          scans: folders.map((folder) =>
+            toDto(folder, byFolder.get(folder.id), {
+              waiting: waiting.has(folder.id),
+              progress: running?.rootFolderId === folder.id ? running.progress : null,
+              files: files.get(folder.id) ?? NO_FILES,
+            }),
+          ),
         }),
       );
     } catch (error) {
@@ -121,6 +139,25 @@ export function libraryScanRoutes(deps: LibraryScanRouteDeps): Router {
         jobs.push({ rootFolderId: id, jobId: await deps.trigger.scan(id) });
       }
       res.status(202).json(LIBRARY_SCAN_STARTED_RESPONSE.parse({ jobs }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Ends a scan that is running or waiting (#645). It ends a moment later, and
+  // no file is marked as missing.
+  router.post('/:rootFolderId/stop', async (req, res, next) => {
+    try {
+      const id = ID_SCHEMA.safeParse(req.params.rootFolderId);
+      if (!id.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      if (!(await deps.control.stop(id.data))) {
+        res.status(409).json({ error: 'not_running' });
+        return;
+      }
+      res.status(202).json({});
     } catch (error) {
       next(error);
     }

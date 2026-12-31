@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createLibraryScanControl,
   createLibraryScanTrigger,
   resumeLibraryScans,
   runLibraryScan,
   type LibraryScanEnqueue,
 } from './jobs.js';
-import type { ScanRequest, ScanResult } from './scanner.js';
+import { STOPPED_BY_ADMIN, type ScanRequest, type ScanResult } from './scanner.js';
 import type { LibraryScanRow } from './store.js';
 import { ScanAborted } from './walk.js';
 
@@ -85,6 +86,84 @@ describe('a scan that a shutdown cuts off', () => {
       });
       expect(added.map((job) => job.request)).toEqual([request]);
     }
+  });
+});
+
+describe('library scan control (#645)', () => {
+  function setup(jobs: Array<{ data: unknown; remove?: () => Promise<unknown> }> = []) {
+    const removed: unknown[] = [];
+    const forgetNext = vi.fn(async (_id: string) => {});
+    const control = createLibraryScanControl({
+      waiting: async () =>
+        jobs.map(({ data, remove }) => ({
+          data,
+          remove: remove ?? (async () => removed.push(data)),
+        })),
+      forgetNext,
+    });
+    return { control, removed, forgetNext };
+  }
+
+  /** Runs until it is stopped, and answers why it was. */
+  const untilStopped = (signal: AbortSignal) =>
+    new Promise<unknown>((resolve) =>
+      signal.addEventListener('abort', () => resolve(signal.reason)),
+    );
+
+  it('shows the progress of a whole scan while it runs', async () => {
+    const { control } = setup();
+    await control.track({ rootFolderId: 'a' }, async (_signal, onProgress) => {
+      expect(control.running()?.progress).toEqual({ checked: 0, total: null });
+      onProgress({ checked: 3, total: 9 });
+      expect(control.running()).toEqual({ rootFolderId: 'a', progress: { checked: 3, total: 9 } });
+    });
+    expect(control.running()).toBeNull();
+    await control.track({ rootFolderId: 'a', folder: 'Show' }, async () => {
+      expect(control.running()).toBeNull();
+      expect(await control.stop('a')).toBe(false);
+    });
+  });
+
+  it('stops the running scan of that folder, and the one asked for meanwhile', async () => {
+    const { control, forgetNext } = setup();
+    const trigger = fakeQueue();
+    await createLibraryScanTrigger(trigger.enqueue).scan('a');
+    const run = control.track({ rootFolderId: 'a' }, untilStopped);
+    expect(await control.stop('b')).toBe(false);
+    expect(await control.stop('a')).toBe(true);
+    expect(await run).toBe(STOPPED_BY_ADMIN);
+    // The very id that the queue has the next request under.
+    expect(forgetNext).toHaveBeenCalledWith(trigger.added[0]!.id);
+    expect(await control.stop('a')).toBe(false);
+  });
+
+  it('takes a waiting scan out of the queue, and leaves the others', async () => {
+    const mine = { rootFolderId: 'a' };
+    const { control, removed } = setup([
+      // The scheduled sweep.
+      { data: {} },
+      { data: mine },
+      { data: { rootFolderId: 'a', folder: 'Show' } },
+      { data: { rootFolderId: 'b' } },
+    ]);
+    expect(await control.waiting()).toEqual(new Set(['a', 'b']));
+    expect(await control.stop('a')).toBe(true);
+    expect(removed).toEqual([mine]);
+  });
+
+  it('stops a scan that starts while it is taken out of the queue', async () => {
+    let run: Promise<unknown> | undefined;
+    const { control } = setup([
+      {
+        data: { rootFolderId: 'a' },
+        remove: async () => {
+          run = control.track({ rootFolderId: 'a' }, untilStopped);
+          throw new Error('locked');
+        },
+      },
+    ]);
+    expect(await control.stop('a')).toBe(true);
+    expect(await run).toBe(STOPPED_BY_ADMIN);
   });
 });
 

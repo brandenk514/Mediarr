@@ -1,4 +1,10 @@
-import type { RootFolderDto, RootFolderRequest, RootFolderState } from '@mediarr/shared';
+import type {
+  RootFolderCheckRequest,
+  RootFolderCheckResponse,
+  RootFolderDto,
+  RootFolderRequest,
+  RootFolderState,
+} from '@mediarr/shared';
 import type { RootFolderMonitor } from './monitor.js';
 import type { RootFolderRow, RootFolderStore } from './store.js';
 
@@ -36,6 +42,9 @@ export interface RootFolderServiceDeps {
    * follows along without a restart. Run-and-forgotten — watching a large
    * folder takes as long as it takes, and a save must not wait for it. */
   onChanged?: () => void | Promise<void>;
+  /** After a save that brings other files (#645): they are looked for at once.
+   * Run-and-forgotten as well; the schedule covers a scan that did not start. */
+  scan?: (rootFolderId: string) => unknown;
 }
 
 export interface RootFolderService {
@@ -43,6 +52,10 @@ export interface RootFolderService {
   create(request: RootFolderRequest): Promise<RootFolderDto>;
   update(id: string, request: RootFolderRequest): Promise<RootFolderDto>;
   remove(id: string): Promise<void>;
+  /** Looks at a path that is not saved yet; throws like a save when it conflicts. */
+  checkPath(request: RootFolderCheckRequest): Promise<RootFolderCheckResponse>;
+  /** Looks at a saved folder again. */
+  check(id: string): Promise<RootFolderDto>;
 }
 
 /**
@@ -90,6 +103,12 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
     } catch {
       // The callback threw before it could answer with a promise.
     }
+  }
+
+  function startScan(id: string): void {
+    void (async () => deps.scan?.(id))().catch(() => {
+      // The same as above: the save stands.
+    });
   }
 
   function toDto(row: RootFolderRow): RootFolderDto {
@@ -174,6 +193,7 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
         deps.store.insert({ moduleId: request.moduleId, path }),
       );
       notifyChanged();
+      startScan(row.id);
       return toDto(row);
     },
 
@@ -191,6 +211,7 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
       if (path !== existing.path) {
         await assertPathUsable(path);
       }
+      const hasOtherFiles = path !== existing.path || request.moduleId !== existing.moduleId;
       const row = await writeUnlessConflict(path, id, () =>
         deps.store.update(id, { moduleId: request.moduleId, path }),
       );
@@ -198,6 +219,22 @@ export function createRootFolderService(deps: RootFolderServiceDeps): RootFolder
         throw new RootFolderError(404, 'not_found');
       }
       notifyChanged();
+      if (hasOtherFiles) startScan(id);
+      return toDto(row);
+    },
+
+    async checkPath({ path: raw, rootFolderId }) {
+      const path = normalizeRootFolderPath(raw);
+      await assertNoConflict(path, rootFolderId ?? null);
+      return { path, state: (await deps.monitor.check(path)).state };
+    },
+
+    async check(id) {
+      const row = await deps.store.getById(id);
+      if (!row) {
+        throw new RootFolderError(404, 'not_found');
+      }
+      await deps.monitor.check(row.path);
       return toDto(row);
     },
 
