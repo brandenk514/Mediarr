@@ -76,6 +76,7 @@ export {
 } from './import/store.js';
 export {
   identifyBookFile,
+  linkChosenBookFile,
   type BookFileDetails,
   type BookFileEvidence,
   type BookIdentifyDeps,

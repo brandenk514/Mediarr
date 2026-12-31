@@ -65,7 +65,7 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `unmatched-files`, `title-files`, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
 | Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
@@ -261,7 +261,8 @@ enqueues the affected module's regrade job.
   with `CREDENTIAL_KEY`), `media_libraries`, `media_items` (generic items
   synced from media servers), `indexers`, `root_folders` (configured in
   Settings; whether each can be reached is checked in the background and kept
-  in memory), `library_files` (the media files found in them),
+  in memory), `library_files` (the media files found in them, and the title
+  that each belongs to),
   `library_file_details` (what is inside each), `library_scans` (the latest
   scan of each), `library_stats_daily` (one row per module per UTC day —
   the statistics page's history, written by the `stats.snapshot` job), and
@@ -430,6 +431,28 @@ one off the list; it answers `not_running` when there is none.
   `many_missing` until an admin confirms it in Settings, or with
   `POST /api/v1/library-scans/<root folder>/confirm-missing`.
 - **A stopped scan** keeps the files it found and marks nothing as missing.
+
+### Unmatched files
+
+A file whose title Mediarr is not sure about waits in **Settings → Unmatched
+files**, with the reason. An admin says which title it is, or that Mediarr should
+ignore it. The **Manage** tab of a title lists its files, moves one to another
+title with "Wrong title", and scans only the folder of this title. None of this
+moves or changes a file on the disk.
+
+- **A choice lasts.** Later scans keep it, also when the file is moved or
+  renamed. So does the sync with a media server, even when the server takes the
+  file for another title. Undo puts the file back as it was, with its reason and its
+  guesses, and takes back what the match added to the library.
+- **Season and episode** still come from the file names when a series folder is
+  matched. A file whose name does not say which episode it is stays on the list
+  until someone fills in the numbers.
+- **A title that loses its last file** this way is no longer monitored, so that
+  Mediarr does not download it again.
+- **API**, for admins: `GET /api/v1/unmatched-files?list=tv` (or `movies`, `music`,
+  `books`, `ignored`), `POST /api/v1/unmatched-files/match`, `/undo`, `/ignore` and
+  `/stop-ignoring`, and `GET /api/v1/title-files?module=…&titleId=…`. One request
+  matches up to 2,000 files, or ignores up to 20,000.
 
 ### What is inside the files
 

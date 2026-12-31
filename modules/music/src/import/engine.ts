@@ -1,3 +1,4 @@
+import type { ChosenTitleOf } from '@mediarr/shared';
 import {
   indexLooseTrackNumbers,
   musicFolderKey,
@@ -226,7 +227,10 @@ function releaseGroupsConflict(providerIds: unknown, row: MusicAlbumRow): boolea
   );
 }
 
-export async function runMusicImport(store: MusicImportStore): Promise<MusicImportSummary> {
+export async function runMusicImport(
+  store: MusicImportStore,
+  { chosenTitleOf = () => null }: { chosenTitleOf?: ChosenTitleOf } = {},
+): Promise<MusicImportSummary> {
   const items = await store.listMusicAudioItems();
   // Issue #172: the sync's container rows are the artwork/media-item link
   // targets. Rows without a reported path can't participate — the prefix
@@ -330,6 +334,14 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
       typeof details.seasonNumber === 'number' ? details.seasonNumber : (parsed.discNumber ?? 1);
     const trackNumber = walkerTrack ?? parsed.trackNumber;
     const linkedTrack = linkedTracks.get(filePath);
+    // The album that a person chose for the file (#645). Its track, if it has
+    // one, is linked already; without one it is a second copy, and what the
+    // server says about it would only bring back the album it had.
+    const isChosen = chosenTitleOf(filePath) !== null;
+    if (isChosen && linkedTrack === undefined) {
+      attributed += 1;
+      continue;
+    }
     if (trackNumber === null && linkedTrack === undefined) {
       unparsed.push({ itemId: item.id, reason: 'no_track_number' });
       continue;
@@ -477,7 +489,8 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
           albumsLinked += 1;
         }
       }
-      if (!albumMbidAttempted.has(album.id)) {
+      // The server's ids are those of the album it takes the file for.
+      if (!isChosen && !albumMbidAttempted.has(album.id)) {
         albumMbidAttempted.add(album.id);
         const containerReleaseGroupId = providerMbid(
           albumContainer.providerIds,
@@ -510,7 +523,7 @@ export async function runMusicImport(store: MusicImportStore): Promise<MusicImpo
           artistsLinked += 1;
         }
       }
-      if (!artistMbidAttempted.has(artist.id)) {
+      if (!isChosen && !artistMbidAttempted.has(artist.id)) {
         artistMbidAttempted.add(artist.id);
         const containerArtistMbid = providerMbid(
           artistContainer.providerIds,

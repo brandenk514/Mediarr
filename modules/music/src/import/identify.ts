@@ -135,6 +135,8 @@ export interface MusicIdentifyOptions {
    * it may name the folder's album, or show whose it is (#714 review).
    */
   canComeBack?: boolean;
+  /** The album that a person chose for the file (#645): only its track is still to be found. */
+  chosenAlbumId?: string | null;
 }
 
 export interface MusicIdentifyDeps {
@@ -202,7 +204,7 @@ function parseYear(date: string | null): number | null {
  * folder, so the files of one album's disc subfolders share one unit — the
  * parser skips a disc folder under the same depth rule (#642).
  */
-function albumFolderOf(filePath: string): string {
+export function albumFolderOf(filePath: string): string {
   return withoutDiscFolder(musicFolderKey(filePath));
 }
 
@@ -579,7 +581,7 @@ export function createMusicIdentifier(
 
   async function identifyFile(
     evidence: MusicFileEvidence,
-    { canComeBack = false }: MusicIdentifyOptions = {},
+    { canComeBack = false, chosenAlbumId = null }: MusicIdentifyOptions = {},
   ): Promise<MusicIdentifyOutcome> {
     const { store } = deps;
     // 1. A file already linked is step 1 (#642): the track row it points at
@@ -612,6 +614,9 @@ export function createMusicIdentifier(
     }
 
     const own = readIdentity(evidence, await folderNumbers(evidence));
+    if (chosenAlbumId !== null && (await store.albumIds(chosenAlbumId)) !== null) {
+      return store.transaction((tx) => settleLink(tx, evidence, chosenAlbumId, false, own));
+    }
     const folder = albumFolderOf(evidence.filePath);
 
     // 2. An album the folder already holds, in this run or an earlier one,

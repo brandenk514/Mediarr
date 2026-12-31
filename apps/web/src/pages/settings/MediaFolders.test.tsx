@@ -162,6 +162,15 @@ describe('the list', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('leads to the files without a title', async () => {
+    setScans(scan({ files: { identified: 3, unidentified: 2, ignored: 0, new: 0 } }));
+    renderPage();
+    expect(await screen.findByRole('link', { name: '2 unmatched' })).toHaveAttribute(
+      'href',
+      '/settings/unmatched?list=tv',
+    );
+  });
+
   it('asks before it takes many files for gone', async () => {
     const user = userEvent.setup();
     setScans(

@@ -18,6 +18,7 @@ export function ListRow({
   status,
   actions,
   highlighted = false,
+  children,
 }: {
   /** A thumbnail or an avatar. */
   media?: ReactNode;
@@ -29,6 +30,8 @@ export function ListRow({
   actions?: ReactNode;
   /** Stands out from the other rows, such as the one that was just picked. */
   highlighted?: boolean;
+  /** What opened below the row, over its whole width. */
+  children?: ReactNode;
 }) {
   return (
     <li
@@ -49,6 +52,7 @@ export function ListRow({
         </span>
       )}
       {actions && <div className="relative flex flex-wrap items-center gap-2">{actions}</div>}
+      {children && <div className="relative basis-full">{children}</div>}
     </li>
   );
 }

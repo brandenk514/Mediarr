@@ -1020,3 +1020,56 @@ describe('a series that is removed while the import runs (#521)', () => {
     await expect(runTvImport(store)).rejects.toThrow('foreign key');
   });
 });
+
+describe('runTvImport — series that a person chose (#645)', () => {
+  const file = (name: string, more: Record<string, unknown> = {}) => ({
+    ...{ filePath: `/data/tv/Lights/${name}`, seriesTitle: 'Wrong Show', seasonNumber: 9 },
+    ...{ episodeNumber: 9, ...more },
+  });
+
+  it('files the item under the chosen series and episode, and creates no other series', async () => {
+    const chosen = { titleId: 'lights', episode: null };
+    const store = fakeStore({
+      items: [
+        item('mi-1', file('S01E02.mkv')),
+        item('mi-2', file('Making of.mkv')),
+        // The media server has no series for it at all.
+        item('mi-3', file('Extra.mkv', { seriesTitle: undefined })),
+      ],
+      series: [{ id: 'lights', title: 'Harbor Lights', tmdbId: 7 }],
+    });
+    const summary = await runTvImport(store, {
+      chosenTitleOf: (path) =>
+        path.endsWith('Making of.mkv')
+          ? { ...chosen, episode: { season: 0, episode: 4 } }
+          : chosen,
+    });
+    expect(store.state.series).toHaveLength(1);
+    const seasons = new Map(store.state.seasons.map((one) => [one.id, one]));
+    expect(
+      store.state.episodes.map(({ seasonId, episodeNumber, mediaItemId }) => [
+        ...[mediaItemId, seasons.get(seasonId)?.seriesId],
+        ...[seasons.get(seasonId)?.seasonNumber, episodeNumber],
+      ]),
+    ).toEqual([
+      ['mi-1', 'lights', 1, '2'],
+      ['mi-2', 'lights', 0, '4'],
+      // Only the server has a number for this one.
+      ['mi-3', 'lights', 9, '9'],
+    ]);
+    expect(summary).toMatchObject({ seriesCreated: 0, seriesMatched: 3, unparsed: [] });
+  });
+
+  it('does not let a chosen file name the series of the others', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', file('S01E01.mkv')), item('mi-2', file('S01E02.mkv'))],
+      series: [{ id: 'lights', title: 'Harbor Lights', tmdbId: 7 }],
+    });
+    await runTvImport(store, {
+      chosenTitleOf: (path) =>
+        path.endsWith('S01E01.mkv') ? { titleId: 'lights', episode: null } : null,
+    });
+    expect(store.findSeriesByFiles).toHaveBeenCalledWith(['/data/tv/Lights/S01E02.mkv']);
+    expect(store.state.series.map(({ title }) => title)).toEqual(['Harbor Lights', 'Wrong Show']);
+  });
+});

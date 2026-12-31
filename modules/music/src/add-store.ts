@@ -24,6 +24,8 @@ export interface MusicTrackedArtistInsert {
 
 /** The columns a seeded album row carries: the release-group ref's. */
 export interface MusicSeededAlbumInsert {
+  /** Whether Mediarr looks for it, which it does unless this says otherwise (#645). */
+  monitored?: boolean | undefined;
   /** As for the artist. */
   id?: string | undefined;
   artistId: string;
@@ -149,7 +151,7 @@ export function createMusicAddStore(db: MediarrDb): MusicAddStore {
         // (#596 review).
         firstReleaseDate: row.firstReleaseDate,
         firstReleasePrecision: row.firstReleasePrecision,
-        monitored: true,
+        monitored: row.monitored ?? true,
       });
     },
   };

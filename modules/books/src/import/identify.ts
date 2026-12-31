@@ -291,7 +291,7 @@ function scaleHits(
  * every other failure the job skips past.
  */
 async function settleLink(
-  deps: BookIdentifyDeps,
+  deps: Pick<BookIdentifyDeps, 'store' | 'now'>,
   evidence: BookFileEvidence,
   identity: BookIdentity,
   bookId: string,
@@ -457,6 +457,15 @@ async function settleByRecord(
     return null;
   }
   return settleLink(deps, evidence, identity, settled.book.id, record.editionKey, true);
+}
+
+/** Gives a file to the book that a person chose for it (#645). */
+export function linkChosenBookFile(
+  deps: Pick<BookIdentifyDeps, 'store' | 'now'>,
+  evidence: BookFileEvidence,
+  bookId: string,
+): Promise<BookIdentifyOutcome> {
+  return settleLink(deps, evidence, readIdentity(evidence), bookId, null, false);
 }
 
 export async function identifyBookFile(

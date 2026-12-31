@@ -98,6 +98,7 @@ export {
   type MusicTrackHolderRow,
 } from './import/identify-store.js';
 export {
+  albumFolderOf,
   createMusicIdentifier,
   type MusicFileEvidence,
   type MusicFileTags,

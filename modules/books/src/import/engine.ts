@@ -1,3 +1,4 @@
+import type { ChosenTitleOf } from '@mediarr/shared';
 import { parseBookFormat, parseBookPath, parseBookQuality } from './filename.js';
 import type { BookAuthorRow, BookRefByIsbn, BookRow, BooksImportStore } from './store.js';
 
@@ -175,7 +176,10 @@ function providerIsbn(details: Record<string, unknown>): NormalizedIsbn {
   return text === null ? NO_ISBN : normalizeIsbn(text);
 }
 
-export async function runBooksImport(store: BooksImportStore): Promise<BooksImportSummary> {
+export async function runBooksImport(
+  store: BooksImportStore,
+  { chosenTitleOf = () => null }: { chosenTitleOf?: ChosenTitleOf } = {},
+): Promise<BooksImportSummary> {
   const items = await store.listBookItems();
 
   let authorsCreated = 0;
@@ -212,11 +216,18 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
       continue;
     }
     const parsed = parseBookPath(filePath);
-    const isbn = providerIsbn(details);
+    // The book that a person chose for the file (#645) wins over all the server
+    // says, also over its ISBN: that is the one of the book it takes it for.
+    const chosen = chosenTitleOf(filePath);
+    const isbn = chosen === null ? providerIsbn(details) : NO_ISBN;
 
     // Book: provider ISBN first — exactly one tracked book carrying it
     // wins; a tie or a miss falls through to the name path.
-    let book: { bookId: string; authorId: string } | null = null;
+    let book: { bookId: string; authorId?: string } | null = null;
+    if (chosen !== null) {
+      book = { bookId: chosen.titleId };
+      booksMatched += 1;
+    }
     const isbnKey =
       isbn.isbn13 !== null || isbn.isbn10 !== null
         ? `${isbn.isbn13 ?? ''}|${isbn.isbn10 ?? ''}`
@@ -302,10 +313,11 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
     // Within one run, a second item sharing this ISBN must see the book
     // this item just attributed it to — only when the lookup came up
     // empty; a tie stays a tie (see the cache note above).
-    if (isbnKey !== null && book !== null) {
+    const { bookId, authorId } = book;
+    if (isbnKey !== null && authorId !== undefined) {
       const cached = booksByIsbn.get(isbnKey);
       if (cached !== undefined && cached.length === 0) {
-        booksByIsbn.set(isbnKey, [book]);
+        booksByIsbn.set(isbnKey, [{ bookId, authorId }]);
       }
     }
 
@@ -319,16 +331,16 @@ export async function runBooksImport(store: BooksImportStore): Promise<BooksImpo
     const existingEdition = await store.findEditionByMediaItem(item.id);
     if (
       existingEdition !== null &&
-      existingEdition.bookId !== book.bookId &&
+      existingEdition.bookId !== bookId &&
       !relinkedFromBooks.has(existingEdition.bookId)
     ) {
-      relinkedFromBooks.set(existingEdition.bookId, book.bookId);
+      relinkedFromBooks.set(existingEdition.bookId, bookId);
     }
 
     const format = parseBookFormat(filePath);
     const quality = parseBookQuality(filePath);
     await store.upsertEdition({
-      bookId: book.bookId,
+      bookId,
       mediaItemId: item.id,
       addedAt: item.addedAt,
       filePath,

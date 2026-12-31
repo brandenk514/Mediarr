@@ -87,6 +87,15 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   but that no episode links to is a second version: each run offers it again,
   so it takes over when the episode's file is gone. It never takes over from a
   present file that was found later: a person or an upgrade chose that one.
+- **Unmatched files (#645)**: `apps/server/src/unmatched-files/` is what a person
+  decides about files: which title they are, or that Mediarr leaves them alone.
+  `library_files.title_id` is the title a file belongs to, and `choice` says that
+  a person chose it and how it was before, for Undo. Identification and scans
+  must leave both alone; only another type for the media folder clears them. The
+  syncs with media servers ask `loadChosenTitles` first, so that they do not give
+  a file back to the title that the server takes it for. In
+  the web app, `TitleChooser` asks which title files are, on the page and in the
+  Manage tabs.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
   file once into `library_file_details`. For a player, call
   `FileReader.details(fileId)`, which reads the file at once if need be. To read

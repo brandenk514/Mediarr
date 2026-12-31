@@ -32,6 +32,7 @@ import BooksTab from './pages/settings/BooksTab';
 import DiscoverTab from './pages/settings/DiscoverTab';
 import GeneralTab from './pages/settings/GeneralTab';
 import InfrastructureTab from './pages/settings/InfrastructureTab';
+import UnmatchedFilesTab from './pages/settings/UnmatchedFilesTab';
 import MoviesTab from './pages/settings/MoviesTab';
 import MusicTab from './pages/settings/MusicTab';
 import TvTab from './pages/settings/TvTab';
@@ -133,6 +134,7 @@ function Pages() {
               <Route index element={<Navigate to="general" replace />} />
               <Route path="general" element={<GeneralTab />} />
               <Route path="infrastructure" element={<InfrastructureTab />} />
+              <Route path="unmatched" element={<UnmatchedFilesTab />} />
               <Route path="activity" element={<ActivityTab />} />
               <Route path="backups" element={<BackupsTab />} />
               <Route path="users" element={<UsersTab />} />

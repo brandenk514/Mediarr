@@ -157,6 +157,13 @@ import type {
   WatchlistRemoveResponse,
   WatchlistTitle,
   WantedModule,
+  MatchFilesRequest,
+  MatchFilesResponse,
+  TitleChoicesDto,
+  TitleFilesDto,
+  TitleFilesQuery,
+  UnmatchedList,
+  UnmatchedListDto,
 } from '@mediarr/shared';
 import { noteServerDate } from './server-clock';
 
@@ -452,6 +459,42 @@ export const api = {
     request<LibraryScanStartedResponse>(`/api/v1/library-scans/${rootFolderId}/confirm-missing`, {
       method: 'POST',
     }),
+  unmatchedFiles: (list: UnmatchedList) =>
+    request<UnmatchedListDto>(`/api/v1/unmatched-files?${new URLSearchParams({ list })}`),
+  titleGuesses: (body: { module: RootFolderModule; fileIds: string[] }) =>
+    request<TitleChoicesDto>('/api/v1/unmatched-files/guesses', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  titleSearch: (body: { module: RootFolderModule; query: string; fileIds: string[] }) =>
+    request<TitleChoicesDto>('/api/v1/unmatched-files/titles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  matchFiles: (body: MatchFilesRequest) =>
+    request<MatchFilesResponse>('/api/v1/unmatched-files/match', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  undoMatch: (fileIds: string[]) =>
+    request<void>('/api/v1/unmatched-files/undo', {
+      method: 'POST',
+      body: JSON.stringify({ fileIds }),
+    }),
+  ignoreFiles: (fileIds: string[]) =>
+    request<void>('/api/v1/unmatched-files/ignore', {
+      method: 'POST',
+      body: JSON.stringify({ fileIds }),
+    }),
+  stopIgnoringFiles: (fileIds: string[]) =>
+    request<void>('/api/v1/unmatched-files/stop-ignoring', {
+      method: 'POST',
+      body: JSON.stringify({ fileIds }),
+    }),
+  titleFiles: ({ module, titleId }: TitleFilesQuery) =>
+    request<TitleFilesDto>(`/api/v1/title-files?${new URLSearchParams({ module, titleId })}`),
+  scanTitleFolder: (title: TitleFilesQuery) =>
+    request<void>('/api/v1/title-files/scan', { method: 'POST', body: JSON.stringify(title) }),
   libraryScanSettings: () => request<LibraryScanSettings>('/api/v1/library-scans/settings'),
   setLibraryScanSettings: (body: LibraryScanSettings) =>
     request<LibraryScanSettings>('/api/v1/library-scans/settings', {

@@ -101,6 +101,12 @@ export interface AddRequestInput {
    * can tell later which title it added, also when the add was cut short (#343).
    */
   newId?: string;
+  /**
+   * Its files are there already (#645). A row that this call creates is not
+   * monitored, or a download could start before the files are linked to it;
+   * who links them starts the monitoring.
+   */
+  hasFiles?: boolean;
 }
 
 export type AddSeriesOutcome =
@@ -158,6 +164,12 @@ export interface AddWorkInput {
   /** The ids for the library rows that this call creates, as `newId` above. */
   newId: string;
   newCreatorId: string;
+  /**
+   * The files of the title are there already (#645), so it does not matter
+   * whether anything looks for the titles of its artist or author. As above,
+   * the title is not monitored when this call creates it.
+   */
+  hasFiles?: boolean;
 }
 
 export interface AddRequestedBookInput extends AddWorkInput {
@@ -573,13 +585,18 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
   }
 
   /** Stores a release group as an album that the wanted sweep looks for. */
-  function insertAlbum(artistId: string, group: MusicReleaseGroupRef, id?: string): Promise<void> {
+  function insertAlbum(
+    artistId: string,
+    group: MusicReleaseGroupRef,
+    { id, monitored }: { id?: string; monitored?: boolean } = {},
+  ): Promise<void> {
     // The group's first-release date, parsed for the calendar's columns
     // (#596 review): a new title gets its date the moment it is added,
     // without waiting for the next metadata refresh.
     const precise = parsePreciseDate(group.firstReleaseDate);
     return deps.musicAddStore.insertSeededAlbum({
       id,
+      monitored,
       artistId,
       title: group.title,
       releaseGroupId: group.releaseGroupId,
@@ -749,7 +766,11 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       }
     }
     const authorId = trackedAuthor.id;
-    if (request !== undefined && !(await deps.booksAddStore.isAuthorMonitored(authorId))) {
+    if (
+      request !== undefined &&
+      !request.hasFiles &&
+      !(await deps.booksAddStore.isAuthorMonitored(authorId))
+    ) {
       return { status: 'creator_not_monitored' };
     }
     // The work's own record hardly ever has a year; the search index does.
@@ -791,6 +812,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     }
     const inserted = await deps.booksAddStore.createBookTracked({
       id: request?.newId,
+      monitored: request?.hasFiles !== true,
       authorId,
       title: meta.title,
       workKey: input.workKey,
@@ -847,7 +869,12 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       ) {
         tracked = { id: unmatched.id };
       } else {
-        tracked = await deps.tvAddStore.insertTracked({ id: input.newId, tmdbId, title: meta.title });
+        tracked = await deps.tvAddStore.insertTracked({
+          id: input.newId,
+          tmdbId,
+          title: meta.title,
+          monitored: input.hasFiles !== true,
+        });
         created = tracked !== null;
       }
       if (tracked === null) {
@@ -945,6 +972,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       }
       const inserted = await deps.movieAddStore.insertTracked({
         id: input.newId,
+        monitored: input.hasFiles !== true,
         tmdbId: input.tmdbId,
         title: meta.title,
         year,
@@ -1084,7 +1112,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
 
     addBook: (input) => addBook(input),
 
-    async addRequestedAlbum({ providerId, newId, newCreatorId }) {
+    async addRequestedAlbum({ providerId, newId, newCreatorId, hasFiles = false }) {
       const album = await deps.musicMetadataProvider.findAlbum(providerId);
       const [first] = album.artists;
       if (first === undefined) {
@@ -1106,7 +1134,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         artist = resolved;
       }
       const creatorId = artist.id;
-      if (!(await deps.musicAddStore.isArtistMonitored(creatorId))) {
+      if (!hasFiles && !(await deps.musicAddStore.isArtistMonitored(creatorId))) {
         return { status: 'creator_not_monitored' };
       }
       const tracked = (id: string): AddWorkOutcome => ({
@@ -1130,7 +1158,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         if (plan.inserts.length === 0) {
           return { status: 'title_conflict' };
         }
-        await insertAlbum(creatorId, album, newId);
+        await insertAlbum(creatorId, album, { id: newId, monitored: !hasFiles });
         return tracked(newId);
       });
     },

@@ -31,6 +31,7 @@ import { setupRootFolders } from './setup/root-folders.js';
 import { setupSearch } from './setup/search.js';
 import { setupStats } from './setup/stats.js';
 import { setupTv } from './setup/tv.js';
+import { setupUnmatchedFiles } from './setup/unmatched-files.js';
 import { setupWanted } from './setup/wanted.js';
 import { setupWatchlist } from './setup/watchlist.js';
 
@@ -85,6 +86,7 @@ export function createApp(deps: AppDeps): Express {
   setupDownloads(routes, deps);
   setupRootFolders(routes, deps);
   setupLibraryScans(routes, deps);
+  setupUnmatchedFiles(routes, deps, addRequest);
   setupPlayback(routes, deps);
   setupProgress(routes, deps);
   setupReading(routes, deps);

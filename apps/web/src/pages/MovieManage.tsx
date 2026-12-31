@@ -8,6 +8,7 @@ import { manageErrorText } from '../lib/error-text';
 import { releaseGrabFields } from '../lib/grab-helpers';
 import { refreshProgress } from '../lib/progress';
 import { GrabHistory } from '../components/GrabHistory';
+import { TitleFiles } from '../components/TitleFiles';
 import { ReleaseSearchPanel } from './ReleaseSearchPanel';
 import { ControlRow, MonitoredSwitch, QualityProfileSelect } from '../components/ManagementControls';
 import { TmdbMatchButton, TmdbMatchPanel } from '../components/TmdbMatchPanel';
@@ -114,6 +115,7 @@ export function MovieManage({
         />
       )}
       {children}
+      {isAdmin && <TitleFiles module="movies" titleId={detail.id} />}
 
       <ReleaseSearchPanel
         initialQuery={detail.title}
