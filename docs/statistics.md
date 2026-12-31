@@ -28,8 +28,7 @@ percents would misreport the library.
 
 ## What the numbers mean
 
-The figures follow one set of definitions across the whole product, so
-the page, the API and an agent always answer with the same numbers.
+The page, the API and the agent tool all follow the same definitions.
 
 ### Have, missing, and % complete
 
@@ -80,10 +79,9 @@ was added.
 
 ### Quality
 
-The quality chart counts the files that carry a grade: episodes for TV,
-movies for movies, **tracks** for music — albums are never graded — and
-editions for books. Files whose grade has not landed yet form the
-**Ungraded** group.
+The quality chart counts files: episodes for TV, movies for movies,
+**tracks** for music — albums are never graded — and editions for books.
+Files whose grade has not landed yet form the **Ungraded** group.
 
 ### Release decade
 
@@ -104,8 +102,10 @@ library".
   how many grabs had no known size — releases the indexer listed
   without a size.
 - Figures are **per day**, never running totals. Grab rows are deleted
-  with their download client, album or book, so an all-time total could
-  go down; a per-day figure cannot.
+  with their download client, series, movie, album or book, so an all-time
+  total could go down. A day's figure is final once the next daily record
+  has completed it. Until then, it goes down too when its grabs fail or
+  their rows are deleted.
 - **Today's figure can still grow**: the next daily record completes the
   day that just ended, so today's bar is topped up afterwards.
 - A day with **no record shows a dash** — Mediarr has not recorded that
@@ -141,9 +141,8 @@ Two consequences:
 
 Hiding a module (Settings → General) takes it off the Statistics page:
 hidden modules drop out of the overview and its totals, their completion
-cards, and the history's default scope — the one place where hiding
-reaches past the presentation. Everything else keeps answering for a
-hidden module, the way every other module surface does:
+cards, and the history's default scope. The rest of the statistics keep
+answering for a hidden module:
 
 - The module's own statistics still answer — asking for one module by
   name, on the page's API or in the history with `?module=`, works for a
@@ -159,7 +158,7 @@ module hidden, the page says there is nothing to count.
 
 | Route | What it answers |
 |---|---|
-| `GET /api/v1/stats/overview` | One stat set per **visible** module, the cross-module totals, and every library's sync freshness. The libraries list is admin-only — for anyone else it is empty. The overview is cached for a minute, best effort |
+| `GET /api/v1/stats/overview` | One stat set per **visible** module, the cross-module totals, and the sync freshness of every library, except those of hidden modules. The libraries list is admin-only — for anyone else it is empty. The overview is cached for a minute, best effort |
 | `GET /api/v1/stats/:module` | One module's full stat set, its own figures included. Answers for hidden modules; an id the registry does not know — or one without a stat set — answers `not_found` |
 | `GET /api/v1/stats/history` | The recorded rows, oldest first, and `firstDay`. `?module=` narrows to one module (hidden ones included); `?days=` narrows the look-back, up to 3660 days |
 
