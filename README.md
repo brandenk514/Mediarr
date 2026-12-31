@@ -5,13 +5,24 @@
   </picture>
 </h1>
 
-A self-hosted media management suite for **TV, movies, music, books, and games** — one modular app instead of five, backed by Postgres and Redis, with a UI in the spirit of [Seerr](https://github.com/seerr-team/seerr).
+A self-hosted media suite for **TV, movies, music, and books** — one modular app instead of five, backed by Postgres and Redis. Mediarr finds what is in your folders, plays it in the browser, and gets what is missing.
+
+![Home in Mediarr: a large picture of the film Metropolis with the buttons Resume, More info and Watchlist, and below it a row of titles to pick up again](docs/public/screenshots/home.webp)
+
+<sub>The titles in the screenshots are old films, series and books. The artwork is Mediarr's own.</sub>
+
+- **Watch, listen and read:** a video player with subtitles and next episode, a music player, and a reader for EPUB and PDF. Mediarr remembers each person's place.
+- **Discover and request:** see what is trending and coming soon, ask for a title, and let an admin approve it.
+- **Get what is missing:** indexers, download clients, quality profiles and automatic search, as in Sonarr, Radarr, Lidarr and Readarr.
+- **Keep an eye on it:** a calendar for all media types, library statistics, backups, and an MCP server for AI agents.
+
+A [tour of the interface](https://brandenk514.github.io/Mediarr/interface) shows where everything is.
 
 > **This project is AI-assisted.** Code, tests, and docs are produced with AI tooling under human review. Every change passes the same automated gates (lint, types, tests, security audit) regardless of who wrote it.
 
 ## Status
 
-Early alpha. The platform foundation, media-server integration, indexers, download clients with automatic search and import, the TV, Movies, Music, and Books modules, a library statistics dashboard, and agent access — per-user API tokens and an MCP server for AI agents — are in place. The games, audiobooks, podcasts, and subtitles modules are still to come. See [Releases](https://github.com/brandenk514/Mediarr/releases) for the current version; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
+Early alpha. The library, the players, Discover with requests, downloads with automatic search and import, statistics, backups and agent access are in place for TV, movies, music and books. Audiobooks, podcasts and finding subtitles are still to come. See [Releases](https://github.com/brandenk514/Mediarr/releases) for the current version; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
 
 | Milestone | Scope | Parity goal | Status |
 |---|---|---|---|
@@ -22,19 +33,21 @@ Early alpha. The platform foundation, media-server integration, indexers, downlo
 | M5 | Movies module | [Radarr](https://github.com/Radarr/Radarr) | complete (v0.4.0) |
 | M6 | Music module | [Lidarr](https://github.com/Lidarr/Lidarr) | complete (v0.5.0) |
 | M7 | Books module | [Readarr](https://github.com/Readarr/Readarr) | complete (v0.7.0) |
-| M8 | Games module research: ROM-library scope and metadata/art source decisions | [RomM](https://github.com/rommapp/romm) | complete (research → M15) |
+| M8 | Games module research: ROM-library scope and metadata/art source decisions | [RomM](https://github.com/rommapp/romm) | complete (research only; no module will follow) |
 | M9 | Docs, security & release | — | complete (v0.8.0) |
 | M10 | Download clients (Transmission, qBittorrent) and library import | — | complete (v0.8.0) |
-| M11 | Audiobooks module | [Audiobookshelf](https://github.com/advplyr/audiobookshelf) | planned |
-| M12 | Podcasts module | [Audiobookshelf](https://github.com/advplyr/audiobookshelf) | planned |
 | M13 | Subtitles module | [Bazarr](https://github.com/morpheus65535/bazarr) | planned |
 | M14 | Post-release follow-ups | — | complete (v0.8.1) |
-| M15 | Games module build: ROM library, directory scan + match | [RomM](https://github.com/rommapp/romm) | planned |
 | M16 | Agent access: API tokens and an MCP server | — | complete (v0.10.0) |
 | M17 | Built-in public indexers, no Jackett or Prowlarr needed | — | complete (v0.9.0) |
-| M18 | Library statistics dashboard | — | complete (v0.11.0) |
-| M19 | System & infrastructure statistics | — | planned |
-| M20 | Discover module: browse and request new titles | [Seerr](https://github.com/seerr-team/seerr) | planned |
+| M18 | Library statistics dashboard | — | complete (v0.11.0-beta) |
+| M19 | System & infrastructure statistics | — | in progress |
+| M20 | Discover module: browse and request new titles | [Seerr](https://github.com/seerr-team/seerr) | in progress |
+| M21 | Platform features: backups, translations, notifications | — | in progress |
+| M22 | Playing video and music and reading books in Mediarr | — | in progress |
+| M23 | Web redesign | — | complete (next beta) |
+| M24 | Audiobooks and podcasts (formerly M11 and M12) | [Audiobookshelf](https://github.com/advplyr/audiobookshelf) | in progress |
+| M25 | A library from your own folders, without Plex or Jellyfin | — | in progress |
 
 Between milestones, the v0.9.x point releases collect bug fixes, accessibility and mobile work, and code cleanup. Each has its own milestone on GitHub.
 
@@ -44,7 +57,7 @@ Between milestones, the v0.9.x point releases collect bug fixes, accessibility a
 - **Frontend:** React + Vite + Tailwind — `apps/web`
 - **Database:** PostgreSQL via Drizzle ORM — `packages/db`
 - **Queue/cache:** Redis via BullMQ — `packages/queue`
-- **Modules:** TV, Movies, Music, and Books implement [`@mediarr/module-api`](packages/module-api) — `modules/*`
+- **Modules:** TV, Movies, Music, Books, and Discover implement [`@mediarr/module-api`](packages/module-api) — `modules/*`
 
 ## Quick start (Docker)
 
@@ -103,7 +116,7 @@ npm run preflight   # lint → build → typecheck → test → prod-dependency 
 | `LOGIN_LOCKOUT_BASE_SECONDS` | no | `60` | Initial username lockout once the limit is exceeded |
 | `LOGIN_LOCKOUT_MAX_SECONDS` | no | `3600` | Cap for the escalating lockout (doubles per extra attempt) |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first boot | — | Creates the initial admin when no users exist |
-| `CREDENTIAL_KEY` | yes (compose) | — | 64-hex-char (32-byte) key encrypting stored media-server credentials |
+| `CREDENTIAL_KEY` | yes (compose) | — | 64-hex-char (32-byte) key encrypting stored credentials |
 | `TMDB_API_KEY` | no | — | TMDB API key (v3 key or v4 read token) for TV and movie metadata lookups and for Discover; both stay disabled without it |
 
 From `1.0.0` the variables above are a stability promise — names, meanings,

@@ -15,12 +15,14 @@ and tells you what is missing and what is worth upgrading.
 
 ## Library and tracking
 
-- **Movie grid** with cover art and a **movie detail** page.
-- **Monitored** flag per movie — monitored movies feed the missing list and
-  the wanted view.
+- **Movies** shows the library as a grid of covers with a search. A movie opens in
+  a pop-up over the page, with **Resume** or **Play**, its description, cast and
+  similar titles, and a **Manage** tab for admins.
+- **Monitored** flag per movie, in the Manage tab. Monitored movies feed the
+  **Wanted** view.
 - **Collections**: TMDB collections (franchises) are tracked with their
-  member movies; each collection carries a monitored toggle in the admin
-  surface.
+  member movies; each collection can be monitored from the
+  Manage tab of its movies.
 - Movies track their file state from the synced media-server items; a movie
   whose file disappears in Plex/Jellyfin stops counting as present.
 - **Remove**: an admin can take a movie that was added by mistake out of the
@@ -29,6 +31,8 @@ and tells you what is missing and what is worth upgrading.
   is running.
 
 ## Watching
+
+![The video player on a still of Metropolis, with the position in the film and the buttons below](/screenshots/player.webp)
 
 **Play** in a movie's pop-up opens the video player, and **Resume** goes on
 where you stopped, on any device. Space plays and pauses, the left and right
@@ -48,19 +52,21 @@ connection. It is remembered for the device.
 
 ## Missing and wanted
 
-- **Missing** — monitored movies with no file.
-- **Wanted** — two halves: the missing list, plus **upgrade candidates**:
-  movies whose stored quality grade ranks below their effective quality
-  profile's cutoff.
+**Wanted**, at the top of the Movies page, has two lists:
+
+- **Missing**: monitored movies that are out and have no file. **Get** searches for
+  one right away, **Get all** for the whole list.
+- **Better version available**: movies whose file ranks below the best quality of
+  their quality profile. **Upgrade** looks for a better one.
 
 ## Metadata (TMDB)
 
-- Search TMDB for a movie and attach the result to a tracked movie.
-- **Manual identify**: if a movie was matched to the wrong TMDB entry, an
-  admin can reassign it — the replacement applies directly; refreshed
-  metadata arrives with the next refresh run.
-- Metadata refresh is an **admin-triggered job** — unlike TV, movies have no
-  daily scheduler; run it after bulk imports or identify corrections.
+- **Replace match**, in the Manage tab, gives a movie another TMDB entry when it was
+  matched to the wrong one. It is called **Identify** while there is no match.
+- Details, pictures and release dates are refreshed **every day** when a TMDB key is
+  configured. A movie that a scan just added shows its title only until then. To
+  get the rest at once, press **Refresh details** next to Movies under
+  **Settings → Activity**.
 
 ## Quality profiles
 
@@ -79,12 +85,12 @@ this format. Files already in your library are never renamed.
 
 ## Release search and grabbing
 
-Movie detail pages can search your configured indexers for releases of that
-movie. Admins can **grab** a result, which sends it to a download client,
-and see the movie's grab history on the same page.
+**Search releases**, in the pop-up of a movie, asks your configured indexers for
+releases of it. Admins can **grab** a result, which sends it to a download client,
+and see the movie's grab history in the Manage tab.
 
 Monitored movies without a file are also searched for **automatically**.
-Upgrade candidates are not: grab those by hand from the movie page. See
+Better versions are not: press **Upgrade** for those. See
 [Downloads](/architecture#downloads) for how auto-search and import work.
 
 ## Library import
@@ -107,19 +113,17 @@ files: attribution is by provider ids, paths, and filenames only.
 
 | Route | What it shows |
 |---|---|
-| `/movies` | Movie grid and the wanted view (missing + upgrade candidates) |
-| `/movies/:id` | Movie detail with release search and grabs |
-| `/settings/movies` | Movie settings tab: quality profiles, naming |
+| `/movies` | The library, and **Wanted**: missing movies and better versions |
+| `/movies/:id` | Movie in a pop-up: playing, description, cast; Manage tab with quality profile, match, files, release search and grabs |
+| `/settings/movies` | Quality profiles and file names |
 
 Reads are available to any signed-in user; imports, refresh, regrade,
 grabs, naming, identify, removal, monitored toggles, and profile assignment are
-**admin-only** (the movie settings tab and movie detail — module settings
+**admin-only** (the movie settings tab and the Manage tab — module settings
 follow the [settings architecture](/architecture#settings-architecture)).
 
 ## Limits worth knowing
 
-- No daily metadata scheduler — movie metadata refresh is manual (by design
-  for now).
 - Files already in your library are never renamed.
 - TMDB only; import attributes from library metadata and filenames — it
   does not open movie files.

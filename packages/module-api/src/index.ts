@@ -24,7 +24,7 @@ export interface MediarrLogger {
 }
 
 export interface ModuleDescriptor {
-  /** Stable machine id, e.g. "tv", "movies", "music", "books", "games". */
+  /** Stable machine id, e.g. "tv", "movies", "music", "books". */
   id: string;
   /** Human-readable name shown in the UI. */
   name: string;
@@ -57,7 +57,7 @@ export interface ModuleContext {
 }
 
 /**
- * The contract every media module (TV, Movies, Music, Books, Games) implements.
+ * The contract every media module (TV, Movies, Music, Books) implements.
  * Modules are registered with the server at startup and mounted under
  * /api/v1/modules/:moduleId.
  */

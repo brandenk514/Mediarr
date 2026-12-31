@@ -22,15 +22,31 @@ tracking requires Jellyfin (with its books plugin).
 
 ## Library and tracking
 
-- **Author grid**, an **author detail** page listing books, and a **book
-  detail** page listing editions.
-- **Monitored** flags at both levels — per author and per book.
-- **Wanted** — upgrade candidates only: books whose stored quality grade
-  ranks below their author's effective quality profile cutoff. (A
-  missing-files list for books has no counterpart yet — the wanted view is
-  upgrade-focused for now.)
+- **Books** has three views at the top: **Authors**, **Books** and **Wanted**. An
+  author has a page with their books. A book opens in a pop-up over the page, with
+  its editions and a **Manage** tab for admins.
+- **Monitored** flags at both levels: on the author's page, and in the Manage tab of
+  a book.
+- **Wanted** has two lists: **Missing**, the monitored books of monitored authors
+  without a file, and **Better version available**, the books whose format ranks
+  below the best one of the author's quality profile. **Get**, **Get all** and
+  **Upgrade** search [right away](/architecture#downloads).
 - Edition records carry ISBN-10/ISBN-13; the import engine deduplicates
   editions.
+
+## Reading
+
+**Read** in a book's pop-up opens it in Mediarr, and **Continue reading** goes on
+where you stopped, on any device. EPUB and PDF can be read; other formats, such as
+MOBI, and copy-protected books cannot.
+
+![Treasure Island open in the reader, on two pages](/screenshots/reader.webp)
+
+- **Aa** has the text size, font and theme, and whether the book shows pages or
+  scrolls. The choices are kept for each user. A PDF has a zoom instead of the size and
+  font.
+- **Contents**, next to it, goes to a chapter.
+- A book counts as read from 90 % on. **Mark as read** does it by hand.
 
 ## Metadata (OpenLibrary)
 
@@ -39,9 +55,8 @@ tracking requires Jellyfin (with its books plugin).
   addressable.
 - **ASINs intentionally return an empty result** — OpenLibrary indexes none,
   and conflating identifier systems is a documented non-goal.
-- Matching happens **during library import**; there is no manual-identify
-  flow for books, and no scheduled metadata refresh — metadata arrives at
-  import time and on demand.
+- Matching happens **during library import**, and when a media folder is scanned.
+- Details are refreshed **every day** in the background.
 
 ## Quality profiles
 
@@ -59,13 +74,13 @@ this format. Files already in your library are never renamed.
 
 ## Release search and grabbing
 
-Author and book pages can search your configured indexers for releases. On
-book pages, admins can **grab** a result, which sends it to a download
-client, and see the book's grab history.
+**Search releases**, on the page of an author and in the pop-up of a book, asks your
+configured indexers. For a book, admins can **grab** a result, which sends it to a
+download client, and see the grab history in the Manage tab.
 
 Monitored books without a file, by a monitored author, are also searched
-for **automatically**, unless the book is already matched to an item in your media server. Upgrade
-candidates are not: grab those by hand from the book page. See
+for **automatically**, unless the book is already matched to an item in your media server. Better
+versions are not: press **Upgrade** for those. See
 [Downloads](/architecture#downloads) for how auto-search and import work.
 
 ## Library import
@@ -83,8 +98,8 @@ from your book libraries and attributes them:
 4. otherwise new tracked authors/books/editions.
 
 ::: info No file reading
-Import never opens EPUB/PDF files — the compose topology gives the media
-volume to your media server, not to Mediarr. An edition's format and quality
+The library import from a media server never opens EPUB or PDF files; a scan of
+your media folders does. In the import, an edition's format and quality
 grade come from the file extension and filename, and stay null when they
 cannot be parsed rather than being guessed.
 :::
@@ -96,10 +111,10 @@ Items that cannot be attributed are reported with static reason codes
 
 | Route | What it shows |
 |---|---|
-| `/books` | Author grid and the wanted view |
-| `/books/authors/:id` | Author detail with books and release search |
-| `/books/books/:id` | Book pop-up over the page it was opened from: editions, release search and grabs |
-| `/settings/books` | Book settings tab: quality profiles (per author), naming |
+| `/books` | Authors, books, and **Wanted**: missing books and better versions |
+| `/books/authors/:id` | Page of an author: books, monitored, quality profile, release search |
+| `/books/books/:id` | Book in a pop-up: reading, editions; Manage tab with files, release search and grabs |
+| `/settings/books` | Quality profiles (per author) and file names |
 
 Reads are available to any signed-in user; imports, regrade, grabs, naming,
 monitored toggles, and profile assignment are **admin-only** (the book
@@ -109,9 +124,8 @@ settings tab and author/book pages — module settings follow the
 ## Limits worth knowing
 
 - Book-library syncing requires **Jellyfin** (Plex has no books mapping).
-- The wanted view lists upgrade candidates only. Missing items are searched
-  for automatically but not listed there yet.
-- No manual identify and no metadata-refresh job — matching happens at
-  import; lookups are on demand.
-- No EPUB/PDF file reading during import.
+- A book cannot be given another match by hand, only its files: **Wrong title** in the
+  Manage tab moves them to another book.
+- The library import from a media server does not open EPUB or PDF files. A scan of
+  your media folders does.
 - Files already in your library are never renamed.

@@ -65,7 +65,8 @@ users exist yet.
 ## 4. Sign in
 
 Open **`http://localhost:8080`** (or your `MEDIARR_PORT`) and sign in with
-`ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+`ADMIN_USERNAME` / `ADMIN_PASSWORD`. Change the password under
+**Settings → Users → Change password**.
 
 The admin account is created on **first boot only**. If you ever need to
 recover access, the users table in Postgres is the source of truth — see
@@ -76,16 +77,23 @@ recover access, the users table in Postgres is the source of truth — see
 1. **Show Mediarr where your media is.** Mount your media in `compose.yml`
    ([deployment](/operations/deployment)), then choose **Add a media folder** on
    Home and give the path as the container sees it, such as `/media/tv`.
-   Mediarr scans the folder right away.
-2. **Add metadata.** With `TMDB_API_KEY` set, TV and movie metadata lookups
-   work; without it those routes answer `provider_not_configured`.
+   Mediarr scans the folder right away. Later, folders are under
+   **Settings → Infrastructure**, and the files that Mediarr could not place under
+   **Settings → Unmatched files**.
+2. **Add metadata.** With `TMDB_API_KEY` set, movies and series get their pictures and
+   descriptions, and Discover works. New movies show only their title until the next
+   daily refresh; **Refresh details** under **Settings → Activity** starts it at once.
 3. **Put it behind TLS.** Mediarr is *not* designed to be exposed directly
    to the internet — run it behind a reverse proxy on a trusted network.
    See [deployment](/operations/deployment). On a home network without a
    certificate, other devices can sign in only with
    [`ALLOW_INSECURE_HTTP`](/operations/deployment#without-https).
-4. **Take a backup.** Before anything else, back up Postgres and your
-   `.env`: [backups & restore](/operations/backups).
+4. **Take a backup.** Turn on a schedule under **Settings → Backups**, and keep a
+   copy of your `.env`: [backups & restore](/operations/backups).
+5. **Add people.** Under **Settings → Users**, everyone gets an account of their own,
+   with their own place in every title, watchlist and requests.
+
+![The media folders in Settings, each with its number of files and the last scan](/screenshots/media-folders.webp)
 
 ## Pinning a version
 
@@ -118,6 +126,7 @@ in [CONTRIBUTING.md](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTI
 
 ## Where to go next
 
+- [A tour of the interface](/interface) — where everything is.
 - [Configuration reference](/configuration) — every variable, its default, and what it does.
 - [Module guides](/modules/tv) — TV, movies, music, and books in detail.
 - [Operations](/operations/deployment) — deployment hardening, backups, upgrades.
