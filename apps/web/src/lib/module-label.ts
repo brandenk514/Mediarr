@@ -11,6 +11,8 @@ export function moduleLabel(t: TFunction, moduleId: string): string {
       return t('music.title');
     case 'books':
       return t('books.title');
+    case 'audiobooks':
+      return t('audiobooks.title');
     default:
       return moduleId;
   }

@@ -42,6 +42,9 @@
     "loading": "Loading artist…",
     "profileNote": "The quality profile covers all of this artist’s albums."
   },
+  "audiobooks": {
+    "title": "Audiobooks"
+  },
   "author": {
     "back": "Back to Books",
     "empty": "No books yet. They arrive with the next library import.",
