@@ -11,7 +11,7 @@ A self-hosted media management suite for **TV, movies, music, books, and games**
 
 ## Status
 
-Early alpha. The platform foundation, media-server integration, indexers, download clients with automatic search and import, the TV, Movies, Music, and Books modules, and agent access — per-user API tokens and an MCP server for AI agents — are in place. The games, audiobooks, podcasts, and subtitles modules are still to come. See [Releases](https://github.com/brandenk514/Mediarr/releases) for the current version; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
+Early alpha. The platform foundation, media-server integration, indexers, download clients with automatic search and import, the TV, Movies, Music, and Books modules, a library statistics dashboard, and agent access — per-user API tokens and an MCP server for AI agents — are in place. The games, audiobooks, podcasts, and subtitles modules are still to come. See [Releases](https://github.com/brandenk514/Mediarr/releases) for the current version; Docker images are published to [GHCR](https://github.com/brandenk514/Mediarr/pkgs). Milestones are tracked on [GitHub](https://github.com/brandenk514/Mediarr/milestones):
 
 | Milestone | Scope | Parity goal | Status |
 |---|---|---|---|
@@ -32,7 +32,7 @@ Early alpha. The platform foundation, media-server integration, indexers, downlo
 | M15 | Games module build: ROM library, directory scan + match | [RomM](https://github.com/rommapp/romm) | planned |
 | M16 | Agent access: API tokens and an MCP server | — | complete (v0.10.0) |
 | M17 | Built-in public indexers, no Jackett or Prowlarr needed | — | complete (v0.9.0) |
-| M18 | Library statistics dashboard | — | in progress |
+| M18 | Library statistics dashboard | — | complete (v0.11.0) |
 | M19 | System & infrastructure statistics | — | planned |
 | M20 | Discover module: browse and request new titles | [Seerr](https://github.com/seerr-team/seerr) | planned |
 
