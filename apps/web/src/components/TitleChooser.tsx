@@ -157,6 +157,8 @@ export function TitleChooser({
   // how many of their episode numbers fit.
   const isForThese = found === undefined || search.variables?.files === fileIds.join();
   const titles = (found ?? guesses.data)?.titles;
+  // Without the provider's answer, "no matches" would be a guess.
+  const isNoAnswer = found?.providerError != null && found.titles.length === 0;
   const isLoading = search.isPending || (found === undefined && guesses.isPending);
   const failed = search.isError ? search.error : found === undefined ? guesses.error : null;
 
@@ -170,7 +172,11 @@ export function TitleChooser({
           label={searchHint(t, module)}
           buttonLabel={t('unmatched.searchAt', { provider: providerName(t, module) })}
           query={query}
-          onChange={setQuery}
+          onChange={(text) => {
+            setQuery(text);
+            // An empty field brings the guesses back.
+            if (text === '') search.reset();
+          }}
           onSearch={(text) => search.mutate({ text, files: fileIds.join() })}
           isBlocked={search.isPending || match.isPending}
         />
@@ -216,7 +222,7 @@ export function TitleChooser({
             : t('unmatched.loadingGuesses')}
         </LoadingState>
       )}
-      {!isLoading && titles !== undefined && (
+      {!isLoading && !isNoAnswer && titles !== undefined && (
         <div className="space-y-2">
           <h4 className="text-[15px] font-semibold text-ink-soft">
             {found === undefined ? t('unmatched.guesses') : t('unmatched.found')}

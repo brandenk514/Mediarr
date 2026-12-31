@@ -228,6 +228,12 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
       'Bluey (2018)/Season 01/notes.mkv': 'no_episode_number',
     }));
 
+  it('guesses the series of a file whose episode it does not know', async () => {
+    await expectResult({ 'Bluey (2018)/Season 01/notes.mkv': 'no_episode_number' });
+    const [file] = await database.db.select().from(libraryFiles);
+    expect(file?.candidates).toMatchObject([{ title: 'Bluey', tmdbId: 5 }]);
+  });
+
   it('tells series with one name apart by year, country, and folder', () =>
     expectResult({
       'Battlestar Galactica (1978)/S01E01.mkv': '1: 1x1',

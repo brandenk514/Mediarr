@@ -132,6 +132,7 @@ function Entries({ list, entries }: { list: UnmatchedList; entries: UnmatchedEnt
   const [isMatching, setMatching] = useState(false);
   const [shown, setShown] = useState(CHUNK);
   const listRef = useRef<HTMLUListElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
 
   const words = useDeferredValue(filter).trim().toLowerCase();
   const found = useMemo(
@@ -194,8 +195,13 @@ function Entries({ list, entries }: { list: UnmatchedList; entries: UnmatchedEnt
       {found.length === 0 ? (
         <EmptyState>{t('list.nothingMatches', { query: filter.trim() })}</EmptyState>
       ) : (
-        <div className="space-y-3">
-          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div ref={topRef} className="space-y-3">
+          <div
+            className={`flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 ${
+              // What acts on the selection stays in reach further down the list.
+              chosen.length > 0 ? 'sticky top-0 z-10 bg-canvas py-2' : ''
+            }`}
+          >
             <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3.5 font-semibold">
               <Checkbox
                 checked={isAll}
@@ -216,7 +222,11 @@ function Entries({ list, entries }: { list: UnmatchedList; entries: UnmatchedEnt
                     variant="accent"
                     data-mark={MATCH_MARK}
                     aria-expanded={isMatching}
-                    onClick={() => setMatching(!isMatching)}
+                    onClick={() => {
+                      setMatching(!isMatching);
+                      // It opens above the list.
+                      if (!isMatching) topRef.current?.scrollIntoView?.();
+                    }}
                   >
                     {t('unmatched.matchToOne')}
                   </Button>

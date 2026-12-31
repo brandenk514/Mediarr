@@ -13,6 +13,7 @@ import type { Logger } from '../lib/logger.js';
 import { runLibraryIdentify } from '../library-identify/job.js';
 import { parseSeriesIds } from '../library-identify/names.js';
 import { createLibraryIdentifyStore } from '../library-identify/store.js';
+import { createLibraryScanStore } from '../library-scan/store.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createAddRequest } from '../setup/add-request.js';
 import type { AppDeps } from '../setup/context.js';
@@ -185,6 +186,22 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
       ...{ titleId: null, choice: null },
     });
     await expect(matcher.undo([file!])).rejects.toMatchObject({ code: 'nothing_to_undo' });
+  });
+
+  it('keeps a choice through a scan, but not when the folder gets another type', async () => {
+    const scans = createLibraryScanStore(db);
+    const [file] = await addFiles('movies', ['capture.mkv']);
+    await match('movies', [file!], byId(1));
+    const scan = async (module: RootFolderModule) => {
+      const { rootFolderId, path, inode, device } = await fileRow(file!);
+      const facts = { rootFolderId, module, path, size: 6, modifiedAt: new Date(1), inode, device };
+      const states = { state: 'new', reason: null, readState: 'identified' } as const;
+      await scans.update([{ id: file!, ...facts, ...states }], new Date());
+      return fileRow(file!);
+    };
+    const [movie] = await db.select().from(movies);
+    expect(await scan('movies')).toMatchObject({ titleId: movie!.id, choice: { episode: null } });
+    expect(await scan('tv')).toMatchObject({ state: 'new', titleId: null, choice: null });
   });
 
   it('keeps a title on undo that has another file by now', async () => {

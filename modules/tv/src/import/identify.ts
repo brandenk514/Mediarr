@@ -622,6 +622,11 @@ export function createTvIdentifier({
     return row === undefined ? null : toSeries(row);
   }
 
+  function noneIfWaiting(error: unknown): Decision {
+    if (error instanceof ProviderWait) return { candidates: [] };
+    throw error;
+  }
+
   async function identify(file: TvLibraryFile): Promise<TvIdentifyOutcome> {
     const existing = await store.episodesOfFile({
       fileId: file.id,
@@ -641,16 +646,19 @@ export function createTvIdentifier({
     const numbering = readNumbering(file.path, unit.name ?? fileSeriesName(file.path));
     const chosen = await chosenSeries(file);
     const episode = chosen === null ? null : (file.choice?.episode ?? null);
+    const unitKey = [file.rootFolderId, unit.folder ?? '', unit.key].join('\0');
+    const decideUnit = () => remember(decisions, unitKey, () => decide(file, unit));
     if (
       episode === null &&
       (numbering === null || (numbering.kind === 'bare' && place.onDisc))
     ) {
-      const candidates = chosen === null ? [] : [toCandidate(chosen)];
+      // Which series it is only helps who sorts it out by hand: no reason to wait for TMDB.
+      const series = chosen ?? (await decideUnit().catch(noneIfWaiting));
+      const candidates = 'candidates' in series ? series.candidates : [toCandidate(series)];
       return { outcome: 'unidentified', reason: 'no_episode_number', candidates };
     }
 
-    const unitKey = [file.rootFolderId, unit.folder ?? '', unit.key].join('\0');
-    const series = chosen ?? (await remember(decisions, unitKey, () => decide(file, unit)));
+    const series = chosen ?? (await decideUnit());
     if ('candidates' in series) {
       return { outcome: 'unidentified', reason: 'no_clear_match', candidates: series.candidates };
     }
