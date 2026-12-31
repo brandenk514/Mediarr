@@ -265,7 +265,7 @@ enqueues the affected module's regrade job.
   `quality_profiles` rows: one table with a `module` discriminator, not
   four per-module tables (#205).
 - Schema changes ship as Drizzle migrations applied on startup. CI's
-  `upgrade-path` job exercises the real upgrade from the latest release tag
+  `upgrade-path` job exercises the real upgrade from the latest stable release tag
   on every pull request.
 
 ## Progress
