@@ -36,8 +36,10 @@ artist → album → track database on top, with metadata from MusicBrainz.
 - Matching happens **during library import**; there is no manual-identify
   flow for music (the MusicBrainz ids Jellyfin/Plex carry are authoritative
   when present).
-- Details are refreshed **every day** in the background, one request a second, so a
-  large library takes hours.
+- A **daily** job looks up release dates, for albums that have none or whose date is
+  recent or still to come, and the MusicBrainz ids of albums without one. It asks
+  once a second, so it can take hours in a large library. Titles and other
+  details are not refreshed.
 
 ## Quality profiles
 

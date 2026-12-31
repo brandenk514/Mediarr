@@ -56,7 +56,8 @@ MOBI, and copy-protected books cannot.
 - **ASINs intentionally return an empty result** — OpenLibrary indexes none,
   and conflating identifier systems is a documented non-goal.
 - Matching happens **during library import**, and when a media folder is scanned.
-- Details are refreshed **every day** in the background.
+- A **daily** job looks up publish dates, for books that have none or whose date is
+  recent or still to come. Titles and other details are not refreshed.
 
 ## Quality profiles
 
