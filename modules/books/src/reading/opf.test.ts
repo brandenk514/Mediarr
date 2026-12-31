@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasOpfFacts, parseContainerXml, parseOpf } from './opf.js';
+import { hasOpfFacts, parseContainerXml, parseOpf, parseOpfCover } from './opf.js';
 
 /**
  * The OPF package document reader (M25, issue #643): the textual scan in
@@ -302,4 +302,24 @@ describe('parseContainerXml', () => {
     const elapsed = Date.now() - started;
     expect(elapsed).toBeLessThan(5000);
   }, 30_000);
+});
+
+describe('parseOpfCover (#644)', () => {
+  const page = '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>';
+  const other = '<item id="p1" href="p1.jpg" media-type="image/jpeg"/>';
+
+  it('takes the picture that EPUB 3 marks, then the one that EPUB 2 names', () => {
+    const marked = '<item id="x" properties="svg cover-image" href="x.png" media-type="image/png"/>';
+    const named = '<item id="y" href="a&amp;b.jpg" media-type="image/jpeg"/>';
+    const meta = '<meta content="y" name="cover"/>';
+    expect(parseOpfCover(opf(meta + page + other + named + marked))).toBe('x.png');
+    expect(parseOpfCover(opf(meta + page + other + named))).toBe('a&b.jpg');
+  });
+
+  it('takes a picture that is only called "cover", and never a page', () => {
+    const called = '<opf:item id="cover-image" href="c.jpg" media-type="image/jpeg"/>';
+    expect(parseOpfCover(opf(page + other + called))).toBe('c.jpg');
+    expect(parseOpfCover(opf(page + other))).toBeNull();
+    expect(parseOpfCover(opf(`<meta name="cover" content="cover"/>${page}`))).toBeNull();
+  });
 });

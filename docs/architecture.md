@@ -226,6 +226,7 @@ its own so it cannot hold up the shared worker:
 | `mediarr-library-scan` | Scans of the media folders (`root-folder.scan`), one at a time — one can take hours, and a scan that a restart cuts off starts again with the server, with the folder or the confirmed number it was asked for — plus `library-scan.sweep`, the scheduled sweep of every root folder (#647) |
 | `mediarr-media-files` | `media-file.read` — reading what is inside the files takes longer still |
 | `mediarr-library-identify` | `library-file.identify` — provider calls pace a library-wide run far longer than a scan (#640) |
+| `mediarr-artwork` | `artwork.refresh`: finds [covers](#covers); a new library asks the providers for hours (#644) |
 | `mediarr-metadata-refresh` | Music and books `metadata-refresh` — an album or an edition is one provider call each, and a large library makes the sweep run for hours (#596) |
 | `mediarr-wanted-get` | `wanted.get` — titles that an admin gets by hand, so that they do not wait behind the other jobs (#595) |
 
@@ -244,6 +245,7 @@ Scheduled work (idempotent schedulers, re-armed on every boot):
 | `music.metadata-refresh`, `books.metadata-refresh` | every 24 hours — no configuration needed |
 | `media-file.read` | every 6 hours, after every scan and at startup — reads only files that are new or changed |
 | `library-file.identify` | every 6 hours, after every scan and at startup — identifies the files that carry no title yet (#640) |
+| `artwork.refresh` | every 6 hours, after files were identified and at startup (#644) |
 | `stats.snapshot` | every 24 hours (daily `library_stats_daily` rollup — history only; current stats stay live-computed) |
 | `library-scan.sweep` | from the settings (#647): daily or weekly at a chosen time, or every 12 hours — daily at 04:00 by default |
 | `backup.create` | from the settings (#570): daily or weekly at a chosen time — off by default |
@@ -263,7 +265,8 @@ enqueues the affected module's regrade job.
   Settings; whether each can be reached is checked in the background and kept
   in memory), `library_files` (the media files found in them, and the title
   that each belongs to),
-  `library_file_details` (what is inside each), `library_scans` (the latest
+  `library_file_details` (what is inside each), `artwork` (which cover each title
+  has and where it came from; the pictures are in `ARTWORK_DIR`), `library_scans` (the latest
   scan of each), `library_stats_daily` (one row per module per UTC day —
   the statistics page's history, written by the `stats.snapshot` job), and
   a generic `settings` table (key + jsonb value; keys are
@@ -431,6 +434,33 @@ one off the list; it answers `not_running` when there is none.
   `many_missing` until an admin confirms it in Settings, or with
   `POST /api/v1/library-scans/<root folder>/confirm-missing`.
 - **A stopped scan** keeps the files it found and marks nothing as missing.
+
+### Covers
+
+Mediarr finds and keeps covers itself (#644). It takes the first that there is:
+
+| Title | Where from |
+|---|---|
+| Album | a picture named `cover`, `folder` or `front` in its folder, the one inside its music files, the [Cover Art Archive](https://coverartarchive.org) |
+| Book | the same names, or that of the book's file, in its folder; the one inside an EPUB; [Open Library](https://openlibrary.org) |
+| Artist | `artist`, `folder`, `poster` or `cover` in the folder above the albums, or else the cover of an album |
+| Movie, series | the poster and backdrop of TMDB. Only for a title without them: `poster`, `folder` or `cover`, and `fanart` or `backdrop`, in its folder. For movies also `<file name>-poster` and `<file name>-fanart` |
+
+- **Pictures** are JPEG, PNG, WebP or GIF files of up to 20 MB and 40 megapixels.
+  What a file is called does not count, only what is in it, and SVG is refused.
+- **A folder with several titles** says nothing about which of them its `cover.jpg`
+  belongs to, so there only pictures with a title's file name are used.
+- **Nothing is written** to the media folders. ffmpeg makes smaller JPEGs, which
+  are kept in `ARTWORK_DIR` with a folder for each module. The folder can be emptied
+  at any time: Mediarr fills it again.
+- **The providers are asked slowly**, one question every one to three seconds, in
+  the background. No page waits for them, and a title without a cover shows its
+  placeholder. A title they have no cover of is asked for again after 30 days.
+- **A new picture** in a folder is found within a day, or as soon as a file next to
+  it is new.
+
+`GET /api/v1/artwork/<kind>/<title>/<cover or backdrop>` serves them to signed-in
+users. A title without a cover of its own falls back to the one its media server has.
 
 ### Unmatched files
 

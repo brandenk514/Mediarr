@@ -90,6 +90,7 @@ export {
 } from './import/identify-store.js';
 export {
   hasOpfFacts,
+  parseOpfCover,
   parseContainerXml,
   parseOpf,
   type BookOpfFacts,

@@ -144,7 +144,7 @@ describe('home store (#587, reworked by #638)', () => {
       [MOVIES_DATED, [['m1', ADDED]]],
       [
         /"overview"/,
-        [['m1', 7, 'Metropolis', 'A city.', '/poster', '/wide.jpg', 1927,
+        [['m1', 7, 'Metropolis', 'A city.', '/poster', null, null, '/wide.jpg', 1927,
           { resolution: '2160p', source: 'bluray', gradedFrom: 'filename' }, 'item', null, CREATED]],
       ],
     ]);
@@ -172,7 +172,7 @@ describe('home store (#587, reworked by #638)', () => {
       [/count\(distinct/, [['s1', 2]]],
       [/distinct on/, [['s1', 'item-9', 'tag']]],
       [SERIES_DATED, [['s1', ADDED], ['s1', CREATED]]],
-      [/"overview"/, [['s1', null, 'Sherlock Holmes', null, null, null, '1954-10-18 00:00:00+00', CREATED]]],
+      [/"overview"/, [['s1', null, 'Sherlock Holmes', null, null, null, null, null, '1954-10-18 00:00:00+00', CREATED]]],
     ]);
     const [entry, ...others] = await createHomeStore(db).recentSeries(20);
     expect(others).toEqual([]);
@@ -187,7 +187,7 @@ describe('home store (#587, reworked by #638)', () => {
   it('gives an album no artwork address when its item has no picture', async () => {
     const { db } = fakeDb([
       [ALBUMS_DATED, [['a1', ADDED]]],
-      [/"thumb_key"/, [['a1', 'The Planets', 1918, 'Gustav Holst', 'item', null, CREATED]]],
+      [/"thumb_key"/, [['a1', 'The Planets', 1918, 'Gustav Holst', null, 'item', null, CREATED]]],
     ]);
     const [entry] = await createHomeStore(db).recentAlbums(20);
     expect(entry).toMatchObject({

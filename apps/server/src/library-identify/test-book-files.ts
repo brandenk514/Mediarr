@@ -126,6 +126,7 @@ export function diskAccess(root: string, storedRoot: string): MediaFileAccess {
       throw new Error('the reader only opens');
     },
     filesBeside: async () => [],
+    filesIn: async () => [],
     open: async (storedPath: string) => {
       const relative = storedPath.startsWith(`${storedRoot}/`)
         ? storedPath.slice(storedRoot.length + 1)

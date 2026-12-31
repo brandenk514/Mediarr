@@ -68,6 +68,8 @@ export interface MediaFileAccess {
   open(storedPath: string): Promise<OpenMediaFile>;
   /** The names of all files in the folder of this one, itself included. */
   filesBeside(storedPath: string): Promise<string[]>;
+  /** The names of all files in this folder, which may be the root folder itself. */
+  filesIn(storedFolder: string): Promise<string[]>;
 }
 
 export interface MediaFileAccessDeps {
@@ -82,6 +84,12 @@ export function mediaFileErrorBody(
   role: 'admin' | 'user',
 ): { error: string } {
   return { error: role === 'admin' ? error.code : 'file_unreachable' };
+}
+
+/** The names of what is directly in a folder that withPath checked, without its folders. */
+async function fileNames(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { withFileTypes: true }); // eslint-disable-line security/detect-non-literal-fs-filename -- see above
+  return entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
 }
 
 function isInside(folder: string, path: string): boolean {
@@ -111,12 +119,15 @@ export function createMediaFileAccess({
   rootFolderStore,
   gate,
 }: MediaFileAccessDeps): MediaFileAccess {
-  /** Runs `task` on the checked file, in the turn of its root folder. */
-  async function withFile<T>(
+  /** Runs `task` on the checked path, in the turn of its root folder. */
+  async function withPath<T>(
     storedPath: string,
+    kind: 'file' | 'folder',
     task: (file: MediaFile, folder: string) => Promise<T>,
   ): Promise<T> {
-    const folder = (await rootFolderStore.list()).find(({ path }) => isInside(path, storedPath));
+    const folder = (await rootFolderStore.list()).find(
+      ({ path }) => isInside(path, storedPath) || (kind === 'folder' && path === storedPath),
+    );
     if (
       folder === undefined ||
       storedPath.includes('\0') ||
@@ -130,11 +141,11 @@ export function createMediaFileAccess({
         // both really are.
         const realFolder = await realpath(folder.path); // eslint-disable-line security/detect-non-literal-fs-filename -- a configured root folder
         const path = await realpath(storedPath); // eslint-disable-line security/detect-non-literal-fs-filename -- checked against the root folder below
-        if (!isInside(realFolder, path)) {
+        if (!isInside(realFolder, path) && (kind === 'file' || path !== realFolder)) {
           throw new MediaFileError('file_outside_root_folder');
         }
         const stats = await stat(path, { bigint: true }); // eslint-disable-line security/detect-non-literal-fs-filename -- checked above
-        if (!stats.isFile()) {
+        if (kind === 'file' ? !stats.isFile() : !stats.isDirectory()) {
           throw new MediaFileError('not_a_file');
         }
         await access(path, constants.R_OK);
@@ -153,15 +164,19 @@ export function createMediaFileAccess({
     }
   }
 
+  const withFile = <T>(
+    storedPath: string,
+    task: (file: MediaFile, folder: string) => Promise<T>,
+  ) => withPath(storedPath, 'file', task);
+
   return {
     resolve: (storedPath) => withFile(storedPath, async (file) => file),
 
     filesBeside: (storedPath) =>
-      withFile(storedPath, async () => {
-        // Where the library has it: a file behind a symlink has other neighbours.
-        const entries = await readdir(dirname(storedPath), { withFileTypes: true }); // eslint-disable-line security/detect-non-literal-fs-filename -- the folder of a file that withFile checked
-        return entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
-      }),
+      // Where the library has it: a file behind a symlink has other neighbours.
+      withFile(storedPath, () => fileNames(dirname(storedPath))),
+
+    filesIn: (storedFolder) => withPath(storedFolder, 'folder', ({ path }) => fileNames(path)),
 
     async open(storedPath) {
       let abandoned = false;

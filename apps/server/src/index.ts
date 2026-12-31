@@ -107,6 +107,7 @@ import { createFsOps } from './download-import/fsops.js';
 import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
+import { startArtwork } from './artwork/worker.js';
 import { startFileReading } from './library-details/worker.js';
 import { loadChosenTitles } from './library-identify/chosen-titles.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
@@ -883,6 +884,16 @@ async function main(): Promise<void> {
   });
   // Reading what is inside the media files (#605), on a queue of its own too.
   const fileReading = await startFileReading({ db, redis, connection, gate: fsGate, logger });
+  // Finding covers (#644), after the files have their titles.
+  const artwork = await startArtwork({
+    db,
+    redis,
+    connection,
+    gate: fsGate,
+    folder: config.artworkDir,
+    booksMetadataProvider,
+    logger,
+  });
   // Identification of the files in the root folders (#640, #641, #643):
   // the movie, TV and book rules from the modules, the NFO, name and ebook
   // rules here, on a queue of its own. It rides the background transport
@@ -901,6 +912,7 @@ async function main(): Promise<void> {
     // throttle and the cache stay shared with the module routes and the
     // MCP tools, the way the movie and TV providers ride along.
     booksMetadataProvider,
+    onFinished: artwork.start,
     onSeriesCreated: createTvMetadataRefreshTrigger(async (jobName, data, opts) =>
       String((await queue.add(jobName, data, opts)).id),
     ),
@@ -1071,6 +1083,7 @@ async function main(): Promise<void> {
       libraryScans.queue,
       fileReading.queue,
       libraryIdentify.queue,
+      artwork.queue,
       metadataRefresh.queue,
       wantedGets.queue,
     ],
@@ -1080,6 +1093,7 @@ async function main(): Promise<void> {
     libraryScanTrigger: libraryScans.trigger,
     libraryScanControl: libraryScans.control,
     startLibraryIdentify: libraryIdentify.start,
+    startArtwork: artwork.start,
     libraryWatcher,
     syncLibraryScanSettings,
     fsGate,
@@ -1115,6 +1129,7 @@ async function main(): Promise<void> {
     await Promise.all([metadataRefresh.close(), worker.close(), libraryScans.close(), wantedGets.close()]);
     // After the scans, which start them when they end.
     await Promise.all([fileReading.close(), libraryIdentify.close()]);
+    await artwork.close();
     await queue.close();
     await redis.quit();
     await db.$client.end();

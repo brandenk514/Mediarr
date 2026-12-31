@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { and, asc, eq, isNotNull, not } from 'drizzle-orm';
-import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
-import { MOVIE_FILE_QUALITY, QUALITY, backdropUrlsFor } from '@mediarr/shared';
+import { artworkVersion, containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { MOVIE_FILE_QUALITY, QUALITY, artworkUrl, backdropUrlsFor } from '@mediarr/shared';
 import { movieHasFile } from './has-file.js';
 import { movieIsReleased, movieReleased } from './release.js';
 import type {
@@ -54,6 +54,9 @@ export interface MovieLibraryRow {
    * the movie has no linked item or the item reports no backdrop.
    */
   mediaItemBackdropKey: string | null;
+  /** The pictures from the movie's folder (#644), for what TMDB has none of. */
+  coverVersion: string | null;
+  backdropVersion: string | null;
   filePath: string | null;
   /** The jsonb slot: anything until it validates as MOVIE_FILE_QUALITY. */
   quality: unknown;
@@ -154,6 +157,15 @@ export function parseMovieFileQualityOrNull(value: unknown): MovieFileQuality | 
   return graded.success ? graded.data : null;
 }
 
+const posterOf = (row: Pick<MovieLibraryRow, 'id' | 'posterUrl' | 'coverVersion'>) =>
+  row.posterUrl ?? artworkUrl('movie', row.id, 'cover', row.coverVersion);
+const backdropsOf = (
+  row: Pick<
+    MovieLibraryRow,
+    'id' | 'backdropPath' | 'mediaItemId' | 'mediaItemBackdropKey' | 'backdropVersion'
+  >,
+) => backdropUrlsFor({ ...row, own: { kind: 'movie', id: row.id, version: row.backdropVersion } });
+
 export function toMovieDto(row: MovieLibraryRow): MovieDto {
   return {
     id: row.id,
@@ -161,11 +173,11 @@ export function toMovieDto(row: MovieLibraryRow): MovieDto {
     title: row.title,
     sortTitle: row.sortTitle,
     overview: row.overview,
-    posterUrl: row.posterUrl,
+    posterUrl: posterOf(row),
     // Wide artwork (#586): TMDB path when stored, the media-server
     // backdrop through the proxy when the linked item has one recorded,
     // null when there is neither.
-    ...backdropUrlsFor(row),
+    ...backdropsOf(row),
     year: row.year,
     // Release dates (#519): the stored country dates plus the rule's
     // answer — computed here, so clients never re-derive the rule.
@@ -190,8 +202,8 @@ export function toMovieGridItemDto(row: MovieGridRow): MovieLibraryItemDto {
     title: row.title,
     tmdbId: row.tmdbId,
     year: row.year,
-    posterUrl: row.posterUrl,
-    ...backdropUrlsFor(row),
+    posterUrl: posterOf(row),
+    ...backdropsOf(row),
     monitored: row.monitored,
     qualityProfileId: row.qualityProfileId,
     qualityProfileName: row.qualityProfileName,
@@ -233,7 +245,9 @@ const MOVIE_COLUMNS = {
   sortTitle: schema.movies.sortTitle,
   overview: schema.movies.overview,
   posterUrl: schema.movies.posterUrl,
+  coverVersion: artworkVersion('movie', 'cover'),
   backdropPath: schema.movies.backdropPath,
+  backdropVersion: artworkVersion('movie', 'backdrop'),
   year: schema.movies.year,
   theatricalReleaseDate: schema.movies.theatricalReleaseDate,
   digitalReleaseDate: schema.movies.digitalReleaseDate,
@@ -253,6 +267,7 @@ const MEMBER_COLUMNS = {
   title: schema.movies.title,
   year: schema.movies.year,
   posterUrl: schema.movies.posterUrl,
+  coverVersion: artworkVersion('movie', 'cover'),
   monitored: schema.movies.monitored,
   filePath: schema.movies.filePath,
   collectionId: schema.movies.collectionId,
@@ -422,7 +437,7 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
           tmdbId: member.tmdbId,
           title: member.title,
           year: member.year,
-          posterUrl: member.posterUrl,
+          posterUrl: posterOf(member),
           monitored: member.monitored,
           filePath: member.filePath,
         });

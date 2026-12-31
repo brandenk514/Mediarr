@@ -72,6 +72,8 @@ export interface AppDeps {
   libraryScanControl: LibraryScanControl;
   /** Looks at the files that have no title yet (#640), after a person changed some of them (#645). */
   startLibraryIdentify(): Promise<void>;
+  /** Looks for covers that are missing (#644). */
+  startArtwork(): Promise<void>;
   /** Watches the media folders for changes and re-scans the folder that
    * changed (#647); the root-folder service and the settings routes drive it. */
   libraryWatcher: LibraryFolderWatcher;

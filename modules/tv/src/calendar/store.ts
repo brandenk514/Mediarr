@@ -1,5 +1,5 @@
 import { and, asc, count, eq, gte, lte, lt, ne, not, or, type SQL } from 'drizzle-orm';
-import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { artworkVersion, containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import { hasFile, libraryFileGone, tvEpisodeHasFile } from '../library/has-file.js';
 import {
   TV_EPISODE_QUALITY,
@@ -7,6 +7,7 @@ import {
   type TvCalendarEpisodeDto,
   type TvEpisodeQuality,
   type TvMissingEpisodeDto,
+  artworkUrl,
   backdropUrlsFor,
 } from '@mediarr/shared';
 
@@ -45,6 +46,9 @@ export interface TvCalendarEpisodeRow {
   seriesPosterUrl: string | null;
   /** Bare TMDB backdrop path (#586, #593). */
   seriesBackdropPath: string | null;
+  /** The pictures from the series' folder (#644), for what TMDB has none of. */
+  seriesCoverVersion: string | null;
+  seriesBackdropVersion: string | null;
 }
 
 /**
@@ -107,11 +111,22 @@ export function toCalendarEpisodeDto(row: TvCalendarEpisodeRow): TvCalendarEpiso
 
 /** The series' stored artwork, for a list that mixes episodes of many series. */
 export function seriesArtworkUrls(
-  row: Pick<TvMissingEpisodeRow, 'seriesPosterUrl' | 'seriesBackdropPath'>,
+  row: Pick<
+    TvMissingEpisodeRow,
+    | 'seriesId'
+    | 'seriesPosterUrl'
+    | 'seriesBackdropPath'
+    | 'seriesCoverVersion'
+    | 'seriesBackdropVersion'
+  >,
 ): Pick<TvMissingEpisodeDto, 'seriesPosterUrl' | 'seriesBackdropUrl'> {
   return {
-    seriesPosterUrl: row.seriesPosterUrl,
-    seriesBackdropUrl: backdropUrlsFor({ backdropPath: row.seriesBackdropPath }).backdropUrl,
+    seriesPosterUrl:
+      row.seriesPosterUrl ?? artworkUrl('series', row.seriesId, 'cover', row.seriesCoverVersion),
+    seriesBackdropUrl: backdropUrlsFor({
+      backdropPath: row.seriesBackdropPath,
+      own: { kind: 'series', id: row.seriesId, version: row.seriesBackdropVersion },
+    }).backdropUrl,
   };
 }
 
@@ -174,6 +189,8 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
         quality: schema.tvEpisodes.quality,
         seriesPosterUrl: schema.tvSeries.posterUrl,
         seriesBackdropPath: schema.tvSeries.backdropPath,
+        seriesCoverVersion: artworkVersion('series', 'cover'),
+        seriesBackdropVersion: artworkVersion('series', 'backdrop'),
       })
       .from(schema.tvEpisodes)
       .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))

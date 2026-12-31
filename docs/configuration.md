@@ -56,6 +56,7 @@ Leave it off when you use HTTPS. What it costs and when to use it:
 | `DATABASE_URL` | yes | `postgres://mediarr:mediarr@localhost:5432/mediarr` | Postgres connection string. Compose builds it from `POSTGRES_PASSWORD`. |
 | `CONVERSION_DIR` | no | the system's temporary folder | Where the server keeps parts of the videos that it converts while someone watches. Mediarr makes a folder of its own in it and empties it again. See the [resource notes](/operations/deployment#resource-notes). |
 | `BACKUP_DIR` | no | `/var/backups/mediarr` | Directory the server writes database backups into. Compose mounts the `backups` volume there. An install whose `compose.yml` predates that volume must add it, or backups stay inside the container and disappear on the next upgrade. |
+| `ARTWORK_DIR` | no | `/var/lib/mediarr/artwork` | Where the server keeps [covers](/architecture#covers). Compose mounts the `artwork` volume there. It needs no backup: Mediarr fills an empty folder again. When the server cannot write to it, there are no covers from Mediarr and the log says so. |
 | `REDIS_URL` | yes | `redis://localhost:6379` | Redis connection string — sessions, job queues, and caches. Compose points it at the Redis service. |
 
 ### Login throttling

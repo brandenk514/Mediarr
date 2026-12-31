@@ -147,6 +147,33 @@ export const mediaLibraries = pgTable(
   (table) => [unique().on(table.mediaServerId, table.externalId)],
 );
 
+// The pictures Mediarr keeps itself (M25, issue #644), one row per title and
+// type, written by the artwork job only. A row without a `version` says that
+// the title was looked at and has no picture. The files are in the image
+// folder, which may be lost: the job makes them again from this table.
+export const artwork = pgTable(
+  'artwork',
+  {
+    kind: text('kind', { enum: ['movie', 'series', 'artist', 'album', 'book'] }).notNull(),
+    // A row of the table that `kind` names; no foreign key, because there are
+    // five of them.
+    titleId: uuid('title_id').notNull(),
+    type: text('type', { enum: ['cover', 'backdrop'] }).notNull(),
+    source: text('source', { enum: ['folder', 'file', 'provider'] }),
+    // Which file or address the picture is from, and as of when.
+    sourceKey: text('source_key'),
+    // Changes with the picture; part of the file's name and of its address.
+    version: text('version'),
+    // The title's files as they were when the job last looked into them.
+    filesKey: text('files_key'),
+    // The ids that the provider was last asked for, and when it answered.
+    providerKey: text('provider_key'),
+    providerCheckedAt: timestamp('provider_checked_at', { withTimezone: true }),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.kind, table.titleId, table.type] })],
+);
+
 // Generic media items synced from media servers (issue #20). Typed per-module
 // tables arrive with M3+; `details` holds the server-specific payload subset.
 export const mediaItems = pgTable(

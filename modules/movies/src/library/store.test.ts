@@ -13,6 +13,8 @@ import {
 function row(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
   return {
     id: 'movie-1',
+    coverVersion: null,
+    backdropVersion: null,
     tmdbId: 603,
     title: 'The Matrix',
     sortTitle: null,

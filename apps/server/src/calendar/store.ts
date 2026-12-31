@@ -1,5 +1,5 @@
 import { and, eq, gte, lte, notExists, or, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { artworkVersion, schema, type MediarrDb } from '@mediarr/db';
 import { createTvCalendarStore, type TvCalendarEpisodeRow } from '@mediarr/module-tv';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile, missingAlbums } from '@mediarr/module-music';
@@ -64,6 +64,7 @@ export function createCalendarStore(db: MediarrDb): CalendarItemSource {
           id: movies.id,
           title: movies.title,
           posterUrl: movies.posterUrl,
+          coverVersion: artworkVersion('movie', 'cover'),
           monitored: movies.monitored,
           theatricalReleaseDate: movies.theatricalReleaseDate,
           digitalReleaseDate: movies.digitalReleaseDate,
