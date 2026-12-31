@@ -210,32 +210,43 @@ contract is inventoried in the
 
 ## Background work
 
-One BullMQ queue (`mediarr`) with a single worker (concurrency 2) handles
-the job types registered in `JOB_NAMES` (`packages/queue`): platform jobs
-(`module.sync`, `library.scan`, `media-server.health`, `indexer.health`,
-`download-client.health`, `download.import`, `backup.create`,
-`stats.snapshot`) and per-module jobs (`*.import`, `*.metadata-refresh`,
-`*.regrade`, `*.wanted-search`).
+The job types registered in `JOB_NAMES` (`packages/queue`) run mostly on
+one BullMQ queue (`mediarr`) with a single worker (concurrency 2): the
+platform jobs (`module.sync`, `library.scan`, `media-server.health`,
+`indexer.health`, `download-client.health`, `root-folder.check`,
+`download.import`, `backup.create`, `stats.snapshot`) and the per-module
+jobs — `import`, `regrade` and `wanted-search` for each of the four
+modules, plus TV and movies `metadata-refresh`.
 
-Scans of the media folders (`root-folder.scan`) can take hours, so they have a
-queue and worker of their own (`mediarr-library-scan`) that runs one at a time.
-A scan that a restart cuts off starts again with the server, with the folder or
-the confirmed number it was asked for. Reading what is inside the files
-(`media-file.read`) takes longer still, and has a third queue
-(`mediarr-media-files`), also one at a time. Titles that an admin gets by hand
-(`wanted.get`) go through a fourth (`mediarr-wanted-get`), so that they do not
-wait behind the other jobs.
+Work that is slow, or that opens media files, gets a queue and worker of
+its own so it cannot hold up the shared worker:
+
+| Queue | Jobs |
+|---|---|
+| `mediarr-library-scan` | Scans of the media folders (`root-folder.scan`), one at a time — one can take hours, and a scan that a restart cuts off starts again with the server, with the folder or the confirmed number it was asked for — plus `library-scan.sweep`, the scheduled sweep of every root folder (#647) |
+| `mediarr-media-files` | `media-file.read` — reading what is inside the files takes longer still |
+| `mediarr-library-identify` | `library-file.identify` — provider calls pace a library-wide run far longer than a scan (#640) |
+| `mediarr-metadata-refresh` | Music and books `metadata-refresh` — an album or an edition is one provider call each, and a large library makes the sweep run for hours (#596) |
+| `mediarr-wanted-get` | `wanted.get` — titles that an admin gets by hand, so that they do not wait behind the other jobs (#595) |
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
 | Job | Cadence |
 |---|---|
 | `media-server.health` | every 5 minutes |
-| `indexer.health` | every 5 minutes |
+| `indexer.health` | hourly — plus a check at every boot, an hour being too long to show pre-restart results |
+| `download-client.health` | every 5 minutes |
+| `root-folder.check` | every 5 minutes — plus a check at every boot; a disk can go away or turn read-only long after the folder was saved (#604) |
+| `download.import` | every 5 minutes — checks every client for finished torrents and places their files |
+| `tv.wanted-search`, `movie.wanted-search`, `music.wanted-search`, `books.wanted-search` | every 15 minutes each — the auto-search sweeps |
 | `module.sync` | every 24 hours (full sweep of every registered server) |
-| `tv.metadata-refresh` | every 24 hours — only when a TMDB key is configured |
+| `tv.metadata-refresh`, `movie.metadata-refresh` | every 24 hours — only when a TMDB key is configured |
+| `music.metadata-refresh`, `books.metadata-refresh` | every 24 hours — no configuration needed |
 | `media-file.read` | every 6 hours, after every scan and at startup — reads only files that are new or changed |
+| `library-file.identify` | every 6 hours, after every scan and at startup — identifies the files that carry no title yet (#640) |
 | `stats.snapshot` | every 24 hours (daily `library_stats_daily` rollup — history only; current stats stay live-computed) |
+| `library-scan.sweep` | from the settings (#647): daily or weekly at a chosen time, or every 12 hours — daily at 04:00 by default |
+| `backup.create` | from the settings (#570): daily or weekly at a chosen time — off by default |
 
 Everything else is on demand: admin triggers enqueue import/refresh/regrade
 jobs behind fixed dedupe ids (repeat clicks collapse into the running job;
@@ -251,8 +262,10 @@ enqueues the affected module's regrade job.
   synced from media servers), `indexers`, `root_folders` (configured in
   Settings; whether each can be reached is checked in the background and kept
   in memory), `library_files` (the media files found in them),
-  `library_file_details` (what is inside each) and `library_scans` (the latest
-  scan of each), and a generic `settings` table (key + jsonb value; keys are
+  `library_file_details` (what is inside each), `library_scans` (the latest
+  scan of each), `library_stats_daily` (one row per module per UTC day —
+  the statistics page's history, written by the `stats.snapshot` job), and
+  a generic `settings` table (key + jsonb value; keys are
   dot-namespaced per module).
 - **Per user:** `api_tokens`, `title_progress` (how far a user is in an episode,
   movie, album or book, and whether it was played) and `title_not_interested`.
