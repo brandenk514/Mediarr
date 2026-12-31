@@ -297,5 +297,10 @@ async function linkToModuleRow(
         bookId: context.bookId,
       });
     }
+    case 'audiobooks':
+      // An audiobook download fails with module_not_supported before any
+      // placement (#403, until #415): no placed audiobook file reaches
+      // this link, and a call here links nothing.
+      return false;
   }
 }

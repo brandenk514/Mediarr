@@ -1,13 +1,13 @@
 // The media folders in Settings > Infrastructure (#645). The real api client
 // runs over a stubbed fetch, so the requests are what is checked.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { LibraryScanDto, LibraryScanSettings, RootFolderDto, UserDto } from '@mediarr/shared';
 import { AuthProvider } from '../../lib/auth';
-import { ADD_MEDIA_FOLDER } from '../../lib/library-scans';
+import { ADD_MEDIA_FOLDER, useLibraryScans } from '../../lib/library-scans';
 import { FindingNewFiles } from './FindingNewFiles';
 import { MediaFolders } from './MediaFolders';
 import { UnreachableFolders } from './UnreachableFolders';
@@ -169,6 +169,44 @@ describe('the list', () => {
       'href',
       '/settings/unmatched?list=tv',
     );
+  });
+
+  it('says that new files are looked up, but not those of a type that gets no titles', async () => {
+    const files = { identified: 0, unidentified: 1, ignored: 0, new: 600 };
+    answers.set(
+      'GET /api/v1/root-folders',
+      ok([
+        folder({ id: 'audiobooks', moduleId: 'audiobooks', path: '/media/audiobooks' }),
+        folder({}),
+      ]),
+    );
+    setScans(
+      scan({ files: { ...files, unidentified: 0 } }),
+      scan({ rootFolderId: 'audiobooks', moduleId: 'audiobooks', files }),
+    );
+    renderPage();
+    expect(await screen.findByText('Looking up 600')).toBeVisible();
+    expect(screen.getByText('Up to date')).toBeVisible();
+    expect(screen.queryByText('1 unmatched')).toBeNull();
+  });
+
+  it('asks often only while files are being looked up', async () => {
+    const asked = async (moduleId: LibraryScanDto['moduleId']) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      setScans(scan({ moduleId, files: { identified: 0, unidentified: 0, ignored: 0, new: 600 } }));
+      const { result, unmount } = renderHook(() => useLibraryScans(), {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      const [query] = client.getQueryCache().getAll();
+      const { refetchInterval } = query!.observers[0]!.options;
+      unmount();
+      return typeof refetchInterval === 'function' ? refetchInterval(query!) : refetchInterval;
+    };
+    expect(await asked('tv')).toBe(2_000);
+    expect(await asked('audiobooks')).toBe(30_000);
   });
 
   it('asks before it takes many files for gone', async () => {

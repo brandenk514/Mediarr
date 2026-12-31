@@ -42,6 +42,9 @@
     "loading": "Loading artist…",
     "profileNote": "The quality profile covers all of this artist’s albums."
   },
+  "audiobooks": {
+    "title": "Audiobooks"
+  },
   "author": {
     "back": "Back to Books",
     "empty": "No books yet. They arrive with the next library import.",
@@ -426,6 +429,7 @@
       "gone": "Import failed: the download left the client before it finished.",
       "libraryRecord": "Import failed: the files are in the library, but Mediarr could not record or link them. Mediarr tries again by itself.",
       "link": "Not sent: the release’s page had no download link.",
+      "moduleNotSupported": "Import failed: Mediarr cannot import this kind of media from downloads yet.",
       "noFiles": "Import failed: the download has no media files.",
       "refused": "Not sent: the download client didn’t accept the release.",
       "rootFolder": "Import failed: there’s no media folder for this download’s category. Add one in Settings, under Infrastructure.",
@@ -1383,6 +1387,8 @@
         },
         "loading": "Loading the media folders…",
         "loss": {
+          "audiobooks_one": "{{missing}} of {{count}} audiobook file is gone from {{path}}",
+          "audiobooks_other": "{{missing}} of {{count}} audiobook files are gone from {{path}}",
           "books_one": "{{missing}} of {{count}} book file is gone from {{path}}",
           "books_other": "{{missing}} of {{count}} book files are gone from {{path}}",
           "confirm": "They are really gone",
@@ -1397,6 +1403,7 @@
         },
         "module": "Media type",
         "outOfReach": {
+          "audiobooks": "Its audiobooks stay in your library, but they can’t play until the folder is back.",
           "books": "Its books stay in your library, but they can’t be opened until the folder is back.",
           "movies": "Its movies stay in your library, but they can’t play until the folder is back.",
           "music": "Its music stays in your library, but it can’t play until the folder is back.",

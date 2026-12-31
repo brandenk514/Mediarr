@@ -5,7 +5,7 @@ import { parseBookQuality } from '@mediarr/module-books';
 import { parseMovieQuality } from '@mediarr/module-movies';
 import { albumFolderOf, parseMusicQuality } from '@mediarr/module-music';
 import { parseQuality, seriesUnitOf } from '@mediarr/module-tv';
-import type { RootFolderModule, TitleFile, TitleFilesQuery } from '@mediarr/shared';
+import type { MatchedModule, TitleFile, TitleFilesQuery } from '@mediarr/shared';
 import { CodedError } from '../lib/coded-error.js';
 import { parseSeriesIds, titleFolderOf } from '../library-identify/names.js';
 import type { LibraryScanTrigger } from '../library-scan/jobs.js';
@@ -28,7 +28,7 @@ const QUALITY_OF = {
 };
 
 /** The folder that a scan of the title looks at; empty for a file that has none of its own. */
-function folderOf(module: RootFolderModule, path: string): string {
+function folderOf(module: MatchedModule, path: string): string {
   if (module === 'tv') return seriesUnitOf(path, parseSeriesIds).folder ?? titleFolderOf(path);
   return module === 'music' ? albumFolderOf(path) : titleFolderOf(path);
 }

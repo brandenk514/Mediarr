@@ -13,15 +13,16 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { onPage, schema, type MediarrDb } from '@mediarr/db';
+import { onPage, schema, StoredDataError, type MediarrDb } from '@mediarr/db';
 import { bookLacksFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile } from '@mediarr/module-music';
 import { tvEpisodeHasFile } from '@mediarr/module-tv';
-import type {
-  MediaRequestListQuery,
-  MediaRequestModule,
-  MediaRequestStatus,
+import {
+  MEDIA_REQUEST_MODULE,
+  type MediaRequestListQuery,
+  type MediaRequestModule,
+  type MediaRequestStatus,
 } from '@mediarr/shared';
 import { removeBook } from '../books-management/store.js';
 import type { RemovalOutcome, Transaction } from '../management/remove.js';
@@ -153,7 +154,27 @@ export interface MediaRequestStore {
   undo(id: string): Promise<UndoOutcome>;
 }
 
-type StoredRequest = typeof mediaRequests.$inferSelect;
+/**
+ * A stored request as the store reads it. The table's module column is the
+ * root-folder enum, which #403 widened with 'audiobooks'; requests exist for
+ * MEDIA_REQUEST_MODULE alone, and only what the API validated is ever
+ * written — so a row reads back inside that enum, and `toStoredRequest`
+ * says so instead of casting it.
+ */
+type StoredRequest = Omit<typeof mediaRequests.$inferSelect, 'module'> & {
+  module: MediaRequestModule;
+};
+
+function toStoredRequest(row: typeof mediaRequests.$inferSelect): StoredRequest {
+  const parsed = MEDIA_REQUEST_MODULE.safeParse(row.module);
+  if (!parsed.success) {
+    throw new StoredDataError(
+      'invalid_request_module',
+      `Stored request module is not a request module: ${row.module}`,
+    );
+  }
+  return { ...row, module: parsed.data };
+}
 
 /** Where each module keeps its titles. */
 export const LIBRARY = {
@@ -374,7 +395,7 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
     requestedBy,
     decidedBy,
   }: Awaited<ReturnType<typeof select>>[number]): MediaRequestRow {
-    const { id, module, providerId, title, year, posterUrl, status } = request;
+    const { id, module, providerId, title, year, posterUrl, status } = toStoredRequest(request);
     const { creator, creatorId, libraryTitleId, requestedAt, decidedAt } = request;
     return {
       ...{ id, module, providerId, title, year, posterUrl, status },
@@ -446,17 +467,18 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
 
     reserveIds: (id) =>
       db.transaction(async (tx) => {
-        const [request] = await tx.select().from(mediaRequests).where(isPending(id)).for('update');
-        if (request === undefined) return null;
+        const [stored] = await tx.select().from(mediaRequests).where(isPending(id)).for('update');
+        if (stored === undefined) return null;
+        const request = toStoredRequest(stored);
         const { addedTitleId, addedCreatorId } = request;
         const creators = creatorsOf(request.module);
         async function isOwnCreator(): Promise<boolean> {
           if (creators === null || addedCreatorId === null) return false;
-          const [row] = await tx
+          const [creator] = await tx
             .select({ providerId: creators.providerId })
             .from(creators.table)
             .where(eq(creators.table.id, addedCreatorId));
-          return row !== undefined && row.providerId === request!.creatorId;
+          return creator !== undefined && creator.providerId === request.creatorId;
         }
         const isOwnTitle = addedTitleId !== null && (await findTitle(tx, request)) === addedTitleId;
         // Never one that was used before: that title may be matched to another one now.
@@ -508,12 +530,13 @@ export function createMediaRequestStore(db: MediarrDb): MediaRequestStore {
 
     undo: (id) =>
       db.transaction(async (tx) => {
-        const [request] = await tx
+        const [stored] = await tx
           .select()
           .from(mediaRequests)
           .where(eq(mediaRequests.id, id))
           .for('update');
-        if (request === undefined || request.status === 'pending') return 'not_decided';
+        if (stored === undefined || stored.status === 'pending') return 'not_decided';
+        const request = toStoredRequest(stored);
         const [again] = await tx
           .select({ id: mediaRequests.id })
           .from(mediaRequests)

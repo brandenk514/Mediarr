@@ -1,14 +1,14 @@
 import { basename } from 'node:path/posix';
 import { albumFolderOf } from '@mediarr/module-music';
 import { seriesUnitOf } from '@mediarr/module-tv';
-import type { LibraryFileReason, RootFolderModule, UnmatchedEntry } from '@mediarr/shared';
+import type { LibraryFileReason, MatchedModule, UnmatchedEntry } from '@mediarr/shared';
 import { parseSeriesIds, titleFolderOf } from '../library-identify/names.js';
 
 export interface UnmatchedFileRow {
   id: string;
   rootFolderId: string;
   rootPath: string;
-  module: RootFolderModule;
+  module: MatchedModule;
   /** Relative to the root folder. */
   path: string;
   reason: LibraryFileReason | null;

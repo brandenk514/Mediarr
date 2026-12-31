@@ -144,8 +144,14 @@ const CLIENT_B: DownloadClientDto = {
 };
 
 const DEFAULTS: DownloadAcquisitionDefaults = {
-  defaultClients: { tv: null, movies: null, music: null, books: null },
-  categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books' },
+  defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: null },
+  categories: {
+    tv: 'tv',
+    movies: 'movies',
+    music: 'music',
+    books: 'books',
+    audiobooks: 'audiobooks',
+  },
 };
 
 const FOLDER_A: RootFolderDto = {

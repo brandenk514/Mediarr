@@ -13,7 +13,7 @@ import {
   runMovieImport,
   type MovieMetadataProvider,
 } from '@mediarr/module-movies';
-import type { MatchFilesRequest, RootFolderModule } from '@mediarr/shared';
+import type { MatchedModule, MatchFilesRequest, RootFolderModule } from '@mediarr/shared';
 import { CodedError } from '../lib/coded-error.js';
 import type { Logger } from '../lib/logger.js';
 import { loadChosenTitles } from '../library-identify/chosen-titles.js';
@@ -142,7 +142,7 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
     (await db.select().from(libraryFiles).where(eq(libraryFiles.id, id)))[0]!;
 
   const match = (
-    module: RootFolderModule,
+    module: MatchedModule,
     fileIds: string[],
     title: MatchFilesRequest['title'],
     episode: MatchFilesRequest['episode'] = null,
@@ -491,6 +491,15 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
     expect(await fileRow(a!)).toMatchObject({
       ...{ state: 'unidentified', reason: 'no_clear_match', candidates: GUESSES },
     });
+  });
+
+  it('leaves out the files of a type that gets no titles', async () => {
+    const [badName] = await addFiles('audiobooks', ['a.m4b'], { reason: 'name_not_utf8' });
+    await addFiles('audiobooks', ['b.m4b'], { state: 'ignored' });
+    await addFiles('movies', ['c.mkv']);
+    expect(await store.counts()).toEqual({ tv: 0, movies: 1, music: 0, books: 0, ignored: 0 });
+    expect(await store.files('ignored')).toEqual([]);
+    await expect(matcher.undo([badName!])).rejects.toMatchObject({ code: 'nothing_to_undo' });
   });
 
   it('finds library titles by name, also ones with signs that SQL reads', async () => {

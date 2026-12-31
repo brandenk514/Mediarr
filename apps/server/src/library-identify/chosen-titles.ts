@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { schema, type MediarrDb } from '@mediarr/db';
-import type { ChosenTitle, ChosenTitleOf, RootFolderModule } from '@mediarr/shared';
+import type { ChosenTitle, ChosenTitleOf, MatchedModule } from '@mediarr/shared';
 import { LIBRARY } from '../requests/store.js';
 import { parseChoice } from './choice.js';
 
@@ -10,7 +10,7 @@ const { libraryFiles, rootFolders } = schema;
 /** The titles that people chose for the files of a module (#645), for one sync with a media server. */
 export async function loadChosenTitles(
   db: MediarrDb,
-  module: RootFolderModule,
+  module: MatchedModule,
 ): Promise<ChosenTitleOf> {
   const { table } = LIBRARY[module];
   const chosenFiles = alias(libraryFiles, 'chosen_files');

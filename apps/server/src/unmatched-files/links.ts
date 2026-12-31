@@ -20,7 +20,7 @@ import {
   tvEpisodeHasFile,
   type TvIdentifyProvider,
 } from '@mediarr/module-tv';
-import type { LibraryFileCandidates, LibraryFileReason, RootFolderModule } from '@mediarr/shared';
+import type { LibraryFileCandidates, LibraryFileReason, MatchedModule } from '@mediarr/shared';
 import { isAnyOf } from '../lib/is-any-of.js';
 import { parseSeriesIds } from '../library-identify/names.js';
 import type { Transaction } from '../management/remove.js';
@@ -56,7 +56,7 @@ const asDb = (tx: Transaction) => tx as unknown as MediarrDb;
 /** The title of each file: by the links, or else by what the file was identified as. */
 export async function titlesOfFiles(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   files: readonly { id: string; titleId: string | null }[],
 ): Promise<Map<string, string>> {
   const ids = files.map(({ id }) => id);
@@ -70,7 +70,7 @@ export async function titlesOfFiles(
 
 async function linkedTitles(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   ids: readonly string[],
 ): Promise<{ fileId: string | null; titleId: string }[]> {
   switch (module) {
@@ -107,7 +107,7 @@ async function linkedTitles(
 /** Takes the files from their titles. What was in the library only because of a file goes with it. */
 export async function unlinkFiles(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   ids: readonly string[],
 ): Promise<void> {
   // The media server's item goes too: it is the same file.
@@ -206,7 +206,7 @@ export interface LinkDeps {
 /** Gives the files to a title of the library, each to its own place in it. */
 export async function linkFiles(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   titleId: string,
   files: readonly (FileToLink & { episode: Episode | null; tags: MusicFileTags | null })[],
   { tv, now }: LinkDeps,
@@ -274,7 +274,7 @@ export async function linkFiles(
 
 const TITLES = { movies, tv: tvSeries, music: musicAlbums, books: bookBooks };
 
-function hasFile(tx: Transaction, module: RootFolderModule) {
+function hasFile(tx: Transaction, module: MatchedModule) {
   switch (module) {
     case 'movies':
       return movieHasFile();
@@ -305,7 +305,7 @@ function hasFile(tx: Transaction, module: RootFolderModule) {
  */
 export async function stopMonitoringEmptied(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   titleIds: readonly string[],
 ): Promise<{ id: string; title: string }[]> {
   if (titleIds.length === 0) return [];
@@ -350,7 +350,7 @@ export async function stopMonitoringEmptied(
 
 export async function startMonitoring(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   titleIds: readonly string[],
 ): Promise<void> {
   if (titleIds.length === 0) return;
@@ -364,7 +364,7 @@ export async function startMonitoring(
  */
 export async function monitorAdded(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   titleId: string,
 ): Promise<void> {
   await startMonitoring(tx, module, [titleId]);
@@ -380,7 +380,7 @@ export async function monitorAdded(
 /** The title's name, once it is certain that the title is there and stays until the transaction ends. */
 export async function lockTitle(
   tx: Transaction,
-  module: RootFolderModule,
+  module: MatchedModule,
   id: string,
 ): Promise<string | null> {
   const table = TITLES[module];

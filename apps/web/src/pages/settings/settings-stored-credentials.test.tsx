@@ -83,8 +83,14 @@ beforeEach(() => {
   vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
   vi.mocked(api.downloadClients).mockResolvedValue([CLIENT]);
   vi.mocked(api.downloadClientDefaults).mockResolvedValue({
-    defaultClients: { tv: null, movies: null, music: null, books: null },
-    categories: { tv: 'tv', movies: 'movies', music: 'music', books: 'books' },
+    defaultClients: { tv: null, movies: null, music: null, books: null, audiobooks: null },
+    categories: {
+      tv: 'tv',
+      movies: 'movies',
+      music: 'music',
+      books: 'books',
+      audiobooks: 'audiobooks',
+    },
   });
   vi.mocked(api.mediaServers).mockResolvedValue([SERVER]);
 });

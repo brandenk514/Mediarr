@@ -6,7 +6,7 @@ import {
   UNMATCHED_LIST,
   type LibraryFileReason,
   type MatchFilesResponse,
-  type RootFolderModule,
+  type MatchedModule,
   type UnmatchedList,
 } from '@mediarr/shared';
 import { ApiError } from './api';
@@ -36,7 +36,7 @@ export function focusRowSoon(list: () => Element | null | undefined, index: numb
 export const refreshAfterMatch = (queryClient: QueryClient) => queryClient.invalidateQueries();
 
 /** Where the titles of a media type come from. */
-export function providerName(t: TFunction, module: RootFolderModule): string {
+export function providerName(t: TFunction, module: MatchedModule): string {
   switch (module) {
     case 'movies':
     case 'tv':
@@ -50,7 +50,7 @@ export function providerName(t: TFunction, module: RootFolderModule): string {
 
 export function reasonText(
   t: TFunction,
-  module: RootFolderModule,
+  module: MatchedModule,
   reason: LibraryFileReason | null,
 ): string {
   switch (reason) {
@@ -72,7 +72,7 @@ export function reasonText(
 }
 
 /** Why the provider has no part in what a search found. */
-export function providerErrorText(t: TFunction, module: RootFolderModule, code: string): string {
+export function providerErrorText(t: TFunction, module: MatchedModule, code: string): string {
   if (code === 'provider_not_configured') return t('unmatched.failed.noKey');
   const provider = providerName(t, module);
   if (code === 'unauthorized') return t('unmatched.failed.badKey');
@@ -80,7 +80,7 @@ export function providerErrorText(t: TFunction, module: RootFolderModule, code: 
   return t('unmatched.failed.noAnswer', { provider });
 }
 
-export function matchErrorText(t: TFunction, module: RootFolderModule, error: unknown): string {
+export function matchErrorText(t: TFunction, module: MatchedModule, error: unknown): string {
   const code = error instanceof ApiError ? errorCode(error) : null;
   switch (code) {
     case null:

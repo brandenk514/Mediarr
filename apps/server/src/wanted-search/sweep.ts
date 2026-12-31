@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { IndexerRelease, RootFolderModule } from '@mediarr/shared';
+import type { IndexerRelease, WantedModule } from '@mediarr/shared';
 import type { GrabService } from '../grabs/service.js';
 import { isGrabbableLink } from '../grabs/service.js';
 import { isGuidBlocked, pickBetterRelease, searchErrorCode } from '../grabs/release-selection.js';
@@ -85,7 +85,12 @@ export interface WantedRow {
 
 /** What one module's sweep does differently. */
 export interface WantedSweep<Row extends WantedRow, Quality> {
-  module: RootFolderModule;
+  /**
+   * The module the sweep searches for — WantedModule, the fixed enum, not
+   * the widened RootFolderModule: a module joins the wanted search exactly
+   * when its acquisition slice ships (#403's 'audiobooks' has not).
+   */
+  module: WantedModule;
   /** For the log: "Movie wanted search failed for a movie". */
   label: string;
   item: string;

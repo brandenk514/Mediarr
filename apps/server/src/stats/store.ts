@@ -37,8 +37,14 @@ import { missingMovies, trackedMovies } from '../movie-wanted/store.js';
  * live Postgres.
  */
 
-/** The modules the stats engine knows; a fifth module adds one stat set (#262). */
-export type StatsModuleId = RootFolderModule;
+/**
+ * The modules the stats engine knows; a fifth module adds one stat set
+ * (#262). Narrowed off RootFolderModule the way grabs' GrabModule is:
+ * the engine's records and switches cover these modules alone, and a
+ * widening of RootFolderModule (#403's 'audiobooks') must not reach them
+ * until a slice adds the module's stat set (#430).
+ */
+export type StatsModuleId = Extract<RootFolderModule, 'tv' | 'movies' | 'music' | 'books'>;
 
 export const STATS_MODULE_IDS: readonly StatsModuleId[] = ['tv', 'movies', 'music', 'books'];
 

@@ -6,7 +6,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ROOT_FOLDER_MODULE,
   UNMATCHED_LIST,
   type UnmatchedEntry,
   type UnmatchedList,
@@ -101,7 +100,7 @@ function Lists() {
           <ViewPills
             look="separate"
             label={t('unmatched.lists')}
-            views={[...ROOT_FOLDER_MODULE.options, IGNORED].map((id) => ({ id, label: labelOf(id) }))}
+            views={UNMATCHED_LIST.options.map((id) => ({ id, label: labelOf(id) }))}
             value={list}
             onChange={(next) => setParams({ [LIST_PARAM]: next }, { replace: true })}
           />

@@ -2,11 +2,13 @@
 // folder" is what the interface calls a root folder.
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import type {
-  LibraryScanDto,
-  RootFolderDto,
-  RootFolderModule,
-  RootFolderState,
+import {
+  MATCHED_MODULE,
+  type LibraryScanDto,
+  type MatchedModule,
+  type RootFolderDto,
+  type RootFolderModule,
+  type RootFolderState,
 } from '@mediarr/shared';
 import { api, ApiError } from './api';
 import { dayTimeText } from './dates';
@@ -20,6 +22,12 @@ const BUSY_POLL_MS = 2_000;
 const IDLE_POLL_MS = 30_000;
 
 export const isScanning = ({ progress }: LibraryScanDto) => progress !== null;
+
+/** Whether files of this type get a title. Those of the others stay `new`, and nothing is looking them up. */
+export const isMatched = (module: RootFolderModule): module is MatchedModule =>
+  MATCHED_MODULE.safeParse(module).success;
+
+const isLookingUp = ({ moduleId, files }: LibraryScanDto) => isMatched(moduleId) && files.new > 0;
 
 export function useMediaFolders(enabled = true) {
   return useQuery({
@@ -36,7 +44,7 @@ export function useLibraryScans(enabled = true) {
     queryFn: api.libraryScans,
     enabled,
     refetchInterval: ({ state }) =>
-      state.data?.scans.some((scan) => isScanning(scan) || scan.waiting || scan.files.new > 0)
+      state.data?.scans.some((scan) => isScanning(scan) || scan.waiting || isLookingUp(scan))
         ? BUSY_POLL_MS
         : IDLE_POLL_MS,
   });
@@ -122,6 +130,8 @@ export function lossText(
       return t('settings.infrastructure.folders.loss.music', { missing, count, path });
     case 'books':
       return t('settings.infrastructure.folders.loss.books', { missing, count, path });
+    case 'audiobooks':
+      return t('settings.infrastructure.folders.loss.audiobooks', { missing, count, path });
   }
 }
 
@@ -136,6 +146,8 @@ export function outOfReachText(t: TFunction, module: RootFolderModule): string {
       return t('settings.infrastructure.folders.outOfReach.music');
     case 'books':
       return t('settings.infrastructure.folders.outOfReach.books');
+    case 'audiobooks':
+      return t('settings.infrastructure.folders.outOfReach.audiobooks');
   }
 }
 

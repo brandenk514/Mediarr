@@ -26,8 +26,23 @@ export const mediaLibrarySyncStateEnum = pgEnum('media_library_sync_state', [
   'syncing',
   'error',
 ]);
-// Mirrors ROOT_FOLDER_MODULE from @mediarr/shared (issue #22); keep in sync.
-export const rootFolderModuleEnum = pgEnum('root_folder_module', ['tv', 'movies', 'music', 'books']);
+// Mirrors ROOT_FOLDER_MODULE from @mediarr/shared (issue #22; 'audiobooks'
+// added by M24 slice A, #403); keep in sync.
+export const rootFolderModuleEnum = pgEnum('root_folder_module', [
+  'tv',
+  'movies',
+  'music',
+  'books',
+  'audiobooks',
+]);
+// Mirrors AUDIOBOOK_FILE_ROLE from @mediarr/shared (issue #403); keep in sync.
+export const audiobookFileRoleEnum = pgEnum('audiobook_file_role', [
+  'audio',
+  'ebook',
+  'cover',
+  'metadata',
+  'other',
+]);
 // Mirror LIBRARY_FILE_STATE and LIBRARY_SCAN_STATUS from @mediarr/shared
 // (issue #637); keep in sync.
 export const libraryFileStateEnum = pgEnum('library_file_state', [
@@ -806,6 +821,174 @@ export const bookEditions = pgTable(
   ],
 );
 
+// Audiobooks module library tables (M24, issue #403). Audiobookshelf
+// parity: books anchor, and authors, narrators and series hang off them
+// through link tables — a book can have several of each, and deleting a
+// book must leave the authors, narrators and series other books use. The
+// file facts live in the shared library_files table (#661): audiobook_files
+// adds only the role, disc and track number and play order. The ASIN is
+// the provider key #409 matches by; the unique index tolerates many
+// nulls, so unmatched books coexist (same convention as tv_series.tmdbId).
+export const audiobooks = pgTable(
+  'audiobooks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle'),
+    description: text('description'),
+    publisher: text('publisher'),
+    // Publish date at the precision the provider reported (#596's
+    // convention): at year precision the first of the year — the
+    // published year. Both null until the metadata provider (#407)
+    // reports one.
+    publishDate: date('publish_date'),
+    publishPrecision: text('publish_precision'),
+    language: text('language'),
+    asin: text('asin'),
+    // Not unique: reprints and dirty data repeat ISBNs (the same
+    // rationale as book_editions.isbn10/isbn13).
+    isbn: text('isbn'),
+    explicit: boolean('explicit').notNull().default(false),
+    abridged: boolean('abridged').notNull().default(false),
+    genres: text('genres').array().notNull().default([]),
+    tags: text('tags').array().notNull().default([]),
+    // The book's total playtime in ms; null until a read (#405)
+    // establishes it.
+    durationMs: integer('duration_ms'),
+    // The book's folder on disk; null until a scan (#404) or an add
+    // assigns one. Not unique: a single audio file directly in a root
+    // folder is a book too, so books can share a folder.
+    path: text('path'),
+    monitored: boolean('monitored').notNull().default(true),
+    // Set by the first scan that did not find the book's folder (#404),
+    // cleared when it is back. Books are flagged missing, never deleted.
+    missingSince: timestamp('missing_since', { withTimezone: true }),
+    // Fields a person edited by hand; the metadata refresh (#409) leaves
+    // them alone (#408). Field names — the service layer checks the
+    // shape.
+    lockedFields: text('locked_fields').array().notNull().default([]),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique().on(table.asin)],
+);
+
+// The names a book can carry several of (#403): authors, narrators and
+// series. Provider keys arrive with the metadata integration (#407);
+// names for now.
+export const audiobookAuthors = pgTable('audiobook_authors', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  sortName: text('sort_name'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const audiobookNarrators = pgTable('audiobook_narrators', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  sortName: text('sort_name'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const audiobookSeries = pgTable('audiobook_series', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  sortName: text('sort_name'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// The link tables (#403): deleting a book removes its links, and the
+// entity rows other books use stay. The author, narrator and series pages
+// (#413) look books up by the entity id, so each carries an index on it.
+export const audiobookBookAuthors = pgTable(
+  'audiobook_book_authors',
+  {
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => audiobookAuthors.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.bookId, table.authorId] }), index().on(table.authorId)],
+);
+
+export const audiobookBookNarrators = pgTable(
+  'audiobook_book_narrators',
+  {
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    narratorId: uuid('narrator_id')
+      .notNull()
+      .references(() => audiobookNarrators.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.bookId, table.narratorId] }),
+    index().on(table.narratorId),
+  ],
+);
+
+// The series link carries the sequence as text, because "0.5" and "1-3"
+// are real values (the same rationale as tv_episodes.episodeNumber).
+export const audiobookBookSeries = pgTable(
+  'audiobook_book_series',
+  {
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    seriesId: uuid('series_id')
+      .notNull()
+      .references(() => audiobookSeries.id, { onDelete: 'cascade' }),
+    sequence: text('sequence'),
+  },
+  (table) => [primaryKey({ columns: [table.bookId, table.seriesId] }), index().on(table.seriesId)],
+);
+
+// The files that make up a book (#403). The file facts — path, size,
+// times and inode — are the shared library_files table's (#661); this
+// adds only the audiobook's own facts. One library file belongs to one
+// book; when its file row goes, this row goes with it — the book stays,
+// flagged missing by the scan (#404).
+export const audiobookFiles = pgTable(
+  'audiobook_files',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    libraryFileId: uuid('library_file_id')
+      .notNull()
+      .references(() => libraryFiles.id, { onDelete: 'cascade' }),
+    role: audiobookFileRoleEnum('role').notNull(),
+    discNumber: integer('disc_number'),
+    trackNumber: integer('track_number'),
+    // The track's position in the book across discs; null for the files
+    // that do not play (covers, sidecars). #404 fills it.
+    playOrder: integer('play_order'),
+  },
+  (table) => [unique().on(table.libraryFileId), index().on(table.bookId)],
+);
+
+// A book's chapters (#403): #405 reads them from the audio files and
+// sidecars; the chapter editor (#423) edits them.
+export const audiobookChapters = pgTable(
+  'audiobook_chapters',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    chapterOrder: integer('chapter_order').notNull(),
+    startMs: integer('start_ms').notNull(),
+    endMs: integer('end_ms').notNull(),
+    title: text('title'),
+    // Where the chapter came from — an embedded tag, a sidecar file, a
+    // provider lookup; the vocabulary lands with #405/#423.
+    source: text('source'),
+  },
+  (table) => [unique().on(table.bookId, table.chapterOrder)],
+);
+
 // Indexers (M4, issue #76): Torznab/Newznab/RSS/scraper sources for the
 // indexer search service (#78; the rss protocol arrived with M17 slice C,
 // #243, the scraper protocol with M17 slice D, #244). The API key is
@@ -873,7 +1056,7 @@ export const downloadClients = pgTable('download_clients', {
 // a static reason code (DOWNLOAD_IMPORT_REASON in @mediarr/shared) as
 // plain text, the same posture as media_libraries.last_error: the
 // vocabulary can grow without an ALTER TYPE. moduleId reuses the
-// root-folder module enum — it is the same four-module content domain —
+// root-folder module enum — it is the same module content domain —
 // and stays null for torrents whose category maps to no module.
 export const downloadImportStatusEnum = pgEnum('download_import_status', [
   'imported',

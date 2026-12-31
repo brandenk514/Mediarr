@@ -18,6 +18,7 @@ import {
   folderErrorText,
   folderFactsText,
   folderStateText,
+  isMatched,
   isOutOfReach,
   isScanning,
   lossText,
@@ -207,16 +208,17 @@ function statusOf(t: TFunction, folder: RootFolderDto, scan: LibraryScanDto | un
       text: t('settings.infrastructure.folders.status.waitingForYou'),
     } as const;
   }
-  if (scan.files.unidentified > 0) {
+  const { moduleId } = folder;
+  if (isMatched(moduleId) && scan.files.unidentified > 0) {
     return {
       tone: 'attention',
       text: t('settings.infrastructure.folders.status.unmatched', {
         count: scan.files.unidentified,
       }),
-      to: unmatchedAddress(folder.moduleId),
+      to: unmatchedAddress(moduleId),
     } as const;
   }
-  if (scan.files.new > 0) {
+  if (isMatched(moduleId) && scan.files.new > 0) {
     return {
       tone: 'muted',
       text: t('settings.infrastructure.folders.status.matching', { count: scan.files.new }),

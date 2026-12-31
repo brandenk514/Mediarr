@@ -18,6 +18,11 @@ const CATEGORY_TO_MODULE: Readonly<Record<string, RootFolderModule>> = {
   books: 'books',
   book: 'books',
   readarr: 'books',
+  // The module id itself, so the download-client settings' default
+  // category classifies back to the module (#32's rule). The import
+  // pipeline records an audiobook torrent as failed with
+  // module_not_supported until #415 (#403).
+  audiobooks: 'audiobooks',
 };
 
 export type CategoryClassification =

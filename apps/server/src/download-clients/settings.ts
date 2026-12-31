@@ -85,17 +85,19 @@ export function createDownloadDefaultsStore(db: MediarrDb): DownloadDefaultsStor
         movies: null,
         music: null,
         books: null,
+        audiobooks: null,
       };
       const categories: DownloadAcquisitionDefaults['categories'] = {
         tv: defaultCategoryFor('tv'),
         movies: defaultCategoryFor('movies'),
         music: defaultCategoryFor('music'),
         books: defaultCategoryFor('books'),
+        audiobooks: defaultCategoryFor('audiobooks'),
       };
       for (const moduleId of ROOT_FOLDER_MODULE.options) {
-        // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
+        // eslint-disable-next-line security/detect-object-injection -- fixed module record keyed by ROOT_FOLDER_MODULE options
         defaultClients[moduleId] = await readString(defaultClientKey(moduleId));
-        // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
+        // eslint-disable-next-line security/detect-object-injection -- fixed module record keyed by ROOT_FOLDER_MODULE options
         categories[moduleId] = (await readString(categoryKey(moduleId))) ?? defaultCategoryFor(moduleId);
       }
       return { defaultClients, categories };

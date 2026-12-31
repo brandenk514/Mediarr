@@ -290,10 +290,21 @@ export type SyncJobDto = z.infer<typeof SYNC_JOB_DTO>;
 /**
  * Modules that may own root folders (issue #22): the set the content-type
  * mapping produces. Not-yet-installed modules may also own one, so content
- * locations can be defined before the module ships.
+ * locations can be defined before the module ships — 'audiobooks' (M24,
+ * #403) is one: its root folders are usable before the module registers
+ * (#411).
  */
-export const ROOT_FOLDER_MODULE = z.enum(['tv', 'movies', 'music', 'books']);
+export const ROOT_FOLDER_MODULE = z.enum(['tv', 'movies', 'music', 'books', 'audiobooks']);
 export type RootFolderModule = z.infer<typeof ROOT_FOLDER_MODULE>;
+
+/**
+ * Modules whose files Mediarr matches to titles, by itself (#640) or with a
+ * person's help (#645). The files of the others are only recorded: nothing
+ * looks them up, so none of them is waiting for a title. 'audiobooks' joins
+ * when its scanner settles files (#404).
+ */
+export const MATCHED_MODULE = ROOT_FOLDER_MODULE.extract(['tv', 'movies', 'music', 'books']);
+export type MatchedModule = z.infer<typeof MATCHED_MODULE>;
 
 /**
  * What the server can do with a root folder (issue #604). Everything but
@@ -2113,12 +2124,14 @@ export const DOWNLOAD_ACQUISITION_DEFAULTS = z.object({
     movies: z.string().nullable(),
     music: z.string().nullable(),
     books: z.string().nullable(),
+    audiobooks: z.string().nullable(),
   }),
   categories: z.object({
     tv: z.string(),
     movies: z.string(),
     music: z.string(),
     books: z.string(),
+    audiobooks: z.string(),
   }),
 });
 export type DownloadAcquisitionDefaults = z.infer<typeof DOWNLOAD_ACQUISITION_DEFAULTS>;
@@ -2136,6 +2149,7 @@ export const DOWNLOAD_ACQUISITION_DEFAULTS_REQUEST = z.object({
       movies: z.string().nullable().optional(),
       music: z.string().nullable().optional(),
       books: z.string().nullable().optional(),
+      audiobooks: z.string().nullable().optional(),
     })
     .optional(),
   categories: z
@@ -2144,6 +2158,7 @@ export const DOWNLOAD_ACQUISITION_DEFAULTS_REQUEST = z.object({
       movies: z.string().nullable().optional(),
       music: z.string().nullable().optional(),
       books: z.string().nullable().optional(),
+      audiobooks: z.string().nullable().optional(),
     })
     .optional(),
 });
@@ -2294,6 +2309,11 @@ export const DOWNLOAD_IMPORT_REASON = z.enum([
   // them in the library (#639). A local fault: the re-run places nothing
   // and re-links what is in place, so the next sweep tries again.
   'link_failed',
+  // The module's import pipeline does not exist yet (M24, #403): an
+  // audiobook download is recorded as failed with this reason until the
+  // slice lands (#415) — never guessed into another module. A local
+  // fault: until then, any release would fail the same way.
+  'module_not_supported',
 ]);
 export type DownloadImportReason = z.infer<typeof DOWNLOAD_IMPORT_REASON>;
 
@@ -3467,6 +3487,138 @@ export const BOOK_WANTED_RESPONSE_DTO = z.object({
   upgradeCandidatesTotal: LIST_TOTAL,
 });
 export type BookWantedResponse = z.infer<typeof BOOK_WANTED_RESPONSE_DTO>;
+
+/**
+ * Audiobooks (M24, issue #403) — the data contracts of the audiobooks
+ * module: what a book is, the authors, narrators and series it names, and
+ * the files and chapters that make it up. The module registers with slice
+ * I (#411); these shapes are the data model every later slice builds on.
+ * The file facts — path, size, times, inode — live in the shared
+ * library_files table (#661), so a file row here adds only the audiobook's
+ * own facts.
+ */
+
+/**
+ * What a file in a book's folder is for (#403), following audiobookshelf's
+ * scanner lists: audio files play, an ebook edition rides along, images
+ * are covers and sidecar files carry metadata. `other` is in the
+ * vocabulary for a file that fits none of them; no extension maps to it
+ * yet — the scanner records only the four it can name.
+ */
+export const AUDIOBOOK_FILE_ROLE = z.enum(['audio', 'ebook', 'cover', 'metadata', 'other']);
+export type AudiobookFileRole = z.infer<typeof AUDIOBOOK_FILE_ROLE>;
+
+/** An author of audiobooks; one book can name several (#403). */
+export const AUDIOBOOK_AUTHOR_DTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  sortName: z.string().nullable(),
+  /** Full ISO-8601 timestamp. */
+  createdAt: z.string(),
+});
+export type AudiobookAuthorDto = z.infer<typeof AUDIOBOOK_AUTHOR_DTO>;
+
+/** A narrator of audiobooks; one book can be read by several (#403). */
+export const AUDIOBOOK_NARRATOR_DTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  sortName: z.string().nullable(),
+  /** Full ISO-8601 timestamp. */
+  createdAt: z.string(),
+});
+export type AudiobookNarratorDto = z.infer<typeof AUDIOBOOK_NARRATOR_DTO>;
+
+/** A series a book belongs to; one book can belong to several (#403). */
+export const AUDIOBOOK_SERIES_DTO = z.object({
+  id: z.string(),
+  name: z.string(),
+  sortName: z.string().nullable(),
+  /** Full ISO-8601 timestamp. */
+  createdAt: z.string(),
+});
+export type AudiobookSeriesDto = z.infer<typeof AUDIOBOOK_SERIES_DTO>;
+
+/**
+ * A file of a book (#403): its `library_files` row (#661) carries the
+ * path, size, times and inode; this adds the audiobook's own facts. One
+ * library file belongs to one book.
+ */
+export const AUDIOBOOK_FILE_DTO = z.object({
+  id: z.string(),
+  bookId: z.string(),
+  /** The library_files row this file is. */
+  libraryFileId: z.string(),
+  role: AUDIOBOOK_FILE_ROLE,
+  discNumber: z.number().nullable(),
+  trackNumber: z.number().nullable(),
+  /** The track's position in the book across discs; null for files that do not play. */
+  playOrder: z.number().nullable(),
+});
+export type AudiobookFileDto = z.infer<typeof AUDIOBOOK_FILE_DTO>;
+
+/**
+ * A chapter of a book (#403). #405 reads them from the audio files and
+ * sidecars; the chapter editor (#423) edits them.
+ */
+export const AUDIOBOOK_CHAPTER_DTO = z.object({
+  id: z.string(),
+  bookId: z.string(),
+  /** The chapter's position in the book, first is 1. */
+  order: z.number(),
+  startMs: z.number(),
+  endMs: z.number(),
+  title: z.string().nullable(),
+  /**
+   * Where the chapter came from — an embedded tag, a sidecar file, a
+   * provider lookup. The vocabulary lands with #405/#423; null until one
+   * does.
+   */
+  source: z.string().nullable(),
+});
+export type AudiobookChapterDto = z.infer<typeof AUDIOBOOK_CHAPTER_DTO>;
+
+/** A tracked audiobook (M24, issue #403). */
+export const AUDIOBOOK_DTO = z.object({
+  id: z.string(),
+  title: z.string(),
+  subtitle: z.string().nullable(),
+  description: z.string().nullable(),
+  publisher: z.string().nullable(),
+  /**
+   * YYYY-MM-DD, as the providers report it (#596's convention): at year
+   * precision the first of the year — the published year.
+   */
+  publishDate: z.string().nullable(),
+  /** How precisely the date was reported: 'day', 'month' or 'year' (#596). */
+  publishPrecision: z.string().nullable(),
+  language: z.string().nullable(),
+  /** The edition's ASIN; #409 matches books to providers by it. Null until matched. */
+  asin: z.string().nullable(),
+  /** Not unique: reprints and dirty data repeat ISBNs (book_editions' rationale). */
+  isbn: z.string().nullable(),
+  explicit: z.boolean(),
+  abridged: z.boolean(),
+  genres: z.array(z.string()),
+  tags: z.array(z.string()),
+  /** The book's total playtime in ms; null until a read establishes it (#405). */
+  durationMs: z.number().nullable(),
+  /** The book's folder on disk; null until a scan or an add assigns one (#404). */
+  path: z.string().nullable(),
+  monitored: z.boolean(),
+  /**
+   * Set when a scan cannot find the book's folder (#404), cleared when it
+   * is back. Books are flagged missing, never deleted.
+   */
+  missingSince: z.string().nullable(),
+  /**
+   * Fields a person edited by hand; the metadata refresh (#409) leaves
+   * them alone (#408). Field names, checked by the service layer.
+   */
+  lockedFields: z.array(z.string()),
+  /** Full ISO-8601 timestamp. */
+  createdAt: z.string(),
+});
+export type AudiobookDto = z.infer<typeof AUDIOBOOK_DTO>;
 
 /**
  * Library statistics (M18, issue #260) — the data contracts behind the
@@ -5229,7 +5381,7 @@ export const WATCHLIST_REMOVE_RESPONSE = z.object({
 export type WatchlistRemoveResponse = z.infer<typeof WATCHLIST_REMOVE_RESPONSE>;
 
 /** Which files the "Unmatched files" page shows (#645): one media type's, or the ignored ones of all. */
-export const UNMATCHED_LIST = z.enum([...ROOT_FOLDER_MODULE.options, 'ignored']);
+export const UNMATCHED_LIST = z.enum([...MATCHED_MODULE.options, 'ignored']);
 export type UnmatchedList = z.infer<typeof UNMATCHED_LIST>;
 export const UNMATCHED_LIST_QUERY = z.object({ list: UNMATCHED_LIST });
 
@@ -5240,7 +5392,7 @@ export const UNMATCHED_MATCH_LIMIT = 2000;
 
 /** One file, or the files of one series or album folder. */
 export const UNMATCHED_ENTRY = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   fileIds: z.array(z.string()),
   /** The name of the folder, or of a single file. */
   name: z.string(),
@@ -5281,7 +5433,7 @@ export const TITLE_CHOICE = z.object({
 export type TitleChoice = z.infer<typeof TITLE_CHOICE>;
 
 export const TITLE_GUESSES_REQUEST = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   fileIds: FILE_IDS.max(UNMATCHED_MATCH_LIMIT),
 });
 export const TITLE_SEARCH_REQUEST = TITLE_GUESSES_REQUEST.extend({
@@ -5295,7 +5447,7 @@ export const TITLE_CHOICES_DTO = z.object({
 export type TitleChoicesDto = z.infer<typeof TITLE_CHOICES_DTO>;
 
 export const MATCH_FILES_REQUEST = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   fileIds: FILE_IDS.max(UNMATCHED_MATCH_LIMIT),
   title: z.union([
     z.object({ titleId: z.string().uuid() }),
@@ -5327,7 +5479,7 @@ export const FILE_IDS_REQUEST = z.object({ fileIds: FILE_IDS.max(UNMATCHED_LIST_
 
 /** Which title the "Files" of a Manage tab are about. */
 export const TITLE_FILES_QUERY = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   titleId: z.string().uuid(),
 });
 export type TitleFilesQuery = z.infer<typeof TITLE_FILES_QUERY>;
