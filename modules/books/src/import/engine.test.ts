@@ -1347,3 +1347,28 @@ describe('normalizeIsbn (#643 review: labels and fake ISBNs)', () => {
     });
   });
 });
+
+describe('runBooksImport — books that a person chose (#645)', () => {
+  it('links the item to the chosen book, without the ISBN of the other one', async () => {
+    const store = fakeStore({
+      items: [
+        item(
+          'mi-1',
+          { filePath: RIORDAN_PATH, providerIds: { ISBN: '9780241538210' } },
+          { title: 'Daughter of the Deep' },
+        ),
+      ],
+      authors: [{ id: 'verne', name: 'Jules Verne' }],
+      books: [{ id: 'chosen', authorId: 'verne', title: 'The Mysterious Island', year: 1875 }],
+    });
+    const summary = await runBooksImport(store, {
+      chosenTitleOf: () => ({ titleId: 'chosen', episode: null }),
+    });
+    expect(store.state.writes).toMatchObject([
+      { bookId: 'chosen', mediaItemId: 'mi-1', isbn10: null, isbn13: null },
+    ]);
+    expect(store.state.authors).toHaveLength(1);
+    expect(store.state.books).toHaveLength(1);
+    expect(summary).toMatchObject({ booksMatched: 1, booksCreated: 0, authorsCreated: 0 });
+  });
+});

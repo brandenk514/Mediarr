@@ -2,7 +2,6 @@ import { and, asc, count, desc, eq, inArray, isNull, sql, type SQL } from 'drizz
 import { schema, type MediarrDb } from '@mediarr/db';
 import { createTvIdentifyStore } from '@mediarr/module-tv';
 import {
-  LIBRARY_FILE_CANDIDATES,
   LIBRARY_FILE_REASON,
   UNMATCHED_LIST,
   UNMATCHED_LIST_LIMIT,
@@ -12,6 +11,7 @@ import {
   type UnmatchedList,
 } from '@mediarr/shared';
 import { isAnyOf } from '../lib/is-any-of.js';
+import { parseCandidates } from '../library-identify/choice.js';
 import { creatorsOf, LIBRARY } from '../requests/store.js';
 import type { UnmatchedFileRow } from './entries.js';
 
@@ -54,9 +54,6 @@ export interface UnmatchedFileStore {
 
 export const parseReason = (reason: string | null): LibraryFileReason | null =>
   LIBRARY_FILE_REASON.nullable().safeParse(reason).data ?? null;
-
-export const parseCandidates = (value: unknown): LibraryFileCandidates | null =>
-  LIBRARY_FILE_CANDIDATES.nullable().safeParse(value).data ?? null;
 
 const FOUND_BY_NAME = 5;
 

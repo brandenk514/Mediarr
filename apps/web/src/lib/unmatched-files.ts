@@ -96,6 +96,8 @@ export function matchErrorText(t: TFunction, module: RootFolderModule, error: un
     case 'files_not_found':
     case 'nothing_to_match':
       return t('unmatched.failed.changed');
+    case 'files_unreadable':
+      return t('unmatched.failed.unreadable');
     default:
       return providerErrorText(t, module, code);
   }

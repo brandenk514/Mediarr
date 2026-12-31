@@ -1,3 +1,4 @@
+import type { ChosenTitleOf } from '@mediarr/shared';
 import { parseMovieQuality, parseMovieYear } from './filename.js';
 import type { MovieImportItemRow, MovieImportStore, MovieRow } from './store.js';
 
@@ -7,7 +8,8 @@ import type { MovieImportItemRow, MovieImportStore, MovieRow } from './store.js'
  * flat, so the TV engine's season/episode attribution collapses to movie
  * identity plus file state.
  *
- * Attribution order per item:
+ * Attribution order per item (after the movie that a person chose for the
+ * file, #645, which no server fact changes):
  *   1. provider id — Jellyfin ProviderIds.Tmdb first;
  *   2. exact title — all matches returned; when several movies share a
  *      title (remakes) the year breaks the tie, and a tie that survives
@@ -128,9 +130,21 @@ function isLinkedMovie(
   return true;
 }
 
-export async function runMovieImport(store: MovieImportStore): Promise<MovieImportSummary> {
+export async function runMovieImport(
+  store: MovieImportStore,
+  { chosenTitleOf = () => null }: { chosenTitleOf?: ChosenTitleOf } = {},
+): Promise<MovieImportSummary> {
   const items = await store.listMovieItems();
-  const identities = new Map(items.map((item) => [item.id, movieIdentity(item)]));
+  const chosenMovies = new Map<string, string>();
+  for (const { id, details } of items) {
+    const filePath = asString(details?.filePath);
+    const chosen = filePath === null ? null : chosenTitleOf(filePath);
+    if (chosen !== null) chosenMovies.set(id, chosen.titleId);
+  }
+  // What the server says about a file with a chosen movie is about another one.
+  const identities = new Map(
+    items.filter(({ id }) => !chosenMovies.has(id)).map((item) => [item.id, movieIdentity(item)]),
+  );
 
   let moviesCreated = 0;
   let moviesMatched = 0;
@@ -146,12 +160,34 @@ export async function runMovieImport(store: MovieImportStore): Promise<MovieImpo
   const movieByTmdb = new Map<number, MovieRow | null>();
   const moviesByTitle = new Map<string, MovieRow[]>();
 
+  async function linkItem(
+    { id, addedAt }: MovieImportItemRow,
+    movieId: string,
+    filePath: string,
+  ): Promise<void> {
+    // Quality is file-level: graded from filename tokens, null when
+    // nothing parses — never guessed.
+    const quality = parseMovieQuality(filePath);
+    await store.updateMovieFile({ movieId, mediaItemId: id, addedAt, filePath, quality });
+    if (quality !== null) {
+      moviesGraded += 1;
+    }
+    attributed += 1;
+  }
+
   for (const item of items) {
     const details = item.details ?? {};
 
     const filePath = asString(details.filePath);
     if (filePath === null) {
       unparsed.push({ itemId: item.id, reason: 'no_file' });
+      continue;
+    }
+
+    const chosenMovie = chosenMovies.get(item.id);
+    if (chosenMovie !== undefined) {
+      moviesMatched += 1;
+      await linkItem(item, chosenMovie, filePath);
       continue;
     }
 
@@ -241,20 +277,7 @@ export async function runMovieImport(store: MovieImportStore): Promise<MovieImpo
       }
     }
 
-    // Quality is file-level: graded from filename tokens, null when
-    // nothing parses — never guessed.
-    const quality = parseMovieQuality(filePath);
-    await store.updateMovieFile({
-      movieId: movie.id,
-      mediaItemId: item.id,
-      addedAt: item.addedAt,
-      filePath,
-      quality,
-    });
-    if (quality !== null) {
-      moviesGraded += 1;
-    }
-    attributed += 1;
+    await linkItem(item, movie.id, filePath);
   }
 
   return {

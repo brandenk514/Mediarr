@@ -7,7 +7,7 @@ import type {
   LibraryFileState,
   RootFolderModule,
 } from '@mediarr/shared';
-import { parseChoice, type StoredChoice } from './choice.js';
+import { parseCandidates, parseChoice, type StoredChoice } from './choice.js';
 
 const { libraryFiles, musicTracks, rootFolders, tvEpisodes } = schema;
 
@@ -35,6 +35,8 @@ export interface PendingFileRow {
   path: string;
   state: LibraryFileState;
   reason: string | null;
+  /** The best guesses that are stored for it; null for none. */
+  candidates: LibraryFileCandidates | null;
   firstSeenAt: Date;
   /** The title a person chose for it (#645); null when Mediarr decides. */
   chosen: { titleId: string; episode: StoredChoice['episode'] } | null;
@@ -153,6 +155,7 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
           path: libraryFiles.path,
           state: libraryFiles.state,
           reason: libraryFiles.reason,
+          candidates: libraryFiles.candidates,
           firstSeenAt: libraryFiles.firstSeenAt,
           titleId: libraryFiles.titleId,
           choice: libraryFiles.choice,
@@ -169,10 +172,11 @@ export function createLibraryIdentifyStore(db: MediarrDb): LibraryIdentifyStore 
         )
         .orderBy(asc(libraryFiles.rootFolderId), asc(libraryFiles.path))
         .limit(limit);
-      return rows.map(({ titleId, choice, ...row }) => {
+      return rows.map(({ titleId, choice, candidates, ...row }) => {
         const stored = parseChoice(choice);
         return {
           ...row,
+          candidates: parseCandidates(candidates),
           chosen: titleId !== null && stored !== null ? { titleId, episode: stored.episode } : null,
         };
       });

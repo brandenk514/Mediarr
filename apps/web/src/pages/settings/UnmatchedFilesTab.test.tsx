@@ -271,6 +271,21 @@ describe('the page', () => {
     expect(sent('/stop-ignoring')[0]?.body).toEqual({ fileIds: ['b1'] });
   });
 
+  it('keeps the filter within reach when few files are left', async () => {
+    const user = userEvent.setup();
+    const names = Array.from({ length: 40 }, (_, index) => `file ${index}.mkv`);
+    const entries = names.map((name, index) => entry({ fileIds: [`x${index}`], name }));
+    setList('tv', entries);
+    renderPage('/?list=tv');
+    const filter = await screen.findByRole('searchbox', { name: 'Filter by name or folder' });
+    await user.type(filter, 'file 39');
+    setList('tv', entries.slice(0, 2));
+    await user.click(await screen.findByRole('button', { name: 'Ignore file 39.mkv' }));
+    expect(await screen.findByText(/Nothing matches/)).toBeVisible();
+    await user.clear(screen.getByRole('searchbox', { name: 'Filter by name or folder' }));
+    expect(await screen.findByText('file 1.mkv')).toBeVisible();
+  });
+
   it('draws a long list bit by bit, and acts only on what the filter leaves', async () => {
     const user = userEvent.setup();
     setList(

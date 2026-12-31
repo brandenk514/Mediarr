@@ -48,7 +48,7 @@ export type LinkOutcome =
   | { state: 'unidentified'; reason: LibraryFileReason; candidates: LibraryFileCandidates };
 
 const { bookBooks, bookEditions, libraryFiles, mediaRequests, movies, movieVersions } = schema;
-const { musicAlbums, musicTracks, tvEpisodes, tvSeasons, tvSeries } = schema;
+const { musicAlbums, musicTracks, titleProgress, tvEpisodes, tvSeasons, tvSeries } = schema;
 
 /** A transaction offers the queries of the database itself. */
 const asDb = (tx: Transaction) => tx as unknown as MediarrDb;
@@ -144,7 +144,8 @@ export async function unlinkFiles(
         .returning({ id: tvEpisodes.id, seasonId: tvEpisodes.seasonId });
       if (emptied.length === 0) return;
       // Nobody but the file ever said that there is such an episode; it would
-      // count as missing from now on.
+      // count as missing from now on. One that somebody watched stays, and
+      // finds its file again after an undo.
       await tx
         .delete(tvEpisodes)
         .where(
@@ -155,6 +156,12 @@ export async function unlinkFiles(
             ),
             eq(tvEpisodes.providerCreated, false),
             isNull(tvEpisodes.airDate),
+            notExists(
+              tx
+                .select({ one: sql`1` })
+                .from(titleProgress)
+                .where(eq(titleProgress.episodeId, tvEpisodes.id)),
+            ),
           ),
         );
       await tx.delete(tvSeasons).where(
@@ -349,6 +356,25 @@ export async function startMonitoring(
   if (titleIds.length === 0) return;
   const table = TITLES[module];
   await tx.update(table).set({ monitored: true }).where(inArray(table.id, [...titleIds]));
+}
+
+/**
+ * Has Mediarr look for what is missing of a title that a match added. It waits
+ * until the files are linked, or it would download what is there already.
+ */
+export async function monitorAdded(
+  tx: Transaction,
+  module: RootFolderModule,
+  titleId: string,
+): Promise<void> {
+  await startMonitoring(tx, module, [titleId]);
+  if (module !== 'tv') return;
+  // The episodes came in as the series was, unmonitored. Specials stay so (#297).
+  const seasons = tx
+    .select({ id: tvSeasons.id })
+    .from(tvSeasons)
+    .where(and(eq(tvSeasons.seriesId, titleId), ne(tvSeasons.seasonNumber, 0)));
+  await tx.update(tvEpisodes).set({ monitored: true }).where(inArray(tvEpisodes.seasonId, seasons));
 }
 
 /** The title's name, once it is certain that the title is there and stays until the transaction ends. */

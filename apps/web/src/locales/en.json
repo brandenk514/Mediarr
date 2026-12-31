@@ -1783,6 +1783,7 @@
       "noKey": "Without a TMDB key, Mediarr can only search your own library.",
       "sameName": "Your library has a title with this name that may be the same one. Search for it, and use the one in your library.",
       "titleGone": "This title isn’t there any more. Search again.",
+      "unreadable": "Mediarr can’t read some of these files right now, so nothing was changed. Check that their folder is available, then try again.",
       "unusable": "Mediarr can’t add this title, because its name has nothing that a folder name could hold."
     },
     "files_one": "{{count, number}} file",

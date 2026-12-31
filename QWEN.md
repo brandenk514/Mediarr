@@ -91,7 +91,9 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   decides about files: which title they are, or that Mediarr leaves them alone.
   `library_files.title_id` is the title a file belongs to, and `choice` says that
   a person chose it and how it was before, for Undo. Identification and scans
-  must leave both alone; only another type for the media folder clears them. In
+  must leave both alone; only another type for the media folder clears them. The
+  syncs with media servers ask `loadChosenTitles` first, so that they do not give
+  a file back to the title that the server takes it for. In
   the web app, `TitleChooser` asks which title files are, on the page and in the
   Manage tabs.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each

@@ -1495,3 +1495,41 @@ describe('runMusicImport — files that are linked already (#714 review)', () =>
     expect(store.state.albumLinks).toEqual([{ albumId: 'album-x', mediaItemId: 'c-1' }]);
   });
 });
+
+describe('runMusicImport — albums that a person chose (#645)', () => {
+  const FOLDER = '/data/music/Wrong Artist/Wrong Album';
+  const chosenTitleOf = () => ({ titleId: 'chosen', episode: null });
+
+  it('creates nothing for a second copy that no track uses', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: `${FOLDER}/01 - Song.flac`, episodeNumber: 1 })],
+    });
+    const summary = await runMusicImport(store, { chosenTitleOf });
+    expect(store.state).toMatchObject({ artists: [], albums: [], writes: [], itemLinks: [] });
+    expect(summary).toMatchObject({ unparsed: [], parseSuccessRate: 1 });
+  });
+
+  it('does not give the chosen album the ids of the one the server names', async () => {
+    const path = `${FOLDER}/01 - Song.flac`;
+    const album = {
+      ...{ id: 'chosen', artistId: 'right', title: 'Right Album', year: null },
+      ...{ releaseGroupId: null, mediaItemId: null },
+    };
+    const store = fakeStore({
+      items: [item('mi-1', { filePath: path, episodeNumber: 1 })],
+      containers: [
+        containerRow('c-1', 'musicalbum', FOLDER, { MusicBrainzReleaseGroup: 'wrong' }),
+        containerRow('c-2', 'musicartist', '/data/music/Wrong Artist', {
+          MusicBrainzArtist: 'wrong',
+        }),
+      ],
+      linkedTracks: new Map([
+        [path, { trackId: 't-1', artist: { id: 'right', name: 'Right Artist' }, album }],
+      ]),
+    });
+    await runMusicImport(store, { chosenTitleOf });
+    expect(store.state.itemLinks).toMatchObject([{ trackId: 't-1', mediaItemId: 'mi-1' }]);
+    expect(store.backfillAlbumReleaseGroupId).not.toHaveBeenCalled();
+    expect(store.backfillArtistMbid).not.toHaveBeenCalled();
+  });
+});

@@ -21,6 +21,8 @@ export interface BooksTrackedAuthorInsert {
 
 /** The columns an added book row carries: its parent, provider key, title. */
 export interface BooksTrackedBookInsert {
+  /** Whether Mediarr looks for it, which it does unless this says otherwise (#645). */
+  monitored?: boolean | undefined;
   /** As for the author. */
   id?: string | undefined;
   authorId: string;
@@ -170,7 +172,7 @@ export function createBooksAddStore(db: MediarrDb): BooksAddStore {
           title: row.title,
           workKey: row.workKey,
           year: row.year,
-          monitored: true,
+          monitored: row.monitored ?? true,
         })
         .onConflictDoNothing({ target: schema.bookBooks.workKey })
         .returning({ id: schema.bookBooks.id });

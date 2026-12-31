@@ -441,8 +441,9 @@ title with "Wrong title", and scans only the folder of this title. None of this
 moves or changes a file on the disk.
 
 - **A choice lasts.** Later scans keep it, also when the file is moved or
-  renamed. Undo puts the file back as it was, with its reason and its guesses, and
-  takes back what the match added to the library.
+  renamed. So does the sync with a media server, even when the server takes the
+  file for another title. Undo puts the file back as it was, with its reason and its
+  guesses, and takes back what the match added to the library.
 - **Season and episode** still come from the file names when a series folder is
   matched. A file whose name does not say which episode it is stays on the list
   until someone fills in the numbers.

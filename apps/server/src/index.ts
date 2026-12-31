@@ -108,6 +108,7 @@ import { createDownloadClientStore } from './download-clients/store.js';
 import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startFileReading } from './library-details/worker.js';
+import { loadChosenTitles } from './library-identify/chosen-titles.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
 import { createTvMetadataRefreshTrigger } from './tv-refresh/routes.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
@@ -609,6 +610,7 @@ async function main(): Promise<void> {
         const filenameSeriesAttribution = await filenameAttributionStore.getEnabled();
         const summary = await runTvImport(createTvImportStore(db), {
           filenameSeriesAttribution,
+          chosenTitleOf: await loadChosenTitles(db, 'tv'),
         });
         logger.info(summary, 'TV import completed');
       });
@@ -627,19 +629,25 @@ async function main(): Promise<void> {
     }),
     [JOB_NAMES.movieImport]: async () => {
       await runModuleImport(moduleImportGuards.movies, logger, 'Movie', async () => {
-        const summary = await runMovieImport(createMovieImportStore(db));
+        const summary = await runMovieImport(createMovieImportStore(db), {
+          chosenTitleOf: await loadChosenTitles(db, 'movies'),
+        });
         logger.info(summary, 'Movie import completed');
       });
     },
     [JOB_NAMES.musicImport]: async () => {
       await runModuleImport(moduleImportGuards.music, logger, 'Music', async () => {
-        const summary = await runMusicImport(createMusicImportStore(db));
+        const summary = await runMusicImport(createMusicImportStore(db), {
+          chosenTitleOf: await loadChosenTitles(db, 'music'),
+        });
         logger.info(summary, 'Music import completed');
       });
     },
     [JOB_NAMES.booksImport]: async () => {
       await runModuleImport(moduleImportGuards.books, logger, 'Books', async () => {
-        const summary = await runBooksImport(createBooksImportStore(db));
+        const summary = await runBooksImport(createBooksImportStore(db), {
+          chosenTitleOf: await loadChosenTitles(db, 'books'),
+        });
         logger.info(summary, 'Books import completed');
       });
     },

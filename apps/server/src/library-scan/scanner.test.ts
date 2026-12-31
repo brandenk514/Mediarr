@@ -780,12 +780,15 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     await scan();
     const [a, b] = await test.rows();
     await test.setState(a!.id, 'identified');
+    await test.store.setPlacedState(b!.id, 'unidentified', 'no_tracked_match');
     await test.setState(b!.id, 'ignored');
     await test.editRootFolder(folder.id, { moduleId: 'tv' });
     await scan();
     expect(await test.rows()).toMatchObject([
       { id: a!.id, module: 'tv', state: 'new' },
-      { id: b!.id, module: 'tv', state: 'ignored' },
+      // Its reason was one of the old module, and would decide what it is
+      // once it is no longer ignored (#645).
+      { id: b!.id, module: 'tv', state: 'ignored', reason: null },
     ]);
   });
 

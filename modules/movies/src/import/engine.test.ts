@@ -566,3 +566,44 @@ describe('runMovieImport — summary', () => {
     });
   });
 });
+
+describe('runMovieImport — movies that a person chose (#645)', () => {
+  const PATH = '/data/movies/Dune/Dune.mkv';
+  const details = { filePath: PATH, providerIds: { Tmdb: '438631' } };
+  const chosenTitleOf = (path: string) =>
+    path === PATH ? { titleId: 'old-dune', episode: null } : null;
+
+  it('links the item to the chosen movie and gives it nothing of the other one', async () => {
+    const store = fakeStore({
+      items: [item('mi-1', details, { title: 'Dune', year: 2021 })],
+      movies: [{ id: 'old-dune', title: 'Dune', tmdbId: null, year: 1984 }],
+    });
+    const summary = await runMovieImport(store, { chosenTitleOf });
+    expect(store.state.writes).toMatchObject([{ movieId: 'old-dune', mediaItemId: 'mi-1' }]);
+    expect(store.state.movies).toEqual([
+      { id: 'old-dune', title: 'Dune', tmdbId: null, year: 1984 },
+    ]);
+    expect(summary).toMatchObject({ moviesMatched: 1, moviesCreated: 0, parseSuccessRate: 1 });
+  });
+
+  it('does not take the choice as proof for another file of the same title', async () => {
+    const store = fakeStore({
+      items: [
+        item('mi-1', details, { title: 'Dune', year: 2021 }),
+        item(
+          'mi-2',
+          { ...details, filePath: '/data/movies/Dune (2021)/Dune.mkv' },
+          { title: 'Dune', year: 2021 },
+        ),
+      ],
+      movies: [
+        { id: 'old-dune', title: 'Dune', tmdbId: 841, year: 1984, mediaItemId: 'mi-1' },
+      ],
+    });
+    await runMovieImport(store, { chosenTitleOf });
+    expect(store.state.writes).toMatchObject([
+      { movieId: 'old-dune', mediaItemId: 'mi-1' },
+      { movieId: 'movie-1', mediaItemId: 'mi-2' },
+    ]);
+  });
+});

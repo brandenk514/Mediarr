@@ -1,4 +1,5 @@
 /** What a person decides about files (#645), against Postgres: nearly all of it is in the database. */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
@@ -7,9 +8,15 @@ import {
   createTvIdentifyStore,
   type TvIdentifyProvider,
 } from '@mediarr/module-tv';
-import type { MovieMetadataProvider } from '@mediarr/module-movies';
+import {
+  createMovieImportStore,
+  runMovieImport,
+  type MovieMetadataProvider,
+} from '@mediarr/module-movies';
 import type { MatchFilesRequest, RootFolderModule } from '@mediarr/shared';
+import { CodedError } from '../lib/coded-error.js';
 import type { Logger } from '../lib/logger.js';
+import { loadChosenTitles } from '../library-identify/chosen-titles.js';
 import { runLibraryIdentify } from '../library-identify/job.js';
 import { parseSeriesIds } from '../library-identify/names.js';
 import { createLibraryIdentifyStore } from '../library-identify/store.js';
@@ -26,6 +33,7 @@ const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {
 
 const { bookAuthors, bookBooks, bookEditions, libraryFiles, movies, movieVersions } = schema;
 const { musicAlbums, musicArtists, musicTracks, rootFolders, tvEpisodes, tvSeasons, tvSeries } = schema;
+const { mediaItems, mediaLibraries, mediaServers, titleProgress, users } = schema;
 
 const MOVIES: Record<number, string> = { 1: 'Nosferatu', 2: 'Metropolis' };
 const movieProvider = {
@@ -54,9 +62,11 @@ const tvProvider = {
 describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
   let db: AppDeps['db'];
   let close: () => Promise<void>;
+  let addRequest: ReturnType<typeof createAddRequest>;
   let matcher: FileMatcher;
   let store: UnmatchedFileStore;
   let tags: Record<string, { title: string; track: number }>;
+  const unreadable = new Set<string>();
   const startIdentify = vi.fn(async () => {});
 
   beforeAll(async () => {
@@ -67,37 +77,38 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
   beforeEach(async () => {
     for (const table of [rootFolders, movies, tvSeries, musicArtists, bookAuthors]) await db.delete(table);
     startIdentify.mockClear();
+    unreadable.clear();
     tags = {};
     store = createUnmatchedFileStore(db);
-    matcher = createFileMatcher({
-      db,
-      tv: tvProvider,
-      startIdentify,
-      addRequest: createAddRequest({
-        ...{ db, logger },
-        metadataProviders: {
-          tvMetadataProvider: tvProvider,
-          movieMetadataProvider: movieProvider,
-          musicMetadataProvider: {
-            findAlbum: async (releaseGroupId: string) => ({
-              ...{ releaseGroupId, title: 'Blue Train', firstReleaseDate: '1957' },
-              ...{ primaryType: 'Album', disambiguation: null },
-              artists: [{ artistMbid: 'coltrane', name: 'John Coltrane' }],
-            }),
-            getArtist: async (artistMbid: string) => ({ artistMbid, name: 'John Coltrane', sortName: null }),
-            searchArtists: async () => [],
-          },
-          booksMetadataProvider: {},
+    addRequest = createAddRequest({
+      ...{ db, logger },
+      metadataProviders: {
+        tvMetadataProvider: tvProvider,
+        movieMetadataProvider: movieProvider,
+        musicMetadataProvider: {
+          findAlbum: async (releaseGroupId: string) => ({
+            ...{ releaseGroupId, title: 'Blue Train', firstReleaseDate: '1957' },
+            ...{ primaryType: 'Album', disambiguation: null },
+            artists: [{ artistMbid: 'coltrane', name: 'John Coltrane' }],
+          }),
+          getArtist: async (artistMbid: string) => ({ artistMbid, name: 'John Coltrane', sortName: null }),
+          searchArtists: async () => [],
         },
-      } as unknown as AppDeps),
-      readTags: async (id) =>
-        tags[id] === undefined
+        booksMetadataProvider: {},
+      },
+    } as unknown as AppDeps);
+    matcher = createFileMatcher({
+      ...{ db, tv: tvProvider, startIdentify, addRequest },
+      readTags: async (id) => {
+        if (unreadable.has(id)) throw new CodedError(503, 'files_unreadable');
+        return tags[id] === undefined
           ? null
           : {
               ...{ artist: null, album: null, albumArtist: null, date: null, originalDate: null },
               ...{ disc: null, compilation: false, ...tags[id]! },
               musicBrainz: { releaseGroup: null, release: null, artists: [], albumArtists: [] },
-            },
+            };
+      },
     });
   });
 
@@ -327,6 +338,132 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
     expect(await tracks).toEqual([]);
     expect(await db.select().from(musicAlbums)).toEqual([]);
     expect(await db.select().from(musicArtists)).toHaveLength(1);
+  });
+
+  it('changes nothing while the tags of music files cannot be read', async () => {
+    const [a] = await addFiles('music', ['Rips/a.flac']);
+    const before = await fileRow(a!);
+    unreadable.add(a!);
+    const refused = { status: 503, code: 'files_unreadable' };
+    await expect(match('music', [a!], byId('blue-train'))).rejects.toMatchObject(refused);
+    expect(await fileRow(a!)).toEqual(before);
+    expect(await db.select().from(musicArtists)).toEqual([]);
+
+    // The undo of a file that had no title needs no tags.
+    unreadable.clear();
+    await match('music', [a!], byId('blue-train'));
+    unreadable.add(a!);
+    await matcher.undo([a!]);
+    expect(await fileRow(a!)).toMatchObject({ state: 'unidentified', titleId: null });
+  });
+
+  it('looks for what is missing of a title that it added, once the files are linked', async () => {
+    const [file] = await addFiles('tv', ['Lights/S01E01.mkv']);
+    const { titleId } = await match('tv', [file!], byId(7));
+    const [series] = await db.select().from(tvSeries).where(eq(tvSeries.id, titleId));
+    expect(series!.monitored).toBe(true);
+    const monitored = () =>
+      db.selectDistinct({ monitored: tvEpisodes.monitored }).from(tvEpisodes);
+    expect(await monitored()).toEqual([{ monitored: true }]);
+
+    // Until then nothing may look for them: a download could start first.
+    await db.delete(tvSeries);
+    await addRequest.addSeries({ tmdbId: 7, hasFiles: true });
+    await addRequest.addMovie({ tmdbId: 1, hasFiles: true });
+    const ids = { newId: randomUUID(), newCreatorId: randomUUID() };
+    await addRequest.addRequestedAlbum({ providerId: 'blue-train', ...ids, hasFiles: true });
+    expect(await monitored()).toEqual([{ monitored: false }]);
+    for (const table of [tvSeries, movies, musicAlbums]) {
+      expect(await db.select().from(table)).toMatchObject([{ monitored: false }]);
+    }
+  });
+
+  it('keeps an episode that somebody watched through a move and its undo', async () => {
+    const [watcher] = await db
+      .insert(users)
+      .values({ username: `watcher ${Date.now()}`, passwordHash: 'x' })
+      .returning();
+    const [extra] = await addFiles('tv', ['Lights/Making of.mkv']);
+    const first = await match('tv', [extra!], byId(7), { season: 0, episode: 4 });
+    const watched = await db.select().from(tvEpisodes).where(eq(tvEpisodes.libraryFileId, extra!));
+    await db.insert(titleProgress).values({
+      ...{ userId: watcher!.id, episodeId: watched[0]!.id },
+      ...{ playedAt: new Date(), recordedAt: new Date() },
+    });
+    const [other] = await db.insert(tvSeries).values({ title: 'Other' }).returning();
+    await match('tv', [extra!], { titleId: other!.id }, { season: 0, episode: 1 });
+    await matcher.undo([extra!]);
+    expect(await db.select().from(titleProgress)).toMatchObject([{ episodeId: watched[0]!.id }]);
+    expect(
+      await db.select().from(tvEpisodes).where(eq(tvEpisodes.libraryFileId, extra!)),
+    ).toMatchObject([{ id: watched[0]!.id }]);
+    expect(await fileRow(extra!)).toMatchObject({ titleId: first.titleId });
+    await db.delete(users).where(eq(users.id, watcher!.id));
+  });
+
+  it('keeps the chosen movie when the media server takes the file for another one', async () => {
+    const [server] = await db
+      .insert(mediaServers)
+      .values({ name: 'Server', type: 'jellyfin', url: 'http://server' })
+      .returning();
+    const [library] = await db
+      .insert(mediaLibraries)
+      .values({
+        ...{ mediaServerId: server!.id, externalId: 'l', contentType: 'movies', moduleId: 'movies' },
+        ...{ name: 'Movies', path: '/data/films' },
+      })
+      .returning();
+    const [item] = await db
+      .insert(mediaItems)
+      .values({
+        ...{ mediaLibraryId: library!.id, externalId: 'i', title: 'Metropolis' },
+        ...{ contentType: 'movie', year: 1927 },
+        details: { filePath: '/data/films/Rip/capture.mkv', providerIds: { Tmdb: '2' } },
+      })
+      .returning();
+    const [file] = await addFiles('movies', ['Rip/capture.mkv']);
+    const { titleId } = await match('movies', [file!], byId(1));
+    await runMovieImport(createMovieImportStore(db), {
+      chosenTitleOf: await loadChosenTitles(db, 'movies'),
+    });
+    expect(await db.select().from(movies)).toMatchObject([
+      { id: titleId, title: 'Nosferatu', tmdbId: 1, libraryFileId: file, mediaItemId: item!.id },
+    ]);
+    await db.delete(mediaServers).where(eq(mediaServers.id, server!.id));
+  });
+
+  it('finds the choice for a path of the media server, unless it may be the one of another file', async () => {
+    const [one, two] = await addFiles('movies', ['Rip/capture.mkv', 'deep/Rip/other.mkv']);
+    await addFiles('movies', ['a/Rip/capture.mkv', 'Rip/loose.mkv']);
+    const { titleId } = await match('movies', [one!], byId(1));
+    await match('movies', [two!], { titleId });
+    const chosenTitleOf = await loadChosenTitles(db, 'movies');
+    const chosen = { titleId, episode: null };
+    expect(chosenTitleOf('/media/movies/Rip/capture.mkv')).toEqual(chosen);
+    expect(chosenTitleOf('/data/films/Rip/capture.mkv')).toEqual(chosen);
+    expect(chosenTitleOf('/data/films/deep/Rip/other.mkv')).toEqual(chosen);
+    // Another file without a choice, and one that nobody knows.
+    expect(chosenTitleOf('/data/films/a/Rip/capture.mkv')).toBeNull();
+    expect(chosenTitleOf('/data/films/capture.mkv')).toBeNull();
+    // The title is gone.
+    await db.delete(movies);
+    expect((await loadChosenTitles(db, 'movies'))('/data/films/Rip/capture.mkv')).toBeNull();
+  });
+
+  it('forgets why an ignored file had no title when its folder gets another type', async () => {
+    const scans = createLibraryScanStore(db);
+    const [file] = await addFiles('movies', ['capture.mkv']);
+    await store.ignore([file!]);
+    const { rootFolderId, path, inode, device } = await fileRow(file!);
+    const facts = { rootFolderId, path, inode, device, size: 5, modifiedAt: new Date(0) };
+    await scans.update(
+      [{ id: file!, ...facts, module: 'tv', state: 'ignored', reason: null, readState: 'ignored' }],
+      new Date(),
+    );
+    expect(await fileRow(file!)).toMatchObject({
+      ...{ state: 'ignored', reason: null, candidates: null, choice: null, titleId: null },
+    });
+    expect(await store.stopIgnoring([file!])).toEqual({ hasNew: true });
   });
 
   it('gives a book its file', async () => {

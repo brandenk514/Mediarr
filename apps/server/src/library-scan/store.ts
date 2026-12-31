@@ -359,7 +359,8 @@ export function createLibraryScanStore(db: MediarrDb): LibraryScanStore {
           reason = case when ${takesNew} then n.reason else f.reason end,
           -- What it was, or was chosen to be, holds for one kind of media.
           title_id = case when f.module <> n.module then null else f.title_id end,
-          choice = case when f.module <> n.module and f.state <> 'ignored' then null else f.choice end,
+          choice = case when f.module <> n.module then null else f.choice end,
+          candidates = case when f.module <> n.module then null else f.candidates end,
           last_seen_at = ${seenAt.toISOString()}::timestamptz,
           missing_since = null, gone_at = null
         from json_to_recordset(${rows}::text::json) as n(

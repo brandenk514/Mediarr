@@ -6,7 +6,7 @@ import type { MatchFilesRequest, MatchFilesResponse, RootFolderModule } from '@m
 import { CodedError } from '../lib/coded-error.js';
 import { isAnyOf } from '../lib/is-any-of.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
-import { parseChoice, type StoredChoice } from '../library-identify/choice.js';
+import { parseCandidates, parseChoice, type StoredChoice } from '../library-identify/choice.js';
 import type { Transaction } from '../management/remove.js';
 import type { AddRequestService } from '../mcp/add-request.js';
 import { LIBRARY, removeAddedCreator } from '../requests/store.js';
@@ -14,6 +14,7 @@ import { fromProvider } from '../titles/lookup.js';
 import {
   linkFiles,
   lockTitle,
+  monitorAdded,
   startMonitoring,
   stopMonitoringEmptied,
   titlesOfFiles,
@@ -21,7 +22,7 @@ import {
   type LinkDeps,
   type LinkOutcome,
 } from './links.js';
-import { parseCandidates, parseReason } from './store.js';
+import { parseReason } from './store.js';
 
 const { libraryFiles, rootFolders, downloadGrabs } = schema;
 
@@ -33,7 +34,10 @@ export interface FileMatcherDeps {
     'addMovie' | 'addSeries' | 'addRequestedAlbum' | 'addRequestedBook'
   >;
   tv: LinkDeps['tv'];
-  /** The tags of a music file, which say what track it is; null when there are none to be had. */
+  /**
+   * The tags of a music file, which say what track it is; null when there are
+   * none to be had. Throws while the file cannot be read.
+   */
   readTags(fileId: string): Promise<MusicFileTags | null>;
   /** Looks at the files that are left: a second version may take a place that is free now. */
   startIdentify(): Promise<void>;
@@ -99,7 +103,7 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
     const isVideo = module === 'movies' || module === 'tv';
     if (isVideo && !/^\d{1,9}$/.test(providerId)) throw new CodedError(400, 'invalid_request');
     const added = await fromProvider(async () => {
-      const video = { tmdbId: Number(providerId), newId };
+      const video = { tmdbId: Number(providerId), newId, hasFiles: true };
       const work = { providerId, newId, newCreatorId, hasFiles: true };
       switch (module) {
         case 'movies': {
@@ -196,8 +200,8 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
   async function matchTo(
     target: Target,
     { module, fileIds, episode }: MatchFilesRequest,
+    tags: ReadonlyMap<string, MusicFileTags | null>,
   ): Promise<MatchFilesResponse> {
-    const tags = await readTags(module, fileIds.map((id) => ({ id })));
     return db.transaction(async (tx) => {
       const locked = (await lockFiles(tx, fileIds)).filter(
         (file) => file.module === module && file.reason !== 'name_not_utf8',
@@ -239,6 +243,7 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
           };
         },
       );
+      if (target.addedTitleId !== null) await monitorAdded(tx, module, target.addedTitleId);
       return {
         ...{ titleId: target.id, title, fileIds: ids },
         withoutEpisode: [...outcomes.values()].filter(({ state }) => state === 'unidentified').length,
@@ -255,11 +260,12 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
           .from(libraryFiles)
           .where(and(isAnyOf(libraryFiles.id, request.fileIds), eq(libraryFiles.module, request.module)))
           .limit(1);
-        // Before a title is added for nothing.
+        // Both before a title is added for nothing.
         if (file === undefined) throw new CodedError(404, 'files_not_found');
+        const tags = await readTags(request.module, request.fileIds.map((id) => ({ id })));
         const target = await resolveTitle(request.module, request.title);
         try {
-          const answer = await matchTo(target, request);
+          const answer = await matchTo(target, request, tags);
           await deps.startIdentify();
           return answer;
         } catch (error) {
@@ -271,13 +277,21 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
     undo: (fileIds) =>
       alone(async () => {
         const kept = await db
-          .select({ id: libraryFiles.id, module: libraryFiles.module })
+          .select({
+            id: libraryFiles.id,
+            module: libraryFiles.module,
+            choice: libraryFiles.choice,
+          })
           .from(libraryFiles)
           .where(and(isAnyOf(libraryFiles.id, fileIds), or(eq(libraryFiles.state, 'identified'), eq(libraryFiles.state, 'unidentified'))));
         const [first] = kept;
         if (first === undefined) throw new CodedError(409, 'nothing_to_undo');
         const { module } = first;
-        const tags = await readTags(module, kept);
+        // The others are not linked again, so nobody needs to know their track.
+        const tags = await readTags(
+          module,
+          kept.filter(({ choice }) => parseChoice(choice)?.before?.state === 'identified'),
+        );
         await db.transaction(async (tx) => {
           const files = (await lockFiles(tx, fileIds)).flatMap((file) => {
             const { choice } = file;

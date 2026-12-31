@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { LIBRARY_FILE_CANDIDATES, LIBRARY_FILE_REASON } from '@mediarr/shared';
+import {
+  LIBRARY_FILE_CANDIDATES,
+  LIBRARY_FILE_REASON,
+  type LibraryFileCandidates,
+} from '@mediarr/shared';
 
 const EPISODE = z.object({ season: z.number().int(), episode: z.number().int() });
 
@@ -33,3 +37,7 @@ export type StoredChoice = z.infer<typeof STORED_CHOICE>;
 export function parseChoice(value: unknown): StoredChoice | null {
   return STORED_CHOICE.nullable().safeParse(value).data ?? null;
 }
+
+/** The guesses that are stored for a file; null for none, and for some that cannot be read. */
+export const parseCandidates = (value: unknown): LibraryFileCandidates | null =>
+  LIBRARY_FILE_CANDIDATES.nullable().safeParse(value).data ?? null;

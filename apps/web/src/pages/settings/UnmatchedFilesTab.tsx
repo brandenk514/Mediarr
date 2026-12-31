@@ -181,7 +181,8 @@ function Entries({ list, entries }: { list: UnmatchedList; entries: UnmatchedEnt
 
   return (
     <div className="space-y-4">
-      {entries.length >= MIN_TO_FILTER && (
+      {/* A filter that is set can still be cleared once few files are left. */}
+      {(entries.length >= MIN_TO_FILTER || filter !== '') && (
         <SearchField
           label={t('unmatched.filter')}
           value={filter}
