@@ -19,8 +19,7 @@ export const ADD_MEDIA_FOLDER = 'add-media-folder';
 const BUSY_POLL_MS = 2_000;
 const IDLE_POLL_MS = 30_000;
 
-export const isScanning = ({ status, progress }: LibraryScanDto) =>
-  progress !== null || status === 'running';
+export const isScanning = ({ progress }: LibraryScanDto) => progress !== null;
 
 export function useMediaFolders(enabled = true) {
   return useQuery({

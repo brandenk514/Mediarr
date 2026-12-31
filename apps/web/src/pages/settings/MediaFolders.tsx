@@ -192,10 +192,14 @@ function statusOf(t: TFunction, folder: RootFolderDto, scan: LibraryScanDto | un
   if (isOutOfReach(folder)) {
     return { tone: 'problem', text: t('settings.infrastructure.folders.status.outOfReach') } as const;
   }
-  if (scan === undefined) return null;
-  if (isScanning(scan)) {
+  if (scan !== undefined && isScanning(scan)) {
     return { tone: 'muted', text: t('settings.infrastructure.folders.status.scanning') } as const;
   }
+  // What the last scan found says nothing about a folder that may be gone by now.
+  if (folder.state === 'unknown') {
+    return { tone: 'muted', text: t('settings.infrastructure.folders.status.notChecked') } as const;
+  }
+  if (scan === undefined) return null;
   if (lossToConfirm(scan) !== null) {
     return {
       tone: 'attention',
@@ -232,7 +236,7 @@ function FolderRow({
 }) {
   const { t, i18n } = useTranslation();
   const status = statusOf(t, folder, scan);
-  const problem = folder.state === 'unknown' ? null : folderStateText(t, folder.state);
+  const problem = folderStateText(t, folder.state);
   return (
     <SettingsRow
       title={moduleLabel(t, folder.moduleId)}
@@ -240,7 +244,9 @@ function FolderRow({
         <>
           <code className="block text-ink wrap-anywhere">{folder.path}</code>
           {scan !== undefined && <p className="mt-0.5">{folderFactsText(t, scan, i18n.language)}</p>}
-          {problem !== null && <p className="mt-0.5 text-problem">{problem}</p>}
+          {problem !== null && (
+            <p className={`mt-0.5 ${folder.state === 'unknown' ? '' : 'text-problem'}`}>{problem}</p>
+          )}
         </>
       }
       status={status !== null && <RowStatus tone={status.tone}>{status.text}</RowStatus>}

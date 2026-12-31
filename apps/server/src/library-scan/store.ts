@@ -91,6 +91,8 @@ export interface LibraryScanStore {
   scans(rootFolderId?: string): Promise<LibraryScanRow[]>;
   begin(rootFolderId: string, startedAt: Date): Promise<void>;
   finish(rootFolderId: string, scan: FinishedScan): Promise<void>;
+  /** For a scan that still says `running` and is not: an admin stopped it. */
+  endCutOff(rootFolderId: string, finishedAt: Date): Promise<void>;
   /** The files that are not missing, by state, for each root folder that has any. */
   fileCounts(): Promise<Map<string, LibraryFileCounts>>;
   /** How many files of the root folder are not missing. */
@@ -227,6 +229,15 @@ export function createLibraryScanStore(db: MediarrDb): LibraryScanStore {
           ...counts,
         })
         .where(eq(libraryScans.rootFolderId, rootFolderId));
+    },
+
+    async endCutOff(rootFolderId, finishedAt) {
+      await db
+        .update(libraryScans)
+        .set({ status: 'stopped', reason: 'stopped_by_admin', finishedAt })
+        .where(
+          and(eq(libraryScans.rootFolderId, rootFolderId), eq(libraryScans.status, 'running')),
+        );
     },
 
     async fileCounts() {

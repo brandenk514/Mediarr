@@ -714,6 +714,18 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     );
   });
 
+  it('ends what is stored of a scan that was cut off, and nothing else (#645)', async () => {
+    await scan();
+    const [completed] = await test.store.scans();
+    await test.store.endCutOff(folder.id, new Date(clock));
+    expect(await test.store.scans()).toEqual([completed]);
+    await test.store.begin(folder.id, new Date(clock));
+    await test.store.endCutOff(folder.id, new Date(clock));
+    expect(await test.store.scans()).toMatchObject([
+      { status: 'stopped', reason: 'stopped_by_admin', completedAt: completed!.completedAt },
+    ]);
+  });
+
   it('notices that the root folder was edited or removed in the meantime', async () => {
     await many(2);
     await scan();

@@ -143,6 +143,25 @@ describe('the list', () => {
     else expect(screen.queryByText('Up to date')).toBeNull();
   });
 
+  it('does not call a folder up to date that could not be checked', async () => {
+    answers.set('GET /api/v1/root-folders', ok([folder({ state: 'unknown', checkedAt: null })]));
+    setScans(scan({}));
+    renderPage();
+    expect(await screen.findByText('Not checked')).toBeVisible();
+    expect(screen.getByText(/couldn’t check this folder yet/)).toBeVisible();
+    expect(screen.queryByText('Up to date')).toBeNull();
+  });
+
+  it('can scan again after a scan that was cut off', async () => {
+    const user = userEvent.setup();
+    answers.set('GET /api/v1/root-folders', ok([folder({})]));
+    setScans(scan({ status: 'stopped', reason: 'internal_error', finishedAt: null }));
+    renderPage();
+    expect(await screen.findByText(/The last scan failed/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Scan now: /media/tv' }));
+    expect(requests).toHaveLength(1);
+  });
+
   it('asks before it takes many files for gone', async () => {
     const user = userEvent.setup();
     setScans(
@@ -188,6 +207,45 @@ it('checks a folder that is out of reach again, and scans it once it is back', a
     address: 'POST /api/v1/library-scans',
     body: { rootFolderId: 'tv' },
   });
+});
+
+it('does not take a folder for back that could not be checked again', async () => {
+  const user = userEvent.setup();
+  const unknown = folder({ state: 'unknown', checkedAt: null });
+  answers.set('GET /api/v1/root-folders', ok([folder({ state: 'unresponsive' })]));
+  answers.set('POST /api/v1/root-folders/tv/check', ok(unknown));
+  renderPage();
+  const again = await screen.findByRole('button', { name: 'Check again: /media/tv' });
+  answers.set('GET /api/v1/root-folders', ok([unknown]));
+  await user.click(again);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t check this folder yet/);
+  expect(screen.getByText('Mediarr can’t reach /media/tv')).toBeVisible();
+  expect(requests.map(({ address }) => address)).toEqual(['POST /api/v1/root-folders/tv/check']);
+});
+
+it('does not check a path while it is being saved', async () => {
+  const user = userEvent.setup();
+  let finishSave!: () => void;
+  const saving = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  answers.set('POST /api/v1/root-folders', { status: 409, body: { error: 'path_conflict' } });
+  const answerAtOnce = fetch;
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST' && path === '/api/v1/root-folders') await saving;
+    return answerAtOnce(path, init);
+  });
+  renderPage(ADD_MEDIA_FOLDER);
+  const dialog = within(await screen.findByRole('dialog', { name: 'Add media folder' }));
+  await user.type(dialog.getByLabelText('Path'), '/media/x');
+  await user.click(dialog.getByRole('button', { name: 'Add media folder' }));
+  const check = dialog.getByRole('button', { name: 'Check folder' });
+  expect(check).toHaveAttribute('aria-disabled', 'true');
+  await user.click(check);
+  finishSave();
+  // The save still says how it went.
+  expect(await dialog.findByText(/has this path already/)).toBeVisible();
+  expect(requests.map(({ address }) => address)).toEqual(['POST /api/v1/root-folders']);
 });
 
 it('checks a path before it is saved, from Home’s "Add a media folder"', async () => {

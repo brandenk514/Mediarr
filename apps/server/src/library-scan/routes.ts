@@ -34,11 +34,18 @@ function toDto(
   scan: LibraryScanRow | undefined,
   now: Pick<LibraryScanDto, 'waiting' | 'progress' | 'files'>,
 ): LibraryScanDto {
+  // The row of a scan that was cut off, such as by a database that went away,
+  // still says `running`. Only `progress` knows whether one is.
+  const isCutOff = scan?.status === 'running' && now.progress === null;
   return {
     rootFolderId: folder.id,
     moduleId: folder.moduleId,
-    status: scan?.status ?? null,
-    reason: scan?.reason ? LIBRARY_SCAN_REASON.parse(scan.reason) : null,
+    status: isCutOff ? 'stopped' : (scan?.status ?? null),
+    reason: isCutOff
+      ? 'internal_error'
+      : scan?.reason
+        ? LIBRARY_SCAN_REASON.parse(scan.reason)
+        : null,
     startedAt: scan?.startedAt.toISOString() ?? null,
     finishedAt: scan?.finishedAt?.toISOString() ?? null,
     completedAt: scan?.completedAt?.toISOString() ?? null,
@@ -61,20 +68,22 @@ export function libraryScanRoutes(deps: LibraryScanRouteDeps): Router {
 
   router.get('/', async (_req, res, next) => {
     try {
+      const before = deps.control.running();
       const [folders, scans, files, waiting] = await Promise.all([
         deps.rootFolderStore.list(),
         deps.store.scans(),
         deps.store.fileCounts(),
         deps.control.waiting(),
       ]);
-      const running = deps.control.running();
+      // A scan may start or end while the rows are read.
+      const running = [before, deps.control.running()];
       const byFolder = new Map(scans.map((scan) => [scan.rootFolderId, scan]));
       res.json(
         LIBRARY_SCAN_LIST_RESPONSE.parse({
           scans: folders.map((folder) =>
             toDto(folder, byFolder.get(folder.id), {
               waiting: waiting.has(folder.id),
-              progress: running?.rootFolderId === folder.id ? running.progress : null,
+              progress: running.findLast((scan) => scan?.rootFolderId === folder.id)?.progress ?? null,
               files: files.get(folder.id) ?? NO_FILES,
             }),
           ),
@@ -145,7 +154,8 @@ export function libraryScanRoutes(deps: LibraryScanRouteDeps): Router {
   });
 
   // Ends a scan that is running or waiting (#645). It ends a moment later, and
-  // no file is marked as missing.
+  // no file is marked as missing, unless it was doing that already: then it
+  // completes, and only its `reason` tells.
   router.post('/:rootFolderId/stop', async (req, res, next) => {
     try {
       const id = ID_SCHEMA.safeParse(req.params.rootFolderId);

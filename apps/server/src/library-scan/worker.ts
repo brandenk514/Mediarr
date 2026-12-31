@@ -77,6 +77,7 @@ export async function startLibraryScans({
     forgetNext: async (id) => {
       await redis.del(queue.toKey(`dn:${id}`));
     },
+    endCutOff: (rootFolderId) => store.endCutOff(rootFolderId, new Date()),
   });
   const rootFolders = createRootFolderStore(db);
   const worker = createWorker(

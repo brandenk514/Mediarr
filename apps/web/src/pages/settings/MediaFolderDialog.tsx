@@ -52,6 +52,8 @@ export function MediaFolderDialog({
     onSuccess: () => void refreshMediaFolders(queryClient),
   });
   const isBusy = save.isPending || remove.isPending;
+  // Checking clears what the others said, which must not happen before they are done.
+  const canCheck = !isBusy && !check.isPending && path.trim() !== '';
   const failure = save.error ?? remove.error ?? check.error;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -128,9 +130,9 @@ export function MediaFolderDialog({
               {initial === null ? t('settings.infrastructure.folders.add') : t('settings.save')}
             </Button>
             <Button
-              aria-disabled={check.isPending || path.trim() === ''}
+              aria-disabled={!canCheck}
               onClick={() => {
-                if (check.isPending || path.trim() === '') return;
+                if (!canCheck) return;
                 save.reset();
                 remove.reset();
                 check.mutate();

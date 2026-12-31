@@ -28,11 +28,16 @@ export function ActivityScans() {
   const folders = useMediaFolders();
   const groupRef = useRef<HTMLDivElement>(null);
   const giveFocusBack = useRef<ReturnType<typeof watchFocus> | null>(null);
-  /** The folder whose scan was told to stop, until it has. */
-  const [stopping, setStopping] = useState<string | null>(null);
+  /** The scan that was told to stop, as it was then, until it has ended. */
+  const [stopping, setStopping] = useState<LibraryScanDto | null>(null);
+  /** How the last one that was told to stop ended: it may have been done just before. */
+  const [outcome, setOutcome] = useState<'stopped' | 'ended' | null>(null);
   const stop = useMutation({
     mutationFn: ({ rootFolderId }: LibraryScanDto) => api.stopLibraryScan(rootFolderId),
-    onMutate: ({ rootFolderId }) => setStopping(rootFolderId),
+    onMutate: (scan) => {
+      setStopping(scan);
+      setOutcome(null);
+    },
     onError: () => setStopping(null),
     onSettled: () => refreshMediaFolders(queryClient),
   });
@@ -48,14 +53,17 @@ export function ActivityScans() {
   if (
     stop.isSuccess &&
     stopping !== null &&
-    !active.some(({ rootFolderId }) => rootFolderId === stopping)
+    !active.some(({ rootFolderId }) => rootFolderId === stopping.rootFolderId)
   ) {
+    const now = all.find(({ rootFolderId }) => rootFolderId === stopping.rootFolderId);
+    // One that only waited leaves no trace, unless it started in the meantime.
+    const hasRun = isScanning(stopping) || now?.startedAt !== stopping.startedAt;
+    setOutcome(!hasRun || now?.reason === 'stopped_by_admin' ? 'stopped' : 'ended');
     setStopping(null);
   }
-  const isStopped = stop.isSuccess && stopping === null;
   useEffect(() => {
-    if (isStopped) void giveFocusBack.current?.(() => groupRef.current);
-  }, [isStopped]);
+    if (outcome !== null) void giveFocusBack.current?.(() => groupRef.current);
+  }, [outcome]);
   if (active.length === 0 && stop.isIdle) return null;
 
   return (
@@ -64,10 +72,15 @@ export function ActivityScans() {
         {stop.isError && (
           <ErrorMessage className="text-[15px]">{folderErrorText(t, stop.error)}</ErrorMessage>
         )}
-        {isStopped && (
+        {outcome === 'stopped' && (
           <SuccessMessage className="text-[15px]">
             {t('settings.activity.scans.stopped')}
           </SuccessMessage>
+        )}
+        {outcome === 'ended' && (
+          <p role="status" className="text-[15px] text-ink-soft">
+            {t('settings.activity.scans.ended')}
+          </p>
         )}
         {active.length > 0 && (
           <RowList>
@@ -75,7 +88,7 @@ export function ActivityScans() {
               const module = moduleLabel(t, scan.moduleId);
               const path = hasTwin(scan) ? pathOf(scan.rootFolderId) : undefined;
               const { progress } = scan;
-              const isStopping = stopping === scan.rootFolderId;
+              const isStopping = stopping?.rootFolderId === scan.rootFolderId;
               return (
                 <ListRow
                   key={scan.rootFolderId}

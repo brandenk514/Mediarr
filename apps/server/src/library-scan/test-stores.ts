@@ -70,6 +70,11 @@ export function createMemoryStore(): TestStore {
         completedAt: reason === null ? finishedAt : scan.completedAt,
       });
     },
+    async endCutOff(id, finishedAt) {
+      const scan = scans.get(id);
+      if (scan?.status !== 'running') return;
+      Object.assign(scan, { status: 'stopped', reason: 'stopped_by_admin', finishedAt });
+    },
     async fileCounts() {
       const counts = new Map<string, LibraryFileCounts>();
       for (const file of sorted()) {

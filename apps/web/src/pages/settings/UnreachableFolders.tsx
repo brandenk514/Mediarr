@@ -1,5 +1,6 @@
 // The media folders the server cannot use right now, at the top of
 // Infrastructure like an indexer that does not answer (#645).
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { RootFolderDto } from '@mediarr/shared';
@@ -17,9 +18,16 @@ import {
 
 export function UnreachableFolders() {
   const folders = useMediaFolders();
-  return (folders.data ?? [])
-    .filter(isOutOfReach)
-    .map((folder) => <UnreachableFolder key={folder.id} folder={folder} />);
+  const [away, setAway] = useState<readonly string[]>([]);
+  // Others that hang can keep the server from checking a folder again. That is
+  // no sign that it is back.
+  const shown = (folders.data ?? []).filter(
+    (folder) => isOutOfReach(folder) || (folder.state === 'unknown' && away.includes(folder.id)),
+  );
+  if (shown.length !== away.length || shown.some(({ id }) => !away.includes(id))) {
+    setAway(shown.map(({ id }) => id));
+  }
+  return shown.map((folder) => <UnreachableFolder key={folder.id} folder={folder} />);
 }
 
 function UnreachableFolder({ folder }: { folder: RootFolderDto }) {
@@ -29,7 +37,7 @@ function UnreachableFolder({ folder }: { folder: RootFolderDto }) {
     mutationFn: async () => {
       const now = await api.checkRootFolder(folder.id);
       // What changed while it was away; a scan would stop if it still were.
-      if (!isOutOfReach(now)) await api.startLibraryScan({ rootFolderId: folder.id });
+      if (!isOutOfReach(now) && now.state !== 'unknown') await api.startLibraryScan({ rootFolderId: folder.id });
       return now;
     },
     onSettled: () => refreshMediaFolders(queryClient),

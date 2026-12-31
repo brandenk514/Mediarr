@@ -93,6 +93,7 @@ describe('library scan control (#645)', () => {
   function setup(jobs: Array<{ data: unknown; remove?: () => Promise<unknown> }> = []) {
     const removed: unknown[] = [];
     const forgetNext = vi.fn(async (_id: string) => {});
+    const endCutOff = vi.fn(async (_rootFolderId: string) => {});
     const control = createLibraryScanControl({
       waiting: async () =>
         jobs.map(({ data, remove }) => ({
@@ -100,8 +101,9 @@ describe('library scan control (#645)', () => {
           remove: remove ?? (async () => removed.push(data)),
         })),
       forgetNext,
+      endCutOff,
     });
-    return { control, removed, forgetNext };
+    return { control, removed, forgetNext, endCutOff };
   }
 
   /** Runs until it is stopped, and answers why it was. */
@@ -139,7 +141,7 @@ describe('library scan control (#645)', () => {
 
   it('takes a waiting scan out of the queue, and leaves the others', async () => {
     const mine = { rootFolderId: 'a' };
-    const { control, removed } = setup([
+    const { control, removed, endCutOff } = setup([
       // The scheduled sweep.
       { data: {} },
       { data: mine },
@@ -149,6 +151,17 @@ describe('library scan control (#645)', () => {
     expect(await control.waiting()).toEqual(new Set(['a', 'b']));
     expect(await control.stop('a')).toBe(true);
     expect(removed).toEqual([mine]);
+    // It may be one that a restart had cut off and added again.
+    expect(endCutOff.mock.calls).toEqual([['a']]);
+  });
+
+  it('leaves the end of a running scan to the scan', async () => {
+    const { control, endCutOff } = setup([{ data: { rootFolderId: 'a', confirmedMissing: 3 } }]);
+    const run = control.track({ rootFolderId: 'a' }, untilStopped);
+    expect(await control.stop('a')).toBe(true);
+    await run;
+    expect(await control.stop('c')).toBe(false);
+    expect(endCutOff).not.toHaveBeenCalled();
   });
 
   it('stops a scan that starts while it is taken out of the queue', async () => {

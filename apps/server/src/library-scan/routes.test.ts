@@ -101,6 +101,28 @@ describe('library scan routes', () => {
     ]);
   });
 
+  it('does not call a scan running that was cut off (#645)', async () => {
+    const running = { ...STOPPED, status: 'running' as const, reason: null, missing: 0 };
+    const { call } = await mount([running, { ...running, rootFolderId: MUSIC }]);
+    const { body } = await call('GET', '/');
+    expect((body as { scans: unknown[] }).scans).toMatchObject([
+      { status: 'stopped', reason: 'internal_error', progress: null },
+      { status: null },
+      { status: 'running', reason: null, progress: { checked: 25, total: 41 } },
+    ]);
+  });
+
+  it('knows a scan that starts while the rows are read (#645)', async () => {
+    const running = { ...STOPPED, status: 'running' as const, reason: null };
+    const { call, control } = await mount([running]);
+    const progress = { checked: 1, total: 2 };
+    vi.spyOn(control, 'running')
+      .mockReturnValueOnce(null as never)
+      .mockReturnValueOnce({ rootFolderId: TV, progress });
+    const { body } = await call('GET', '/');
+    expect((body as { scans: unknown[] }).scans[0]).toMatchObject({ status: 'running', progress });
+  });
+
   it('stops a scan, and says when there is none (#645)', async () => {
     const { call, control } = await mount();
     expect((await call('POST', `/${MUSIC}/stop`)).status).toBe(202);

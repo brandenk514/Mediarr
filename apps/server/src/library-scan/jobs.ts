@@ -122,6 +122,8 @@ export interface LibraryScanControlQueue {
   waiting(): Promise<WaitingScan[]>;
   /** Forgets the request that would start again once the running one ends. */
   forgetNext(deduplicationId: string): Promise<void>;
+  /** Ends what is stored of a scan that was cut off, or the next start would run it again. */
+  endCutOff(rootFolderId: string): Promise<void>;
 }
 
 /** What is going on with the scans of whole root folders, and ending them (issue #645). */
@@ -199,6 +201,8 @@ export function createLibraryScanControl(queue: LibraryScanControlQueue): Librar
         await queue.forgetNext(scanIdOf(request));
         stop.abort(STOPPED_BY_ADMIN);
         stopped = true;
+      } else if (stopped) {
+        await queue.endCutOff(rootFolderId);
       }
       return stopped;
     },

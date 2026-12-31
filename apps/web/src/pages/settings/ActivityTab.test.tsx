@@ -446,6 +446,32 @@ describe('running scans', () => {
     expect(screen.queryByText('Checked 40 of 120 files')).toBeNull();
   });
 
+  it.each([
+    [
+      'says when it had ended just before',
+      { progress: { checked: 119, total: 120 }, status: 'running', startedAt: '2026-12-01T12:00:00.000Z' },
+      { startedAt: '2026-12-01T12:00:00.000Z' },
+      /ended before it could be stopped/,
+    ],
+    ['takes a waiting one off the list', { waiting: true }, {}, /The scan is stopped/],
+    [
+      'says when a waiting one ran after all',
+      { waiting: true },
+      { startedAt: '2026-12-01T12:00:00.000Z' },
+      /ended before it could be stopped/,
+    ],
+  ] as const)('%s', async (_name, before, after, message) => {
+    const user = userEvent.setup();
+    answers.set('GET /api/v1/library-scans', ok({ scans: [scanOf(before)] }));
+    answers.set('POST /api/v1/library-scans/rf-1/stop', { status: 202, body: {} });
+    renderTab();
+    const stop = await screen.findByRole('button', { name: 'Stop scanning TV' });
+    answers.set('GET /api/v1/library-scans', ok({ scans: [scanOf(after)] }));
+    await user.click(stop);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getAllByText(/ended before|is stopped/)).toHaveLength(1);
+  });
+
   it('is not there without one', async () => {
     renderTab();
     await screen.findByRole('button', { name: 'Scan folders: TV' });

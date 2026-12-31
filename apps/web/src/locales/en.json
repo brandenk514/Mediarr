@@ -1087,6 +1087,7 @@
         "title": "Library jobs"
       },
       "scans": {
+        "ended": "The scan ended before it could be stopped.",
         "progress": "Scanning {{module}}",
         "stop": "Stop",
         "stopNamed": "Stop scanning {{name}}",
@@ -1420,6 +1421,7 @@
         "status": {
           "matching_one": "Looking up {{count, number}}",
           "matching_other": "Looking up {{count, number}}",
+          "notChecked": "Not checked",
           "outOfReach": "Can’t reach it",
           "scanning": "Scanning",
           "unmatched_one": "{{count, number}} unmatched",
