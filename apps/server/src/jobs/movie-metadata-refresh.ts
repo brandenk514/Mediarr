@@ -34,6 +34,8 @@ export async function runMovieMetadataRefreshJob(
   store: MovieRefreshStore,
   provider: MovieMetadataProvider | null,
   settings: MovieSettingsStore,
+  /** `withoutDetails`: only the movies that a scan has just found. */
+  data?: { withoutDetails?: boolean },
 ): Promise<MovieMetadataRefreshRunResult> {
   if (provider === null) {
     return { status: 'provider_not_configured' };
@@ -41,6 +43,9 @@ export async function runMovieMetadataRefreshJob(
   const { releaseDateCountry } = await settings.getSettings();
   return {
     status: 'refreshed',
-    summary: await runMovieMetadataRefresh(store, provider, { releaseDateCountry }),
+    summary: await runMovieMetadataRefresh(store, provider, {
+      releaseDateCountry,
+      withoutDetails: data?.withoutDetails === true,
+    }),
   };
 }

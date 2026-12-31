@@ -48,7 +48,7 @@ export interface MusicRefreshStore {
    * daily scope until that year is over (#596 review). The albums with an
    * older date wait for the full sweep.
    */
-  listAlbumsWithReleaseGroup(cutoffDay?: string): Promise<MusicRefreshRow[]>;
+  listAlbumsWithReleaseGroup(cutoffDay?: string, addedSince?: Date): Promise<MusicRefreshRow[]>;
   /**
    * Writes the release date fetched for `releaseGroupId`. False — without
    * writing — when the album no longer carries that id: a re-match during
@@ -65,7 +65,7 @@ export interface MusicRefreshStore {
    * albums identification filled from tags and MusicBrainz has not keyed
    * yet. The backfill takes a daily run's share from it.
    */
-  listAlbumsWithoutReleaseGroup(): Promise<MusicUnmatchedAlbumRow[]>;
+  listAlbumsWithoutReleaseGroup(addedSince?: Date): Promise<MusicUnmatchedAlbumRow[]>;
   /**
    * Gives an album its release-group id, only when it carries none and no
    * other album holds it (#642's conflict guard, the artist form of it):
@@ -78,7 +78,7 @@ export interface MusicRefreshStore {
 
 export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
   return {
-    async listAlbumsWithReleaseGroup(cutoffDay) {
+    async listAlbumsWithReleaseGroup(cutoffDay, addedSince) {
       // or()/isNull() are typed undefined-only-when-empty, so the array
       // carries that: and() drops the undefined when there is no cutoff.
       const conditions: Array<SQL | undefined> = [isNotNull(schema.musicAlbums.releaseGroupId)];
@@ -100,6 +100,9 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
         conditions.push(
           or(isNull(schema.musicAlbums.firstReleaseDate), gte(periodEnd, cutoffDay)),
         );
+      }
+      if (addedSince !== undefined) {
+        conditions.push(gte(schema.musicAlbums.createdAt, addedSince));
       }
       const rows = await db
         .select({
@@ -131,7 +134,7 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
       return updated !== undefined;
     },
 
-    async listAlbumsWithoutReleaseGroup() {
+    async listAlbumsWithoutReleaseGroup(addedSince) {
       return db
         .select({
           id: schema.musicAlbums.id,
@@ -144,7 +147,12 @@ export function createMusicRefreshStore(db: MediarrDb): MusicRefreshStore {
           schema.musicArtists,
           eq(schema.musicAlbums.artistId, schema.musicArtists.id),
         )
-        .where(isNull(schema.musicAlbums.releaseGroupId))
+        .where(
+          and(
+            isNull(schema.musicAlbums.releaseGroupId),
+            addedSince && gte(schema.musicAlbums.createdAt, addedSince),
+          ),
+        )
         .orderBy(schema.musicAlbums.title);
     },
 

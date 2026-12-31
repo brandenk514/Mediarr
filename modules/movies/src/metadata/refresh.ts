@@ -64,6 +64,8 @@ export interface MovieMetadataRefreshOptions {
    * applies to the next refresh without a restart.
    */
   releaseDateCountry?: string;
+  /** Only the movies that have no details yet: a scan has just found them. */
+  withoutDetails?: boolean;
 }
 
 export interface MovieMetadataRefreshSummary {
@@ -110,7 +112,9 @@ export async function runMovieMetadataRefresh(
     moviesCollectionLinked: 0,
   };
 
-  const movies = await store.listIdentifiedMovies();
+  const movies = await store.listIdentifiedMovies({
+    withoutDetails: options.withoutDetails ?? false,
+  });
   for (const movie of movies) {
     summary.moviesScanned += 1;
     try {

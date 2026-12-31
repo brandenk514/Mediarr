@@ -85,11 +85,29 @@ export function refreshCutoffDay(job: { data?: unknown }): string | undefined {
   return data?.daily === true ? dailyCutoffDay(new Date()) : undefined;
 }
 
+/**
+ * How far back a run after a library scan looks for new albums. The daily run
+ * takes those that are older, and a fixed time needs no record of which scan
+ * found which album.
+ */
+const ADDED_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** From when on a run after a library scan takes albums; undefined for the other runs. */
+export function refreshAddedSince(job: { data?: unknown }, now = new Date()): Date | undefined {
+  const data = job.data as { added?: boolean } | null | undefined;
+  return data?.added === true ? new Date(now.getTime() - ADDED_WINDOW_MS) : undefined;
+}
+
 /** Enqueues a music/books metadata-refresh job and returns the job id. */
 export type MetadataRefreshEnqueue = (
   jobName: JobName,
   data: unknown,
-  opts?: { jobId?: string; removeOnComplete?: boolean; removeOnFail?: boolean },
+  opts?: {
+    jobId?: string;
+    deduplication?: { id: string; keepLastIfActive: boolean };
+    removeOnComplete?: boolean;
+    removeOnFail?: boolean;
+  },
 ) => Promise<string>;
 
 export interface MetadataRefresh {
@@ -113,6 +131,7 @@ export async function startMetadataRefresh({
   connection,
   musicMetadataProvider,
   booksMetadataProvider,
+  onAlbumsMatched,
   logger,
 }: {
   db: MediarrDb;
@@ -120,6 +139,8 @@ export async function startMetadataRefresh({
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   musicMetadataProvider: MusicMetadataProvider;
   booksMetadataProvider: BooksMetadataProvider;
+  /** After albums got their release group: their covers can be asked for now (#644). */
+  onAlbumsMatched: () => Promise<void>;
   logger: Logger;
 }): Promise<MetadataRefresh> {
   const queue = createQueue(connection, METADATA_REFRESH_QUEUE_NAME);
@@ -128,22 +149,28 @@ export async function startMetadataRefresh({
   // provider did not answer gets one more attempt RETRY_MS later (#596
   // review). A run starting for that job supersedes its pending retry —
   // the identify job's rule (#687), the metadata-refresh form of it.
-  const retryTimers = new Map<JobName, NodeJS.Timeout>();
+  // The runs after a library scan have one apart: they ask for a few albums,
+  // and must not take the place of a daily run that waits for its retry.
+  const retryTimers = new Map<string, NodeJS.Timeout>();
+  const retryKeyOf = (jobName: JobName, data: unknown) =>
+    refreshAddedSince({ data }) === undefined ? jobName : `${jobName}:added`;
 
-  function cancelRetry(jobName: JobName): void {
-    const pending = retryTimers.get(jobName);
+  function cancelRetry(jobName: JobName, data: unknown): void {
+    const key = retryKeyOf(jobName, data);
+    const pending = retryTimers.get(key);
     if (pending !== undefined) {
       clearTimeout(pending);
-      retryTimers.delete(jobName);
+      retryTimers.delete(key);
     }
   }
 
   function scheduleRetry(jobName: JobName, data: unknown): void {
-    cancelRetry(jobName);
+    cancelRetry(jobName, data);
+    const key = retryKeyOf(jobName, data);
     retryTimers.set(
-      jobName,
+      key,
       setTimeout(() => {
-        retryTimers.delete(jobName);
+        retryTimers.delete(key);
         void queue
           .add(jobName, data, { removeOnComplete: true, removeOnFail: true })
           .catch((error) => {
@@ -160,7 +187,7 @@ export async function startMetadataRefresh({
     connection,
     {
       [JOB_NAMES.musicMetadataRefresh]: async (job) => {
-        cancelRetry(JOB_NAMES.musicMetadataRefresh);
+        cancelRetry(JOB_NAMES.musicMetadataRefresh, job.data);
         const musicStore = createMusicRefreshStore(db);
         // The ids that follow (#642): the albums identification filled from
         // tags get their release groups here — one search per album, clear
@@ -169,17 +196,20 @@ export async function startMetadataRefresh({
         // for every matched album, the newly matched ones included).
         // The daily run takes only its share of them (#714 review).
         const isDaily = refreshCutoffDay(job) !== undefined;
+        const addedSince = refreshAddedSince(job);
         const backfill = await runMusicReleaseGroupBackfill(musicStore, musicMetadataProvider, {
           signal: shutdown.signal,
           day: isDaily ? new Date() : undefined,
+          addedSince,
         });
         logger.info(backfill, 'Music release-group backfill completed');
+        if (backfill.albumsMatched > 0 && !shutdown.signal.aborted) await onAlbumsMatched();
         const summary = await runMusicMetadataRefresh(
           musicStore,
           musicMetadataProvider,
           // The shutdown signal stops the sweep between two albums (#596
           // review); the daily scope asks only for recent or future dates.
-          { signal: shutdown.signal, cutoffDay: refreshCutoffDay(job) },
+          { signal: shutdown.signal, cutoffDay: refreshCutoffDay(job), addedSince },
         );
         logger.info(summary, 'Music metadata refresh completed');
         // A provider-down early end waits ten minutes, not a day (#596
@@ -191,7 +221,7 @@ export async function startMetadataRefresh({
         }
       },
       [JOB_NAMES.booksMetadataRefresh]: async (job) => {
-        cancelRetry(JOB_NAMES.booksMetadataRefresh);
+        cancelRetry(JOB_NAMES.booksMetadataRefresh, job.data);
         const summary = await runBooksMetadataRefresh(
           createBooksRefreshStore(db),
           booksMetadataProvider,

@@ -111,6 +111,8 @@ export interface LibraryIdentifyDeps {
   ) => Promise<MusicIdentifyOutcome>;
   /** Gives movies that lost their file another version that is still there. */
   promoteVersions: () => Promise<number>;
+  /** After the last file of a module that this run gets to. */
+  onModuleDone: (module: MatchedModule) => Promise<void>;
   readNfo: ReadNfo;
   readBook: ReadBook;
   readMusic: ReadMusic;
@@ -141,6 +143,7 @@ export async function runLibraryIdentify({
   bookIdentify,
   musicIdentify,
   promoteVersions,
+  onModuleDone,
   readNfo,
   readBook,
   readMusic,
@@ -326,6 +329,7 @@ export async function runLibraryIdentify({
         signal.throwIfAborted();
         await identifyOne(file, { canComeBack: false });
       }
+      await onModuleDone(module);
       if (endedReason !== null) break;
     }
     if (endedReason === null) {

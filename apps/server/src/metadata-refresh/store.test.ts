@@ -13,6 +13,7 @@ import {
   runBooksMetadataRefresh,
   type BooksMetadataProvider,
 } from '@mediarr/module-books';
+import { createMovieRefreshStore } from '@mediarr/module-movies';
 import { createMusicRefreshStore } from '@mediarr/module-music';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 
@@ -309,5 +310,54 @@ describe.skipIf(databaseUrl === undefined)('the daily scope in Postgres (#596 re
     // month's last day.
     const atMonthEnd = await store.listBooksWithoutEditions('2027-03-31');
     expect(atMonthEnd.map((row) => row.id)).toContain(tracked!.id);
+  });
+});
+
+describe.skipIf(databaseUrl === undefined)('the refresh after a library scan in Postgres', () => {
+  let database: Awaited<ReturnType<typeof openTestDatabase>>;
+  beforeAll(async () => {
+    database = await openTestDatabase(databaseUrl!);
+  }, 60_000);
+  afterAll(() => database?.close());
+
+  it('takes only the movies that have an id and no details at all', async () => {
+    const { db } = database;
+    await db.insert(schema.movies).values([
+      { title: 'New', tmdbId: 1 },
+      { title: 'Described', tmdbId: 2, overview: 'Text' },
+      { title: 'Has a poster', tmdbId: 3, posterUrl: 'https://image.example/a.jpg' },
+      { title: 'Has a backdrop', tmdbId: 4, backdropPath: '/a.jpg' },
+      { title: 'Unknown to TMDB' },
+    ]);
+    const store = createMovieRefreshStore(db);
+    const idsOf = async (options?: { withoutDetails?: boolean }) =>
+      (await store.listIdentifiedMovies(options)).map(({ tmdbId }) => tmdbId).sort();
+    expect(await idsOf({ withoutDetails: true })).toEqual([1]);
+    expect(await idsOf()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('takes only the albums that are new', async () => {
+    const { db } = database;
+    const [artist] = await db.insert(schema.musicArtists).values({ name: 'Artist' }).returning();
+    const old = new Date('2026-01-01T00:00:00.000Z');
+    const album = { artistId: artist!.id };
+    await db.insert(schema.musicAlbums).values([
+      { ...album, title: 'Old', createdAt: old },
+      { ...album, title: 'New' },
+      { ...album, title: 'Old with id', releaseGroupId: 'old-group', createdAt: old },
+      { ...album, title: 'New with id', releaseGroupId: 'new-group' },
+    ]);
+    const store = createMusicRefreshStore(db);
+    const since = new Date('2026-06-01T00:00:00.000Z');
+    const titles = async (addedSince?: Date) =>
+      (await store.listAlbumsWithoutReleaseGroup(addedSince)).map(({ title }) => title);
+    const groups = async (addedSince?: Date) =>
+      (await store.listAlbumsWithReleaseGroup(undefined, addedSince)).map(
+        ({ releaseGroupId }) => releaseGroupId,
+      );
+    expect(await titles(since)).toEqual(['New']);
+    expect(await titles()).toEqual(['New', 'Old']);
+    expect(await groups(since)).toEqual(['new-group']);
+    expect(await groups()).toEqual(['new-group', 'old-group']);
   });
 });

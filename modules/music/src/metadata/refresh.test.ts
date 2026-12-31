@@ -247,14 +247,14 @@ describe("runMusicMetadataRefresh — the review's run-shape rules (#596)", () =
       cutoffDay: '2026-12-01',
     });
 
-    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith('2026-12-01');
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith('2026-12-01', undefined);
   });
 
   it('asks for every album when there is no cutoff — the full sweep', async () => {
     const store = fakeStore();
     await runMusicMetadataRefresh(store, fakeProvider(async () => meta()));
 
-    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith(undefined);
+    expect(store.listAlbumsWithReleaseGroup).toHaveBeenCalledWith(undefined, undefined);
   });
 
   it('stops the run after three provider-down answers in a row, skipping the rest', async () => {

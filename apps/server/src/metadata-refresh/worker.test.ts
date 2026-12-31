@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dailyCutoffDay, refreshCutoffDay } from './worker.js';
+import { dailyCutoffDay, refreshAddedSince, refreshCutoffDay } from './worker.js';
 
 describe('dailyCutoffDay (#596 review — the daily scope)', () => {
   it('is the day two weeks before the evaluation day', () => {
@@ -29,5 +29,17 @@ describe('refreshCutoffDay (#596 review — the daily run vs the manual one)', (
     expect(refreshCutoffDay({ data: {} })).toBeUndefined();
     expect(refreshCutoffDay({ data: { daily: false } })).toBeUndefined();
     expect(refreshCutoffDay({})).toBeUndefined();
+  });
+});
+describe('refreshAddedSince — the run after a library scan', () => {
+  it('takes the albums of the last day, and leaves the other runs as they were', () => {
+    const now = new Date('2026-12-31T12:00:00.000Z');
+    expect(refreshAddedSince({ data: { added: true } }, now)).toEqual(
+      new Date('2026-12-30T12:00:00.000Z'),
+    );
+    expect(refreshCutoffDay({ data: { added: true } })).toBeUndefined();
+    expect(refreshAddedSince({ data: { daily: true } }, now)).toBeUndefined();
+    expect(refreshAddedSince({ data: {} }, now)).toBeUndefined();
+    expect(refreshAddedSince({}, now)).toBeUndefined();
   });
 });

@@ -114,6 +114,18 @@ describe('runMovieMetadataRefreshJob', () => {
     });
   });
 
+  it('asks only for movies without details after a scan, and for all of them otherwise', async () => {
+    const store = fakeStore();
+    await runMovieMetadataRefreshJob(store, fakeProvider(), fakeSettings(), {
+      withoutDetails: true,
+    });
+    await runMovieMetadataRefreshJob(store, fakeProvider(), fakeSettings(), {});
+    expect(vi.mocked(store.listIdentifiedMovies).mock.calls).toEqual([
+      [{ withoutDetails: true }],
+      [{ withoutDetails: false }],
+    ]);
+  });
+
   it('fails loudly when the stored country is corrupted (#519)', async () => {
     // A corrupted setting is data corruption, not user error — the job
     // must not silently fall back to a default and store the wrong dates.
