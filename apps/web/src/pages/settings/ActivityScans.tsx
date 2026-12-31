@@ -84,7 +84,7 @@ export function ActivityScans() {
                     <>
                       {path !== undefined && <code className="block text-sm">{path}</code>}
                       {progress?.total != null && (
-                        <div className="my-2 w-[min(26rem,70vw)]">
+                        <div className="my-2 w-104 max-w-full">
                           <ProgressBar
                             label={t('settings.activity.scans.progress', { module })}
                             // The files that are new come on top, so it never claims to be done.
