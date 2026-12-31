@@ -90,6 +90,7 @@ export {
 export {
   createTvCalendarStore,
   parseEpisodeQuality,
+  seriesArtworkUrls,
   toCalendarEpisodeDto,
   tvMissingEpisodes,
   tvTrackedEpisodes,

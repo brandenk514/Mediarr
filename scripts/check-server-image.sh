@@ -31,6 +31,10 @@ ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=3:s=1280x720 -f lavfi -i s
   -vf format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc \
   -c:v libx265 -x265-params log-level=none -c:a eac3 hdr.mkv
 ffmpeg -nostdin -loglevel error -f lavfi -i sine=d=1 -metadata title=Song -metadata track=3/12 song.flac
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=s=900x900 -frames:v 1 cover.png
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=s=900x900 -frames:v 1 -c:v libwebp cover.webp
+ffmpeg -nostdin -loglevel error -f lavfi -i sine=d=1 -i cover.png -map 0 -map 1 -c:v copy \
+  -disposition:v attached_pic covered.mp3
 printf '1\n00:00:02,000 --> 00:00:04,000\nHello\n\n2\n00:04:50,000 --> 00:04:52,000\nBye\n' > text.srt
 ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=d=300:s=160x120:r=5 -i text.srt \
   -c:v libx264 -preset ultrafast -g 25 -c:s srt subtitles.mkv
@@ -40,7 +44,9 @@ head -c 4096 /dev/urandom > damaged.mkv
 
 cat > check.mjs <<'JS'
 import assert from 'node:assert/strict';
-import { mkdtemp, open, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, stat, writeFile } from 'node:fs/promises';
+import { createArtworkCache } from '/app/apps/server/dist/artwork/cache.js';
+import { fromMusicFile, fromPictureFile } from '/app/apps/server/dist/artwork/pictures.js';
 import { createProbe } from '/app/apps/server/dist/library-details/ffprobe.js';
 import { createConversions } from '/app/apps/server/dist/playback/conversions.js';
 import { createSubtitleReader } from '/app/apps/server/dist/playback/subtitles.js';
@@ -133,6 +139,20 @@ assert.deepEqual(found, {
   untilMs: 90_000,
 });
 console.log('Subtitles are read a piece at a time');
+
+// Covers (#644), in the folder that compose mounts a volume on.
+const covers = createArtworkCache(process.env.ARTWORK_DIR ?? '/var/lib/mediarr/artwork');
+await covers.prepare();
+const never = new AbortController().signal;
+for (const [name, draw] of [
+  ['cover.png', fromPictureFile],
+  ['cover.webp', fromPictureFile],
+  ['covered.mp3', fromMusicFile],
+]) {
+  const drawn = await covers.asFile(await readFile(name), (file) => draw(file, 'cover', never));
+  assert.equal(drawn?.get(600)?.toString('latin1', 0, 2), '\xff\xd8', name);
+}
+console.log('Covers are made, and kept');
 JS
 node check.mjs
 EOF

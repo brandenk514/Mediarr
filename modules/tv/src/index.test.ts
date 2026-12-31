@@ -201,6 +201,8 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     quality: null,
     seriesPosterUrl: null,
     seriesBackdropPath: null,
+    seriesCoverVersion: null,
+    seriesBackdropVersion: null,
     ...overrides,
   };
 }
@@ -290,6 +292,8 @@ describe('TV calendar routes (issue #102)', () => {
           ...episodeRow({ episodeId: 'ep-9', episodeNumber: '9' }),
           seriesPosterUrl: '/poster.jpg',
           seriesBackdropPath: '/wide.jpg',
+          seriesCoverVersion: null,
+          seriesBackdropVersion: null,
         },
       ]),
     });
@@ -325,13 +329,17 @@ describe('TV calendar routes (issue #102)', () => {
   it('answers /wanted with the page of candidates and the count of them all', async () => {
     // libraryFileGone and seriesBackdropPath ride the store row (#639 review)
     // but not the DTO — the route answers them as hasFile and seriesBackdropUrl.
-    const { mediaItemId, filePath, libraryFileGone, seriesBackdropPath, ...row } = episodeRow({
+    const {
+      mediaItemId, filePath, libraryFileGone, seriesBackdropPath,
+      seriesCoverVersion, seriesBackdropVersion, ...row
+    } = episodeRow({
       quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
     });
     const listUpgradeCandidates = vi.fn().mockResolvedValue({
       rows: [
         {
           ...row, mediaItemId, filePath, libraryFileGone, airDate: null, seriesPosterUrl: null, seriesBackdropPath,
+          seriesCoverVersion, seriesBackdropVersion,
           preferredQuality: { resolution: '1080p', source: 'web' },
         },
       ],
@@ -387,6 +395,8 @@ describe('TV series routes (issue #123)', () => {
           backdropPath: null,
           mediaItemId: null,
           mediaItemBackdropKey: null,
+          coverVersion: null,
+          backdropVersion: null,
           status: 'Returning Series',
           network: 'Netflix',
           firstAiredAt: new Date('2021-10-22T00:00:00.000Z'),
@@ -407,6 +417,8 @@ describe('TV series routes (issue #123)', () => {
           backdropPath: null,
           mediaItemId: null,
           mediaItemBackdropKey: null,
+          coverVersion: null,
+          backdropVersion: null,
           status: null,
           network: null,
           firstAiredAt: null,
@@ -478,6 +490,8 @@ describe('TV series routes (issue #123)', () => {
           backdropPath: null,
           mediaItemId: null,
           mediaItemBackdropKey: null,
+          coverVersion: null,
+          backdropVersion: null,
           status: 'Returning Series',
           network: 'Netflix',
           firstAiredAt: null,
@@ -634,6 +648,8 @@ describe('a series in parts (issue #590)', () => {
       backdropPath: null,
       mediaItemId: null,
       mediaItemBackdropKey: null,
+      coverVersion: null,
+      backdropVersion: null,
       status: null,
       network: null,
       firstAiredAt: null,

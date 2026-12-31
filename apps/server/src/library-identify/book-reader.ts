@@ -1,25 +1,18 @@
 import {
   bookFileStem,
-  EPUB_ZIP_LIMITS,
-  findEndOfCentralDirectory,
   hasOpfFacts,
-  inflateEntry,
   MAX_PDF_SCAN_WINDOW_BYTES,
   parseBookFormat,
-  parseCentralDirectory,
-  parseContainerXml,
-  parseLocalHeader,
   parseOpf,
   parsePdfDetails,
   type BookFileDetails,
   type BookOpfFacts,
-  type ZipEntry,
 } from '@mediarr/module-books';
 import {
   MediaFileError,
   type MediaFileAccess,
-  type OpenMediaFile,
 } from '../media-files/access.js';
+import { openEpub, readAt } from '../media-files/epub.js';
 import type { Logger } from '../lib/logger.js';
 import type { LibraryIdentifyStore, PendingFileRow } from './store.js';
 import { WAITING_READ_CODES } from './nfo-reader.js';
@@ -121,7 +114,7 @@ export function createBookReader({
       throw error;
     }
     try {
-      const opfText = await readEpubPackage(opened, row);
+      const opfText = (await openEpub(opened, (size) => tooLarge(row, size)))?.opfText ?? null;
       if (opfText === null) {
         return { file: null, fileStatus: 'unreadable' };
       }
@@ -134,108 +127,8 @@ export function createBookReader({
     }
   }
 
-  /** The OPF text inside an opened EPUB; null when the container cannot be walked. */
-  async function readEpubPackage(opened: OpenMediaFile, row: PendingFileRow): Promise<string | null> {
-    const size = opened.size;
-    const tailSize = Math.min(size, EPUB_ZIP_LIMITS.maxTailBytes);
-    const tail = await readAt(opened, tailSize, size - tailSize);
-    if (tail === null) {
-      return null;
-    }
-    const directory = findEndOfCentralDirectory(tail);
-    if (directory === null) {
-      return null;
-    }
-    // The directory must fit in the file: a record that points past the
-    // end is damage or a lie.
-    if (directory.centralDirectoryOffset + directory.centralDirectorySize > size) {
-      return null;
-    }
-    const central = await readAt(opened, directory.centralDirectorySize, directory.centralDirectoryOffset);
-    if (central === null) {
-      return null;
-    }
-    const entries = parseCentralDirectory(central, {
-      entryCount: directory.entryCount,
-      fileSize: size,
-    });
-    if (entries === null) {
-      return null;
-    }
-    const container = entries.find((entry) => entry.name === 'META-INF/container.xml');
-    if (container === undefined) {
-      return null;
-    }
-    // The container is a pointer: its own, much smaller cap (#643 review).
-    const containerText = await readEntry(
-      opened,
-      container,
-      size,
-      row,
-      EPUB_ZIP_LIMITS.maxContainerBytes,
-    );
-    if (containerText === null) {
-      return null;
-    }
-    const opfPath = parseContainerXml(containerText);
-    if (opfPath === null) {
-      return null;
-    }
-    // The full-path is relative to the zip's root, the EPUB spec's rule;
-    // an entry it does not name is a damaged container.
-    const opf = entries.find((entry) => entry.name === opfPath);
-    if (opf === undefined) {
-      return null;
-    }
-    return readEntry(opened, opf, size, row, EPUB_ZIP_LIMITS.maxEntryInflatedBytes);
-  }
-
-  /**
-   * One zip entry's text: its local header, then its data at the offset
-   * the header declares, inflated within the limits. The compressed size
-   * is the directory's claim, capped before the read — an entry beyond
-   * the limits is a bomb or a lie, and is never read, never inflated. The
-   * inflated cap is the caller's: the container rides the smaller one
-   * (#643 review), the package document the entry's own.
-   */
-  async function readEntry(
-    opened: OpenMediaFile,
-    entry: ZipEntry,
-    fileSize: number,
-    row: PendingFileRow,
-    maxInflatedBytes: number,
-  ): Promise<string | null> {
-    if (entry.localHeaderOffset + 30 > fileSize) {
-      return null;
-    }
-    const local = await readAt(opened, 30, entry.localHeaderOffset);
-    if (local === null) {
-      return null;
-    }
-    const header = parseLocalHeader(local);
-    if (header === null) {
-      return null;
-    }
-    if (entry.compressedSize > EPUB_ZIP_LIMITS.maxEntryCompressedBytes) {
-      logger.warn(
-        { libraryFileId: row.id, size: entry.compressedSize },
-        'Book zip entry is too large to read',
-      );
-      return null;
-    }
-    const dataStart = entry.localHeaderOffset + header.dataStart;
-    if (dataStart + entry.compressedSize > fileSize) {
-      return null;
-    }
-    const data = await readAt(opened, entry.compressedSize, dataStart);
-    if (data === null) {
-      return null;
-    }
-    const inflated = inflateEntry(data, entry.method, maxInflatedBytes);
-    if (inflated === null) {
-      return null;
-    }
-    return new TextDecoder().decode(inflated);
+  function tooLarge(row: PendingFileRow, size: number): void {
+    logger.warn({ libraryFileId: row.id, size }, 'Book zip entry is too large to read');
   }
 
   /**
@@ -368,27 +261,6 @@ export function createBookReader({
       void opened.close().catch(() => undefined);
     }
   }
-}
-
-/**
- * The bytes at a position, or null when the read runs past the file's end
- * — damage, never a short read passed off as whole. Zero-length reads are
- * legitimate (an empty entry), and answer empty.
- */
-async function readAt(
-  opened: OpenMediaFile,
-  length: number,
-  position: number,
-): Promise<Uint8Array | null> {
-  if (length === 0) {
-    return Buffer.alloc(0);
-  }
-  if (position < 0 || position + length > opened.size) {
-    return null;
-  }
-  const buffer = Buffer.alloc(length);
-  const read = await opened.read(buffer, position);
-  return read === length ? buffer : null;
 }
 
 function isPdf(head: Uint8Array): boolean {

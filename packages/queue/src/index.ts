@@ -36,6 +36,11 @@ export const LIBRARY_IDENTIFY_QUEUE_NAME = 'mediarr-library-identify';
  * identification (#640) are.
  */
 export const METADATA_REFRESH_QUEUE_NAME = 'mediarr-metadata-refresh';
+/**
+ * Finding covers (issue #644): the providers are asked slowly, so a first run
+ * over a large library takes hours.
+ */
+export const ARTWORK_QUEUE_NAME = 'mediarr-artwork';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
@@ -44,6 +49,7 @@ export const QUEUE_NAMES = [
   WANTED_GET_QUEUE_NAME,
   LIBRARY_IDENTIFY_QUEUE_NAME,
   METADATA_REFRESH_QUEUE_NAME,
+  ARTWORK_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -79,6 +85,7 @@ export const JOB_NAMES = {
   mediaFileRead: 'media-file.read',
   wantedGet: 'wanted.get',
   libraryFileIdentify: 'library-file.identify',
+  artworkRefresh: 'artwork.refresh',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 

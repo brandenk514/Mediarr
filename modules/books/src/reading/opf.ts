@@ -342,3 +342,24 @@ function containerAttrValue(attributes: string): string | null {
     from = end + 1; // empty — the old pattern's `+` skipped it too
   }
 }
+
+/**
+ * The address of the cover picture (issue #644), as the document has it:
+ * relative to the document, and maybe with %20 in it. EPUB 3 marks the picture
+ * itself, EPUB 2 names its id in a `meta`; some books only call it "cover".
+ */
+export function parseOpfCover(text: string): string | null {
+  const items = [...text.matchAll(/<(?:opf:)?item\s([^<>]*)>/gi)]
+    .map((match) => attributesOf(match[1] ?? ''))
+    .filter((item) => (item.get('media-type') ?? '').toLowerCase().startsWith('image/'));
+  const named = [...text.matchAll(/<(?:opf:)?meta\s([^<>]*)>/gi)]
+    .map((match) => attributesOf(match[1] ?? ''))
+    .find((meta) => meta.get('name')?.toLowerCase() === 'cover')
+    ?.get('content');
+  const cover =
+    items.find((item) => item.get('properties')?.split(/\s+/).includes('cover-image')) ??
+    items.find((item) => named !== undefined && item.get('id') === named) ??
+    items.find((item) => /^cover(?:[-_]?im(?:g|age))?$/i.test(item.get('id') ?? ''));
+  const href = cover?.get('href');
+  return href ? decodeEntities(href) : null;
+}

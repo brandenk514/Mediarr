@@ -21,6 +21,8 @@ function movie(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     qualityProfileId: null,
     mediaItemId: null,
     mediaItemBackdropKey: null,
+    coverVersion: null,
+    backdropVersion: null,
     filePath: '/movies/the.matrix.1999.1080p.WEB-DL.mkv',
     quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
     createdAt: new Date('2026-12-13T00:00:00.000Z'),

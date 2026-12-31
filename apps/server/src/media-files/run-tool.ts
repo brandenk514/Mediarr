@@ -49,7 +49,13 @@ export class ToolMissingError extends Error {
   }
 }
 
-export function runTool({
+export async function runTool(request: ToolRequest): Promise<ToolResult> {
+  const { end, output } = await runToolForBytes(request);
+  return { end, stdout: output.toString('utf8') };
+}
+
+/** For a program that answers with a picture. */
+export function runToolForBytes({
   command,
   args,
   inputFd,
@@ -58,7 +64,7 @@ export function runTool({
   background,
   signal,
   isEnough,
-}: ToolRequest): Promise<ToolResult> {
+}: ToolRequest): Promise<Pick<ToolResult, 'end'> & { output: Buffer }> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -109,7 +115,7 @@ export function runTool({
     function settle(end: ToolResult['end']): void {
       cleanUp();
       if (killedFor === 'aborted') reject(signal!.reason as Error);
-      else resolve({ end, stdout: Buffer.concat(chunks).toString('utf8') });
+      else resolve({ end, output: Buffer.concat(chunks) });
     }
 
     stdout.on('data', (chunk: Buffer) => {

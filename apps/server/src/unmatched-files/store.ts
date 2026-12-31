@@ -1,11 +1,12 @@
 import { and, asc, count, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { artworkVersion, schema, type MediarrDb } from '@mediarr/db';
 import { createTvIdentifyStore } from '@mediarr/module-tv';
 import {
   LIBRARY_FILE_REASON,
   MATCHED_MODULE,
   UNMATCHED_LIST,
   UNMATCHED_LIST_LIMIT,
+  artworkUrl,
   type LibraryFileCandidates,
   type LibraryFileReason,
   type MatchedModule,
@@ -29,6 +30,9 @@ export interface LibraryTitle {
   posterUrl: string | null;
   seasons: number | null;
 }
+
+/** What the pictures of each module's titles are kept as (#644). */
+const KIND = { tv: 'series', movies: 'movie', music: 'album', books: 'book' } as const;
 
 export interface FileToMatch {
   path: string;
@@ -174,6 +178,8 @@ export function createUnmatchedFileStore(db: MediarrDb): UnmatchedFileStore {
               : module === 'movies'
                 ? schema.movies.posterUrl
                 : sql<null>`null`,
+          // eslint-disable-next-line security/detect-object-injection -- a key of the table above
+          coverVersion: artworkVersion(KIND[module], 'cover'),
           seasons:
             module === 'tv'
               ? sql<number>`(select count(*)::int from ${tvSeasons} where ${tvSeasons.seriesId} = ${table.id} and ${tvSeasons.seasonNumber} > 0)`
@@ -188,12 +194,17 @@ export function createUnmatchedFileStore(db: MediarrDb): UnmatchedFileStore {
             ? query.innerJoin(bookAuthors, eq(bookAuthors.id, bookBooks.authorId))
             : query;
       const found = joined.where(where);
-      return 'name' in by
+      const rows = await ('name' in by
         ? // The title itself comes before longer ones that have it in them.
           found
             .orderBy(desc(sql`lower(${table.title}) = lower(${by.name})`), sql`length(${table.title})`, asc(table.id))
             .limit(FOUND_BY_NAME)
-        : found;
+        : found);
+      return rows.map(({ coverVersion, ...title }) => ({
+        ...title,
+        // eslint-disable-next-line security/detect-object-injection -- a key of the table above
+        posterUrl: title.posterUrl ?? artworkUrl(KIND[module], title.id, 'cover', coverVersion),
+      }));
     },
 
     async episodes(seriesId) {

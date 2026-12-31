@@ -21,6 +21,7 @@ function edition(overrides: Partial<BookEditionCandidateRow> = {}): BookEditionC
     authorName: 'Andy Weir',
     bookTitle: 'The Martian',
     coverItemId: null,
+    coverVersion: null,
     ...overrides,
   };
 }

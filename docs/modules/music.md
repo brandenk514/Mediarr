@@ -10,9 +10,9 @@ artist → album → track database on top, with metadata from MusicBrainz.
   ([how syncing works](/architecture#media-server-integration)).
 - **No API key** — MusicBrainz is anonymous, so music metadata works out of
   the box. Mediarr self-throttles to MusicBrainz's rate limit (~1 request/s)
-  and sends the required descriptive User-Agent; album cover art comes from
-  the Cover Art Archive and degrades to "no cover" instead of failing a
-  lookup.
+  and sends the required descriptive User-Agent; album covers come from
+  your folders and files, or else from the Cover Art Archive
+  ([covers](/architecture#covers)).
 - At least one **indexer** (Torznab/Newznab/RSS/scraper) for release search — optional.
 
 ## Library and tracking

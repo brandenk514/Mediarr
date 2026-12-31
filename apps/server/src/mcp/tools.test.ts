@@ -87,6 +87,8 @@ function seriesDetail(): TvSeriesDetailRow {
       backdropPath: null,
       mediaItemId: null,
       mediaItemBackdropKey: null,
+      coverVersion: null,
+      backdropVersion: null,
       status: 'Returning Series',
       network: null,
       firstAiredAt: null,
@@ -116,6 +118,8 @@ function movieDetail(): MovieDetailRow {
     qualityProfileId: null,
     mediaItemId: null,
     mediaItemBackdropKey: null,
+    coverVersion: null,
+    backdropVersion: null,
     filePath: null,
     quality: null,
     createdAt: CREATED_AT,
@@ -129,6 +133,8 @@ function movieDetail(): MovieDetailRow {
 function artistRow(): MusicArtistLibraryRow {
   return {
     id: ARTIST_ID,
+    artworkVersion: null,
+    albumCover: null,
     artistMbid: 'b10bbbfc-cf9e-42d4-a682-388eaa2304e4',
     name: 'Radiohead',
     sortName: null,
@@ -144,6 +150,7 @@ function artistRow(): MusicArtistLibraryRow {
 function albumRow(): MusicAlbumStatsRow {
   return {
     id: ALBUM_ID,
+    artworkVersion: null,
     artistId: ARTIST_ID,
     title: 'OK Computer',
     releaseMbid: null,
@@ -195,6 +202,8 @@ function calendarEpisode(
     quality: null,
     seriesPosterUrl: null,
     seriesBackdropPath: null,
+    seriesCoverVersion: null,
+    seriesBackdropVersion: null,
     ...overrides,
   };
 }

@@ -61,6 +61,7 @@ function fakeAccess(files: Map<string, OpenMediaFile | MediaFileError>): MediaFi
       throw new Error('the reader only opens');
     },
     filesBeside: async () => [],
+    filesIn: async () => [],
     open: async (storedPath: string) => {
       const found = files.get(storedPath);
       if (found === undefined) {
@@ -216,6 +217,7 @@ describe('createNfoReader', () => {
           throw new Error('the reader only opens');
         },
         filesBeside: async () => [],
+        filesIn: async () => [],
         open: async () => file,
       },
     });

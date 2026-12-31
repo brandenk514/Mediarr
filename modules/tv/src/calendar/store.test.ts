@@ -24,6 +24,8 @@ function row(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEpisodeRo
     quality: null,
     seriesPosterUrl: null,
     seriesBackdropPath: null,
+    seriesCoverVersion: null,
+    seriesBackdropVersion: null,
     ...overrides,
   };
 }

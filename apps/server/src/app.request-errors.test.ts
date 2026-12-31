@@ -35,6 +35,7 @@ const CONFIG: ServerConfig = {
   loginLockoutMaxSeconds: 3600,
   backupDir: 'unused-in-tests',
   conversionDir: 'unused-in-tests',
+  artworkDir: '/nonexistent-artwork',
 };
 
 // Nothing below reaches a route handler: the two error cases die inside
@@ -65,6 +66,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
     libraryScanControl: {} as AppDeps['libraryScanControl'],
     startLibraryIdentify: async () => {},
+    startArtwork: vi.fn(async () => {}),
     libraryWatcher: {} as AppDeps['libraryWatcher'],
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],

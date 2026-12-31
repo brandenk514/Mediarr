@@ -105,6 +105,15 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   files elsewhere. ffmpeg's programs are run through `media-files/run-tool.ts`
   with the open file from `MediaFileAccess.open()`: a path, or the `file`
   protocol, would let a playlist open other files.
+- **Covers (#644)**: `apps/server/src/artwork/` finds one picture for each title,
+  in its folder, in its files or from a provider, and keeps smaller JPEGs in
+  `ARTWORK_DIR`. The table `artwork` says which. Pages get the address from
+  `artworkUrl` in `packages/shared` with the version from `artworkVersion` in
+  `packages/db`; never put another service's picture address in a DTO for a title
+  in the library. Everything that comes in is drawn anew by ffmpeg in `pictures.ts`,
+  which opens the file again for each run: ffmpeg goes on reading where the last
+  program with the same descriptor stopped. A provider's address, and each one it
+  redirects to, has to be on the list in `provider.ts`.
 - **Playback (#606)**: `apps/server/src/playback/` starts a session for a title
   and streams its file, under `/api/v1/playback/sessions`. Sessions live in
   memory, belong to one user and end after five minutes without a keep-alive.

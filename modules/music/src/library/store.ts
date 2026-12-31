@@ -1,9 +1,18 @@
 import { and, asc, count, eq, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
+import {
+  artistAlbumCover,
+  artworkVersion,
+  containsText,
+  onPage,
+  schema,
+  type MediarrDb,
+} from '@mediarr/db';
 import {
   MUSIC_FILE_QUALITY,
   MUSIC_QUALITY,
+  artistArtworkUrl,
+  artworkUrl,
   mediaItemArtworkPath,
   type ListQuery,
   type MusicAlbumDto,
@@ -56,6 +65,8 @@ export interface MusicTrackCandidateRow {
   /** Hierarchy context for the wanted rows (#42) — names, never ids. */
   artistName: string;
   albumTitle: string;
+  /** The picture Mediarr keeps of the album (#644). */
+  albumArtworkVersion: string | null;
   /** The album's own media-server item, for its artwork (#594). */
   albumMediaItemId: string | null;
   albumMediaItemThumbKey: string | null;
@@ -67,6 +78,7 @@ export type MusicAlbumTrackRow = Omit<
   | 'artistQualityProfileId'
   | 'artistName'
   | 'albumTitle'
+  | 'albumArtworkVersion'
   | 'albumMediaItemId'
   | 'albumMediaItemThumbKey'
 > & {
@@ -90,6 +102,9 @@ export interface MusicArtistLibraryRow {
    * artwork decision (#172): a link WITHOUT a thumb emits no artworkUrl.
    */
   mediaItemThumbKey: string | null;
+  /** The picture Mediarr keeps of the artist (#644), and the cover that stands in for one. */
+  artworkVersion: string | null;
+  albumCover: { albumId: string; version: string } | null;
   createdAt: Date;
 }
 
@@ -105,6 +120,8 @@ export interface MusicAlbumLibraryRow {
   mediaItemId: string | null;
   /** The linked item's primary-image tag; see MusicArtistLibraryRow (#172). */
   mediaItemThumbKey: string | null;
+  /** The picture Mediarr keeps of the album (#644). */
+  artworkVersion: string | null;
   /** Raw jsonb quality slot; albums carry no grade of their own (v1). */
   quality: unknown;
   createdAt: Date;
@@ -216,18 +233,20 @@ export function toMusicWantedTrackDto(
     ...toMusicTrackDto(row),
     artistName: row.artistName,
     albumTitle: row.albumTitle,
-    albumArtworkUrl: artworkUrlFor(row.albumMediaItemId, row.albumMediaItemThumbKey),
+    albumArtworkUrl:
+      artworkUrl('album', row.albumId, 'cover', row.albumArtworkVersion) ??
+      mediaItemUrl(row.albumMediaItemId, row.albumMediaItemThumbKey),
     preferredQuality: row.preferredQuality,
   };
 }
 
 /**
- * The artwork decision (issue #172), server-computed like every other
- * derived display field (#112): a URL only when the row is linked to a
+ * The media server's picture (issue #172), for titles that Mediarr keeps none
+ * of: a URL only when the row is linked to a
  * synced item AND that item carries a primary image — a link without a
  * thumb must not produce a URL the proxy would 404.
  */
-function artworkUrlFor(mediaItemId: string | null, thumbKey: string | null): string | null {
+function mediaItemUrl(mediaItemId: string | null, thumbKey: string | null): string | null {
   return mediaItemId !== null && thumbKey !== null
     ? mediaItemArtworkPath(mediaItemId)
     : null;
@@ -242,7 +261,10 @@ export function toMusicArtistDto(row: MusicArtistLibraryRow): MusicArtistDto {
     monitored: row.monitored,
     path: row.path,
     qualityProfileId: row.qualityProfileId,
-    artworkUrl: artworkUrlFor(row.mediaItemId, row.mediaItemThumbKey),
+    artworkUrl: artistArtworkUrl({
+      ...row,
+      mediaItemUrl: mediaItemUrl(row.mediaItemId, row.mediaItemThumbKey),
+    }),
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -257,7 +279,9 @@ export function toMusicAlbumDto(row: MusicAlbumLibraryRow): MusicAlbumDto {
     year: row.year,
     monitored: row.monitored,
     mediaItemId: row.mediaItemId,
-    artworkUrl: artworkUrlFor(row.mediaItemId, row.mediaItemThumbKey),
+    artworkUrl:
+      artworkUrl('album', row.id, 'cover', row.artworkVersion) ??
+      mediaItemUrl(row.mediaItemId, row.mediaItemThumbKey),
     quality: parseMusicFileQualityOrNull(row.quality),
     createdAt: row.createdAt.toISOString(),
   };
@@ -343,6 +367,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
       .select({
         ...ALBUM_COLUMNS,
         mediaItemThumbKey: mediaItems.thumbKey,
+        artworkVersion: artworkVersion('album', 'cover'),
         artistName: musicArtists.name,
         trackCount: tracksOfAlbum(),
         // The has-file rule (#638, with the gone mark of #639 review): a
@@ -377,6 +402,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           // names — track titles are nullable and meaningless alone.
           artistName: schema.musicArtists.name,
           albumTitle: schema.musicAlbums.title,
+          albumArtworkVersion: artworkVersion('album', 'cover'),
           albumMediaItemId: schema.musicAlbums.mediaItemId,
           albumMediaItemThumbKey: schema.mediaItems.thumbKey,
         })
@@ -437,6 +463,8 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           .select({
             ...ARTIST_COLUMNS,
             mediaItemThumbKey: schema.mediaItems.thumbKey,
+            artworkVersion: artworkVersion('artist', 'cover'),
+            albumCover: artistAlbumCover(),
             albumCount: albumsOfArtist(),
             missingCount: albumsOfArtist(missingAlbums(db)),
           })
@@ -483,7 +511,12 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
 
     async getArtistWithAlbums(artistId) {
       const [artist] = await db
-        .select({ ...ARTIST_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
+        .select({
+          ...ARTIST_COLUMNS,
+          mediaItemThumbKey: schema.mediaItems.thumbKey,
+          artworkVersion: artworkVersion('artist', 'cover'),
+          albumCover: artistAlbumCover(),
+        })
         .from(schema.musicArtists)
         .leftJoin(schema.mediaItems, eq(schema.musicArtists.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.musicArtists.id, artistId))
@@ -502,7 +535,11 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
     async getAlbumWithTracks(albumId) {
       const [row] = await db
         .select({
-          album: { ...ALBUM_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey },
+          album: {
+            ...ALBUM_COLUMNS,
+            mediaItemThumbKey: schema.mediaItems.thumbKey,
+            artworkVersion: artworkVersion('album', 'cover'),
+          },
           artistName: schema.musicArtists.name,
           qualityProfileName: schema.qualityProfiles.name,
         })

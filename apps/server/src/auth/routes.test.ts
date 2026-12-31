@@ -60,6 +60,7 @@ const CONFIG: ServerConfig = {
   loginLockoutMaxSeconds: OPTIONS.lockoutMaxSeconds,
   backupDir: 'unused-in-tests',
   conversionDir: 'unused-in-tests',
+  artworkDir: '/nonexistent-artwork',
 };
 
 /**

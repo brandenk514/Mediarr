@@ -33,6 +33,8 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     quality: null,
     seriesPosterUrl: null,
     seriesBackdropPath: null,
+    seriesCoverVersion: null,
+    seriesBackdropVersion: null,
     ...overrides,
   };
 }
@@ -40,6 +42,7 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
 function movieRow(overrides: Partial<CalendarMovieRow> = {}): CalendarMovieRow {
   return {
     id: 'movie-1',
+    coverVersion: null,
     title: 'The Matrix',
     posterUrl: 'https://example/poster.jpg',
     monitored: true,
@@ -190,6 +193,8 @@ describe('toTvCalendarItem — the series identity and artwork (#596 review)', (
         stillUrl: null,
         seriesPosterUrl: 'https://example/poster.jpg',
         seriesBackdropPath: '/h2VaBw9Gm1LvVsnzvkTC0DRk9qq.jpg',
+        seriesCoverVersion: null,
+        seriesBackdropVersion: null,
       }),
       NOW,
     );

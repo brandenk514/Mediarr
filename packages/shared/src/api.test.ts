@@ -27,6 +27,8 @@ import {
   STORAGE_FOLDER_REASON,
   SYSTEM_STATS_RESPONSE_DTO,
   authorPhotoUrl,
+  artistArtworkUrl,
+  artworkUrl,
   backdropUrlsFor,
   parseEpisodeNamingFormat,
   parseMovieNamingFormat,
@@ -647,5 +649,35 @@ describe('authorPhotoUrl (issue #192)', () => {
     expect(authorPhotoUrl('OL27695W')).toBeNull();
     expect(authorPhotoUrl('ol27695a')).toBeNull();
     expect(authorPhotoUrl('OL27695A/../../etc/passwd')).toBeNull();
+  });
+});
+
+describe('the pictures that Mediarr keeps (issue #644)', () => {
+  it('have an address with their version, and none without a picture', () => {
+    expect(artworkUrl('album', 'a1', 'cover', 'v1')).toBe(
+      '/api/v1/artwork/album/a1/cover?width=600&v=v1',
+    );
+    expect(artworkUrl('album', 'a1', 'cover', null)).toBeNull();
+  });
+
+  it('go before that of the media server for an artist, and an album cover after it', () => {
+    const artist = {
+      ...{ id: 'x', artworkVersion: 'v1', mediaItemUrl: '/item' },
+      albumCover: { albumId: 'a1', version: 'v2' },
+    };
+    expect(artistArtworkUrl(artist)).toContain('/artwork/artist/x/cover');
+    expect(artistArtworkUrl({ ...artist, artworkVersion: null })).toBe('/item');
+    expect(artistArtworkUrl({ ...artist, artworkVersion: null, mediaItemUrl: null })).toContain(
+      '/artwork/album/a1/cover',
+    );
+  });
+
+  it('are the backdrop only for a title that TMDB has none of', () => {
+    const own = { kind: 'movie', id: 'm1', version: 'v1' } as const;
+    expect(backdropUrlsFor({ backdropPath: null, own })).toEqual({
+      backdropUrl: '/api/v1/artwork/movie/m1/backdrop?width=780&v=v1',
+      backdropUrlLarge: '/api/v1/artwork/movie/m1/backdrop?width=1280&v=v1',
+    });
+    expect(backdropUrlsFor({ backdropPath: '/b.jpg', own }).backdropUrl).toContain('tmdb.org');
   });
 });

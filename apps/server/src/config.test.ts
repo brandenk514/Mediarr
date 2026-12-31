@@ -16,6 +16,7 @@ describe('loadConfig', () => {
       loginRateLimitWindowSeconds: 900,
       loginLockoutBaseSeconds: 60,
       loginLockoutMaxSeconds: 3600,
+      artworkDir: '/var/lib/mediarr/artwork',
     });
     expect(config.adminUsername).toBeUndefined();
     expect(config.credentialKey).toBeUndefined();
