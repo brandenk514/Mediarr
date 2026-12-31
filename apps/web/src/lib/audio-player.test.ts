@@ -119,6 +119,17 @@ describe('createAudioPlayer', () => {
     expect(ended('t0')).toBe(true);
   });
 
+  it('starts later once a click has unlocked it, without another unlock', async () => {
+    const loads = vi.spyOn(HTMLMediaElement.prototype, 'load');
+    player.unlock();
+    expect(loads.mock.contexts).toEqual(elements);
+    loads.mockClear();
+    player.start(albumOf(true));
+    await load('t0');
+    expect(element('t0')!.paused).toBe(false);
+    expect(loads.mock.contexts).not.toContain(elements[1]);
+  });
+
   it('keeps no position on the server for a track', async () => {
     player.start(albumOf(true));
     await load('t0');

@@ -2,15 +2,18 @@ import { useLayoutEffect, type ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../lib/api';
-import { DISCOVER_PATH, isUnconfigured, useShownTypes, type VideoType } from '../lib/discover';
+import { DISCOVER_PATH, isUnconfigured, useShownKinds, type DiscoverType } from '../lib/discover';
 import { usePageTitle } from '../lib/page-title';
 import { useIsNewEntry } from '../lib/pop-up';
 import NotFound from '../pages/NotFound';
 import { BackToList } from './ListLink';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { TmdbNotice } from './TmdbNotice';
+import { WorksNotice } from './WorksNotice';
 
 interface SubPageProps<T> {
+  /** Hidden along with this type; without one, only along with Discover. */
+  type?: DiscoverType;
   /** What the browser's tab is called: a general name until it has loaded. */
   title: string;
   query: Pick<UseQueryResult<T>, 'data' | 'error' | 'isFetching' | 'refetch'>;
@@ -19,7 +22,32 @@ interface SubPageProps<T> {
   children: (data: T) => ReactNode;
 }
 
-function Content<T>({ title, query, loadingText, errorText, children }: SubPageProps<T>) {
+/** Up: albums and books are in no list of Discover, but among those of the library. */
+function BackLink({ type }: { type: DiscoverType | undefined }) {
+  const { t } = useTranslation();
+  switch (type) {
+    case 'album':
+      return (
+        <BackToList to="/music" label={t('artist.back')}>
+          {t('music.title')}
+        </BackToList>
+      );
+    case 'book':
+      return (
+        <BackToList to="/books" label={t('author.back')}>
+          {t('books.title')}
+        </BackToList>
+      );
+    default:
+      return (
+        <BackToList to={DISCOVER_PATH} label={t('discover.browse.back')}>
+          {t('discover.title')}
+        </BackToList>
+      );
+  }
+}
+
+function Content<T>({ type, title, query, loadingText, errorText, children }: SubPageProps<T>) {
   const { t } = useTranslation();
   usePageTitle(title);
 
@@ -44,34 +72,31 @@ function Content<T>({ title, query, loadingText, errorText, children }: SubPageP
   }
   return (
     <div className="space-y-7 pt-2">
-      <BackToList to={DISCOVER_PATH} label={t('discover.browse.back')}>
-        {t('discover.title')}
-      </BackToList>
+      <BackLink type={type} />
       {body()}
-      <TmdbNotice />
+      {type === 'album' || type === 'book' ? <WorksNotice type={type} /> : <TmdbNotice />}
     </div>
   );
 }
 
 /**
- * A page below Discover about one thing on TMDB (#524): someone, a collection
- * or the credits of a title. Give it what is in the address as its `key`.
+ * A page below Discover about one thing at a provider (#524): someone, a
+ * collection or the credits of a title, or an artist's albums (#616). Give it
+ * what is in the address as its `key`.
  */
-export function DiscoverSubPage<T>({
-  type,
-  ...content
-}: SubPageProps<T> & {
-  /** Hidden along with this type; without one, only along with Discover. */
-  type?: VideoType;
-}) {
+export function DiscoverSubPage<T>(props: SubPageProps<T>) {
   const { t } = useTranslation();
-  const shown = useShownTypes();
-  const { error } = content.query;
+  const shown = useShownKinds();
+  const { type } = props;
+  const { error } = props.query;
   if (shown === undefined) return <LoadingState>{t('discover.loading')}</LoadingState>;
-  const isHidden = type === undefined ? shown.length === 0 : !shown.includes(type);
-  // TMDB doesn't know it, or the address has no proper id.
+  const isHidden =
+    type === undefined
+      ? !shown.includes('movie') && !shown.includes('series')
+      : !shown.includes(type);
+  // The provider doesn't know it, or the address has no proper id.
   const isUnknown = error instanceof ApiError && (error.status === 404 || error.status === 400);
-  return isHidden || isUnknown ? <NotFound /> : <Content {...content} />;
+  return isHidden || isUnknown ? <NotFound /> : <Content {...props} />;
 }
 
 export const PAGE_HEADING_CLASS =

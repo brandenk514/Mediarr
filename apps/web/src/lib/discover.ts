@@ -24,6 +24,9 @@ import { kindText, titleAddress } from './titles';
  * before those are built, and would take `type="movie"` for text.
  */
 export type VideoType = 'movie' | 'series';
+/** Albums and books, which can only be searched for (#616). */
+export type WorkType = 'album' | 'book';
+export type DiscoverType = VideoType | WorkType;
 
 export const DISCOVER_PATH = '/discover';
 
@@ -77,23 +80,33 @@ export function isUnconfigured(error: unknown): boolean {
   return error instanceof ApiError && errorCode(error) === 'provider_not_configured';
 }
 
-function retry(failures: number, error: Error): boolean {
+export function retry(failures: number, error: Error): boolean {
   return failures < 1 && !isUnconfigured(error) && !(error instanceof ApiError && error.status === 404);
 }
 
-/** The types that the hidden modules (#166) leave of Discover; undefined until it is known. */
-export function useShownTypes(): VideoType[] | undefined {
+const MODULE_OF: Record<DiscoverType, string> = {
+  movie: 'movies',
+  series: 'tv',
+  album: 'music',
+  book: 'books',
+};
+
+/** What the hidden modules (#166) leave of Discover and the search; undefined until it is known. */
+export function useShownKinds(): DiscoverType[] | undefined {
   const { data, isError } = useQuery({
     queryKey: ['module-visibility'],
     queryFn: api.moduleVisibility,
   });
   // Like the navigation, which shows everything when it can't tell.
-  if (!data) return isError ? ['movie', 'series'] : undefined;
-  const types: VideoType[] = [];
-  if (data.hidden.includes('discover')) return types;
-  if (!data.hidden.includes('movies')) types.push('movie');
-  if (!data.hidden.includes('tv')) types.push('series');
-  return types;
+  const kinds: DiscoverType[] = ['movie', 'series', 'album', 'book'];
+  if (!data) return isError ? kinds : undefined;
+  if (data.hidden.includes('discover')) return [];
+  return kinds.filter((kind) => !data.hidden.includes(MODULE_OF[kind]));
+}
+
+/** Those of them that the Discover page has. */
+export function useShownTypes(): VideoType[] | undefined {
+  return useShownKinds()?.filter((kind) => kind === 'movie' || kind === 'series');
 }
 
 /** Asks only once it is known that Discover has something to show. */

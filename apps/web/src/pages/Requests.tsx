@@ -5,6 +5,7 @@ import type { MediaRequestDto } from '@mediarr/shared';
 import { Button, buttonClass } from '../components/Button';
 import { PAGE_HEADING_CLASS, SECTION_HEADING_CLASS } from '../components/DiscoverSubPage';
 import { RowList } from '../components/ListRow';
+import { AlbumListenButton } from '../components/ListenButton';
 import { PlayLink } from '../components/PlayLink';
 import { RequestRow } from '../components/RequestRow';
 import { waitingForText } from '../components/RequestsOnTheWay';
@@ -12,6 +13,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { DISCOVER_PATH, statusText, useShownTypes } from '../lib/discover';
 import { watchFocus } from '../lib/lost-focus';
 import { usePageTitle } from '../lib/page-title';
+import { isStarted } from '../lib/play-time';
 import { useTileProgress } from '../lib/progress';
 import { useDecisions, type Decision } from '../lib/request-decisions';
 import {
@@ -33,7 +35,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Something of it can be watched. */
+/** Something of it can be watched, heard or read. */
 function ReadyRow({ request }: { request: MediaRequestDto }) {
   const { t } = useTranslation();
   const { title, libraryId, libraryStatus } = request;
@@ -48,13 +50,17 @@ function ReadyRow({ request }: { request: MediaRequestDto }) {
         libraryStatus === 'partly_available' ? { text: statusText(t, libraryStatus) } : undefined
       }
       actions={
-        watched && (
+        watched ? (
           <PlayLink
             title={watched}
             name={title}
-            isStarted={progress?.positionMs != null}
+            isStarted={isStarted(progress!)}
             look="whiteRow"
           />
+        ) : (
+          kind === 'album' &&
+          libraryId !== null &&
+          progress?.canPlay && <AlbumListenButton id={libraryId} name={title} />
         )
       }
     />

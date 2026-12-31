@@ -87,7 +87,7 @@ export async function removeMovie(tx: Transaction, id: string): Promise<RemovalO
     .from(movies)
     .where(and(eq(movies.id, id), movieHasFile()));
   if (withFile !== undefined || versions.some(({ isGone }) => !isGone)) return 'has_file';
-  if (await isDownloading(tx, { movieId: id })) return 'download_running';
+  if (await isDownloading(tx, ['movieId', id])) return 'download_running';
   await forgetIdentification(tx, [
     movie.libraryFileId,
     ...versions.map(({ fileId }) => fileId),

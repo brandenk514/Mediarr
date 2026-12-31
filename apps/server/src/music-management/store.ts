@@ -1,5 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { albumHasFile } from '@mediarr/module-music';
+import {
+  forgetIdentification,
+  isDownloading,
+  type RemovalOutcome,
+  type Transaction,
+} from '../management/remove.js';
 import { writeMonitored } from '../management/store.js';
 
 /**
@@ -16,6 +23,37 @@ export interface MusicAdminStore {
   setAlbumMonitored(id: string, monitored: boolean): Promise<boolean>;
   /** The album's id when it exists — the grab mount's scope check (#161). */
   getAlbum(id: string): Promise<{ id: string } | null>;
+}
+
+/** Removes an album that has no files, as `removeMovie` does. The artist stays. */
+export async function removeAlbum(tx: Transaction, id: string): Promise<RemovalOutcome> {
+  const { musicAlbums, musicTracks } = schema;
+  // The locks hold off a new grab, a new track and a file being linked until
+  // this is done. What is read below is read after them.
+  const [album] = await tx
+    .select({ id: musicAlbums.id })
+    .from(musicAlbums)
+    .where(eq(musicAlbums.id, id))
+    .for('update');
+  if (album === undefined) return 'not_found';
+  const tracks = await tx
+    .select({ libraryFileId: musicTracks.libraryFileId })
+    .from(musicTracks)
+    .where(eq(musicTracks.albumId, id))
+    .orderBy(musicTracks.id)
+    .for('update');
+  const [withFile] = await tx
+    .select({ id: musicAlbums.id })
+    .from(musicAlbums)
+    .where(and(eq(musicAlbums.id, id), albumHasFile(tx)));
+  if (withFile !== undefined) return 'has_file';
+  if (await isDownloading(tx, ['albumId', id])) return 'download_running';
+  await forgetIdentification(
+    tx,
+    tracks.map(({ libraryFileId }) => libraryFileId),
+  );
+  await tx.delete(musicAlbums).where(eq(musicAlbums.id, id));
+  return 'removed';
 }
 
 export function createMusicManagementStore(db: MediarrDb): MusicAdminStore {

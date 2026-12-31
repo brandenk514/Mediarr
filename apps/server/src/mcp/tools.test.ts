@@ -44,7 +44,6 @@ import type {
   AddAuthorOutcome,
   AddBookOutcome,
   AddMovieOutcome,
-  AddRequestService,
   AddSeriesOutcome,
   SetArtistMbidOutcome,
 } from './add-request.js';
@@ -1419,7 +1418,7 @@ describe('MCP add tools (issue #218)', () => {
   };
 
   /** Neutral add stubs: each test overrides the method it drives. */
-  function addDeps(overrides: Partial<AddRequestService> = {}): McpToolDeps {
+  function addDeps(overrides: Partial<McpToolDeps['addRequest']> = {}): McpToolDeps {
     return stubDeps({
       addRequest: {
         addSeries: async () => ({ status: 'provider_not_configured' }),
@@ -1592,7 +1591,7 @@ describe('MCP music and books add tools (issue #219)', () => {
   const ARTIST_MBID = 'b10bbbfc-cf9e-42d4-a682-388eaa2304e4';
 
   /** Neutral add stubs: each test overrides the method it drives. */
-  function addDeps(overrides: Partial<AddRequestService> = {}): McpToolDeps {
+  function addDeps(overrides: Partial<McpToolDeps['addRequest']> = {}): McpToolDeps {
     return stubDeps({
       addRequest: {
         addSeries: async () => ({ status: 'provider_not_configured' }),

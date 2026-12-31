@@ -75,7 +75,8 @@ let minutes = 0;
 function request(tmdbId: number, name: string, more: Partial<MediaRequestDto> = {}): MediaRequestDto {
   minutes += 1;
   return {
-    id: `r${tmdbId}`, module: 'movies', tmdbId, title: name, year: 1927, posterUrl: null,
+    id: `r${tmdbId}`, module: 'movies', providerId: String(tmdbId), tmdbId, title: name,
+    creator: null, year: 1927, posterUrl: null, profileName: null,
     status: 'pending', requestedBy: SAM, decidedBy: null, decidedAt: null, libraryStatus: 'requested',
     libraryId: null,
     // The later ones are older.
@@ -179,7 +180,9 @@ beforeEach(() => {
     );
     return { requests: all.slice(offset, offset + Math.min(limit, pageMax)), total: all.length };
   });
-  vi.mocked(api.createRequest).mockImplementation(async ({ tmdbId }) => {
+  vi.mocked(api.createRequest).mockImplementation(async (wanted) => {
+    if (!('tmdbId' in wanted)) throw refusal(400, 'invalid_request');
+    const { tmdbId } = wanted;
     const { title: name } = titles.find((one) => one.tmdbId === tmdbId)!;
     const isAdmin = me.role === 'admin';
     const by = { requestedBy: { id: me.id, username: me.username } };
@@ -398,7 +401,7 @@ describe('the Requests page', () => {
     expect(onTheWay.getByRole('link', { name: 'Metropolis' })).toHaveAttribute('href', '/movies/m3');
     expect(onTheWay.getByText('Approved, no file yet')).toBeVisible();
     expect(onTheWay.getByText('Approved, not released yet')).toBeVisible();
-    const ready = await group('Ready to watch');
+    const ready = await group('Ready to play or read');
     expect(await ready.findByRole('link', { name: 'Play Nosferatu' })).toHaveAttribute('href', '/watch/movie/m5');
     expect(screen.queryByText('Wings')).not.toBeInTheDocument();
     expect(screen.queryByText('Faust')).not.toBeInTheDocument();

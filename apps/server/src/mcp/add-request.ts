@@ -73,6 +73,7 @@ import {
   type MusicAddStore,
   type MusicAlbumStatsRow,
   type MusicArtistLibraryRow,
+  type MusicCatalog,
   type MusicImportStore,
   type MusicLibraryStore,
   type MusicMetadataProvider,
@@ -86,6 +87,7 @@ import {
   type BookBookDetailDto,
   type BookLibraryBookDto,
   type MusicMetadataSearchHit,
+  type MusicReleaseGroupRef,
 } from '@mediarr/shared';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
 import type { Logger } from '../lib/logger.js';
@@ -145,6 +147,40 @@ export interface AddAuthorInput {
 export interface AddBookInput {
   workKey: string;
 }
+
+/**
+ * One title for a request (#616): its artist or author is added when the
+ * library does not have them, and nothing else of theirs.
+ */
+export interface AddWorkInput {
+  /** The release group at MusicBrainz, or the work key at OpenLibrary. */
+  providerId: string;
+  /** The ids for the library rows that this call creates, as `newId` above. */
+  newId: string;
+  newCreatorId: string;
+}
+
+export interface AddRequestedBookInput extends AddWorkInput {
+  /** When it was first published, for telling books of one name apart. */
+  year: number | null;
+}
+
+export type AddWorkOutcome =
+  | { status: 'not_found' }
+  /** The library has a title or a maker of this name that may be another one. */
+  | { status: 'title_conflict' }
+  /**
+   * The artist or author is there, but not monitored, so nothing would look
+   * for the title; and monitoring them would look for all that is missing.
+   */
+  | { status: 'creator_not_monitored' }
+  /** Nothing of the title can be in a path, so its files could never be told to be its. */
+  | { status: 'unusable_title' }
+  /** `providerId` is the current one, where the provider merged the one that was asked for. */
+  | { status: 'tracked'; id: string; creatorId: string; providerId: string };
+
+/** Why a book of a request is not added, besides what `addBook` answers. */
+type BookRequestRefusal = { status: 'creator_not_monitored' | 'unusable_title' };
 
 /** The artist detail the add answers: the library store's own read shape. */
 export type MusicArtistDetail = {
@@ -221,6 +257,9 @@ export interface AddRequestService {
   setArtistMbid(input: SetArtistMbidInput): Promise<SetArtistMbidOutcome>;
   addAuthor(input: AddAuthorInput): Promise<AddAuthorOutcome>;
   addBook(input: AddBookInput): Promise<AddBookOutcome>;
+  /** For requests (#616): only this one album is added and looked for. */
+  addRequestedAlbum(input: AddWorkInput): Promise<AddWorkOutcome>;
+  addRequestedBook(input: AddRequestedBookInput): Promise<AddWorkOutcome>;
 }
 
 export interface AddRequestDeps {
@@ -243,7 +282,7 @@ export interface AddRequestDeps {
   tvSeriesStore: Pick<TvSeriesStore, 'getSeriesDetail'>;
   movieLibraryStore: Pick<MovieLibraryStore, 'getMovie'>;
   /** MusicBrainz and OpenLibrary are anonymous: these are never null (#219). */
-  musicMetadataProvider: MusicMetadataProvider;
+  musicMetadataProvider: MusicMetadataProvider & Pick<MusicCatalog, 'findAlbum'>;
   booksMetadataProvider: BooksMetadataProvider;
   musicAddStore: MusicAddStore;
   /** The import's set-when-null MBID writes, for matched rows without one. */
@@ -296,6 +335,24 @@ function pickUnambiguousArtistMatch(
  */
 function looseTitle(title: string): string {
   return (title.split(/[:(]/)[0] ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Whose the title of a request becomes when the library has several of its
+ * makers: the first one that is monitored, else the first. Null when it has none.
+ */
+async function pickCreator<Key>(
+  keys: readonly Key[],
+  find: (key: Key) => Promise<{ id: string } | null>,
+  isMonitored: (id: string) => Promise<boolean>,
+): Promise<{ id: string } | null> {
+  let first: { id: string } | null = null;
+  for (const key of keys) {
+    const creator = await find(key);
+    if (creator !== null && (await isMonitored(creator.id))) return creator;
+    first ??= creator;
+  }
+  return first;
 }
 
 export function createAddRequestService(deps: AddRequestDeps): AddRequestService {
@@ -449,17 +506,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         );
       }
       for (const group of plan.inserts) {
-        // The group's first-release date, parsed for the calendar's columns
-        // (#596 review): a new title gets its date the moment it is added,
-        // without waiting for the next metadata refresh.
-        const precise = parsePreciseDate(group.firstReleaseDate);
-        await deps.musicAddStore.insertSeededAlbum({
-          artistId,
-          title: group.title,
-          releaseGroupId: group.releaseGroupId,
-          firstReleaseDate: precise?.date ?? null,
-          firstReleasePrecision: precise?.precision ?? null,
-        });
+        await insertAlbum(artistId, group);
       }
       return { albumsSeeded: true, albumsAdded: plan.inserts.length };
     });
@@ -474,6 +521,71 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     const seeding = await seedArtistAlbums(artistId, artistMbid);
     const detail = await deps.musicLibraryStore.getArtistWithAlbums(artistId);
     return detail === null ? null : { status: 'tracked', created, ...seeding, detail };
+  }
+
+  /**
+   * The artist with this id in the library: the one that has it, else the one
+   * that is certainly the same, else a new one.
+   */
+  async function resolveArtist(
+    requested: string,
+    newId?: string,
+  ): Promise<
+    | { status: 'not_found' }
+    | { status: 'title_conflict' }
+    | { status: 'resolved'; id: string; artistMbid: string; created: boolean }
+  > {
+    const provider = deps.musicMetadataProvider;
+    const meta = await provider.getArtist(requested);
+    if (meta === null) {
+      return { status: 'not_found' };
+    }
+    // MusicBrainz answers a merged artist's old id with the current one.
+    const artistMbid = meta.artistMbid.toLowerCase();
+    if (artistMbid !== requested) {
+      const merged = await deps.musicAddStore.findByMbid(artistMbid);
+      if (merged !== null) {
+        return { status: 'resolved', id: merged.id, artistMbid, created: false };
+      }
+    }
+    const unmatched = await findUnmatchedArtist(provider, artistMbid, meta.name);
+    if (unmatched.kind === 'uncertain') {
+      return { status: 'title_conflict' };
+    }
+    if (
+      unmatched.kind === 'match' &&
+      (await deps.musicImportStore.backfillArtistMbid(unmatched.id, artistMbid))
+    ) {
+      return { status: 'resolved', id: unmatched.id, artistMbid, created: false };
+    }
+    const inserted = await deps.musicAddStore.insertTracked({
+      id: newId,
+      artistMbid,
+      name: meta.name,
+      sortName: meta.sortName,
+    });
+    // A concurrent add won the unique index — answer the winner's row.
+    const row = inserted ?? (await deps.musicAddStore.findByMbid(artistMbid));
+    if (row === null) {
+      throw new Error('add_artist insert conflicted with no winning row');
+    }
+    return { status: 'resolved', id: row.id, artistMbid, created: inserted !== null };
+  }
+
+  /** Stores a release group as an album that the wanted sweep looks for. */
+  function insertAlbum(artistId: string, group: MusicReleaseGroupRef, id?: string): Promise<void> {
+    // The group's first-release date, parsed for the calendar's columns
+    // (#596 review): a new title gets its date the moment it is added,
+    // without waiting for the next metadata refresh.
+    const precise = parsePreciseDate(group.firstReleaseDate);
+    return deps.musicAddStore.insertSeededAlbum({
+      id,
+      artistId,
+      title: group.title,
+      releaseGroupId: group.releaseGroupId,
+      firstReleaseDate: precise?.date ?? null,
+      firstReleasePrecision: precise?.precision ?? null,
+    });
   }
 
   /**
@@ -523,6 +635,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     meta: BookAuthorMetadata,
     authorKey: string,
     requestedTitle?: string,
+    newId?: string,
   ): Promise<{ id: string; created: boolean } | null> {
     const rows = await deps.booksAddStore.findUnmatchedAuthorsByName(meta.name);
     const [row] = rows;
@@ -544,7 +657,11 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       }
       // A concurrent add took the key or the row; the insert below decides.
     }
-    const inserted = await deps.booksAddStore.createAuthorTracked({ authorKey, name: meta.name });
+    const inserted = await deps.booksAddStore.createAuthorTracked({
+      id: newId,
+      authorKey,
+      name: meta.name,
+    });
     if (inserted !== null) {
       return { id: inserted.id, created: true };
     }
@@ -564,6 +681,131 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     }
     const authorMonitored = await deps.booksAddStore.isAuthorMonitored(detail.book.authorId);
     return { status: 'tracked', created, authorMonitored, detail };
+  }
+
+  /**
+   * `request` is for a request (#616): a person chose this book, so one of
+   * several authors will do, but it must be one who is monitored.
+   */
+  async function addBook(input: AddBookInput): Promise<AddBookOutcome>;
+  async function addBook(
+    input: AddBookInput,
+    request: Omit<AddRequestedBookInput, 'providerId'>,
+  ): Promise<AddBookOutcome | BookRequestRefusal>;
+  async function addBook(
+    input: AddBookInput,
+    request?: Omit<AddRequestedBookInput, 'providerId'>,
+  ): Promise<AddBookOutcome | BookRequestRefusal> {
+    const provider = deps.booksMetadataProvider;
+    // Idempotent re-add: no seeding — a book's editions are the import
+    // engine's ISBN attribution (#175), never the add's guess.
+    const existing = await deps.booksAddStore.findBookByWorkKey(input.workKey);
+    if (existing !== null) {
+      const answer = await trackedBook(existing.id, false);
+      if (answer !== null) {
+        return answer;
+      }
+      // Same vanishing-row fall-through as add_series.
+    }
+    const meta = await provider.getWork(input.workKey);
+    if (meta === null) {
+      return { status: 'not_found' };
+    }
+    // The single-author rule (#219): a work naming no one or several
+    // people answers ambiguous_author — the add never picks a favorite.
+    const [author] = meta.authors;
+    if (author === undefined || (meta.authors.length !== 1 && request === undefined)) {
+      return { status: 'ambiguous_author' };
+    }
+    if (request !== undefined && titleKey(meta.title) === '') {
+      return { status: 'unusable_title' };
+    }
+    // Find-or-create the author row — the movie flow's collection
+    // pattern: one getAuthor call, only when no row holds the key. A work
+    // whose author OpenLibrary no longer resolves has nothing to track
+    // under.
+    let trackedAuthor = await pickCreator(
+      meta.authors,
+      ({ authorKey }) => deps.booksAddStore.findAuthorByKey(authorKey),
+      (id) => deps.booksAddStore.isAuthorMonitored(id),
+    );
+    if (trackedAuthor === null) {
+      const authorMeta = await provider.getAuthor(author.authorKey);
+      if (authorMeta === null) {
+        deps.logger.warn(
+          { workKey: input.workKey, authorKey: author.authorKey },
+          'add_book: work references an author OpenLibrary does not resolve',
+        );
+        return { status: 'not_found' };
+      }
+      trackedAuthor = await resolveNewAuthor(
+        authorMeta,
+        author.authorKey,
+        meta.title,
+        request?.newCreatorId,
+      );
+      if (trackedAuthor === null) {
+        return { status: 'title_conflict' };
+      }
+    }
+    const authorId = trackedAuthor.id;
+    if (request !== undefined && !(await deps.booksAddStore.isAuthorMonitored(authorId))) {
+      return { status: 'creator_not_monitored' };
+    }
+    // The work's own record hardly ever has a year; the search index does.
+    const year = meta.firstPublishYear ?? request?.year ?? null;
+    // The movie flow's proof rule (#218): remakes and reissues share
+    // titles, so only an equal year proves the match, and only two known
+    // years that differ rule it out. A book with another work key counts
+    // too: OpenLibrary often lists one book as several works.
+    const sameTitle = (await deps.booksAddStore.listBooks(authorId)).filter(
+      (book) => titleKey(book.title) === titleKey(meta.title),
+    );
+    const rivals = sameTitle.filter(
+      (book) => book.year === null || year === null || book.year === year,
+    );
+    const [rival] = rivals;
+    // The year of a book without a work key comes from its file or a media
+    // server and is often the edition's, so another one proves nothing.
+    if (rival === undefined && sameTitle.some((book) => book.workKey === null)) {
+      return { status: 'title_conflict' };
+    }
+    if (rival !== undefined && rival.workKey !== input.workKey) {
+      const certain =
+        rivals.length === 1 &&
+        rival.workKey === null &&
+        rival.year !== null &&
+        rival.year === year;
+      if (!certain) {
+        return { status: 'title_conflict' };
+      }
+      if (await deps.booksAddStore.backfillBookWorkKey(rival.id, input.workKey)) {
+        const answer = await trackedBook(rival.id, false);
+        if (answer === null) {
+          throw new Error('add_book: detail read returned no row after matching');
+        }
+        return answer;
+      }
+      // The backfill lost a race — another add matched the row first;
+      // the insert below answers that row through the unique workKey.
+    }
+    const inserted = await deps.booksAddStore.createBookTracked({
+      id: request?.newId,
+      authorId,
+      title: meta.title,
+      workKey: input.workKey,
+      year,
+    });
+    // A concurrent add won the unique index — answer the winner's row.
+    const row = inserted ?? (await deps.booksAddStore.findBookByWorkKey(input.workKey));
+    if (row === null) {
+      throw new Error('add_book insert conflicted with no winning row');
+    }
+    const answer = await trackedBook(row.id, inserted !== null);
+    if (answer === null) {
+      throw new Error('add_book: detail read returned no row after insert');
+    }
+    return answer;
   }
 
   return {
@@ -733,7 +975,6 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
     },
 
     async addArtist(input) {
-      const provider = deps.musicMetadataProvider;
       // MBIDs are stored lowercase; the column compares them as text.
       const requested = input.artistMbid.toLowerCase();
       const existing = await deps.musicAddStore.findByMbid(requested);
@@ -746,45 +987,11 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
         // raced this add) — fall through; the insert's conflict check keeps
         // the outcome honest.
       }
-      const meta = await provider.getArtist(requested);
-      if (meta === null) {
-        return { status: 'not_found' };
+      const artist = await resolveArtist(requested);
+      if (artist.status !== 'resolved') {
+        return artist;
       }
-      // MusicBrainz answers a merged artist's old id with the current one.
-      const artistMbid = meta.artistMbid.toLowerCase();
-      if (artistMbid !== requested) {
-        const merged = await deps.musicAddStore.findByMbid(artistMbid);
-        const answer = merged && (await trackedArtist(merged.id, artistMbid, false));
-        if (answer !== null) {
-          return answer;
-        }
-      }
-      const unmatched = await findUnmatchedArtist(provider, artistMbid, meta.name);
-      if (unmatched.kind === 'uncertain') {
-        return { status: 'title_conflict' };
-      }
-      let artistId: string;
-      let created = false;
-      if (
-        unmatched.kind === 'match' &&
-        (await deps.musicImportStore.backfillArtistMbid(unmatched.id, artistMbid))
-      ) {
-        artistId = unmatched.id;
-      } else {
-        const inserted = await deps.musicAddStore.insertTracked({
-          artistMbid,
-          name: meta.name,
-          sortName: meta.sortName,
-        });
-        created = inserted !== null;
-        // A concurrent add won the unique index — answer the winner's row.
-        const row = inserted ?? (await deps.musicAddStore.findByMbid(artistMbid));
-        if (row === null) {
-          throw new Error('add_artist insert conflicted with no winning row');
-        }
-        artistId = row.id;
-      }
-      const answer = await trackedArtist(artistId, artistMbid, created);
+      const answer = await trackedArtist(artist.id, artist.artistMbid, artist.created);
       if (answer === null) {
         // The row was just written — a null detail is a broken read, not a
         // user state; the same stance as add_series.
@@ -875,95 +1082,67 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
       return { status: 'tracked', created: author.created, booksSeeded: true, booksAdded, detail };
     },
 
-    async addBook(input) {
-      const provider = deps.booksMetadataProvider;
-      // Idempotent re-add: no seeding — a book's editions are the import
-      // engine's ISBN attribution (#175), never the add's guess.
-      const existing = await deps.booksAddStore.findBookByWorkKey(input.workKey);
-      if (existing !== null) {
-        const answer = await trackedBook(existing.id, false);
-        if (answer !== null) {
-          return answer;
-        }
-        // Same vanishing-row fall-through as add_series.
-      }
-      const meta = await provider.getWork(input.workKey);
-      if (meta === null) {
+    addBook: (input) => addBook(input),
+
+    async addRequestedAlbum({ providerId, newId, newCreatorId }) {
+      const album = await deps.musicMetadataProvider.findAlbum(providerId);
+      const [first] = album.artists;
+      if (first === undefined) {
         return { status: 'not_found' };
       }
-      // The single-author rule (#219): a work naming no one or several
-      // people answers ambiguous_author — the add never picks a favorite.
-      const [author] = meta.authors;
-      if (author === undefined || meta.authors.length !== 1) {
-        return { status: 'ambiguous_author' };
+      if (titleKey(album.title) === '') {
+        return { status: 'unusable_title' };
       }
-      // Find-or-create the author row — the movie flow's collection
-      // pattern: one getAuthor call, only when no row holds the key. A work
-      // whose author OpenLibrary no longer resolves has nothing to track
-      // under.
-      let trackedAuthor = await deps.booksAddStore.findAuthorByKey(author.authorKey);
-      if (trackedAuthor === null) {
-        const authorMeta = await provider.getAuthor(author.authorKey);
-        if (authorMeta === null) {
-          deps.logger.warn(
-            { workKey: input.workKey, authorKey: author.authorKey },
-            'add_book: work references an author OpenLibrary does not resolve',
-          );
-          return { status: 'not_found' };
-        }
-        trackedAuthor = await resolveNewAuthor(authorMeta, author.authorKey, meta.title);
-        if (trackedAuthor === null) {
-          return { status: 'title_conflict' };
-        }
-      }
-      const authorId = trackedAuthor.id;
-      // The movie flow's proof rule (#218): remakes and reissues share
-      // titles, so only an equal year proves the match, and only two known
-      // years that differ rule it out. A book with another work key counts
-      // too: OpenLibrary often lists one book as several works.
-      const rivals = (await deps.booksAddStore.listBooks(authorId)).filter(
-        (book) =>
-          titleKey(book.title) === titleKey(meta.title) &&
-          (book.year === null ||
-            meta.firstPublishYear === null ||
-            book.year === meta.firstPublishYear),
+      let artist = await pickCreator(
+        album.artists,
+        ({ artistMbid }) => deps.musicAddStore.findByMbid(artistMbid),
+        (id) => deps.musicAddStore.isArtistMonitored(id),
       );
-      const [rival] = rivals;
-      if (rival !== undefined && rival.workKey !== input.workKey) {
-        const certain =
-          rivals.length === 1 &&
-          rival.workKey === null &&
-          rival.year !== null &&
-          rival.year === meta.firstPublishYear;
-        if (!certain) {
+      if (artist === null) {
+        const resolved = await resolveArtist(first.artistMbid, newCreatorId);
+        if (resolved.status !== 'resolved') {
+          return resolved;
+        }
+        artist = resolved;
+      }
+      const creatorId = artist.id;
+      if (!(await deps.musicAddStore.isArtistMonitored(creatorId))) {
+        return { status: 'creator_not_monitored' };
+      }
+      const tracked = (id: string): AddWorkOutcome => ({
+        ...{ status: 'tracked', id, creatorId, providerId: album.releaseGroupId },
+      });
+      return oneAtATime(creatorId, async () => {
+        const albums = await deps.musicAddStore.listAlbums(creatorId);
+        const held = albums.find((row) => row.releaseGroupId === album.releaseGroupId);
+        if (held !== undefined) {
+          return tracked(held.id);
+        }
+        const plan = planAlbumSeeds(albums, [album]);
+        const [match] = plan.matches;
+        if (match !== undefined) {
+          await deps.musicImportStore.backfillAlbumReleaseGroupId(
+            match.albumId,
+            match.releaseGroupId,
+          );
+          return tracked(match.albumId);
+        }
+        if (plan.inserts.length === 0) {
           return { status: 'title_conflict' };
         }
-        if (await deps.booksAddStore.backfillBookWorkKey(rival.id, input.workKey)) {
-          const answer = await trackedBook(rival.id, false);
-          if (answer === null) {
-            throw new Error('add_book: detail read returned no row after matching');
-          }
-          return answer;
-        }
-        // The backfill lost a race — another add matched the row first;
-        // the insert below answers that row through the unique workKey.
-      }
-      const inserted = await deps.booksAddStore.createBookTracked({
-        authorId,
-        title: meta.title,
-        workKey: input.workKey,
-        year: meta.firstPublishYear,
+        await insertAlbum(creatorId, album, newId);
+        return tracked(newId);
       });
-      // A concurrent add won the unique index — answer the winner's row.
-      const row = inserted ?? (await deps.booksAddStore.findBookByWorkKey(input.workKey));
-      if (row === null) {
-        throw new Error('add_book insert conflicted with no winning row');
+    },
+
+    async addRequestedBook({ providerId, ...request }) {
+      const added = await addBook({ workKey: providerId }, request);
+      if (added.status === 'ambiguous_author') {
+        return { status: 'not_found' };
       }
-      const answer = await trackedBook(row.id, inserted !== null);
-      if (answer === null) {
-        throw new Error('add_book: detail read returned no row after insert');
-      }
-      return answer;
+      if (added.status !== 'tracked') return added;
+      const { id, authorId: creatorId } = added.detail.book;
+      return { status: 'tracked', id, creatorId, providerId };
     },
   };
 }

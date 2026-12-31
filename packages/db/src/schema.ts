@@ -1089,7 +1089,7 @@ export const mediaRequests = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     module: rootFolderModuleEnum('module').notNull(),
     // The id at the module's metadata provider: TMDB's number for a movie or a
-    // series. Text, for the ids of MusicBrainz and OpenLibrary (#616).
+    // series, MusicBrainz's release group, OpenLibrary's work (#616).
     providerId: text('provider_id').notNull(),
     // As the provider had them when the request was made.
     title: text('title').notNull(),
@@ -1105,11 +1105,21 @@ export const mediaRequests = pgTable(
     // Null while the request is pending, and when that admin was deleted.
     decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
-    // The movie or series that the approval added, for Undo to remove; null when
+    // The title that the approval added, for Undo to remove; null when
     // it was in the library already. Written before the title is added, so a
     // pending request can have the id of a title that is not there (yet). No
     // reference: the kinds have tables of their own, and the title may be removed.
     addedTitleId: uuid('added_title_id'),
+    // Only for music and books (#616). The artist or author, by name and by
+    // the provider's id, as they were when the request was made.
+    creator: text('creator'),
+    creatorId: text('creator_id'),
+    // The artist or author that the approval added along with the title, for
+    // Undo to remove once nothing of theirs is left. Written before, as above.
+    addedCreatorId: uuid('added_creator_id'),
+    // The album or book in the library that the approval added or found. One
+    // that was found by name can be there without the provider's id.
+    libraryTitleId: uuid('library_title_id'),
   },
   (table) => [
     // One title is pending only once, whoever asks.
@@ -1133,7 +1143,7 @@ export const watchlistTitles = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     module: rootFolderModuleEnum('module').notNull(),
-    // As in `media_requests`: TMDB's number, and text for the others (#616).
+    // As in `media_requests`, but only ever TMDB's number.
     providerId: text('provider_id').notNull(),
     // As they were when the title was added.
     title: text('title').notNull(),

@@ -3,7 +3,7 @@ import { containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   WATCHLIST_LIMIT,
   type ListQuery,
-  type MediaRequestModule,
+  type VideoModule,
   type WatchlistTitle,
 } from '@mediarr/shared';
 import type { TitleDetails } from '../titles/lookup.js';
@@ -27,7 +27,7 @@ export interface WatchlistStore {
   /** The last added first, and how many match on all pages. */
   list(
     userId: string,
-    filter: ListQuery & { modules: MediaRequestModule[] },
+    filter: ListQuery & { modules: VideoModule[] },
   ): Promise<{ rows: WatchlistRow[]; total: number }>;
   ids(userId: string): Promise<WatchlistTitle[]>;
   has(userId: string, title: WatchlistTitle): Promise<boolean>;
@@ -45,8 +45,8 @@ export interface WatchlistStore {
 function toRow(row: typeof watchlistTitles.$inferSelect): WatchlistRow {
   const { title, year, releaseDate, posterUrl, backdropPath, addedAt } = row;
   return {
-    // Only these two are ever written, until #616.
-    module: row.module as MediaRequestModule,
+    // Only these two are ever written.
+    module: row.module as VideoModule,
     tmdbId: Number(row.providerId),
     ...{ title, year, releaseDate, posterUrl, backdropPath, addedAt },
   };

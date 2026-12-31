@@ -1,9 +1,11 @@
-import type { DiscoverTitleType, MediaRequestModule } from '@mediarr/shared';
+import type { DiscoverTitleType, VideoModule } from '@mediarr/shared';
+import { BooksMetadataError } from '@mediarr/module-books';
 import {
   MovieMetadataError,
   toReleaseYear,
   type MovieMetadataProvider,
 } from '@mediarr/module-movies';
+import { MusicMetadataError } from '@mediarr/module-music';
 import { TvMetadataError, type TvMetadataProvider } from '@mediarr/module-tv';
 import { CodedError } from '../lib/coded-error.js';
 
@@ -22,27 +24,31 @@ export interface TitleDetails {
   backdropPath: string | null;
 }
 
-export function typeOf(module: MediaRequestModule): DiscoverTitleType {
+export function typeOf(module: VideoModule): DiscoverTitleType {
   return module === 'movies' ? 'movie' : 'series';
 }
 
-/** Runs what asks TMDB, and turns its failures into codes. */
-export async function fromTmdb<T>(work: () => Promise<T>): Promise<T> {
+const FAILURES = [MovieMetadataError, TvMetadataError, MusicMetadataError, BooksMetadataError];
+
+/** Runs what asks a metadata provider, and turns its failures into codes. */
+export async function fromProvider<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (!(error instanceof MovieMetadataError || error instanceof TvMetadataError)) throw error;
-    if (error.reason === 'not_found') throw new CodedError(404, 'title_not_found');
-    throw new CodedError(error.reason === 'rate_limited' ? 429 : 502, error.reason);
+    const failure = FAILURES.map((kind) => (error instanceof kind ? error : null)).find(Boolean);
+    if (!failure) throw error;
+    const { reason } = failure;
+    if (reason === 'not_found') throw new CodedError(404, 'title_not_found');
+    throw new CodedError(reason === 'rate_limited' ? 429 : 502, reason);
   }
 }
 
 /** The title as TMDB has it now. Fails with a `CodedError`. */
 export async function lookUpTitle(
   { movieMetadataProvider, tvMetadataProvider }: TitleProviders,
-  { module, tmdbId }: { module: MediaRequestModule; tmdbId: number },
+  { module, tmdbId }: { module: VideoModule; tmdbId: number },
 ): Promise<TitleDetails> {
-  const found = await fromTmdb(async () => {
+  const found = await fromProvider(async () => {
     if (module === 'movies') {
       if (movieMetadataProvider === null) return undefined;
       const movie = await movieMetadataProvider.getMovie(tmdbId);

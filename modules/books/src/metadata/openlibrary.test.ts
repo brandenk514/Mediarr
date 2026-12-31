@@ -577,3 +577,66 @@ describe('createOpenLibraryClient — caching + throttling', () => {
     await expect(provider.getWork('OL999W')).resolves.toBeDefined();
   });
 });
+
+
+describe('the catalog (#616)', () => {
+  const HOBBIT = {
+    ...{ key: '/works/OL27482W', title: 'The Hobbit', cover_i: 14627509 },
+    ...{ author_key: ['OL26320A'], author_name: ['J.R.R. Tolkien'], first_publish_year: 1937 },
+  };
+
+  it('finds works with their authors', async () => {
+    const { impl, urls } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          docs: [
+            HOBBIT,
+            { key: '/books/OL33891995M', title: 'Only an edition' },
+            { key: '/works/OL2W' },
+            { key: '/works/OL3W', title: 'Whose?', author_key: ['OL1A'], author_name: ['A', 'B'] },
+          ],
+        },
+      },
+    ]);
+    await expect(client({ fetchImpl: impl }).searchWorks('the hobbit')).resolves.toEqual([
+      {
+        ...{ workKey: 'OL27482W', title: 'The Hobbit', firstPublishYear: 1937 },
+        authors: [{ authorKey: 'OL26320A', name: 'J.R.R. Tolkien' }],
+        coverImageUrl: `${COVER_HOST}/b/id/14627509-L.jpg`,
+      },
+      {
+        ...{ workKey: 'OL3W', title: 'Whose?', authors: [], firstPublishYear: null },
+        coverImageUrl: null,
+      },
+    ]);
+    expect(new URL(urls[0]!).searchParams.get('q')).toBe('the hobbit');
+  });
+
+  it('finds one work by its key', async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: { docs: [HOBBIT] } },
+      { status: 200, body: { docs: [] } },
+    ]);
+    const books = client({ fetchImpl: impl });
+    await expect(books.findWork('OL27482W')).resolves.toMatchObject({ title: 'The Hobbit' });
+    expect(new URL(urls[0]!).searchParams.get('q')).toBe('key:"/works/OL27482W"');
+    await expect(books.findWork('OL1W')).resolves.toBeNull();
+    await expect(books.findWork('OL1A')).rejects.toBeInstanceOf(TypeError);
+  });
+
+  it("lists an author's works, and says when there are more", async () => {
+    const { impl, urls } = fakeFetch([
+      { status: 200, body: { numFound: 1, docs: [HOBBIT] } },
+      { status: 200, body: { numFound: 340, docs: [HOBBIT] } },
+    ]);
+    const books = client({ fetchImpl: impl });
+    await expect(books.listWorks('OL26320A')).resolves.toMatchObject({
+      ...{ works: [{ workKey: 'OL27482W' }], isCut: false },
+    });
+    expect(Object.fromEntries(new URL(urls[0]!).searchParams)).toEqual({
+      ...{ q: 'author_key:"OL26320A"', sort: 'editions', limit: '100' },
+    });
+    await expect(books.listWorks('OL26321A')).resolves.toMatchObject({ isCut: true });
+  });
+});
