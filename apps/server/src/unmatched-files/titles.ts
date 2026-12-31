@@ -3,7 +3,7 @@ import { toReleaseYear, type MovieMetadataProvider } from '@mediarr/module-movie
 import { numberedEpisodesOf, type TvIdentifyProvider } from '@mediarr/module-tv';
 import type {
   LibraryFileCandidate,
-  RootFolderModule,
+  MatchedModule,
   TitleChoice,
   TitleChoicesDto,
   TvMetadataSeries,
@@ -22,9 +22,9 @@ export interface TitleFinderDeps {
 
 export interface TitleFinder {
   /** What identification thought the files could be, best first. */
-  guesses(module: RootFolderModule, fileIds: readonly string[]): Promise<TitleChoicesDto>;
+  guesses(module: MatchedModule, fileIds: readonly string[]): Promise<TitleChoicesDto>;
   /** Titles with this name or id: the library's, then the provider's. */
-  search(module: RootFolderModule, query: string, fileIds: readonly string[]): Promise<TitleChoicesDto>;
+  search(module: MatchedModule, query: string, fileIds: readonly string[]): Promise<TitleChoicesDto>;
 }
 
 const MAX_GUESSES = 5;
@@ -34,7 +34,7 @@ const MAX_SERIES_DETAILS = 5;
 
 type Found = Omit<TitleChoice, 'episodesFit'>;
 
-const ofLibrary = (module: RootFolderModule, { id, ...title }: LibraryTitle): Found => ({
+const ofLibrary = (module: MatchedModule, { id, ...title }: LibraryTitle): Found => ({
   ...title,
   titleId: id,
   posterUrl:
@@ -63,7 +63,7 @@ const seasonsOf = ({ seasons }: TvMetadataSeries) =>
 
 /** The id in what someone typed or pasted, also as the address of the title's page. */
 export function idIn(
-  module: RootFolderModule,
+  module: MatchedModule,
   query: string,
 ): { from: 'provider' | 'imdb'; id: string } | null {
   const provider = (id: string | undefined) =>
@@ -144,13 +144,13 @@ export function createTitleFinder({ store, movies, tv, works }: TitleFinderDeps)
     );
   }
 
-  const finish = async (module: RootFolderModule, titles: Found[], files: readonly FileToMatch[]) =>
+  const finish = async (module: MatchedModule, titles: Found[], files: readonly FileToMatch[]) =>
     module === 'tv'
       ? withEpisodes(titles, files)
       : titles.map((title) => ({ ...title, episodesFit: null }));
 
   /** Those that the library has turn into its own titles. */
-  async function inLibrary(module: RootFolderModule, titles: Found[]): Promise<Found[]> {
+  async function inLibrary(module: MatchedModule, titles: Found[]): Promise<Found[]> {
     const ids = titles.map(({ providerId }) => providerId).filter((id) => id !== null);
     const own = new Map((await store.titles(module, { providerIds: ids })).map((t) => [t.providerId, t]));
     return titles.map((title) => {
@@ -162,7 +162,7 @@ export function createTitleFinder({ store, movies, tv, works }: TitleFinderDeps)
   }
 
   async function byId(
-    module: RootFolderModule,
+    module: MatchedModule,
     { from, id }: NonNullable<ReturnType<typeof idIn>>,
   ): Promise<Found | null> {
     if (module === 'music' || module === 'books') {
@@ -184,7 +184,7 @@ export function createTitleFinder({ store, movies, tv, works }: TitleFinderDeps)
       : null;
   }
 
-  async function byName(module: RootFolderModule, query: string): Promise<Found[]> {
+  async function byName(module: MatchedModule, query: string): Promise<Found[]> {
     switch (module) {
       case 'movies':
         return ((await movies?.searchMovies(query)) ?? []).map((hit) =>
@@ -203,7 +203,7 @@ export function createTitleFinder({ store, movies, tv, works }: TitleFinderDeps)
 
   /** What the provider has, and what went wrong instead of an exception. */
   async function ask(
-    module: RootFolderModule,
+    module: MatchedModule,
     query: string,
   ): Promise<{ found: Found[]; providerError: string | null }> {
     if ((module === 'movies' && movies === null) || (module === 'tv' && tv === null)) {

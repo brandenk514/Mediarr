@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import {
   UNMATCHED_MATCH_LIMIT,
   type MatchFilesRequest,
-  type RootFolderModule,
+  type MatchedModule,
   type TitleChoice,
 } from '@mediarr/shared';
 import { api } from '../lib/api';
@@ -28,14 +28,14 @@ import { ErrorMessage } from './Message';
 import { SearchForm } from './SearchForm';
 import { LoadingState } from './states';
 
-const KIND_OF: Record<RootFolderModule, MediaKind> = {
+const KIND_OF: Record<MatchedModule, MediaKind> = {
   movies: 'movie',
   tv: 'series',
   music: 'album',
   books: 'book',
 };
 
-function questionText(t: TFunction, module: RootFolderModule, count: number): string {
+function questionText(t: TFunction, module: MatchedModule, count: number): string {
   switch (module) {
     case 'movies':
       return t('unmatched.question.movie', { count });
@@ -48,14 +48,14 @@ function questionText(t: TFunction, module: RootFolderModule, count: number): st
   }
 }
 
-function searchHint(t: TFunction, module: RootFolderModule): string {
+function searchHint(t: TFunction, module: MatchedModule): string {
   return module === 'movies' || module === 'tv'
     ? t('unmatched.searchVideo')
     : t('unmatched.searchWork', { provider: providerName(t, module) });
 }
 
 /** "1952 series, 2 seasons. All 8 episode numbers fit" */
-function detailText(t: TFunction, module: RootFolderModule, title: TitleChoice): string {
+function detailText(t: TFunction, module: MatchedModule, title: TitleChoice): string {
   // eslint-disable-next-line security/detect-object-injection -- one of the four modules
   const kind = kindText(t, KIND_OF[module], title.year);
   const isWork = module === 'music' || module === 'books';
@@ -91,7 +91,7 @@ export function TitleChooser({
   currentTitleId,
   onMatched,
 }: {
-  module: RootFolderModule;
+  module: MatchedModule;
   fileIds: readonly string[];
   /** The `data-mark` of the button that opened it, where the focus goes back to after Undo. */
   mark: string;

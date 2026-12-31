@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import type { MusicFileTags } from '@mediarr/module-music';
-import type { MatchFilesRequest, MatchFilesResponse, RootFolderModule } from '@mediarr/shared';
+import {
+  MATCHED_MODULE,
+  type MatchedModule,
+  type MatchFilesRequest,
+  type MatchFilesResponse,
+} from '@mediarr/shared';
 import { CodedError } from '../lib/coded-error.js';
 import { isAnyOf } from '../lib/is-any-of.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
@@ -94,7 +99,7 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
   const inTurn = createKeyedQueue();
   const alone = <T>(work: () => Promise<T>) => inTurn('match', work);
 
-  async function resolveTitle(module: RootFolderModule, title: MatchFilesRequest['title']): Promise<Target> {
+  async function resolveTitle(module: MatchedModule, title: MatchFilesRequest['title']): Promise<Target> {
     if ('titleId' in title) {
       return { id: title.titleId, addedTitleId: null, addedCreatorId: null };
     }
@@ -136,7 +141,7 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
   /** Removes a title that a match added, unless something else has come to need it. */
   async function removeAdded(
     tx: Transaction,
-    module: RootFolderModule,
+    module: MatchedModule,
     { addedTitleId: id, addedCreatorId }: Pick<StoredChoice, 'addedTitleId' | 'addedCreatorId'>,
   ): Promise<void> {
     if (id === null) return;
@@ -158,7 +163,7 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
     await removeAddedCreator(tx, { module, addedCreatorId });
   }
 
-  const readTags = async (module: RootFolderModule, files: readonly { id: string }[]) => {
+  const readTags = async (module: MatchedModule, files: readonly { id: string }[]) => {
     const tags = new Map<string, MusicFileTags | null>();
     if (module !== 'music') return tags;
     for (const { id } of files) tags.set(id, await deps.readTags(id));
@@ -168,7 +173,7 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
   /** Moves the files to a title. All of them were unlinked before. */
   async function link(
     tx: Transaction,
-    module: RootFolderModule,
+    module: MatchedModule,
     titleId: string,
     files: readonly { file: LockedFile; episode: StoredChoice['episode'] }[],
     tags: ReadonlyMap<string, MusicFileTags | null>,
@@ -284,9 +289,9 @@ export function createFileMatcher(deps: FileMatcherDeps): FileMatcher {
           })
           .from(libraryFiles)
           .where(and(isAnyOf(libraryFiles.id, fileIds), or(eq(libraryFiles.state, 'identified'), eq(libraryFiles.state, 'unidentified'))));
-        const [first] = kept;
-        if (first === undefined) throw new CodedError(409, 'nothing_to_undo');
-        const { module } = first;
+        // Nothing either when their folder has become one whose files get no title.
+        const module = MATCHED_MODULE.safeParse(kept[0]?.module).data;
+        if (module === undefined) throw new CodedError(409, 'nothing_to_undo');
         // The others are not linked again, so nobody needs to know their track.
         const tags = await readTags(
           module,

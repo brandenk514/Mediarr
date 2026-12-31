@@ -298,6 +298,15 @@ export const ROOT_FOLDER_MODULE = z.enum(['tv', 'movies', 'music', 'books', 'aud
 export type RootFolderModule = z.infer<typeof ROOT_FOLDER_MODULE>;
 
 /**
+ * Modules whose files Mediarr matches to titles, by itself (#640) or with a
+ * person's help (#645). The files of the others are only recorded: nothing
+ * looks them up, so none of them is waiting for a title. 'audiobooks' joins
+ * when its scanner settles files (#404).
+ */
+export const MATCHED_MODULE = ROOT_FOLDER_MODULE.extract(['tv', 'movies', 'music', 'books']);
+export type MatchedModule = z.infer<typeof MATCHED_MODULE>;
+
+/**
  * What the server can do with a root folder (issue #604). Everything but
  * `writable` and `read_only` means its files cannot be reached. `read_only`
  * is enough to scan and play; imports need `writable`.
@@ -5372,7 +5381,7 @@ export const WATCHLIST_REMOVE_RESPONSE = z.object({
 export type WatchlistRemoveResponse = z.infer<typeof WATCHLIST_REMOVE_RESPONSE>;
 
 /** Which files the "Unmatched files" page shows (#645): one media type's, or the ignored ones of all. */
-export const UNMATCHED_LIST = z.enum([...ROOT_FOLDER_MODULE.options, 'ignored']);
+export const UNMATCHED_LIST = z.enum([...MATCHED_MODULE.options, 'ignored']);
 export type UnmatchedList = z.infer<typeof UNMATCHED_LIST>;
 export const UNMATCHED_LIST_QUERY = z.object({ list: UNMATCHED_LIST });
 
@@ -5383,7 +5392,7 @@ export const UNMATCHED_MATCH_LIMIT = 2000;
 
 /** One file, or the files of one series or album folder. */
 export const UNMATCHED_ENTRY = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   fileIds: z.array(z.string()),
   /** The name of the folder, or of a single file. */
   name: z.string(),
@@ -5424,7 +5433,7 @@ export const TITLE_CHOICE = z.object({
 export type TitleChoice = z.infer<typeof TITLE_CHOICE>;
 
 export const TITLE_GUESSES_REQUEST = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   fileIds: FILE_IDS.max(UNMATCHED_MATCH_LIMIT),
 });
 export const TITLE_SEARCH_REQUEST = TITLE_GUESSES_REQUEST.extend({
@@ -5438,7 +5447,7 @@ export const TITLE_CHOICES_DTO = z.object({
 export type TitleChoicesDto = z.infer<typeof TITLE_CHOICES_DTO>;
 
 export const MATCH_FILES_REQUEST = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   fileIds: FILE_IDS.max(UNMATCHED_MATCH_LIMIT),
   title: z.union([
     z.object({ titleId: z.string().uuid() }),
@@ -5470,7 +5479,7 @@ export const FILE_IDS_REQUEST = z.object({ fileIds: FILE_IDS.max(UNMATCHED_LIST_
 
 /** Which title the "Files" of a Manage tab are about. */
 export const TITLE_FILES_QUERY = z.object({
-  module: ROOT_FOLDER_MODULE,
+  module: MATCHED_MODULE,
   titleId: z.string().uuid(),
 });
 export type TitleFilesQuery = z.infer<typeof TITLE_FILES_QUERY>;

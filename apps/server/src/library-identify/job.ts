@@ -16,7 +16,7 @@ import type {
   MovieMetadataErrorReason,
 } from '@mediarr/module-movies';
 import type { TvIdentifyOutcome, TvLibraryFile } from '@mediarr/module-tv';
-import type { LibraryFileCandidates, RootFolderModule } from '@mediarr/shared';
+import type { LibraryFileCandidates, MatchedModule } from '@mediarr/shared';
 import { MediaFileError } from '../media-files/access.js';
 import type { Logger } from '../lib/logger.js';
 import type { ReadBook } from './book-reader.js';
@@ -46,7 +46,7 @@ export function withTvChoice(file: PendingFileRow): TvLibraryFile {
 }
 
 /** The modules whose files identification knows how to settle (#640, #641, #643, #642). */
-const RULED_MODULES: readonly RootFolderModule[] = ['movies', 'tv', 'books', 'music'];
+const RULED_MODULES: readonly MatchedModule[] = ['movies', 'tv', 'books', 'music'];
 
 const PAGE_SIZE = 100;
 

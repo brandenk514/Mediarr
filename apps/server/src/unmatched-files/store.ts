@@ -3,11 +3,12 @@ import { schema, type MediarrDb } from '@mediarr/db';
 import { createTvIdentifyStore } from '@mediarr/module-tv';
 import {
   LIBRARY_FILE_REASON,
+  MATCHED_MODULE,
   UNMATCHED_LIST,
   UNMATCHED_LIST_LIMIT,
   type LibraryFileCandidates,
   type LibraryFileReason,
-  type RootFolderModule,
+  type MatchedModule,
   type UnmatchedList,
 } from '@mediarr/shared';
 import { isAnyOf } from '../lib/is-any-of.js';
@@ -45,7 +46,7 @@ export interface UnmatchedFileStore {
   stopIgnoring(ids: readonly string[]): Promise<{ hasNew: boolean }>;
   toMatch(ids: readonly string[]): Promise<FileToMatch[]>;
   titles(
-    module: RootFolderModule,
+    module: MatchedModule,
     by: { ids: readonly string[] } | { providerIds: readonly string[] } | { name: string },
   ): Promise<LibraryTitle[]>;
   /** The episodes of a series that the provider or a file named. */
@@ -61,9 +62,12 @@ const contains = (text: string) => `%${text.replaceAll(/[\\%_]/g, String.raw`\$&
 
 export function createUnmatchedFileStore(db: MediarrDb): UnmatchedFileStore {
   // Those that a scan did not find are not counted in Infrastructure either.
+  // Nor are the files of a module that Mediarr does not match to titles.
+  const isMatched = inArray(libraryFiles.module, MATCHED_MODULE.options);
   const isOn = (list: UnmatchedList) =>
     and(
       isNull(libraryFiles.missingSince),
+      isMatched,
       list === 'ignored'
         ? eq(libraryFiles.state, 'ignored')
         : and(eq(libraryFiles.module, list), eq(libraryFiles.state, 'unidentified')),
@@ -76,6 +80,7 @@ export function createUnmatchedFileStore(db: MediarrDb): UnmatchedFileStore {
         .where(
           and(
             isNull(libraryFiles.missingSince),
+            isMatched,
             inArray(libraryFiles.state, ['unidentified', 'ignored']),
           ),
         )
@@ -84,7 +89,7 @@ export function createUnmatchedFileStore(db: MediarrDb): UnmatchedFileStore {
         UNMATCHED_LIST.options.map((list) => [list, 0]),
       ) as Record<UnmatchedList, number>;
       for (const { module, state, files } of rows) {
-        counts[state === 'ignored' ? 'ignored' : module] += files;
+        counts[state === 'ignored' ? 'ignored' : MATCHED_MODULE.parse(module)] += files;
       }
       return counts;
     },
@@ -104,7 +109,11 @@ export function createUnmatchedFileStore(db: MediarrDb): UnmatchedFileStore {
         .where(isOn(list))
         .orderBy(asc(rootFolders.path), asc(libraryFiles.path))
         .limit(UNMATCHED_LIST_LIMIT);
-      return rows.map((row) => ({ ...row, reason: parseReason(row.reason) }));
+      return rows.map((row) => ({
+        ...row,
+        module: MATCHED_MODULE.parse(row.module),
+        reason: parseReason(row.reason),
+      }));
     },
 
     async ignore(ids) {
