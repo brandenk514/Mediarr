@@ -70,7 +70,7 @@ async function openEdit(manager: ReactNode) {
       <AuthProvider>{manager}</AuthProvider>
     </QueryClientProvider>,
   );
-  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  await user.click(await screen.findByRole('button', { name: /^Edit/ }));
   return user;
 }
 

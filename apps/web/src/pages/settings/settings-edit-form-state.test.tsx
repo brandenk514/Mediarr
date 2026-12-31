@@ -228,9 +228,9 @@ async function clickRowEdit(user: UserEvent, index: number): Promise<void> {
   // Wait for the media rows: the queries settle at different times, and
   // counting Edit buttons before they land catches the solver row alone.
   await waitFor(() =>
-    expect(screen.queryAllByRole('button', { name: 'Edit' }).length).toBeGreaterThanOrEqual(2),
+    expect(screen.queryAllByRole('button', { name: /^Edit/ }).length).toBeGreaterThanOrEqual(2),
   );
-  await user.click(rowItem(screen.getAllByRole('button', { name: 'Edit' }), index));
+  await user.click(rowItem(screen.getAllByRole('button', { name: /^Edit/ }), index));
 }
 
 beforeEach(() => {
@@ -517,7 +517,7 @@ describe('settings manager edit forms (#279)', () => {
     failSave(new Error('save failed'));
     expect(await screen.findByText('Something went wrong.')).toBeInTheDocument();
     // Settled: the form is still up for a retry and the rows are usable.
-    for (const button of screen.getAllByRole('button', { name: 'Edit' })) {
+    for (const button of screen.getAllByRole('button', { name: /^Edit/ })) {
       expect(button).toBeEnabled();
     }
   });
@@ -585,13 +585,13 @@ describe('settings manager focus (#392)', () => {
       expect(screen.getByLabelText(field)).toHaveFocus();
 
       await user.click(screen.getByRole('button', { name: 'Cancel' }));
-      expect(rowItem(screen.getAllByRole('button', { name: 'Edit' }), 0)).toHaveFocus();
+      expect(rowItem(screen.getAllByRole('button', { name: /^Edit/ }), 0)).toHaveFocus();
 
       // Edit is disabled while the save settles, so focus has to wait for it.
       await clickRowEdit(user, 0);
       await user.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() =>
-        expect(rowItem(screen.getAllByRole('button', { name: 'Edit' }), 0)).toHaveFocus(),
+        expect(rowItem(screen.getAllByRole('button', { name: /^Edit/ }), 0)).toHaveFocus(),
       );
     },
   );
@@ -610,7 +610,7 @@ describe('settings manager focus (#392)', () => {
 
     await clickRowEdit(user, 0);
     await client.invalidateQueries({ queryKey: ['root-folders'] });
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Edit/ })).toHaveLength(1));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'Add media folder' })).toHaveFocus();
   });
@@ -650,7 +650,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     vi.mocked(api.updateQualityProfile).mockResolvedValue(PROFILE_MULTI);
     renderManager(<QualityProfilesManager config={TV_QUALITY_PROFILES} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: /^Edit/ }));
     // The short text stays on the button; the full name is the accessible
     // one, so a screen reader hears which row it moves (#598 review).
     const down = screen.getByRole('button', { name: 'Move 1080p · web down' });
@@ -676,7 +676,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     const user = userEvent.setup();
     vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE_MULTI]);
     renderManager(<QualityProfilesManager config={TV_QUALITY_PROFILES} />);
-    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: /^Edit/ }));
     const buttons = (name: RegExp) => screen.queryAllByRole('button', { name });
     const count = buttons(/^Remove /).length;
 
@@ -751,7 +751,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     );
     renderManager(<MediaFolders />);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: /^Edit/ }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled(),
@@ -786,7 +786,7 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     );
     renderManager(<FlareSolverrSettings />);
 
-    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: /^Edit/ }));
     await user.type(screen.getByLabelText('Solver URL'), 'http://flaresolverr:8191');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
@@ -806,6 +806,6 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
     expect(
       await screen.findByText('Currently configured: http://flaresolverr:8191'),
     ).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Edit/ })).toBeInTheDocument();
   });
 });

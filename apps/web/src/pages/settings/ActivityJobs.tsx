@@ -11,6 +11,7 @@ import { ErrorState } from '../../components/states';
 import { api, ApiError } from '../../lib/api';
 import { errorCode, manageErrorText } from '../../lib/error-text';
 import { folderErrorText, refreshMediaFolders } from '../../lib/library-scans';
+import { hasPage } from '../../lib/media-types';
 import { moduleLabel } from '../../lib/module-label';
 import { SettingsSection } from './SettingsSection';
 
@@ -75,7 +76,7 @@ export function ActivityJobs() {
   });
   const shown = (modules.data ?? []).flatMap(({ id }) => {
     const module = ROOT_FOLDER_MODULE.safeParse(id);
-    return module.success && !visibility.data?.hidden.includes(id) ? [module.data] : [];
+    return module.success && hasPage(id) && !visibility.data?.hidden.includes(id) ? [module.data] : [];
   });
 
   return (

@@ -16,6 +16,7 @@ import type { PosterTile } from './PosterTile';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { TileGrid } from './TileGrid';
 import { TitleDetails } from './TitleDetails';
+import { SectionHeadingContext } from './TitleSection';
 
 type ProfileProps = ComponentProps<typeof QualityProfileSelect>;
 
@@ -119,15 +120,17 @@ function CreatorBody({
       )}
 
       <div className="max-w-[56.25rem] space-y-8 pt-4">
-        {creator.details.some(({ value }) => value !== null) && (
-          <TitleDetails rows={creator.details} />
-        )}
-        <ReleaseSearchPanel
-          initialQuery={creator.name}
-          hint={creator.releases.hint}
-          search={creator.releases.search}
-          grabElsewhere={isAdmin ? creator.releases.grabElsewhere : undefined}
-        />
+        <SectionHeadingContext value="h2">
+          {creator.details.some(({ value }) => value !== null) && (
+            <TitleDetails rows={creator.details} />
+          )}
+          <ReleaseSearchPanel
+            initialQuery={creator.name}
+            hint={creator.releases.hint}
+            search={creator.releases.search}
+            grabElsewhere={isAdmin ? creator.releases.grabElsewhere : undefined}
+          />
+        </SectionHeadingContext>
       </div>
     </>
   );

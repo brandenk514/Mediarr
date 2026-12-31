@@ -192,6 +192,7 @@ export function DownloadClientsManager() {
                         {t('settings.infrastructure.test')}
                       </Button>
                       <Button
+                        aria-label={t('settings.editNamed', { name: client.name })}
                         ref={client.id === editing?.id ? editButtonRef : undefined}
                         onClick={() => {
                           setActionError(null);

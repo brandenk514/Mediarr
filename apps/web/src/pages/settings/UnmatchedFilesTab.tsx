@@ -239,6 +239,7 @@ function Entries({ list, entries }: { list: UnmatchedList; entries: UnmatchedEnt
           </div>
           {isMatching && !isIgnored && matchable.length > 0 && (
             <TitleChooser
+              heading="h3"
               module={list}
               fileIds={matchable.flatMap(({ fileIds }) => fileIds)}
               mark={MATCH_MARK}
@@ -421,6 +422,7 @@ const EntryRow = memo(function EntryRow({
             </ul>
           )}
           <TitleChooser
+            heading="h3"
             module={module}
             fileIds={fileIds}
             mark={mark}

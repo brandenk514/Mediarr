@@ -178,8 +178,15 @@ export function ColumnChart({ bars }: { bars: ColumnBar[] }) {
   }, [bars.length]);
   return (
     <figure className="m-0">
-      <div ref={scrollerRef} className="overflow-x-auto">
-        <ul className="flex items-end gap-1.5">
+      {/* Can take the focus, so that the arrow keys scroll it in every browser. */}
+      <div
+        ref={scrollerRef}
+        tabIndex={0}
+        role="group"
+        aria-label={t('stats.chart')}
+        className="relative overflow-x-auto"
+      >
+        <ul aria-hidden="true" className="flex items-end gap-1.5">
           {bars.map((bar) => (
             <li
               key={bar.label}
@@ -203,19 +210,19 @@ export function ColumnChart({ bars }: { bars: ColumnBar[] }) {
             </li>
           ))}
         </ul>
+        <ul className="sr-only">
+          {bars
+            .filter((bar) => bar.value !== 0)
+            .map((bar) => (
+              <li key={bar.label}>
+                {t('stats.srPoint', {
+                  label: bar.label,
+                  value: bar.value === null ? t('stats.notRecorded') : (bar.spoken ?? bar.display),
+                })}
+              </li>
+            ))}
+        </ul>
       </div>
-      <ul className="sr-only">
-        {bars
-          .filter((bar) => bar.value !== 0)
-          .map((bar) => (
-            <li key={bar.label}>
-              {t('stats.srPoint', {
-                label: bar.label,
-                value: bar.value === null ? t('stats.notRecorded') : (bar.spoken ?? bar.display),
-              })}
-            </li>
-          ))}
-      </ul>
     </figure>
   );
 }
@@ -226,7 +233,7 @@ export function QualityChart({ rows }: { rows: { label: string; count: number }[
   const max = Math.max(...rows.map((row) => row.count), 1);
   return (
     <figure className="m-0">
-      <ul className="space-y-2.5">
+      <ul aria-hidden="true" className="space-y-2.5">
         {rows.map((row) => (
           <li key={row.label} className="flex items-center gap-3">
             {/* The server's ungraded group arrives lowercase (#510). */}

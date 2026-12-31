@@ -232,7 +232,7 @@ describe('the book reader', () => {
   it('applies and saves the settings, one after the other', async () => {
     const user = await openAt();
     await user.click(await screen.findByRole('button', { name: 'Text and page settings' }));
-    await user.click(screen.getByRole('button', { name: 'Larger text' }));
+    await user.click(screen.getByRole('button', { name: /^Larger text/ }));
     expect(screen.getByText('Text size, 22')).toBeVisible();
     await user.click(screen.getByRole('radio', { name: 'Sepia' }));
     await user.click(screen.getByRole('radio', { name: 'Sans serif' }));
@@ -262,9 +262,9 @@ describe('the book reader', () => {
     expect(vi.mocked(openBook).mock.calls[0]![1]).toEqual({ id: 'e2', format: 'pdf' });
     expect(screen.getByText('Page 4 of 30')).toBeVisible();
     expect(screen.queryByRole('radio', { name: 'Serif' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Zoom out' }));
+    await user.click(screen.getByRole('button', { name: /^Zoom out/ }));
     expect(view.setZoom).toHaveBeenLastCalledWith(1);
-    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await user.click(screen.getByRole('button', { name: /^Zoom in/ }));
     expect(view.setZoom).toHaveBeenLastCalledWith(1.25);
     expect(screen.getByText('Zoom, 125%')).toBeVisible();
     // Another try opens the book anew, with the zoom that the settings show.

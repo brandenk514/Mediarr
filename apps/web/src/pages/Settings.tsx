@@ -23,7 +23,7 @@ export default function Settings() {
   const visibility = useQuery({ queryKey: ['module-visibility'], queryFn: api.moduleVisibility });
   // Which modules exist comes from the registry; which of them carry web
   // settings is the web's call — a registered module without a settings
-  // entry gets no tab (games will need one when M15 registers it).
+  // entry gets no tab (such as audiobooks, which have no page yet).
   const moduleTabs = (modules.data ?? [])
     .filter((mod) => hasModuleSettings(mod.id) && !visibility.data?.hidden.includes(mod.id))
     .sort((a, b) => settingsOrder(a.id) - settingsOrder(b.id))

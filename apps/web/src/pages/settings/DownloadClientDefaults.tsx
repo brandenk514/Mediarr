@@ -9,13 +9,14 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { Button } from '../../components/Button';
 import { SelectField, TextField } from '../../components/fields';
-import {
-  ROOT_FOLDER_MODULE,
-  type DownloadAcquisitionDefaults,
-  type DownloadAcquisitionDefaultsRequest,
-  type RootFolderModule,
+import type {
+  DownloadAcquisitionDefaults,
+  DownloadAcquisitionDefaultsRequest,
+  RootFolderModule,
 } from '@mediarr/shared';
-import { MODULE_LABEL, downloadDefaultsErrorText } from './helpers';
+import { SHOWN_MODULES } from '../../lib/media-types';
+import { moduleLabel } from '../../lib/module-label';
+import { downloadDefaultsErrorText } from './helpers';
 import { ErrorMessage, SuccessMessage } from '../../components/Message';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 
@@ -69,18 +70,20 @@ export function DownloadClientDefaults() {
     event.preventDefault();
     if (current === null) return;
     setError(null);
-    const body: DownloadAcquisitionDefaultsRequest = {
-      defaultClients: { ...current.defaultClients },
-      categories: { ...current.categories },
-    };
-    for (const moduleId of ROOT_FOLDER_MODULE.options) {
+    // Only what the form shows: the server keeps what is left out, and nobody
+    // could correct a value here that it refuses.
+    const defaultClients: NonNullable<DownloadAcquisitionDefaultsRequest['defaultClients']> = {};
+    const categories: NonNullable<DownloadAcquisitionDefaultsRequest['categories']> = {};
+    for (const moduleId of SHOWN_MODULES) {
+      // eslint-disable-next-line security/detect-object-injection -- fixed module record keyed by SHOWN_MODULES
+      defaultClients[moduleId] = current.defaultClients[moduleId];
       // An empty category input restores the module-id default (null clears).
-      // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
-      const category = body.categories?.[moduleId]?.trim() ?? '';
-      // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
-      body.categories![moduleId] = category === '' ? null : category;
+      // eslint-disable-next-line security/detect-object-injection -- fixed module record keyed by SHOWN_MODULES
+      const category = current.categories[moduleId].trim();
+      // eslint-disable-next-line security/detect-object-injection -- fixed module record keyed by SHOWN_MODULES
+      categories[moduleId] = category === '' ? null : category;
     }
-    saveMutation.mutate(body, {
+    saveMutation.mutate({ defaultClients, categories }, {
       onSuccess: () => {
         setDraft(null);
         setSaved(true);
@@ -108,7 +111,7 @@ export function DownloadClientDefaults() {
       ) : (
         <form onSubmit={handleSubmit}>
           <div>
-            {ROOT_FOLDER_MODULE.options.map((moduleId) => {
+            {SHOWN_MODULES.map((moduleId) => {
               // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
               const clientValue = current.defaultClients[moduleId] ?? '';
               // eslint-disable-next-line security/detect-object-injection -- fixed four-module record keyed by ROOT_FOLDER_MODULE options
@@ -116,8 +119,7 @@ export function DownloadClientDefaults() {
               return (
                 <SettingsRow
                   key={moduleId}
-                  // eslint-disable-next-line security/detect-object-injection -- fixed module-label record keyed by ROOT_FOLDER_MODULE options
-                  title={MODULE_LABEL[moduleId]}
+                  title={moduleLabel(t, moduleId)}
                 >
                   <div className="mt-3 grid gap-4 sm:grid-cols-2">
                     <SelectField

@@ -139,7 +139,7 @@ function SolverFormDialog({
             {t('settings.infrastructure.solver.hintIntro')}{' '}
             <a
               href="https://github.com/FlareSolverr/FlareSolverr"
-              className="text-accent-ink underline-offset-2 hover:underline"
+              className="text-accent-ink underline underline-offset-2"
               target="_blank"
               rel="noreferrer"
             >
