@@ -13,6 +13,7 @@ describe('classifyCategory (#32)', () => {
     expect(classifyCategory('readarr')).toEqual({ kind: 'module', moduleId: 'books' });
     expect(classifyCategory('movie')).toEqual({ kind: 'module', moduleId: 'movies' });
     expect(classifyCategory('book')).toEqual({ kind: 'module', moduleId: 'books' });
+    expect(classifyCategory('audiobooks')).toEqual({ kind: 'module', moduleId: 'audiobooks' });
   });
 
   it('trims and case-folds before the lookup', () => {

@@ -897,6 +897,15 @@ describe('runDownloadImport — static failure reasons', () => {
     expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'unknown_category', moduleId: null });
   });
 
+  it('records module_not_supported for audiobook downloads until #415', async () => {
+    const harness = failedHarness({ id: 't1', category: 'audiobooks', downloadPath: '/dl' });
+
+    const summary = await harness.run();
+
+    expect(summary.failed).toBe(1);
+    expect(harness.rows[0]).toMatchObject({ status: 'failed', reason: 'module_not_supported', moduleId: 'audiobooks' });
+  });
+
   it('records no_save_path when the client does not report the path', async () => {
     const harness = failedHarness({ id: 't1', category: 'tv', downloadPath: null });
 

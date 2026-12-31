@@ -856,8 +856,10 @@ export const bookEditions = pgTable(
 // book must leave the authors, narrators and series other books use. The
 // file facts live in the shared library_files table (#661): audiobook_files
 // adds only the role, disc and track number and play order. The ASIN is
-// the provider key #409 matches by; the unique index tolerates many
-// nulls, so unmatched books coexist (same convention as tv_series.tmdbId).
+// the provider key #409 matches by, but it is not unique (#404 review):
+// one folder is one book, and the scan reads the ASIN from the folder
+// name, so the same book as MP3 and as M4B is two folders carrying the
+// same ASIN. A plain index serves the lookup.
 export const audiobooks = pgTable(
   'audiobooks',
   {
@@ -898,7 +900,7 @@ export const audiobooks = pgTable(
     lockedFields: text('locked_fields').array().notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [unique().on(table.asin)],
+  (table) => [index().on(table.asin)],
 );
 
 // The names a book can carry several of (#403): authors, narrators and
@@ -928,6 +930,10 @@ export const audiobookSeries = pgTable('audiobook_series', {
 // The link tables (#403): deleting a book removes its links, and the
 // entity rows other books use stay. The author, narrator and series pages
 // (#413) look books up by the entity id, so each carries an index on it.
+// The author and narrator links carry the credit's order on the book,
+// first is 1 (#404 review): "Terry Pratchett & Neil Gaiman" must keep
+// which name comes first. The scan fills it from the order of the folder
+// name or of the tags; null when nothing says.
 export const audiobookBookAuthors = pgTable(
   'audiobook_book_authors',
   {
@@ -937,6 +943,7 @@ export const audiobookBookAuthors = pgTable(
     authorId: uuid('author_id')
       .notNull()
       .references(() => audiobookAuthors.id, { onDelete: 'cascade' }),
+    position: integer('position'),
   },
   (table) => [primaryKey({ columns: [table.bookId, table.authorId] }), index().on(table.authorId)],
 );
@@ -950,6 +957,7 @@ export const audiobookBookNarrators = pgTable(
     narratorId: uuid('narrator_id')
       .notNull()
       .references(() => audiobookNarrators.id, { onDelete: 'cascade' }),
+    position: integer('position'),
   },
   (table) => [
     primaryKey({ columns: [table.bookId, table.narratorId] }),

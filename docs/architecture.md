@@ -225,6 +225,7 @@ its own so it cannot hold up the shared worker:
 | Queue | Jobs |
 |---|---|
 | `mediarr-library-scan` | Scans of the media folders (`root-folder.scan`), one at a time — one can take hours, and a scan that a restart cuts off starts again with the server, with the folder or the confirmed number it was asked for — plus `library-scan.sweep`, the scheduled sweep of every root folder (#647) |
+| `mediarr-audiobook-scan` | `audiobooks.scan` — groups the files a library scan recorded into audiobook books (#404), one at a time; scans of audiobook folders start it, so a scan of another medium does not run it, and the rows it writes persist, so a restart leaves the library as the last scan left it |
 | `mediarr-media-files` | `media-file.read` — reading what is inside the files takes longer still |
 | `mediarr-library-identify` | `library-file.identify` — provider calls pace a library-wide run far longer than a scan (#640) |
 | `mediarr-artwork` | `artwork.refresh`: finds [covers](#covers); a new library asks the providers for hours (#644) |
