@@ -337,6 +337,13 @@
       "when": 1798671234866,
       "tag": "0047_cool_captain_britain",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798696093838,
+      "tag": "0048_sleepy_electro",
+      "breakpoints": true
     }
   ]
 }
