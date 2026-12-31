@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { hasFile, libraryFileGone } from '../library/has-file.js';
 
@@ -46,8 +46,11 @@ export interface MovieMetadataValues {
 }
 
 export interface MovieRefreshStore {
-  /** Every movie with a provider id, in title order. */
-  listIdentifiedMovies(): Promise<MovieRefreshRow[]>;
+  /**
+   * Every movie with a provider id, in title order; with `withoutDetails`
+   * only those that have no description and no picture yet.
+   */
+  listIdentifiedMovies(options?: { withoutDetails?: boolean }): Promise<MovieRefreshRow[]>;
   findCollectionByTmdbId(tmdbId: number): Promise<MovieCollectionRefRow | null>;
   /**
    * Creates a collection, or answers the existing row when another run
@@ -68,7 +71,7 @@ export interface MovieRefreshStore {
 
 export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
   return {
-    async listIdentifiedMovies() {
+    async listIdentifiedMovies({ withoutDetails = false } = {}) {
       const rows = await db
         .select({
           id: schema.movies.id,
@@ -82,7 +85,18 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
           libraryFileGone: libraryFileGone(schema.movies.libraryFileId),
         })
         .from(schema.movies)
-        .where(isNotNull(schema.movies.tmdbId))
+        .where(
+          and(
+            isNotNull(schema.movies.tmdbId),
+            ...(withoutDetails
+              ? [
+                  isNull(schema.movies.overview),
+                  isNull(schema.movies.posterUrl),
+                  isNull(schema.movies.backdropPath),
+                ]
+              : []),
+          ),
+        )
         .orderBy(schema.movies.title);
       // The isNotNull filter can't narrow the Drizzle row type; the JS
       // filter both enforces it and gives TS the non-null tmdbId.

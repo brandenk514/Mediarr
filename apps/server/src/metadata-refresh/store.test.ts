@@ -5,7 +5,7 @@
  * (#596 review: "the one for 1 needs the real SQL").
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 import type { BookEditionMetadata } from '@mediarr/shared';
 import {
@@ -13,6 +13,7 @@ import {
   runBooksMetadataRefresh,
   type BooksMetadataProvider,
 } from '@mediarr/module-books';
+import { createMovieRefreshStore } from '@mediarr/module-movies';
 import { createMusicRefreshStore } from '@mediarr/module-music';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 
@@ -309,5 +310,77 @@ describe.skipIf(databaseUrl === undefined)('the daily scope in Postgres (#596 re
     // month's last day.
     const atMonthEnd = await store.listBooksWithoutEditions('2027-03-31');
     expect(atMonthEnd.map((row) => row.id)).toContain(tracked!.id);
+  });
+});
+
+describe.skipIf(databaseUrl === undefined)('the refresh after a library scan in Postgres', () => {
+  let database: Awaited<ReturnType<typeof openTestDatabase>>;
+  beforeAll(async () => {
+    database = await openTestDatabase(databaseUrl!);
+  }, 60_000);
+  afterAll(() => database?.close());
+
+  it('takes only the movies that have an id and no details at all', async () => {
+    const { db } = database;
+    await db.insert(schema.movies).values([
+      { title: 'New', tmdbId: 1 },
+      { title: 'Described', tmdbId: 2, overview: 'Text' },
+      { title: 'Has a poster', tmdbId: 3, posterUrl: 'https://image.example/a.jpg' },
+      { title: 'Has a backdrop', tmdbId: 4, backdropPath: '/a.jpg' },
+      { title: 'Unknown to TMDB' },
+    ]);
+    const store = createMovieRefreshStore(db);
+    const idsOf = async (options?: { withoutDetails?: boolean }) =>
+      (await store.listIdentifiedMovies(options)).map(({ tmdbId }) => tmdbId).sort();
+    expect(await idsOf({ withoutDetails: true })).toEqual([1]);
+    expect(await idsOf()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('takes the albums in the order they were added, each of them once', async () => {
+    const { db } = database;
+    const [artist] = await db.insert(schema.musicArtists).values({ name: 'Artist' }).returning();
+    const at = (time: string) => sql`${`2026-06-01 ${time}+00`}::timestamptz`;
+    const album = { artistId: artist!.id };
+    await db.insert(schema.musicAlbums).values([
+      { ...album, title: 'Before', createdAt: at('10:00:00') },
+      // The same millisecond, and then the very same time.
+      { ...album, title: 'First', createdAt: at('12:00:00.000001') },
+      { ...album, title: 'Second', releaseGroupId: 'g2', createdAt: at('12:00:00.000002') },
+      { ...album, title: 'Third', releaseGroupId: 'g3', createdAt: at('12:00:00.000003') },
+      { ...album, title: 'Fourth', createdAt: at('12:00:00.000003') },
+      {
+        ...{ ...album, title: 'Dated', releaseGroupId: 'g5', createdAt: at('13:00:00') },
+        firstReleaseDate: '1999-01-01',
+      },
+    ]);
+    const store = createMusicRefreshStore(db);
+    const titles = new Map(
+      (await db.select().from(schema.musicAlbums)).map(({ id, title }) => [id, title]),
+    );
+    const found: string[] = [];
+    const ids: string[] = [];
+    let cursor = {
+      createdAt: '2026-06-01T11:00:00.000Z',
+      id: '00000000-0000-0000-0000-000000000000',
+    };
+    for (;;) {
+      const page = await store.listAddedAlbums(cursor, 1);
+      if (page.length === 0) break;
+      cursor = page[0]!;
+      ids.push(cursor.id);
+      found.push(titles.get(cursor.id)!);
+    }
+    expect(found.slice(0, 2)).toEqual(['First', 'Second']);
+    expect(found.slice(2, 4).sort()).toEqual(['Fourth', 'Third']);
+    expect(found.slice(4)).toEqual(['Dated']);
+
+    const unmatched = await store.listAlbumsWithoutReleaseGroup(ids);
+    expect(unmatched.map(({ title }) => title)).toEqual(['First', 'Fourth']);
+    // Not the one that has its date already.
+    const undated = await store.listAlbumsWithReleaseGroup(undefined, ids);
+    expect(undated.map(({ releaseGroupId }) => releaseGroupId)).toEqual(['g2', 'g3']);
+    // The other runs go on asking for all of them.
+    expect(await store.listAlbumsWithoutReleaseGroup()).toHaveLength(3);
+    expect(await store.listAlbumsWithReleaseGroup()).toHaveLength(3);
   });
 });

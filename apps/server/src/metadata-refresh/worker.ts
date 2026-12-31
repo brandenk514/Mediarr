@@ -22,7 +22,9 @@ import {
   type connectionOptionsFromUrl,
   type JobName,
 } from '@mediarr/queue';
+import { refreshAddedAlbums } from '../library-identify/added-titles.js';
 import type { Logger } from '../lib/logger.js';
+import { createAddedAlbumsPosition, runAddedAlbumsRefresh } from './added-albums.js';
 
 /**
  * The music and books metadata refreshes (#596 review) get a queue and
@@ -85,11 +87,23 @@ export function refreshCutoffDay(job: { data?: unknown }): string | undefined {
   return data?.daily === true ? dailyCutoffDay(new Date()) : undefined;
 }
 
+/** Whether a run takes only the albums that are new, as those after a library scan do. */
+function isAddedRun(job: { data?: unknown }): boolean {
+  const data = job.data as { added?: boolean } | null | undefined;
+  return data?.added === true;
+}
+
 /** Enqueues a music/books metadata-refresh job and returns the job id. */
 export type MetadataRefreshEnqueue = (
   jobName: JobName,
   data: unknown,
-  opts?: { jobId?: string; removeOnComplete?: boolean; removeOnFail?: boolean },
+  opts?: {
+    jobId?: string;
+    deduplication?: { id: string; keepLastIfActive: boolean };
+    delay?: number;
+    removeOnComplete?: boolean;
+    removeOnFail?: boolean;
+  },
 ) => Promise<string>;
 
 export interface MetadataRefresh {
@@ -113,6 +127,7 @@ export async function startMetadataRefresh({
   connection,
   musicMetadataProvider,
   booksMetadataProvider,
+  onAlbumsMatched,
   logger,
 }: {
   db: MediarrDb;
@@ -120,30 +135,43 @@ export async function startMetadataRefresh({
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   musicMetadataProvider: MusicMetadataProvider;
   booksMetadataProvider: BooksMetadataProvider;
+  /** After albums got their release group: their covers can be asked for now (#644). */
+  onAlbumsMatched: () => Promise<void>;
   logger: Logger;
 }): Promise<MetadataRefresh> {
   const queue = createQueue(connection, METADATA_REFRESH_QUEUE_NAME);
+  const enqueue: MetadataRefreshEnqueue = async (jobName, data, opts) =>
+    String((await queue.add(jobName, data, opts)).id);
   const shutdown = new AbortController();
+  const addedAlbums = createAddedAlbumsPosition(redis);
+  // Before the first scan can add any: the position starts at the present.
+  await addedAlbums.read();
   // One retry timer per job name: a run that ended early because the
   // provider did not answer gets one more attempt RETRY_MS later (#596
   // review). A run starting for that job supersedes its pending retry —
   // the identify job's rule (#687), the metadata-refresh form of it.
-  const retryTimers = new Map<JobName, NodeJS.Timeout>();
+  // The runs after a library scan have one apart: they ask for a few albums,
+  // and must not take the place of a daily run that waits for its retry.
+  const retryTimers = new Map<string, NodeJS.Timeout>();
+  const retryKeyOf = (jobName: JobName, data: unknown) =>
+    isAddedRun({ data }) ? `${jobName}:added` : jobName;
 
-  function cancelRetry(jobName: JobName): void {
-    const pending = retryTimers.get(jobName);
+  function cancelRetry(jobName: JobName, data: unknown): void {
+    const key = retryKeyOf(jobName, data);
+    const pending = retryTimers.get(key);
     if (pending !== undefined) {
       clearTimeout(pending);
-      retryTimers.delete(jobName);
+      retryTimers.delete(key);
     }
   }
 
   function scheduleRetry(jobName: JobName, data: unknown): void {
-    cancelRetry(jobName);
+    cancelRetry(jobName, data);
+    const key = retryKeyOf(jobName, data);
     retryTimers.set(
-      jobName,
+      key,
       setTimeout(() => {
-        retryTimers.delete(jobName);
+        retryTimers.delete(key);
         void queue
           .add(jobName, data, { removeOnComplete: true, removeOnFail: true })
           .catch((error) => {
@@ -160,8 +188,22 @@ export async function startMetadataRefresh({
     connection,
     {
       [JOB_NAMES.musicMetadataRefresh]: async (job) => {
-        cancelRetry(JOB_NAMES.musicMetadataRefresh);
+        cancelRetry(JOB_NAMES.musicMetadataRefresh, job.data);
         const musicStore = createMusicRefreshStore(db);
+        if (isAddedRun(job)) {
+          const result = await runAddedAlbumsRefresh({
+            store: musicStore,
+            provider: musicMetadataProvider,
+            position: addedAlbums,
+            onAlbumsMatched,
+            logger,
+            signal: shutdown.signal,
+          });
+          // Behind the jobs that wait already, so that they get their turn.
+          if (result === 'more') await refreshAddedAlbums(enqueue);
+          if (result === 'unanswered') scheduleRetry(JOB_NAMES.musicMetadataRefresh, job.data);
+          return;
+        }
         // The ids that follow (#642): the albums identification filled from
         // tags get their release groups here — one search per album, clear
         // matches only — ahead of the date refresh, so an album matched
@@ -174,6 +216,7 @@ export async function startMetadataRefresh({
           day: isDaily ? new Date() : undefined,
         });
         logger.info(backfill, 'Music release-group backfill completed');
+        if (backfill.albumsMatched > 0 && !shutdown.signal.aborted) await onAlbumsMatched();
         const summary = await runMusicMetadataRefresh(
           musicStore,
           musicMetadataProvider,
@@ -191,7 +234,7 @@ export async function startMetadataRefresh({
         }
       },
       [JOB_NAMES.booksMetadataRefresh]: async (job) => {
-        cancelRetry(JOB_NAMES.booksMetadataRefresh);
+        cancelRetry(JOB_NAMES.booksMetadataRefresh, job.data);
         const summary = await runBooksMetadataRefresh(
           createBooksRefreshStore(db),
           booksMetadataProvider,
@@ -212,9 +255,6 @@ export async function startMetadataRefresh({
   attachJobFailureLogging(worker, logger);
   // The system stats list these jobs with those of the shared worker (#514).
   attachJobOutcomeRecording(worker, { redis, logger });
-
-  const enqueue: MetadataRefreshEnqueue = async (jobName, data, opts) =>
-    String((await queue.add(jobName, data, opts)).id);
 
   // Daily schedulers on the dedicated queue (#596 review): the scoped run
   // asks only for recent or future dates, so a large library does not hold
@@ -242,6 +282,9 @@ export async function startMetadataRefresh({
       opts: { removeOnComplete: true, removeOnFail: true },
     },
   );
+
+  // Goes on where the last shutdown cut it off.
+  await refreshAddedAlbums(enqueue);
 
   return {
     queue,

@@ -58,6 +58,8 @@ export interface MusicMetadataRefreshSummary {
   albumsUpdated: number;
   /** Why the run ended before it had tried every album; absent when it did not. */
   endedReason?: MusicMetadataErrorReason;
+  /** The provider could not be reached for any of the albums, however few they were. */
+  unansweredReason?: MusicMetadataErrorReason;
 }
 
 export interface MusicMetadataRefreshOptions {
@@ -77,6 +79,8 @@ export interface MusicMetadataRefreshOptions {
    * full sweep. Absent: the full sweep asks for every matched album.
    */
   cutoffDay?: string;
+  /** Only these albums: a scan has just found them. */
+  albumIds?: readonly string[] | undefined;
 }
 
 export async function runMusicMetadataRefresh(
@@ -91,7 +95,7 @@ export async function runMusicMetadataRefresh(
     albumsUpdated: 0,
   };
 
-  const albums = await store.listAlbumsWithReleaseGroup(options.cutoffDay);
+  const albums = await store.listAlbumsWithReleaseGroup(options.cutoffDay, options.albumIds);
   let endedReason: MusicMetadataErrorReason | null = null;
   let failuresInARow = 0;
   try {
@@ -133,6 +137,7 @@ export async function runMusicMetadataRefresh(
         }
       }
       failuresInARow = failure === null ? 0 : failuresInARow + 1;
+      if (failure !== null && failuresInARow === albums.length) summary.unansweredReason = failure;
       if (failuresInARow === MAX_FAILURES_IN_A_ROW) {
         endedReason = failure;
         break;
@@ -182,6 +187,8 @@ export interface MusicReleaseGroupBackfillSummary {
   albumsFailed: number;
   /** Why the run ended before it had tried every album; absent when it did not. */
   endedReason?: MusicMetadataErrorReason;
+  /** The provider could not be reached for any of the albums, however few they were. */
+  unansweredReason?: MusicMetadataErrorReason;
 }
 
 /** About how many albums a daily run searches: a quarter of an hour's worth. */
@@ -215,6 +222,8 @@ function shareOfDay(
 export interface MusicReleaseGroupBackfillOptions {
   /** The daily run's date: only this day's share is searched. Absent: every album. */
   day?: Date | undefined;
+  /** Only these albums: a scan has just found them. */
+  albumIds?: readonly string[] | undefined;
   /**
    * The shutdown signal, the date sweep's rule (#596 review): the run
    * stops between two albums instead of holding its worker through a
@@ -276,7 +285,7 @@ export async function runMusicReleaseGroupBackfill(
     albumsFailed: 0,
   };
 
-  const unmatched = await store.listAlbumsWithoutReleaseGroup();
+  const unmatched = await store.listAlbumsWithoutReleaseGroup(options.albumIds);
   const albums = options.day === undefined ? unmatched : shareOfDay(unmatched, options.day);
   let endedReason: MusicMetadataErrorReason | null = null;
   let failuresInARow = 0;
@@ -310,6 +319,7 @@ export async function runMusicReleaseGroupBackfill(
         }
       }
       failuresInARow = failure === null ? 0 : failuresInARow + 1;
+      if (failure !== null && failuresInARow === albums.length) summary.unansweredReason = failure;
       if (failuresInARow === MAX_FAILURES_IN_A_ROW) {
         endedReason = failure;
         break;

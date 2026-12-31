@@ -141,6 +141,7 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
       bookIdentify: () => Promise.reject(new Error('no books here')),
       musicIdentify,
       promoteVersions: async () => 0,
+      onModuleDone: async () => {},
       readNfo: async () => null,
       readBook: async () => ({ sidecar: null, file: null, fileStatus: 'ok' }),
       readMusic,
