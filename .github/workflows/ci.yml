@@ -218,15 +218,16 @@ jobs:
           # pg_dump wrote the file directly: no manifest, so the command had
           # to read the version from the archive itself — and an older
           # archive must report that pending migrations apply (#569 review).
-          # Right after a release there is no newer migration yet, and the
-          # command must say that the schemas match instead.
-          if [ "$N1_COUNT" -lt "$(find packages/db/drizzle -maxdepth 1 -name '*.sql' | wc -l)" ]; then
-            expected='pending migrations apply'
+          # Right after a release the source has no newer migration yet: the
+          # archive must then report that its schema matches.
+          files=$(find packages/db/drizzle -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')
+          if [ "$N1_COUNT" -lt "$files" ]; then
+            expected="the backup carries schema v$N1_COUNT; this Mediarr carries v$files — pending migrations apply"
           else
-            expected="the backup matches this version's schema"
+            expected="the backup matches this version's schema (v$N1_COUNT)"
           fi
           if ! grep -qF "$expected" <<< "$out"; then
-            echo "::error::The manifest-less dump did not report: $expected"
+            echo "::error::The manifest-less dump did not report its schema; expected: $expected"
             exit 1
           fi
           schema=$(psql postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore -tAc 'select count(*) from drizzle.__drizzle_migrations')
@@ -251,7 +252,6 @@ jobs:
             exit 1
           fi
           after=$(psql postgres://mediarr:mediarr@localhost:5432/mediarr_n1_restore -tAc 'select count(*) from drizzle.__drizzle_migrations')
-          files=$(find packages/db/drizzle -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')
           if [ "$after" != "$files" ]; then
             echo "::error::Migrated to v$after but the source tree carries $files"
             exit 1
