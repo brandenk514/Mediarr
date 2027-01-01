@@ -52,7 +52,8 @@ backup, and rolling back needs nothing done to it.
 Version 0.11.0-beta.3 is the last one that can take its library from Plex or Jellyfin.
 If you switched to media folders in version 0.11, there is nothing to match. Otherwise, your
 titles stay, and an admin matches them to the files in your media folders once, after
-the update. Automatic searches are paused until then. The steps are in
+the update. Automatic searches are paused until an admin presses **Start searches**, which
+comes after the match, or is all that is left if you switched in 0.11. The steps are in
 [moving from Plex or Jellyfin](/moving-from-plex-or-jellyfin#mediarr-was-connected-to-plex-or-jellyfin).
 
 ::: warning This upgrade deletes the connection

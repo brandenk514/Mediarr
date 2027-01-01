@@ -56,7 +56,9 @@ movies
   or the file. The forms `[tmdbid-10098]` and `[tmdbid=10098]` work as well.
 - **A `.nfo` file** comes before the names. It is called like the movie's file, or
   `movie.nfo` in a folder with one movie.
-- **Several files of one movie** are kept as versions, and the best quality is used.
+- **Several files of one movie** are kept as versions, and the best quality is used. That
+  goes for the parts of a split movie too (`pt1`, `pt2`), so only one of them plays: join
+  them into one file.
 - **DVD and Blu-ray folders** (`VIDEO_TS`, `BDMV`) take the title from the folder that
   they are in.
 
@@ -159,8 +161,8 @@ Mediarr finds all of these. Not every one can be opened in it: see
 
 - Hidden files and folders, whose names start with a dot.
 - A folder with an empty file called `.ignore` in it, with everything inside. Use this
-  for folders that Mediarr should leave alone. An `.ignore` file with text in it does
-  not count.
+  for folders that Mediarr should leave alone. Jellyfin follows these files too, so it
+  skips the folder as well. An `.ignore` file with text in it does not count in Mediarr.
 - System folders of NAS devices, such as `@eaDir` and `#recycle`, and unfinished
   downloads.
 - For movies and TV, samples, trailers and extras:

@@ -25,11 +25,17 @@ phones or TVs yet.
 ### 1. Mount the same folders
 
 Follow [getting started](/getting-started), and set `MEDIARR_DATA_DIR` in `.env` to the
-folder on your machine that holds your media. With `/srv/media` there, which has
-`movies` and `tv` in it, Mediarr sees `/data/movies` and `/data/tv`. The paths do not have
-to be the ones that Plex or Jellyfin uses.
+folder on your machine that holds both your media and your downloads. With `/srv/data`
+there, which has `media/movies`, `media/tv` and `downloads` in it, Mediarr sees
+`/data/media/movies` and `/data/media/tv`. The paths do not have to be the ones that Plex
+or Jellyfin uses.
 
-For folders on several disks, or to let Mediarr only read them, use a
+Choose this folder with downloads in mind, even if you add a download client only later:
+Mediarr can import only what it sees, and another folder here changes the paths of all
+media folders that you have added.
+
+When media and downloads have no folder in common, when they are on several disks, or to
+let Mediarr only read your media, use a
 [`compose.override.yml`](/operations/deployment#media-on-several-disks).
 
 Mediarr runs as the user with the UID 1000. If Plex or Jellyfin runs as another user,
@@ -39,19 +45,25 @@ check that this one can read the files too.
 
 Names that Plex and Jellyfin recognise mostly work in Mediarr too, with ids such as
 `{tmdb-603}` from Plex and `[tmdbid-603]` from Jellyfin. All of it is in
-[folders and file names](/media-folders). Three things are different:
+[folders and file names](/media-folders). Four things are different:
 
 - **Matches that you corrected by hand** are stored in Plex or Jellyfin, where Mediarr
-  cannot see them. In Jellyfin, the option **Nfo saver** in the settings of a library
-  writes them next to your files, as `.nfo` files that Mediarr reads. Otherwise, put the
-  id in the name of the folder, or choose the title in Mediarr later.
+  cannot see them. Put the id in the name of the folder, or choose the title in Mediarr
+  later. Mediarr also reads the `.nfo` files that Jellyfin writes next to your files with
+  the option **Nfo saver** in the settings of a library. Turning it on is not enough for
+  titles that Jellyfin has already: it writes theirs only when you refresh them with
+  **Replace all metadata**, which can overwrite what you changed by hand. Check that the
+  `.nfo` files are there before you rely on them.
+- **Movies in several files**, such as `Film (1970) - pt1.mkv` and `Film (1970) - pt2.mkv`,
+  are not joined. Mediarr takes the parts for versions of the same movie and plays only
+  one of them. Join them into one file first, for example with MKVToolNix.
 - **Optimized versions** of Plex are in folders called `Plex Versions`. Mediarr takes
   them for further copies of your files, and cannot tell which series an episode in them
   is from. To leave them out, put an empty file called `.ignore` into each of these
   folders before you add yours to Mediarr:
 
   ```bash
-  find /srv/media -type d -name "Plex Versions" -exec touch {}/.ignore \;
+  find /srv/data/media -type d -name "Plex Versions" -exec touch {}/.ignore \;
   ```
 
 - **A `.plexignore` file** is not read. Use an empty `.ignore` file in the folder instead.
@@ -80,8 +92,8 @@ already, there is nothing to match. Only press **Start searches**, under
 **Settings → Infrastructure**, if you have not done that yet.
 
 Otherwise you can update straight away, without switching first. Your titles stay, and
-you match them to your files once. **Automatic searches are paused until you have done
-that**, so nothing is downloaded again.
+you match them to your files once. **Automatic searches are paused until you press Start
+searches** after that, so nothing is downloaded again.
 
 ::: warning Make a backup before you update
 The update deletes the connection to your Plex or Jellyfin server from Mediarr, with its
@@ -106,7 +118,7 @@ files were before. You can repeat it as often as you like.
 | What the check says | What to do |
 |---|---|
 | Nothing from a folder was found | It is probably not mounted, or not added as a media folder. If its files are gone for good, go on. |
-| None of your files were found | The folder is not mounted, or it is another one than before. Compare it with the path that the check shows. |
+| None of your files were found | The folder is probably not mounted, or it is another one than before. Compare it with the path that the check shows. Only if the files are gone for good, go on [without them](#_3-match). |
 | There is no media folder for a media type | Add one. If you do not want this type in Mediarr any more, go on: its titles then have no file, and Mediarr does not search for them. |
 | A folder hasn't been scanned completely, or is still being scanned | Wait, or press **Scan now** next to it, and check again. |
 | Some folders couldn't be opened | Check that the user with the UID 1000 can open them, scan again, and check again. |
@@ -119,6 +131,10 @@ say clearly what they are.
 
 Press **Match my library**. This cannot be undone without a backup. Your titles keep
 their matches, monitoring, quality profiles, requests and history.
+
+When none of the files of a media type were found, the button is called **Go on without
+these files** instead. Use it only if they are gone for good: once you start the searches,
+Mediarr downloads the monitored titles among them again.
 
 ### 4. Look at the result, then start the searches
 
@@ -133,6 +149,8 @@ has no file.
 Plex or Jellyfin and Mediarr can use the same folders at the same time. They know nothing
 of each other:
 
+- **An `.ignore` file** counts for Jellyfin too. A folder that you hide from Mediarr with an
+  empty one also disappears from Jellyfin.
 - **New files** are found by each of them on its own. Mediarr does not tell Plex or Jellyfin
   about a download that it imported, so let them watch the folders or scan on a schedule.
 - **Deleting a file** in Plex or Jellyfin makes its title missing in Mediarr. While the
