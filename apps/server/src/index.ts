@@ -49,6 +49,7 @@ import { createApiTrafficMetrics } from './lib/api-traffic.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisClient, createRequestRedis } from './lib/redis.js';
 import { createRedisSessionStore } from './auth/sessions.js';
+import { createUnfinishedSignOuts } from './auth/unfinished-sign-outs.js';
 import {
   bootstrapAdminUser,
   bootstrapDefaultQualityProfile,
@@ -976,6 +977,8 @@ async function main(): Promise<void> {
   };
   await registry.startup(moduleCtx);
 
+  // Before anyone can use a session that should have ended.
+  await createUnfinishedSignOuts(db, logger).finish(redis);
   const requestRedis = createRequestRedis(redis);
   const store = createRedisSessionStore(requestRedis);
   const startedAt = Date.now();

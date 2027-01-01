@@ -15,6 +15,7 @@ import {
 } from '@mediarr/shared';
 import { requireAuth } from '../auth/middleware.js';
 import type { SessionStore } from '../auth/sessions.js';
+import { RedisTimeoutError } from '../lib/redis.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { watchlistRoutes } from './routes.js';
 import { createWatchlistService } from './service.js';
@@ -35,6 +36,8 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
   let asked: number[];
   let failure: 'timeout' | 'rate_limited' | null;
   let undos: Map<string, string>;
+  /** Redis does not answer when something is to change. */
+  let isRedisAway: boolean;
 
   beforeAll(async () => {
     database = await openTestDatabase(databaseUrl!);
@@ -46,8 +49,14 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
         library: createLibraryStatusStore(db),
         undos: {
           get: async (key) => undos.get(key) ?? null,
-          set: async (key, value) => void undos.set(key, value),
-          del: async (key) => void undos.delete(key),
+          set: async (key, value) => {
+            if (isRedisAway) throw new RedisTimeoutError();
+            undos.set(key, value);
+          },
+          del: async (key) => {
+            if (isRedisAway) throw new RedisTimeoutError();
+            undos.delete(key);
+          },
         },
         movieMetadataProvider: hasKey
           ? {
@@ -98,6 +107,7 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
     asked = [];
     failure = null;
     undos = new Map();
+    isRedisAway = false;
     await db.delete(schema.users);
     await db.delete(schema.movies);
     await db.delete(schema.tvSeries);
@@ -175,6 +185,22 @@ describe.skipIf(databaseUrl === undefined)('watchlist', () => {
     expect(await titles(anna)).toEqual(['Movie 3', 'Movie 2', 'Movie 1']);
     expect(await titles(ada)).toEqual([]);
     expect((await undo(anna)).status).toBe(404);
+  });
+
+  it('removes a title without Redis, but then offers no Undo', async () => {
+    await add(anna, 'movies/1');
+    isRedisAway = true;
+    const res = await call<WatchlistRemoveResponse>(anna, 'DELETE', '/movies/1');
+    expect(res).toEqual({ status: 200, body: { undoId: null } });
+    expect(await titles(anna)).toEqual([]);
+  });
+
+  it('says that a title is back when only the rest could not be cleared', async () => {
+    await add(anna, 'movies/1');
+    const { undoId } = await remove(anna, 'movies/1');
+    isRedisAway = true;
+    expect((await call(anna, 'POST', `/undo/${undoId}`)).status).toBe(204);
+    expect(await titles(anna)).toEqual(['Movie 1']);
   });
 
   it('is nobody else’s to read or change, not even an admin’s', async () => {
