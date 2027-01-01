@@ -6,7 +6,11 @@ import { playbackRoutes } from '../playback/routes.js';
 import { createPlaybackPreferencesStore } from '../playback/preferences.js';
 import { createPlaybackService } from '../playback/service.js';
 import { createPlaybackSessions } from '../playback/sessions.js';
-import { createPlaybackSettingsStore, playbackSettingsRoutes } from '../playback/settings.js';
+import {
+  createPlaybackSettingsStore,
+  hardwareRoutes,
+  playbackSettingsRoutes,
+} from '../playback/settings.js';
 import { createPlaybackStore } from '../playback/store.js';
 import { createSubtitleReader } from '../playback/subtitles.js';
 import { createRootFolderStore } from '../root-folders/store.js';
@@ -25,6 +29,7 @@ export function setupPlayback(routes: Routes, deps: AppDeps): void {
   const mayOpenModule = createModuleAccess(deps);
   // Before the rest of /playback, which is for every user.
   routes.admin('/playback/settings', playbackSettingsRoutes(settings));
+  routes.admin('/playback/hardware', hardwareRoutes(deps.conversions));
   routes.signedIn(
     '/playback',
     playbackRoutes({

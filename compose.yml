@@ -58,6 +58,17 @@ services:
       # The covers that Mediarr keeps (#644). It fills this again when it is
       # empty, so it needs no backup.
       - artwork:/var/lib/mediarr/artwork
+    # To convert videos with an NVIDIA card (#610), remove the "#" in front of
+    # these lines, then choose the card in Settings > General. The host needs the
+    # NVIDIA driver and the NVIDIA Container Toolkit; without them, the container
+    # does not start with these lines. Docs: docs/operations/deployment.md
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu, compute, video, utility]
     depends_on:
       postgres:
         condition: service_healthy

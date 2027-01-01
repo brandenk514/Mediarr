@@ -283,6 +283,32 @@ in the server container that its `node` user (UID 1000) can write to.
 To build from source instead of pulling published images:
 `docker compose up -d --build`.
 
+### Converting with an NVIDIA card
+
+::: warning Untested
+Mediarr has not been tried on a real card yet. The setting is off by default, and the
+processor takes over when the card fails.
+:::
+
+A card can read and write the video instead of the processor. To turn it on:
+
+1. Install the NVIDIA driver on the host, and the
+   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+2. Remove the `#` in front of the `deploy` lines of the `server` service in
+   `compose.yml`, and run `docker compose up -d`. The `video` capability in them is what
+   makes converting possible. The container needs no root user and no `privileged`.
+3. In **Settings → General → Playing videos**, choose the card and press **Test the
+   card**. The test converts a short clip, compares the speed with that of the processor,
+   and otherwise says what is missing. Then save.
+
+The processor still scales the picture, turns HDR into normal colors and draws
+subtitles, so it is not idle. Formats that the card cannot read are left to it as well.
+
+When the card does not work or already converts as many videos as it can, the processor
+converts the video instead. The same settings page then says when and why. **Videos
+converted at once** counts for the card and the processor together, so do not set it
+much higher than what the processor could do alone.
+
 ## Which version am I running?
 
 `GET /api/v1/health` (the `version` field) and **Settings → General → System health**

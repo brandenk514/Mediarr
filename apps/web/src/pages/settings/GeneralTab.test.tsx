@@ -28,6 +28,8 @@ vi.mock('../../lib/api', async (importOriginal) => {
       revokeApiToken: vi.fn(),
       users: vi.fn(),
       playbackSettings: vi.fn(),
+      conversionHardware: vi.fn(),
+      testConversionHardware: vi.fn(),
       setPlaybackSettings: vi.fn(),
     },
   };
@@ -73,7 +75,8 @@ function renderGeneralTab() {
 
 beforeEach(() => {
   vi.mocked(api.me).mockReset();
-  vi.mocked(api.playbackSettings).mockReset().mockResolvedValue({ maxVideos: 2, maxDiskGb: 10 });
+  vi.mocked(api.playbackSettings).mockReset().mockResolvedValue({ maxVideos: 2, maxDiskGb: 10, hardware: 'none' });
+  vi.mocked(api.conversionHardware).mockReset().mockResolvedValue({ lastFallback: null });
   vi.mocked(api.setPlaybackSettings).mockReset();
   vi.mocked(api.health).mockReset();
   vi.mocked(api.modules).mockReset();
@@ -259,8 +262,36 @@ describe('the limits on converting videos (#609)', () => {
     expect(api.setPlaybackSettings).not.toHaveBeenCalled();
     await user.type(videos, '4');
     await save();
-    expect(api.setPlaybackSettings).toHaveBeenCalledWith({ maxVideos: 4, maxDiskGb: 10 });
+    expect(api.setPlaybackSettings).toHaveBeenCalledWith({
+      ...{ maxVideos: 4, maxDiskGb: 10 },
+      hardware: 'none',
+    });
     expect(await screen.findByText(/^Saved\./)).toBeInTheDocument();
+  });
+
+  it('tests a graphics card, and says when the processor had to stand in for it (#610)', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: ADMIN });
+    vi.mocked(api.playbackSettings).mockResolvedValue({
+      ...{ maxVideos: 2, maxDiskGb: 10 },
+      hardware: 'nvidia',
+    });
+    vi.mocked(api.conversionHardware).mockResolvedValue({
+      lastFallback: { at: '2027-01-01T12:00:00.000Z', reason: 'busy', count: 3 },
+    });
+    vi.mocked(api.testConversionHardware)
+      .mockResolvedValueOnce({ ok: false, reason: 'no_video_capability' })
+      .mockResolvedValueOnce({ ok: true, speed: 14.26, cpuSpeed: 3 });
+    renderGeneralTab();
+    const user = userEvent.setup();
+    expect(await screen.findByText(/stand in for the card 3 times/)).toHaveTextContent(
+      'as many videos as it can',
+    );
+    await user.click(screen.getByRole('button', { name: 'Test the card' }));
+    expect(await screen.findByText(/not its video part/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Test the card' }));
+    expect(await screen.findByText(/at 14\.3 times.* at 3 times/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Graphics card'), 'none');
+    expect(screen.queryByRole('button', { name: 'Test the card' })).toBeNull();
   });
 
   it('are not shown to other users', async () => {

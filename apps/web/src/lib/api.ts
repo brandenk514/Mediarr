@@ -68,6 +68,9 @@ import type {
   EreaderRequest,
   EreadersDto,
   EpisodeNamingPreviewDto,
+  HardwareStatusDto,
+  HardwareTestRequest,
+  HardwareTestResult,
   HealthResponse,
   HomeResponseDto,
   IndexerDefinitionDto,
@@ -1029,6 +1032,13 @@ export const api = {
   setPlaybackSettings: (body: PlaybackSettings) =>
     request<PlaybackSettings>('/api/v1/playback/settings', {
       method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  /** Whether a graphics card converts videos (#610), for admins. */
+  conversionHardware: () => request<HardwareStatusDto>('/api/v1/playback/hardware'),
+  testConversionHardware: (body: HardwareTestRequest) =>
+    request<HardwareTestResult>('/api/v1/playback/hardware/test', {
+      method: 'POST',
       body: JSON.stringify(body),
     }),
   /** Also arrives when the page is closing, like `reportProgress`. */

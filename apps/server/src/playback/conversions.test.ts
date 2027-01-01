@@ -15,6 +15,7 @@ import {
   type ConversionLimits,
   type Conversions,
 } from './conversions.js';
+import { hardwareFailure } from './hardware.js';
 import type { ConversionPlan } from './plan.js';
 import { pgsSubtitles } from './test-subtitles.js';
 
@@ -84,7 +85,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), 'mediarr-conversion-test-'));
-  settings = { maxVideos: 2, maxDiskGb: 10 };
+  settings = { maxVideos: 2, maxDiskGb: 10, hardware: 'none' };
   all = [];
 });
 afterEach(async () => {
@@ -384,6 +385,145 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
     const missing = create({}, join(media, 'nowhere')).start(await request('dolby.mkv', 180));
     await expect(missing).rejects.toMatchObject({ code: 'tool_missing' });
     expect(await readdir(folder)).toHaveLength(1);
+  });
+
+  describe('with a graphics card', () => {
+    /** An ffmpeg whose card answers as it is told, and is the processor in truth. */
+    async function withCard(answer: string): Promise<string> {
+      const path = join(media, `card-${Math.random()}.mjs`);
+      const script = `#!${process.execPath}
+import { spawnSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+const at = args.indexOf('h264_nvenc');
+appendFileSync(${JSON.stringify(`${path}.log`)}, at < 0 ? 'processor\\n' : 'card\\n');
+if (at >= 0) {
+  ${answer}
+  if (args.includes('-hwaccel')) args.splice(args.indexOf('-hwaccel'), 2);
+  args.splice(args.indexOf('-preset'), args.indexOf('-maxrate') - args.indexOf('-preset'), '-preset', 'ultrafast');
+  args[args.indexOf('h264_nvenc')] = 'libx264';
+}
+const { status } = spawnSync('ffmpeg', args, { stdio: [0, 1, 2, 3] });
+process.exit(status ?? 1);
+`;
+      await writeFile(path, script);
+      await chmod(path, 0o755);
+      return path;
+    }
+    const usedBy = async (path: string) =>
+      (await readFile(`${path}.log`, 'utf8')).trim().split('\n');
+    const says = (message: string) =>
+      `console.error(${JSON.stringify(`[h264_nvenc @ 0x55] ${message}`)}); process.exit(1);`;
+
+    beforeEach(() => {
+      settings.hardware = 'nvidia';
+    });
+
+    it('uses it for pictures only', async () => {
+      const command = await withCard('');
+      const conversions = create({}, command);
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      await whole(await conversions.start(await request('dolby.mkv')));
+      expect(await usedBy(command)).toEqual(['card', 'processor']);
+      expect(conversions.hardwareStatus()).toEqual({ lastFallback: null });
+    });
+
+    it('falls back on the processor, and keeps the reason for admins', async () => {
+      const command = await withCard(says('OpenEncodeSessionEx failed: out of memory (10): (no details)'));
+      const conversions = create({}, command);
+      const conversion = await conversions.start(await request('dolby.mkv', 180, 35_000));
+      expect(segmentsOf(await whole(conversion))).toHaveLength(7);
+      // It may have room again for the next one.
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      expect(await usedBy(command)).toEqual(['card', 'processor', 'card', 'processor']);
+      expect(conversions.hardwareStatus().lastFallback).toMatchObject({ reason: 'busy', count: 2 });
+    });
+
+    it('leaves a file to the processor after the card gave up in the middle of it', async () => {
+      const command = await withCard(
+        "args.splice(args.indexOf('-maxrate'), 0, '-t', '12'); process.on('exit', () => (process.exitCode = 1));",
+      );
+      const conversions = create({}, command);
+      const first = await conversions.start(await request('dolby.mkv', 180));
+      await vi.waitFor(
+        () => expect(conversions.hardwareStatus().lastFallback).toMatchObject({ reason: 'failed' }),
+        10_000,
+      );
+      for (const name of segmentsOf((await first.playlist(signal))!)) await contentOf(first, name);
+      await expect(first.playlist(signal)).rejects.toMatchObject({ code: 'conversion_failed' });
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      expect(await usedBy(command)).toEqual(['card', 'processor']);
+    });
+
+    it('lets the processor read what the card cannot, and the card write it', async () => {
+      // As ffmpeg does, it would go on saying so until the end of the file.
+      const command = await withCard(
+        `if (args.includes('-hwaccel')) {
+          console.error("[av1 @ 0x55] Your platform doesn't support hardware accelerated AV1 decoding.");
+          await new Promise((resolve) => setTimeout(resolve, 60_000));
+        }`,
+      );
+      const conversions = create({}, command);
+      const wanted = await request('dolby.mkv', 180);
+      wanted.plan.picture!.track.codec = 'av1';
+      await whole(await conversions.start(wanted));
+      expect(await usedBy(command)).toEqual(['card', 'card']);
+      // It knows for the next one, and the processor did not stand in.
+      await whole(await conversions.start(wanted));
+      expect(await usedBy(command)).toHaveLength(3);
+      expect(conversions.hardwareStatus().lastFallback).toBeNull();
+    });
+
+    it('leaves nothing behind when it is stopped while it falls back', async () => {
+      const command = await withCard(says('Cannot load libcuda.so.1'));
+      const conversions = create({}, command);
+      const conversion = await conversions.start(await request('dolby.mkv', 180));
+      await vi.waitFor(() => expect(conversions.hardwareStatus().lastFallback).not.toBeNull());
+      conversion.stop();
+      await sleep(300);
+      expect(await readdir(folder)).toEqual([]);
+    });
+
+    it.each([
+      ['Cannot load libcuda.so.1', 'no_access'],
+      ['Cannot load libnvidia-encode.so.1', 'no_video_capability'],
+      [
+        'Driver does not support the required nvenc API version. Required: 12.1 Found: 11.0',
+        'driver_too_old',
+      ],
+      ['OpenEncodeSessionEx failed: incompatible client key (21): (no details)', 'busy'],
+      ['OpenEncodeSessionEx failed: unsupported device (2): (no details)', 'card_cannot_encode'],
+      ['dl_fn->cuda_dl->cuInit(0) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected', 'no_card'],
+      ['Something new', 'failed'],
+    ])('knows what it means: %s', (message, reason) => {
+      expect(hardwareFailure(`[h264_nvenc @ 0x55] ${message}`) ?? 'failed').toBe(reason);
+    });
+
+    it('the test says why it does not work, one at a time', async () => {
+      const conversions = create({}, await withCard(says('Cannot load libnvidia-encode.so.1')));
+      const [result, second] = await Promise.all([
+        conversions.testHardware('nvidia'),
+        conversions.testHardware('nvidia'),
+      ]);
+      expect(result).toEqual({ ok: false, reason: 'no_video_capability' });
+      expect(second).toBeNull();
+      expect(await readdir(folder)).toEqual([]);
+    });
+
+    it('the test compares speeds, and takes a card that cannot read video for broken', async () => {
+      const result = await create({}, await withCard('')).testHardware('nvidia');
+      expect(result).toEqual({ ok: true, speed: expect.any(Number), cpuSpeed: expect.any(Number) });
+      const half = await withCard("console.error('[h264 @ 0x55] Cannot load libnvcuvid.so.1');");
+      await expect(create({}, half).testHardware('nvidia')).resolves.toEqual({
+        ...{ ok: false, reason: 'no_video_capability' },
+      });
+    });
+
+    it('the real ffmpeg of this computer says that there is no card', async () => {
+      const result = await create().testHardware('nvidia');
+      // Unless there is one.
+      if (result?.ok !== true) expect(result).toEqual({ ok: false, reason: 'no_access' });
+    });
   });
 
   it('plays a file that breaks off up to there, and does not call that the end', async () => {

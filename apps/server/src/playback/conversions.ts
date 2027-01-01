@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { mkdir, open, readFile, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PlaybackSettings } from '@mediarr/shared';
+import type {
+  HardwareFailure,
+  HardwareStatusDto,
+  HardwareTestResult,
+  PlaybackSettings,
+} from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import type { MediaFileAccess, OpenMediaFile } from '../media-files/access.js';
 import { runTool, startTool, type LongTool } from '../media-files/run-tool.js';
@@ -14,6 +19,7 @@ import {
   PLAYLIST_FILE,
   segmentFile,
 } from './ffmpeg-args.js';
+import { cannotReadVideo, hardwareFailure, testHardware, type Card } from './hardware.js';
 import type { ConversionPlan } from './plan.js';
 import type { SendableFile } from './send-file.js';
 
@@ -67,6 +73,10 @@ export interface Conversion {
 export interface Conversions {
   /** Throws ConversionError, MediaFileError or ToolMissingError. */
   start(request: ConversionRequest): Promise<Conversion>;
+  /** About the graphics card, for admins (issue #610). */
+  hardwareStatus(): HardwareStatusDto;
+  /** Null while another test runs. */
+  testHardware(hardware: Card['hardware']): Promise<HardwareTestResult | null>;
   /** Ends all of them at once, for when the process exits. */
   stopAll(): void;
 }
@@ -119,6 +129,8 @@ const ENOUGH_TO_START = 3;
 const LONG_ENOUGH_MS = 2_000;
 const FREE_SPACE_EVERY_MS = 5_000;
 const FIRST_PICTURE_TIMEOUT_MS = 30_000;
+/** So many files that a graphics card gave up on are remembered. */
+const REMEMBERED_FILES = 500;
 /** Files often say that they are a little longer than they are. */
 const MISSING_END_MS = 30_000;
 const MISSING_END_SHARE = 0.05;
@@ -126,6 +138,17 @@ const MISSING_END_SHARE = 0.05;
 interface Segment {
   durationMs: number;
   bytes: number;
+}
+
+/** A program that converts, and what goes with it. */
+interface Attempt {
+  tool: LongTool;
+  /** Null for the processor alone. */
+  card: Card | null;
+  /** The card cannot read this format, and was ended for it. */
+  cannotRead(): boolean;
+  /** Why the graphics card did not work, as far as it said so. */
+  reason(): HardwareFailure | null;
 }
 
 interface Running {
@@ -177,6 +200,53 @@ export function createConversions({
   const running = new Set<Running>();
   let maxBytes = 0;
   const share = (count: number) => maxBytes / Math.max(1, count);
+  let lastFallback: HardwareStatusDto['lastFallback'] = null;
+  let isTesting = false;
+  /** Those that a graphics card gave up on in the middle, which it would do again. */
+  const unfit = new Set<string>();
+  /** Cards that turned out not to read AV1. */
+  const withoutAv1 = new Set<Card['hardware']>();
+  const versionOf = ({ path, modifiedAt }: ConversionRequest) => `${modifiedAt.getTime()} ${path}`;
+
+  function cardFor(request: ConversionRequest, wanted: PlaybackSettings['hardware']): Card | null {
+    const { picture } = request.plan;
+    if (wanted === 'none' || (picture?.height ?? null) === null) return null;
+    if (unfit.has(versionOf(request))) return null;
+    return { hardware: wanted, reads: !(picture!.track.codec === 'av1' && withoutAv1.has(wanted)) };
+  }
+
+  /** For admins: the viewer only notices that it is slower. */
+  function noteFallback(reason: HardwareFailure): void {
+    const count = (lastFallback?.count ?? 0) + 1;
+    lastFallback = { at: new Date().toISOString(), reason, count };
+    logger.warn({ reason }, 'The graphics card did not convert a video, so the processor does');
+  }
+
+  async function attempt(
+    request: ConversionRequest,
+    seekMs: number,
+    own: string,
+    card: Card | null,
+  ): Promise<Attempt> {
+    let reason: HardwareFailure | null = null;
+    let cannotRead = false;
+    /** Empty until the program runs. */
+    const started: { tool?: LongTool } = {};
+    function onMessage(line: string): void {
+      reason ??= hardwareFailure(line);
+      if (!cannotReadVideo(line)) return;
+      cannotRead = true;
+      started.tool?.kill();
+    }
+    const tool = await withFile(request, (fd) =>
+      startTool({
+        ...{ command, args: conversionArgs(request.plan, seekMs, card), inputFd: fd, cwd: own },
+        onMessage: card === null ? undefined : onMessage,
+      }),
+    );
+    started.tool = tool;
+    return { tool, card, cannotRead: () => cannotRead, reason: () => reason };
+  }
 
   /** Runs `task` with the file open. A program takes its own copy of the descriptor. */
   async function withFile<T>(
@@ -231,9 +301,12 @@ export function createConversions({
     request: ConversionRequest,
     startMs: number,
     entry: Running,
-    tool: LongTool,
+    started: Attempt,
     own: string,
+    /** Begins again with another card, or without one. */
+    startAgain: (card: Card | null) => Promise<Attempt>,
   ): Conversion {
+    let current = started;
     const segments: Segment[] = [];
     /** Those before it are deleted. */
     let first = 0;
@@ -248,14 +321,15 @@ export function createConversions({
     /** Little is free on the disk, whatever the settings allow. */
     let isShort = false;
     let isPolling = false;
+    let timer: NodeJS.Timeout | undefined;
 
     function stop(): void {
       if (isStopped) return;
       isStopped = true;
       clearInterval(timer);
       running.delete(entry);
-      tool.kill();
-      tool.ended
+      current.tool.kill();
+      current.tool.ended
         .catch(() => undefined)
         .then(() => rm(own, { recursive: true, force: true }))
         .catch(() => logger.warn('The files of a conversion could not be deleted'));
@@ -267,7 +341,7 @@ export function createConversions({
       // Another video can have its turn; the files stay until `stop`.
       entry.convertsPicture = false;
       clearInterval(timer);
-      tool.kill();
+      current.tool.kill();
       logger.warn({ code }, 'A conversion stopped');
     }
 
@@ -307,10 +381,10 @@ export function createConversions({
       const isFull = entry.bytes >= maxShare && ahead.length >= 2;
       if (!isPaused && (aheadMs >= limits.aheadMs || isFull)) {
         isPaused = true;
-        tool.pause();
+        current.tool.pause();
       } else if (isPaused && !isFull && aheadMs < limits.aheadMs * RESUME_BELOW) {
         isPaused = false;
-        tool.resume();
+        current.tool.resume();
       }
     }
 
@@ -337,15 +411,46 @@ export function createConversions({
         isPolling = false;
       }
     }
-    const timer = setInterval(() => void poll(), limits.pollMs);
-    timer.unref();
-    entry.kill = tool.kill;
+    entry.kill = () => current.tool.kill();
+
+    /** False when there is nothing to fall back on. */
+    async function fallBack(): Promise<boolean> {
+      const { card } = current;
+      if (card === null) return false;
+      const reason = current.reason() ?? 'failed';
+      const canStillWrite = card.reads && current.cannotRead();
+      if (canStillWrite) {
+        withoutAv1.add(card.hardware);
+      } else if (segments.length > 0) {
+        // The player has parts of it. When it asks anew, the processor does the rest.
+        if (unfit.size >= REMEMBERED_FILES) unfit.clear();
+        unfit.add(versionOf(request));
+        noteFallback(reason);
+        return false;
+      } else {
+        noteFallback(reason);
+      }
+      current = await startAgain(canStillWrite ? { ...card, reads: false } : null);
+      if (!isStopped) {
+        watch();
+        return true;
+      }
+      // `stop` has only ended the one before.
+      current.tool.kill();
+      await current.tool.ended;
+      await rm(own, { recursive: true, force: true });
+      return true;
+    }
 
     async function onEnd(isOk: boolean): Promise<void> {
       if (isStopped) return;
       while (isPolling) await sleep(10);
       clearInterval(timer);
       await readSegments();
+      if (failure === null && !(isOk && segments.length > 0)) {
+        const hasSpace = (await freeBytes(folder).catch(() => 0)) >= limits.reservedBytes;
+        if (hasSpace && !isStopped && (await fallBack())) return;
+      }
       if (isOk && segments.length > 0) {
         const endMs = segments.reduce((sum, { durationMs }) => sum + durationMs, startMs);
         const missingMs = (request.durationMs ?? 0) - endMs;
@@ -360,7 +465,12 @@ export function createConversions({
       const isFull = (await freeBytes(folder).catch(() => 0)) < limits.reservedBytes;
       fail(isFull ? 'disk_full' : 'conversion_failed');
     }
-    tool.ended.then(onEnd).catch(() => fail('conversion_failed'));
+    function watch(): void {
+      timer = setInterval(() => void poll(), limits.pollMs);
+      timer.unref();
+      current.tool.ended.then(onEnd).catch(() => fail('conversion_failed'));
+    }
+    watch();
 
     function isEnough(): boolean {
       if (segments.length === 0) return false;
@@ -420,7 +530,7 @@ export function createConversions({
 
   return {
     async start(request) {
-      const { maxVideos, maxDiskGb } = await settings.get();
+      const { maxVideos, maxDiskGb, hardware: wanted } = await settings.get();
       // Whatever tidies up the system's temporary folder may have deleted it.
       await mkdir(folder, { recursive: true, mode: 0o700 }).catch(() => undefined);
       const free = await freeBytes(folder).catch(() => {
@@ -447,17 +557,34 @@ export function createConversions({
           Math.min(request.positionMs, durationMs === null ? Infinity : durationMs - 1000),
         );
         const { seekMs, startMs } = await findStart(request, positionMs);
-        await mkdir(own, { mode: 0o700 }).catch(() => {
-          throw new ConversionError('conversion_folder');
+        const makeFolder = () =>
+          mkdir(own, { mode: 0o700 }).catch(() => {
+            throw new ConversionError('conversion_folder');
+          });
+        await makeFolder();
+        const started = await attempt(request, seekMs, own, cardFor(request, wanted));
+        return follow(request, startMs, entry, started, own, async (next) => {
+          // ffmpeg does not write over what the one before has left.
+          await rm(own, { recursive: true, force: true });
+          await makeFolder();
+          return attempt(request, seekMs, own, next);
         });
-        const tool = await withFile(request, (fd) =>
-          startTool({ command, args: conversionArgs(request.plan, seekMs), inputFd: fd, cwd: own }),
-        );
-        return follow(request, startMs, entry, tool, own);
       } catch (error) {
         running.delete(entry);
         await rm(own, { recursive: true, force: true }).catch(() => undefined);
         throw error;
+      }
+    },
+
+    hardwareStatus: () => ({ lastFallback }),
+
+    async testHardware(hardware) {
+      if (isTesting) return null;
+      isTesting = true;
+      try {
+        return await testHardware(hardware, { folder, command });
+      } finally {
+        isTesting = false;
       }
     },
 
