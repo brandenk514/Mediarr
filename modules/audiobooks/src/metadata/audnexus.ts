@@ -18,12 +18,13 @@ import { AudiobookMetadataError, type AudiobookMetadataProvider } from './types.
 
 /**
  * The Audnexus metadata client (M24, issue #407) — the audiobooks online
- * provider. Audible catalog search finds the ASIN, Audnexus
- * (api.audnex.us) answers the book, author and chapter data by ASIN —
- * the owner's decision of 2026-12-31 recorded on #407, the same flow
- * audiobookshelf runs. Mirrors the books module's OpenLibrary client
- * (#43): the same wire core, throttle, TTL cache and static error codes,
- * aimed at Audnexus's endpoints.
+ * provider, and its only source: Audnexus (api.audnex.us) answers the
+ * search that finds the ASIN as well as the book, author and chapter data
+ * by ASIN. Its search runs over Audible's catalog on its side; this client
+ * never calls Audible itself, so search stops together with the rest when
+ * Audnexus stops. Mirrors the books module's OpenLibrary client (#43): the
+ * same wire core, throttle, TTL cache and static error codes, aimed at
+ * Audnexus's endpoints.
  *
  * Audnexus specifics (the API reference at audnex.us, live-verified
  * 2027-01-01):
@@ -31,14 +32,15 @@ import { AudiobookMetadataError, type AudiobookMetadataProvider } from './types.
  *   100-requests-a-minute limit the issue notes for the service; the
  *   default throttle implements that for every upstream call, and the
  *   #299 fix spaces parallel calls the same way.
- * - The catalog search (`/books/search`) answers with up to ten FULL book
+ * - The book search (`/books/search`) answers with up to ten FULL book
  *   records for the query text — an ASIN-shaped query finds the book
  *   itself — and takes the `region` that selects the Audible catalog.
  *   Single-book lookups only, never a crawl (#407): the API pages
  *   nothing, and this client lists nothing.
  * - A 404 is every kind of "no record here": an unknown ASIN, one the
  *   region does not carry (REGION_UNAVAILABLE) and a delisted product
- *   (PRODUCT_DELISTED) — all map to not_found. The typed error envelope
+ *   (PRODUCT_DELISTED) — all map to not_found. The chapters endpoint also
+ *   answers 404 for a book without chapter data. The typed error envelope
  *   (`{ error: { code, message } }`) and the string one
  *   (`{ error: "Bad Request" }`) both stay inside the client.
  * - Book ASINs are ten characters of letters and digits, and not all of
@@ -138,7 +140,7 @@ const bookSchema = z.object({
   image: looseField,
 });
 
-/** The catalog search answers with an array of full book records. */
+/** The book search answers with an array of full book records. */
 const bookSearchSchema = z.array(bookSchema);
 
 const authorSchema = z.object({

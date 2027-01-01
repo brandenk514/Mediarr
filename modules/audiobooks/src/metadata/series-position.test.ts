@@ -22,6 +22,32 @@ describe('parseSeriesPosition (#407)', () => {
     expect(parseSeriesPosition('2.5, Unabridged')).toBe(2.5);
   });
 
+  it.each([
+    '1 - 3',
+    '1 – 3',
+    '1 — 3',
+    '1, 2, 3',
+    '1 & 2',
+    '1 and 2',
+    '1 / 2',
+    '1 + 2',
+    'Book 1 to 3',
+    'Book 1 through 3',
+    'Book 1 - Book 3',
+    'Book 1, Book 2',
+    '#1 & #2',
+    '1.5 - 2.5',
+    '10 - 12',
+    '1,5',
+  ])('answers null for a range or a list of books: %s', (position) => {
+    expect(parseSeriesPosition(position)).toBeNull();
+  });
+
+  it('keeps the number when the words behind it name no second book', () => {
+    expect(parseSeriesPosition('1 - Dramatized Adaptation')).toBe(1);
+    expect(parseSeriesPosition('2, 50th Anniversary Edition')).toBe(2);
+  });
+
   it('answers null for a position that is not one number', () => {
     expect(parseSeriesPosition('1-3')).toBeNull();
     expect(parseSeriesPosition('Part II')).toBeNull();

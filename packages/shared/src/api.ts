@@ -3766,9 +3766,9 @@ export const AUDIOBOOK_SETTINGS_REQUEST = z.object({
 export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST>;
 
 /**
- * The online metadata provider (M24, issue #407): the Audible catalog
- * search finds the ASIN, Audnexus answers the book, author and chapter
- * data by ASIN — the owner's decision of 2026-12-31 recorded on #407. The
+ * The online metadata provider (M24, issue #407): Audnexus answers the
+ * search that finds the ASIN, over Audible's catalog on its side, and the
+ * book, author and chapter data by ASIN. It is the only source. The
  * provider interface carries no Audible specifics, so another store source
  * can land behind it; every description arrives sanitized (#408's
  * sanitizer decodes the entity codes these sources carry, which is where

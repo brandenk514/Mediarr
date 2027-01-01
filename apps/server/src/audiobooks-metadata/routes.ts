@@ -10,8 +10,8 @@ import type { AudiobookSettingsStore } from '../audiobooks-scan/settings.js';
 
 /**
  * The audiobook metadata routes (M24, issue #407): the online provider —
- * the Audible catalog search that finds the ASIN, Audnexus that answers
- * the book, author and chapter details by ASIN — under
+ * Audnexus, for the search that finds the ASIN and for the book, author
+ * and chapter details by ASIN — under
  * /api/v1/modules/audiobooks/metadata/, for any signed-in user, the way
  * the other modules' metadata routes are user-facing (#43). The region
  * comes from the audiobook settings (#407): ASINs are per-store, and the
@@ -81,7 +81,7 @@ export function audiobookMetadataRoutes(deps: AudiobookMetadataRouteDeps): Route
     return (await settings.get()).metadataRegion;
   }
 
-  // The catalog search (#407): a title, an author, or an ASIN — the query
+  // The book search (#407): a title, an author, or an ASIN — the query
   // text finds the book's ASIN in the region's catalog, and the details
   // follow under /book/:asin.
   router.get('/search', async (req, res) => {
@@ -106,7 +106,7 @@ export function audiobookMetadataRoutes(deps: AudiobookMetadataRouteDeps): Route
   });
 
   // The book's chapters (#407), in play order, at times relative to the
-  // whole book; empty when the book carries none.
+  // whole book; 404 not_found also when the book has no chapter data.
   router.get('/book/:asin/chapters', async (req, res) => {
     const parsed = ASIN_SCHEMA.safeParse(req.params.asin);
     if (!parsed.success) {

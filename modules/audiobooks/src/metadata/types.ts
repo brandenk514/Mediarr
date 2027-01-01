@@ -27,8 +27,9 @@ import type {
 export interface AudiobookMetadataProvider {
   /**
    * Books that match the query text — a title, an author, or an ASIN —
-   * in the region's catalog, at most the source's own bound (the Audible
-   * catalog search answers up to ten). An empty list when nothing matches.
+   * in the region's catalog, at most the source's own bound (Audnexus,
+   * which searches Audible's catalog on its side, answers up to ten). An
+   * empty list when nothing matches.
    */
   searchBooks(
     query: string,
@@ -43,8 +44,9 @@ export interface AudiobookMetadataProvider {
   getBook(asin: string, region: AudiobookMetadataRegion): Promise<AudiobookBookMetadata>;
   /**
    * The chapters of a book by its ASIN (#407), in play order, at times
-   * relative to the whole book. Empty when the book carries no chapters;
-   * throws not_found for an ASIN the store does not have.
+   * relative to the whole book. Throws not_found for an ASIN the store
+   * does not have and for a book without chapter data: the source answers
+   * 404 to both, so not_found does not say that the book is unknown.
    */
   getChapters(
     asin: string,

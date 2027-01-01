@@ -17,12 +17,26 @@
  * number and answers null; the prefix is what lets "Book 1" clean to 1
  * the way the bare "1" does.
  */
+// eslint-disable-next-line security/detect-unsafe-regex -- anchored, and no two repeated parts can match the same text, so it is linear
 const POSITION_PATTERN = /^(?:(?:book|#)\s*)?(\d+(?:\.\d+)?)(?=$|[,\s])/i;
+
+/**
+ * What stands behind the number when the position is a range or a list: a
+ * separator and another number, however they are spaced ("1 - 3",
+ * "1, 2, 3", "Book 1 to Book 3"). Such a position answers null too: a box
+ * set is not the first book of its series. "of" is no separator, because
+ * "Book 1 of 3" is one book, and an ordinal is no second book: "2, 50th
+ * Anniversary Edition" is book 2.
+ */
+const ANOTHER_BOOK_PATTERN =
+  // eslint-disable-next-line security/detect-unsafe-regex -- as above: anchored and linear
+  /^\s*(?:[,\-–—&/+]|(?:to|through|and)\b)\s*(?:(?:books?|#)\s*)?\d+(?!\d|(?:st|nd|rd|th)\b)/i;
 
 export function parseSeriesPosition(value: string | null | undefined): number | null {
   if (value === null || value === undefined) return null;
-  const match = POSITION_PATTERN.exec(value.trim());
-  if (match === null) return null;
+  const position = value.trim();
+  const match = POSITION_PATTERN.exec(position);
+  if (match === null || ANOTHER_BOOK_PATTERN.test(position.slice(match[0].length))) return null;
   const sequence = Number(match[1]);
   return Number.isFinite(sequence) ? sequence : null;
 }

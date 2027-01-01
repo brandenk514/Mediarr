@@ -39,7 +39,7 @@ function fakeFetch(specs: FakeResponseSpec[]): {
 }
 
 // Recorded shapes (live-verified against api.audnex.us 2027-01-01, issue
-// #407): the catalog search answers with up to ten FULL book records —
+// #407): the book search answers with up to ten FULL book records —
 // an ASIN-shaped query finds the book itself — and the book, author and
 // chapter records carry the fields below. The service's own 404 for an
 // ASIN the region does not carry and its 400 for a bad query are recorded
