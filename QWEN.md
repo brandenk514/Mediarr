@@ -50,7 +50,7 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   (`apps/server/src/db/bootstrap.ts`).
 - **Credential encryption**: AES-256-GCM, key from `CREDENTIAL_KEY` (32-byte
   hex). `apps/server/src/lib/crypto.ts` — used for the credentials of
-  indexers and download clients. Format: `base64(iv).base64(tag).base64(ciphertext)`.
+  indexers, download clients and the mail server. Format: `base64(iv).base64(tag).base64(ciphertext)`.
 - **Modules**: implement `MediarrModule` from `@mediarr/module-api`
   (descriptor + `createRouter(ctx)` + optional `onStartup`). Registered in
   `apps/server/src/modules/registry.ts`, mounted at
@@ -62,6 +62,12 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   worker jobs, MCP tools), so every caller shares one throttle and cache.
   Jobs use its `background` side, which waits where a user's lookup is
   refused; the modules keep their response schemas and domain mapping.
+- **Email and e-readers (#442)**: `apps/server/src/email/` owns the mail
+  server's settings and `sendEmail`, the only code that sends email; it
+  reports an `EmailFailure` and never the server's own words, which can hold
+  addresses. `apps/server/src/ereaders/` decides who may send which book
+  where; the job `book.send` holds only the id of its `ereader_sends` row.
+  Tests use the real SMTP server in `email/test-mail-server.ts`.
 - **Media files (#604)**: whatever opens a media file, itself or through a
   program, first passes the stored path to `resolve()` in
   `apps/server/src/media-files/access.ts` and opens the path it returns.

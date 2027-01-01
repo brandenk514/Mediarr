@@ -38,7 +38,7 @@ Fill in every value the compose file requires:
 |---|---|
 | `POSTGRES_PASSWORD` | Any strong password for the `mediarr` Postgres user. |
 | `ADMIN_PASSWORD` | The first admin's password (minimum 8 characters). |
-| `CREDENTIAL_KEY` | Generate with `openssl rand -hex 32` — 64 hex characters. Encrypts the stored credentials of indexers and download clients. |
+| `CREDENTIAL_KEY` | Generate with `openssl rand -hex 32` — 64 hex characters. Encrypts the stored credentials of indexers, download clients and the mail server. |
 | `TMDB_API_KEY` | Optional but recommended: gives movies and series their names, pictures and descriptions, and enables Discover. Set it before you add your folders. A v3 API key or a v4 read token both work. |
 | `MEDIARR_DATA_DIR` | The directory on this machine that holds your media and downloads, such as `/srv/mediarr-data`. Mediarr sees it as `/data`. Media on several disks: see [deployment](/operations/deployment#media-on-several-disks). |
 | `MEDIARR_PORT` | Optional; defaults to `8080`. |

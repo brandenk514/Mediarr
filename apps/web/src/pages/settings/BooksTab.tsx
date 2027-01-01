@@ -3,6 +3,7 @@
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../lib/auth';
 import { BOOKS_NAMING, BOOKS_QUALITY_PROFILES } from './module-config';
+import { SharedEreaders } from './Ereaders';
 import { NamingManager } from './NamingManager';
 import { QualityProfilesManager } from './QualityProfilesManager';
 import { usePageTitle } from '../../lib/page-title';
@@ -26,6 +27,8 @@ export default function BooksTab() {
       ) : (
         <p className="text-sm text-ink-muted">{t('settings.tabs.adminOnly')}</p>
       )}
+
+      {isAdmin && <SharedEreaders />}
     </>
   );
 }

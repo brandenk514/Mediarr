@@ -42,6 +42,36 @@ MOBI, and copy-protected books cannot.
 - **Contents**, next to it, goes to a chapter.
 - A book counts as read from 90 % on. **Mark as read** does it by hand.
 
+## Sending books to an e-reader
+
+**Send to e-reader** in a book's pop-up sends one of its files by email to a Kindle
+or any other e-reader that takes books that way. The button shows once Mediarr can
+send email and the book has a file.
+
+1. An admin enters a mail server in **Settings → Infrastructure → Email**. Use the
+   address, username and password that your email provider names for apps. Many
+   providers want an app password instead of the normal one. **Send a test message**
+   sends one to the sender address, with what is in the form.
+2. Each user adds their e-readers in **Settings → Users → Your e-readers**. Nobody
+   else can use them. An admin can also add **shared e-readers** in **Settings →
+   Books**, for everyone or for chosen users. Only admins see the addresses of those.
+3. For a Kindle, add the sender address to your **Approved Personal Document E-mail
+   List** at Amazon (Manage Your Content and Devices → Preferences → Personal
+   Document Settings). Amazon drops books from other senders without telling Mediarr.
+
+The pop-up lists what you sent lately. **Sent** means that the mail server took the
+message. Whether the book arrived, only the e-reader shows. When the mail server
+cannot be reached, Mediarr tries three times before it gives up. When the mail server
+got the whole message but did not confirm it, Mediarr does not send it again: the book
+may still arrive.
+
+- Amazon takes EPUB, PDF, TXT, RTF and HTML files, up to 50 MB. It does not take
+  MOBI or AZW3 files, so Mediarr refuses to send those to a Kindle. Mediarr
+  does not change files into another format.
+- The largest file to send is 25 MB unless an admin changes it. Many mail servers
+  refuse larger messages.
+- Each user can add 10 e-readers, and send 20 books in an hour and 60 in a day.
+
 ## Metadata (OpenLibrary)
 
 - Title **and ISBN** searches both work (ISBN-shaped queries hit
@@ -93,7 +123,7 @@ it is.
 | `/books` | Authors, books, and **Wanted**: missing books and better versions |
 | `/books/authors/:id` | Page of an author: books, monitored, quality profile, release search |
 | `/books/books/:id` | Book in a pop-up: reading, editions; Manage tab with files, release search and grabs |
-| `/settings/books` | Quality profiles (per author) and file names |
+| `/settings/books` | Quality profiles (per author), file names and shared e-readers |
 
 Reads are available to any signed-in user; regrade, grabs, naming,
 monitored toggles, and profile assignment are **admin-only** (the book

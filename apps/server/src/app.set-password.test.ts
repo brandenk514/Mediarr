@@ -152,6 +152,7 @@ beforeEach(async () => {
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],
     conversions: {} as AppDeps['conversions'],
+    bookSending: {} as AppDeps['bookSending'],
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as AppDeps['backupService'],
     backupStatus: {} as AppDeps['backupStatus'],

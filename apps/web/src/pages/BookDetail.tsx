@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import type { BookBookDetailDto, ProgressTitleDto } from '@mediarr/shared';
+import { SendBookButton } from '../components/SendBook';
 import { PlayLink } from '../components/PlayLink';
 import { Tabs } from '../components/Tabs';
 import { useGetButton } from '../components/GetButton';
@@ -130,11 +131,14 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
           action: isMissing ? get.button : read,
           actionNote: isMissing && get.note,
           marks: marks?.hasFile && (
-            <TitleMarks
-              title={{ type: 'book', id }}
-              name={detail.book.title}
-              state={marks}
-            />
+            <>
+              <TitleMarks
+                title={{ type: 'book', id }}
+                name={detail.book.title}
+                state={marks}
+              />
+              <SendBookButton bookId={id} name={detail.book.title} />
+            </>
           ),
           status: statusText(t, detail, progress.data),
           overview: null,

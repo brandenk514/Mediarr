@@ -1,8 +1,11 @@
 import type { TFunction } from 'i18next';
 import {
+  BOOK_SEND_FAILURE,
   MEDIA_REQUEST_PENDING_LIMIT,
   WANTED_GET_REASON,
   WATCHLIST_LIMIT,
+  type BookSendFailure,
+  type EmailFailure,
   type WantedGetReason,
 } from '@mediarr/shared';
 import { ApiError } from './api';
@@ -308,6 +311,67 @@ export function wantedErrorText(t: TFunction, error: unknown): string {
   if (error instanceof ApiError) {
     const reason = WANTED_GET_REASON.safeParse(errorCode(error));
     if (reason.success) return wantedReasonText(t, reason.data);
+  }
+  return otherErrorText(t, error);
+}
+
+/** Why an email did not go out (#442). */
+export function emailFailureText(t: TFunction, reason: EmailFailure): string {
+  switch (reason) {
+    case 'not_configured':
+      return t('settings.email.failed.notConfigured');
+    case 'password_unreadable':
+      return t('settings.email.failed.passwordUnreadable');
+    case 'unreachable':
+      return t('settings.email.failed.unreachable');
+    case 'timeout':
+      return t('settings.email.failed.timeout');
+    case 'encryption_failed':
+      return t('settings.email.failed.encryption');
+    case 'sign_in_failed':
+      return t('settings.email.failed.signIn');
+    case 'sender_refused':
+      return t('settings.email.failed.sender');
+    case 'recipient_refused':
+      return t('settings.email.failed.recipient');
+    case 'too_large':
+      return t('settings.email.failed.tooLarge');
+    case 'refused':
+      return t('settings.email.failed.refused');
+    case 'unconfirmed':
+      return t('settings.email.failed.unconfirmed');
+    case 'failed':
+      return t('settings.email.failed.other');
+  }
+}
+
+/** Why a book did not go to an e-reader. */
+export function bookSendFailureText(t: TFunction, reason: BookSendFailure): string {
+  switch (reason) {
+    case 'format_not_supported':
+      return t('book.send.failed.formatAny');
+    case 'too_large':
+      return t('book.send.failed.tooLarge');
+    case 'ereader_gone':
+      return t('book.send.failed.ereaderGone');
+    case 'file_gone':
+      return t('book.send.failed.fileGone');
+    case 'file_unreachable':
+      return t('book.send.failed.unreachable');
+    case 'interrupted':
+      return t('book.send.failed.interrupted');
+    default:
+      return emailFailureText(t, reason);
+  }
+}
+
+/** Why sending a book could not start. */
+export function bookSendErrorText(t: TFunction, error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = errorCode(error);
+    if (code === 'send_limit_reached') return t('book.send.failed.limit');
+    const reason = BOOK_SEND_FAILURE.safeParse(code);
+    if (reason.success) return bookSendFailureText(t, reason.data);
   }
   return otherErrorText(t, error);
 }

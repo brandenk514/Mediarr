@@ -407,6 +407,13 @@
       "when": 1798777849545,
       "tag": "0057_previous_power_man",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798821616546,
+      "tag": "0058_lying_killer_shrike",
+      "breakpoints": true
     }
   ]
 }

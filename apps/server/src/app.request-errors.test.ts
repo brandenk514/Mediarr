@@ -72,6 +72,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],
     conversions: {} as AppDeps['conversions'],
+    bookSending: {} as AppDeps['bookSending'],
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],

@@ -53,6 +53,10 @@ import {
   bootstrapAdminUser,
   bootstrapDefaultQualityProfile,
 } from './db/bootstrap.js';
+import { createEmailService } from './email/service.js';
+import { createEmailSettingsStore } from './email/settings.js';
+import { createEreaderStore } from './ereaders/store.js';
+import { startBookSending } from './ereaders/worker.js';
 import { createModuleRegistry } from './modules/registry.js';
 import { createModuleVisibilityStore } from './modules/visibility.js';
 import { createQualityProfileStore } from './quality-profiles/store.js';
@@ -896,6 +900,17 @@ async function main(): Promise<void> {
     );
   }
   // Get, Upgrade and Get all (#595) have a queue and worker of their own as well.
+  const bookSending = startBookSending({
+    store: createEreaderStore(db),
+    email: createEmailService({
+      store: createEmailSettingsStore(db),
+      credentialKey: config.credentialKey,
+    }),
+    access: createMediaFileAccess({ rootFolderStore: createRootFolderStore(db), gate: fsGate }),
+    redis,
+    connection,
+    logger,
+  });
   const wantedGets = startWantedGets({
     modules: {
       tv: createModuleGet(tvWantedSweep(tvWantedSearchDeps), tvWantedSearchDeps, logger),
@@ -1013,6 +1028,7 @@ async function main(): Promise<void> {
       artwork.queue,
       metadataRefresh.queue,
       wantedGets.queue,
+      bookSending.queue,
     ],
     apiTraffic,
     importLock,
@@ -1027,6 +1043,7 @@ async function main(): Promise<void> {
     fsGate,
     conversions,
     wantedGets: wantedGets.gets,
+    bookSending,
     backupService,
     backupStatus,
     backupSchedule: backupScheduleStore,
@@ -1054,7 +1071,13 @@ async function main(): Promise<void> {
     // The metadata refresh aborts first (#596 review): its worker stops a
     // running sweep between two titles instead of letting it hold the
     // process through the whole run — Docker kills it after ten seconds.
-    await Promise.all([metadataRefresh.close(), worker.close(), libraryScans.close(), wantedGets.close()]);
+    await Promise.all([
+      metadataRefresh.close(),
+      worker.close(),
+      libraryScans.close(),
+      wantedGets.close(),
+      bookSending.close(),
+    ]);
     // After the scans, which start them when they end.
     await Promise.all([fileReading.close(), libraryIdentify.close(), audiobookScans.close()]);
     await artwork.close();

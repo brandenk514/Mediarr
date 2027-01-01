@@ -1,4 +1,4 @@
-import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
+import { Queue, WaitingError, Worker, type ConnectionOptions, type Job } from 'bullmq';
 
 export * from './connection.js';
 export * from './job-failure.js';
@@ -50,6 +50,11 @@ export const AUDIOBOOK_SCAN_QUEUE_NAME = 'mediarr-audiobook-scan';
  * over a large library takes hours.
  */
 export const ARTWORK_QUEUE_NAME = 'mediarr-artwork';
+/**
+ * Email (issue #442): a mail server that does not answer holds a worker for
+ * minutes, which must not keep an import waiting.
+ */
+export const EMAIL_QUEUE_NAME = 'mediarr-email';
 /** Every queue there is; a restore empties them all. */
 export const QUEUE_NAMES = [
   MEDIARR_QUEUE_NAME,
@@ -60,6 +65,7 @@ export const QUEUE_NAMES = [
   METADATA_REFRESH_QUEUE_NAME,
   AUDIOBOOK_SCAN_QUEUE_NAME,
   ARTWORK_QUEUE_NAME,
+  EMAIL_QUEUE_NAME,
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -91,10 +97,22 @@ export const JOB_NAMES = {
   /** Groups the files a scan recorded into audiobook books (#404). */
   audiobooksScan: 'audiobooks.scan',
   artworkRefresh: 'artwork.refresh',
+  /** Sends one book to one e-reader (#442). */
+  bookSend: 'book.send',
 } as const;
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
 export type JobHandler = (job: Job) => Promise<void>;
+
+/**
+ * For a handler that a shutdown cuts off: puts its job back, to run again after
+ * the restart, without using up one of its attempts. Never returns; let what it
+ * throws through, it tells the worker.
+ */
+export async function putBack(job: Job): Promise<never> {
+  await job.moveToWait(job.token);
+  throw new WaitingError();
+}
 
 export function createQueue(
   connection: ConnectionOptions,

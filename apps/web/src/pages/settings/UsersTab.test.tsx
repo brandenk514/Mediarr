@@ -51,6 +51,8 @@ beforeEach(() => {
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     requests.push({ method, path, body });
     if (path === '/api/v1/discover/preferences') return Response.json(DISCOVER);
+    if (method === 'GET' && path === '/api/v1/books/ereaders')
+      return Response.json({ sender: null, ereaders: [] });
     if (method === 'GET') return Response.json(users);
     const answer = answers[`${method} ${path}`] ?? { status: 204 };
     return answer.status === 204

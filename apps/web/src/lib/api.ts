@@ -7,6 +7,8 @@ import type {
   BackupSchedule,
   BackupStatusDto,
   BookBookDetailDto,
+  BookSendingDto,
+  BookSendRequest,
   BookGrabDto,
   BookGrabListResponse,
   BookGrabRequest,
@@ -58,7 +60,13 @@ import type {
   DownloadImportRunning,
   DownloadImportSettings,
   DownloadImportSettingsRequest,
+  EmailSettingsRequest,
+  EmailSettingsResponse,
+  EmailTestResult,
   EpisodeNamingDto,
+  EreaderDto,
+  EreaderRequest,
+  EreadersDto,
   EpisodeNamingPreviewDto,
   HealthResponse,
   HomeResponseDto,
@@ -129,6 +137,8 @@ import type {
   RootFolderRequest,
   SearchResponseDto,
   SetUserPasswordRequest,
+  SharedEreaderDto,
+  SharedEreaderRequest,
   StatsHistoryResponseDto,
   StatsModuleStatsDto,
   StatsOverviewResponseDto,
@@ -1051,5 +1061,48 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: true,
+    }),
+  /** The mail server (#442), for admins. */
+  emailSettings: () => request<EmailSettingsResponse>('/api/v1/email/settings'),
+  setEmailSettings: (body: EmailSettingsRequest) =>
+    request<EmailSettingsResponse>('/api/v1/email/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  removeEmailSettings: () => request<void>('/api/v1/email/settings', { method: 'DELETE' }),
+  testEmail: (body: EmailSettingsRequest) =>
+    request<EmailTestResult>('/api/v1/email/test', { method: 'POST', body: JSON.stringify(body) }),
+  /** The signed-in user's own e-readers (#442). */
+  ereaders: () => request<EreadersDto>('/api/v1/books/ereaders'),
+  addEreader: (body: EreaderRequest) =>
+    request<EreaderDto>('/api/v1/books/ereaders', { method: 'POST', body: JSON.stringify(body) }),
+  editEreader: (id: string, body: EreaderRequest) =>
+    request<EreaderDto>(`/api/v1/books/ereaders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEreader: (id: string) =>
+    request<void>(`/api/v1/books/ereaders/${id}`, { method: 'DELETE' }),
+  /** Those that admins share with others. */
+  sharedEreaders: () => request<SharedEreaderDto[]>('/api/v1/books/shared-ereaders'),
+  addSharedEreader: (body: SharedEreaderRequest) =>
+    request<SharedEreaderDto>('/api/v1/books/shared-ereaders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  editSharedEreader: (id: string, body: SharedEreaderRequest) =>
+    request<SharedEreaderDto>(`/api/v1/books/shared-ereaders/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteSharedEreader: (id: string) =>
+    request<void>(`/api/v1/books/shared-ereaders/${id}`, { method: 'DELETE' }),
+  /** What can be sent of a book, where to, and what was sent lately. */
+  bookSending: (bookId: string) =>
+    request<BookSendingDto>(`/api/v1/books/sending/${encodeURIComponent(bookId)}`),
+  sendBook: (body: BookSendRequest) =>
+    request<{ id: string }>('/api/v1/books/sending', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 };
