@@ -35,7 +35,7 @@ again under the final version number, with no other changes.
 
 **Urgent fixes** to a stable version come out right away as `v0.12.1`, `v0.12.2`
 and so on, without a beta or candidate. Only the newest stable version gets
-them: a fix released for an older one would move `latest` back to it.
+them. If an older one is released anyway, `latest` stays on the newest.
 
 ### What each release publishes
 
@@ -63,6 +63,9 @@ candidate should therefore not take a beta of the next version in the same week.
 - CI runs on `main` and on `release/*` branches. The release workflow refuses a
   tag whose commit is on neither `main` nor the release branch of that same
   version, or whose checks are not all green.
+- `release/*` branches need the same protection as `main`: changes only through a
+  pull request, no force pushes and no deletion. The release workflow publishes
+  what is on them, so a direct push could be released without a review.
 - A fix goes into `main` first, then into the release branch: a pull request
   with `git cherry-pick -x -m 1 <merge commit>` (without `-m 1` if it was
   squashed). Fix it only on the release branch if `main` no longer has the code.
@@ -70,7 +73,15 @@ candidate should therefore not take a beta of the next version in the same week.
   migrations that are newer than the last one it ran. If a release branch gets a
   migration that is newer than one already on `main`, upgrading from that
   release silently skips the one from `main`. If a fix can't do without a
-  migration and `main` has new ones, start the next candidate from `main`.
+  migration:
+  - **`main` has no other migrations that the release branch lacks:** cherry-pick
+    the fix with its migration, unchanged, like any other fix.
+  - **`main` has others, and the version is still a candidate:** merge `main` into
+    the release branch with a pull request (a merge commit, not a squash) and tag
+    the next candidate there. The version then also contains everything else that
+    is new on `main`, so the week starts again.
+  - **`main` has others, and the version is already stable:** the fix can't come
+    out as an urgent fix. Release the next version early instead, from `rc.1`.
 
 ### Making a release
 

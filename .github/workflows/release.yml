@@ -315,21 +315,38 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Move latest tag after signing stable releases
+      # Each version has a release branch of its own, so an older one can still
+      # be tagged after a newer one is out. `latest` must not go back to it:
+      # installs that follow it would run old code on a migrated database.
+      # Compared with published releases, not with tags: a tag that the gate
+      # refused stays in the repository, but was never released.
+      - name: Check whether this is the newest stable version
+        id: newest
         if: needs.context.outputs.publish == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          released="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+          newest="$(printf '%s\n' "$released" "$GITHUB_REF_NAME" \
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [ "$newest" = "$GITHUB_REF_NAME" ]; then
+            latest=true
+          else
+            latest=false
+          fi
+          echo "Newest stable version: ${newest:-none}; $GITHUB_REF_NAME becomes latest: $latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Move latest tag after signing stable releases
+        if: needs.context.outputs.publish == 'true' && steps.newest.outputs.latest == 'true'
+        env:
           REPO_LC: ${{ needs.context.outputs.repo_lc }}
-          SUFFIX: ${{ needs.context.outputs.suffix }}
           DIGEST_server: ${{ steps.sign.outputs.server_digest }}
           DIGEST_web: ${{ steps.sign.outputs.web_digest }}
         run: |
           set -euo pipefail
-          case "$SUFFIX" in
-            *-*)
-              echo "Skipping :latest for pre-release tag $SUFFIX"
-              exit 0
-              ;;
-          esac
           for image in server web; do
             # Point at the digest that was signed, never the mutable tag.
             digest_var="DIGEST_$image"
@@ -342,10 +359,11 @@ jobs:
         if: needs.context.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.newest.outputs.latest }}
         run: |
-          # A tag like v0.8.0-beta is a pre-release: like the images' :latest,
-          # GitHub's "Latest" stays on the last stable release.
-          flags=()
+          # GitHub's "Latest" goes with the images' :latest: a pre-release
+          # like v0.8.0-beta or a fix for an older version leaves it alone.
+          flags=("--latest=$LATEST")
           case "$GITHUB_REF_NAME" in
             *-*) flags+=(--prerelease) ;;
           esac
