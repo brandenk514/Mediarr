@@ -15,7 +15,7 @@ import {
   type ConversionLimits,
   type Conversions,
 } from './conversions.js';
-import { findCard, hardwareFailure, type CardFolders } from './hardware.js';
+import { findCards, hardwareFailure, type CardFolders } from './hardware.js';
 import type { ConversionPlan } from './plan.js';
 import { pgsSubtitles } from './test-subtitles.js';
 
@@ -574,20 +574,86 @@ process.exit(status ?? 1);
       const cards = await withCards({
         ...{ card0: '0x8086', renderD128: '0x10de', renderD129: '0x8086', renderD130: '0x1002' },
       });
-      const device = async (hardware: 'quick_sync' | 'vaapi' | 'nvidia', from = cards) =>
-        (await findCard(hardware, from)).device;
-      await expect(device('quick_sync')).resolves.toBe(join(cards.devices, 'renderD129'));
-      await expect(device('vaapi')).resolves.toBe(join(cards.devices, 'renderD130'));
-      await expect(device('nvidia')).resolves.toBeNull();
-      await expect(device('vaapi', { ...cards, about: '/nowhere' })).resolves.toBe(
-        join(cards.devices, 'renderD128'),
+      const devices = async (hardware: 'quick_sync' | 'vaapi' | 'nvidia', from = cards) =>
+        (await findCards(hardware, from)).map(({ device }) => device);
+      const at = (...names: string[]) => names.map((name) => join(cards.devices, name));
+      await expect(devices('quick_sync')).resolves.toEqual(at('renderD129'));
+      await expect(devices('vaapi')).resolves.toEqual(at('renderD130', 'renderD129'));
+      await expect(devices('nvidia')).resolves.toEqual([null]);
+      await expect(devices('vaapi', { ...cards, about: '/nowhere' })).resolves.toEqual(
+        at('renderD128', 'renderD129', 'renderD130'),
       );
-      await expect(device('vaapi', { ...cards, devices: '/nowhere' })).rejects.toMatchObject({
+      await expect(devices('vaapi', { ...cards, devices: '/nowhere' })).rejects.toMatchObject({
         code: 'no_access',
       });
       await rm(folder, { recursive: true });
       const nvidia = await withCards({ renderD128: '0x10de' });
-      await expect(device('vaapi', nvidia)).rejects.toMatchObject({ code: 'no_card' });
+      await expect(devices('vaapi', nvidia)).rejects.toMatchObject({ code: 'no_card' });
+    });
+
+    // Root may open everything.
+    it.skipIf(process.getuid?.() === 0)('leaves out a card that it may not open', async () => {
+      const cards = await withCards({ renderD128: '0x8086', renderD129: '0x8086' });
+      await chmod(join(cards.devices, 'renderD128'), 0o000);
+      await expect(findCards('quick_sync', cards)).resolves.toMatchObject([
+        { device: join(cards.devices, 'renderD129') },
+      ]);
+      await chmod(join(cards.devices, 'renderD129'), 0o000);
+      await expect(findCards('quick_sync', cards)).rejects.toMatchObject({ code: 'no_permission' });
+    });
+
+    /** An old chip that cannot do it. */
+    const firstIsOld = `if (args.some((arg) => arg.endsWith('renderD128'))) {
+      console.error('Error creating a MFX session: -9.');
+      process.exit(1);
+    }`;
+
+    it('tries the next card of the same maker, and begins with it from then on', async () => {
+      settings.hardware = 'quick_sync';
+      const cards = await withCards({ renderD128: '0x8086', renderD129: '0x8086' });
+      const command = await withCard(firstIsOld);
+      const conversions = create({}, command, cards);
+      await expect(conversions.testHardware('quick_sync')).resolves.toMatchObject({ ok: true });
+      expect(await usedBy(command)).toEqual(['processor', 'card', 'card', 'processor']);
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      expect((await usedBy(command)).slice(4)).toEqual(['card', 'card', 'card']);
+      expect(conversions.hardwareStatus().lastFallback).toBeNull();
+    });
+
+    it('counts once when none of the cards works', async () => {
+      settings.hardware = 'quick_sync';
+      const cards = await withCards({ renderD128: '0x8086', renderD129: '0x8086' });
+      const command = await withCard(`${firstIsOld} process.exit(1);`);
+      const conversions = create({}, command, cards);
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      expect(await usedBy(command)).toEqual(['card', 'card', 'processor']);
+      expect(conversions.hardwareStatus().lastFallback).toMatchObject({
+        ...{ hardware: 'quick_sync', reason: 'card_cannot_encode', count: 1 },
+      });
+      await expect(conversions.testHardware('quick_sync')).resolves.toEqual({
+        ...{ ok: false, reason: 'card_cannot_encode' },
+      });
+    });
+
+    it('tries a file again with another choice after one gave up in the middle', async () => {
+      settings.hardware = 'quick_sync';
+      const cards = await withCards({ renderD128: '0x8086' });
+      const command = await withCard(
+        `if (args.includes('h264_qsv')) {
+          args.splice(args.indexOf('-maxrate'), 0, '-t', '12');
+          process.on('exit', () => (process.exitCode = 1));
+        }`,
+      );
+      const conversions = create({}, command, cards);
+      const wanted = await request('dolby.mkv', 180);
+      const first = await conversions.start(wanted);
+      await vi.waitFor(() => expect(conversions.hardwareStatus().lastFallback).not.toBeNull(), 10_000);
+      first.stop();
+      await whole(await conversions.start(wanted));
+      settings.hardware = 'vaapi';
+      await whole(await conversions.start(wanted));
+      expect(await usedBy(command)).toEqual(['card', 'processor', 'card']);
     });
 
     it.each(['quick_sync', 'vaapi'] as const)('converts with %s, also with subtitles', async (kind) => {

@@ -154,7 +154,7 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   With a graphics card (#610, #627), only reading and writing the picture changes:
   `DEVICE`, `DECODER`, `ENCODER` and `FOR_ENCODER` in `ffmpeg-args.ts`. When it fails before the first
   segment, `conversions.ts` starts again without it. `playback/hardware.ts` finds
-  the card, knows what the drivers' messages mean and has the test for admins. A new kind of card
+  the cards, which are tried one after the other, knows what the drivers' messages mean and has the test for admins. A new kind of card
   needs an entry in `CONVERSION_HARDWARE`, in those lists, and its messages.
 - **Subtitles and audio tracks (#611)**: `playback/tracks.ts` says which ones a
   title has and which to play, by what the user picked or `playback/preferences.ts`

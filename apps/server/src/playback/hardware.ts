@@ -33,7 +33,7 @@ export class CardError extends Error {
 
 const INTEL = '0x8086';
 const AMD = '0x1002';
-/** The first one there is counts. */
+/** In the order in which they are tried. */
 const MAKERS: Record<Card['hardware'], string[]> = {
   nvidia: [],
   quick_sync: [INTEL],
@@ -47,13 +47,20 @@ export interface CardFolders {
 }
 const CARD_FOLDERS: CardFolders = { devices: '/dev/dri', about: '/sys/class/drm' };
 
-/** Finds the card for a choice of the admin. Throws CardError. */
-export async function findCard(
+/** Tells two cards apart, also of one maker. */
+export const cardKey = ({ hardware, device }: Card) => device ?? hardware;
+
+/**
+ * Finds the cards for a choice of the admin: at least one, in the order in which
+ * to try them. Two of one maker may differ in what they can do, such as an old
+ * Intel chip next to a new Intel card. Throws CardError.
+ */
+export async function findCards(
   hardware: Card['hardware'],
   { devices, about }: CardFolders = CARD_FOLDERS,
-): Promise<Card> {
+): Promise<Card[]> {
   const makers = MAKERS[hardware]; // eslint-disable-line security/detect-object-injection -- a typed choice
-  if (makers.length === 0) return { hardware, reads: true, device: null };
+  if (makers.length === 0) return [{ hardware, reads: true, device: null }];
   const names = (await readdir(devices).catch((): string[] => []))
     .filter((name) => /^renderD\d+$/.test(name))
     .sort();
@@ -64,14 +71,17 @@ export async function findCard(
     })),
   );
   // The maker is unknown where the system hides it; then any will do.
-  const card = [...makers, '']
-    .map((wanted) => found.find(({ maker }) => maker === wanted))
-    .find((match) => match !== undefined);
-  if (card === undefined) throw new CardError(names.length === 0 ? 'no_access' : 'no_card');
-  await access(card.device, constants.R_OK | constants.W_OK).catch(() => {
-    throw new CardError('no_permission');
-  });
-  return { hardware, reads: true, device: card.device };
+  const ofMakers = makers.flatMap((wanted) => found.filter(({ maker }) => maker === wanted));
+  const matching = ofMakers.length > 0 ? ofMakers : found.filter(({ maker }) => maker === '');
+  if (matching.length === 0) throw new CardError(names.length === 0 ? 'no_access' : 'no_card');
+  const mayOpen = await Promise.all(
+    matching.map(({ device }) =>
+      access(device, constants.R_OK | constants.W_OK).then(() => true, () => false),
+    ),
+  );
+  const cards = matching.filter((_, index) => mayOpen.at(index));
+  if (cards.length === 0) throw new CardError('no_permission');
+  return cards.map(({ device }) => ({ hardware, reads: true, device }));
 }
 
 /**
@@ -142,8 +152,11 @@ export async function testHardware(
   const clip = join(own, 'clip.mkv');
 
   /** How many times as fast as it plays, or why not. */
-  async function convert(card: Card | null): Promise<number | HardwareFailure> {
-    const cwd = join(own, card?.hardware ?? 'processor');
+  async function convert(
+    card: Card | null,
+    timeoutMs = STEP_TIMEOUT_MS,
+  ): Promise<number | HardwareFailure> {
+    const cwd = join(own, randomUUID());
     await mkdir(cwd);
     const file = await open(clip);
     let reason: HardwareFailure | null = null;
@@ -161,7 +174,7 @@ export async function testHardware(
       const timer = setTimeout(() => {
         isLate = true;
         tool.kill();
-      }, STEP_TIMEOUT_MS);
+      }, timeoutMs);
       const isOk = await tool.ended;
       clearTimeout(timer);
       // Without the card's decoder, ffmpeg goes on with the CPU's. That is no success.
@@ -174,8 +187,23 @@ export async function testHardware(
     }
   }
 
+  /** With the first card that works. When none does, says why the first one did not. */
+  async function convertWithAny(found: readonly Card[]): Promise<number | HardwareFailure> {
+    const until = performance.now() + STEP_TIMEOUT_MS;
+    let reason: HardwareFailure | null = null;
+    for (const card of found) {
+      // Together, they get the time of one step.
+      const leftMs = until - performance.now();
+      if (leftMs <= 0) break;
+      const result = await convert(card, leftMs);
+      if (typeof result === 'number') return result;
+      reason ??= result;
+    }
+    return reason ?? 'failed';
+  }
+
   try {
-    const card = await findCard(hardware, cards);
+    const found = await findCards(hardware, cards);
     await mkdir(own, { recursive: true, mode: 0o700 });
     const nothing = await open('/dev/null');
     try {
@@ -187,7 +215,7 @@ export async function testHardware(
     }
     const isMade = await stat(clip).then(({ size }) => size > 0, () => false);
     if (!isMade) return { ok: false, reason: 'failed' };
-    const speed = await convert(card);
+    const speed = await convertWithAny(found);
     if (typeof speed === 'string') return { ok: false, reason: speed };
     const cpuSpeed = await convert(null);
     return { ok: true, speed, cpuSpeed: typeof cpuSpeed === 'number' ? cpuSpeed : null };

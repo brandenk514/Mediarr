@@ -22,7 +22,8 @@ import {
 import {
   cannotReadVideo,
   CardError,
-  findCard,
+  cardKey,
+  findCards,
   hardwareFailure,
   testHardware,
   type Card,
@@ -213,26 +214,33 @@ export function createConversions({
   const share = (count: number) => maxBytes / Math.max(1, count);
   let lastFallback: HardwareStatusDto['lastFallback'] = null;
   let isTesting = false;
-  /** Those that a graphics card gave up on in the middle, which it would do again. */
+  /** Files with the card that gave up on them in the middle, which it would do again. */
   const unfit = new Set<string>();
   /** Cards that turned out not to read AV1. */
-  const withoutAv1 = new Set<Card['hardware']>();
-  const versionOf = ({ path, modifiedAt }: ConversionRequest) => `${modifiedAt.getTime()} ${path}`;
+  const withoutAv1 = new Set<string>();
+  /** The card that last converted something is tried first, so that the others cost no time. */
+  let lastUsed: string | null = null;
+  // Another card, or another way to use the same one, may manage the file.
+  const unfitKey = (card: Card, { path, modifiedAt }: ConversionRequest) =>
+    `${card.hardware} ${cardKey(card)} ${modifiedAt.getTime()} ${path}`;
 
-  async function cardFor(
+  /** Those to try, one after the other. Without any, the processor does it. */
+  async function cardsFor(
     request: ConversionRequest,
     wanted: PlaybackSettings['hardware'],
-  ): Promise<Card | null> {
+  ): Promise<Card[]> {
     const { picture } = request.plan;
-    if (wanted === 'none' || (picture?.height ?? null) === null) return null;
-    if (unfit.has(versionOf(request))) return null;
+    if (wanted === 'none' || (picture?.height ?? null) === null) return [];
     try {
-      const card = await findCard(wanted, cards);
-      return { ...card, reads: !(picture!.track.codec === 'av1' && withoutAv1.has(wanted)) };
+      const isAv1 = picture!.track.codec === 'av1';
+      return (await findCards(wanted, cards))
+        .filter((card) => !unfit.has(unfitKey(card, request)))
+        .map((card) => ({ ...card, reads: !(isAv1 && withoutAv1.has(cardKey(card))) }))
+        .sort((a, b) => Number(cardKey(b) === lastUsed) - Number(cardKey(a) === lastUsed));
     } catch (error) {
       if (!(error instanceof CardError)) throw error;
       noteFallback(wanted, error.code);
-      return null;
+      return [];
     }
   }
 
@@ -324,10 +332,15 @@ export function createConversions({
     entry: Running,
     started: Attempt,
     own: string,
+    /** The cards to try when the first one does not work. */
+    others: readonly Card[],
     /** Begins again with another card, or without one. */
     startAgain: (card: Card | null) => Promise<Attempt>,
   ): Conversion {
     let current = started;
+    const untried = [...others];
+    /** Why the first card did not work. */
+    let firstReason: HardwareFailure | null = null;
     const segments: Segment[] = [];
     /** Those before it are deleted. */
     let first = 0;
@@ -371,7 +384,10 @@ export function createConversions({
       const durations = [...text.matchAll(/^#EXTINF:([\d.]+)/gm)].map(([, value]) => Number(value));
       for (const duration of durations.slice(segments.length)) {
         const { size } = await stat(join(own, segmentFile(segments.length)));
-        if (segments.length === 0) firstSeenAt = performance.now();
+        if (segments.length === 0) {
+          firstSeenAt = performance.now();
+          if (current.card !== null) lastUsed = cardKey(current.card);
+        }
         segments.push({ durationMs: duration * 1000, bytes: size });
         entry.bytes += size;
       }
@@ -441,18 +457,22 @@ export function createConversions({
       const reason = current.reason() ?? 'failed';
       // Beginning again would take away what the player has parts of already.
       const canStillWrite = segments.length === 0 && card.reads && current.cannotRead();
+      let next: Card | null;
       if (canStillWrite) {
-        withoutAv1.add(card.hardware);
+        withoutAv1.add(cardKey(card));
+        next = { ...card, reads: false };
       } else if (segments.length > 0) {
-        // The player has parts of it. When it asks anew, the processor does the rest.
+        // The player has parts of it. When it asks anew, another card or the processor does the rest.
         if (unfit.size >= REMEMBERED_FILES) unfit.clear();
-        unfit.add(versionOf(request));
+        unfit.add(unfitKey(card, request));
         noteFallback(card.hardware, reason);
         return false;
       } else {
-        noteFallback(card.hardware, reason);
+        firstReason ??= reason;
+        next = untried.shift() ?? null;
+        if (next === null) noteFallback(card.hardware, firstReason);
       }
-      current = await startAgain(canStillWrite ? { ...card, reads: false } : null);
+      current = await startAgain(next);
       if (!isStopped) {
         watch();
         return true;
@@ -584,8 +604,9 @@ export function createConversions({
             throw new ConversionError('conversion_folder');
           });
         await makeFolder();
-        const started = await attempt(request, seekMs, own, await cardFor(request, wanted));
-        return follow(request, startMs, entry, started, own, async (next) => {
+        const [card = null, ...others] = await cardsFor(request, wanted);
+        const started = await attempt(request, seekMs, own, card);
+        return follow(request, startMs, entry, started, own, others, async (next) => {
           // ffmpeg does not write over what the one before has left.
           await rm(own, { recursive: true, force: true });
           await makeFolder();

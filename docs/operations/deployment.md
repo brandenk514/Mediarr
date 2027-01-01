@@ -308,6 +308,10 @@ instead of the processor cores. First give it to the server container.
 2. Remove the `#` in front of the `devices` and `group_add` lines of the `server`
    service in `compose.yml`, put that number in, and run `docker compose up -d`.
 
+With several cards of the kind that you choose, Mediarr tries one after the other until
+one works. To keep it from using one, pass only the others to the container, such as
+`/dev/dri/renderD129:/dev/dri/renderD129`.
+
 None of them needs a root user or `privileged`. Then turn it on:
 
 1. In **Settings → General → Playing videos**, choose the card:
