@@ -2,16 +2,18 @@ import type { RootFolderState } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import type { RootFolderStore } from '../root-folders/store.js';
+import type { AudiobookReader } from './reader.js';
 import type { AudiobookSettingsStore } from './settings.js';
 import type { AudiobookScanStore } from './store.js';
 
 /**
- * The audiobook scan's run (#404): group every audiobook root folder's
- * files into books. The walk is not here — the library scans (#637/#661)
- * record the files, and this reads their rows — but a root folder the
- * server cannot reach is skipped with a static reason, the way the library
- * scan stops with one: an unmounted or unreadable folder must never flag
- * the whole library as missing (#404).
+ * The audiobook scan's run (#404, #405): group every audiobook root
+ * folder's files into books, then read each book's metadata from its
+ * files and sidecars. The walk is not here — the library scans
+ * (#637/#661) record the files, and this reads their rows — but a root
+ * folder the server cannot reach is skipped with a static reason, the way
+ * the library scan stops with one: an unmounted or unreadable folder must
+ * never flag the whole library as missing (#404).
  */
 
 /** Why the scan skipped a root folder; static codes, as the library scan's reasons (#637). */
@@ -52,16 +54,19 @@ export interface AudiobookScanJobDeps {
   rootFolders: Pick<RootFolderStore, 'list'>;
   monitor: Pick<RootFolderMonitor, 'check'>;
   logger: Pick<Logger, 'info' | 'warn'>;
+  /** The metadata read step (#405): folds what the files and sidecars say into each book. */
+  reader: AudiobookReader;
 }
 
 /**
- * Groups every audiobook root folder, one after another: the queue runs a
- * single one at a time (a second run would race the first's rows), and one
- * folder's failure ends the run — the next trigger starts it over, and the
- * writes are per folder, so what already ran stays.
+ * Groups every audiobook root folder, one after another, and reads each
+ * folder's books' metadata: the queue runs a single one at a time (a
+ * second run would race the first's rows), and one folder's failure ends
+ * the run — the next trigger starts it over, and the writes are per
+ * folder, so what already ran stays.
  */
 export async function runAudiobookScans(
-  { store, settings, rootFolders, monitor, logger }: AudiobookScanJobDeps,
+  { store, settings, rootFolders, monitor, logger, reader }: AudiobookScanJobDeps,
   signal: AbortSignal,
 ): Promise<void> {
   const { subtitleFromFolder } = await settings.get();
@@ -78,5 +83,7 @@ export async function runAudiobookScans(
     }
     const summary = await store.scanRootFolder(root.id, { subtitleFromFolder });
     logger.info({ ...summary }, 'Audiobook scan finished');
+    const readSummary = await reader.readRootFolder(root.id, root.path, signal);
+    logger.info({ ...readSummary }, 'Audiobook metadata read finished');
   }
 }

@@ -15,7 +15,7 @@ const NOW = new Date(Date.UTC(2026, 11, 27));
 const FACTS = { size: 5_000_000_000, modifiedAt: new Date(1_700_000_000_123), inode: '7', device: '1' };
 const DETAILS: ProbeResult = {
   details: {
-    ...{ container: 'flac', durationMs: 1000, bitRate: 5_000_000_000, video: null },
+    ...{ container: 'flac', durationMs: 1000, bitRate: 5_000_000_000, video: null, chapters: null, overdriveMarkers: null },
     ...{ audio: [], subtitles: [], tags: { title: 'Söng "1" \\ 🎵' } as FileDetails['tags'] },
   },
 };
@@ -66,12 +66,31 @@ describe.skipIf(databaseUrl === undefined)('createFileDetailsStore', () => {
     expect(first).toMatchObject({ rootPath: '/music', path: 'B', ...FACTS });
   });
 
-  it('reads the root folders of video and music only', async () => {
+  it('reads the root folders of video, music and audiobooks', async () => {
     await database.db.insert(rootFolders).values([
       { moduleId: 'books', path: '/books' },
       { moduleId: 'tv', path: '/tv' },
+      // Audiobooks ride the same background reading, so their MAY_PASS
+      // errors are tried again after a day like the other modules' (#405
+      // review — the list used to leave them out).
+      { moduleId: 'audiobooks', path: '/audiobooks' },
     ]);
-    expect((await store.folders()).map(({ path }) => path)).toEqual(['/music', '/tv']);
+    expect((await store.folders()).map(({ path }) => path)).toEqual(['/audiobooks', '/music', '/tv']);
+  });
+
+  it('gives many files back at once, the way the read step asks for them', async () => {
+    const a = await add('a');
+    const b = await add('b');
+    await store.save(b, FACTS, DETAILS, NOW);
+    const found = await store.files([a, b, randomUUID()]);
+    expect(found.size).toBe(2);
+    expect(found.get(a)).toMatchObject({ file: { path: 'a', rootPath: '/music' }, stored: null });
+    expect(found.get(b)!.stored).toEqual(DETAILS);
+    // A file that changed since its details were saved is not current.
+    await change(b, { ...FACTS, size: 1 });
+    expect((await store.files([b])).get(b)!.stored).toBeNull();
+    // An empty set answers an empty map, and asks nothing.
+    expect(await store.files([])).toEqual(new Map());
   });
 
   it('gives back what it saved, and saves again over it', async () => {

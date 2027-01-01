@@ -2,21 +2,35 @@ import { z } from 'zod';
 import type { LibraryFileReadError } from '@mediarr/shared';
 import { INPUT_FILE, INPUT_LIMITS } from '../media-files/tool-input.js';
 import { runTool, type ToolResult } from '../media-files/run-tool.js';
-import type { AudioTags, AudioTrack, FileDetails, SubtitleTrack, VideoTrack } from './details.js';
+import type {
+  AudioTags,
+  AudioTrack,
+  FileChapter,
+  FileDetails,
+  OverdriveMarker,
+  SubtitleTrack,
+  VideoTrack,
+} from './details.js';
 
 /**
  * Raise it when more is read from a file, or something is read differently:
  * the background job then reads every file again.
  */
-export const READER_VERSION = 1;
+export const READER_VERSION = 2;
 
 /** It reads the headers only, which takes well under a second on a disk that is awake. */
 const TIMEOUT_MS = 30_000;
 /** Far more than any real file needs; lyrics and a thousand tracks fit. */
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 500;
+/** A synopsis runs longer than a title: the description tag carries the publisher's copy (#405). */
+const MAX_DESCRIPTION_LENGTH = 10_000;
+/** More chapters than this in one file are a damaged chapter table, not an audiobook (#405). */
+const MAX_CHAPTERS = 1000;
+/** A real book's markers fit in a few KB; the scan reads at most this much of a damaged value (#405). */
+const MAX_MARKER_XML_LENGTH = 64 * 1024;
 /** Postgres' largest integer: 24 days. */
-const MAX_DURATION_MS = 2_147_483_647;
+export const MAX_DURATION_MS = 2_147_483_647;
 
 const ENTRIES = [
   'error=code',
@@ -27,6 +41,9 @@ const ENTRIES = [
   'stream_disposition=default,forced,hearing_impaired,visual_impaired,comment,attached_pic',
   'stream_tags',
   'stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id',
+  // The file's embedded chapters, whole: their times sit in `time_base`
+  // units that differ per container (#405).
+  'chapters',
 ].join(':');
 
 const ARGS = [
@@ -88,21 +105,34 @@ const STREAM = z.object({
 });
 type Stream = z.infer<typeof STREAM>;
 
+// A chapter entry of the `chapters` section: its times in `time_base`
+// units (`start`, `end`) and in seconds (`start_time`, `end_time`), and
+// its name under `tags` (#405).
+const CHAPTER = z.object({
+  start: NUMBER,
+  end: NUMBER,
+  start_time: NUMBER,
+  end_time: NUMBER,
+  time_base: TEXT,
+  tags: TAGS,
+});
+
 const OUTPUT = z.object({
   error: z.object({ code: z.number() }).optional(),
   streams: z.array(STREAM).default([]),
+  chapters: z.array(CHAPTER).default([]),
   format: z
     .object({ format_name: z.string(), duration: NUMBER, bit_rate: NUMBER, tags: TAGS })
     .optional(),
 });
 
 /** Cut to a sane length, by characters: half a character cannot be stored. */
-function text(value: string | undefined): string | null {
+function text(value: string | undefined, maxLength: number = MAX_TEXT_LENGTH): string | null {
   const trimmed = value?.trim() ?? '';
   if (trimmed === '') return null;
-  return trimmed.length <= MAX_TEXT_LENGTH
+  return trimmed.length <= maxLength
     ? trimmed
-    : [...trimmed.slice(0, MAX_TEXT_LENGTH * 2)].slice(0, MAX_TEXT_LENGTH).join('');
+    : [...trimmed.slice(0, maxLength * 2)].slice(0, maxLength).join('');
 }
 
 /** A whole number above zero, or null: ffprobe also writes 0 and -99 for unknown. */
@@ -234,6 +264,15 @@ function audioTags(tags: Map<string, string>, hasPicture: boolean): AudioTags {
     }
     return null;
   };
+  // The synopsis at its own, longer cap (#405): the description tag, or
+  // the comment behind it, the way audiobookshelf reads them.
+  const firstLong = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = text(tags.get(key), MAX_DESCRIPTION_LENGTH);
+      if (value !== null) return value;
+    }
+    return null;
+  };
   const id = (key: string) => ids(tags.get(key))[0] ?? null;
   const track = position(
     tags.get('track') ?? tags.get('tracknumber'),
@@ -259,6 +298,22 @@ function audioTags(tags: Map<string, string>, hasPicture: boolean): AudioTags {
       (tags.get('compilation') ?? tags.get('tcmp') ?? '').trim().toLowerCase(),
     ),
     hasPicture,
+    // The audiobook tags (#405), under the names audiobookshelf's prober
+    // reads them under: the ID3 frame aliases included, because old files
+    // carry those.
+    subtitle: first('subtitle', 'tit3', 'tt3'),
+    composer: first('composer', 'tcom', 'tcm'),
+    publisher: first('publisher', 'tpub', 'tpb'),
+    description: firstLong('description', 'desc', 'comment', 'comm', 'com'),
+    language: first('language', 'lang'),
+    isbn: first('isbn'),
+    asin: first('asin', 'audibleasin'),
+    series: first('series', 'show', 'mvnm'),
+    seriesPart: first('seriespart', 'episodeid', 'mvin', 'part'),
+    // TIT1 arrives as `grouping` from an MP3 and as `tit1` from an M4B —
+    // ffmpeg maps the frame in one container and leaves the atom's name
+    // in the other (#405).
+    grouping: first('grouping', 'tit1', 'grp1'),
     musicBrainz: {
       // Picard's `TRACKID` is the recording; the track of a release has its own.
       recording: id('musicbrainztrackid'),
@@ -269,6 +324,203 @@ function audioTags(tags: Map<string, string>, hasPicture: boolean): AudioTags {
       albumArtists: ids(tags.get('musicbrainzalbumartistid')),
     },
   };
+}
+
+/**
+ * The `time_base` "1/44100" to the units a second holds: in an M4B the
+ * chapter times count audio samples, so the denominator is the sample
+ * rate (#405). A missing or damaged time base leaves the counts as the
+ * seconds audiobookshelf's prober assumes they are.
+ */
+function timeBasePer(timeBase: string | undefined): number {
+  const [, under] = (timeBase ?? '').split('/');
+  const per = Number(under);
+  return Number.isFinite(per) && per > 0 ? per : 1;
+}
+
+/**
+ * A chapter's time to milliseconds: the second-valued `start_time` and
+ * `end_time` are preferred, and the raw counts fall back on them, divided
+ * by the time base — the order audiobookshelf's prober reads them in
+ * (#405). Null when neither says a time.
+ */
+function chapterTimeMs(seconds: number | undefined, raw: number | undefined, per: number): number | null {
+  if (seconds !== undefined && Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+  if (raw !== undefined && Number.isFinite(raw) && raw >= 0) {
+    return Math.round((raw / per) * 1000);
+  }
+  return null;
+}
+
+/**
+ * The file's embedded chapters (#405), at times relative to the file and
+ * sorted by their start; null when the file carries none. A chapter with
+ * no usable start, or past the length cap, is out: a damaged chapter
+ * table must not store nonsense times, and an end that is missing or
+ * behind its start stays null for the scan to fill.
+ */
+function embeddedChapters(entries: z.infer<typeof CHAPTER>[]): FileChapter[] | null {
+  const chapters: FileChapter[] = [];
+  for (const entry of entries) {
+    const per = timeBasePer(entry.time_base);
+    const startMs = chapterTimeMs(entry.start_time, entry.start, per);
+    if (startMs === null || startMs > MAX_DURATION_MS) continue;
+    const endMs = chapterTimeMs(entry.end_time, entry.end, per);
+    chapters.push({
+      startMs,
+      endMs: endMs !== null && endMs >= startMs && endMs <= MAX_DURATION_MS ? endMs : null,
+      title: text(entry.tags.title),
+    });
+    if (chapters.length >= MAX_CHAPTERS) break;
+  }
+  chapters.sort((a, b) => a.startMs - b.startMs);
+  return chapters.length > 0 ? chapters : null;
+}
+
+/**
+ * The numeric character references and the five XML entities decode,
+ * &amp; last: "&amp;lt;" is the literal "&lt;" text, never "<" — the
+ * sidecar readers' rule (#643), in the posture of their scans: no DTD
+ * machinery, so no external entity is ever resolved.
+ */
+function decodeTagText(value: string): string {
+  return value
+    .replaceAll(/&#x([0-9a-fA-F]{1,6});/g, (_all, hex: string) => codePoint(parseInt(hex, 16)))
+    .replaceAll(/&#(\d{1,7});/g, (_all, decimal: string) => codePoint(Number(decimal)))
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&')
+    .trim();
+}
+
+function codePoint(value: number): string {
+  // Zero is no character — a NUL is the byte sequence Postgres text
+  // rejects — and the surrogate range is no character either, the rule
+  // the OPF reader's decoder runs behind (#405 review).
+  if (
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 0x10ffff ||
+    (value >= 0xd800 && value <= 0xdfff)
+  ) {
+    return '';
+  }
+  try {
+    return String.fromCodePoint(value);
+  } catch {
+    return '';
+  }
+}
+
+/** Whether a `<tag` stands at `at`, whatever its case, with no longer name behind it. */
+function isTagAt(text: string, at: number, tag: string): boolean {
+  if (text.slice(at, at + 1) !== '<') return false;
+  if (text.slice(at + 1, at + 1 + tag.length).toLowerCase() !== tag) return false;
+  const after = text.slice(at + 1 + tag.length, at + 2 + tag.length);
+  return after === '' || !/[A-Za-z0-9]/.test(after);
+}
+
+/** Whether a `</tag` closes one at `at`. */
+function isCloseTagAt(text: string, at: number, tag: string): boolean {
+  if (text.slice(at, at + 2) !== '</') return false;
+  if (text.slice(at + 2, at + 2 + tag.length).toLowerCase() !== tag) return false;
+  const after = text.slice(at + 2 + tag.length, at + 3 + tag.length);
+  return after === '' || !/[A-Za-z0-9]/.test(after);
+}
+
+/** The position after the `>` that ends the tag standing at `at`; the text's end when it never closes. */
+function skipTag(text: string, at: number): number {
+  const end = text.indexOf('>', at);
+  return end === -1 ? text.length : end + 1;
+}
+
+/**
+ * A marker's time to milliseconds: "0:15:51.000" and "15:51.000" both
+ * parse, counting from hours down to seconds, as the markers write them.
+ * An empty or negative part is damage, and says no time.
+ */
+function markerTimeMs(time: string): number | null {
+  const parts = time.trim().split(':');
+  if (parts.length === 0 || parts.length > 3) return null;
+  // Counting from hours down to seconds, as the markers write them; the
+  // parts a marker leaves out count as zero.
+  const padded = parts.length === 3 ? parts : parts.length === 2 ? ['0', ...parts] : ['0', '0', ...parts];
+  const [hour = '', minute = '', second = ''] = padded;
+  let ms = 0;
+  for (const [value, unit] of [
+    [hour, 3_600_000],
+    [minute, 60_000],
+    [second, 1000],
+  ] as const) {
+    const trimmed = value.trim();
+    if (trimmed === '') return null;
+    const number = Number(trimmed);
+    if (!Number.isFinite(number) || number < 0) return null;
+    ms += number * unit;
+  }
+  // A time past the widest integer the chapter columns hold is damage,
+  // and says no time, the way an empty or negative part does (#405
+  // review): the marker is out, and the book keeps its embedded chapters.
+  return ms > MAX_DURATION_MS ? null : ms;
+}
+
+/**
+ * The OverDrive media markers a file's tags carry (#405): the XML every
+ * track of an OverDrive book repeats, naming each chapter and its place
+ * in that track. The scan runs over the capped value once, tag by tag —
+ * the sidecar readers' posture (#640's lesson) — and stores a marker at
+ * its `</Marker>` when its time parses; one whose time does not is out.
+ * Null when the tag is absent or holds no marker element at all: a value
+ * that says nothing readable leaves the book to its embedded chapters,
+ * the way audiobookshelf's XML parse failure does.
+ */
+function overdriveMarkers(formatTags: Map<string, string>): OverdriveMarker[] | null {
+  const raw = formatTags.get('overdrivemediamarkers');
+  if (raw === undefined) return null;
+  const xml = raw.length > MAX_MARKER_XML_LENGTH ? raw.slice(0, MAX_MARKER_XML_LENGTH) : raw;
+  const markers: OverdriveMarker[] = [];
+  let sawMarker = false;
+  let name: string | null = null;
+  let time: string | null = null;
+  let collecting: 'name' | 'time' | null = null;
+  let collectStart = 0;
+  let position = 0;
+  while (position < xml.length && markers.length < MAX_CHAPTERS) {
+    const at = xml.indexOf('<', position);
+    if (at === -1) break;
+    if (isTagAt(xml, at, 'marker') || isCloseTagAt(xml, at, 'marker')) {
+      sawMarker = true;
+      if (isCloseTagAt(xml, at, 'marker')) {
+        const timeMs = time === null ? null : markerTimeMs(time);
+        if (timeMs !== null) markers.push({ title: decodeTagText(name ?? ''), timeMs });
+        name = null;
+        time = null;
+      } else {
+        name = null;
+        time = null;
+      }
+      position = skipTag(xml, at);
+      continue;
+    }
+    if (collecting === null && (isTagAt(xml, at, 'name') || isTagAt(xml, at, 'time'))) {
+      collecting = isTagAt(xml, at, 'name') ? 'name' : 'time';
+      collectStart = skipTag(xml, at);
+      position = collectStart;
+      continue;
+    }
+    if (collecting !== null && isCloseTagAt(xml, at, collecting)) {
+      const value = xml.slice(collectStart, at);
+      if (collecting === 'name') name = value;
+      else time = value;
+      collecting = null;
+    }
+    position = at + 1;
+  }
+  return sawMarker ? markers : null;
 }
 
 function containerName(formatName: string): string {
@@ -320,6 +572,10 @@ export function parseProbe(json: string): ProbeResult {
               streams.some(isPicture),
             )
           : null,
+      chapters: embeddedChapters(output.chapters),
+      // The media markers ride with the file, not with its tracks, and
+      // only an audio file carries them (#405).
+      overdriveMarkers: video === undefined ? overdriveMarkers(normalizeKeys(format.tags)) : null,
     },
   };
 }

@@ -16,7 +16,7 @@ const AUDIO: AudioTrack = {
 function details(more: Partial<FileDetails> = {}): FileDetails {
   return {
     ...{ container: 'mp4', durationMs: 1000, bitRate: 1000, video: VIDEO, audio: [AUDIO] },
-    ...{ subtitles: [], tags: null },
+    ...{ subtitles: [], tags: null, chapters: null, overdriveMarkers: null },
     ...more,
   };
 }

@@ -258,7 +258,11 @@ export function parseAudiobookName(name: string, options: AudiobookNameOptions):
   // Wizards First Rule" carries both (#404 review).
   const found = YEAR_PARENTHESISED.exec(rest) ?? YEAR_PREFIX.exec(rest);
   if (found !== null) {
-    year = Number(found[1]);
+    // A four-digit prefix that reads as year 0000 names no year the date
+    // columns keep — Postgres answers 22008 — so the book carries no
+    // date, the way a folder that names no year does (#405 review).
+    const named = Number(found[1]);
+    if (named > 0) year = named;
     rest = rest.slice(found[0].length).trim();
     // The year may have stood ahead of the sequence number: "1995 - Book
     // 2 - Stone of Tears" (#404 review).

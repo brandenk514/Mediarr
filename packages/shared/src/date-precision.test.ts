@@ -19,6 +19,29 @@ describe('parsePreciseDate — ISO shapes', () => {
     expect(parsePreciseDate('2026-00-10')).toBeNull();
   });
 
+  it('reads the full timestamp calibre writes as day precision (#405 review)', () => {
+    // Calibre always writes the time and the zone beside the day; the
+    // day the document reports is what the calendar places.
+    expect(parsePreciseDate('1999-05-04T00:00:00+00:00')).toEqual({
+      date: '1999-05-04',
+      precision: 'day',
+    });
+    expect(parsePreciseDate('2021-07-15T13:45:00Z')).toEqual({
+      date: '2021-07-15',
+      precision: 'day',
+    });
+    expect(parsePreciseDate('2021-07-15T13:45:00.123+02:00')).toEqual({
+      date: '2021-07-15',
+      precision: 'day',
+    });
+    expect(parsePreciseDate('2021-07-15T13:45')).toEqual({ date: '2021-07-15', precision: 'day' });
+    // The year zero rule reaches the timestamp shape, and a timestamp that
+    // is not one is no date.
+    expect(parsePreciseDate('0000-01-01T00:00:00+00:00')).toBeNull();
+    expect(parsePreciseDate('2026-02-30T00:00:00Z')).toBeNull();
+    expect(parsePreciseDate('2021-07-15T13:45:00+00:00x')).toBeNull();
+  });
+
   it('reads a bare month as the first of it, at month precision', () => {
     expect(parsePreciseDate('1963-06')).toEqual({ date: '1963-06-01', precision: 'month' });
     expect(parsePreciseDate('2026-13')).toBeNull();

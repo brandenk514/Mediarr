@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ToolMissingError } from '../media-files/run-tool.js';
 import type { FileDetails } from './details.js';
 import { createProbe, parseProbe, type ProbeResult } from './ffprobe.js';
+import { injectChapters } from './test-chapters.js';
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
@@ -158,6 +159,257 @@ describe('parseProbe', () => {
   });
 });
 
+/** An audio file's answer, with a chapters section and format tags of the tests' own (#405). */
+function audioProbe(options: { chapters?: object[]; formatTags?: Record<string, string> } = {}): FileDetails {
+  return detailsOf(
+    parseProbe(
+      JSON.stringify({
+        streams: [{ index: 0, codec_type: 'audio', codec_name: 'aac' }],
+        ...(options.chapters === undefined ? {} : { chapters: options.chapters }),
+        format: {
+          format_name: 'mov,mp4,m4a,3gp,3g2,mj2',
+          duration: '12.0',
+          ...(options.formatTags === undefined ? {} : { tags: options.formatTags }),
+        },
+      }),
+    ),
+  );
+}
+
+describe('the chapters embedded in a file (#405)', () => {
+  it('prefers the second-valued times, and falls back on the counts behind the time base', () => {
+    // An M4B counts audio samples: 4 s at 44100 Hz is 176400.
+    const details = audioProbe({
+      chapters: [
+        { id: 0, time_base: '1/44100', start: 176400, end: 396900, start_time: 4, end_time: 9, tags: { title: 'One' } },
+        { id: 1, time_base: '1/44100', start: 396900, end: 529200, tags: { title: 'Two' } },
+      ],
+    });
+    expect(details.chapters).toEqual([
+      { startMs: 4000, endMs: 9000, title: 'One' },
+      { startMs: 9000, endMs: 12000, title: 'Two' },
+    ]);
+  });
+
+  it('treats a missing time base as the seconds the prober assumes', () => {
+    const details = audioProbe({
+      chapters: [{ id: 0, start: 5, end: 9, tags: { title: 'One' } }],
+    });
+    expect(details.chapters).toEqual([{ startMs: 5000, endMs: 9000, title: 'One' }]);
+  });
+
+  it('leaves out a chapter without a usable start, and one past the length cap', () => {
+    const details = audioProbe({
+      chapters: [
+        { id: 0, time_base: '1/1000', tags: { title: 'No start' } },
+        { id: 1, time_base: '1/1000', start: 0, end: 1000, start_time: 0, end_time: 1, tags: { title: 'Good' } },
+        // Postgres' largest integer, in milliseconds.
+        { id: 2, time_base: '1/1', start: 3_000_000_000, end: 3_000_000_001, tags: { title: 'Too far' } },
+      ],
+    });
+    expect(details.chapters).toEqual([{ startMs: 0, endMs: 1000, title: 'Good' }]);
+  });
+
+  it('keeps an end that is missing or behind its start as null', () => {
+    const details = audioProbe({
+      chapters: [
+        { id: 0, time_base: '1/1000', start_time: 0, end_time: 5, tags: { title: 'Five' } },
+        { id: 1, time_base: '1/1000', start_time: 5, tags: { title: 'No end' } },
+        { id: 2, time_base: '1/1000', start_time: 6, end_time: 3, tags: { title: 'Backwards' } },
+      ],
+    });
+    expect(details.chapters).toEqual([
+      { startMs: 0, endMs: 5000, title: 'Five' },
+      { startMs: 5000, endMs: null, title: 'No end' },
+      { startMs: 6000, endMs: null, title: 'Backwards' },
+    ]);
+  });
+
+  it('sorts the chapters by their start', () => {
+    const details = audioProbe({
+      chapters: [
+        { id: 1, time_base: '1/1000', start_time: 9, end_time: 12, tags: { title: 'Three' } },
+        { id: 0, time_base: '1/1000', start_time: 0, end_time: 4, tags: { title: 'One' } },
+        { id: 2, time_base: '1/1000', start_time: 4, end_time: 9, tags: { title: 'Two' } },
+      ],
+    });
+    expect(details.chapters?.map(({ title }) => title)).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('caps a damaged chapter table at a thousand', () => {
+    const many = Array.from({ length: 1005 }, (_, index) => ({
+      id: index,
+      time_base: '1/1000',
+      start_time: index,
+      end_time: index + 1,
+      tags: { title: `Ch ${index}` },
+    }));
+    expect(audioProbe({ chapters: many }).chapters).toHaveLength(1000);
+  });
+
+  it('answers null for a file without chapters, and keeps a titleless chapter titleless', () => {
+    expect(audioProbe().chapters).toBeNull();
+    expect(audioProbe({ chapters: [] }).chapters).toBeNull();
+    const details = audioProbe({ chapters: [{ id: 0, time_base: '1/1000', start_time: 0, end_time: 1 }] });
+    expect(details.chapters).toEqual([{ startMs: 0, endMs: 1000, title: null }]);
+  });
+});
+
+const MARKERS = (inner: string) =>
+  `<?xml version="1.0" encoding="utf-8"?><OverDriveMediaMarkers>${inner}</OverDriveMediaMarkers>`;
+
+describe('the OverDrive media markers (#405)', () => {
+  it('reads the markers of a file, in the times they write', () => {
+    const details = audioProbe({
+      formatTags: {
+        'OverDrive MediaMarkers': MARKERS(
+          '<Marker><Name>Chapter One</Name><Time>0:00.000</Time></Marker>' +
+            '<Marker><Name>Chapter Two</Name><Time>15:51.000</Time></Marker>' +
+            '<Marker><Name>Chapter Three</Name><Time>1:02:03.500</Time></Marker>',
+        ),
+      },
+    });
+    expect(details.overdriveMarkers).toEqual([
+      { title: 'Chapter One', timeMs: 0 },
+      { title: 'Chapter Two', timeMs: 951_000 },
+      { title: 'Chapter Three', timeMs: 3_723_500 },
+    ]);
+  });
+
+  it('decodes the entities in a marker name, and resolves none beyond them', () => {
+    const details = audioProbe({
+      formatTags: {
+        'OverDrive MediaMarkers': MARKERS(
+          '<Marker><Name>&amp;lt; &amp;amp; &#65;</Name><Time>0:01</Time></Marker>' +
+            '<Marker><Name>&xxe;</Name><Time>0:02</Time></Marker>' +
+            '<Marker><Name>A&#0;B</Name><Time>0:03</Time></Marker>',
+        ),
+      },
+    });
+    expect(details.overdriveMarkers).toEqual([
+      { title: '&lt; &amp; A', timeMs: 1000 },
+      { title: '&xxe;', timeMs: 2000 },
+      // `&#0;` is no character: a NUL is the byte sequence Postgres text
+      // rejects, and it used to reach the store and answer 22021 (#405
+      // review). The reference decodes to nothing, and the name stands.
+      { title: 'AB', timeMs: 3000 },
+    ]);
+  });
+
+  it.each([['abc'], [''], ['-1:00'], ['1:2:3:4'], ['596273:59:59']])(
+    'leaves out a marker whose time is %j',
+    (time) => {
+    const details = audioProbe({
+      formatTags: {
+        'OverDrive MediaMarkers': MARKERS(
+          `<Marker><Name>Bad</Name><Time>${time}</Time></Marker>` +
+            '<Marker><Name>Good</Name><Time>0:01</Time></Marker>',
+        ),
+      },
+    });
+    expect(details.overdriveMarkers).toEqual([{ title: 'Good', timeMs: 1000 }]);
+  });
+
+  it('answers null when the tag is absent or holds no marker at all', () => {
+    expect(audioProbe().overdriveMarkers).toBeNull();
+    const empty = audioProbe({
+      formatTags: { 'OverDrive MediaMarkers': '<?xml version="1.0"?><OverDriveMediaMarkers></OverDriveMediaMarkers>' },
+    });
+    expect(empty.overdriveMarkers).toBeNull();
+  });
+
+  it('carries no markers on a video file', () => {
+    const details = detailsOf(
+      parseProbe(
+        JSON.stringify({
+          streams: [
+            { index: 0, codec_type: 'video', codec_name: 'hevc' },
+            { index: 1, codec_type: 'audio', codec_name: 'aac' },
+          ],
+          format: {
+            format_name: 'matroska',
+            duration: '1',
+            tags: { 'OverDrive MediaMarkers': MARKERS('<Marker><Name>One</Name><Time>0:00</Time></Marker>') },
+          },
+        }),
+      ),
+    );
+    expect(details.overdriveMarkers).toBeNull();
+  });
+
+  it('reads a value that never closes linearly, and no more than its cap', () => {
+    // The scan runs over the capped value once, tag by tag; a marker whose
+    // close never comes says nothing, and the value's length caps it.
+    const unclosed = audioProbe({
+      formatTags: { 'OverDrive MediaMarkers': '<OverDriveMediaMarkers><Marker><Name>One<Time>0:01' },
+    });
+    expect(unclosed.overdriveMarkers).toEqual([]);
+    const fat = '<Marker><Name>' + 'x'.repeat(1000) + '</Name><Time>0:01</Time></Marker>';
+    const many = audioProbe({ formatTags: { 'OverDrive MediaMarkers': MARKERS(fat.repeat(200)) } });
+    expect(many.overdriveMarkers!.length).toBeGreaterThan(0);
+    expect(many.overdriveMarkers!.length).toBeLessThan(200);
+  });
+});
+
+describe('the audiobook tags (#405)', () => {
+  it('reads the tags under the names the prober reads them under', () => {
+    const details = audioProbe({
+      formatTags: {
+        subtitle: 'A Sequel',
+        composer: 'Andy Serkis',
+        publisher: 'Podium',
+        description: 'A synopsis.',
+        language: 'eng',
+        isbn: '9780000000001',
+        asin: 'B001234XYZ',
+        series: 'The Long Earth',
+        seriesPart: '3',
+        grouping: 'Grouped',
+      },
+    });
+    expect(details.tags).toMatchObject({
+      subtitle: 'A Sequel',
+      composer: 'Andy Serkis',
+      publisher: 'Podium',
+      description: 'A synopsis.',
+      language: 'eng',
+      isbn: '9780000000001',
+      asin: 'B001234XYZ',
+      series: 'The Long Earth',
+      seriesPart: '3',
+      grouping: 'Grouped',
+    });
+  });
+
+  it('reads the atom names an M4B carries, and the frames an MP3 carries', () => {
+    // TIT1 arrives as `grouping` from an MP3 and as `tit1` from an M4B;
+    // the frame aliases cover the old files that carry them raw.
+    const m4b = audioProbe({
+      formatTags: { tit3: 'Sub', tcom: 'Narrator', tpub: 'Pub', tit1: 'Series Name', mvnm: 'Show', mvin: '1' },
+    });
+    expect(m4b.tags).toMatchObject({
+      subtitle: 'Sub',
+      composer: 'Narrator',
+      publisher: 'Pub',
+      grouping: 'Series Name',
+      series: 'Show',
+      seriesPart: '1',
+    });
+    const mp3 = audioProbe({ formatTags: { comm: 'Comment text', grp1: 'Grouped' } });
+    expect(mp3.tags).toMatchObject({ description: 'Comment text', grouping: 'Grouped' });
+    // The description tag stands ahead of the comment behind it, and runs
+    // longer than a title.
+    expect(audioProbe({ formatTags: { description: 'The one.', comment: 'Not this.' } }).tags!.description).toBe(
+      'The one.',
+    );
+    expect(audioProbe({ formatTags: { desc: 'The M4B one.', comm: 'Not this.' } }).tags!.description).toBe(
+      'The M4B one.',
+    );
+    const long = audioProbe({ formatTags: { description: 'x'.repeat(20_000) } }).tags!;
+    expect(long.description).toHaveLength(10_000);
+  });
+});
+
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 
 it('has ffmpeg in CI', () => {
@@ -228,6 +480,61 @@ describe.skipIf(!hasFfmpeg)('ffprobe on real files', () => {
       ...{ title: 'Söng', albumArtist: 'Band', track: 3, trackTotal: 12, disc: 1, discTotal: 2 },
       ...{ date: '2001', hasPicture: false, musicBrainz: { release: id } },
     });
+  });
+
+  it('reads the chapters embedded in an M4B', async () => {
+    // ffmpeg copies chapters but never creates them, so the fixture injects
+    // a Matroska chapter table and remuxes it to M4B (#405).
+    generate('chapters-src.mkv', '-f', 'lavfi', '-i', 'sine=d=12');
+    injectChapters(join(base, 'chapters-src.mkv'), join(base, 'chapters-chapped.mkv'), [
+      { title: 'Chapter One', startMs: 0, endMs: 4000 },
+      { title: 'Chapter Two', startMs: 4000, endMs: 9000 },
+      { title: 'Chapter Three', startMs: 9000, endMs: 12000 },
+    ]);
+    const { status, stderr } = spawnSync('ffmpeg', [
+      '-v', 'error', '-y',
+      '-i', join(base, 'chapters-chapped.mkv'),
+      '-c', 'copy', '-map_chapters', '0', '-f', 'mp4', join(base, 'book.m4b'),
+    ]);
+    if (status !== 0) throw new Error(String(stderr));
+    const details = detailsOf(await probe('book.m4b'));
+    expect(details.container).toBe('mp4');
+    expect(details.chapters?.map(({ title }) => title)).toEqual([
+      'Chapter One',
+      'Chapter Two',
+      'Chapter Three',
+    ]);
+    // The times survive the remux within the container's clock.
+    const starts = [0, 4000, 9000];
+    const ends = [4000, 9000, 12000];
+    details.chapters?.forEach((chapter, index) => {
+      // eslint-disable-next-line security/detect-object-injection -- index comes from the iteration over chapters above
+      expect(Math.abs(chapter.startMs - (starts[index] ?? 0))).toBeLessThanOrEqual(25);
+      // eslint-disable-next-line security/detect-object-injection -- index comes from the iteration over chapters above
+      expect(Math.abs((chapter.endMs ?? -1) - (ends[index] ?? 0))).toBeLessThanOrEqual(25);
+    });
+  });
+
+  it('reads the OverDrive media markers an M4B and an MP3 carry', async () => {
+    const markers = MARKERS(
+      '<Marker><Name>Chapter One</Name><Time>0:00.000</Time></Marker>' +
+        '<Marker><Name>Chapter Two</Name><Time>0:30.000</Time></Marker>',
+    );
+    generate(
+      'marked.m4a',
+      ...SOUND,
+      '-movflags', 'use_metadata_tags',
+      '-metadata', `OverDrive MediaMarkers=${markers}`,
+      '-c:a', 'aac',
+    );
+    generate('marked.mp3', ...SOUND, '-metadata', `OverDrive MediaMarkers=${markers}`);
+    for (const name of ['marked.m4a', 'marked.mp3']) {
+      const details = detailsOf(await probe(name));
+      expect(details.overdriveMarkers, name).toEqual([
+        { title: 'Chapter One', timeMs: 0 },
+        { title: 'Chapter Two', timeMs: 30_000 },
+      ]);
+    }
   });
 
   it('lets no playlist open an address or another file', async () => {

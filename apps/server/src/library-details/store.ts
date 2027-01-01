@@ -11,8 +11,14 @@ import { READER_VERSION, type ProbeResult } from './ffprobe.js';
 
 const { libraryFiles, libraryFileDetails, rootFolders } = schema;
 
-/** The modules whose files hold video or sound. */
-const MODULES: RootFolderModule[] = ['tv', 'movies', 'music'];
+/**
+ * The modules whose files hold video or sound. Audiobooks are here too
+ * (#405 review): the background reading tries the MAY_PASS errors again
+ * after a day for them the same way it does for the other modules — the
+ * list used to leave audiobooks out, and their files kept the error until
+ * the file changed.
+ */
+const MODULES: RootFolderModule[] = ['tv', 'movies', 'music', 'audiobooks'];
 
 /**
  * What a disk or a busy server can cause as well as the file: worth
@@ -61,6 +67,15 @@ export interface FileDetailsStore {
   }): Promise<FileToRead[]>;
   /** One file, with what is stored about the version the last scan saw. */
   file(id: string): Promise<{ file: FileToRead; stored: ProbeResult | null } | null>;
+  /**
+   * Many files at once, by id, each with what is stored about the version
+   * the last scan saw — one query for the whole set, the way a scan reads
+   * a folder's books without asking per file (#405 review). Files whose
+   * row is gone are left out of the map.
+   */
+  files(
+    ids: readonly string[],
+  ): Promise<Map<string, { file: FileToRead; stored: ProbeResult | null }>>;
   /** Does nothing when the file's row is gone by now. */
   save(id: string, facts: FileFacts, result: ProbeResult, readAt: Date): Promise<void>;
 }
@@ -100,6 +115,8 @@ function toResult(row: typeof libraryFileDetails.$inferSelect): ProbeResult {
       audio: row.audio,
       subtitles: row.subtitles,
       tags: row.tags,
+      chapters: row.chapters,
+      overdriveMarkers: row.overdriveMarkers,
     } as FileDetails,
   };
 }
@@ -158,6 +175,28 @@ export function createFileDetailsStore(db: MediarrDb): FileDetailsStore {
       return { file, stored: details === null || outdated ? null : toResult(details) };
     },
 
+    async files(ids) {
+      const found = new Map<string, { file: FileToRead; stored: ProbeResult | null }>();
+      if (ids.length === 0) return found;
+      // One query for the whole set: a folder's books are read without
+      // asking per file, and 30,000 single-file queries took the read step
+      // minutes (#405 review).
+      const rows = await db
+        .select({
+          file: FILE_COLUMNS,
+          details: libraryFileDetails,
+          outdated: sql<boolean>`${OUTDATED}`,
+        })
+        .from(libraryFiles)
+        .innerJoin(rootFolders, eq(rootFolders.id, libraryFiles.rootFolderId))
+        .leftJoin(libraryFileDetails, eq(libraryFileDetails.fileId, libraryFiles.id))
+        .where(inArray(libraryFiles.id, [...ids]));
+      for (const { file, details, outdated } of rows) {
+        found.set(file.id, { file, stored: details === null || outdated ? null : toResult(details) });
+      }
+      return found;
+    },
+
     async save(id, { size, modifiedAt, inode, device }, result, readAt) {
       const details = 'details' in result ? result.details : null;
       const values = {
@@ -175,6 +214,8 @@ export function createFileDetailsStore(db: MediarrDb): FileDetailsStore {
         audio: details?.audio ?? [],
         subtitles: details?.subtitles ?? [],
         tags: details?.tags ?? null,
+        chapters: details?.chapters ?? null,
+        overdriveMarkers: details?.overdriveMarkers ?? null,
       };
       try {
         await db

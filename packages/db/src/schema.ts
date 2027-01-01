@@ -312,6 +312,13 @@ export const libraryFileDetails = pgTable('library_file_details', {
   audio: jsonb('audio').notNull().default([]),
   subtitles: jsonb('subtitles').notNull().default([]),
   tags: jsonb('tags'),
+  // The chapters embedded in the file and the OverDrive media markers its
+  // tags carry, both relative to the file itself (#405); shaped by
+  // FileChapter and OverdriveMarker in the server's
+  // `library-details/details.ts`. The audiobook scan folds them into
+  // `audiobook_chapters` across a book's files.
+  chapters: jsonb('chapters'),
+  overdriveMarkers: jsonb('overdrive_markers'),
 });
 
 // The latest scan of each whole root folder (issue #637). A row that says
@@ -1020,8 +1027,8 @@ export const audiobookChapters = pgTable(
     startMs: integer('start_ms').notNull(),
     endMs: integer('end_ms').notNull(),
     title: text('title'),
-    // Where the chapter came from — an embedded tag, a sidecar file, a
-    // provider lookup; the vocabulary lands with #405/#423.
+    // Where the chapter came from — an AUDIOBOOK_CHAPTER_SOURCE value in
+    // @mediarr/shared (#405); the provider lookup (#407) adds its own.
     source: text('source'),
   },
   (table) => [unique().on(table.bookId, table.chapterOrder)],

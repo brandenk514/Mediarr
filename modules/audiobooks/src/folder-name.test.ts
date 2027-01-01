@@ -112,6 +112,12 @@ describe('parseAudiobookName', () => {
     // "1984" without its separator is the book, not its year (#404).
     expect(parseAudiobookName('1984', PLAIN)).toMatchObject({ year: null, title: '1984' });
     expect(parseAudiobookName('1984 Orwell', PLAIN)).toMatchObject({ year: null, title: '1984 Orwell' });
+
+    // A year that reads as 0000 names no year the date columns keep —
+    // Postgres answers 22008 — so the token comes off the title, and no
+    // year lands (#405 review).
+    expect(parseAudiobookName('(0000) - Title', PLAIN)).toMatchObject({ year: null, title: 'Title' });
+    expect(parseAudiobookName('0000 - Title', PLAIN)).toMatchObject({ year: null, title: 'Title' });
   });
 
   it('reads a keyword sequence only with a series folder', () => {

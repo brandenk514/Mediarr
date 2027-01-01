@@ -42,6 +42,8 @@ function fileDetails(tags: AudioTags | null): FileDetails {
     audio: [],
     subtitles: [],
     tags,
+    chapters: null,
+    overdriveMarkers: null,
   };
 }
 
@@ -60,6 +62,16 @@ function audioTags(overrides: Partial<AudioTags> = {}): AudioTags {
     discTotal: null,
     compilation: false,
     hasPicture: false,
+    subtitle: null,
+    composer: null,
+    publisher: null,
+    description: null,
+    language: null,
+    isbn: null,
+    asin: null,
+    series: null,
+    seriesPart: null,
+    grouping: null,
     musicBrainz: {
       recording: null,
       releaseTrack: null,

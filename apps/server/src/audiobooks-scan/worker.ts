@@ -11,9 +11,15 @@ import {
   type connectionOptionsFromUrl,
 } from '@mediarr/queue';
 import type { Logger } from '../lib/logger.js';
+import { createMediaFileAccess } from '../media-files/access.js';
+import type { FsGate } from '../media-files/fs-gate.js';
+import { createFileReader } from '../library-details/reader.js';
+import { createProbe } from '../library-details/ffprobe.js';
+import { createFileDetailsStore } from '../library-details/store.js';
 import type { RootFolderMonitor } from '../root-folders/monitor.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import { runAudiobookScans } from './job.js';
+import { createAudiobookReader } from './reader.js';
 import { createAudiobookSettingsStore } from './settings.js';
 import { createAudiobookScanStore } from './store.js';
 
@@ -30,13 +36,16 @@ export interface AudiobookScans {
 }
 
 /**
- * The queue and worker for the audiobook grouping (#404), apart from the
- * shared ones like the scans (#637) and the identification (#640): grouping
- * a whole library writes the module's rows for every book it finds, and
- * the shared worker runs two jobs at a time — a large library's grouping
- * must not hold up health checks and downloads behind it. It walks no
- * folder: the library scans (#661) record the files, and this groups their
- * rows.
+ * The queue and worker for the audiobook grouping (#404) and the metadata
+ * read that follows it (#405), apart from the shared ones like the scans
+ * (#637) and the identification (#640): grouping a whole library writes
+ * the module's rows for every book it finds, and the shared worker runs
+ * two jobs at a time — a large library's grouping must not hold up health
+ * checks and downloads behind it. It walks no folder: the library scans
+ * (#661) record the files, and this groups their rows and then reads each
+ * book's metadata — the audio files through the file reader's machinery
+ * (#605), a file read again only when it is new or changed, and the
+ * sidecars through the same access (#604).
  */
 export async function startAudiobookScans({
   db,
@@ -44,16 +53,32 @@ export async function startAudiobookScans({
   connection,
   monitor,
   logger,
+  gate,
 }: {
   db: MediarrDb;
   redis: Redis;
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   monitor: RootFolderMonitor;
   logger: Logger;
+  gate: FsGate;
 }): Promise<AudiobookScans> {
   const store = createAudiobookScanStore(db);
   const settings = createAudiobookSettingsStore(db);
   const rootFolders = createRootFolderStore(db);
+  // The read step's machinery (#405): the details store and the reader
+  // that probes and stores (#605), and the one way to a file (#604) — the
+  // same instances the media files' own reading uses, so a file is read
+  // once however many runs ask for it.
+  const fileDetails = createFileDetailsStore(db);
+  const mediaAccess = createMediaFileAccess({ rootFolderStore: rootFolders, gate });
+  const metadataReader = createAudiobookReader({
+    store,
+    details: fileDetails,
+    reader: createFileReader({ store: fileDetails, access: mediaAccess, probe: createProbe() }),
+    access: mediaAccess,
+    settings,
+    logger,
+  });
   const queue = createQueue(connection, AUDIOBOOK_SCAN_QUEUE_NAME);
   const shutdown = new AbortController();
   const worker = createWorker(
@@ -61,7 +86,7 @@ export async function startAudiobookScans({
     {
       [JOB_NAMES.audiobooksScan]: async () => {
         await runAudiobookScans(
-          { store, settings, rootFolders, monitor, logger },
+          { store, settings, rootFolders, monitor, logger, reader: metadataReader },
           shutdown.signal,
         );
       },
