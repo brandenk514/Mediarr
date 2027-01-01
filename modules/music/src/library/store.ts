@@ -74,8 +74,6 @@ export type MusicAlbumTrackRow = Omit<
   | 'artistName'
   | 'albumTitle'
   | 'albumArtworkVersion'
-  | 'albumMediaItemId'
-  | 'albumMediaItemThumbKey'
 > & {
   /** A scan found the file and it is still there, so a player can open it (#613). */
   canPlay: boolean;
