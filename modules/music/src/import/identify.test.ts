@@ -41,7 +41,6 @@ interface FakeAlbum {
   title: string;
   year: number | null;
   releaseGroupId: string | null;
-  mediaItemId: string | null;
   addedAt: Date | null;
 }
 
@@ -50,11 +49,11 @@ interface FakeTrack {
   albumId: string;
   libraryFileId: string | null;
   filePath: string | null;
+  hasOldFile?: boolean;
   discNumber?: number;
   trackNumber?: number | null;
   title?: string | null;
   quality?: MusicFileQuality | null;
-  mediaItemId?: string | null;
 }
 
 interface FakeState {
@@ -121,7 +120,7 @@ function fakeStore(
           row.discNumber === discNumber &&
           row.trackNumber === trackNumber,
       );
-      if (track === undefined || (track.libraryFileId === null && track.mediaItemId == null)) {
+      if (track === undefined || (track.libraryFileId === null && track.hasOldFile !== true)) {
         return null;
       }
       return {
@@ -246,7 +245,6 @@ function fakeStore(
         title: row.title,
         year: row.year,
         releaseGroupId: row.releaseGroupId,
-        mediaItemId: null,
         addedAt: null,
       };
       full.albums.push(album);
@@ -330,7 +328,6 @@ describe('createMusicIdentifier — step 1: the link stands', () => {
           title: 'OK Computer',
           year: 1997,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -352,7 +349,6 @@ describe('createMusicIdentifier — step 1: the link stands', () => {
           title: 'OK Computer',
           year: 1997,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -380,7 +376,6 @@ describe('createMusicIdentifier — step 1: the link stands', () => {
           title: 'OK Computer',
           year: 1997,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -645,7 +640,6 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           title: 'OK Computer',
           year: 1997,
           releaseGroupId: 'grp-1',
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -676,7 +670,6 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           title: 'OK Computer',
           year: 1997,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -708,7 +701,6 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           title: 'OK Computer',
           year: 1997,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
         {
@@ -717,7 +709,6 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           title: 'OK Computer',
           year: 2021,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -738,7 +729,6 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           title: 'OK Computer',
           year: 2021,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
       ],
@@ -763,7 +753,6 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           title: 'OK Computer',
           year: null,
           releaseGroupId: null,
-          mediaItemId: null,
           addedAt: null,
         },
         {
@@ -771,8 +760,7 @@ describe('createMusicIdentifier — step 5: the album (#276’s rules)', () => {
           artistId: 'artist-1',
           title: 'OK Computer',
           year: null,
-          releaseGroupId: null,
-          mediaItemId: null, addedAt: null,
+          releaseGroupId: null, addedAt: null,
         },
       ],
     });
@@ -870,7 +858,6 @@ function seeded(id: string, artistId: string, facts: Partial<FakeAlbum> = {}): F
     title: id,
     year: null,
     releaseGroupId: null,
-    mediaItemId: null,
     addedAt: null,
     ...facts,
   };
@@ -923,7 +910,7 @@ describe('createMusicIdentifier — two files for one track (#714 review)', () =
     expect(store.state.links.map((link) => link.trackNumber)).toEqual([1, null]);
   });
 
-  it('leaves the track to a better file that only the media server knows', async () => {
+  it('leaves the track to a better file of the older library', async () => {
     const store = fakeStore({
       artists: [{ id: 'a', name: 'Portishead', artistMbid: null }],
       albums: [seeded('b', 'a', { title: 'Dummy' })],
@@ -932,11 +919,11 @@ describe('createMusicIdentifier — two files for one track (#714 review)', () =
           id: 't',
           albumId: 'b',
           libraryFileId: null,
-          filePath: '/server/08.flac',
+          filePath: '/old/08.flac',
+          hasOldFile: true,
           discNumber: 1,
           trackNumber: 8,
           quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
-          mediaItemId: 'item',
         },
       ],
     });

@@ -13,16 +13,14 @@ function storeWith(rows: unknown[][]) {
 }
 
 describe('title store (#588)', () => {
-  it('gives an artist the picture of its item, if that has one', async () => {
+  it('gives an artist their own picture, or else the cover of an album', async () => {
     const artists = await storeWith([
-      ['a1', 'Gustav Holst', null, null, 'item-1', 'thumb', CREATED],
-      ['a2', 'Clara Schumann', null, null, 'item-2', null, CREATED],
-      ['a3', 'Scott Joplin', null, null, null, null, CREATED],
-      ['a4', 'Amy Beach', null, { albumId: 'al1', version: 'v1' }, null, null, CREATED],
-    ]).artists(['a1', 'a2', 'a3', 'a4']);
+      ['a1', 'Gustav Holst', 'v9', null, CREATED],
+      ['a2', 'Clara Schumann', null, null, CREATED],
+      ['a4', 'Amy Beach', null, { albumId: 'al1', version: 'v1' }, CREATED],
+    ]).artists(['a1', 'a2', 'a4']);
     expect(artists.map(({ title }) => title.artworkUrl)).toEqual([
-      '/api/v1/media-servers/items/item-1/artwork',
-      null,
+      '/api/v1/artwork/artist/a1/cover?width=600&v=v9',
       null,
       '/api/v1/artwork/album/al1/cover?width=600&v=v1',
     ]);

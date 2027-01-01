@@ -7,7 +7,7 @@ import type {
 } from '@mediarr/shared';
 import { INDEXER_HEALTH } from '@mediarr/shared';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { definitionNeedsSolver, resolveScraperDefinition } from './definitions/registry.js';
 import { indexerFailureCode } from './providers/contract.js';
 import { resolveProvider } from './providers/registry.js';
@@ -68,8 +68,7 @@ function toDto(row: IndexerRow): IndexerDto {
     baseUrl: row.baseUrl,
     // jsonb is untyped at the DB boundary and rows are only ever written
     // from validated input; a malformed value means corruption, so surface
-    // an empty list rather than guessing (same posture as parseHealth in
-    // media-servers/service.ts).
+    // an empty list rather than guessing.
     categories: Array.isArray(row.categories) ? (row.categories as number[]) : [],
     enabled: row.enabled,
     createdAt: row.createdAt.toISOString(),
@@ -185,8 +184,7 @@ export function createIndexerService(deps: IndexerServiceDeps): IndexerService {
       // Keeping this indexer's own name is not a conflict with itself.
       await assertNameAvailable(request.name, id);
       // Omitting apiKey keeps the stored ciphertext — null (a public
-      // indexer, #238) stays null; the same posture as the media-server
-      // credential on edit.
+      // indexer, #238) stays null.
       const apiKey =
         request.apiKey === undefined
           ? existing.apiKey
@@ -204,8 +202,7 @@ export function createIndexerService(deps: IndexerServiceDeps): IndexerService {
         throw new IndexerError(404, 'not_found');
       }
       // The stored URL or key may have just changed, so a previous healthy
-      // badge no longer describes this configuration (same posture as the
-      // media-server credential on edit).
+      // badge no longer describes this configuration.
       await deps.store.setHealth(id, null);
       if (row.enabled) {
         await deps.requestCheck?.(id);

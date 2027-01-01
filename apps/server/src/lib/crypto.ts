@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 /**
  * AES-256-GCM envelope encryption for secrets stored in Postgres
- * (media-server credentials, starting with M2).
+ * (credentials of indexers and download clients).
  *
  * Wire format: base64(iv).base64(authTag).base64(ciphertext), dot-separated.
  * GCM's authentication tag makes tampering or key substitution fail loudly

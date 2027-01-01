@@ -1,5 +1,5 @@
-import { and, eq, gte, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { and, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
+import { hasOldFile, schema, type MediarrDb } from '@mediarr/db';
 import type { TvEpisodeQuality } from '@mediarr/shared';
 import { parseEpisodeQuality } from '../calendar/store.js';
 import { libraryFileGone } from '../library/has-file.js';
@@ -29,27 +29,28 @@ export interface TvEpisodeFileRow {
   seasonId: string;
   seasonNumber: number;
   episodeNumber: string;
-  mediaItemId: string | null;
   libraryFileId: string | null;
   /** Two scans did not find the linked file (#637). */
   gone: boolean;
   /** When the linked file was first found; null without one. */
   fileFirstSeenAt: Date | null;
   filePath: string | null;
+  /** That file is one of an older library, not matched to the media folders yet. */
+  hasOldFile: boolean;
   quality: TvEpisodeQuality | null;
 }
 
 export interface TvIdentifyStore {
   /**
    * The episodes that have this file: linked to it, or, without any link, with
-   * its absolute path from the media server.
+   * its absolute path.
    */
   episodesOfFile(file: { fileId: string; absolutePath: string }): Promise<TvEpisodeFileRow[]>;
   /**
    * The files with a series in a folder and the folders in it, or directly in
    * the root folder for null. The paths are relative to the root folder. When no
-   * file is linked yet, the media server's paths count, wherever it has the
-   * folder mounted, if the root folder has the same file and no other one does:
+   * file is linked yet, the paths of the rows without a link count,
+   * wherever the folder was mounted, if the root folder has the same file and no other one does:
    * two root folders can have folders of one name.
    */
   filesInFolder(place: {
@@ -78,8 +79,8 @@ const FILE_ROW = {
   seasonId: tvEpisodes.seasonId,
   seasonNumber: tvSeasons.seasonNumber,
   episodeNumber: tvEpisodes.episodeNumber,
-  mediaItemId: tvEpisodes.mediaItemId,
   libraryFileId: tvEpisodes.libraryFileId,
+  hasOldFile: hasOldFile('tv', tvEpisodes),
   gone: libraryFileGone(tvEpisodes.libraryFileId),
   fileFirstSeenAt: libraryFiles.firstSeenAt,
   filePath: tvEpisodes.filePath,
@@ -134,7 +135,6 @@ export function createTvIdentifyStore(db: MediarrDb): TvIdentifyStore {
         .where(
           and(
             isNull(tvEpisodes.libraryFileId),
-            isNotNull(tvEpisodes.mediaItemId),
             sql`${inFolder} > 0`,
             sql`exists (
               select 1 from library_files lf join root_folders rf on rf.id = lf.root_folder_id

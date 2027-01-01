@@ -1,18 +1,17 @@
-import { and, isNotNull, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { and, isNotNull, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 
 /**
  * The has-file rule (issue #638) for books: an EDITION has a file when its
- * media_item_id is set, or when its file_path is set and the library file
- * it links to is not marked gone. The books library's files live on
+ * file_path is set and the library file it links to is not marked gone. The books library's files live on
  * the editions (#175), so a book is in the library when one of its
  * editions has one — that is the condition the missing-book rule, the
  * Home row and the statistics mean by it.
  *
  * A library file the scanner has marked gone (#637 — a second scan missed
  * it) is no file (#639 review): the edition still carries its path, but
- * the file is not on the disk. A media-server item is the exception, and
- * a file that comes back clears the mark itself.
+ * the file is not on the disk. A file that comes back clears the mark
+ * itself.
  *
  * Only the SQL form exists here for now: nothing fetches book rows and
  * asks the question in JS yet. When one does, add the JS form and pin it
@@ -35,11 +34,8 @@ export function libraryFileGone(libraryFileId: SQLWrapper): SQL<boolean> {
 /** The has-file rule as a SQL condition over book_editions (#638). */
 export function editionHasFile(): SQL {
   const editions = schema.bookEditions;
-  return or(
-    isNotNull(editions.mediaItemId),
-    and(
-      isNotNull(editions.filePath),
-      sql`not (${libraryFileGone(editions.libraryFileId)})`,
-    ),
+  return and(
+    isNotNull(editions.filePath),
+    sql`not (${libraryFileGone(editions.libraryFileId)})`,
   ) as SQL;
 }

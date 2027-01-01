@@ -27,10 +27,7 @@ export {
 
 export interface TvWantedSearchDeps extends WantedSweepDeps {
   wantedStore: TvWantedStore;
-  grabStore: Pick<
-    DownloadGrabStore,
-    'grabsByGuids' | 'inFlightEpisodeIds' | 'recentlyImportedEpisodeIds'
-  >;
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightEpisodeIds'>;
 }
 
 function pad2(value: number): string {
@@ -56,7 +53,6 @@ export function tvWantedSweep({
     label: 'TV',
     item: 'an episode',
     inFlightIds: () => grabStore.inFlightEpisodeIds(),
-    recentlyImportedIds: (since) => grabStore.recentlyImportedEpisodeIds(since),
     listWanted: (now, cooldownBefore, limit, excludeIds) =>
       wantedStore.listWanted(now, cooldownBefore, limit, excludeIds),
     id: (episode) => episode.episodeId,

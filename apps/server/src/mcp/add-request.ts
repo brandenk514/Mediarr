@@ -1,7 +1,7 @@
 /**
  * The add-request service (M16 slice D1, issue #218): the request half of
- * the MCP tool loop — tracking a provider item that no media-server sync
- * or import has ever seen as a monitored library row. add_series and
+ * the MCP tool loop — tracking a provider item that no scan or import
+ * has ever seen as a monitored library row. add_series and
  * add_movie share this orchestration; slice D2 (#219) extends it to the
  * music and books add tools.
  *

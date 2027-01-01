@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { JOB_NAMES, type JobName } from '@mediarr/queue';
-import { SYNC_JOB_DTO } from '@mediarr/shared';
+import { STARTED_JOB_DTO } from '@mediarr/shared';
 
 /**
  * Books metadata-refresh trigger (#596). Same shape as the movie
@@ -38,7 +38,7 @@ export function booksMetadataRefreshRoutes(deps: BooksMetadataRefreshRouteDeps):
   router.post('/metadata/refresh', async (_req, res, next) => {
     try {
       const jobId = await deps.triggerRefresh();
-      res.status(202).json(SYNC_JOB_DTO.parse({ jobId }));
+      res.status(202).json(STARTED_JOB_DTO.parse({ jobId }));
     } catch (error) {
       next(error);
     }

@@ -7,8 +7,6 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
-import { createBooksImportStore, runBooksImport } from '@mediarr/module-books';
-import { createMusicImportStore, runMusicImport } from '@mediarr/module-music';
 import { replaceSeriesTmdbId } from '@mediarr/module-tv';
 import type {
   ProgressContinueDto,
@@ -89,7 +87,6 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     await db.delete(schema.musicArtists);
     await db.delete(schema.bookAuthors);
     await db.delete(schema.rootFolders);
-    await db.delete(schema.mediaServers);
     const users = await db
       .insert(schema.users)
       .values([
@@ -226,29 +223,6 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     }
     throw new Error('no statement waits for a lock');
   }
-
-  /** A media server item, as the walker leaves it. */
-  async function addItem(moduleId: 'books' | 'music', title: string, filePath: string) {
-    const [mediaServer] = await db
-      .insert(schema.mediaServers)
-      .values({ name: 'Server', type: 'jellyfin', url: 'http://server' })
-      .returning();
-    const contentType = moduleId === 'books' ? 'book' : 'audio';
-    const [library] = await db
-      .insert(schema.mediaLibraries)
-      .values({ mediaServerId: mediaServer!.id, externalId: '1', name: 'x', contentType, moduleId })
-      .returning();
-    const [item] = await db
-      .insert(schema.mediaItems)
-      .values({
-        ...{ mediaLibraryId: library!.id, externalId: '1', contentType, title },
-        details: { filePath, episodeNumber: 1 },
-      })
-      .returning();
-    return item!.id;
-  }
-  const editItem = (id: string, set: Partial<typeof schema.mediaItems.$inferInsert>) =>
-    db.update(schema.mediaItems).set(set).where(eq(schema.mediaItems.id, id));
 
   describe('saving a position', () => {
     it('remembers where each user stopped, apart from everyone else', async () => {
@@ -605,19 +579,17 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect(episode).toMatchObject([{ canPlay: true, episode: null }]);
     });
 
-    it('offers nothing to play that only a media server has, or whose file is gone', async () => {
+    it('offers nothing to play that no scan has found, or whose file is gone', async () => {
       const show = await addSeries('Show', { 1: ['1', '2', '3'] });
       const film = await addMovie();
-      const mediaItemId = await addItem('music', 'Item', '/there.mkv');
-      const byServer = { mediaItemId, filePath: null, libraryFileId: null };
-      await db.update(schema.tvEpisodes).set(byServer).where(
+      const notFound = { filePath: '/there.mkv', libraryFileId: null };
+      await db.update(schema.tvEpisodes).set(notFound).where(
         inArray(
           schema.tvEpisodes.id,
           ['1x1', '1x2'].map((name) => show.episode(name)[1]),
         ),
       );
       await watch(anna, ['movie', film], 0.5, ago(20));
-      await db.update(schema.movies).set({ mediaItemId }).where(eq(schema.movies.id, film));
       await db.update(schema.libraryFiles).set({ goneAt: new Date() }).where(
         inArray(
           schema.libraryFiles.id,
@@ -636,7 +608,6 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       const { body } = await call<ProgressContinueDto>(anna, 'GET', '/continue');
       expect(body.items.map(({ title, canPlay }) => [title.title, canPlay])).toEqual([
         ['Show', false],
-        ['Film', false],
       ]);
     });
 
@@ -841,76 +812,6 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     expect(await db.select().from(schema.titleNotInterested)).toEqual([]);
     // A request of someone who was just deleted.
     expect((await watch(anna, ['movie', other], 0.6)).status).toBe(404);
-  });
-
-  describe('when an import finds the files to be of another title', () => {
-    const books = () => db.select().from(schema.bookBooks);
-    const path = '/books/Bram Stoker/Dracula/Bram Stoker - Dracula.epub';
-    const read = (user: string, id: string, fraction: number, recordedAt: string) =>
-      call(user, 'POST', '', { title: { type: 'book', id }, place: 'p', fraction, recordedAt });
-
-    it('takes the progress in a book along', async () => {
-      const item = await addItem('books', 'Dracula', path);
-      const store = createBooksImportStore(db);
-      await runBooksImport(store);
-      const [old] = await books();
-      await read(anna, old!.id, 0.6, ago(20));
-      await notInterested(ben, 'book', old!.id);
-      await editItem(item, { title: 'Dracula (Annotated)' });
-      expect((await runBooksImport(store)).booksPruned).toBe(1);
-      const [now] = await books();
-      expect(now!.id).not.toBe(old!.id);
-      expect(await titleOf(anna, 'book', now!.id)).toMatchObject({ place: 'p', progress: 0.6 });
-      expect(await titleOf(ben, 'book', now!.id)).toMatchObject({ notInterested: true });
-      expect(await toContinue(anna)).toEqual(['Dracula (Annotated)']);
-    });
-
-    it('takes it along from a book whose item was added again', async () => {
-      await addItem('books', 'Dracula', path);
-      const store = createBooksImportStore(db);
-      await runBooksImport(store);
-      const [old] = await books();
-      await read(anna, old!.id, 0.6, ago(20));
-      await db.delete(schema.mediaServers);
-      await addItem('books', 'Dracula (Annotated)', path);
-      expect((await runBooksImport(store)).booksPruned).toBe(1);
-      expect(await toContinue(anna)).toEqual(['Dracula (Annotated)']);
-    });
-
-    it('keeps the newer progress of a user who has both', async () => {
-      const item = await addItem('books', 'Dracula', path);
-      const store = createBooksImportStore(db);
-      await runBooksImport(store);
-      const [old] = await books();
-      const [other] = await db
-        .insert(schema.bookBooks)
-        .values({ authorId: old!.authorId, title: 'Dracula (Annotated)' })
-        .returning();
-      await read(anna, old!.id, 0.6, ago(20));
-      await read(anna, other!.id, 0.1, ago(50));
-      await read(ben, old!.id, 0.6, ago(50));
-      await read(ben, other!.id, 0.1, ago(20));
-      await editItem(item, { title: other!.title });
-      await runBooksImport(store);
-      expect((await books()).map((book) => book.id)).toEqual([other!.id]);
-      expect(await titleOf(anna, 'book', other!.id)).toMatchObject({ progress: 0.6 });
-      expect(await titleOf(ben, 'book', other!.id)).toMatchObject({ progress: 0.1 });
-    });
-
-    it('takes the marks of an album along', async () => {
-      const item = await addItem('music', 'Taxman', '/music/Band - Old - 01 - Taxman.mp3');
-      const store = createMusicImportStore(db);
-      await runMusicImport(store);
-      const [old] = await db.select().from(schema.musicAlbums);
-      await mark(anna, { type: 'album', id: old!.id });
-      await editItem(item, {
-        details: { filePath: '/music/Band - New - 01 - Taxman.mp3', episodeNumber: 1 },
-      });
-      expect((await runMusicImport(store)).albumsPruned).toBe(1);
-      const [now] = await db.select().from(schema.musicAlbums);
-      expect(now!.title).toBe('New');
-      expect(await titleOf(anna, 'album', now!.id)).toMatchObject({ played: true });
-    });
   });
 
   it('keeps the progress of the episodes that stay when a match is replaced', async () => {

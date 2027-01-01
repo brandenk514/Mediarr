@@ -11,8 +11,7 @@ import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
 import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
-import type { LibrarySourceService } from '../library-source/service.js';
-import type { LibrarySourceStore } from '../library-source/settings.js';
+import type { LibraryMatchService } from '../library-match/service.js';
 import type { LibraryScanControl, LibraryScanTrigger } from '../library-scan/jobs.js';
 import type { LibraryFolderWatcher } from '../library-scan/watcher.js';
 import type { MetadataRefreshEnqueue } from '../metadata-refresh/worker.js';
@@ -72,9 +71,8 @@ export interface AppDeps {
   libraryScanTrigger: LibraryScanTrigger;
   /** The progress of the scans, and stopping them (#645). */
   libraryScanControl: LibraryScanControl;
-  /** Where the library comes from, and switching it (#646). */
-  librarySource: LibrarySourceService;
-  librarySourceStore: LibrarySourceStore;
+  /** Matches an older library to the media folders (#648). */
+  libraryMatch: LibraryMatchService;
   /** Looks at the files that have no title yet (#640), after a person changed some of them (#645). */
   startLibraryIdentify(): Promise<void>;
   /** Looks for covers that are missing (#644). */
@@ -109,7 +107,7 @@ export interface AppDeps {
   syncBackupSchedule(schedule: BackupSchedule): Promise<void>;
   /**
    * Enqueues a background job and returns the (possibly deduplicated) job
-   * id. Distinct from moduleCtx.enqueueJob because sync triggers pass BullMQ
+   * id. Distinct from moduleCtx.enqueueJob because some triggers pass BullMQ
    * opts (dedupe ids, removal policies) that the module contract lacks.
    */
   enqueueJob(
@@ -117,9 +115,6 @@ export interface AppDeps {
     data: unknown,
     opts?: {
       jobId?: string;
-      /** Retries with backoff — the post-import scan outlasts a media-server outage (#294). */
-      attempts?: number;
-      backoff?: { type: string; delay: number };
       deduplication?: { id: string; keepLastIfActive?: boolean };
       removeOnComplete?: boolean;
       removeOnFail?: boolean;

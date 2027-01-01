@@ -148,8 +148,6 @@ interface HarnessOptions {
   /** Static result list, or a per-query function. */
   searchResults?: IndexerRelease[] | ((query: string) => IndexerRelease[]);
   inFlight?: Set<string>;
-  /** The #294 shield input: ids with an imported grab inside the window. */
-  recentlyImported?: Set<string>;
   grabsByGuids?: Map<string, GrabVerdict>;
   /** undefined → a working assigned profile; null → getById returns null. */
   profile?: QualityProfileRow | null;
@@ -180,7 +178,10 @@ function createHarness(options: HarnessOptions = {}) {
         // Like the store: excluded first, then limited.
         return (options.wanted ?? []).filter((row) => !excludeIds.has(row.movieId)).slice(0, limit);
       },
-      getTarget: async () => null,
+      async getTarget(id) {
+        const row = (options.wanted ?? []).find(({ movieId }) => movieId === id);
+        return row === undefined ? null : { row, lacksFile: true, qualities: [] };
+      },
       ask: async () => 0,
       askedIds: async () => [],
       async markSearched(movieIds) {
@@ -195,9 +196,6 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async inFlightMovieIds() {
         return options.inFlight ?? new Set<string>();
-      },
-      async recentlyImportedMovieIds() {
-        return options.recentlyImported ?? new Set<string>();
       },
     },
     grabService: {
@@ -305,57 +303,11 @@ describe('runMovieWantedSearch — gating and budget', () => {
     expect(h.markSearchedCalls).toEqual([[eligible.movieId]]);
   });
 
-  it('does not re-grab a movie whose import lands between the two reads (#389)', async () => {
+  it('does not grab a movie that got a file during its search (#389)', async () => {
     const row = movieRow();
     const h = createHarness({ wanted: [row], searchResults: [release()] });
-    let imported = false;
-    const readThenImport = (visible: boolean) => {
-      imported = true;
-      return new Set(visible ? [row.movieId] : []);
-    };
-    h.deps.grabStore.inFlightMovieIds = async () => readThenImport(!imported);
-    h.deps.grabStore.recentlyImportedMovieIds = async () => readThenImport(imported);
-    expect(await runMovieWantedSearch(h.deps, logger)).toMatchObject({ candidates: 0, grabbed: 0 });
-  });
-
-  it('does not re-grab a movie whose import landed recently — the #294 shield', async () => {
-    // The #294 window: the import placed the files, the media server has
-    // not scanned them yet, so the movie still looks missing once the
-    // cooldown expires — the shield must keep the sweep off it.
-    const imported = movieRow({ movieId: 'movie-imported' });
-    const eligible = movieRow({
-      movieId: 'movie-ok',
-      title: 'Synecdoche, New York',
-      year: 2008,
-    });
-    const h = createHarness({
-      wanted: [imported, eligible],
-      recentlyImported: new Set(['movie-imported']),
-      searchResults: [release()],
-    });
-    const summary = await runMovieWantedSearch(h.deps, logger);
-    expect(summary.candidates).toBe(1);
-    // The release matches the imported movie (Ocean's Eleven 2001) — the
-    // shield keeps it out; only the other movie is searched, and the
-    // release does not match it, so nothing is grabbed.
-    expect(h.searchRequests).toHaveLength(1);
-    expect(h.searchRequests[0]!.query).toBe('Synecdoche, New York (2008)');
-    expect(summary.grabbed).toBe(0);
-    expect(h.grabCalls).toHaveLength(0);
-    expect(h.markSearchedCalls).toEqual([[eligible.movieId]]);
-  });
-
-  it('still reaches the rest of the queue behind a large shielded batch (#294)', async () => {
-    // Shielded rows are never marked searched, so they stay at the front of
-    // the queue: enough of them must not fill the whole fetch.
-    const shielded = Array.from({ length: MOVIE_WANTED_SEARCH_BUDGET * 4 }, (_, i) => `imported-${i}`);
-    const h = createHarness({
-      wanted: [...shielded, 'eligible'].map((id) => movieRow({ movieId: id })),
-      recentlyImported: new Set(shielded),
-    });
-    const summary = await runMovieWantedSearch(h.deps, logger);
-    expect(summary.candidates).toBe(1);
-    expect(h.markSearchedCalls).toEqual([['eligible']]);
+    h.deps.wantedStore.getTarget = async () => ({ row, lacksFile: false, qualities: [] });
+    expect(await runMovieWantedSearch(h.deps, logger)).toMatchObject({ candidates: 1, grabbed: 0 });
   });
 
   it('builds the "Title (Year)" query at mediaType movies', async () => {

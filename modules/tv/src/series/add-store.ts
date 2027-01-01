@@ -3,8 +3,8 @@ import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
  * The write surface the add-series flow needs (M16 slice D1, issue #218):
- * the MCP add_series tool tracks a provider item that no media-server sync
- * or import has ever seen, so the series row is created here instead. Kept
+ * the MCP add_series tool tracks a provider item that no scan or import
+ * has ever seen, so the series row is created here instead. Kept
  * interface-first so the service logic is testable without a live Postgres
  * — same pattern as TvRefreshStore (#103).
  */

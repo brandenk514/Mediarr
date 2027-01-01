@@ -11,7 +11,7 @@ import type {
  *
  * Implementations surface failures as TvMetadataError with a static reason
  * code — upstream bodies, URLs and the API key never leak into messages,
- * mirroring the media-server client rule in apps/server.
+ * mirroring the outbound client rule in apps/server.
  */
 export interface TvMetadataProvider {
   searchSeries(query: string): Promise<TvMetadataSearchHit[]>;

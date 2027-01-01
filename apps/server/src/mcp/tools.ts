@@ -59,7 +59,7 @@ import {
   STATS_MUSIC_MODULE_DTO,
   STATS_OVERVIEW_RESPONSE_DTO,
   STATS_TV_MODULE_DTO,
-  SYNC_JOB_DTO,
+  STARTED_JOB_DTO,
   TV_METADATA_SEARCH_HIT,
   TV_QUALITY_PROFILE_DTO,
   TV_SERIES_DETAIL_DTO,
@@ -488,7 +488,6 @@ const ASSIGN_QUALITY_PROFILE_INPUT = z.object({
   profileId: LIBRARY_ID_SCHEMA.nullable(),
 });
 const LIST_QUALITY_PROFILES_INPUT = z.object({ module: MODULE_SCHEMA });
-const TRIGGER_IMPORT_INPUT = z.object({ module: MODULE_SCHEMA });
 const TRIGGER_METADATA_REFRESH_INPUT = z.object({ module: REFRESH_MODULE_SCHEMA });
 const TRIGGER_REGRADE_INPUT = z.object({ module: MODULE_SCHEMA });
 // The grab tool's inputs (#504): module + library id pick the grab service
@@ -809,11 +808,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         const input = GET_LIBRARY_STATS_INPUT.parse(args);
         try {
           if (input.module === undefined) {
-            // The overview's libraries section is admin-only information (the
-            // /libraries route's posture, #63), so the role goes to the service
-            // exactly like the REST route passes it (#628's rule); a missing
-            // context fails closed to the user view.
-            const overview = await deps.stats.overview(ctx?.role === 'admin');
+            const overview = await deps.stats.overview();
             return toolResult(STATS_OVERVIEW_RESPONSE_DTO.parse(overview));
           }
           const moduleStats = await deps.stats.moduleStats(input.module);
@@ -1208,27 +1203,6 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
       },
     },
     {
-      name: 'trigger_import',
-      description:
-        'Queue a module\'s library import — turns the items already synced from the media servers ' +
-        'into library entries, matching tracked ones and creating the rest. It neither scans the ' +
-        'disk nor syncs the media servers first. The same job the web UI triggers and the ' +
-        'post-sync chain queues: a trigger ' +
-        'meeting a running import collapses into it or queues one follow-up pass, so repeat ' +
-        'calls cannot amplify work. Admin tokens only. Answers jobId — the id of the job that ' +
-        'will run.',
-      inputSchema: TRIGGER_IMPORT_INPUT.shape,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-      run: async (args, ctx) => {
-        if (ctx?.role !== 'admin') {
-          return toolError('forbidden');
-        }
-        const input = TRIGGER_IMPORT_INPUT.parse(args);
-        const jobId = await deps.manage.triggerImport(input.module);
-        return toolResult(SYNC_JOB_DTO.parse({ jobId }));
-      },
-    },
-    {
       name: 'trigger_metadata_refresh',
       description:
         'Queue a module\'s metadata-refresh sweep — updates tracked series and movie metadata ' +
@@ -1243,7 +1217,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         const input = TRIGGER_METADATA_REFRESH_INPUT.parse(args);
         try {
           const jobId = await deps.manage.triggerMetadataRefresh(input.module);
-          return toolResult(SYNC_JOB_DTO.parse({ jobId }));
+          return toolResult(STARTED_JOB_DTO.parse({ jobId }));
         } catch (error) {
           const reason = manageToolError(error);
           if (reason !== null) {
@@ -1268,7 +1242,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         }
         const input = TRIGGER_REGRADE_INPUT.parse(args);
         const jobId = await deps.manage.triggerRegrade(input.module);
-        return toolResult(SYNC_JOB_DTO.parse({ jobId }));
+        return toolResult(STARTED_JOB_DTO.parse({ jobId }));
       },
     },
     {

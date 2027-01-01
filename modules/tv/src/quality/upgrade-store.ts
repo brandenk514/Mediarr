@@ -163,7 +163,6 @@ export function createTvUpgradeStore(db: MediarrDb): TvUpgradeStore {
             airDate: schema.tvEpisodes.airDate,
             stillUrl: schema.tvEpisodes.stillUrl,
             monitored: schema.tvEpisodes.monitored,
-            mediaItemId: schema.tvEpisodes.mediaItemId,
             filePath: schema.tvEpisodes.filePath,
             // The gone mark of the episode's library file (#639 review):
             // the row keeps the missing-episode shape whole.

@@ -23,7 +23,6 @@ interface FakeState {
     title: string | null;
     airDate: Date | null;
     stillUrl: string | null;
-    mediaItemId: string | null;
     filePath: string | null;
     // Set by the engine's creates (#131); hand-pushed fixture rows omit it.
     providerCreated?: boolean;
@@ -96,7 +95,6 @@ function fakeStore(state: Partial<FakeState> = {}): TvRefreshStore & { state: Fa
         title: row.title,
         airDate: row.airDate,
         stillUrl: row.stillUrl,
-        mediaItemId: null,
         filePath: null,
         providerCreated: row.providerCreated,
         ...(row.monitored !== undefined ? { monitored: row.monitored } : {}),
@@ -123,7 +121,6 @@ function fakeStore(state: Partial<FakeState> = {}): TvRefreshStore & { state: Fa
               return (
                 seasonNumber !== undefined &&
                 ep.providerCreated === true &&
-                ep.mediaItemId === null &&
                 ep.filePath === null &&
                 keepBySeason.get(seasonNumber)?.has(ep.episodeNumber) !== true
               );
@@ -243,7 +240,6 @@ describe('runTvMetadataRefresh', () => {
         title: 'Pilot',
         airDate: new Date('2008-01-20T00:00:00.000Z'),
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: true,
       },
@@ -254,7 +250,6 @@ describe('runTvMetadataRefresh', () => {
         title: "Cat's in the Bag...",
         airDate: new Date('2008-01-27T00:00:00.000Z'),
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: true,
       },
@@ -273,7 +268,6 @@ describe('runTvMetadataRefresh', () => {
       title: 'Old Title',
       airDate: new Date('2008-01-20T00:00:00.000Z'),
       stillUrl: null,
-      mediaItemId: 'mi-1',
       filePath: '/tv/bb/s01e01.mkv',
     });
     const provider = fakeProvider({
@@ -336,7 +330,6 @@ describe('runTvMetadataRefresh', () => {
         title: 'Old Match Ep 1',
         airDate: null,
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: true,
       },
@@ -348,7 +341,6 @@ describe('runTvMetadataRefresh', () => {
         title: 'Old Match Extra',
         airDate: null,
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: true,
       },
@@ -360,7 +352,6 @@ describe('runTvMetadataRefresh', () => {
         title: 'Old Match S2E1',
         airDate: null,
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: true,
       },
@@ -372,7 +363,6 @@ describe('runTvMetadataRefresh', () => {
         title: 'Linked Ep',
         airDate: null,
         stillUrl: null,
-        mediaItemId: 'mi-2',
         filePath: '/tv/show/s02e02.mkv',
         providerCreated: true,
       },
@@ -384,7 +374,6 @@ describe('runTvMetadataRefresh', () => {
         title: 'Local Ep',
         airDate: null,
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: false,
       },
@@ -419,7 +408,6 @@ describe('runTvMetadataRefresh', () => {
       title: 'Keep',
       airDate: null,
       stillUrl: null,
-      mediaItemId: null,
       filePath: null,
       providerCreated: true,
     });
@@ -451,7 +439,6 @@ describe('runTvMetadataRefresh', () => {
         title: null,
         airDate: null,
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         providerCreated: true,
       });
@@ -502,7 +489,6 @@ describe('runTvMetadataRefresh', () => {
           title: 'New Match Ep 7',
           airDate: null,
           stillUrl: null,
-          mediaItemId: null,
           filePath: null,
           providerCreated: true,
         });
@@ -528,7 +514,6 @@ describe('runTvMetadataRefresh', () => {
       title: null,
       airDate: null,
       stillUrl: null,
-      mediaItemId: 'mi-2',
       filePath: '/tv/bb/s01e02.mkv',
     });
     const provider = fakeProvider({
@@ -569,7 +554,6 @@ describe('runTvMetadataRefresh', () => {
       title: 'Double Feature',
       airDate: null,
       stillUrl: null,
-      mediaItemId: 'mi-5',
       filePath: '/tv/bb/s01e05e06.mkv',
     });
     const provider = fakeProvider({

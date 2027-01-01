@@ -28,7 +28,6 @@ export interface TvCalendarEpisodeRow {
   airDate: Date;
   stillUrl: string | null;
   monitored: boolean;
-  mediaItemId: string | null;
   filePath: string | null;
   /**
    * Whether the episode's library-file link points at a file the scanner
@@ -181,7 +180,6 @@ export function createTvCalendarStore(db: MediarrDb): TvCalendarStore {
         airDate: schema.tvEpisodes.airDate,
         stillUrl: schema.tvEpisodes.stillUrl,
         monitored: schema.tvEpisodes.monitored,
-        mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
         // The gone mark of the episode's library file (#639 review): the
         // JS form of the rule answers it from the fetched row.

@@ -18,45 +18,6 @@ function fakeDb(answers: unknown[][][] = []) {
 
 const ADDED = new Date('2026-12-20T10:00:00.000Z');
 
-describe('movies import store — the movie file-slot guard (#639)', () => {
-  it('moves a linked row’s media-server link and nothing else', async () => {
-    const { db, queries } = fakeDb();
-    await createMovieImportStore(db).updateMovieFile({
-      movieId: 'movie-1',
-      mediaItemId: 'mi-1',
-      addedAt: ADDED,
-      filePath: '/library/The Matrix (1999)/The Matrix (1999).mkv',
-      quality: null,
-    });
-
-    // Two mutually exclusive statements: the guard decides which one the
-    // row sees — never both, never a third write over the file slot.
-    expect(queries).toHaveLength(2);
-    const [linked, unlinked] = queries;
-    expect(linked?.sql).toMatch(/^update "movies" set "media_item_id" = \$1/);
-    expect(linked?.sql).toContain('"id" = $2');
-    expect(linked?.sql).toContain('"library_file_id" is not null');
-    expect(linked?.sql).not.toContain('"file_path"');
-    expect(linked?.sql).not.toContain('"quality"');
-    expect(linked?.sql).not.toContain('"added_at"');
-    expect(linked?.params).toEqual(['mi-1', 'movie-1']);
-
-    // An unlinked row still refreshes the whole file slot, as before.
-    expect(unlinked?.sql).toMatch(/^update "movies" set/);
-    expect(unlinked?.sql).toContain('"added_at"');
-    expect(unlinked?.sql).toContain('"file_path"');
-    expect(unlinked?.sql).toContain('"quality"');
-    expect(unlinked?.sql).toContain('"library_file_id" is null');
-    expect(unlinked?.params).toEqual([
-      'mi-1',
-      ADDED.toISOString(),
-      '/library/The Matrix (1999)/The Matrix (1999).mkv',
-      null,
-      'movie-1',
-    ]);
-  });
-});
-
 describe('movies import store — the link write’s path-or-grade guard (#639 review)', () => {
   const QUALITY_1080P = { resolution: '1080p', source: 'web', gradedFrom: 'filename' } as const;
 
@@ -106,7 +67,7 @@ describe('movies import store — the link write’s path-or-grade guard (#639 r
 
 describe('movies import store — the file lookup and the gone-file rules (#687 review)', () => {
   it('matches the file by its row or its ABSOLUTE path, never a relative one', async () => {
-    const { db, queries } = fakeDb([[['movie-1', null, 1999, null, 'lf-1', null]]]);
+    const { db, queries } = fakeDb([[['movie-1', null, 1999, 'lf-1', false, null]]]);
     const row = await createMovieImportStore(db).findMovieForFile({
       libraryFileId: 'lf-1',
       absolutePath: '/media/movies/Dune.2021.1080p.BluRay.x264.mkv',
@@ -118,10 +79,15 @@ describe('movies import store — the file lookup and the gone-file rules (#687 
     // The same relative path in two root folders is two files: the lookup
     // compares the ABSOLUTE path, which carries the root folder in itself
     // — and never a list of candidate paths.
-    expect(sql).toContain('"library_file_id" = $1');
-    expect(sql).toContain('"file_path" = $2');
+    expect(sql).toContain('"library_file_id" = $2');
+    expect(sql).toContain('"file_path" = $3');
     expect(sql).not.toContain(' in (');
-    expect(queries[0]?.params).toEqual(['lf-1', '/media/movies/Dune.2021.1080p.BluRay.x264.mkv', 1]);
+    expect(queries[0]?.params).toEqual([
+      'movies',
+      'lf-1',
+      '/media/movies/Dune.2021.1080p.BluRay.x264.mkv',
+      1,
+    ]);
   });
 
   it('folds the tracked titles in JS and matches the fold itself', async () => {

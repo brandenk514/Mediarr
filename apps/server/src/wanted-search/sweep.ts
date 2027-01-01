@@ -3,7 +3,7 @@ import type { IndexerRelease, WantedModule } from '@mediarr/shared';
 import type { GrabService } from '../grabs/service.js';
 import { isGrabbableLink } from '../grabs/service.js';
 import { isGuidBlocked, pickBetterRelease, searchErrorCode } from '../grabs/release-selection.js';
-import { RECENT_IMPORT_GRAB_WINDOW_MS, type DownloadGrabStore } from '../grabs/store.js';
+import type { DownloadGrabStore } from '../grabs/store.js';
 import type { MagnetResolver } from '../indexers/resolver.js';
 import type { IndexerSearchService } from '../indexers/search.js';
 import type { IndexerStore } from '../indexers/store.js';
@@ -97,8 +97,6 @@ export interface WantedSweep<Row extends WantedRow, Quality> {
 
   /** Items with a grab in flight. */
   inFlightIds(): Promise<Iterable<string>>;
-  /** Items imported since then, while the library may not have caught up. */
-  recentlyImportedIds(since: Date): Promise<Iterable<string>>;
   listWanted(
     now: Date,
     cooldownBefore: Date,
@@ -304,19 +302,13 @@ export async function runWantedSweep<Row extends WantedRow, Quality>(
 
   // Left out in the query, before its limit: dropped afterwards, they would
   // hold their place at the front of the queue and block everything behind
-  // them (#389). Two kinds: items with a grab in flight, and the #294
-  // shield — an item whose import landed recently, while the library has not
-  // caught up. In-flight is read first, so a grab that finishes importing
-  // between the two reads shows up in the second.
+  // them (#389).
   const inFlight = await sweep.inFlightIds();
-  const recentlyImported = await sweep.recentlyImportedIds(
-    new Date(now.getTime() - RECENT_IMPORT_GRAB_WINDOW_MS),
-  );
   const targets = await sweep.listWanted(
     now,
     new Date(now.getTime() - WANTED_SEARCH_COOLDOWN_MS),
     WANTED_SEARCH_BUDGET,
-    new Set([...inFlight, ...recentlyImported]),
+    new Set(inFlight),
   );
   summary.candidates = targets.length;
 
@@ -365,9 +357,10 @@ export async function runWantedSweep<Row extends WantedRow, Quality>(
           deps,
           row,
           found.best,
-          // In the same order as above: a grab can finish importing in between.
+          // In flight first: a grab can finish importing between the two reads.
           async () =>
-            has(await sweep.inFlightIds(), id) || has(await sweep.recentlyImportedIds(now), id),
+            has(await sweep.inFlightIds(), id) ||
+            (await sweep.byHand.getTarget(id))?.lacksFile !== true,
         );
         if (filled !== null) {
           summary.grabbed += 1;

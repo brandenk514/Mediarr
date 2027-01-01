@@ -19,7 +19,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { schema, StoredDataError, type MediarrDb } from '@mediarr/db';
-import type { FetchResponse, HttpFetch } from '../media-servers/clients.js';
+import type { FetchResponse, HttpFetch } from '../lib/http-fetch.js';
 import { asNonNegativeInt, asRecord, IndexerClientError } from './clients.js';
 
 /** The stored solver base URL — absent means the solver is disabled. */

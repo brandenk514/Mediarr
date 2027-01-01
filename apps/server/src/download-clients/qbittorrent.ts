@@ -41,7 +41,7 @@
  * credentials never flow into messages, mirroring the Transmission client.
  */
 import type { TorrentStatus } from '@mediarr/shared';
-import { classifyFetchError, PROBE_TIMEOUT_MS, type FetchResponse } from '../media-servers/clients.js';
+import { classifyFetchError, PROBE_TIMEOUT_MS, type FetchResponse } from '../lib/http-fetch.js';
 import {
   asRecord,
   DownloadClientRpcError,

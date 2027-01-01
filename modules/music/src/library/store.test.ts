@@ -24,9 +24,9 @@ function recordingDb() {
  * as there again.
  */
 const TRACK_HAS_FILE =
-  '"music_tracks"."media_item_id" is not null or ("music_tracks"."file_path" is not null ' +
+  '"music_tracks"."file_path" is not null ' +
   'and not (exists (select 1 from library_files lf where lf.id = "music_tracks"."library_file_id" ' +
-  'and lf.gone_at is not null)))';
+  'and lf.gone_at is not null))';
 
 describe('music library store — the track has-file rule (#639 review)', () => {
   it('counts an album’s tracks with the rule, gone mark included', async () => {

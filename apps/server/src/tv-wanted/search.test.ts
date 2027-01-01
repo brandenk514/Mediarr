@@ -148,8 +148,6 @@ interface HarnessOptions {
   /** Static result list, or a per-query function. */
   searchResults?: IndexerRelease[] | ((query: string) => IndexerRelease[]);
   inFlight?: Set<string>;
-  /** The #294 shield input: ids with an imported grab inside the window. */
-  recentlyImported?: Set<string>;
   grabsByGuids?: Map<string, GrabVerdict>;
   /** undefined → a working assigned profile; null → getById returns null. */
   profile?: QualityProfileRow | null;
@@ -187,7 +185,10 @@ function createHarness(options: HarnessOptions = {}) {
           )
           .map((row) => row.episodeId);
       },
-      getTarget: async () => null,
+      async getTarget(id) {
+        const row = (options.wanted ?? []).find(({ episodeId }) => episodeId === id);
+        return row === undefined ? null : { row, lacksFile: true, qualities: [] };
+      },
       ask: async () => 0,
       askedIds: async () => [],
       async markSearched(episodeIds) {
@@ -201,9 +202,6 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async inFlightEpisodeIds() {
         return options.inFlight ?? new Set<string>();
-      },
-      async recentlyImportedEpisodeIds() {
-        return options.recentlyImported ?? new Set<string>();
       },
     },
     grabService: {
@@ -305,51 +303,11 @@ describe('runTvWantedSearch — gating and budget', () => {
     expect(h.markSearchedCalls).toEqual([[eligible.episodeId]]);
   });
 
-  it('does not re-grab an episode whose import lands between the two reads (#389)', async () => {
+  it('does not grab an episode that got a file during its search (#389)', async () => {
     const row = episodeRow();
     const h = createHarness({ wanted: [row], searchResults: [release()] });
-    let imported = false;
-    const readThenImport = (visible: boolean) => {
-      imported = true;
-      return new Set(visible ? [row.episodeId] : []);
-    };
-    h.deps.grabStore.inFlightEpisodeIds = async () => readThenImport(!imported);
-    h.deps.grabStore.recentlyImportedEpisodeIds = async () => readThenImport(imported);
-    expect(await runTvWantedSearch(h.deps, logger)).toMatchObject({ candidates: 0, grabbed: 0 });
-  });
-
-  it('does not re-grab an episode whose import landed recently — the #294 shield', async () => {
-    // The #294 window: the import placed the files, the media server has
-    // not scanned them yet, so the episode still looks missing once the
-    // cooldown expires — the shield must keep the sweep off it.
-    const imported = episodeRow({ episodeId: 'ep-imported', episodeNumber: '2' });
-    const eligible = episodeRow({ episodeId: 'ep-ok', episodeNumber: '3' });
-    const h = createHarness({
-      wanted: [imported, eligible],
-      recentlyImported: new Set(['ep-imported']),
-      searchResults: [release()],
-    });
-    const summary = await runTvWantedSearch(h.deps, logger);
-    expect(summary.candidates).toBe(1);
-    // The release matches the imported episode (S01E02) — the shield keeps
-    // it out; only the other episode is searched, and nothing is grabbed.
-    expect(h.searchQueries).toEqual(['Abbott Elementary S01E03']);
-    expect(summary.grabbed).toBe(0);
-    expect(h.grabCalls).toHaveLength(0);
-    expect(h.markSearchedCalls).toEqual([[eligible.episodeId]]);
-  });
-
-  it('still reaches the rest of the queue behind a large shielded batch (#294)', async () => {
-    // Shielded rows are never marked searched, so they stay at the front of
-    // the queue: enough of them must not fill the whole fetch.
-    const shielded = Array.from({ length: TV_WANTED_SEARCH_BUDGET * 4 }, (_, i) => `imported-${i}`);
-    const h = createHarness({
-      wanted: [...shielded, 'eligible'].map((id) => episodeRow({ episodeId: id, episodeNumber: '2' })),
-      recentlyImported: new Set(shielded),
-    });
-    const summary = await runTvWantedSearch(h.deps, logger);
-    expect(summary.candidates).toBe(1);
-    expect(h.markSearchedCalls).toEqual([['eligible']]);
+    h.deps.wantedStore.getTarget = async () => ({ row, lacksFile: false, qualities: [] });
+    expect(await runTvWantedSearch(h.deps, logger)).toMatchObject({ candidates: 1, grabbed: 0 });
   });
 
   it('builds the SxxExx query from the series title and numbering', async () => {

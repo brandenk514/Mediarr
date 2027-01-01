@@ -1,6 +1,5 @@
 import { createRegradeTrigger, regradeRoutes } from '../regrade/routes.js';
 import { tvGrabRoutes } from '../grabs/routes.js';
-import { createTvImportTrigger, tvImportRoutes } from '../tv-import/routes.js';
 import { createTvMetadataRefreshTrigger, tvMetadataRefreshRoutes } from '../tv-refresh/routes.js';
 import { createQualityProfileModule } from '../quality-profiles/module.js';
 import { TV_MODULE } from '../quality-profiles/modules.js';
@@ -10,23 +9,13 @@ import { tvSeriesRoutes } from '../tv-series/routes.js';
 import { createEpisodeNamingStore } from '../episode-naming/store.js';
 import { createEpisodeNamingService } from '../episode-naming/service.js';
 import { episodeNamingRoutes } from '../episode-naming/routes.js';
-import { createFilenameAttributionStore } from '../filename-attribution/store.js';
-import { filenameAttributionRoutes } from '../filename-attribution/routes.js';
 import type { AppDeps, Routes } from './context.js';
 import { createModuleGrabs } from './downloads.js';
 
 /** The admin side of the TV module; the reads are on its own router. */
 export function setupTv(routes: Routes, deps: AppDeps): void {
-  // TV library import (issue #88): a whole-library operation like sync, so
-  // admin-only with the same 202 + job-id trigger shape. The fixed dedupe
-  // id caps repeat triggers at the running job plus one follow-up (#289),
-  // so the trigger cannot amplify work.
-  routes.admin(
-    '/tv',
-    tvImportRoutes({ triggerImport: createTvImportTrigger(deps.enqueueJob) }),
-  );
-  // TV metadata refresh (issue #103): a whole-library metadata operation like
-  // import, so admin-only with the same 202 + job-id trigger shape. Without
+  // TV metadata refresh (issue #103): a whole-library operation, so
+  // admin-only with a 202 + job-id trigger shape. Without
   // a TMDB API key the endpoint answers 503 instead of queueing a no-op.
   routes.admin(
     '/tv',
@@ -90,12 +79,5 @@ export function setupTv(routes: Routes, deps: AppDeps): void {
     episodeNamingRoutes({
       service: createEpisodeNamingService({ store: createEpisodeNamingStore(deps.db) }),
     }),
-  );
-  // Filename→series attribution opt-in (issue #98): import-time setting,
-  // admin-only like the rest of the /tv config surface. The import worker
-  // reads it when the job fires — changes apply to the next import.
-  routes.admin(
-    '/tv/filename-attribution',
-    filenameAttributionRoutes({ store: createFilenameAttributionStore(deps.db) }),
   );
 }

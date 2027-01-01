@@ -9,7 +9,7 @@ import type { AppDeps, Routes } from './context.js';
 /** Indexers and searching them. */
 export function setupIndexers(routes: Routes, deps: AppDeps): void {
   // Indexer configuration (issue #76) and search fan-out (issue #78):
-  // admin-only infrastructure config like media servers — search sources,
+  // admin-only infrastructure config — search sources,
   // their encrypted API keys, and the query surface the TV module consumes
   // in-process via ModuleContext.indexerSearch.
   const indexerStore = createIndexerStore(deps.db);

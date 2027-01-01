@@ -6,8 +6,7 @@
  * stripped, release separators folded, case folded):
  *
  *   - parseMovieYear: the release year from "(1999)"-style or scene-style
- *     tokens. Used to backfill a movie's year when the media server
- *     reports none — informational, never identity.
+ *     tokens. Used to backfill a movie's year — informational, never identity.
  *   - parseMovieQuality: the resolution/source token matrix (same matrix
  *     as the TV module's #110 rules; the modules are self-contained
  *     workspaces, so the matrix is duplicated deliberately). A quality is
@@ -182,7 +181,7 @@ function findReleaseYear(text: string): { year: number; index: number } | null {
   return chosen;
 }
 
-/** The id tags of Plex, Jellyfin and Emby (#640): never a title or a year. */
+/** The id tags of other programs in names (#640): never a title or a year. */
 const ID_TAG_PATTERN = /[{[](?:tmdb|imdb)(?:id)?[-=][^{}[\]]*[}\]]/gi;
 
 /** The base name as the title and year rules read it: no extension, no id tags. */

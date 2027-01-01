@@ -9,14 +9,11 @@ import {
   type TvIdentifyProvider,
 } from '@mediarr/module-tv';
 import {
-  createMovieImportStore,
-  runMovieImport,
   type MovieMetadataProvider,
 } from '@mediarr/module-movies';
 import type { MatchedModule, MatchFilesRequest, RootFolderModule } from '@mediarr/shared';
 import { CodedError } from '../lib/coded-error.js';
 import type { Logger } from '../lib/logger.js';
-import { loadChosenTitles } from '../library-identify/chosen-titles.js';
 import { runLibraryIdentify } from '../library-identify/job.js';
 import { parseSeriesIds } from '../library-identify/names.js';
 import { createLibraryIdentifyStore } from '../library-identify/store.js';
@@ -33,7 +30,7 @@ const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {
 
 const { bookAuthors, bookBooks, bookEditions, libraryFiles, movies, movieVersions } = schema;
 const { musicAlbums, musicArtists, musicTracks, rootFolders, tvEpisodes, tvSeasons, tvSeries } = schema;
-const { mediaItems, mediaLibraries, mediaServers, titleProgress, users } = schema;
+const { titleProgress, users } = schema;
 
 const MOVIES: Record<number, string> = { 1: 'Nosferatu', 2: 'Metropolis' };
 const movieProvider = {
@@ -399,55 +396,6 @@ describe.skipIf(databaseUrl === undefined)('matching files to a title', () => {
     ).toMatchObject([{ id: watched[0]!.id }]);
     expect(await fileRow(extra!)).toMatchObject({ titleId: first.titleId });
     await db.delete(users).where(eq(users.id, watcher!.id));
-  });
-
-  it('keeps the chosen movie when the media server takes the file for another one', async () => {
-    const [server] = await db
-      .insert(mediaServers)
-      .values({ name: 'Server', type: 'jellyfin', url: 'http://server' })
-      .returning();
-    const [library] = await db
-      .insert(mediaLibraries)
-      .values({
-        ...{ mediaServerId: server!.id, externalId: 'l', contentType: 'movies', moduleId: 'movies' },
-        ...{ name: 'Movies', path: '/data/films' },
-      })
-      .returning();
-    const [item] = await db
-      .insert(mediaItems)
-      .values({
-        ...{ mediaLibraryId: library!.id, externalId: 'i', title: 'Metropolis' },
-        ...{ contentType: 'movie', year: 1927 },
-        details: { filePath: '/data/films/Rip/capture.mkv', providerIds: { Tmdb: '2' } },
-      })
-      .returning();
-    const [file] = await addFiles('movies', ['Rip/capture.mkv']);
-    const { titleId } = await match('movies', [file!], byId(1));
-    await runMovieImport(createMovieImportStore(db), {
-      chosenTitleOf: await loadChosenTitles(db, 'movies'),
-    });
-    expect(await db.select().from(movies)).toMatchObject([
-      { id: titleId, title: 'Nosferatu', tmdbId: 1, libraryFileId: file, mediaItemId: item!.id },
-    ]);
-    await db.delete(mediaServers).where(eq(mediaServers.id, server!.id));
-  });
-
-  it('finds the choice for a path of the media server, unless it may be the one of another file', async () => {
-    const [one, two] = await addFiles('movies', ['Rip/capture.mkv', 'deep/Rip/other.mkv']);
-    await addFiles('movies', ['a/Rip/capture.mkv', 'Rip/loose.mkv']);
-    const { titleId } = await match('movies', [one!], byId(1));
-    await match('movies', [two!], { titleId });
-    const chosenTitleOf = await loadChosenTitles(db, 'movies');
-    const chosen = { titleId, episode: null };
-    expect(chosenTitleOf('/media/movies/Rip/capture.mkv')).toEqual(chosen);
-    expect(chosenTitleOf('/data/films/Rip/capture.mkv')).toEqual(chosen);
-    expect(chosenTitleOf('/data/films/deep/Rip/other.mkv')).toEqual(chosen);
-    // Another file without a choice, and one that nobody knows.
-    expect(chosenTitleOf('/data/films/a/Rip/capture.mkv')).toBeNull();
-    expect(chosenTitleOf('/data/films/capture.mkv')).toBeNull();
-    // The title is gone.
-    await db.delete(movies);
-    expect((await loadChosenTitles(db, 'movies'))('/data/films/Rip/capture.mkv')).toBeNull();
   });
 
   it('forgets why an ignored file had no title when its folder gets another type', async () => {

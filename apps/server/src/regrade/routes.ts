@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { JOB_NAMES, type JobName } from '@mediarr/queue';
-import { SYNC_JOB_DTO } from '@mediarr/shared';
+import { STARTED_JOB_DTO } from '@mediarr/shared';
 
 export type RegradeEnqueue = (
   jobName: JobName,
@@ -38,7 +38,7 @@ export function regradeRoutes(deps: { triggerRegrade: () => Promise<string> }): 
   router.post('/regrade', async (_req, res, next) => {
     try {
       const jobId = await deps.triggerRegrade();
-      res.status(202).json(SYNC_JOB_DTO.parse({ jobId }));
+      res.status(202).json(STARTED_JOB_DTO.parse({ jobId }));
     } catch (error) {
       next(error);
     }

@@ -1,6 +1,5 @@
 import { createRegradeTrigger, regradeRoutes } from '../regrade/routes.js';
 import { bookGrabRoutes } from '../grabs/routes.js';
-import { booksImportRoutes, createBooksImportTrigger } from '../books-import/routes.js';
 import {
   booksMetadataRefreshRoutes,
   createBooksMetadataRefreshTrigger,
@@ -18,13 +17,6 @@ import { createModuleGrabs } from './downloads.js';
 
 /** The admin side of the books module; the reads are on its own router. */
 export function setupBooks(routes: Routes, deps: AppDeps): void {
-  // Books library import (issue #175): a whole-library operation like the
-  // TV/movie/music imports — admin-only with the same 202 + job-id trigger
-  // shape and fixed dedupe id.
-  routes.admin(
-    '/books',
-    booksImportRoutes({ triggerImport: createBooksImportTrigger(deps.enqueueJob) }),
-  );
   // Books metadata refresh (#596): same 202 + job-id trigger shape as the
   // movie refresh (#36), admin-only. OpenLibrary is anonymous, so — unlike
   // the movies mount — there is no provider gate to answer 503 with. The

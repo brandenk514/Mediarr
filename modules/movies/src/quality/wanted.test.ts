@@ -19,8 +19,6 @@ function movie(overrides: Partial<MovieLibraryRow> = {}): MovieLibraryRow {
     monitored: true,
     path: null,
     qualityProfileId: null,
-    mediaItemId: null,
-    mediaItemBackdropKey: null,
     coverVersion: null,
     backdropVersion: null,
     filePath: '/movies/the.matrix.1999.1080p.WEB-DL.mkv',

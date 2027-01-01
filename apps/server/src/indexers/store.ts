@@ -4,8 +4,7 @@ import type { IndexerHealth, IndexerProtocol } from '@mediarr/shared';
 
 /**
  * Minimal persistence surface the indexer service (issue #76) needs, so
- * credential encryption and validation can be tested without a live Postgres
- * (same pattern as MediaServerStore in media-servers/store.ts).
+ * credential encryption and validation can be tested without a live Postgres.
  * `categories` is raw jsonb — @mediarr/db doesn't depend on @mediarr/shared,
  * so the service layer treats it as an opaque value and only the API
  * boundary validates the shape.

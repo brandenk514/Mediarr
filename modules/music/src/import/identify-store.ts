@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { hasOldFile, schema, type MediarrDb } from '@mediarr/db';
 import { foldTitle, matchPlacedName, type MusicFileQuality } from '@mediarr/shared';
 import { articleFirst } from '../matching.js';
 import { parseMusicFileQualityOrNull } from '../library/store.js';
@@ -12,8 +12,8 @@ import {
 
 /**
  * The persistence surface music identification needs (M25, issue #642) on
- * top of the import engine's (#160): the track rows that have this file —
- * including the ones a media-server sync wrote by path — composed from the
+ * top of the import's (#160): the track rows that have this file, by link or
+ * by path, composed from the
  * import store, so every rule is testable without a live Postgres, the way
  * BookIdentifyStore (#643) and TvIdentifyStore are.
  *
@@ -26,7 +26,7 @@ import {
 export interface MusicTrackFileRow {
   id: string;
   albumId: string;
-  /** The library file the row is linked to; null for a sync-written row. */
+  /** The library file the row is linked to; null for a row with a path only. */
   libraryFileId: string | null;
   /** The row's file path — the convention the row was written with. */
   filePath: string | null;
@@ -56,7 +56,7 @@ export interface MusicFolderAlbumRow extends MusicNamedAlbumRow {
 
 /** The file a track has, as far as another one would take its place (#714 review). */
 export interface MusicTrackHolderRow {
-  /** Null when only the media server knows the file. */
+  /** Null for a file of an older library, which is not matched to the media folders yet. */
   libraryFileId: string | null;
   title: string | null;
   quality: MusicFileQuality | null;
@@ -67,8 +67,7 @@ export interface MusicIdentifyStore {
   transaction<T>(work: (store: MusicIdentifyStore) => Promise<T>): Promise<T>;
   /**
    * Every track row that has this file: the ones already linked to it, and
-   * the unlinked ones whose path matches (#642 step 1 — a sync wrote the
-   * row by path before the scan saw the file). File-linked rows come
+   * the unlinked ones whose path matches (#642 step 1). File-linked rows come
    * first, then path matches, so the pick is deterministic.
    */
   tracksOfFile(query: {
@@ -76,9 +75,9 @@ export interface MusicIdentifyStore {
     absolutePath: string;
   }): Promise<MusicTrackFileRow[]>;
   /**
-   * Gives a track its file link (#642 step 1): the sync's row takes the
-   * library file. The album, the tuple and the media-item link stay — the
-   * sync's attribution outranks a guess (the books rule, #643). Resolves
+   * Gives a track its file link (#642 step 1): the row without a link
+   * takes the library file. The album and the tuple stay: what the library
+   * says outranks a guess (the books rule, #643). Resolves
    * true when THIS call wrote the link; a row that gained one meanwhile is
    * someone else's answer, and this is a no-op.
    */
@@ -193,7 +192,7 @@ export function createMusicIdentifyStore(db: MediarrDb): MusicIdentifyStore {
       const [row] = await db
         .select({
           libraryFileId: libraryFiles.id,
-          mediaItemId: musicTracks.mediaItemId,
+          hasOldFile: hasOldFile('music', musicTracks),
           title: musicTracks.title,
           quality: musicTracks.quality,
         })
@@ -209,7 +208,7 @@ export function createMusicIdentifyStore(db: MediarrDb): MusicIdentifyStore {
             eq(musicTracks.trackNumber, trackNumber),
           ),
         );
-      if (row === undefined || (row.libraryFileId === null && row.mediaItemId === null)) {
+      if (row === undefined || (row.libraryFileId === null && !row.hasOldFile)) {
         return null;
       }
       return {
@@ -308,7 +307,6 @@ export function createMusicIdentifyStore(db: MediarrDb): MusicIdentifyStore {
           title: musicAlbums.title,
           year: musicAlbums.year,
           releaseGroupId: musicAlbums.releaseGroupId,
-          mediaItemId: musicAlbums.mediaItemId,
         })
         .from(musicAlbums)
         .where(eq(musicAlbums.artistId, artistId));

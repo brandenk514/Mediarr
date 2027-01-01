@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { artworkVersion, containsText, onPage, schema, type MediarrDb } from '@mediarr/db';
 import type {
   ListQuery,
@@ -40,16 +40,6 @@ export interface TvSeriesLibraryRow {
   posterUrl: string | null;
   /** Bare TMDB backdrop path (#586); null until the refresh fills it. */
   backdropPath: string | null;
-  /**
-   * The media-server item the backdrop fallback resolves to (#586 review):
-   * a series row carries no item link of its own, but its episodes do —
-   * one episode whose item has a backdrop stands in for the series. Null
-   * when the series has a stored TMDB backdrop or no episode's item
-   * carries one.
-   */
-  mediaItemId: string | null;
-  /** That item's synced backdrop key; gates the proxy URLs like movies'. */
-  mediaItemBackdropKey: string | null;
   /** The pictures from the series' folder (#644), for what TMDB has none of. */
   coverVersion: string | null;
   backdropVersion: string | null;
@@ -63,7 +53,6 @@ export interface TvSeriesLibraryRow {
 export interface TvSeriesEpisodeStatRow {
   seriesId: string;
   airDate: Date | null;
-  mediaItemId: string | null;
   filePath: string | null;
   /**
    * Whether the episode's library-file link points at a file the scanner
@@ -90,7 +79,6 @@ export interface TvSeriesDetailEpisodeRow {
   title: string | null;
   airDate: Date | null;
   stillUrl: string | null;
-  mediaItemId: string | null;
   filePath: string | null;
   /**
    * Whether the episode's library-file link points at a file the scanner
@@ -427,7 +415,6 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
       .select({
         seriesId: schema.tvSeasons.seriesId,
         airDate: schema.tvEpisodes.airDate,
-        mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
         // The gone mark of the episode's library file (#639 review): the
         // JS form of the rule answers it from the fetched row.
@@ -443,69 +430,6 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
     return query.where(inArray(schema.tvSeasons.seriesId, seriesIds));
   }
 
-  /**
-   * One media item per series whose episodes carry a backdrop (#586
-   * review): the series row has no item link of its own, but its episodes
-   * do — Plex files the show's art on the episode's own record, and
-   * Jellyfin sends the parent's backdrop reference with it. Only series
-   * that still need a fallback are queried; every episode of a show
-   * carries the same show art, so the first in season/episode order wins —
-   * the ordering exists to keep the pick stable across runs, not to judge
-   * anything.
-   */
-  async function episodeBackdropItems(
-    seriesIds: string[],
-  ): Promise<Map<string, { mediaItemId: string; mediaItemBackdropKey: string }>> {
-    const rows = await db
-      .select({
-        seriesId: schema.tvSeasons.seriesId,
-        mediaItemId: schema.tvEpisodes.mediaItemId,
-        mediaItemBackdropKey: schema.mediaItems.backdropKey,
-      })
-      .from(schema.tvEpisodes)
-      .innerJoin(schema.tvSeasons, eq(schema.tvEpisodes.seasonId, schema.tvSeasons.id))
-      .innerJoin(schema.mediaItems, eq(schema.tvEpisodes.mediaItemId, schema.mediaItems.id))
-      .where(
-        and(
-          inArray(schema.tvSeasons.seriesId, seriesIds),
-          isNotNull(schema.mediaItems.backdropKey),
-        ),
-      )
-      .orderBy(asc(schema.tvSeasons.seasonNumber), asc(schema.tvEpisodes.episodeNumber));
-    const bySeries = new Map<string, { mediaItemId: string; mediaItemBackdropKey: string }>();
-    for (const row of rows) {
-      if (row.mediaItemId === null || row.mediaItemBackdropKey === null) continue;
-      if (!bySeries.has(row.seriesId)) {
-        bySeries.set(row.seriesId, {
-          mediaItemId: row.mediaItemId,
-          mediaItemBackdropKey: row.mediaItemBackdropKey,
-        });
-      }
-    }
-    return bySeries;
-  }
-
-  /** The fallback pair one series row resolves to (#586 review). */
-  function backdropFallbackFields(
-    fallback: { mediaItemId: string; mediaItemBackdropKey: string } | undefined,
-  ): { mediaItemId: string | null; mediaItemBackdropKey: string | null } {
-    return {
-      mediaItemId: fallback?.mediaItemId ?? null,
-      mediaItemBackdropKey: fallback?.mediaItemBackdropKey ?? null,
-    };
-  }
-
-  /** The same media-server fallback as the list surface (#586 review). */
-  async function withBackdropFallback(
-    series: Awaited<ReturnType<typeof seriesBase>>[number],
-  ): Promise<TvSeriesLibraryRow> {
-    const fallback =
-      series.backdropPath === null
-        ? (await episodeBackdropItems([series.id])).get(series.id)
-        : undefined;
-    return { ...series, ...backdropFallbackFields(fallback) };
-  }
-
   const detailEpisodeColumns = {
     episodeId: schema.tvEpisodes.id,
     seasonNumber: schema.tvSeasons.seasonNumber,
@@ -513,7 +437,6 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
     title: schema.tvEpisodes.title,
     airDate: schema.tvEpisodes.airDate,
     stillUrl: schema.tvEpisodes.stillUrl,
-    mediaItemId: schema.tvEpisodes.mediaItemId,
     filePath: schema.tvEpisodes.filePath,
     // The gone mark of the episode's library file (#639 review): the
     // JS form of the rule answers it from the fetched row.
@@ -552,18 +475,8 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
           bucket.push(input);
         }
       }
-      // The media-server fallback only matters for series without a stored
-      // TMDB backdrop (#586 review); one query covers exactly those.
-      const fallbackIds = seriesRows
-        .filter((row) => row.backdropPath === null)
-        .map((row) => row.id);
-      const episodeBackdrops: Map<string, { mediaItemId: string; mediaItemBackdropKey: string }> =
-        fallbackIds.length > 0 ? await episodeBackdropItems(fallbackIds) : new Map();
       return seriesRows.map((row) => ({
         ...row,
-        ...backdropFallbackFields(
-          row.backdropPath === null ? episodeBackdrops.get(row.id) : undefined,
-        ),
         stats: stats.get(row.id) ?? emptyStats(),
         bestQuality: pickBestQuality(slotsBySeries.get(row.id) ?? []),
       }));
@@ -587,7 +500,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         .where(eq(schema.tvSeasons.seriesId, id))
         .orderBy(asc(schema.tvSeasons.seasonNumber));
       return {
-        series: await withBackdropFallback(series),
+        series: series,
         stats,
         bestQuality: pickBestQuality(
           episodes.map((row) => ({
@@ -609,7 +522,6 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
           seriesId: schema.tvSeasons.seriesId,
           seasonNumber: schema.tvSeasons.seasonNumber,
           airDate: schema.tvEpisodes.airDate,
-          mediaItemId: schema.tvEpisodes.mediaItemId,
           filePath: schema.tvEpisodes.filePath,
           // The gone mark of the episode's library file (#639 review): the
           // JS form of the rule answers it from the fetched row.
@@ -622,7 +534,7 @@ export function createTvSeriesStore(db: MediarrDb): TvSeriesStore {
         .where(eq(schema.tvSeasons.seriesId, id));
       return {
         series: {
-          ...(await withBackdropFallback(series)),
+          ...(series),
           stats: aggregateEpisodeStatsBySeries(episodes, now).get(id) ?? emptyStats(),
           bestQuality: pickBestQuality(
             episodes.map((row) => ({

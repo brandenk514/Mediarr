@@ -198,7 +198,7 @@ export async function runMovieMetadataRefresh(
       summary.moviesRefreshed += 1;
     } catch (error) {
       // One movie's provider failure never aborts the sweep — the same
-      // isolation pattern as the TV refresh and library-sync jobs.
+      // isolation pattern as the TV refresh.
       // Anything that isn't a provider failure is a bug; fail loudly.
       if (error instanceof MovieMetadataError) {
         summary.moviesFailed += 1;

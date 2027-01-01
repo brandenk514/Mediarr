@@ -24,7 +24,6 @@ import {
   createMusicIdentifier,
   createMusicIdentifyStore,
   createMusicImportStore,
-  runMusicImport,
   type MusicFileTags,
 } from '@mediarr/module-music';
 import { createProbe, type ProbeResult } from '../library-details/ffprobe.js';
@@ -463,59 +462,6 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
       });
       expect(await store.findArtistByName('Nirvana', 'uk')).toBeNull();
       expect(await store.findArtistByName('!!!', null)).toBeNull();
-    });
-
-    it('keeps one album when a media server syncs the files afterwards', async () => {
-      const { db } = database;
-      const folder = 'Radiohead/OK Computer (1997)';
-      const claims = tags({ album: 'OK Computer OKNOTOK', albumArtist: 'Radiohead' });
-      const files = [`${folder}/a.flac`, `${folder}/b.flac`];
-      await add(files);
-      await run(new Map(files.map((path) => [path, { tags: claims }])));
-
-      const [server] = await db
-        .insert(schema.mediaServers)
-        .values({ type: 'jellyfin', name: 'server', url: 'http://server.test' })
-        .returning();
-      const [libraryRow] = await db
-        .insert(schema.mediaLibraries)
-        .values({
-          mediaServerId: server!.id,
-          externalId: 'lib',
-          name: 'Music',
-          contentType: 'music',
-          moduleId: 'music',
-          path: '/data/tunes',
-        })
-        .returning();
-      try {
-        // The server sees the folder under another mount, and knows a number.
-        await db.insert(schema.mediaItems).values(
-          files.map((path, index) => ({
-            mediaLibraryId: libraryRow!.id,
-            externalId: path,
-            contentType: 'audio',
-            title: `Song ${index + 1}`,
-            details: { filePath: `/data/tunes/${path}`, episodeNumber: index + 1 },
-          })),
-        );
-        for (let again = 0; again < 2; again += 1) {
-          expect(await runMusicImport(createMusicImportStore(db))).toMatchObject({
-            albumsCreated: 0,
-            artistsCreated: 0,
-            tracksWritten: 2,
-          });
-        }
-        expect(await db.select().from(musicAlbums)).toHaveLength(1);
-        const rows = await db.select().from(musicTracks);
-        expect(rows.map((row) => [row.trackNumber, row.title]).sort()).toEqual([
-          [1, 'Song 1'],
-          [2, 'Song 2'],
-        ]);
-        expect(rows.every((row) => row.mediaItemId !== null && row.libraryFileId !== null)).toBe(true);
-      } finally {
-        await db.delete(schema.mediaServers).where(eq(schema.mediaServers.id, server!.id));
-      }
     });
 
     it('corrects an artist id, unless another artist has it', async () => {

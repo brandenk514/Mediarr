@@ -28,10 +28,7 @@ export {
 
 export interface MovieWantedSearchDeps extends WantedSweepDeps {
   wantedStore: MovieWantedStore;
-  grabStore: Pick<
-    DownloadGrabStore,
-    'grabsByGuids' | 'inFlightMovieIds' | 'recentlyImportedMovieIds'
-  >;
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightMovieIds'>;
 }
 
 /** Wanted-movie auto-search (#145), with the movies module's own parsers (#144). */
@@ -48,7 +45,6 @@ export function movieWantedSweep({
     label: 'Movie',
     item: 'a movie',
     inFlightIds: () => grabStore.inFlightMovieIds(),
-    recentlyImportedIds: (since) => grabStore.recentlyImportedMovieIds(since),
     listWanted: (now, cooldownBefore, limit, excludeIds) =>
       wantedStore.listWanted(now, cooldownBefore, limit, excludeIds),
     id: (movie) => movie.movieId,

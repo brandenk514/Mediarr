@@ -1,6 +1,5 @@
 import { createRegradeTrigger, regradeRoutes } from '../regrade/routes.js';
 import { movieGrabRoutes } from '../grabs/routes.js';
-import { createMoviesImportTrigger, moviesImportRoutes } from '../movies-import/routes.js';
 import {
   createMoviesMetadataRefreshTrigger,
   moviesMetadataRefreshRoutes,
@@ -22,13 +21,6 @@ import { createModuleGrabs } from './downloads.js';
 
 /** The admin side of the movies module; the reads are on its own router. */
 export function setupMovies(routes: Routes, deps: AppDeps): void {
-  // Movie library import (issue #144): a whole-library operation like the
-  // TV import — admin-only with the same 202 + job-id trigger shape and
-  // fixed dedupe id.
-  routes.admin(
-    '/movies',
-    moviesImportRoutes({ triggerImport: createMoviesImportTrigger(deps.enqueueJob) }),
-  );
   // Movie metadata refresh (issue #36): same 202 + job-id trigger shape as
   // the TV refresh (#103), admin-only. Without a TMDB API key the endpoint
   // answers 503 instead of queueing a no-op.

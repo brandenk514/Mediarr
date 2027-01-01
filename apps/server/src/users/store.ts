@@ -4,7 +4,7 @@ import { schema, type MediarrDb } from '@mediarr/db';
 /**
  * Minimal persistence surface the user-management service (issue #16) needs,
  * so role guards, password re-hashing and session invalidation can be tested
- * without a live Postgres (same pattern as MediaServerStore).
+ * without a live Postgres.
  */
 export interface UserRow {
   id: string;

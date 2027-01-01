@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
-import type { FetchResponse, HttpFetch } from '../media-servers/clients.js';
+import type { FetchResponse, HttpFetch } from '../lib/http-fetch.js';
 import {
   createDownloadClientService,
   DownloadClientError,

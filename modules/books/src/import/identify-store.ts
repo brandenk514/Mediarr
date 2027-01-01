@@ -13,8 +13,8 @@ import {
 
 /**
  * The persistence surface books identification needs (M25, issue #643) on
- * top of the import engine's (#175): the edition rows that have this file
- * — including the ones the media server's sync wrote by path — and the
+ * top of the import's (#175): the edition rows that have this file, by link
+ * or by path, and the
  * provider-key lookups the add flows own (#219). Composed from the two
  * existing stores, so every rule stays testable without a live Postgres,
  * the way MovieIdentifyStore and TvIdentifyStore are.
@@ -33,8 +33,7 @@ export interface BookIdentifyStore {
   /**
    * The editions that have this file (#643 step 1): one that points at the
    * library_files row, or one with no link that carries the file's ABSOLUTE
-   * path — a row the media server's sync wrote (the sync never links files,
-   * and a relative path only identifies a file together with its root
+   * path (a relative path only identifies a file together with its root
    * folder — the movies rule, #687 review). A file-linked row comes first;
    * a path match after it, ordered so the pick is deterministic.
    */
@@ -44,8 +43,7 @@ export interface BookIdentifyStore {
   }): Promise<BookEditionFileRow[]>;
   /**
    * Puts a file link on an unlinked edition row (#643 step 1): the row's
-   * book and media-item link stay — the sync's attribution outranks a
-   * guess, and identification only records which file is the edition's.
+   * book stays: what the library says outranks a guess, and identification only records which file is the edition's.
    * The file's ISBNs fill what the row lacks (set-when-null), and the
    * edition key rides only when no other row holds it (#596). The row must
    * still be unlinked: a link that came in meanwhile is someone else's
@@ -201,9 +199,8 @@ export function createBookIdentifyStore(db: MediarrDb): BookIdentifyStore {
     },
 
     async adoptEditionFile(write) {
-      // #643 step 1: the sync's row takes the file link. The book, the
-      // media-item link and the add date stay — the sync's attribution
-      // outranks a guess; the file's ISBNs fill what the row lacks
+      // #643 step 1: the row without a link takes the file. The book and
+      // the add date stay: what the library says outranks a guess; the file's ISBNs fill what the row lacks
       // (set-when-null), and the edition key rides only when no other row
       // holds it (#596). The WHERE is the guard: a row that gained a link
       // meanwhile is someone else's answer, and this is a no-op.

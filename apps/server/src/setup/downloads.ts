@@ -1,9 +1,7 @@
-import { JOB_NAMES } from '@mediarr/queue';
 import { createTvImportStore } from '@mediarr/module-tv';
 import { createMovieImportStore } from '@mediarr/module-movies';
 import { createMusicImportStore } from '@mediarr/module-music';
 import { createBooksImportStore } from '@mediarr/module-books';
-import { LIBRARY_SCAN_JOB_OPTS } from '../libraries/post-import.js';
 import { createLibraryScanStore } from '../library-scan/store.js';
 import { createDownloadClientStore } from '../download-clients/store.js';
 import { createDownloadClientService } from '../download-clients/service.js';
@@ -66,8 +64,8 @@ export function createModuleGrabs(
 /** Download clients, and the import of what they finish. */
 export function setupDownloads(routes: Routes, deps: AppDeps): void {
   // Download-client management (issue #30): torrent clients the modules
-  // grab through — admin-only infrastructure configuration like media
-  // servers and indexers. Torrents are addressed by info hash under their
+  // grab through — admin-only infrastructure configuration like
+  // indexers. Torrents are addressed by info hash under their
   // client; the settings UI (#33) and import pipeline (#32) build on this.
   routes.admin(
     '/download-clients',
@@ -106,17 +104,6 @@ export function setupDownloads(routes: Routes, deps: AppDeps): void {
               books: () => createBookNamingStore(deps.db).getFormat(),
             },
             fsOps: createFsOps(),
-            // Ephemeral like every scheduled job (#289): finished post-retry
-            // syncs must not pile up in Redis.
-            enqueueModuleSync: async () =>
-              deps.enqueueJob(JOB_NAMES.moduleSync, {}, {
-                removeOnComplete: true,
-                removeOnFail: true,
-              }),
-            // Post-import catch-up (#294): the worker asks the media servers
-            // to scan, so an unreachable one cannot hold up this request.
-            enqueueLibraryScan: (moduleIds) =>
-              deps.enqueueJob(JOB_NAMES.libraryScan, { moduleIds }, LIBRARY_SCAN_JOB_OPTS),
             grabStore: createDownloadGrabStore(deps.db),
             importLock: deps.importLock,
             // #639: the same link wiring as the worker's deps — a retried

@@ -379,6 +379,34 @@
       "when": 1798768514673,
       "tag": "0053_perfect_giant_man",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798777772818,
+      "tag": "0054_awesome_wallop",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798777773487,
+      "tag": "0055_old_library_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798777848871,
+      "tag": "0056_perpetual_silver_fox",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798777849545,
+      "tag": "0057_previous_power_man",
+      "breakpoints": true
     }
   ]
 }

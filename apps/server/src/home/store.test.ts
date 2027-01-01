@@ -75,8 +75,7 @@ const CREATED = '2026-12-01 10:00:00+00';
  * orders by the module's own added_at column along its partial index, the
  * undated read orders by created_at. Each pattern pins one query to one
  * answer — the old /distinct on/ pattern collided with the undated reads'
- * inline subqueries, and the library walk is gone, so no pattern matches
- * media_libraries or media_items anymore.
+ * inline subqueries.
  */
 const MOVIES_DATED = /order by "movies"."added_at" desc/;
 const SERIES_DATED = /order by "tv_episodes"."added_at" desc/;
@@ -94,8 +93,7 @@ describe('home store (#587, reworked by #638)', () => {
     // or Postgres sorts the table.
     expect(walks[0]).toContain('"movies"."added_at" is not null');
     expect(walks[0]).toContain('order by "movies"."added_at" desc nulls last limit');
-    // The dated walk and the undated read — and nothing else: the old
-    // per-library media_items walk is gone (#638).
+    // The dated walk and the undated read, and nothing else (#638).
     expect(queries).toHaveLength(2);
   });
 
@@ -132,7 +130,6 @@ describe('home store (#587, reworked by #638)', () => {
     expect(undated).toHaveLength(4);
     for (const sql of undated) {
       expect(sql).toContain('"file_path" is not null');
-      expect(sql).toContain('"media_item_id" is not null');
     }
     expect(queries.filter((sql) => /"added_at" is not null/.test(sql))).toHaveLength(4);
     // The books walk orders by book_editions.added_at like the others (#638).
@@ -164,30 +161,10 @@ describe('home store (#587, reworked by #638)', () => {
     ]);
   });
 
-  it('gives a series without a TMDB backdrop the one from an episode', async () => {
-    const { db } = fakeDb([
-      // The undated read first in the answer order: its inline subquery
-      // also carries /distinct on/, which must stay the backdrop query's.
-      [SERIES_UNDATED, []],
-      [/count\(distinct/, [['s1', 2]]],
-      [/distinct on/, [['s1', 'item-9', 'tag']]],
-      [SERIES_DATED, [['s1', ADDED], ['s1', CREATED]]],
-      [/"overview"/, [['s1', null, 'Sherlock Holmes', null, null, null, null, null, '1954-10-18 00:00:00+00', CREATED]]],
-    ]);
-    const [entry, ...others] = await createHomeStore(db).recentSeries(20);
-    expect(others).toEqual([]);
-    expect(entry?.title).toMatchObject({
-      tmdbId: null,
-      year: 1954,
-      artworkUrl: '/api/v1/media-servers/items/item-9/artwork?type=backdrop&width=780',
-    });
-    expect(entry?.featured).toMatchObject({ seasons: 2 });
-  });
-
-  it('gives an album no artwork address when its item has no picture', async () => {
+  it('gives an album no artwork address when it has no picture', async () => {
     const { db } = fakeDb([
       [ALBUMS_DATED, [['a1', ADDED]]],
-      [/"thumb_key"/, [['a1', 'The Planets', 1918, 'Gustav Holst', null, 'item', null, CREATED]]],
+      [/"music_artists"."name"/, [['a1', 'The Planets', 1918, 'Gustav Holst', null, CREATED]]],
     ]);
     const [entry] = await createHomeStore(db).recentAlbums(20);
     expect(entry).toMatchObject({

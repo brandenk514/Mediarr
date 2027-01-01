@@ -5,7 +5,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { afterAll, describe, expect, it } from 'vitest';
 import { encryptSecret } from '../lib/crypto.js';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { createDownloadClientService } from './service.js';
 import type { DownloadGrab } from './downloads.js';
 import { downloadClientRoutes } from './routes.js';

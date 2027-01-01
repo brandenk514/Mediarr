@@ -7,7 +7,7 @@
  */
 import type { IndexerRelease, IndexerSearchResponse } from '@mediarr/shared';
 import { INDEXER_MEDIA_TYPE_CATEGORIES } from '@mediarr/shared';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { definitionNeedsSolver } from './definitions/registry.js';
 import { indexerFailureCode } from './providers/contract.js';

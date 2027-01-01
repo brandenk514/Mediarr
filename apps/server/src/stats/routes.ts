@@ -30,9 +30,7 @@ const historyQuery = z.object({
  * Statistics API (M18, issues #261/#262/#263): the overview, the rollup
  * history and the per-module stat sets behind requireAuth like every other
  * signed-in read — library statistics are user content, not configuration.
- * The libraries section inside the overview is the exception: library
- * topology is admin-only information, so the route passes the caller's role
- * and the service empties the list for everyone else (#628 review). The
+ * The
  * fixed paths register first so the parameterized mounts that follow them —
  * /stats/:module (#262) and the admin-only /stats/system (#266) — never
  * shadow them; /stats/history (#263) would otherwise answer as the module
@@ -43,7 +41,7 @@ export function statsRoutes(deps: StatsRouteDeps): Router {
 
   router.get('/overview', async (req, res, next) => {
     try {
-      res.json(await deps.service.overview(req.session?.role === 'admin'));
+      res.json(await deps.service.overview());
     } catch (error) {
       next(error);
     }

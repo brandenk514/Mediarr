@@ -40,9 +40,7 @@ import {
  *
  * Hidden modules drop out of the overview and its totals here, the one
  * documented server-side exception to presentational hiding (#510, #166);
- * /stats/:module (#262) still answers for a hidden module. The libraries
- * section is the exception inside the user-facing overview: library
- * topology is admin-only configuration, so it reaches admins only and the
+ * /stats/:module (#262) still answers for a hidden module. The
  * hidden list rides in the cache key (#628 review).
  */
 
@@ -136,13 +134,8 @@ export interface StatsHistoryQuery {
 }
 
 export interface StatsService {
-  /**
-   * The overview for one caller. `isAdmin` gates the libraries section:
-   * library names, modules and item counts are infrastructure configuration
-   * — the `/libraries` route is admin-only (#63) — so users who are not
-   * admins get an empty list (#628 review).
-   */
-  overview(isAdmin: boolean): Promise<StatsOverviewResponseDto>;
+  /** Everything but the hidden modules. */
+  overview(): Promise<StatsOverviewResponseDto>;
   /**
    * One module's stat set behind /stats/:module (#262): the shared figures
    * from the same window the overview uses, plus the module's own. The
@@ -401,7 +394,7 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
   }
 
   return {
-    async overview(isAdmin) {
+    async overview() {
       // The hidden list is read before the cache and rides in its key, so
       // a module hidden since the last fill misses the cached response
       // instead of staying in the overview until the TTL expires (#628
@@ -409,12 +402,7 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
       const hidden = await deps.visibility.getHidden();
       const cacheKey = statsOverviewCacheKey(hidden);
       const cached = await readCache(cacheKey);
-      if (cached) {
-        // The cached entry is shared between users, but library topology
-        // is admin-only information (the /libraries route's posture, #63),
-        // so the role is applied after the cache read (#628 review).
-        return isAdmin ? cached : { ...cached, libraries: [] };
-      }
+      if (cached) return cached;
       const now = deps.now ? deps.now() : new Date();
       const windowStart = new Date(now.getTime() - PIPELINE_WINDOW_MS);
       const keys = monthKeys(now);
@@ -448,26 +436,12 @@ export function createStatsService(deps: StatsServiceDeps): StatsService {
         (total, mod) => addImports(total, mod.pipeline.imports),
         EMPTY_IMPORTS,
       );
-      const libraries = (await deps.store.libraries())
-        // Libraries of hidden modules drop out with the module (#510's
-        // exception); a library mapped to no module stays — it hides no
-        // module (#628 review).
-        .filter((library) => library.moduleId === null || !hidden.includes(library.moduleId))
-        .map((library) => ({
-          name: library.name,
-          moduleId: library.moduleId,
-          lastSyncAt: library.lastSyncAt?.toISOString() ?? null,
-          itemCount: library.itemCount,
-        }));
       const response: StatsOverviewResponseDto = {
         modules,
         totals: { ...totalsPipeline, imports: addImports(totalsImports, unattributed) },
-        libraries,
       };
       await writeCache(cacheKey, response);
-      // The cache entry holds the admin view; every caller gets the role
-      // applied, the miss path included.
-      return isAdmin ? response : { ...response, libraries: [] };
+      return response;
     },
 
     async moduleStats(moduleId) {

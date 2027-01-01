@@ -6,7 +6,7 @@ import {
   DOWNLOAD_IMPORT_LIST_RESPONSE,
   DOWNLOAD_IMPORT_RUNNING,
   DOWNLOAD_IMPORT_SETTINGS_REQUEST,
-  SYNC_JOB_DTO,
+  STARTED_JOB_DTO,
 } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import type { DownloadImportRetryResult } from './pipeline.js';
@@ -113,7 +113,7 @@ export function downloadImportRoutes(deps: DownloadImportRouteDeps): Router {
   router.post('/sweep', async (_req, res, next) => {
     try {
       const jobId = await deps.triggerSweep();
-      res.status(202).json(SYNC_JOB_DTO.parse({ jobId }));
+      res.status(202).json(STARTED_JOB_DTO.parse({ jobId }));
     } catch (error) {
       next(error);
     }

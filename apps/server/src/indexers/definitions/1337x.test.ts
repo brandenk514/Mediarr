@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { IndexerRelease } from '@mediarr/shared';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import { type IndexerSearchRequest } from '../clients.js';
 import { createScraperProvider } from '../providers/scraper.js';
 import { definition1337x } from './1337x.js';

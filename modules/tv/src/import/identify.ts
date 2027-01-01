@@ -536,10 +536,10 @@ export function createTvIdentifier({
   ): boolean {
     if (current === null) return true;
     if (current.libraryFileId === null) {
-      // A better file that only the media server knows keeps its place. An
-      // equal one is most likely this very file under the server's own path.
+      // A better file of the older library keeps its place. An equal one is
+      // most likely this very file under another path.
       return (
-        current.mediaItemId === null ||
+        !current.hasOldFile ||
         current.filePath === `${file.rootPath}/${file.path}` ||
         !isBetter(current.quality, quality)
       );
@@ -582,13 +582,13 @@ export function createTvIdentifier({
     episodeNumber: string,
     current: TvEpisodeFileRow | null,
   ) {
-    // A grade that came with the media server's path stays when this name has none.
-    const synced = current?.libraryFileId === null ? current.quality : null;
+    // The grade of a path without a link stays when this name has none.
+    const kept = current?.libraryFileId === null ? current.quality : null;
     return {
       seasonId,
       episodeNumber,
       filePath: `${file.rootPath}/${file.path}`,
-      quality: parseQuality(file.path) ?? synced,
+      quality: parseQuality(file.path) ?? kept,
       libraryFileId: file.id,
       addedAt: now(),
     };
@@ -600,7 +600,7 @@ export function createTvIdentifier({
     const [first] = existing;
     if (first === undefined || numbering === null || numbering.kind === 'date') return;
     const { season, episodes } = numbering;
-    // Where the media server numbers the file in another way, its name proves nothing.
+    // Where the library numbers the file in another way, its name proves nothing.
     const agrees = existing.every(
       (row) =>
         row.seasonId === first.seasonId &&

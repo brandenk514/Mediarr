@@ -118,7 +118,6 @@ function neutralStatsOverview(): StatsOverviewResponseDto {
       grabbedUnknownSize: 0,
       imports: { succeeded: 0, failed: 0, filesImported: 0, filesSkipped: 0 },
     },
-    libraries: [],
   };
 }
 
@@ -240,7 +239,6 @@ function stubToolDeps(): McpToolDeps {
       setMonitored: async () => {},
       assignQualityProfile: async () => null,
       listQualityProfiles: async () => [],
-      triggerImport: async () => 'job-id',
       triggerMetadataRefresh: async () => 'job-id',
       triggerRegrade: async () => 'job-id',
     },
@@ -361,7 +359,6 @@ describe('MCP endpoint (issue #216)', () => {
       'set_monitored',
       'assign_quality_profile',
       'list_quality_profiles',
-      'trigger_import',
       'trigger_metadata_refresh',
       'trigger_regrade',
       'grab_release',
@@ -380,7 +377,6 @@ describe('MCP endpoint (issue #216)', () => {
     // even though their fixed job ids/dedupe collapse concurrent ones — and
     // grab_release pushes a new grab per call (#504).
     const NON_IDEMPOTENT_TOOLS = new Set([
-      'trigger_import',
       'trigger_metadata_refresh',
       'trigger_regrade',
       'grab_release',
@@ -437,11 +433,6 @@ describe('MCP endpoint (issue #216)', () => {
           ?.properties ?? {},
       ),
     ).toEqual(['entity', 'id', 'profileId']);
-    expect(
-      Object.keys(
-        tools.tools.find((tool) => tool.name === 'trigger_import')?.inputSchema?.properties ?? {},
-      ),
-    ).toEqual(['module']);
     expect(
       Object.keys(
         tools.tools.find((tool) => tool.name === 'grab_release')?.inputSchema?.properties ?? {},
@@ -557,7 +548,6 @@ describe('MCP endpoint (issue #216)', () => {
       ['set_monitored', { entity: 'series', id: ADMIN_USER_ID, monitored: true }],
       ['assign_quality_profile', { entity: 'series', id: ADMIN_USER_ID, profileId: null }],
       ['list_quality_profiles', { module: 'tv' }],
-      ['trigger_import', { module: 'tv' }],
       ['trigger_metadata_refresh', { module: 'tv' }],
       ['trigger_regrade', { module: 'tv' }],
     ] as const) {

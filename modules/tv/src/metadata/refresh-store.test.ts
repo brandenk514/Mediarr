@@ -58,9 +58,9 @@ describe('tv refresh store — purgeStaleProviderEpisodes', () => {
       // The has-file rule (#638) inverted — the module's builder, re-checked
       // in the delete against grabs that landed since the select.
       expect(query.sql).toContain(
-        'not ("tv_episodes"."media_item_id" is not null or ("tv_episodes"."file_path" is not null ' +
+        'not ("tv_episodes"."file_path" is not null ' +
           'and not (exists (select 1 from library_files lf where lf.id = "tv_episodes"."library_file_id" ' +
-          'and lf.gone_at is not null))))',
+          'and lf.gone_at is not null)))',
       );
     }
     expect(queries[1]?.sql).toContain('for update of "tv_episodes"');

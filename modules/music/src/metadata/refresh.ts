@@ -125,7 +125,7 @@ export async function runMusicMetadataRefresh(
         }
       } catch (error) {
         // One album's provider failure never aborts the sweep — the same
-        // isolation pattern as the movie refresh and library-sync jobs.
+        // isolation pattern as the movie refresh.
         // Anything that isn't a provider failure is a bug; fail loudly.
         if (error instanceof MusicMetadataError) {
           summary.albumsFailed += 1;

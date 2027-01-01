@@ -6,15 +6,6 @@ export const API_PREFIX = '/api/v1';
 export const SESSION_COOKIE = 'mediarr_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-/**
- * The authenticated media-server artwork proxy path for a synced media item
- * (issue #172). The server registers the route; producers emit this URL on
- * DTOs so web and server can never drift on the route shape.
- */
-export function mediaItemArtworkPath(mediaItemId: string): string {
-  return `${API_PREFIX}/media-servers/items/${mediaItemId}/artwork`;
-}
-
 /** What Mediarr keeps pictures of (issue #644), and which. */
 export const ARTWORK_KIND = z.enum(['movie', 'series', 'artist', 'album', 'book']);
 export type ArtworkKind = z.infer<typeof ARTWORK_KIND>;
@@ -42,17 +33,15 @@ export function artworkUrl(
   return `${API_PREFIX}/artwork/${kind}/${titleId}/${type}?width=${width}&v=${version}`;
 }
 
-/** An artist's own picture, the media server's, or else the cover of one of their albums. */
+/** An artist's own picture, or else the cover of one of their albums. */
 export function artistArtworkUrl(artist: {
   id: string;
   artworkVersion: string | null;
-  mediaItemUrl: string | null;
   albumCover: { albumId: string; version: string } | null;
 }): string | null {
   const { albumCover } = artist;
   return (
     artworkUrl('artist', artist.id, 'cover', artist.artworkVersion) ??
-    artist.mediaItemUrl ??
     (albumCover && artworkUrl('album', albumCover.albumId, 'cover', albumCover.version))
   );
 }
@@ -234,100 +223,15 @@ export const MODULE_VISIBILITY_REQUEST = z.object({
 });
 export type ModuleVisibilityRequest = z.infer<typeof MODULE_VISIBILITY_REQUEST>;
 
-export const MEDIA_SERVER_TYPE = z.enum(['plex', 'jellyfin']);
-export type MediaServerType = z.infer<typeof MEDIA_SERVER_TYPE>;
-
-/** `message` is always a static reason code, never a response body or URL. */
-export const MEDIA_SERVER_TEST_RESULT = z.object({
-  ok: z.boolean(),
-  serverName: z.string().optional(),
-  version: z.string().optional(),
-  message: z.string().optional(),
-});
-export type MediaServerTestResult = z.infer<typeof MEDIA_SERVER_TEST_RESULT>;
-
-/** The last probe outcome persisted for a server, stamped with when. */
-export const MEDIA_SERVER_HEALTH = MEDIA_SERVER_TEST_RESULT.extend({
-  checkedAt: z.string(),
-});
-export type MediaServerHealth = z.infer<typeof MEDIA_SERVER_HEALTH>;
-
-/** Never carries the credential — only the fact that one is configured. */
-export const MEDIA_SERVER_DTO = z.object({
-  id: z.string(),
-  name: z.string(),
-  type: MEDIA_SERVER_TYPE,
-  url: z.string(),
-  createdAt: z.string(),
-  /** Last health-check outcome, or null when never checked. */
-  health: MEDIA_SERVER_HEALTH.nullable(),
-});
-export type MediaServerDto = z.infer<typeof MEDIA_SERVER_DTO>;
-
 /**
- * Add/edit request. Plex requires `token` (X-Plex-Token). Jellyfin requires
- * either `token` (API key) or `username` + `password`, which the server
- * exchanges for an API token at save time — only the token is ever stored.
- * On edit, omitting all credential fields keeps the stored credential.
- */
-export const MEDIA_SERVER_REQUEST = z.object({
-  name: z.string().min(1).max(100),
-  type: MEDIA_SERVER_TYPE,
-  url: z.url(),
-  token: z.string().min(1).max(4096).optional(),
-  username: z.string().min(1).max(100).optional(),
-  password: z.string().min(1).max(1024).optional(),
-});
-export type MediaServerRequest = z.infer<typeof MEDIA_SERVER_REQUEST>;
-
-export const LIBRARY_SYNC_STATE = z.enum(['idle', 'syncing', 'error']);
-export type LibrarySyncState = z.infer<typeof LIBRARY_SYNC_STATE>;
-
-/** A library/section discovered on a media server (issue #20). */
-export const MEDIA_LIBRARY_DTO = z.object({
-  id: z.string(),
-  mediaServerId: z.string(),
-  externalId: z.string(),
-  /** Raw server content type ('movie', 'show', 'movies', 'tvshows', ...). */
-  contentType: z.string(),
-  /** Mapped Mediarr module id; null when no module matches the content type. */
-  moduleId: z.string().nullable(),
-  name: z.string(),
-  /** Jellyfin folder locations; null for Plex. */
-  path: z.string().nullable(),
-  syncState: LIBRARY_SYNC_STATE,
-  lastSyncAt: z.string().nullable(),
-  /** Static reason code; null when the last sync succeeded or never ran. */
-  lastError: z.string().nullable(),
-  itemCount: z.number(),
-});
-export type MediaLibraryDto = z.infer<typeof MEDIA_LIBRARY_DTO>;
-
-/** A generic media item synced from a media server. */
-export const MEDIA_ITEM_DTO = z.object({
-  id: z.string(),
-  mediaLibraryId: z.string(),
-  externalId: z.string(),
-  title: z.string(),
-  sortTitle: z.string().nullable(),
-  contentType: z.string(),
-  year: z.number().nullable(),
-  guid: z.string().nullable(),
-  thumbKey: z.string().nullable(),
-  addedAt: z.string().nullable(),
-  updatedAt: z.string().nullable(),
-});
-export type MediaItemDto = z.infer<typeof MEDIA_ITEM_DTO>;
-
-/**
- * Response of a sync-trigger endpoint (issue #63). The id may belong to an
+ * Response of an endpoint that starts a job (issue #63). The id may belong to an
  * already-queued job: triggers for the same target deduplicate via BullMQ
  * jobIds, so the response is the id of the job that will run.
  */
-export const SYNC_JOB_DTO = z.object({
+export const STARTED_JOB_DTO = z.object({
   jobId: z.string(),
 });
-export type SyncJobDto = z.infer<typeof SYNC_JOB_DTO>;
+export type StartedJobDto = z.infer<typeof STARTED_JOB_DTO>;
 
 /**
  * Modules that may own root folders (issue #22): the set the content-type
@@ -594,16 +498,8 @@ export const LIBRARY_SCAN_STARTED_RESPONSE = z.object({
 });
 export type LibraryScanStartedResponse = z.infer<typeof LIBRARY_SCAN_STARTED_RESPONSE>;
 
-/**
- * Where the library comes from (issue #646), for the whole install. New
- * installs use the media folders; older ones stay with their Plex or Jellyfin
- * server until an admin switches.
- */
-export const LIBRARY_SOURCE = z.enum(['folders', 'media_server']);
-export type LibrarySource = z.infer<typeof LIBRARY_SOURCE>;
-
 /** A movie, series, album or book whose files the media folders do not have. */
-export const LIBRARY_SWITCH_TITLE = z.object({
+export const LIBRARY_MATCH_TITLE = z.object({
   id: z.string(),
   title: z.string(),
   year: z.number().int().nullable(),
@@ -612,41 +508,41 @@ export const LIBRARY_SWITCH_TITLE = z.object({
   /** Mediarr looks for it once the searches go on. */
   isMonitored: z.boolean(),
 });
-export type LibrarySwitchTitle = z.infer<typeof LIBRARY_SWITCH_TITLE>;
+export type LibraryMatchTitle = z.infer<typeof LIBRARY_MATCH_TITLE>;
 
 /** How many titles without a file are named; the counts cover all of them. */
-export const LIBRARY_SWITCH_TITLES_LIMIT = 200;
+export const LIBRARY_MATCH_TITLES_LIMIT = 200;
 
-const LIBRARY_SWITCH_MISSING = z.object({
+const LIBRARY_MATCH_MISSING = z.object({
   /** Titles with at least one file that was not found. */
   titles: z.number().int(),
   /** Those of them that Mediarr looks for. */
   monitored: z.number().int(),
-  items: z.array(LIBRARY_SWITCH_TITLE),
+  items: z.array(LIBRARY_MATCH_TITLE),
 });
 
 /**
- * What the titles of a media server have in the media folders. It counts
+ * What the titles of an older library have in the media folders. It counts
  * files: movies, episodes, tracks and book editions.
  */
-export const LIBRARY_SWITCH_MODULE = z.object({
+export const LIBRARY_MATCH_MODULE = z.object({
   moduleId: MATCHED_MODULE,
-  /** What the library has from the media server. */
+  /** What the library had a file for, before Mediarr read the folders. */
   files: z.number().int(),
   /** Those of them that are in the media folders. */
   matched: z.number().int(),
-  missing: LIBRARY_SWITCH_MISSING,
-  /** Files in the media folders that the media server did not have. */
+  missing: LIBRARY_MATCH_MISSING,
+  /** Files in the media folders that the library did not have. */
   newFiles: z.number().int(),
   /** Files that nobody could give a title yet. */
   unidentified: z.number().int(),
   /** Files that were not looked at yet. */
   waiting: z.number().int(),
 });
-export type LibrarySwitchModule = z.infer<typeof LIBRARY_SWITCH_MODULE>;
+export type LibraryMatchModule = z.infer<typeof LIBRARY_MATCH_MODULE>;
 
-/** A folder of the media server, as the media server calls it. */
-export const LIBRARY_SWITCH_FOLDER = z.object({
+/** A folder that the library's files were in, by its old path. */
+export const LIBRARY_MATCH_FOLDER = z.object({
   moduleId: MATCHED_MODULE,
   path: z.string(),
   files: z.number().int(),
@@ -654,9 +550,9 @@ export const LIBRARY_SWITCH_FOLDER = z.object({
   /** Where Mediarr found most of them; null when it found none by their paths. */
   mediaFolder: z.string().nullable(),
 });
-export type LibrarySwitchFolder = z.infer<typeof LIBRARY_SWITCH_FOLDER>;
+export type LibraryMatchFolder = z.infer<typeof LIBRARY_MATCH_FOLDER>;
 
-export const LIBRARY_SWITCH_PROBLEM = z.object({
+export const LIBRARY_MATCH_PROBLEM = z.object({
   code: z.enum([
     /** An admin can accept these three, if anything was found: the files may be gone on purpose. */
     'no_media_folder',
@@ -669,32 +565,39 @@ export const LIBRARY_SWITCH_PROBLEM = z.object({
     'nothing_found',
   ]),
   moduleId: MATCHED_MODULE,
-  /** The media folder, or for `folder_not_found` that of the media server. */
+  /** The media folder, or for `folder_not_found` the old one. */
   path: z.string().nullable(),
-  /** Whether the switch is refused, or only has to be confirmed. */
+  /** Whether matching is refused, or only has to be confirmed. */
   isBlocking: z.boolean(),
 });
-export type LibrarySwitchProblem = z.infer<typeof LIBRARY_SWITCH_PROBLEM>;
+export type LibraryMatchProblem = z.infer<typeof LIBRARY_MATCH_PROBLEM>;
 
-/** What a switch would do, found without changing anything. */
-export const LIBRARY_SWITCH_CHECK = z.object({
-  modules: z.array(LIBRARY_SWITCH_MODULE),
-  folders: z.array(LIBRARY_SWITCH_FOLDER),
-  problems: z.array(LIBRARY_SWITCH_PROBLEM),
+/** What matching would do, found without changing anything. */
+export const LIBRARY_MATCH_CHECK = z.object({
+  modules: z.array(LIBRARY_MATCH_MODULE),
+  folders: z.array(LIBRARY_MATCH_FOLDER),
+  problems: z.array(LIBRARY_MATCH_PROBLEM),
 });
-export type LibrarySwitchCheck = z.infer<typeof LIBRARY_SWITCH_CHECK>;
+export type LibraryMatchCheck = z.infer<typeof LIBRARY_MATCH_CHECK>;
 
-export const LIBRARY_SOURCE_DTO = z.object({
-  source: LIBRARY_SOURCE,
-  /** When an admin switched from the media server; null for an install that never had one. */
-  switchedAt: z.string().nullable(),
-  /** The automatic searches wait until an admin has seen the result. */
-  searchesPaused: z.boolean(),
-  /** What the switch did, as it is now; null unless there was one. */
+/**
+ * Where an older library stands that Mediarr did not read from the media
+ * folders itself (issue #648). `match`: its titles still have to be matched to
+ * the files there. `review`: they are, and nobody has looked at the result.
+ * `done` is every other install. Automatic searches wait until then.
+ */
+export const LIBRARY_MATCH_STEP = z.enum(['match', 'review', 'done']);
+export type LibraryMatchStep = z.infer<typeof LIBRARY_MATCH_STEP>;
+
+export const LIBRARY_MATCH_DTO = z.object({
+  step: LIBRARY_MATCH_STEP,
+  /** When an admin matched the library; null for an install that never had to. */
+  matchedAt: z.string().nullable(),
+  /** What came of it, as it is now; null unless the step is `review`. */
   result: z
     .object({
       modules: z.array(
-        LIBRARY_SWITCH_MODULE.pick({
+        LIBRARY_MATCH_MODULE.pick({
           moduleId: true,
           files: true,
           matched: true,
@@ -705,13 +608,13 @@ export const LIBRARY_SOURCE_DTO = z.object({
     })
     .nullable(),
 });
-export type LibrarySourceDto = z.infer<typeof LIBRARY_SOURCE_DTO>;
+export type LibraryMatchDto = z.infer<typeof LIBRARY_MATCH_DTO>;
 
-export const LIBRARY_SWITCH_REQUEST = z.strictObject({
-  /** The admin has seen the problems that do not block, and switches all the same. */
+export const LIBRARY_MATCH_REQUEST = z.strictObject({
+  /** The admin has seen the problems that do not block, and goes on all the same. */
   acceptMissing: z.boolean().default(false),
 });
-export type LibrarySwitchRequest = z.input<typeof LIBRARY_SWITCH_REQUEST>;
+export type LibraryMatchRequest = z.input<typeof LIBRARY_MATCH_REQUEST>;
 
 /** When the scheduled library scan runs (issue #647): one schedule for every media type. */
 export const LIBRARY_SCAN_FREQUENCY = z.enum(['daily', 'every12hours', 'weekly']);
@@ -807,8 +710,6 @@ export const TV_EPISODE_DTO = z.object({
   airDate: z.string().nullable(),
   stillUrl: z.string().nullable(),
   monitored: z.boolean(),
-  /** Synced media-server item this episode is matched to, if any. */
-  mediaItemId: z.string().nullable(),
   filePath: z.string().nullable(),
   /** Quality slot; shape lands with quality profiles (issue #27). */
   quality: z.unknown().nullable(),
@@ -924,36 +825,13 @@ export function tmdbImageUrlAt(width: number, path: string): string {
 }
 
 /**
- * The artwork-proxy address for a synced media-server item's image. The
- * proxy is same-origin, so the session cookie rides along and neither the
- * media server's address nor its credential reaches the browser (#172).
- */
-export function mediaServerArtworkUrl(
-  mediaItemId: string,
-  type: 'primary' | 'backdrop',
-  width: number,
-): string {
-  return `/api/v1/media-servers/items/${mediaItemId}/artwork?type=${type}&width=${width}`;
-}
-
-/**
  * The two backdrop URLs a library or detail DTO carries (issue #586): the
  * stored TMDB path wins, then the picture Mediarr keeps from the title's
- * folder (#644); with neither but a synced media-server item that has
- * a backdrop recorded (`mediaItemBackdropKey` — the synced
- * media_items.backdrop_key), the item's own backdrop rides the artwork
- * proxy; with neither, both are null and the web falls back to the poster
- * on a blurred background.
- *
- * The linked item's key gates the proxy URLs: an item without one gets no
- * URL at all, so the web falls back to the poster directly instead of
- * learning from a failed picture.
+ * folder (#644); with neither, both are null and the web falls back to the
+ * poster on a blurred background.
  */
 export function backdropUrlsFor(source: {
   backdropPath: string | null;
-  mediaItemId?: string | null;
-  /** The linked item's synced backdrop key; null/empty means no picture. */
-  mediaItemBackdropKey?: string | null;
   /** The title's own backdrop (#644). */
   own?: { kind: ArtworkKind; id: string; version: string | null };
 }): { backdropUrl: string | null; backdropUrlLarge: string | null } {
@@ -968,22 +846,6 @@ export function backdropUrlsFor(source: {
     return {
       backdropUrl: artworkUrl(kind, id, 'backdrop', version, BACKDROP_TILE_WIDTH),
       backdropUrlLarge: artworkUrl(kind, id, 'backdrop', version, BACKDROP_FEATURED_WIDTH),
-    };
-  }
-  // Destructured into consts on purpose: tsc narrows a direct check on a
-  // const reference, but not one aliased through a boolean over mutable
-  // object properties — the alias version fails the build with TS2345.
-  const { mediaItemId, mediaItemBackdropKey } = source;
-  if (
-    mediaItemId !== undefined &&
-    mediaItemId !== null &&
-    mediaItemBackdropKey !== undefined &&
-    mediaItemBackdropKey !== null &&
-    mediaItemBackdropKey !== ''
-  ) {
-    return {
-      backdropUrl: mediaServerArtworkUrl(mediaItemId, 'backdrop', BACKDROP_TILE_WIDTH),
-      backdropUrlLarge: mediaServerArtworkUrl(mediaItemId, 'backdrop', BACKDROP_FEATURED_WIDTH),
     };
   }
   return { backdropUrl: null, backdropUrlLarge: null };
@@ -1003,8 +865,8 @@ export const MOVIE_DTO = z.object({
   posterUrl: z.string().nullable(),
   /**
    * Wide backdrop for the tile and featured surfaces (#586): the TMDB
-   * backdrop at tile size, or the media-server's own backdrop through the
-   * artwork proxy; null when the title has no backdrop at all.
+   * backdrop at tile size, or the one Mediarr keeps itself (#644); null when
+   * the title has no backdrop at all.
    */
   backdropUrl: z.string().nullable(),
   /** The same backdrop at featured size (#586); null with `backdropUrl`. */
@@ -1032,8 +894,6 @@ export const MOVIE_DTO = z.object({
   path: z.string().nullable(),
   /** Quality profile (issue #37); null → the default profile. */
   qualityProfileId: z.string().nullable(),
-  /** Synced media-server item this movie is matched to (issue #144), if any. */
-  mediaItemId: z.string().nullable(),
   filePath: z.string().nullable(),
   /**
    * Graded file quality (MOVIE_FILE_QUALITY); null until a file is
@@ -1336,7 +1196,7 @@ export const TV_CALENDAR_EPISODE_DTO = z.object({
   airDate: z.string(),
   stillUrl: z.string().nullable(),
   monitored: z.boolean(),
-  /** True when the episode is matched to a file on the media server. */
+  /** True when the episode has a file (the has-file rule, #638). */
   hasFile: z.boolean(),
   /** Graded filename quality (#110) for badges; null when ungraded. */
   quality: TV_EPISODE_QUALITY.nullable(),
@@ -1545,7 +1405,7 @@ export const TV_SERIES_DETAIL_EPISODE_DTO = z.object({
   /** Full ISO-8601 timestamp; null when unaired/unknown. */
   airDate: z.string().nullable(),
   stillUrl: z.string().nullable(),
-  /** True when the episode is matched to a file on the media server. */
+  /** True when the episode has a file (the has-file rule, #638). */
   hasFile: z.boolean(),
   /** Graded filename quality (#110) for badges; null when ungraded. */
   quality: TV_EPISODE_QUALITY.nullable(),
@@ -1609,7 +1469,7 @@ export const TV_SERIES_SEASON_DTO = z.object({
       state: TV_EPISODE_STATE,
       /**
        * Whether a player of Mediarr can open it. An episode can be `inLibrary`
-       * without that, when only the media server has its file.
+       * without that, when no scan has found its file yet.
        */
       canPlay: z.boolean(),
     }),
@@ -1961,23 +1821,6 @@ export const MUSIC_NAMING_PREVIEW_DTO = z.object({
 export type MusicNamingPreviewDto = z.infer<typeof MUSIC_NAMING_PREVIEW_DTO>;
 
 /**
- * Filename→series attribution opt-in (issue #98): when a media-server
- * episode item carries no parent series, derive the series title from
- * the filename prefix before the episode token. Default off — without
- * it the import behaves exactly as before. Stored in the generic
- * settings table under `tv.filename-series-attribution`.
- */
-export const TV_FILENAME_ATTRIBUTION_REQUEST = z.object({
-  enabled: z.boolean(),
-});
-export type TvFilenameAttributionRequest = z.infer<typeof TV_FILENAME_ATTRIBUTION_REQUEST>;
-
-export const TV_FILENAME_ATTRIBUTION_DTO = z.object({
-  enabled: z.boolean(),
-});
-export type TvFilenameAttributionDto = z.infer<typeof TV_FILENAME_ATTRIBUTION_DTO>;
-
-/**
  * Indexer protocols (issue #76). Torznab serves torrent indexers, Newznab
  * serves usenet; both answer the same `api?t=query` XML shape over HTTP,
  * which the protocol clients (#77) implement. RSS (M17 slice C, #243) adds
@@ -2174,7 +2017,7 @@ export type IndexerSearchError = z.infer<typeof INDEXER_SEARCH_ERROR>;
 
 /**
  * Download clients (M10, issues #30/#31): torrent clients modules grab
- * through. Global infrastructure like media servers and indexers — top-level
+ * through. Global infrastructure like indexers — top-level
  * routes, credentials encrypted at rest.
  */
 export const DOWNLOAD_CLIENT_TYPE = z.enum(['transmission', 'qbittorrent']);
@@ -2256,8 +2099,7 @@ export type DownloadClientDto = z.infer<typeof DOWNLOAD_CLIENT_DTO>;
  * Add/edit request. `username` + `password` are the client's login
  * credentials (Transmission RPC basic-auth, qBittorrent Web-API login):
  * both or neither — supplying exactly one is rejected. On edit, omitting
- * both keeps the stored credential; there is no credential-clearing path
- * (same posture as media servers).
+ * both keeps the stored credential; there is no credential-clearing path.
  */
 export const DOWNLOAD_CLIENT_REQUEST = z.object({
   name: z.string().trim().min(1).max(100),
@@ -2813,9 +2655,8 @@ export const MUSIC_ARTIST_DTO = z.object({
   /** Quality profile (issue #41); null → the default profile. */
   qualityProfileId: z.string().nullable(),
   /**
-   * Proxied artwork URL (mediaItemArtworkPath, issue #172) — present only
-   * when the artist is linked to a synced media-server item that carries an
-   * image. Null rows render the initial tile.
+   * The picture Mediarr keeps of the artist, or else one of their album
+   * covers (artistArtworkUrl, #644). Null rows render the initial tile.
    */
   artworkUrl: z.string().nullable(),
   /** Full ISO-8601 timestamp. */
@@ -2833,12 +2674,9 @@ export const MUSIC_ALBUM_DTO = z.object({
   releaseGroupId: z.string().nullable(),
   year: z.number().nullable(),
   monitored: z.boolean(),
-  /** Synced media-server item this album is matched to (issue #160), if any. */
-  mediaItemId: z.string().nullable(),
   /**
-   * Proxied artwork URL (mediaItemArtworkPath, issue #172) — present only
-   * when the album's linked media-server item carries an image. Null rows
-   * render the initial tile.
+   * The cover Mediarr keeps of the album (#644). Null rows render the
+   * initial tile.
    */
   artworkUrl: z.string().nullable(),
   /**
@@ -2863,8 +2701,6 @@ export const MUSIC_TRACK_DTO = z.object({
   durationMs: z.number().nullable(),
   /** ISRC identifying the recording; nullable, never guessed. */
   isrc: z.string().nullable(),
-  /** Synced media-server item this track is matched to (issue #160), if any. */
-  mediaItemId: z.string().nullable(),
   filePath: z.string().nullable(),
   /**
    * Graded file quality (MUSIC_FILE_QUALITY, issue #41); null until the
@@ -2885,9 +2721,8 @@ export type MusicAlbumTrackDto = z.infer<typeof MUSIC_ALBUM_TRACK_DTO>;
 /**
  * Library views (issue #42): the artist grid the Music page consumes and
  * the artist/album detail reads behind it. Artwork rides along on the
- * artist/album DTOs (issue #172): the server computes `artworkUrl` from
- * the row's linked media-server item, so the grid renders art without any
- * client-side derivation.
+ * artist/album DTOs (issue #172): the server computes `artworkUrl`, so
+ * the grid renders art without any client-side derivation.
  */
 export const MUSIC_LIBRARY_ARTIST_DTO = MUSIC_ARTIST_DTO.extend({
   albumCount: z.number(),
@@ -3344,8 +3179,6 @@ export const BOOK_EDITION_DTO = z.object({
    * never-guessed.
    */
   format: z.string().nullable(),
-  /** Synced media-server item this file is matched to (issue #175), if any. */
-  mediaItemId: z.string().nullable(),
   filePath: z.string().nullable(),
   /**
    * Graded file quality (BOOK_FILE_QUALITY); null until a file is imported
@@ -3575,9 +3408,9 @@ export const WANTED_GET_REASON = z.enum([
   'solver_unreachable',
   'indexer_unavailable',
   'no_profile',
-  /** Until an admin has seen what the switch to the media folders did (issue #646). */
+  /** Until an older library is matched to the media folders and an admin has seen the result (#648). */
   'searches_paused',
-  /** After that switch, for a media type that no media folder is for. */
+  /** After that, for a media type that no media folder is for. */
   'no_media_folder',
   /** An episode row that covers several episodes; no single search names it. */
   'several_episodes',
@@ -3993,7 +3826,7 @@ export const STATS_MODULE_STATS_DTO = z.object({
   percent: z.number().min(0).max(100).nullable(),
   /** Monitored units in the module's file-state unit (#261). */
   monitored: STATS_COUNT,
-  /** Titles in the library: at least one file or media-server item. */
+  /** Titles in the library: at least one file. */
   titles: STATS_COUNT,
   /** Rows with no provider id yet — the needs-identify state (#261). */
   unmatched: STATS_COUNT,
@@ -4116,27 +3949,15 @@ export const STATS_HISTORY_RESPONSE_DTO = z.object({
 });
 export type StatsHistoryResponseDto = z.infer<typeof STATS_HISTORY_RESPONSE_DTO>;
 
-/** One media library's sync freshness on the overview (#261). */
-export const STATS_LIBRARY_SYNC_DTO = z.object({
-  name: z.string(),
-  /** Mapped module id; null when no module matches the section. */
-  moduleId: z.string().nullable(),
-  /** Full ISO-8601 timestamp; null until the first sync completes. */
-  lastSyncAt: z.string().nullable(),
-  itemCount: z.number().int().nonnegative(),
-});
-export type StatsLibrarySyncDto = z.infer<typeof STATS_LIBRARY_SYNC_DTO>;
-
 /**
  * Overview response (#261): one shared set per visible module — hidden
  * modules drop out here, the one server-side exception to presentational
  * hiding (#510) — plus cross-module pipeline totals that include import
- * rows with no module_id, and every library's sync freshness (#261).
+ * rows with no module_id.
  */
 export const STATS_OVERVIEW_RESPONSE_DTO = z.object({
   modules: z.array(STATS_MODULE_STATS_DTO),
   totals: STATS_PIPELINE_DTO,
-  libraries: z.array(STATS_LIBRARY_SYNC_DTO),
 });
 export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DTO>;
 
@@ -5098,7 +4919,6 @@ export const HOME_RESPONSE_DTO = z.object({
   needsMediaFolder: z.boolean(),
 });
 export type HomeResponseDto = z.infer<typeof HOME_RESPONSE_DTO>;
-
 
 /** The Discover module (#341): titles from TMDB, in the library or not. */
 export const DISCOVER_TITLE_TYPE = z.enum(['movie', 'series']);

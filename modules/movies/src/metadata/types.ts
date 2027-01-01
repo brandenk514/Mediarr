@@ -7,7 +7,7 @@ import type { MovieMetadata, MovieMetadataSearchHit } from '@mediarr/shared';
  *
  * Implementations surface failures as MovieMetadataError with a static
  * reason code — upstream bodies, URLs and the API key never leak into
- * messages, mirroring the media-server client rule in apps/server.
+ * messages, mirroring the outbound client rule in apps/server.
  */
 /**
  * What a getMovie call may ask for beyond the movie itself (#519): the

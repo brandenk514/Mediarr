@@ -17,7 +17,7 @@ import type {
 } from '@mediarr/shared';
 import { createGrabService } from '../../grabs/service.js';
 import type { DownloadGrabNewRow, DownloadGrabStore, GrabVerdict } from '../../grabs/store.js';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import { IndexerClientError, type IndexerSearchRequest } from '../clients.js';
 import type { IndexerProbeConfig } from './contract.js';
 import { rssProvider } from './rss.js';
@@ -322,19 +322,7 @@ describe('rss release grabs end-to-end (#243)', () => {
       async inFlightBookIds() {
         return new Set<string>();
       },
-      async recentlyImportedEpisodeIds() {
-        return new Set<string>();
-      },
-      async recentlyImportedMovieIds() {
-        return new Set<string>();
-      },
-      async recentlyImportedAlbumIds() {
-        return new Set<string>();
-      },
       openGrabs: async () => new Map(),
-      async recentlyImportedBookIds() {
-        return new Set<string>();
-      },
     };
     const service = createGrabService({
       moduleId: 'tv',

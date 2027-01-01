@@ -9,7 +9,7 @@ import type {
 /**
  * Minimal persistence surface the download-client service needs, so
  * credential encryption and validation logic can be tested without a live
- * Postgres (same pattern as the media-server store).
+ * Postgres.
  */
 export interface DownloadClientRow {
   id: string;

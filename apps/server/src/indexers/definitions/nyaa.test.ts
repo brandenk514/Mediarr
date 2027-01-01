@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import { type IndexerSearchRequest } from '../clients.js';
 import { createScraperProvider } from '../providers/scraper.js';
 import { nyaaDefinition } from './nyaa.js';

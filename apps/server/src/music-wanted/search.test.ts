@@ -152,8 +152,6 @@ interface HarnessOptions {
   /** Static result list, or a per-query function. */
   searchResults?: IndexerRelease[] | ((query: string) => IndexerRelease[]);
   inFlight?: Set<string>;
-  /** The #294 shield input: ids with an imported grab inside the window. */
-  recentlyImported?: Set<string>;
   grabsByGuids?: Map<string, GrabVerdict>;
   /** undefined → a working assigned profile; null → getById returns null. */
   profile?: QualityProfileRow | null;
@@ -182,7 +180,10 @@ function createHarness(options: HarnessOptions = {}) {
         // Like the store: excluded first, then limited.
         return (options.wanted ?? []).filter((row) => !excludeIds.has(row.albumId)).slice(0, limit);
       },
-      getTarget: async () => null,
+      async getTarget(id) {
+        const row = (options.wanted ?? []).find(({ albumId }) => albumId === id);
+        return row === undefined ? null : { row, lacksFile: true, qualities: [] };
+      },
       ask: async () => 0,
       askedIds: async () => [],
       async markSearched(albumIds) {
@@ -197,9 +198,6 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async inFlightAlbumIds() {
         return options.inFlight ?? new Set<string>();
-      },
-      async recentlyImportedAlbumIds() {
-        return options.recentlyImported ?? new Set<string>();
       },
     },
     grabService: {
@@ -306,53 +304,11 @@ describe('runMusicWantedSearch — gating and budget', () => {
     expect(h.markSearchedCalls).toEqual([[eligible.albumId]]);
   });
 
-  it('does not re-grab an album whose import lands between the two reads (#389)', async () => {
+  it('does not grab an album that got a file during its search (#389)', async () => {
     const row = albumRow();
     const h = createHarness({ wanted: [row], searchResults: [release()] });
-    let imported = false;
-    const readThenImport = (visible: boolean) => {
-      imported = true;
-      return new Set(visible ? [row.albumId] : []);
-    };
-    h.deps.grabStore.inFlightAlbumIds = async () => readThenImport(!imported);
-    h.deps.grabStore.recentlyImportedAlbumIds = async () => readThenImport(imported);
-    expect(await runMusicWantedSearch(h.deps, logger)).toMatchObject({ candidates: 0, grabbed: 0 });
-  });
-
-  it('does not re-grab an album whose import landed recently — the #294 shield', async () => {
-    // The #294 window: the import placed the files, the media server has
-    // not scanned them yet, so the album still looks missing once the
-    // cooldown expires — the shield must keep the sweep off it.
-    const imported = albumRow({ albumId: 'album-imported' });
-    const eligible = albumRow({ albumId: 'album-ok', albumTitle: 'Pablo Honey' });
-    const h = createHarness({
-      wanted: [imported, eligible],
-      recentlyImported: new Set(['album-imported']),
-      searchResults: [release()],
-    });
-    const summary = await runMusicWantedSearch(h.deps, logger);
-    expect(summary.candidates).toBe(1);
-    // The release matches the imported album (Ok Computer) — the shield
-    // keeps it out; only the other album is searched, and the release does
-    // not match it, so nothing is grabbed.
-    expect(h.searchRequests).toHaveLength(1);
-    expect(h.searchRequests[0]!.query).toBe('Radiohead Pablo Honey');
-    expect(summary.grabbed).toBe(0);
-    expect(h.grabCalls).toHaveLength(0);
-    expect(h.markSearchedCalls).toEqual([[eligible.albumId]]);
-  });
-
-  it('still reaches the rest of the queue behind a large shielded batch (#294)', async () => {
-    // Shielded rows are never marked searched, so they stay at the front of
-    // the queue: enough of them must not fill the whole fetch.
-    const shielded = Array.from({ length: MUSIC_WANTED_SEARCH_BUDGET * 4 }, (_, i) => `imported-${i}`);
-    const h = createHarness({
-      wanted: [...shielded, 'eligible'].map((id) => albumRow({ albumId: id })),
-      recentlyImported: new Set(shielded),
-    });
-    const summary = await runMusicWantedSearch(h.deps, logger);
-    expect(summary.candidates).toBe(1);
-    expect(h.markSearchedCalls).toEqual([['eligible']]);
+    h.deps.wantedStore.getTarget = async () => ({ row, lacksFile: false, qualities: [] });
+    expect(await runMusicWantedSearch(h.deps, logger)).toMatchObject({ candidates: 1, grabbed: 0 });
   });
 
   it('builds the "artist album" query at mediaType music', async () => {

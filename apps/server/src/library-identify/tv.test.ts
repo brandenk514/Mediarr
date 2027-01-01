@@ -11,7 +11,6 @@ import {
   createTvIdentifier,
   createTvIdentifyStore,
   createTvImportStore,
-  runTvImport,
   type TvSeriesNfo,
 } from '@mediarr/module-tv';
 import type { Logger } from '../lib/logger.js';
@@ -124,7 +123,7 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
   let database: Awaited<ReturnType<typeof openTestDatabase>>;
   let rootFolderId: string;
   let service: ReturnType<typeof tmdb>;
-  const { libraryFiles, mediaItems, rootFolders, tvEpisodes, tvSeasons, tvSeries } = schema;
+  const { libraryFiles, rootFolders, tvEpisodes, tvSeasons, tvSeries } = schema;
 
   beforeAll(async () => {
     database = await openTestDatabase(databaseUrl!);
@@ -134,7 +133,6 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     const { db } = database;
     await db.delete(tvSeries);
     await db.delete(rootFolders);
-    await db.delete(schema.mediaServers);
     rootFolderId = await rootFolder('/media/tv');
     service = tmdb();
   });
@@ -427,21 +425,9 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     ]);
   });
 
-  it.each(['/media/tv', '/data/shows'])('links a library synced from %s', async (mount) => {
+  it.each(['/media/tv', '/data/shows'])('links a library that was at %s', async (mount) => {
     const { db } = database;
-    const [server] = await db
-      .insert(schema.mediaServers)
-      .values({ name: 's', type: 'jellyfin', url: 'http://s', credential: 'x' })
-      .returning();
-    const [library] = await db
-      .insert(schema.mediaLibraries)
-      .values({ mediaServerId: server!.id, externalId: '1', name: 'TV', contentType: 'tvshows', moduleId: 'tv' })
-      .returning();
-    const [item] = await db
-      .insert(mediaItems)
-      .values({ mediaLibraryId: library!.id, externalId: '1', title: 'x', contentType: 'episode' })
-      .returning();
-    // The server has it under a name that neither the folder nor TMDB has.
+    // It has a name that neither the folder nor TMDB has.
     const [series] = await db
       .insert(tvSeries)
       .values({ title: 'Heeler Family', monitored: false })
@@ -455,7 +441,6 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
       seasonId: season!.id,
       episodeNumber: '1',
       monitored: false,
-      mediaItemId: item!.id,
       addedAt,
       filePath: `${mount}/Bluey/Season 1/Bluey S01E01.mkv`,
     });
@@ -467,30 +452,11 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     });
     expect(await db.select().from(tvSeries)).toEqual([series]);
     const [first] = await db.select().from(tvEpisodes).where(eq(tvEpisodes.episodeNumber, '1'));
-    expect(first).toMatchObject({ monitored: false, mediaItemId: item!.id, addedAt });
+    expect(first).toMatchObject({ monitored: false, addedAt });
   });
-
-  /** An episode as a media server reports it; without a TMDB id for the series, like Plex. */
-  async function serverItem(details: Record<string, unknown>) {
-    const { db } = database;
-    const [server] = await db
-      .insert(schema.mediaServers)
-      .values({ name: 's', type: 'plex', url: 'http://s', credential: 'x' })
-      .returning();
-    const [library] = await db
-      .insert(schema.mediaLibraries)
-      .values({ mediaServerId: server!.id, externalId: '1', name: 'TV', contentType: 'tvshows', moduleId: 'tv' })
-      .returning();
-    const [item] = await db
-      .insert(mediaItems)
-      .values({ mediaLibraryId: library!.id, externalId: '1', title: 'x', contentType: 'episode', details })
-      .returning();
-    return item!;
-  }
 
   it('does not take a folder of the same name in another place for this one', async () => {
     const { db } = database;
-    const item = await serverItem({});
     const [series] = await db.insert(tvSeries).values({ title: 'British' }).returning();
     const [season] = await db
       .insert(tvSeasons)
@@ -500,7 +466,6 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     await db.insert(tvEpisodes).values({
       seasonId: season!.id,
       episodeNumber: '1',
-      mediaItemId: item.id,
       filePath: `/data/uk/${path}`,
     });
     const us = await rootFolder('/media/us');
@@ -510,38 +475,6 @@ describe.skipIf(databaseUrl === undefined)('identifying TV files (#641)', () => 
     const rows = await db.select().from(tvEpisodes).where(eq(tvEpisodes.seasonId, season!.id));
     expect(rows).toMatchObject([{ libraryFileId: null, filePath: `/data/uk/${path}` }]);
   });
-
-  it.each(['/media/tv', '/data/shows'])(
-    'finds its series again in a sync from %s, and follows a correction there',
-    async (mount) => {
-      const { db } = database;
-      const path = 'The Office (US)/Season 1/The Office S01E05.mkv';
-      await add([path]);
-      await run();
-      const details = {
-        filePath: `${mount}/${path}`,
-        seriesTitle: 'The Office (US)',
-        seasonNumber: 1,
-        episodeNumber: 5,
-      };
-      const item = await serverItem(details);
-      const imports = createTvImportStore(db);
-      for (let sync = 0; sync < 2; sync += 1) {
-        expect(await runTvImport(imports)).toMatchObject({ seriesCreated: 0, episodesWritten: 1 });
-      }
-      expect(await db.select().from(tvSeries)).toHaveLength(1);
-      expect(await result()).toEqual({ [path]: '3: 1x5' });
-
-      await db.update(mediaItems).set({ details: { ...details, episodeNumber: 6 } });
-      await runTvImport(imports);
-      await run();
-      expect(await result()).toEqual({ [path]: '3: 1x6' });
-      const [wrong] = await db.select().from(tvEpisodes).where(eq(tvEpisodes.episodeNumber, '5'));
-      expect(wrong).toMatchObject({ mediaItemId: null, filePath: null, libraryFileId: null });
-      const [right] = await db.select().from(tvEpisodes).where(eq(tvEpisodes.episodeNumber, '6'));
-      expect(right).toMatchObject({ mediaItemId: item.id, filePath: `/media/tv/${path}` });
-    },
-  );
 
   it('gives a tracked series without an id the one that it finds', async () => {
     await database.db.insert(tvSeries).values({ title: 'The Office (US)' });

@@ -27,7 +27,6 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     airDate: new Date('2026-12-20T00:00:00.000Z'),
     stillUrl: 'https://example/still.jpg',
     monitored: true,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,
@@ -99,7 +98,7 @@ describe('toTvCalendarItem (#596 — the status rule)', () => {
   it('answers in_library for an episode with a file, whatever its date', () => {
     const item = toTvCalendarItem(
       episodeRow({
-        mediaItemId: 'item-1',
+        filePath: '/tv/a.mkv',
         airDate: new Date('2027-06-01T00:00:00.000Z'),
       }),
       NOW,

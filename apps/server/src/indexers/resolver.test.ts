@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { torrentIdFromMagnet } from '../grabs/service.js';
 import { IndexerClientError } from './clients.js';
 import { createMagnetResolver } from './resolver.js';

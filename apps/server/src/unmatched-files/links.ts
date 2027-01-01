@@ -1,5 +1,5 @@
-import { and, eq, exists, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { and, eq, exists, getTableColumns, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
+import { hasOldFile, schema, type MediarrDb } from '@mediarr/db';
 import { createBookIdentifyStore, editionHasFile, linkChosenBookFile } from '@mediarr/module-books';
 import {
   createMovieImportStore,
@@ -110,8 +110,7 @@ export async function unlinkFiles(
   module: MatchedModule,
   ids: readonly string[],
 ): Promise<void> {
-  // The media server's item goes too: it is the same file.
-  const noFile = { libraryFileId: null, filePath: null, quality: null, mediaItemId: null };
+  const noFile = { libraryFileId: null, filePath: null, quality: null };
   switch (module) {
     case 'movies': {
       await tx.delete(movieVersions).where(isAnyOf(movieVersions.libraryFileId, ids));
@@ -181,7 +180,7 @@ export async function unlinkFiles(
       if (albums.length === 0) return;
       await tx
         .update(musicAlbums)
-        .set({ addedAt: null, mediaItemId: null })
+        .set({ addedAt: null })
         .where(
           and(
             inArray(musicAlbums.id, albums),
@@ -229,7 +228,10 @@ export async function linkFiles(
   for (const file of files) {
     switch (module) {
       case 'movies': {
-        const [movie] = await tx.select().from(movies).where(eq(movies.id, titleId));
+        const [movie] = await tx
+          .select({ ...getTableColumns(movies), hasOldFile: hasOldFile('movies', movies) })
+          .from(movies)
+          .where(eq(movies.id, titleId));
         await linkChosenMovieFile({ store: createMovieImportStore(db), now }, evidenceOf(file), {
           ...movie!,
           quality: parseMovieFileQualityOrNull(movie!.quality),

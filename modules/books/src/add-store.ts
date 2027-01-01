@@ -4,8 +4,8 @@ import { toPlacedName } from '@mediarr/shared';
 
 /**
  * The write surface the add-author and add-book flows need (M16 slice D2,
- * issue #219): the MCP add tools track provider items that no media-server
- * sync or import has ever seen, and seed an author's first page of works
+ * issue #219): the MCP add tools track provider items that no scan or
+ * import has ever seen, and seed an author's first page of works
  * as file-less monitored books. Kept interface-first so the service logic
  * is testable without a live Postgres — same pattern as TvAddStore (#218).
  */

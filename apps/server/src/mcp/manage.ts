@@ -27,16 +27,12 @@
 import type { JobName } from '@mediarr/queue';
 import type { BookQuality, MusicQuality, TvQuality } from '@mediarr/shared';
 import { ManagementError } from '../management/service.js';
-import { createBooksImportTrigger } from '../books-import/routes.js';
 import type { BookManagementService } from '../books-management/service.js';
-import { createMoviesImportTrigger } from '../movies-import/routes.js';
 import type { MovieManagementService } from '../movie-management/service.js';
 import { createMoviesMetadataRefreshTrigger } from '../movies-refresh/routes.js';
-import { createMusicImportTrigger } from '../music-import/routes.js';
 import type { MusicManagementService } from '../music-management/service.js';
 import type { QualityProfileService } from '../quality-profiles/service.js';
 import { createRegradeTrigger } from '../regrade/routes.js';
-import { createTvImportTrigger } from '../tv-import/routes.js';
 import { createTvMetadataRefreshTrigger } from '../tv-refresh/routes.js';
 import type { TvSeriesService } from '../tv-series/service.js';
 
@@ -115,8 +111,6 @@ export interface McpManageService {
     profileId: string | null,
   ): Promise<string | null>;
   listQualityProfiles(module: ManageModule): Promise<McpQualityProfileRow[]>;
-  /** Queues the module's library-import job; answers the job id that will run. */
-  triggerImport(module: ManageModule): Promise<string>;
   /** Queues the module's metadata-refresh job; provider-gated like the REST route. */
   triggerMetadataRefresh(module: RefreshModule): Promise<string>;
   /** Queues the module's re-grade job; answers the job id that will run. */
@@ -129,12 +123,6 @@ export interface McpManageService {
  * are pure over the enqueue — so a call only enqueues.
  */
 export function createMcpManageService(deps: McpManageServiceDeps): McpManageService {
-  const importTriggers: Record<ManageModule, () => Promise<string>> = {
-    tv: createTvImportTrigger(deps.enqueueJob),
-    movies: createMoviesImportTrigger(deps.enqueueJob),
-    music: createMusicImportTrigger(deps.enqueueJob),
-    books: createBooksImportTrigger(deps.enqueueJob),
-  };
   const refreshTriggers: Record<RefreshModule, () => Promise<string>> = {
     tv: createTvMetadataRefreshTrigger(deps.enqueueJob),
     movies: createMoviesMetadataRefreshTrigger(deps.enqueueJob),
@@ -193,19 +181,6 @@ export function createMcpManageService(deps: McpManageServiceDeps): McpManageSer
           return deps.qualityProfiles.music.list();
         case 'books':
           return deps.qualityProfiles.books.list();
-      }
-    },
-
-    async triggerImport(module) {
-      switch (module) {
-        case 'tv':
-          return importTriggers.tv();
-        case 'movies':
-          return importTriggers.movies();
-        case 'music':
-          return importTriggers.music();
-        case 'books':
-          return importTriggers.books();
       }
     },
 

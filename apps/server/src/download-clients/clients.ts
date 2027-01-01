@@ -9,7 +9,7 @@
  * baseline is Transmission 4.0, when `labels` became settable at add time.
  *
  * Every failure maps to a static reason code — response bodies, URLs and
- * credentials never flow into messages, mirroring the media-server probes.
+ * credentials never flow into messages, see lib/http-fetch.ts.
  * `fetchImpl` is injectable so the client is testable without a live daemon.
  */
 import type { TorrentStatus } from '@mediarr/shared';
@@ -19,7 +19,7 @@ import {
   type FetchResponse,
   type HttpFetch,
   type ProbeOutcome,
-} from '../media-servers/clients.js';
+} from '../lib/http-fetch.js';
 
 /** Shape shared by every download-client implementation. */
 export interface DownloadClientOptions {

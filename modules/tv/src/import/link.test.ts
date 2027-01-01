@@ -29,24 +29,13 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
   let nextSeason = 1;
   const store: TvImportStore & { state: FakeState } = {
     state: full,
-    listEpisodeItems: vi.fn(() => never()),
-    listSeriesItems: vi.fn(() => never()),
-    listSeriesRows: vi.fn(() => never()),
     findSeriesByTmdbId: vi.fn(() => never()),
-    findSeriesByTitle: vi.fn(async (title: string) => {
-      // Mirrors the real store: first-wins, limit 1.
-      const match = full.series.find((row) => row.title === title);
-      return match === undefined ? null : ({ id: match.id } satisfies TvSeriesRow);
-    }),
     listSeriesByTitle: vi.fn(async (title: string) =>
       // Mirrors the real store: every row with the exact title.
       full.series
         .filter((row) => row.title === title)
         .map((row): TvSeriesRow => ({ id: row.id })),
     ),
-    findSeriesByFiles: vi.fn(() => never()),
-    createSeries: vi.fn(() => never()),
-    repairSeriesTmdbId: vi.fn(() => never()),
     findSeason: vi.fn(async (seriesId: string, seasonNumber: number) => {
       const match = full.seasons.find(
         (season) => season.seriesId === seriesId && season.seasonNumber === seasonNumber,
@@ -58,14 +47,10 @@ function fakeStore(state: Partial<FakeState> = {}): TvImportStore & { state: Fak
       full.seasons.push(created);
       return { id: created.id };
     }),
-    upsertEpisode: vi.fn(() => never()),
     linkEpisodeFile: vi.fn(async (row: TvEpisodeFileLinkWrite) => {
       full.links.push(row);
       return true;
     }),
-    listEpisodeLinks: vi.fn(() => never()),
-    clearEpisodeFiles: vi.fn(() => never()),
-    moveEpisodeFile: vi.fn(() => never()),
   };
   return store;
 }

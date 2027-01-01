@@ -785,7 +785,7 @@ describe('runRestore the restore itself (#569)', () => {
         toolSpawn: spawn,
         credentialKey: KEY,
         query: fakeQuery({
-          secretsByTable: { media_servers: [encryptSecret(KEY, 'tok')] },
+          secretsByTable: { indexers: [encryptSecret(KEY, 'tok')] },
         }).query,
         report: (line) => lines.push(line),
       }),
@@ -831,14 +831,13 @@ describe('runRestore the credentials report (#569)', () => {
         credentialKey: KEY,
         query: fakeQuery({
           secretsByTable: {
-            media_servers: [encryptSecret(KEY, 'media-token')],
             indexers: [encryptSecret(KEY, 'indexer-key')],
             download_clients: [encryptSecret(OTHER_KEY, 'download-password')],
           },
         }).query,
       }),
     );
-    expect(summary.credentials).toEqual({ total: 3, failed: 1 });
+    expect(summary.credentials).toEqual({ total: 2, failed: 1 });
   });
 
   it('skips the check without CREDENTIAL_KEY and says so', async () => {
@@ -862,12 +861,12 @@ describe('runRestore the credentials report (#569)', () => {
         toolSpawn: spawn,
         credentialKey: KEY,
         query: fakeQuery({
-          secretsByTable: { media_servers: [encryptSecret(KEY, 'media-token')] },
+          secretsByTable: { indexers: [encryptSecret(KEY, 'indexer-key')] },
           secretsThrowOn: 'download_clients',
         }).query,
       }),
     );
-    // media_servers and indexers answered; download_clients does not exist
+    // The indexers answered; download_clients does not exist
     // in this old dump — the restore still finishes with what it found.
     expect(summary.credentials).toEqual({ total: 1, failed: 0 });
   });
@@ -881,7 +880,7 @@ describe('runRestore the credentials report (#569)', () => {
         toolSpawn: spawn,
         credentialKey: OTHER_KEY,
         query: fakeQuery({
-          secretsByTable: { media_servers: [encryptSecret(KEY, 'tok')] },
+          secretsByTable: { indexers: [encryptSecret(KEY, 'tok')] },
         }).query,
       }),
     );

@@ -107,7 +107,7 @@ export function createWorkStatusStore(db: MediarrDb): WorkStatusStore {
         creatorId: musicArtists.artistMbid,
         creatorName: musicArtists.name,
         hasFile: sql<boolean>`${albumHasFile(db)}`,
-        isComplete: sql<boolean>`${musicAlbums.mediaItemId} is not null or not ${lacksTracks}`,
+        isComplete: sql<boolean>`not ${lacksTracks}`,
       })
       .from(musicAlbums)
       .innerJoin(musicArtists, eq(musicArtists.id, musicAlbums.artistId))

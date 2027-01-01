@@ -26,7 +26,6 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
   const full: FakeState = { authors: [], books: [], links: [], ...state };
   const store: BooksImportStore & { state: FakeState } = {
     state: full,
-    listBookItems: vi.fn(() => never()),
     findAuthorByName: vi.fn(async (name: string) => {
       const match = full.authors.find((author) => author.name === name);
       return match === undefined ? null : { id: match.id, name: match.name };
@@ -37,15 +36,10 @@ function fakeStore(state: Partial<FakeState> = {}): BooksImportStore & { state: 
       full.books.filter((row) => row.authorId === authorId && row.title === title),
     ),
     createBook: vi.fn(() => never()),
-    upsertEdition: vi.fn(() => never()),
     linkEditionFile: vi.fn(async (write: BookEditionFileLinkWrite) => {
       full.links.push(write);
       return true;
     }),
-    findEditionByMediaItem: vi.fn(() => never()),
-    countEditionsForBook: vi.fn(() => never()),
-    deleteBook: vi.fn(() => never()),
-    deleteSupersededEditionShells: vi.fn(() => never()),
   };
   return store;
 }

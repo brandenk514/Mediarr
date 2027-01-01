@@ -1,5 +1,5 @@
-import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
-import { schema, type MediarrDb } from '@mediarr/db';
+import { and, eq, isNotNull, isNull, ne, not, or, sql } from 'drizzle-orm';
+import { hasOldFile, schema, type MediarrDb } from '@mediarr/db';
 import type { MovieFileQuality } from '@mediarr/shared';
 import { libraryFileGone } from '../library/has-file.js';
 import { parseMovieFileQualityOrNull } from '../library/store.js';
@@ -7,22 +7,9 @@ import { qualityRank } from '../quality/grade.js';
 import { foldTitle } from './filename.js';
 
 /**
- * Minimal persistence surface the movie import engine (issue #144) needs,
- * so attribution logic is testable without a live Postgres — same pattern
- * as TvImportStore in the TV module.
+ * Minimal persistence surface the movie import and identification need, so
+ * attribution logic is testable without a live Postgres.
  */
-
-/** A synced movie item (media_items joined to a 'movies' media library). */
-export interface MovieImportItemRow {
-  id: string;
-  title: string;
-  /** Server-reported production year; null when the server has none. */
-  year: number | null;
-  /** The item's add date (#638); null when the server reports none. */
-  addedAt: Date | null;
-  /** Walker details (issue #86 contract); `details` is jsonb, so unknown. */
-  details: Record<string, unknown> | null;
-}
 
 export interface MovieRow {
   id: string;
@@ -30,11 +17,10 @@ export interface MovieRow {
   tmdbId: number | null;
   /** Tracked year — the engine uses it to break title ties (remakes). */
   year: number | null;
-  /** The synced item the row is linked to — recognizes a re-identified or
-   *  year-corrected movie on re-import; null when unlinked. */
-  mediaItemId: string | null;
   /** The library_files row the movie's file is (#638); null until a file links. */
   libraryFileId: string | null;
+  /** It has a file of an older library, which is not matched to the media folders yet. */
+  hasOldFile: boolean;
   /** The file's graded quality (#640): what the slot carries now, null when ungraded. */
   quality: MovieFileQuality | null;
 }
@@ -46,16 +32,6 @@ export interface MovieRow {
  */
 export interface MovieTitleRow extends MovieRow {
   title: string;
-}
-
-export interface MovieFileWrite {
-  movieId: string;
-  mediaItemId: string;
-  /** The linked item's add date (#638); null when the server reports none. */
-  addedAt: Date | null;
-  filePath: string;
-  /** Graded filename quality (#144); null when no tokens parse. */
-  quality: MovieFileQuality | null;
 }
 
 /**
@@ -84,7 +60,7 @@ export interface IdentifiedFileLinkWrite {
   movieId: string;
   /** The library_files row of the identified file. */
   libraryFileId: string;
-  /** The absolute path, as the sync and the import write it. */
+  /** The absolute path, as the import writes it. */
   filePath: string;
   /** Graded from the file name (#640); null when no tokens parse. */
   quality: MovieFileQuality | null;
@@ -115,8 +91,6 @@ export interface MovieVersionFile {
 }
 
 export interface MovieImportStore {
-  /** Every movie item under libraries mapped to the 'movies' module. */
-  listMovieItems(): Promise<MovieImportItemRow[]>;
   findMovieByTmdbId(tmdbId: number): Promise<MovieRow | null>;
   /** All exact-title matches — the engine breaks ties by year, never guesses. */
   findMoviesByTitle(title: string): Promise<MovieRow[]>;
@@ -132,7 +106,7 @@ export interface MovieImportStore {
   /**
    * The movie this file already belongs to (#640 step 1): one that points
    * at the library_files row, or has no such link and carries the file's
-   * ABSOLUTE path — the root folder + relative path a media server reports.
+   * ABSOLUTE path — the root folder + relative path.
    * A linked row's path may be stale: its file moved, and this is a new one. A relative path
    * alone identifies nothing (#687 review): the same relative path in two
    * root folders is two files, and matching on it marked the second one
@@ -147,12 +121,9 @@ export interface MovieImportStore {
     tmdbId: number | null;
     year: number | null;
   }): Promise<MovieRow>;
-  /** Writes the file state onto an existing movie row. */
-  updateMovieFile(write: MovieFileWrite): Promise<void>;
   /**
    * Links a file an import just placed (#639): the file slot takes the
    * placed path and its grade, and the row gains the library_files link.
-   * mediaItemId stays the sync engine's. The add date is set at the first
    * link and never moved — a better file replaces the link without
    * re-dating the movie. A row that already points at this file is left
    * alone, so a re-run changes nothing — unless the re-download changed
@@ -218,8 +189,8 @@ const MOVIE_ROW = {
   id: schema.movies.id,
   tmdbId: schema.movies.tmdbId,
   year: schema.movies.year,
-  mediaItemId: schema.movies.mediaItemId,
   libraryFileId: schema.movies.libraryFileId,
+  hasOldFile: hasOldFile('movies', schema.movies),
   quality: schema.movies.quality,
 };
 
@@ -234,49 +205,22 @@ function toMovieRow(raw: {
   id: string;
   tmdbId: number | null;
   year: number | null;
-  mediaItemId: string | null;
   libraryFileId: string | null;
+  hasOldFile: boolean;
   quality: unknown;
 }): MovieRow {
   return {
     id: raw.id,
     tmdbId: raw.tmdbId,
     year: raw.year,
-    mediaItemId: raw.mediaItemId,
     libraryFileId: raw.libraryFileId,
+    hasOldFile: raw.hasOldFile,
     quality: parseMovieFileQualityOrNull(raw.quality),
   };
 }
 
 export function createMovieImportStore(db: MediarrDb): MovieImportStore {
   return {
-    async listMovieItems() {
-      const rows = await db
-        .select({
-          id: schema.mediaItems.id,
-          title: schema.mediaItems.title,
-          year: schema.mediaItems.year,
-          addedAt: schema.mediaItems.addedAt,
-          details: schema.mediaItems.details,
-        })
-        .from(schema.mediaItems)
-        .innerJoin(
-          schema.mediaLibraries,
-          and(
-            eq(schema.mediaItems.mediaLibraryId, schema.mediaLibraries.id),
-            eq(schema.mediaLibraries.moduleId, 'movies'),
-          ),
-        )
-        .where(eq(schema.mediaItems.contentType, 'movie'));
-      return rows.map((row) => ({
-        id: row.id,
-        title: row.title,
-        year: row.year,
-        addedAt: row.addedAt,
-        details: (row.details ?? null) as Record<string, unknown> | null,
-      }));
-    },
-
     async findMovieByTmdbId(tmdbId) {
       const [row] = await db
         .select(MOVIE_ROW)
@@ -337,40 +281,6 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
         throw new Error('Movie insert returned no row');
       }
       return toMovieRow(created);
-    },
-
-    async updateMovieFile(write) {
-      // The two statements are mutually exclusive on library_file_id
-      // (#639 review): a row an import linked keeps its file's path, grade
-      // and date — the next sync must not write the server's placed name
-      // (which carries no quality tokens) over them — and moves its
-      // media-server link only. An unlinked row refreshes the whole file
-      // slot, as before.
-      await db
-        .update(schema.movies)
-        .set({ mediaItemId: write.mediaItemId })
-        .where(
-          and(
-            eq(schema.movies.id, write.movieId),
-            isNotNull(schema.movies.libraryFileId),
-          ),
-        );
-      await db
-        .update(schema.movies)
-        .set({
-          mediaItemId: write.mediaItemId,
-          // The link and its add date are the item's current facts — they
-          // always refresh (#638), like the path and the grade.
-          addedAt: write.addedAt,
-          filePath: write.filePath,
-          quality: write.quality,
-        })
-        .where(
-          and(
-            eq(schema.movies.id, write.movieId),
-            isNull(schema.movies.libraryFileId),
-          ),
-        );
     },
 
     async linkImportedFile(write) {
@@ -522,7 +432,7 @@ export function createMovieImportStore(db: MediarrDb): MovieImportStore {
           and(
             or(
               libraryFileGone(movies.libraryFileId),
-              and(isNull(movies.libraryFileId), isNull(movies.mediaItemId)),
+              and(isNull(movies.libraryFileId), not(hasOldFile('movies', movies))),
             ),
             sql`exists (select 1 from ${movieVersions} where ${movieVersions.movieId} = ${movies.id} and not (${libraryFileGone(movieVersions.libraryFileId)}))`,
           ),

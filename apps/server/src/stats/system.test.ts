@@ -300,7 +300,7 @@ describe('queue collector (#266, #514)', () => {
   it('adds up every queue — library scans have one of their own (#637)', async () => {
     const { queue } = await service({
       queueCounts: { waiting: 2, active: 1, delayed: 5 },
-      queueJobs: { active: [{ name: 'tv.import' }] },
+      queueJobs: { active: [{ name: 'tv.regrade' }] },
       otherQueues: [
         fakeQueue(
           { waiting: 3, active: 1, delayed: 0 },
@@ -314,7 +314,7 @@ describe('queue collector (#266, #514)', () => {
     expect(queue).toMatchObject({ waiting: 5, active: 2, delayed: 5 });
     const byName = new Map(queue.jobs.map((entry) => [entry.jobName, entry]));
     expect(byName.get('root-folder.scan')).toMatchObject({ waiting: 3, active: 1, delayed: 0 });
-    expect(byName.get('tv.import')).toMatchObject({ waiting: 0, active: 1 });
+    expect(byName.get('tv.regrade')).toMatchObject({ waiting: 0, active: 1 });
   });
 
   it('groups the live state per job name — jobs outside JOB_NAMES stay out', async () => {
@@ -325,7 +325,7 @@ describe('queue collector (#266, #514)', () => {
           { name: 'download.import' },
           { name: 'some.other' },
         ],
-        active: [{ name: 'tv.import' }],
+        active: [{ name: 'tv.regrade' }],
         delayed: [{ name: 'download.import' }],
       },
     }).stats();
@@ -335,7 +335,7 @@ describe('queue collector (#266, #514)', () => {
       active: 0,
       delayed: 1,
     });
-    expect(byName.get('tv.import')).toMatchObject({ waiting: 0, active: 1, delayed: 0 });
+    expect(byName.get('tv.regrade')).toMatchObject({ waiting: 0, active: 1, delayed: 0 });
     // The unknown name is not a JOB_NAMES member: it stays out of the
     // breakdown even though the whole-queue counts include it.
     expect(byName.has('some.other')).toBe(false);

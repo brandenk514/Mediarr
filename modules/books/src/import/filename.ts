@@ -1,21 +1,16 @@
 /**
  * Book filename/path parse rules (issue #175) — pure logic, no I/O.
  *
- * The books import engine attributes editions from synced media-server
- * book items. The walker reports the item's title and year and the file
- * path, but NOT an author name for book items — so this module recovers
- * the author from the file layout, in the same spirit as the music
- * module's filename rules (#160) and the TV module's (#87/#98):
- * media-server data always wins; the filename and directory structure are
- * the fallback.
+ * Recovers the author and the title of a book from the file layout, in the
+ * same spirit as the music module's filename rules (#160) and the TV
+ * module's (#87). What the book file says about itself wins; the filename
+ * and directory structure are the fallback.
  *
  * Supported patterns, in priority order:
  *   - two-token filenames: "<author> - <title>.<ext>" — the lazy split
  *     keeps the FIRST " - " canonical, so a title containing " - "
  *     ("Rick Riordan - Percy Jackson - The Demigod Files") still splits
- *     at the author boundary. The title group is required by the shape
- *     but the engine uses the server-reported title, never this one
- *     (media_items.title is not-null — the server always has one);
+ *     at the author boundary;
  *   - directory structure "<...>/<author>/<book dir> (<year>)/<file>"
  *     for anything the filename doesn't carry. BOTH directory levels are
  *     required — a file sitting directly under a single directory is
@@ -23,8 +18,8 @@
  *
  * Everything absent is reported as null — the engine turns the holes into
  * static reason codes (no_author). Nothing is ever guessed across fields.
- * Series metadata (Jellyfin seriesTitle/episodeNumber) is deliberately
- * not tracked in v1 — the schema has no series slot (#44).
+ * Series metadata is deliberately not tracked in v1 — the schema has no
+ * series slot (#44).
  */
 
 import { BOOK_QUALITY_FORMATS, type BookFileQuality } from '@mediarr/shared';
@@ -38,8 +33,7 @@ export interface BookPathParse {
    * two-token "<author> - <title>" shape, falling back to the book
    * directory's name with the year suffix removed. Null when neither
    * carries one — the download import renders the placeholder empty in
-   * that case. The import engine never uses this field; it attributes
-   * titles from server-reported data (#175).
+   * that case.
    */
   title: string | null;
 }

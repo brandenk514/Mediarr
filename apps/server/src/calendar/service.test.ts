@@ -24,7 +24,6 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     airDate: new Date('2027-01-01T00:00:00.000Z'),
     stillUrl: null,
     monitored: true,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,

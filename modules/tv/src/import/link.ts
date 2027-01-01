@@ -55,8 +55,7 @@ export async function linkImportedEpisodeFile(
   if (seriesId === null) {
     return false;
   }
-  // A season is structural like an episode: the engine creates it on sync,
-  // and the file needs its parent to land under.
+  // A season is structural like an episode: the file needs its parent to land under.
   const season =
     (await store.findSeason(seriesId, link.seasonNumber)) ??
     (await store.createSeason(seriesId, link.seasonNumber));

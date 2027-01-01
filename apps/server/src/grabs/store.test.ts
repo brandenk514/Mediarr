@@ -8,7 +8,7 @@ import { createTvWantedStore } from '../tv-wanted/store.js';
 import { createDownloadGrabStore, type DownloadGrabNewRow } from './store.js';
 
 /**
- * The SQL behind the wanted sweeps' re-grab shield (#294). The sweep tests
+ * The SQL behind the wanted sweeps. The sweep tests
  * run against fakes, so what the stores really ask the database is checked
  * here: a driver that records each query and answers with no rows.
  */
@@ -25,37 +25,6 @@ function recordingDb(answer: (sql: string) => unknown[][] = () => []) {
 }
 
 const SINCE = new Date('2026-12-23T12:00:00.000Z');
-
-describe('download grab store — the #294 shield', () => {
-  it.each([
-    'recentlyImportedEpisodeIds',
-    'recentlyImportedMovieIds',
-    'recentlyImportedAlbumIds',
-    'recentlyImportedBookIds',
-  ] as const)('%s counts from the import, not from the grab', async (method) => {
-    const { db, queries } = recordingDb();
-    // eslint-disable-next-line security/detect-object-injection -- fixed method names from the table above
-    await createDownloadGrabStore(db)[method](SINCE);
-    expect(queries).toHaveLength(1);
-    expect(queries[0]?.sql).toContain('"download_grabs"."imported_at" >= ');
-    expect(queries[0]?.sql).not.toContain('created_at');
-    expect(queries[0]?.params).toEqual(['imported', SINCE.toISOString()]);
-  });
-
-  it('stamps the import time with an imported verdict only', async () => {
-    const { db, queries } = recordingDb();
-    const store = createDownloadGrabStore(db);
-    const before = Date.now();
-    await store.stampStatusByTorrent('c1', 't1', 'imported', null);
-    await store.stampStatusByTorrent('c1', 't2', 'failed', 'io_error');
-
-    expect(queries[0]?.sql).toContain('"imported_at" = $');
-    const [status, , importedAt] = queries[0]?.params ?? [];
-    expect(status).toBe('imported');
-    expect(Date.parse(String(importedAt))).toBeGreaterThanOrEqual(before);
-    expect(queries[1]?.params.slice(0, 3)).toEqual(['failed', 'io_error', null]);
-  });
-});
 
 describe('download grab store — a failure that a later import made up for (#595)', () => {
   it.each([
@@ -234,16 +203,15 @@ describe('download grab store — the filed-item check (#639 review)', () => {
 
     expect(queries).toHaveLength(1);
     const sql = queries[0]?.sql ?? '';
-    // The album branch: a synced album item fills the grab on its own.
-    expect(sql).toContain('"music_albums"."media_item_id" is not null');
     // The track branch inverts the has-file rule (#638) — not a bare
     // "file_path is null": a track whose library file the scanner marked
     // gone (#637) leaves the grab unfilled, so the album is searched
     // again once its files are deleted (#639 review).
     expect(sql).toContain(
-      '"music_tracks"."album_id" = "download_grabs"."album_id" and not ("music_tracks"."media_item_id" ' +
-        'is not null or ("music_tracks"."file_path" is not null and not (exists (select 1 from ' +
-        'library_files lf where lf.id = "music_tracks"."library_file_id" and lf.gone_at is not null))))',
+      '"music_tracks"."album_id" = "download_grabs"."album_id" and not ' +
+        '("music_tracks"."file_path" is not null and not (exists (select 1 from ' +
+        'library_files lf where lf.id = "music_tracks"."library_file_id" and lf.gone_at is ' +
+        'not null)))',
     );
     expect(sql).not.toContain('"music_tracks"."file_path" is null');
   });

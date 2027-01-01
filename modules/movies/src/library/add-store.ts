@@ -3,8 +3,8 @@ import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
  * The write surface the add-movie flow needs (M16 slice D1, issue #218):
- * the MCP add_movie tool tracks a provider item that no media-server sync
- * or import has ever seen, so the movie row is created here instead. Kept
+ * the MCP add_movie tool tracks a provider item that no scan or import
+ * has ever seen, so the movie row is created here instead. Kept
  * interface-first so the service logic is testable without a live
  * Postgres — same pattern as MovieRefreshStore (#36).
  */

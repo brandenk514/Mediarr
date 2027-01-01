@@ -1,9 +1,7 @@
 /**
  * Episode filename parse rules (issue #87) — pure logic, no I/O.
  *
- * Turns a media-server file path into season/episode numbers for the TV
- * import engine (#88). Runs only as a fallback when the media server does
- * not report numbering itself (walker details, issue #86).
+ * Turns a file's path into season/episode numbers.
  *
  * Supported patterns (case-insensitive, separators . _ - + and spaces all
  * normalize the same):

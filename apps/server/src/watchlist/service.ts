@@ -81,7 +81,7 @@ export function createWatchlistService(deps: WatchlistServiceDeps): WatchlistSer
           const found = (row.module === 'movies' ? movies : tv).get(row.tmdbId);
           return {
             ...row,
-            backdropUrl: backdropUrlsFor({ backdropPath, mediaItemId: null }).backdropUrl,
+            backdropUrl: backdropUrlsFor({ backdropPath }).backdropUrl,
             libraryStatus: found?.status ?? 'not_in_library',
             libraryId: found?.libraryId ?? null,
           };

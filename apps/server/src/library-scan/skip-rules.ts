@@ -8,7 +8,7 @@ import type { RootFolderModule } from '@mediarr/shared';
 
 /**
  * A folder that holds an empty file with this name is skipped, with all that is
- * in it. One with content does not hide the folder: Jellyfin reads patterns
+ * in it. One with content does not hide the folder: some programs read patterns
  * from it and leaves out only what they match. A scan does not read them.
  */
 export const IGNORE_FILE = '.ignore';
@@ -41,7 +41,7 @@ const SYSTEM_FOLDERS: ReadonlySet<string> = new Set([
 /** SABnzbd's names for what it is still unpacking, or failed to unpack. */
 const UNPACKING_FOLDER = /^_(unpack|failed)_/i;
 
-/** The folder names Plex and Jellyfin use for what comes with a film or series. */
+/** The usual folder names for what comes with a film or series. */
 const EXTRAS_FOLDERS: ReadonlySet<string> = new Set([
   'backdrops',
   'behind the scenes',

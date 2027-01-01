@@ -3,6 +3,7 @@ import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 export * from './connection.js';
 export * from './job-failure.js';
 export * from './job-outcomes.js';
+export * from './retired-jobs.js';
 
 export const MEDIARR_QUEUE_NAME = 'mediarr';
 /**
@@ -63,26 +64,19 @@ export const QUEUE_NAMES = [
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
 export const JOB_NAMES = {
-  moduleSync: 'module.sync',
-  libraryScan: 'library.scan',
-  mediaServerHealth: 'media-server.health',
   indexerHealth: 'indexer.health',
   downloadClientHealth: 'download-client.health',
   rootFolderCheck: 'root-folder.check',
   downloadImport: 'download.import',
   tvWantedSearch: 'tv.wanted-search',
-  tvImport: 'tv.import',
   tvMetadataRefresh: 'tv.metadata-refresh',
   tvRegrade: 'tv.regrade',
   movieWantedSearch: 'movie.wanted-search',
-  movieImport: 'movie.import',
   movieMetadataRefresh: 'movie.metadata-refresh',
   movieRegrade: 'movie.regrade',
-  musicImport: 'music.import',
   musicMetadataRefresh: 'music.metadata-refresh',
   musicRegrade: 'music.regrade',
   musicWantedSearch: 'music.wanted-search',
-  booksImport: 'books.import',
   booksMetadataRefresh: 'books.metadata-refresh',
   booksRegrade: 'books.regrade',
   booksWantedSearch: 'books.wanted-search',

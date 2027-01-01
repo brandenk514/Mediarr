@@ -6,8 +6,8 @@
  * and one feed parser serve both; the exported pair exists because the
  * protocol contract (and any future per-protocol divergence) is per
  * protocol. Every failure maps to a static reason code — response bodies,
- * URLs and credentials never flow into messages, mirroring
- * media-servers/clients.ts. `fetchImpl` is injectable so the tests run
+ * URLs and credentials never flow into messages, see
+ * lib/http-fetch.ts. `fetchImpl` is injectable so the tests run
  * against recorded fixtures, never a live indexer.
  *
  * The wire primitives (fetchFeed, parseRssItems and the coercing helpers)
@@ -21,7 +21,7 @@ import {
   classifyFetchError,
   PROBE_TIMEOUT_MS,
   type HttpFetch,
-} from '../media-servers/clients.js';
+} from '../lib/http-fetch.js';
 
 /**
  * Static reason codes: invalid_api_key (401/403 on a keyed indexer),

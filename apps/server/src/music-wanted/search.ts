@@ -25,10 +25,7 @@ export {
 
 export interface MusicWantedSearchDeps extends WantedSweepDeps {
   wantedStore: MusicWantedStore;
-  grabStore: Pick<
-    DownloadGrabStore,
-    'grabsByGuids' | 'inFlightAlbumIds' | 'recentlyImportedAlbumIds'
-  >;
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightAlbumIds'>;
 }
 
 /**
@@ -49,7 +46,6 @@ export function musicWantedSweep({
     label: 'Music',
     item: 'an album',
     inFlightIds: () => grabStore.inFlightAlbumIds(),
-    recentlyImportedIds: (since) => grabStore.recentlyImportedAlbumIds(since),
     listWanted: (_now, cooldownBefore, limit, excludeIds) =>
       wantedStore.listWanted(cooldownBefore, limit, excludeIds),
     id: (album) => album.albumId,

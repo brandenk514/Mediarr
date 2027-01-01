@@ -136,7 +136,7 @@ import type {
   StatsHistoryResponseDto,
   StatsModuleStatsDto,
   StatsOverviewResponseDto,
-  SyncJobDto,
+  StartedJobDto,
   TvFilenameAttributionDto,
   TvGrabDto,
   TvGrabListResponse,
@@ -602,21 +602,21 @@ export const api = {
   removeDownload: (clientId: string, id: string) =>
     request<void>(`/api/v1/download-clients/${clientId}/torrents/${id}`, { method: 'DELETE' }),
   downloadImports: () => request<DownloadImportListResponse>('/api/v1/download-imports?limit=50'),
-  checkDownloads: () => request<SyncJobDto>('/api/v1/download-imports/sweep', { method: 'POST' }),
+  checkDownloads: () => request<StartedJobDto>('/api/v1/download-imports/sweep', { method: 'POST' }),
   /** The outcome, or that it takes longer than a request should. */
   retryImport: (id: string) =>
     request<DownloadImportDto | DownloadImportRunning>(`/api/v1/download-imports/${id}/retry`, {
       method: 'POST',
     }),
   refreshDetails: (module: 'tv' | 'movies') =>
-    request<SyncJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
+    request<StartedJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
   regradeLibrary: (module: RootFolderModule) =>
-    request<SyncJobDto>(`/api/v1/${module}/regrade`, { method: 'POST' }),
+    request<StartedJobDto>(`/api/v1/${module}/regrade`, { method: 'POST' }),
   // Settings > Backups (#571). A backup is downloaded by a plain link, so that
   // the browser writes it to disk as it comes.
   backups: () => request<BackupListItemDto[]>('/api/v1/backups'),
   backupStatus: () => request<BackupStatusDto>('/api/v1/backups/status'),
-  createBackup: () => request<SyncJobDto>('/api/v1/backups', { method: 'POST' }),
+  createBackup: () => request<StartedJobDto>('/api/v1/backups', { method: 'POST' }),
   deleteBackup: (name: string) =>
     request<void>(`/api/v1/backups/${name}`, { method: 'DELETE' }),
   backupDownloadPath: (name: string) => `/api/v1/backups/${name}/download`,
@@ -629,9 +629,9 @@ export const api = {
   // Sync triggers answer 202 with the job that will run; repeated triggers
   // for the same target deduplicate server-side via BullMQ jobIds.
   triggerLibrarySync: (id: string) =>
-    request<SyncJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
+    request<StartedJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
   triggerMediaServerSync: (id: string) =>
-    request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
+    request<StartedJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
   // What comes out when, of every media type (#596); both days are YYYY-MM-DD and included.
   // Requests for titles that are not in the library (#343, #344).
   requests: ({ scope, status, library, limit, offset = 0 }: MediaRequestListQuery) => {

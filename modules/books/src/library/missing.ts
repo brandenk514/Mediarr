@@ -20,9 +20,7 @@ export function trackedBooks(): SQL {
  * The missing-book rule the sweep uses (#510's books rule): tracked and no
  * edition has a file — the has-file rule (#638) inverted, lifted to the
  * edition level because the books library's files live on the editions
- * (#175). #26's posture rides inside the rule: media-item-linked editions
- * are managed by the sync/attribution flow, never auto-searched. Exported
- * without the sweep's search cooldown so the statistics overview (#261)
+ * (#175). Exported without the sweep's search cooldown so the statistics overview (#261)
  * counts with it. The db builds the edition-level EXISTS subquery the rule
  * needs.
  */

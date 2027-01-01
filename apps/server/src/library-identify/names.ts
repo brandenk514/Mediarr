@@ -1,7 +1,7 @@
 /**
  * Provider ids in folder and file names (M25, issue #640 — shared with
- * #641 to #643, which the issue builds on the same rules): the tags Plex,
- * Jellyfin and Emby write into library names,
+ * #641 to #643, which the issue builds on the same rules): the tags that
+ * libraries have in their names,
  *
  *   {tmdb-603}   [tmdbid-603]   [tmdbid=603]
  *   {imdb-tt0133093}   [imdbid-tt0133093]   [imdbid=tt0133093]

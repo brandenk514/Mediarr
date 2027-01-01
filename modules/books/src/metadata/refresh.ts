@@ -279,8 +279,7 @@ export async function runBooksMetadataRefresh(
         }
       } catch (error) {
         // One title's provider failure never aborts the sweep — the same
-        // isolation pattern as the music and movie refreshes and the
-        // library-sync jobs. Anything that isn't a provider failure is a
+        // isolation pattern as the music and movie refreshes. Anything that isn't a provider failure is a
         // bug; fail loudly.
         if (error instanceof BooksMetadataError) {
           if (isEdition) {

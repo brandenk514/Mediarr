@@ -14,10 +14,9 @@ import { createTitleStore, type VideoRow } from '../titles/store.js';
 /**
  * The titles added last, per module (#587, reworked by #638).
  *
- * "Added" is the media server's date of the newest thing in a title, copied
- * onto the module's own rows at link time (#638), so a new episode brings its
- * series to the front. A title the media server has not picked up yet counts
- * from when Mediarr first saw it, as in the statistics (#510). Titles without
+ * "Added" is when the file of the newest thing in a title was found or
+ * imported (#638), so a new episode brings its series to the front. A title
+ * without that date counts from when Mediarr first saw it, as in the statistics (#510). Titles without
  * a file are not in the library and are left out.
  *
  * Home is opened all the time, so none of this may read a whole library. The

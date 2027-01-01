@@ -143,7 +143,7 @@ export interface TvSeriesRefreshCounts {
  * the stale-provider purge (#359). The one implementation the refresh
  * sweep and the add_series MCP tool (M16 slice D1, issue #218) share —
  * the add flow seeds a brand-new series through exactly this path, so an
- * added series gets the same episode tracking as a synced one: provider
+ * added series gets the same episode tracking as any other: provider
  * rows marked providerCreated (#131), specials unmonitored (#297).
  *
  * Returns null when the provider no longer knows the series. Provider
@@ -329,7 +329,7 @@ export async function runTvMetadataRefresh(
       summary.seriesRefreshed += 1;
     } catch (error) {
       // One series' provider failure never aborts the sweep — same isolation
-      // pattern as the library-sync and health jobs. Anything that isn't a
+      // pattern as the health jobs. Anything that isn't a
       // provider failure is a bug and fails the job loudly.
       if (error instanceof TvMetadataError) {
         summary.seriesFailed += 1;

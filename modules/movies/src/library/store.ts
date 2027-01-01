@@ -46,14 +46,6 @@ export interface MovieLibraryRow {
   path: string | null;
   /** Quality profile (issue #37); null → the default profile. */
   qualityProfileId: string | null;
-  mediaItemId: string | null;
-  /**
-   * The linked media item's synced backdrop key (#586 review): gates the
-   * proxy backdrop URLs — a linked item without one answers null instead of
-   * a URL the web only learns is broken from a failed picture. Null when
-   * the movie has no linked item or the item reports no backdrop.
-   */
-  mediaItemBackdropKey: string | null;
   /** The pictures from the movie's folder (#644), for what TMDB has none of. */
   coverVersion: string | null;
   backdropVersion: string | null;
@@ -162,7 +154,7 @@ const posterOf = (row: Pick<MovieLibraryRow, 'id' | 'posterUrl' | 'coverVersion'
 const backdropsOf = (
   row: Pick<
     MovieLibraryRow,
-    'id' | 'backdropPath' | 'mediaItemId' | 'mediaItemBackdropKey' | 'backdropVersion'
+    'id' | 'backdropPath' | 'backdropVersion'
   >,
 ) => backdropUrlsFor({ ...row, own: { kind: 'movie', id: row.id, version: row.backdropVersion } });
 
@@ -174,9 +166,8 @@ export function toMovieDto(row: MovieLibraryRow): MovieDto {
     sortTitle: row.sortTitle,
     overview: row.overview,
     posterUrl: posterOf(row),
-    // Wide artwork (#586): TMDB path when stored, the media-server
-    // backdrop through the proxy when the linked item has one recorded,
-    // null when there is neither.
+    // Wide artwork (#586): the TMDB path when stored, or the picture from
+    // the movie's folder (#644), null when there is neither.
     ...backdropsOf(row),
     year: row.year,
     // Release dates (#519): the stored country dates plus the rule's
@@ -188,7 +179,6 @@ export function toMovieDto(row: MovieLibraryRow): MovieDto {
     monitored: row.monitored,
     path: row.path,
     qualityProfileId: row.qualityProfileId,
-    mediaItemId: row.mediaItemId,
     filePath: row.filePath,
     quality: parseMovieFileQualityOrNull(row.quality),
     createdAt: row.createdAt.toISOString(),
@@ -255,7 +245,6 @@ const MOVIE_COLUMNS = {
   monitored: schema.movies.monitored,
   path: schema.movies.path,
   qualityProfileId: schema.movies.qualityProfileId,
-  mediaItemId: schema.movies.mediaItemId,
   filePath: schema.movies.filePath,
   quality: schema.movies.quality,
   createdAt: schema.movies.createdAt,
@@ -294,9 +283,8 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
     async listMissingMovies(query = {}) {
       return onPage(
         db
-          .select({ ...MOVIE_COLUMNS, mediaItemBackdropKey: schema.mediaItems.backdropKey })
+          .select(MOVIE_COLUMNS)
           .from(schema.movies)
-          .leftJoin(schema.mediaItems, eq(schema.movies.mediaItemId, schema.mediaItems.id))
           .where(isMissing(query.q))
           .orderBy(...MOVIE_ORDER)
           .$dynamic(),
@@ -310,9 +298,8 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
 
     async listMoviesWithFile(q) {
       return db
-        .select({ ...MOVIE_COLUMNS, mediaItemBackdropKey: schema.mediaItems.backdropKey })
+        .select(MOVIE_COLUMNS)
         .from(schema.movies)
-        .leftJoin(schema.mediaItems, eq(schema.movies.mediaItemId, schema.mediaItems.id))
         .where(
           and(
             eq(schema.movies.monitored, true),
@@ -334,7 +321,6 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
           .select({
             ...MOVIE_COLUMNS,
             qualityProfileName: schema.qualityProfiles.name,
-            mediaItemBackdropKey: schema.mediaItems.backdropKey,
           })
           .from(schema.movies)
           // The shared profile table (#205): the join also pins the module,
@@ -346,9 +332,6 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
               eq(schema.qualityProfiles.module, 'movies'),
             ),
           )
-          // The linked item's backdrop key gates the proxy URLs (#586
-          // review); the left join keeps unlinked movies at a null key.
-          .leftJoin(schema.mediaItems, eq(schema.movies.mediaItemId, schema.mediaItems.id))
           .where(containsText(query.q, schema.movies.title))
           .orderBy(...MOVIE_ORDER)
           .$dynamic(),
@@ -368,7 +351,6 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
           collectionId: schema.movieCollections.id,
           collectionName: schema.movieCollections.name,
           collectionMonitored: schema.movieCollections.monitored,
-          mediaItemBackdropKey: schema.mediaItems.backdropKey,
         })
         .from(schema.movies)
         .leftJoin(
@@ -382,8 +364,6 @@ export function createMovieLibraryStore(db: MediarrDb): MovieLibraryStore {
           schema.movieCollections,
           eq(schema.movies.collectionId, schema.movieCollections.id),
         )
-        // The linked item's backdrop key gates the proxy URLs (#586 review).
-        .leftJoin(schema.mediaItems, eq(schema.movies.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.movies.id, id))
         .limit(1);
       return row ?? null;
