@@ -7,7 +7,7 @@ on top, and tells you what aired, what is missing, and what to look for.
 ## What you need
 
 - A **media folder** with your TV series
-  ([getting started](/getting-started)).
+  ([folders and file names](/media-folders#tv)).
 - **`TMDB_API_KEY`** for metadata (search, series details, episode lists,
   the daily refresh). Without it, metadata routes answer
   `provider_not_configured` — everything else keeps working.
@@ -146,5 +146,5 @@ follow the [settings architecture](/architecture#settings-architecture)).
 - **TMDB only** for now — TVDB can be added behind the same provider
   interface later.
 - Files already in your library are never renamed.
-- Import attributes from library metadata and filenames — it does not open
-  episode files.
+- The quality of a file comes from its name, such as `1080p WEB-DL`. Without both a
+  resolution and a source in the name, the file has no quality.

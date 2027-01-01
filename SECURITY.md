@@ -43,6 +43,9 @@ address on their GitHub profile instead, and say that it is a security report.
   run behind a reverse proxy with TLS on a trusted network. The session cookie
   is `Secure` by default; `ALLOW_INSECURE_HTTP=true` turns that off for home
   networks without a certificate, and is off unless someone sets it.
+- **Media files and downloads are untrusted input.** The server reads their names, tags
+  and contents, and runs ffprobe and ffmpeg on them. Reports about a file that makes
+  Mediarr read outside the media folders, run something or stop working are welcome.
 - Request access logs redact the `cookie` and `authorization` headers, so
   session tokens never reach `docker logs` or a log aggregator. Tokens logged
   by deployments updated before this fix expire with the session TTL (7 days).

@@ -7,7 +7,7 @@ artist → album → track database on top, with metadata from MusicBrainz.
 ## What you need
 
 - A **media folder** with your music
-  ([getting started](/getting-started)).
+  ([folders and file names](/media-folders#music)).
 - **No API key** — MusicBrainz is anonymous, so music metadata works out of
   the box. Mediarr self-throttles to MusicBrainz's rate limit (~1 request/s)
   and sends the required descriptive User-Agent; album covers come from
@@ -112,7 +112,7 @@ let a page change the volume.
 | `/music/albums/:id` | Album in a pop-up: listening, tracks by disc; Manage tab with files, release search and grabs |
 | `/settings/music` | Quality profiles (per artist) and file names |
 
-Reads are available to any signed-in user; imports, regrade, grabs, naming,
+Reads are available to any signed-in user; regrade, grabs, naming,
 monitored toggles, and profile assignment are **admin-only** (the music
 settings tab and artist/album pages — module settings follow the
 [settings architecture](/architecture#settings-architecture)).

@@ -402,7 +402,8 @@ themselves are on `/api/v1/modules/discover`.
 
 ## Library scanner
 
-The library comes from your media folders (#636). A scanner lists the media files of each root folder in
+The library comes from your media folders (#636). Which names are recognised is in
+[folders and file names](/media-folders). A scanner lists the media files of each root folder in
 `library_files`. In the interface a root folder is a "media folder". A scan
 starts when a folder is added, on the schedule, when files change on the disk,
 and from **Settings → Infrastructure**, which sends `POST /api/v1/library-scans`
@@ -577,7 +578,7 @@ passes through three steps:
    its clients for finished torrents.
 3. **Import.** Mediarr hardlinks the media files into the module's root
    folder (or moves them, if you choose that mode), named with the module's
-   naming format. It then asks for a library sync, so the item gets its file.
+   naming format, and links them to the item at once.
 
 **Auto-search** runs every 15 minutes for each module. It searches up to 10
 missing, monitored items per run and waits at least six hours before it

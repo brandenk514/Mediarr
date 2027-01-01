@@ -23,6 +23,8 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Getting started', link: '/getting-started' },
+          { text: 'Folders and file names', link: '/media-folders' },
+          { text: 'Moving from Plex or Jellyfin', link: '/moving-from-plex-or-jellyfin' },
           { text: 'Tour of the interface', link: '/interface' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'Library statistics', link: '/statistics' },
@@ -54,6 +56,8 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Getting started', link: '/getting-started' },
+          { text: 'Folders and file names', link: '/media-folders' },
+          { text: 'Moving from Plex or Jellyfin', link: '/moving-from-plex-or-jellyfin' },
           { text: 'Tour of the interface', link: '/interface' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'Library statistics', link: '/statistics' },
