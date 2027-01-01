@@ -11,6 +11,95 @@ Semantic versioning (semver) is `MAJOR.MINOR.PATCH`:
 - **MAJOR** (`1.1.0` → `2.0.0`): something breaks, and you need to read the
   notes before upgrading.
 
+## Release cycle
+
+Every version goes through up to three stages. The name says what to expect:
+
+| Stage | Tag | What goes in | Who it is for |
+|---|---|---|---|
+| Beta | `v0.12.0-beta.1` | New features are still going in | Anyone who wants to try them and can live with changes |
+| Release candidate | `v0.12.0-rc.1` | Only fixes; the features are finished | Anyone who wants to help test the next stable version |
+| Stable | `v0.12.0` | Nothing new since the last candidate | Everyone |
+
+**Beta.** Release one whenever there is something worth trying, about once a
+week, and always after a risky change, such as one to the database or to
+existing libraries. Unfinished features stay hidden. A version can skip its
+betas when everything planned for it is already done.
+
+**Release candidate.** Release `rc.1` when the version's milestone is done. It
+runs on a real install, with a real library, for about a week. Every fix in that
+week means a new candidate (`rc.2`, `rc.3`); only a big fix restarts the week.
+
+**Stable.** When the week ends without a serious bug, release the last candidate
+again under the final version number, with no other changes.
+
+**Urgent fixes** to a stable version come out right away as `v0.12.1`, `v0.12.2`
+and so on, without a beta or candidate. Only the newest stable version gets
+them: a fix released for an older one would move `latest` back to it.
+
+### What each release publishes
+
+The release workflow goes by the tag: one with a `-` in it is a pre-release.
+
+| | Beta and candidate | Stable |
+|---|---|---|
+| Image tags | Only its own, such as `0.12.0-rc.1` | Its own, such as `0.12.0`, and `latest` |
+| GitHub Release | Marked as a pre-release | Shown as "Latest" |
+| [Documentation site](https://brandenk514.github.io/Mediarr/) | Replaced by this version's | Replaced by this version's |
+
+So an install that follows `latest` never gets a beta or candidate. To try one,
+set `MEDIARR_VERSION` in `.env` to its image tag and take a backup first.
+
+Going back to an older version needs [a restore](#upgrades--rollbacks), also from
+a beta of the next version to a fix for the current one. An install that tests a
+candidate should therefore not take a beta of the next version in the same week.
+
+### Branches
+
+- Betas are tagged on `main`.
+- `rc.1` starts the version's own branch, such as `release/v0.12`. All its
+  candidates, the stable version and its urgent fixes are tagged there, so new
+  features can keep going into `main`.
+- CI runs on `main` and on `release/*` branches. The release workflow refuses a
+  tag whose commit is on neither `main` nor the release branch of that same
+  version, or whose checks are not all green.
+- A fix goes into `main` first, then into the release branch: a pull request
+  with `git cherry-pick -x -m 1 <merge commit>` (without `-m 1` if it was
+  squashed). Fix it only on the release branch if `main` no longer has the code.
+- **Keep database migrations off the release branch.** The migrator applies only
+  migrations that are newer than the last one it ran. If a release branch gets a
+  migration that is newer than one already on `main`, upgrading from that
+  release silently skips the one from `main`. If a fix can't do without a
+  migration and `main` has new ones, start the next candidate from `main`.
+
+### Making a release
+
+1. **For `rc.1` only:** create the branch from the commit on `main` that is to be
+   released, for example `git push origin <commit>:refs/heads/release/v0.12`.
+2. Open a pull request titled `chore: release v0.12.0-rc.1` that sets the version
+   in `package.json`, `apps/server/package.json` and `package-lock.json`. A beta's
+   goes into `main`, any other into the release branch. Merge it once it is green.
+3. Write the release notes: what is new, what to do before upgrading, and known
+   limits. A stable version's notes cover everything since the last stable one,
+   not only since the last candidate.
+4. Tag the merge commit and push the tag:
+
+   ```bash
+   git tag -a v0.12.0-rc.1 <merge commit> -m v0.12.0-rc.1
+   git push origin v0.12.0-rc.1
+   ```
+
+5. **Merge nothing else into that branch until the release run's `gate` job has
+   passed.** A newer merge cancels the CI run of the tagged commit, and the gate
+   then refuses the release.
+6. When the run is done, put the notes above the list of pull requests that the
+   workflow wrote into the GitHub Release.
+
+If a release fails because of the workflow itself, re-running it does not pick up
+a later fix: a re-run uses the workflow as it was at the tag. Release the next
+number instead. To try the workflow without releasing anything, start it by hand
+on the branch; that publishes only `dryrun-*` images.
+
 ## Stability contract
 
 The semver rules above only mean something if "breaks" is defined. This is
