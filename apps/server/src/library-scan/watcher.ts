@@ -80,8 +80,8 @@ export type DirectoryWatchFactory = (
  * and every module without a rule, keeps the changed folder itself: a season
  * folder is not one unit, its episodes are found one folder at a time.
  *
- * No module passes a rule yet — the hook is here, and #406 brings the first
- * rule (#647 review).
+ * Audiobooks passes the first rule (#406): a change below a disc folder
+ * scans the book the discs are part of.
  */
 export type ScanUnitRule = (folder: string) => string;
 

@@ -43,6 +43,7 @@ import {
   runBookRegrade,
   runBooksImport,
 } from '@mediarr/module-books';
+import { audiobookScanUnit } from '@mediarr/module-audiobooks';
 import { createDiscoverModule, createWorkCatalogs } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
@@ -1015,6 +1016,10 @@ async function main(): Promise<void> {
     rootFolders: rootFolderStore,
     trigger: libraryScans.trigger,
     logger,
+    // An audiobook's folders belong together: any change below a book scans
+    // the book, the way its grouping treats the discs (#406 — the first
+    // scan-unit rule, on #647's hook).
+    scanUnits: { audiobooks: audiobookScanUnit },
   });
   const syncLibraryScanSettings = async (settings: LibraryScanSettings): Promise<void> => {
     // The scheduler is answered for — a Redis failure here is the caller's
