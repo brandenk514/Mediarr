@@ -374,12 +374,20 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
     expect((await sending(anna)).sends[0]).toMatchObject(unconfirmed);
   });
 
-  it('sends it later when Mediarr is stopped before the end', async () => {
+  it.each([
+    ['takes its time', false],
+    ['fails late', true],
+  ])('sends it later when Mediarr is stopped before the end and the database %s', async (_, fails) => {
     const { id } = await addOwn(anna, 'anna@example.com');
     const stop = new AbortController();
+    // Once the mail server waits for the book, and the end of it was read ahead.
+    const reached = new Set<'server' | 'end'>();
+    const reach = (what: 'server' | 'end') => {
+      if (reached.add(what).size === 2) setTimeout(() => stop.abort());
+    };
     const silent = await startScriptedServer((line) => {
       if (line !== 'DATA') return friendlyAnswer(line);
-      setTimeout(() => stop.abort());
+      reach('server');
       return null;
     });
     try {
@@ -390,7 +398,9 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
       const store: typeof sender.store = {
         ...sender.store,
         async handOver(sendId) {
+          reach('end');
           await new Promise((resolve) => setTimeout(resolve, 100));
+          if (fails) throw new Error('no database');
           await sender.store.handOver(sendId);
         },
       };

@@ -418,7 +418,8 @@ export function createConversions({
       const { card } = current;
       if (card === null) return false;
       const reason = current.reason() ?? 'failed';
-      const canStillWrite = card.reads && current.cannotRead();
+      // Beginning again would take away what the player has parts of already.
+      const canStillWrite = segments.length === 0 && card.reads && current.cannotRead();
       if (canStillWrite) {
         withoutAv1.add(card.hardware);
       } else if (segments.length > 0) {

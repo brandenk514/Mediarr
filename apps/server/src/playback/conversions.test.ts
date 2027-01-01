@@ -22,6 +22,10 @@ import { pgsSubtitles } from './test-subtitles.js';
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+/** Homebrew's ffmpeg, for one, knows nothing of NVIDIA's cards. */
+const knowsNvidia =
+  hasFfmpeg &&
+  spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout.includes('h264_nvenc');
 /** Homebrew's ffmpeg comes without this filter. CI has to have it, as the server image does. */
 const convertsColors =
   process.env.CI !== undefined ||
@@ -474,6 +478,28 @@ process.exit(status ?? 1);
       expect(conversions.hardwareStatus().lastFallback).toBeNull();
     });
 
+    it('keeps what the player has when the card stops reading AV1 in the middle', async () => {
+      const command = await withCard(
+        `args.splice(args.indexOf('-map_metadata'), 0, '-t', '12');
+        process.on('exit', () => {
+          console.error("[av1 @ 0x55] Your platform doesn't support hardware accelerated AV1 decoding.");
+          process.exitCode = 1;
+        });`,
+      );
+      const conversions = create({}, command);
+      const wanted = await request('dolby.mkv', 180);
+      wanted.plan.picture!.track.codec = 'av1';
+      const first = await conversions.start(wanted);
+      await vi.waitFor(() => expect(conversions.hardwareStatus().lastFallback).not.toBeNull(), 10_000);
+      const names = segmentsOf((await first.playlist(signal))!);
+      expect(names).toHaveLength(3);
+      for (const name of names) expect(await contentOf(first, name)).not.toBeNull();
+      await expect(first.playlist(signal)).rejects.toMatchObject({ code: 'conversion_failed' });
+      // When the player asks anew, the processor does all of it.
+      await whole(await conversions.start(wanted));
+      expect(await usedBy(command)).toEqual(['card', 'processor']);
+    });
+
     it('leaves nothing behind when it is stopped while it falls back', async () => {
       const command = await withCard(says('Cannot load libcuda.so.1'));
       const conversions = create({}, command);
@@ -519,10 +545,12 @@ process.exit(status ?? 1);
       });
     });
 
-    it('the real ffmpeg of this computer says that there is no card', async () => {
+    it.runIf(knowsNvidia)('the real ffmpeg of this computer says that there is no card', async () => {
       const result = await create().testHardware('nvidia');
-      // Unless there is one.
-      if (result?.ok !== true) expect(result).toEqual({ ok: false, reason: 'no_access' });
+      // Unless there is one. The driver can be there without a card.
+      if (result?.ok !== true) {
+        expect(result).toEqual({ ok: false, reason: expect.stringMatching(/^no_(access|card)$/) });
+      }
     });
   });
 

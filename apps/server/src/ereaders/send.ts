@@ -106,11 +106,13 @@ export function createBookSender({ store, email, access, logger, signal }: BookS
       );
       return null;
     } catch (error) {
+      // If that could not be stored, the mail server did not get the end, and is
+      // not to blame. What fails from here on did not end the sending.
+      const cause = notStored ?? error;
       // Nothing may say that it was handed over after it was taken back.
       handing.isOver = true;
       await handing.last;
-      // The mail server did not get the end, and is not to blame.
-      throw notStored ?? error;
+      throw cause;
     } finally {
       // Waits for its turn, and for a drive that is offline, so not awaited.
       open?.close().catch(() => undefined);
