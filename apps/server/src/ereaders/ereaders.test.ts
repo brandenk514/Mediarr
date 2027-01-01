@@ -386,10 +386,19 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
       await useMailServer(silent.port);
       await send(anna, 'Book.EPUB', id);
       // Also on the last try: it did not fail.
+      // The database takes its time to store that the mail server may have it.
+      const store: typeof sender.store = {
+        ...sender.store,
+        async handOver(sendId) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await sender.store.handOver(sendId);
+        },
+      };
       await expect(
-        createBookSender({ ...sender, signal: stop.signal })(queued[0]!, true),
+        createBookSender({ ...sender, store, signal: stop.signal })(queued[0]!, true),
       ).rejects.toBeInstanceOf(SendStopped);
       expect((await sending(anna)).sends[0]!.status).toBe('sending');
+      await new Promise((resolve) => setTimeout(resolve, 200));
       await useMailServer(mail.port);
       await run(queued[0]!, true);
       expect(mail.messages).toHaveLength(1);

@@ -71,13 +71,15 @@ export function createBookSender({ store, email, access, logger, signal }: BookS
 
     let open: OpenMediaFile | null = null;
     let notStored: unknown = null;
+    // The file is read ahead, so its end can be reached while the sending fails.
+    const handing = { isOver: false, last: Promise.resolve() };
     const handOver = async () => {
-      try {
-        await store.handOver(sendId);
-      } catch (error) {
+      if (handing.isOver) throw new SendStopped();
+      const storing = store.handOver(sendId);
+      handing.last = storing.catch((error: unknown) => {
         notStored = error;
-        throw error;
-      }
+      });
+      await storing;
     };
     try {
       open = await access.open(file.storedPath);
@@ -104,6 +106,9 @@ export function createBookSender({ store, email, access, logger, signal }: BookS
       );
       return null;
     } catch (error) {
+      // Nothing may say that it was handed over after it was taken back.
+      handing.isOver = true;
+      await handing.last;
       // The mail server did not get the end, and is not to blame.
       throw notStored ?? error;
     } finally {
