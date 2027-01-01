@@ -25,37 +25,11 @@ import type {
   IndexerHealth,
   IndexerProtocol,
   IndexerTestResult,
-  MediaServerHealth,
-  MediaServerTestResult,
-  MediaServerType,
   MovieNamingFormatParse,
   MusicNamingFormatParse,
   MusicQuality,
   TvQuality,
 } from '@mediarr/shared';
-
-export const TYPE_LABEL: Record<MediaServerType, string> = { plex: 'Plex', jellyfin: 'Jellyfin' };
-
-export function apiErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const code = (error.body as { error?: string } | null)?.error;
-    switch (code) {
-      case 'credential_required':
-        return 'A credential is required: a Plex token, or a Jellyfin API key (or username + password).';
-      case 'invalid_credentials':
-        return 'The media server rejected those credentials.';
-      case 'credential_key_required':
-        return 'Mediarr has no CREDENTIAL_KEY configured, so credentials cannot be stored.';
-      case 'credential_exchange_failed':
-        return 'Could not reach the media server to complete sign-in.';
-      case 'invalid_request':
-        return 'Check the name and URL — the URL must be a plain http(s) address.';
-      default:
-        return `Request failed (HTTP ${error.status}).`;
-    }
-  }
-  return 'Something went wrong.';
-}
 
 function probeMessageText(message: string | undefined): string {
   switch (message) {
@@ -72,26 +46,6 @@ function probeMessageText(message: string | undefined): string {
       return message?.startsWith('unexpected_status_')
         ? `The server returned HTTP ${message.replace('unexpected_status_', '')}.`
         : 'Connection failed.';
-  }
-}
-
-/** Static sync reason codes that probeMessageText does not already cover. */
-export function syncErrorText(code: string | null): string {
-  switch (code) {
-    case 'credential_required':
-      return 'The media server has no stored credential.';
-    case 'credential_key_required':
-      return 'Mediarr has no CREDENTIAL_KEY configured, so credentials cannot be read.';
-    case 'malformed_payload':
-      return 'The media server returned an unexpected payload.';
-    case 'empty_listing':
-      return 'The media server listed this library as empty, so its items were kept. Check that its drive is mounted.';
-    case 'not_found':
-      return 'The library or its media server no longer exists.';
-    case 'internal_error':
-      return 'Internal error — check the server logs.';
-    default:
-      return probeMessageText(code ?? undefined);
   }
 }
 
@@ -137,25 +91,6 @@ export function apiTokenErrorText(error: unknown): string {
   return 'Something went wrong.';
 }
 
-export function testResultText(result: MediaServerTestResult): string {
-  if (result.ok) {
-    const detail = [result.serverName, result.version].filter((part) => part !== undefined).join(' · ');
-    return detail.length > 0 ? `Connected — ${detail}` : 'Connected';
-  }
-  return probeMessageText(result.message);
-}
-
-export function healthText(health: MediaServerHealth): string {
-  if (!health.ok) {
-    return `Unhealthy — ${probeMessageText(health.message)}`;
-  }
-  const detail = [health.serverName, health.version].filter((part) => part !== undefined).join(' · ');
-  const when = new Date(health.checkedAt).toLocaleString();
-  return detail.length > 0
-    ? `Healthy — ${detail} · checked ${when}`
-    : `Healthy · checked ${when}`;
-}
-
 export const INDEXER_PROTOCOL_LABEL: Record<IndexerProtocol, string> = {
   torznab: 'Torznab',
   newznab: 'Newznab',
@@ -165,7 +100,7 @@ export const INDEXER_PROTOCOL_LABEL: Record<IndexerProtocol, string> = {
 
 /**
  * Maps the indexer probe codes (issue #79) to user-facing text. The shared
- * network codes delegate to the media-server probe mapper.
+ * network codes delegate to the shared probe mapper.
  */
 export function indexerProbeMessageText(message: string | undefined): string {
   switch (message) {
@@ -293,7 +228,7 @@ export const DOWNLOAD_CLIENT_TYPE_LABEL: Record<DownloadClientType, string> = {
 
 /**
  * Maps the download-client probe codes (#30/#31) to user-facing text. The
- * shared network codes delegate to the media-server probe mapper; rpc_error
+ * shared network codes delegate to the shared probe mapper; rpc_error
  * means the client answered but rejected the request.
  */
 export function downloadClientProbeMessageText(message: string | undefined): string {
@@ -677,20 +612,6 @@ export function bookQualityProfileErrorText(error: unknown): string {
   return 'Something went wrong.';
 }
 
-/** Maps the filename-attribution API codes (issue #120). */
-export function filenameAttributionErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const code = (error.body as { error?: string } | null)?.error;
-    switch (code) {
-      case 'invalid_request':
-        return 'The setting must be a boolean — try toggling again.';
-      default:
-        return `Request failed (HTTP ${error.status}).`;
-    }
-  }
-  return 'Something went wrong.';
-}
-
 /** Catalog identity for a quality pair — the allow-list editor's dedupe key. */
 export function qualityKey(quality: TvQuality): string {
   return `${quality.resolution}:${quality.source}`;
@@ -797,10 +718,3 @@ export function bookMoveQuality(
   next.splice(target, 0, moved);
   return next;
 }
-
-// The old look, for the Plex and Jellyfin sections until #648 removes them.
-export const inputClass =
-  'w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-indigo-500';
-export const labelClass = 'mb-1 block text-sm font-medium text-zinc-300';
-export const secondaryButtonClass =
-  'rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50';

@@ -101,7 +101,7 @@ are available to any signed-in user's token:
 | `get_missing` | Monitored TV episodes that are past their air date and still missing a file. |
 | `search_metadata` | The metadata provider search of a module — TMDB for TV and movies, MusicBrainz for artists, OpenLibrary for authors and books. |
 | `search_releases` | Indexer releases for a module. Download links are left out because they can carry indexer credentials; each hit carries a `releaseHandle` that `grab_release` consumes. |
-| `get_library_stats` | Library statistics — the cross-module overview by default, or one module's stat set when `module` names it. The overview's libraries list is admin-only, like the REST route. For TV, the per-series list is paged with `limit` and `offset`. |
+| `get_library_stats` | Library statistics — the cross-module overview by default, or one module's stat set when `module` names it. For TV, the per-series list is paged with `limit` and `offset`. |
 
 The tools below are **admin-only** — the token's user must be an admin:
 
@@ -116,7 +116,6 @@ The tools below are **admin-only** — the token's user must be an admin:
 | `set_monitored` | Set or clear an entity's monitored flag — the toggle the library pages use. |
 | `assign_quality_profile` | Assign a quality profile; clearing it resets the entity to its module's default. |
 | `list_quality_profiles` | List a module's quality profiles — ids, names, defaults, and accepted qualities. |
-| `trigger_import` | Queue a module's library import. |
 | `trigger_metadata_refresh` | Queue a metadata-refresh sweep (TV and movies). |
 | `trigger_regrade` | Queue a re-grade sweep of the tracked files. |
 | `grab_release` | Push a `search_releases` hit into the module's download client. |

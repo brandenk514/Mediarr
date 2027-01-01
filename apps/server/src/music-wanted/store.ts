@@ -30,13 +30,9 @@ export interface MusicWantedRow {
 export interface MusicWantedStore extends WantedGetStore<MusicWantedRow> {
   /**
    * Incomplete albums eligible for a search: monitored (artist AND album,
-   * like TV's series and episode, #297), not matched to a
-   * synced media-server item — the same missing definition the movie
-   * sweep uses (#26's posture: media-item-linked rows are managed by the
-   * sync/attribution flow, never auto-searched) — and carrying at least
-   * one track without a file, or no tracks at all (a synced container
-   * without track items is missing too). Album rows arrive with their
-   * tracks when import and sync create them together, and file-less when
+   * like TV's series and episode, #297), and carrying at least
+   * one track without a file, or no tracks at all. Album rows arrive with
+   * their tracks when a scan or an import creates them, and file-less when
    * the MCP add flow seeds them (#219), so a file-less track — or a
    * track-less album — IS the missing state; a complete album is never
    * re-searched —

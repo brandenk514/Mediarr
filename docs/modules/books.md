@@ -7,16 +7,7 @@ author → book → edition database on top, with metadata from OpenLibrary.
 ## What you need
 
 - A **media folder** with your books
-  ([getting started](/getting-started)). An older install can have a synced
-  Jellyfin library until it
-  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
-
-::: warning Plex cannot map book libraries
-This is only about installs that still use a media server.
-The content-type mapping has no Plex books entry: a books library synced
-through Plex is kept for display but never walked or imported. Books
-tracking requires Jellyfin (with its books plugin).
-:::
+  ([getting started](/getting-started)).
 - **No API key** — OpenLibrary is anonymous, so book metadata works out of
   the box. Mediarr self-throttles (~1 request/s) and sends the required
   descriptive User-Agent; covers come from your folders and EPUBs, or
@@ -83,33 +74,17 @@ configured indexers. For a book, admins can **grab** a result, which sends it to
 download client, and see the grab history in the Manage tab.
 
 Monitored books without a file, by a monitored author, are also searched
-for **automatically**, unless the book is already matched to an item in your media server. Better
+for **automatically**. Better
 versions are not: press **Upgrade** for those. See
 [Downloads](/architecture#downloads) for how auto-search and import work.
 
-## Library import
+## How files are matched
 
-Admins trigger an **import** job that walks the synced media-server items
-from your book libraries and attributes them:
-
-1. The **Jellyfin books plugin's edition ISBN** when present — an ISBN that
-   resolves to exactly one tracked book wins (ASINs and Google Books ids are
-   different identifier systems, never conflated with an ISBN),
-2. otherwise path/filename parsing — patterns like `<author> - <title>` and
-   `<author>/<book dir> (<year))/`,
-3. otherwise an exact (author, title) match with a year tie-break (a
-   surviving tie is reported `ambiguous_title`, never guessed),
-4. otherwise new tracked authors/books/editions.
-
-::: info No file reading
-The library import from a media server never opens EPUB or PDF files; a scan of
-your media folders does. In the import, an edition's format and quality
-grade come from the file extension and filename, and stay null when they
-cannot be parsed rather than being guessed.
-:::
-
-Items that cannot be attributed are reported with static reason codes
-(`no_file`, `no_author`, `ambiguous_title`).
+A scan of your media folders lists the files, and Mediarr finds out which book each
+one is, from its ISBN, the title and author inside an EPUB or PDF file, or the names
+of the file and its folder. A file that fits more than one title is never guessed:
+it waits under [unmatched files](/architecture#unmatched-files) until you say what
+it is.
 
 ## UI surface
 
@@ -127,9 +102,6 @@ settings tab and author/book pages — module settings follow the
 
 ## Limits worth knowing
 
-- Book-library syncing requires **Jellyfin** (Plex has no books mapping).
 - A book cannot be given another match by hand, only its files: **Wrong title** in the
   Manage tab moves them to another book.
-- The library import from a media server does not open EPUB or PDF files. A scan of
-  your media folders does.
 - Files already in your library are never renamed.

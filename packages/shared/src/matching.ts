@@ -91,17 +91,3 @@ export function foldTitle(title: string): string {
     .replaceAll(/[^\p{L}\p{M}\p{N}][^\p{L}\p{N}]*/gu, ' ')
     .trim();
 }
-
-/** The title that a person chose for a file (#645). */
-export interface ChosenTitle {
-  titleId: string;
-  /** The episode, when a person said that too. */
-  episode: { season: number; episode: number } | null;
-}
-
-/**
- * Looks up the chosen title of a file by the path that a media server reports;
- * null for none. The imports ask it first: what a person chose wins over what
- * the media server takes the file for, or the next sync would undo it.
- */
-export type ChosenTitleOf = (filePath: string) => ChosenTitle | null;

@@ -1,4 +1,4 @@
-import { and, eq, exists, isNull, not, notExists, or, type SQL } from 'drizzle-orm';
+import { and, eq, exists, not, notExists, or, type SQL } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { trackHasFile } from './has-file.js';
 
@@ -17,11 +17,8 @@ export function trackedAlbums(): SQL {
 }
 
 /**
- * The missing-album rule the sweep uses (#510's music rule): tracked, not
- * matched to a synced media-server item — #26's posture: media-item-linked
- * rows are managed by the sync/attribution flow, never auto-searched — and
- * carrying at least one track without a file, or no tracks at all (a synced
- * container without track items is missing too; #161). "Without a file" is
+ * The missing-album rule the sweep uses (#510's music rule): tracked, and
+ * carrying at least one track without a file, or no tracks at all (#161). "Without a file" is
  * the track's has-file rule (#638) inverted, so a track whose library file
  * the scanner marked gone counts as without one (#639 review): a deleted
  * album is wanted again, and a file that comes back clears the mark itself.
@@ -38,18 +35,15 @@ export function missingAlbums(db: MediarrDb): SQL {
 export function albumLacksFiles(db: MediarrDb): SQL {
   const albums = schema.musicAlbums;
   const tracks = schema.musicTracks;
-  return and(
-    isNull(albums.mediaItemId),
-    or(
-      notExists(
-        db.select({ trackId: tracks.id }).from(tracks).where(eq(tracks.albumId, albums.id)),
-      ),
-      exists(
-        db
-          .select({ trackId: tracks.id })
-          .from(tracks)
-          .where(and(eq(tracks.albumId, albums.id), not(trackHasFile()))),
-      ),
+  return or(
+    notExists(
+      db.select({ trackId: tracks.id }).from(tracks).where(eq(tracks.albumId, albums.id)),
+    ),
+    exists(
+      db
+        .select({ trackId: tracks.id })
+        .from(tracks)
+        .where(and(eq(tracks.albumId, albums.id), not(trackHasFile()))),
     ),
   ) as SQL;
 }

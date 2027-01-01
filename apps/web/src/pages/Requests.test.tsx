@@ -231,7 +231,7 @@ beforeEach(() => {
   vi.mocked(api.seriesProgress).mockRejectedValue(refusal(404, 'not_found'));
   vi.mocked(api.movieLibraryDetail).mockImplementation(async (id) => ({
     ...inLibrary, id, year: 1927, filePath: null, released: true, quality: null, sortTitle: null,
-    mediaItemId: null, createdAt: '', collectionId: null, collectionName: null, collectionMonitored: null,
+    createdAt: '', collectionId: null, collectionName: null, collectionMonitored: null,
   }) as MovieLibraryDetailDto);
   vi.mocked(api.tvSeriesSummary).mockImplementation(async (id) => ({
     ...inLibrary, id, status: null, network: null, firstAiredAt: null, bestQuality: null,

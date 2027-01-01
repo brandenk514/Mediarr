@@ -26,10 +26,7 @@ export {
 
 export interface BookWantedSearchDeps extends WantedSweepDeps {
   wantedStore: BookWantedStore;
-  grabStore: Pick<
-    DownloadGrabStore,
-    'grabsByGuids' | 'inFlightBookIds' | 'recentlyImportedBookIds'
-  >;
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightBookIds'>;
 }
 
 /**
@@ -50,7 +47,6 @@ export function bookWantedSweep({
     label: 'Books',
     item: 'a book',
     inFlightIds: () => grabStore.inFlightBookIds(),
-    recentlyImportedIds: (since) => grabStore.recentlyImportedBookIds(since),
     listWanted: (_now, cooldownBefore, limit, excludeIds) =>
       wantedStore.listWanted(cooldownBefore, limit, excludeIds),
     id: (book) => book.bookId,

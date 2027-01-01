@@ -77,9 +77,6 @@ function artistRow(overrides: Partial<MusicArtistListRow> = {}): MusicArtistList
     monitored: true,
     path: null,
     qualityProfileId: null,
-    // Artwork decision inputs (issue #172): no link by default.
-    mediaItemId: null,
-    mediaItemThumbKey: null,
     albumCount: 2,
     missingCount: 1,
     createdAt: new Date('2026-12-15T00:00:00.000Z'),
@@ -97,9 +94,6 @@ function albumRow(overrides: Partial<MusicAlbumListRow> = {}): MusicAlbumListRow
     releaseGroupId: GROUP_MBID,
     year: 1963,
     monitored: true,
-    mediaItemId: 'mi-1',
-    // Linked but imageless by default — the link alone emits no artworkUrl.
-    mediaItemThumbKey: null,
     // Albums carry no grade of their own (v1) — the slot stays null.
     quality: null,
     artistName: 'The Beatels',
@@ -120,7 +114,6 @@ function trackRow(overrides: Partial<MusicAlbumTrackRow> = {}): MusicAlbumTrackR
     title: 'Love Me Do',
     durationMs: 124_000,
     isrc: null,
-    mediaItemId: 'mi-2',
     filePath: '/data/media/music/album/01 - Love Me Do.flac',
     quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
     canPlay: true,
@@ -368,15 +361,12 @@ describe('GET /wanted (issue #41)', () => {
           title: 'Love Me Do',
           durationMs: null,
           isrc: null,
-          mediaItemId: 'mi-1',
           filePath: '/data/media/music/album/01 - Love Me Do.mp3',
           quality: { format: 'mp3', bitrateKbps: null, gradedFrom: 'filename' },
           artistQualityProfileId: null,
           artistName: 'The Beatels',
           albumTitle: 'Please Please Me',
-          albumMediaItemId: 'mi-7',
-          albumMediaItemThumbKey: 'tag-album',
-          albumArtworkVersion: null,
+          albumArtworkVersion: 'v7',
         },
       ],
       profiles: [
@@ -406,12 +396,11 @@ describe('GET /wanted (issue #41)', () => {
           title: 'Love Me Do',
           durationMs: null,
           isrc: null,
-          mediaItemId: 'mi-1',
           filePath: '/data/media/music/album/01 - Love Me Do.mp3',
           quality: { format: 'mp3', bitrateKbps: null, gradedFrom: 'filename' },
           artistName: 'The Beatels',
           albumTitle: 'Please Please Me',
-          albumArtworkUrl: '/api/v1/media-servers/items/mi-7/artwork',
+          albumArtworkUrl: '/api/v1/artwork/album/album-1/cover?width=600&v=v7',
           preferredQuality: { format: 'flac' },
         },
       ],
@@ -462,13 +451,13 @@ describe('GET /library (issue #42)', () => {
     });
   });
 
-  it('emits artworkUrl only for rows linked to an item that carries an image (#172)', async () => {
+  it('emits artworkUrl only for rows that have a picture (#172)', async () => {
     const store = fakeLibraryStore({
       getArtistWithAlbums: vi.fn(async () => ({
-        artist: artistRow({ mediaItemId: 'mi-9', mediaItemThumbKey: 'tag-artist' }),
+        artist: artistRow({ artworkVersion: 'v9' }),
         albums: [
-          albumRow({ mediaItemThumbKey: 'tag-album' }),
-          albumRow({ id: 'album-2', mediaItemId: null, mediaItemThumbKey: null }),
+          albumRow({ artworkVersion: 'v1' }),
+          albumRow({ id: 'album-2' }),
         ],
       })),
     });
@@ -484,10 +473,10 @@ describe('GET /library (issue #42)', () => {
       artist: { artworkUrl: string | null };
       albums: Array<{ artworkUrl: string | null }>;
     };
-    expect(body.artist.artworkUrl).toBe('/api/v1/media-servers/items/mi-9/artwork');
-    // Linked WITH a thumb: the album's own link emits its URL…
-    expect(body.albums[0]?.artworkUrl).toBe('/api/v1/media-servers/items/mi-1/artwork');
-    // …and an unlinked row emits none, even inside the same response.
+    expect(body.artist.artworkUrl).toBe(`/api/v1/artwork/artist/${ARTIST_ID}/cover?width=600&v=v9`);
+    expect(body.albums[0]?.artworkUrl).toBe(
+      `/api/v1/artwork/album/${ALBUM_ID}/cover?width=600&v=v1`,
+    );
     expect(body.albums[1]?.artworkUrl).toBeNull();
   });
 
@@ -536,8 +525,6 @@ describe('GET /library/:artistId (issue #42)', () => {
           releaseGroupId: GROUP_MBID,
           year: 1963,
           monitored: true,
-          mediaItemId: 'mi-1',
-          // Linked but imageless: no URL, the web tile falls back.
           artworkUrl: null,
           quality: null,
           trackCount: 14,
@@ -630,7 +617,6 @@ describe('GET /albums/:albumId (issue #42)', () => {
         releaseGroupId: GROUP_MBID,
         year: 1963,
         monitored: true,
-        mediaItemId: 'mi-1',
         artworkUrl: null,
         quality: null,
         createdAt: '2026-12-15T00:00:00.000Z',
@@ -646,7 +632,6 @@ describe('GET /albums/:albumId (issue #42)', () => {
           title: 'Love Me Do',
           durationMs: 124_000,
           isrc: null,
-          mediaItemId: 'mi-2',
           filePath: '/data/media/music/album/01 - Love Me Do.flac',
           quality: { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' },
           canPlay: true,
@@ -659,7 +644,6 @@ describe('GET /albums/:albumId (issue #42)', () => {
           title: 'Love Me Do',
           durationMs: 124_000,
           isrc: null,
-          mediaItemId: 'mi-2',
           filePath: '/data/media/music/album/01 - Love Me Do.flac',
           // The unvalidatable jsonb slot renders as ungraded, never garbage.
           quality: null,

@@ -1,7 +1,7 @@
 /**
  * The add-request service (M16 slice D1, issue #218): the request half of
- * the MCP tool loop — tracking a provider item that no media-server sync
- * or import has ever seen as a monitored library row. add_series and
+ * the MCP tool loop — tracking a provider item that no scan or import
+ * has ever seen as a monitored library row. add_series and
  * add_movie share this orchestration; slice D2 (#219) extends it to the
  * music and books add tools.
  *
@@ -383,7 +383,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
 
   /**
    * Seeds seasons and episodes through the sweep's one implementation, so
-   * an added series carries the same episode tracking as a synced one:
+   * an added series carries the same episode tracking as a scanned one:
    * provider rows marked, specials unmonitored, air dates in. The series is
    * tracked by now, so a provider failure answers false instead of failing
    * the add.

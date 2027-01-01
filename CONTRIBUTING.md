@@ -44,10 +44,8 @@ See the [README](README.md) for the full configuration table.
   when `TEST_DATABASE_URL` is set, as in CI. Those of the file reader need
   `ffmpeg` too, and skip what they cannot run without it. They create a database of their own on
   that server and drop it afterwards.
-- Changes to a library import engine are verified against a real database
-  with `npm run verify:import` (throwaway `postgres:18-alpine` container;
-  needs `npm run build` first). Full deployment-path E2Es live in
-  `scripts/e2e/` (see its README).
+- The whole path from a folder of files to a library can be tried with
+  `npm run verify:library-scan` (see `scripts/e2e/README.md`).
 - CodeQL workflow/config changes must pass `npm run check:codeql` before
   push — the pre-push hook runs it automatically. It catches the wiring
   traps that cost PR #91 four pushes: init's `config` input takes inline

@@ -32,7 +32,7 @@ address on their GitHub profile instead, and say that it is a security report.
 
 ## Scope notes
 
-- Mediarr stores credentials for your media servers and download clients.
+- Mediarr stores credentials for your indexers and download clients.
   They are encrypted at rest (AES-256-GCM, key from `CREDENTIAL_KEY`). Reports
   about key handling, session management, or auth bypass are high priority.
 - The `CREDENTIAL_KEY` format and the session-cookie contract are part of the
@@ -60,17 +60,16 @@ reviewer yet, and the clause is revisited if one is found before 1.0.
 
 Standing acceptances from that review (revalidated at each release):
 
-- **SSRF-shaped fetches are product-inherent.** Media-server and indexer base
+- **SSRF-shaped fetches are product-inherent.** Indexer and download-client
   URLs are admin-configured, and the server fetches them (connectivity
-  probes, the artwork proxy, indexer searches) — the same trust model as
+  probes, indexer searches) — the same trust model as
   Sonarr/Prowlarr. Stored URLs are normalized (http(s) only; no userinfo,
-  query or fragment), and the one user-scoped proxy route is limited to
-  synced items with charset-validated ids.
+  query or fragment).
 - **bcrypt cost 10, with its universal 72-byte truncation**, is accepted:
   the cost meets current guidance, and tightening the password schema would
   risk locking out existing long-password users.
 - **No CREDENTIAL_KEY rotation mechanism.** Rotating the key means
-  re-entering every stored credential (media servers, indexers); GCM's
+  re-entering every stored credential (indexers, download clients); GCM's
   auth tag makes a wrong-key decrypt fail loudly instead of returning
   garbage.
 - **The SPA ships without a Content-Security-Policy.** The app has no

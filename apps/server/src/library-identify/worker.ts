@@ -31,7 +31,7 @@ import {
 } from '@mediarr/queue';
 import type { Logger } from '../lib/logger.js';
 import { createMediaFileAccess } from '../media-files/access.js';
-import type { WorkGate } from '../library-source/work-gate.js';
+import type { WorkGate } from '../library-match/work-gate.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import { createProbe } from '../library-details/ffprobe.js';
 import { createFileReader } from '../library-details/reader.js';

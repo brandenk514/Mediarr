@@ -19,17 +19,15 @@ import type { BookRow } from './store.js';
 
 /**
  * Book file identification (M25, issue #643): what a file in a root folder
- * says about which book it is, turned into library rows — the import
- * engine's counterpart for files the scanner found, where the engine reads
- * a media server's items. The order is the issue's:
+ * says about which book it is, turned into library rows. The order is the
+ * issue's:
  *
  *   1. the file is already an edition's file — the link stands, and nothing
  *      here ever re-links it (a person's identify or replace-match choice
- *      outlasts every scan). A row the media server's sync wrote matches by
- *      the ABSOLUTE path and carries no file link — the file link is what
- *      the has-file rule and playback read, so it is set here (the movies
- *      rule, #687 review), and the row's book stays: the server's
- *      attribution outranks a guess;
+ *      outlasts every scan). A row with a path and no link matches by
+ *      the ABSOLUTE path — the file link is what the has-file rule and
+ *      playback read, so it is set here (the movies rule, #687 review), and
+ *      the row's book stays: what the library says outranks a guess;
  *   2. a damaged file is recorded with its reason (#643): the container
  *      could not be read, and a sidecar that parsed still speaks for the
  *      file — one without, there is nothing to go on but the reason. The
@@ -507,9 +505,9 @@ async function identifyWith(
   const { store, provider } = deps;
 
   // 1. Already an edition's file: the link stands (#643). The match is the
-  //    file's own row or its ABSOLUTE path (#687 review's rule): a row the
-  //    sync wrote carries no file link, and the link is set here — the row's
-  //    book stays, because the server's attribution outranks a guess.
+  //    file's own row or its ABSOLUTE path (#687 review's rule): a row
+  //    without a file link gets it here, and its book stays, because what the
+  //    library says outranks a guess.
   const existing = await store.editionsOfFile({
     libraryFileId: evidence.fileId,
     absolutePath: evidence.absolutePath,

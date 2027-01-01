@@ -29,7 +29,6 @@ body:
       placeholder: |
         - Mediarr version/commit:
         - Deployment (Docker Compose / source):
-        - Media server (Plex/Jellyfin version):
         - Browser (if UI):
     validations:
       required: true

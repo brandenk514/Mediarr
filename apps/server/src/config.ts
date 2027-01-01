@@ -31,7 +31,7 @@ const EnvSchema = z.object({
   LOGIN_LOCKOUT_MAX_SECONDS: z.coerce.number().int().min(1).default(3600),
   ADMIN_USERNAME: z.string().min(3).max(64).optional(),
   ADMIN_PASSWORD: z.string().min(8).max(1024).optional(),
-  // 32-byte key as hex, used to encrypt stored media-server credentials (M2).
+  // 32-byte key as hex, used to encrypt the stored credentials of indexers and download clients.
   CREDENTIAL_KEY: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, 'CREDENTIAL_KEY must be 64 hex characters (openssl rand -hex 32)')

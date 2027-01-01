@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FetchResponse, HttpFetch } from '../media-servers/clients.js';
+import type { FetchResponse, HttpFetch } from '../lib/http-fetch.js';
 import {
   createTransmissionClient,
   DownloadClientRpcError,

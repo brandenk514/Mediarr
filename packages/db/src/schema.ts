@@ -3,7 +3,6 @@ import {
   pgEnum,
   pgTable,
   bigint,
-  bigserial,
   boolean,
   check,
   customType,
@@ -21,12 +20,6 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export const userRoleEnum = pgEnum('user_role', ['admin', 'user']);
-export const mediaServerTypeEnum = pgEnum('media_server_type', ['plex', 'jellyfin']);
-export const mediaLibrarySyncStateEnum = pgEnum('media_library_sync_state', [
-  'idle',
-  'syncing',
-  'error',
-]);
 // Mirrors ROOT_FOLDER_MODULE from @mediarr/shared (issue #22; 'audiobooks'
 // added by M24 slice A, #403); keep in sync.
 export const rootFolderModuleEnum = pgEnum('root_folder_module', [
@@ -108,46 +101,6 @@ export const apiTokens = pgTable(
   (table) => [index().on(table.userId)],
 );
 
-// Populated in M2 (Plex & Jellyfin integration). Credentials are stored as
-// AES-256-GCM ciphertext (base64, see apps/server/src/lib/crypto.ts).
-export const mediaServers = pgTable('media_servers', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
-  type: mediaServerTypeEnum('type').notNull(),
-  url: text('url').notNull(),
-  credential: text('credential'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  // Last health-check outcome (MEDIA_SERVER_HEALTH shape from @mediarr/shared),
-  // null until the first check runs. Written by the media-server.health job.
-  health: jsonb('health'),
-});
-
-// One row per library/section discovered on a media server (issue #20).
-// contentType keeps the raw server value; moduleId is the mapped Mediarr
-// module id ('tv', 'movies', ...) or null when no module matches.
-export const mediaLibraries = pgTable(
-  'media_libraries',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    mediaServerId: uuid('media_server_id')
-      .notNull()
-      .references(() => mediaServers.id, { onDelete: 'cascade' }),
-    // Server-stable identifier: Plex section key / Jellyfin virtual-folder id.
-    externalId: text('external_id').notNull(),
-    contentType: text('content_type').notNull(),
-    moduleId: text('module_id'),
-    name: text('name').notNull(),
-    // Jellyfin folder locations; null for Plex.
-    path: text('path'),
-    syncState: mediaLibrarySyncStateEnum('sync_state').notNull().default('idle'),
-    lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
-    // Static reason code only — never an upstream body or URL.
-    lastError: text('last_error'),
-    itemCount: integer('item_count').notNull().default(0),
-  },
-  (table) => [unique().on(table.mediaServerId, table.externalId)],
-);
-
 // The pictures Mediarr keeps itself (M25, issue #644), one row per title and
 // type, written by the artwork job only. A row without a `version` says that
 // the title was looked at and has no picture. The files are in the image
@@ -175,41 +128,6 @@ export const artwork = pgTable(
     checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.kind, table.titleId, table.type] })],
-);
-
-// Generic media items synced from media servers (issue #20). Typed per-module
-// tables arrive with M3+; `details` holds the server-specific payload subset.
-export const mediaItems = pgTable(
-  'media_items',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    mediaLibraryId: uuid('media_library_id')
-      .notNull()
-      .references(() => mediaLibraries.id, { onDelete: 'cascade' }),
-    // Plex ratingKey / Jellyfin item id.
-    externalId: text('external_id').notNull(),
-    title: text('title').notNull(),
-    sortTitle: text('sort_title'),
-    contentType: text('content_type').notNull(),
-    year: integer('year'),
-    guid: text('guid'),
-    thumbKey: text('thumb_key'),
-    // Jellyfin BackdropImageTags / Plex art attribute — the item's wide
-    // backdrop image (#586); null when the server reports none.
-    backdropKey: text('backdrop_key'),
-    addedAt: timestamp('added_at', { withTimezone: true }),
-    // Incremental-sync cursor source (server-side mtime).
-    updatedAt: timestamp('updated_at', { withTimezone: true }),
-    // Fingerprint of the server-observable listing fields (issue #97): the
-    // change signal for servers that report no mtime (Jellyfin 12.x drops
-    // DateModified). null for Plex and older rows.
-    changeKey: text('change_key'),
-    details: jsonb('details'),
-  },
-  (table) => [
-    unique().on(table.mediaLibraryId, table.externalId),
-    index().on(table.mediaLibraryId, table.updatedAt),
-  ],
 );
 
 // Root folders: where each module's content lives (issue #22). The module
@@ -442,15 +360,8 @@ export const tvEpisodes = pgTable(
     // these rows while they still have no file.
     providerCreated: boolean('provider_created').notNull().default(false),
     monitored: boolean('monitored').notNull().default(true),
-    // Set when the episode is matched to a synced media-server item
-    // (issue #25); cleared again when the file goes away.
-    mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
-      onDelete: 'set null',
-    }),
-    // When the linked item was added to the media server (issue #638):
-    // copied from the item at link time, so stats and Home order and
-    // bucket episodes without walking media_items. Null until linked;
-    // #639 sets it when a file link arrives.
+    // When the episode's file came into the library (issue #638): stats and
+    // Home order and bucket episodes by it. Null until there is a file.
     addedAt: timestamp('added_at', { withTimezone: true }),
     filePath: text('file_path'),
     // The library_files row this episode's file is (issue #638); null
@@ -471,7 +382,6 @@ export const tvEpisodes = pgTable(
     unique().on(table.seasonId, table.episodeNumber),
     // Calendar queries (#26) scan by air date.
     index().on(table.airDate),
-    index().on(table.mediaItemId),
     // Home's dated walk (#638) reads the newest linked episodes on and
     // stops after a few, however large the table is.
     index()
@@ -483,7 +393,7 @@ export const tvEpisodes = pgTable(
     index('tv_episodes_unlinked_file_index')
       .on(table.seasonId)
       .where(
-        sql`${table.addedAt} is null and (${table.filePath} is not null or ${table.mediaItemId} is not null)`,
+        sql`${table.addedAt} is null and ${table.filePath} is not null`,
       ),
     index().on(table.libraryFileId),
   ],
@@ -540,14 +450,8 @@ export const movies = pgTable('movies', {
   qualityProfileId: uuid('quality_profile_id').references(() => qualityProfiles.id, {
     onDelete: 'set null',
   }),
-  // Set when the movie is matched to a synced media-server item (issue
-  // #144); cleared again when the file goes away.
-  mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
-    onDelete: 'set null',
-  }),
-  // When the linked item was added to the media server (issue #638):
-  // copied from the item at link time, null until linked. Movies keep
-  // their own created_at as the fallback date.
+  // When the movie's file came into the library (issue #638); null until
+  // there is one. Movies keep their own created_at as the fallback date.
   addedAt: timestamp('added_at', { withTimezone: true }),
   filePath: text('file_path'),
   // The library_files row this movie's file is (issue #638); null until
@@ -572,7 +476,6 @@ export const movies = pgTable('movies', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   unique().on(table.tmdbId),
-  index().on(table.mediaItemId),
   index().on(table.collectionId),
   // Home's dated walk (#638) reads the newest linked movies on.
   index()
@@ -625,16 +528,9 @@ export const musicArtists = pgTable(
     qualityProfileId: uuid('quality_profile_id').references(() => qualityProfiles.id, {
       onDelete: 'set null',
     }),
-    // Set when the artist is matched to a synced media-server item (issue
-    // #172 — the musicartist container row the import engine links by path
-    // prefix); cleared again when the item goes away, same convention as
-    // music_albums.media_item_id (#160).
-    mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
-      onDelete: 'set null',
-    }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [unique().on(table.artistMbid), index().on(table.mediaItemId)],
+  (table) => [unique().on(table.artistMbid)],
 );
 
 export const musicAlbums = pgTable(
@@ -662,15 +558,10 @@ export const musicAlbums = pgTable(
     firstReleaseDate: date('first_release_date'),
     firstReleasePrecision: text('first_release_precision'),
     monitored: boolean('monitored').notNull().default(true),
-    // Set when the album is matched to a synced media-server item
-    // (issue #160); cleared again when the item goes away.
-    mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
-      onDelete: 'set null',
-    }),
-    // When the linked item was added to the media server (issue #638):
-    // copied from the item at link time, null until linked. Album files
-    // live on the tracks, so the album carries no library_file_id; albums
-    // keep their own created_at as the fallback date.
+    // When the album's first file came into the library (issue #638); null
+    // until there is one. Album files live on the tracks, so the album
+    // carries no library_file_id; albums keep their own created_at as the
+    // fallback date.
     addedAt: timestamp('added_at', { withTimezone: true }),
     // Quality slot (jsonb) until music quality profiles (issue #41)
     // define its shape — music grades on format/bitrate, not resolution,
@@ -688,7 +579,6 @@ export const musicAlbums = pgTable(
     unique().on(table.releaseMbid),
     index().on(table.artistId),
     index().on(table.releaseGroupId),
-    index().on(table.mediaItemId),
     // Home's dated walk (#638) reads the newest linked albums on.
     index()
       .on(table.addedAt.desc())
@@ -712,11 +602,6 @@ export const musicTracks = pgTable(
     // ISRC identifies the recording (#39/#160). Not unique: reissues and
     // dirty tag data repeat ISRCs, so dedup is the import engine's job.
     isrc: text('isrc'),
-    // Set when the track file is matched to a synced media-server item
-    // (issue #160); cleared again when the file goes away.
-    mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
-      onDelete: 'set null',
-    }),
     filePath: text('file_path'),
     // The library_files row this track's file is (issue #638); null until
     // #639 links files.
@@ -729,7 +614,6 @@ export const musicTracks = pgTable(
   (table) => [
     unique().on(table.albumId, table.discNumber, table.trackNumber),
     index().on(table.isrc),
-    index().on(table.mediaItemId),
     index().on(table.libraryFileId),
   ],
 );
@@ -824,14 +708,8 @@ export const bookEditions = pgTable(
     // File format ('epub', 'pdf', …); free text until book quality
     // profiles (issue #45) define the graded vocabulary.
     format: text('format'),
-    // Set when the edition file is matched to a synced media-server item
-    // (issue #175); cleared again when the item goes away.
-    mediaItemId: uuid('media_item_id').references(() => mediaItems.id, {
-      onDelete: 'set null',
-    }),
-    // When the linked item was added to the media server (issue #638):
-    // copied from the item at link time, null until linked. Books keep
-    // their own created_at as the fallback date.
+    // When the edition's file came into the library (issue #638); null until
+    // there is one. Books keep their own created_at as the fallback date.
     addedAt: timestamp('added_at', { withTimezone: true }),
     filePath: text('file_path'),
     // The library_files row this edition's file is (issue #638); null
@@ -849,7 +727,6 @@ export const bookEditions = pgTable(
     index().on(table.bookId),
     index().on(table.isbn10),
     index().on(table.isbn13),
-    index().on(table.mediaItemId),
     // Home's dated walk (#638) reads the newest linked editions on.
     index()
       .on(table.addedAt.desc())
@@ -1064,7 +941,7 @@ export const indexers = pgTable(
 );
 
 // Download clients (M10, issues #30/#31): torrent clients the modules grab
-// through. Global infrastructure like media servers and indexers; the
+// through. Global infrastructure like indexers; the
 // password is AES-256-GCM ciphertext (see apps/server/src/lib/crypto.ts),
 // while the username — Transmission basic-auth or qBittorrent Web-API
 // login — is not secret and stays plain text. The (username, password)
@@ -1099,7 +976,7 @@ export const downloadClients = pgTable('download_clients', {
 // Download import tracking (M10, issue #32): one row per processed
 // completed torrent — the pipeline's report surface. Failed imports carry
 // a static reason code (DOWNLOAD_IMPORT_REASON in @mediarr/shared) as
-// plain text, the same posture as media_libraries.last_error: the
+// plain text: the
 // vocabulary can grow without an ALTER TYPE. moduleId reuses the
 // root-folder module enum — it is the same module content domain —
 // and stays null for torrents whose category maps to no module.
@@ -1124,10 +1001,6 @@ export const downloadImports = pgTable(
     reason: text('reason'),
     filesImported: integer('files_imported').notNull().default(0),
     filesSkipped: integer('files_skipped').notNull().default(0),
-    // Set when this torrent put files in the library, cleared once the
-    // media-server scan for them is queued (#294). On the row so that a
-    // sweep that stops half way still leaves its scans to the next one.
-    scanPending: boolean('scan_pending').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   // One row per torrent per client: the unique pair is what makes the
@@ -1201,10 +1074,6 @@ export const downloadGrabs = pgTable(
       onDelete: 'set null',
     }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    // When the import sweep stamped the grab `imported` (#294): the wanted
-    // sweeps' shield counts from here, not from createdAt — a download can
-    // take days. Null until then.
-    importedAt: timestamp('imported_at', { withTimezone: true }),
   },
   (table) => [
     index().on(table.seriesId),
@@ -1402,15 +1271,14 @@ export const watchlistTitles = pgTable(
 // Daily library-stats rollup (M18, issue #260): one row per module per UTC
 // day, written by the stats-snapshot job (#263). History only — current
 // stats stay computed live, so a row is never a second source of truth.
-// `module` is text, like media_libraries.module_id, so future modules (#430,
-// #469) need no enum change; the unique (module, day) key is what makes the
+// `module` is text, so future modules (#430, #469) need no enum change; the unique (module, day) key is what makes the
 // snapshot's upsert-on-day idempotent (#510).
 export const libraryStatsDaily = pgTable(
   'library_stats_daily',
   {
     module: text('module').notNull(),
     day: date('day').notNull(),
-    // Titles in the library: at least one file or media-server item. The
+    // Titles in the library: at least one file. The
     // growth chart counts titles, while the state counts below count the
     // module's file-state unit (episodes for TV, movies, albums, books).
     titles: integer('titles').notNull(),
@@ -1440,24 +1308,24 @@ export const settings = pgTable('settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-// What the switch from a media server to the media folders changed (M25, issue
-// #646), for switching back: one row per row that it touched. Written in the
-// switch's own transaction, and empty again after switching back. #648 drops
-// it together with the media server's tables.
-export const librarySwitchRows = pgTable(
-  'library_switch_rows',
+// The library of an install that had one before Mediarr read the media folders
+// itself (M25, issue #648): each movie, episode, track and edition, or album
+// without tracks, that had a file then. Written by migration 0055 only, for
+// matching the library to the media folders, and empty once an admin has seen
+// what came of it.
+export const libraryOldFiles = pgTable(
+  'library_old_files',
   {
-    id: bigserial('id', { mode: 'number' }).primaryKey(),
-    // The table and id of the row; no foreign key, because it may be gone. A
-    // table without ids has none here either.
-    tableName: text('table_name').notNull(),
-    rowId: uuid('row_id'),
-    // The columns as they were, by their database names.
-    before: jsonb('before').notNull(),
-    // The same columns after the switch; null for a row that it removed.
-    after: jsonb('after'),
+    // No foreign key: the id is of a row in the table that the module has.
+    module: text('module', { enum: ['movies', 'tv', 'music', 'books'] }).notNull(),
+    rowId: uuid('row_id').notNull(),
+    // Where the file was; null when nobody said.
+    path: text('path'),
+    // Which library it was in, and the folders of that one, separated by "|".
+    libraryId: uuid('library_id'),
+    libraryFolders: text('library_folders'),
   },
-  (table) => [unique().on(table.tableName, table.rowId)],
+  (table) => [primaryKey({ columns: [table.module, table.rowId] })],
 );
 
 // What a user chose for themselves (issue #611), such as the language of

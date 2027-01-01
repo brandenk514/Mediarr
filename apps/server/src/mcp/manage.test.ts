@@ -3,20 +3,12 @@
  * dispatch over the management and quality-profile services, the static
  * errors passing through untouched for the tool layer to map, and — the
  * acceptance criteria's job-enqueue assertions — the trigger factories'
- * job identity over a fake queue: imports carry the fixed dedupe id and
- * keepLastIfActive through the very options builder the REST triggers use,
- * refresh and regrade carry their fixed job ids.
+ * job identity over a fake queue: refresh and regrade carry their fixed job
+ * ids.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { JOB_NAMES } from '@mediarr/queue';
 import type { TvQualityProfileDto } from '@mediarr/shared';
-import {
-  BOOKS_IMPORT_DEDUPE_ID,
-  MOVIE_IMPORT_DEDUPE_ID,
-  MUSIC_IMPORT_DEDUPE_ID,
-  TV_IMPORT_DEDUPE_ID,
-  moduleImportJobOptions,
-} from '../import-jobs.js';
 import { ManagementError } from '../management/service.js';
 import { QualityProfileError } from '../quality-profiles/service.js';
 import { createMcpManageService, type McpManageServiceDeps } from './manage.js';
@@ -256,42 +248,6 @@ describe('MCP manage service (issue #220)', () => {
   });
 
   describe('trigger parity with the REST mounts', () => {
-    it('enqueues each module import with the REST path job identity', async () => {
-      const enqueueJob = vi.fn(async (): Promise<string> => JOB_ID);
-      const manage = createMcpManageService(stubDeps({ enqueueJob }));
-
-      await manage.triggerImport('tv');
-      expect(enqueueJob).toHaveBeenCalledWith(
-        JOB_NAMES.tvImport,
-        {},
-        moduleImportJobOptions(TV_IMPORT_DEDUPE_ID),
-      );
-      await manage.triggerImport('movies');
-      expect(enqueueJob).toHaveBeenCalledWith(
-        JOB_NAMES.movieImport,
-        {},
-        moduleImportJobOptions(MOVIE_IMPORT_DEDUPE_ID),
-      );
-      await manage.triggerImport('music');
-      expect(enqueueJob).toHaveBeenCalledWith(
-        JOB_NAMES.musicImport,
-        {},
-        moduleImportJobOptions(MUSIC_IMPORT_DEDUPE_ID),
-      );
-      await manage.triggerImport('books');
-      expect(enqueueJob).toHaveBeenCalledWith(
-        JOB_NAMES.booksImport,
-        {},
-        moduleImportJobOptions(BOOKS_IMPORT_DEDUPE_ID),
-      );
-      // The fixed dedupe id + keepLastIfActive is the whole point: a trigger
-      // meeting a running import collapses into it or queues one follow-up.
-      expect(moduleImportJobOptions(TV_IMPORT_DEDUPE_ID)).toEqual({
-        deduplication: { id: 'tv-import', keepLastIfActive: true },
-        removeOnComplete: true,
-        removeOnFail: true,
-      });
-    });
 
     it('enqueues each module regrade with its fixed job id', async () => {
       const enqueueJob = vi.fn(async (): Promise<string> => JOB_ID);

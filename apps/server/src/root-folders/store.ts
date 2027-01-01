@@ -5,7 +5,7 @@ import type { RootFolderModule } from '@mediarr/shared';
 /**
  * Minimal persistence surface the root-folder service (issue #22) needs, so
  * path normalization and conflict checks can be tested without a live
- * Postgres (same pattern as MediaServerStore in media-servers/store.ts).
+ * Postgres.
  */
 export interface RootFolderRow {
   id: string;

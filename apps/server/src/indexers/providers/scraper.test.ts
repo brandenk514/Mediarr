@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { IndexerRelease } from '@mediarr/shared';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import { IndexerClientError, type IndexerSearchRequest } from '../clients.js';
 import type { ScraperDefinition } from '../definitions/types.js';
 import { createScraperProvider, scraperProvider } from './scraper.js';

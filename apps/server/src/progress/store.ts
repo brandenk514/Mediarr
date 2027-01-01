@@ -421,16 +421,14 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         seasonId: tvEpisodes.seasonId,
         libraryFileId: tvEpisodes.libraryFileId,
         filePath: tvEpisodes.filePath,
-        mediaItemId: tvEpisodes.mediaItemId,
       })
       .from(tvEpisodes)
       .where(eq(tvEpisodes.id, episodeId));
     if (own === undefined) return [];
-    const { seasonId, libraryFileId, filePath, mediaItemId } = own;
+    const { seasonId, libraryFileId, filePath } = own;
     const same = [
       ...(libraryFileId === null ? [] : [eq(tvEpisodes.libraryFileId, libraryFileId)]),
       ...(filePath === null ? [] : [eq(tvEpisodes.filePath, filePath)]),
-      ...(mediaItemId === null ? [] : [eq(tvEpisodes.mediaItemId, mediaItemId)]),
     ];
     if (same.length === 0) return [];
     const rows = await tx

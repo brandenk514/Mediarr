@@ -28,7 +28,7 @@ import { missingMovies, trackedMovies } from '../movie-wanted/store.js';
  * tables by their real names. Postgres FILTER clauses and the correlated
  * added-date subqueries stay SQL-template fragments — they have no
  * Drizzle-builder equivalent — but over the builders' conditions, not literal
- * spellings. The simple row reads (libraries) stay on the builder. Date
+ * spellings. Date
  * bounds ride as ISO strings in the raw fragments: the
  * postgres-js driver rejects Date objects, and raw fragments skip the column
  * mappers that serialize them in typed queries — the state query's air-date
@@ -55,7 +55,7 @@ export interface StatsModuleCounts {
   missing: number;
   /** Monitored rows in the module's file-state unit. */
   monitored: number;
-  /** Titles with at least one file or media-server item. */
+  /** Titles with at least one file. */
   titles: number;
   /** Rows with no provider id yet — the needs-identify state. */
   unmatched: number;
@@ -159,14 +159,6 @@ export type StatsModuleDetail =
   | ({ moduleId: 'music' } & StatsMusicDetail)
   | ({ moduleId: 'books' } & StatsBooksDetail);
 
-/** One media library's sync freshness for the overview. */
-export interface StatsLibraryRow {
-  name: string;
-  moduleId: string | null;
-  lastSyncAt: Date | null;
-  itemCount: number;
-}
-
 /**
  * One library_stats_daily row as stored (#263) — the history read's raw
  * shape, in the table's own column naming. The service maps it onto the
@@ -210,8 +202,6 @@ export interface StatsStore {
   moduleDetail(moduleId: StatsModuleId, now: Date): Promise<StatsModuleDetail>;
   /** Import rows whose torrent maps to no module; they count only in totals (#510). */
   unattributedImports(windowStart: Date): Promise<StatsImportRow[]>;
-  /** Every library's sync freshness, hidden modules included (#510). */
-  libraries(): Promise<StatsLibraryRow[]>;
   /**
    * Records one module's library_stats_daily row for the UTC day
    * [dayStart, dayEnd) and upserts it — the unique (module, day) key is
@@ -404,7 +394,7 @@ function addedDateColumn(moduleId: StatsModuleId): SQL {
 }
 
 /**
- * Titles-in-library ("at least one file or media-server item"), per
+ * Titles-in-library ("at least one file"), per
  * module: the has-file rule (#638) at each module's library level, spelled
  * by the module's own condition builder — the episode/edition/track-level
  * EXISTS the wanted sweeps answer with — so the statistics count with the
@@ -761,19 +751,6 @@ export function createStatsStore(db: MediarrDb): StatsStore {
         filesImported: asNumber(row.filesImported),
         filesSkipped: asNumber(row.filesSkipped),
       }));
-    },
-
-    async libraries() {
-      const rows = await db
-        .select({
-          name: schema.mediaLibraries.name,
-          moduleId: schema.mediaLibraries.moduleId,
-          lastSyncAt: schema.mediaLibraries.lastSyncAt,
-          itemCount: schema.mediaLibraries.itemCount,
-        })
-        .from(schema.mediaLibraries)
-        .orderBy(asc(schema.mediaLibraries.name));
-      return rows;
     },
 
     async recordDailySnapshot(moduleId, now, dayStart, dayEnd) {

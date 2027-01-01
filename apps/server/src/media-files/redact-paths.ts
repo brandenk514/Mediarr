@@ -18,7 +18,7 @@ export function redactPaths(value: unknown): unknown {
     Object.entries(value).map(([key, entry]) => {
       if (key === 'path') return [key, null];
       if (key === 'filePath' && typeof entry === 'string') {
-        // Rows synced from a media server on Windows use backslashes.
+        // Paths of an older library can be from Windows, with backslashes.
         return [key, entry.split(/[\\/]/).at(-1)];
       }
       return [key, redactPaths(entry)];

@@ -18,7 +18,6 @@ function row(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEpisodeRo
     airDate: new Date('2026-12-13T00:00:00.000Z'),
     stillUrl: null,
     monitored: true,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,

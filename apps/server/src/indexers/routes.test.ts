@@ -5,7 +5,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { encryptSecret } from '../lib/crypto.js';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { createIndexerService, IndexerError } from './service.js';
 import { indexerRoutes } from './routes.js';
 import type { IndexerSearchService } from './search.js';

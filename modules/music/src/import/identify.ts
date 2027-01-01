@@ -82,7 +82,7 @@ export interface MusicFileTags {
   compilation: boolean;
   musicBrainz: {
     releaseGroup: string | null;
-    /** The edition's id: a synced row can hold it in the release group's place (#173). */
+    /** The edition's id: an old row can hold it in the release group's place (#173). */
     release: string | null;
     /** The track artists' ids, in tag order. */
     artists: string[];
@@ -585,8 +585,8 @@ export function createMusicIdentifier(
   ): Promise<MusicIdentifyOutcome> {
     const { store } = deps;
     // 1. A file already linked is step 1 (#642): the track row it points at
-    // answers, and a sync-written row the path matches takes the file link —
-    // the sync's attribution outranks a guess (the books rule, #643).
+    // answers, and a row without a link that the path matches takes the file link:
+    // what the library says outranks a guess (the books rule, #643).
     const rows = await store.tracksOfFile({
       libraryFileId: evidence.fileId,
       absolutePath: evidence.absolutePath,
@@ -701,8 +701,8 @@ export function createMusicIdentifier(
   /**
    * Does `work` for a file of an album that is there already, and gives the
    * album and its artist the ids in the file's tags where they have none and
-   * no other row has them (#714 second review): a synced library has no ids,
-   * and nothing else would give its artists one. The artist's only when it is
+   * no other row has them (#714 second review): a library from before the scanner has no
+   * ids, and nothing else would give its artists one. The artist's only when it is
    * the one the tags name. One look per album, not one per file.
    */
   async function withIds<T>(
@@ -897,8 +897,8 @@ export function createMusicIdentifier(
         trackNumber = null;
       } else if (
         holder.libraryFileId === null
-          ? // Only the media server knows its file: an equal one is most
-            // likely this very file under the server's own path.
+          ? // A file of the older library: an equal one is most likely this
+            // very file under another path.
             isBetterQuality(holder.quality, quality)
           : !isBetterQuality(quality, holder.quality)
       ) {

@@ -107,7 +107,6 @@ export function createLinkStoreDeps(
   };
 
   const movies: MovieImportStore = {
-    listMovieItems: () => unexpected('listMovieItems'),
     findMovieByTmdbId: () => unexpected('findMovieByTmdbId'),
     findMoviesByTitle: async (title: string) =>
       (seed.movies ?? [])
@@ -117,13 +116,12 @@ export function createLinkStoreDeps(
             id,
             tmdbId: null,
             year,
-            mediaItemId: null,
             libraryFileId: null,
+            hasOldFile: false,
             quality: null,
           }),
         ),
     createMovie: () => unexpected('createMovie'),
-    updateMovieFile: () => unexpected('updateMovieFile'),
     linkImportedFile: async (write: MovieFileLinkWrite) => {
       wrote('link:movie');
       state.movieLinks.push(write);
@@ -141,21 +139,11 @@ export function createLinkStoreDeps(
   };
 
   const tv: TvImportStore = {
-    listEpisodeItems: () => unexpected('listEpisodeItems'),
-    listSeriesItems: () => unexpected('listSeriesItems'),
-    listSeriesRows: () => unexpected('listSeriesRows'),
     findSeriesByTmdbId: () => unexpected('findSeriesByTmdbId'),
-    findSeriesByTitle: async (title: string) => {
-      const match = (seed.series ?? []).find((series) => series.title === title);
-      return match === undefined ? null : ({ id: match.id } satisfies TvSeriesRow);
-    },
     listSeriesByTitle: async (title: string) =>
       (seed.series ?? [])
         .filter((series) => series.title === title)
         .map((series): TvSeriesRow => ({ id: series.id })),
-    findSeriesByFiles: () => unexpected('findSeriesByFiles'),
-    createSeries: () => unexpected('createSeries'),
-    repairSeriesTmdbId: () => unexpected('repairSeriesTmdbId'),
     findSeason: async (seriesId: string, seasonNumber: number) =>
       seasons.find(
         (season) => season.seriesId === seriesId && season.seasonNumber === seasonNumber,
@@ -165,27 +153,17 @@ export function createLinkStoreDeps(
       seasons.push(created);
       return { id: created.id };
     },
-    upsertEpisode: () => unexpected('upsertEpisode'),
     linkEpisodeFile: async (row: TvEpisodeFileLinkWrite) => {
       wrote('link:episode');
       state.episodeLinks.push(row);
       return true;
     },
-    listEpisodeLinks: () => unexpected('listEpisodeLinks'),
-    clearEpisodeFiles: () => unexpected('clearEpisodeFiles'),
-    moveEpisodeFile: () => unexpected('moveEpisodeFile'),
   };
 
   const music: MusicImportStore = {
-    listMusicAudioItems: () => unexpected('listMusicAudioItems'),
-    listMusicContainerItems: () => unexpected('listMusicContainerItems'),
-    linkArtistMediaItem: () => unexpected('linkArtistMediaItem'),
-    linkAlbumMediaItem: () => unexpected('linkAlbumMediaItem'),
     backfillArtistMbid: () => unexpected('backfillArtistMbid'),
     backfillAlbumReleaseGroupId: () => unexpected('backfillAlbumReleaseGroupId'),
     replaceArtistMbid: () => unexpected('replaceArtistMbid'),
-    findLinkedTracks: () => unexpected('findLinkedTracks'),
-    linkTrackItem: () => unexpected('linkTrackItem'),
     findArtistByMbid: () => unexpected('findArtistByMbid'),
     findArtistByName: async (name: string) => {
       const match = (seed.artists ?? []).find((artist) => artist.name === name);
@@ -200,11 +178,9 @@ export function createLinkStoreDeps(
           (album): MusicAlbumRow => ({
             ...album,
             releaseGroupId: null,
-            mediaItemId: null,
           }),
         ),
     createAlbum: () => unexpected('createAlbum'),
-    upsertTrack: () => unexpected('upsertTrack'),
     linkTrackFile: async (write: MusicTrackFileLinkWrite) => {
       wrote('link:track');
       state.trackLinks.push(write);
@@ -214,12 +190,9 @@ export function createLinkStoreDeps(
       state.albumDates.push({ albumId, addedAt });
       return true;
     },
-    deleteStaleTracksForItem: () => unexpected('deleteStaleTracksForItem'),
-    deleteAlbumIfEmpty: () => unexpected('deleteAlbumIfEmpty'),
   };
 
   const books: BooksImportStore = {
-    listBookItems: () => unexpected('listBookItems'),
     findAuthorByName: async (name: string) => {
       const match = (seed.authors ?? []).find((author) => author.name === name);
       return match === undefined ? null : ({ id: match.id, name: match.name } satisfies BookAuthorRow);
@@ -229,16 +202,11 @@ export function createLinkStoreDeps(
     findBooksByTitle: async (authorId: string, title: string) =>
       (seed.books ?? []).filter((book) => book.authorId === authorId && book.title === title),
     createBook: () => unexpected('createBook'),
-    upsertEdition: () => unexpected('upsertEdition'),
     linkEditionFile: async (write: BookEditionFileLinkWrite) => {
       wrote('link:edition');
       state.editionLinks.push(write);
       return true;
     },
-    findEditionByMediaItem: () => unexpected('findEditionByMediaItem'),
-    countEditionsForBook: () => unexpected('countEditionsForBook'),
-    deleteBook: () => unexpected('deleteBook'),
-    deleteSupersededEditionShells: () => unexpected('deleteSupersededEditionShells'),
   };
 
   const libraryFiles: PlacementLinkDeps['libraryFiles'] = {

@@ -37,7 +37,7 @@ Fill in every value the compose file requires:
 |---|---|
 | `POSTGRES_PASSWORD` | Any strong password for the `mediarr` Postgres user. |
 | `ADMIN_PASSWORD` | The first admin's password (minimum 8 characters). |
-| `CREDENTIAL_KEY` | Generate with `openssl rand -hex 32` — 64 hex characters. Encrypts stored media-server credentials. |
+| `CREDENTIAL_KEY` | Generate with `openssl rand -hex 32` — 64 hex characters. Encrypts the stored credentials of indexers and download clients. |
 | `TMDB_API_KEY` | Optional but recommended: enables TV and movie metadata lookups. A v3 API key or a v4 read token both work. |
 | `MEDIARR_DATA_DIR` | The directory on this machine that holds your media and downloads, such as `/srv/mediarr-data`. Mediarr sees it as `/data`. Media on several disks: see [deployment](/operations/deployment#media-on-several-disks). |
 | `MEDIARR_PORT` | Optional; defaults to `8080`. |
@@ -46,8 +46,8 @@ The full variable reference — including the login-throttling and logging
 knobs — lives on the [configuration](/configuration) page.
 
 ::: warning
-`CREDENTIAL_KEY` is the only key that protects your stored media-server
-credentials. Lose it and those credentials must be re-entered; back it up
+`CREDENTIAL_KEY` is the only key that protects the stored credentials
+of your indexers and download clients. Lose it and those credentials must be re-entered; back it up
 with your [.env backup](/operations/backups#what-lives-where).
 :::
 

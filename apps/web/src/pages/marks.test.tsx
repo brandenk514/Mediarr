@@ -170,7 +170,7 @@ describe('Pick up where you left off (#614)', () => {
     expect(screen.getByRole('button', { name: 'Mark Sherlock Holmes, S1 E5 as played' })).toHaveFocus();
   });
 
-  it('has no Play for what only a media server can play', async () => {
+  it('has no Play for what has no file to play', async () => {
     vi.mocked(api.home).mockResolvedValue(homeWith([{ ...FILM, canPlay: false }]));
     show(<Home />);
     const tiles = await row();

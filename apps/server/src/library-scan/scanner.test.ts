@@ -523,7 +523,7 @@ describe.each(STORES)('library scanner with %s', (_name, openStore) => {
     expect(await paths()).toEqual(kept);
   });
 
-  it('skips a folder for an empty .ignore only: Jellyfin reads patterns from the others', async () => {
+  it('skips a folder for an empty .ignore only: others may hold patterns', async () => {
     await put('.ignore', '*-behindthescenes.mkv\n');
     await put('Film/Film.mkv');
     await put('Line/.ignore', '\r\n');

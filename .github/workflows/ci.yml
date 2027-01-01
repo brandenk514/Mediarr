@@ -156,6 +156,24 @@ jobs:
           npm ci
           npm run build -w @mediarr/db
           npm run db:migrate
+      # Releases up to 0.11 could take the library from Plex or Jellyfin. This one
+      # can't (#648): give the database such a library, and make a second one of
+      # an install that had switched to its media folders. A previous release
+      # without those tables has nothing to test here.
+      - name: Add a library from before the media folders (#648)
+        id: older-library
+        env:
+          DATABASE_URL: postgres://mediarr:mediarr@localhost:5432/mediarr
+        run: |
+          set -euo pipefail
+          exists=$(psql "$DATABASE_URL" -tAc "select to_regclass('media_servers') is not null")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          [ "$exists" = t ] || exit 0
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/e2e/older-library.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE mediarr_switched TEMPLATE mediarr'
+          psql postgres://mediarr:mediarr@localhost:5432/mediarr_switched -v ON_ERROR_STOP=1 -c \
+            "insert into settings (key, value) values ('library.source', '{\"source\": \"folders\", \"switchedAt\": \"2026-12-31T10:00:00.000Z\", \"searchesPaused\": true}')
+             on conflict (key) do update set value = excluded.value"
       - name: Record the N-1 migration count
         id: n1-count
         env:
@@ -183,6 +201,7 @@ jobs:
       - name: Restore a backup of the previous release's schema (#569)
         env:
           N1_COUNT: ${{ steps.n1-count.outputs.count }}
+          OLDER_LIBRARY: ${{ steps.older-library.outputs.exists }}
           DATABASE_URL: postgres://mediarr:mediarr@localhost:5432/mediarr
         run: |
           set -uo pipefail
@@ -260,6 +279,9 @@ jobs:
             -d '{"username":"n1-restore-ci","password":"n1-restore-ci-check"}' \
             http://localhost:3102/api/v1/auth/login)
           echo "login round-trip ok for user: $(echo "$login" | jq -r '.user.username')"
+          if [ "$OLDER_LIBRARY" = t ]; then
+            scripts/e2e/check-older-library.sh http://localhost:3102 n1-restore-ci n1-restore-ci-check match || exit 1
+          fi
           kill "$(cat n1-server.pid)" 2>/dev/null || true
       - name: Boot the upgraded server (applies N-1 -> N migrations itself)
         env:
@@ -306,6 +328,21 @@ jobs:
             echo "::error::Migration count went backwards: $N1_COUNT -> $after"
             exit 1
           fi
+      - name: Verify the older library, switched and not (#648)
+        if: steps.older-library.outputs.exists == 't'
+        run: |
+          set -euo pipefail
+          scripts/e2e/check-older-library.sh http://localhost:3101 upgrade-ci upgrade-path-ci-check match
+          DATABASE_URL=postgres://mediarr:mediarr@localhost:5432/mediarr_switched \
+            REDIS_URL=redis://localhost:6379 PORT=3103 \
+            ADMIN_USERNAME=switched-ci ADMIN_PASSWORD=switched-ci-check \
+            node apps/server/dist/index.js > switched-server.log 2>&1 &
+          echo $! > switched-server.pid
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://localhost:3103/api/v1/health && break
+            sleep 1
+          done
+          scripts/e2e/check-older-library.sh http://localhost:3103 switched-ci switched-ci-check review
       - name: Dump server log on failure
         if: failure()
         run: |
@@ -313,11 +350,14 @@ jobs:
           cat server.log 2>/dev/null || true
           echo '--- the previous-release restore server log:'
           cat n1-server.log 2>/dev/null || true
+          echo '--- the switched server log:'
+          cat switched-server.log 2>/dev/null || true
       - name: Stop the server
         if: always()
         run: |
           kill "$(cat server.pid)" 2>/dev/null || true
           kill "$(cat n1-server.pid)" 2>/dev/null || true
+          kill "$(cat switched-server.pid)" 2>/dev/null || true
 
   # Restore guard (issue #569): the backup #568 writes must come back
   # through the documented command — into an empty stack, with sign-in and

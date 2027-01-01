@@ -152,7 +152,7 @@ describe('home service (#587)', () => {
     expect(JSON.stringify(home)).not.toContain('relation');
   });
 
-  it('tells only an admin with an empty library that a media server is missing', async () => {
+  it('tells only an admin with an empty library that a media folder is missing', async () => {
     const none = { hasRootFolder: async () => false };
     expect((await setup(none).service.home(ADMIN)).needsMediaFolder).toBe(true);
     expect((await setup(none).service.home(USER)).needsMediaFolder).toBe(false);
@@ -184,7 +184,7 @@ describe('what to pick up again on Home (#614)', () => {
     expect(toContinue).toHaveBeenCalledWith(expect.any(Number), USER);
   });
 
-  it('has no Play for what a media server alone can play', async () => {
+  it('has no Play for what has no file to play', async () => {
     const items = [{ ...started('movie', 'Nosferatu', '/wide'), canPlay: false }];
     const { service } = setup({ ...recent, featured }, [], MODULES, () => [], {
       toContinue: async () => ({ items }),

@@ -195,7 +195,6 @@ function episodeRow(overrides: Partial<TvCalendarEpisodeRow> = {}): TvCalendarEp
     airDate: new Date('2026-12-01T03:00:00.000Z'),
     stillUrl: null,
     monitored: true,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,
@@ -236,7 +235,7 @@ describe('TV calendar routes (issue #102)', () => {
           episodeId: 'ep-2',
           episodeNumber: '2',
           title: 'The Cat in the Bag…',
-          mediaItemId: 'mi-2',
+          filePath: '/tv/Breaking Bad/S01E02.mkv',
           // A graded quality (issue #110) rides along for the UI badges
           // (#112); the route must serialize it, not drop it.
           quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
@@ -330,7 +329,7 @@ describe('TV calendar routes (issue #102)', () => {
     // libraryFileGone and seriesBackdropPath ride the store row (#639 review)
     // but not the DTO — the route answers them as hasFile and seriesBackdropUrl.
     const {
-      mediaItemId, filePath, libraryFileGone, seriesBackdropPath,
+      filePath, libraryFileGone, seriesBackdropPath,
       seriesCoverVersion, seriesBackdropVersion, ...row
     } = episodeRow({
       quality: { resolution: '720p', source: 'web', gradedFrom: 'filename' },
@@ -338,7 +337,7 @@ describe('TV calendar routes (issue #102)', () => {
     const listUpgradeCandidates = vi.fn().mockResolvedValue({
       rows: [
         {
-          ...row, mediaItemId, filePath, libraryFileGone, airDate: null, seriesPosterUrl: null, seriesBackdropPath,
+          ...row, filePath, libraryFileGone, airDate: null, seriesPosterUrl: null, seriesBackdropPath,
           seriesCoverVersion, seriesBackdropVersion,
           preferredQuality: { resolution: '1080p', source: 'web' },
         },
@@ -393,8 +392,6 @@ describe('TV series routes (issue #123)', () => {
           overview: 'A conspiracy-theory action comedy.',
           posterUrl: 'https://image.invalid/poster.jpg',
           backdropPath: null,
-          mediaItemId: null,
-          mediaItemBackdropKey: null,
           coverVersion: null,
           backdropVersion: null,
           status: 'Returning Series',
@@ -415,8 +412,6 @@ describe('TV series routes (issue #123)', () => {
           overview: null,
           posterUrl: null,
           backdropPath: null,
-          mediaItemId: null,
-          mediaItemBackdropKey: null,
           coverVersion: null,
           backdropVersion: null,
           status: null,
@@ -488,8 +483,6 @@ describe('TV series routes (issue #123)', () => {
           overview: 'A conspiracy-theory action comedy.',
           posterUrl: null,
           backdropPath: null,
-          mediaItemId: null,
-          mediaItemBackdropKey: null,
           coverVersion: null,
           backdropVersion: null,
           status: 'Returning Series',
@@ -509,7 +502,6 @@ describe('TV series routes (issue #123)', () => {
             title: ' finale ',
             airDate: new Date('2021-11-12T00:00:00.000Z'),
             stillUrl: null,
-            mediaItemId: null,
             filePath: '/tv/Inside Job/Season 01/Inside Job S01E10.mkv',
             quality: { resolution: '1080p', source: 'web', gradedFrom: 'filename' },
           },
@@ -520,7 +512,6 @@ describe('TV series routes (issue #123)', () => {
             title: null,
             airDate: null,
             stillUrl: null,
-            mediaItemId: null,
             filePath: null,
             // Malformed jsonb: parse-never-guess reports it as ungraded.
             quality: { oops: true },
@@ -532,8 +523,7 @@ describe('TV series routes (issue #123)', () => {
             title: 'New season',
             airDate: new Date('2026-12-01T00:00:00.000Z'),
             stillUrl: 'https://image.invalid/still.jpg',
-            mediaItemId: 'mi-1',
-            filePath: null,
+            filePath: '/tv/Inside Job/S02E01.mkv',
             quality: null,
           },
         ],
@@ -646,8 +636,6 @@ describe('a series in parts (issue #590)', () => {
       overview: 'A conspiracy-theory action comedy.',
       posterUrl: null,
       backdropPath: null,
-      mediaItemId: null,
-      mediaItemBackdropKey: null,
       coverVersion: null,
       backdropVersion: null,
       status: null,
@@ -685,7 +673,6 @@ describe('a series in parts (issue #590)', () => {
         title: null,
         airDate: null,
         stillUrl: null,
-        mediaItemId: null,
         filePath: null,
         quality: null,
         missing: false,

@@ -13,7 +13,6 @@ import {
   MUSIC_QUALITY,
   artistArtworkUrl,
   artworkUrl,
-  mediaItemArtworkPath,
   type ListQuery,
   type MusicAlbumDto,
   type MusicAlbumListItemDto,
@@ -56,7 +55,6 @@ export interface MusicTrackCandidateRow {
   title: string | null;
   durationMs: number | null;
   isrc: string | null;
-  mediaItemId: string | null;
   filePath: string | null;
   /** Raw jsonb quality slot; serialized via parseMusicFileQualityOrNull. */
   quality: unknown;
@@ -67,9 +65,6 @@ export interface MusicTrackCandidateRow {
   albumTitle: string;
   /** The picture Mediarr keeps of the album (#644). */
   albumArtworkVersion: string | null;
-  /** The album's own media-server item, for its artwork (#594). */
-  albumMediaItemId: string | null;
-  albumMediaItemThumbKey: string | null;
 }
 
 /** A track row inside an album detail (#42): no profile/artist joins. */
@@ -79,8 +74,6 @@ export type MusicAlbumTrackRow = Omit<
   | 'artistName'
   | 'albumTitle'
   | 'albumArtworkVersion'
-  | 'albumMediaItemId'
-  | 'albumMediaItemThumbKey'
 > & {
   /** A scan found the file and it is still there, so a player can open it (#613). */
   canPlay: boolean;
@@ -95,13 +88,6 @@ export interface MusicArtistLibraryRow {
   monitored: boolean;
   path: string | null;
   qualityProfileId: string | null;
-  /** Synced media-server item this artist is linked to (issue #172). */
-  mediaItemId: string | null;
-  /**
-   * The linked item's Jellyfin/Plex primary-image tag, joined for the
-   * artwork decision (#172): a link WITHOUT a thumb emits no artworkUrl.
-   */
-  mediaItemThumbKey: string | null;
   /** The picture Mediarr keeps of the artist (#644), and the cover that stands in for one. */
   artworkVersion: string | null;
   albumCover: { albumId: string; version: string } | null;
@@ -117,9 +103,6 @@ export interface MusicAlbumLibraryRow {
   releaseGroupId: string | null;
   year: number | null;
   monitored: boolean;
-  mediaItemId: string | null;
-  /** The linked item's primary-image tag; see MusicArtistLibraryRow (#172). */
-  mediaItemThumbKey: string | null;
   /** The picture Mediarr keeps of the album (#644). */
   artworkVersion: string | null;
   /** Raw jsonb quality slot; albums carry no grade of their own (v1). */
@@ -215,7 +198,6 @@ export function toMusicTrackDto(row: Omit<MusicAlbumTrackRow, 'canPlay'>): Music
     title: row.title,
     durationMs: row.durationMs,
     isrc: row.isrc,
-    mediaItemId: row.mediaItemId,
     filePath: row.filePath,
     quality: parseMusicFileQualityOrNull(row.quality),
   };
@@ -233,23 +215,9 @@ export function toMusicWantedTrackDto(
     ...toMusicTrackDto(row),
     artistName: row.artistName,
     albumTitle: row.albumTitle,
-    albumArtworkUrl:
-      artworkUrl('album', row.albumId, 'cover', row.albumArtworkVersion) ??
-      mediaItemUrl(row.albumMediaItemId, row.albumMediaItemThumbKey),
+    albumArtworkUrl: artworkUrl('album', row.albumId, 'cover', row.albumArtworkVersion),
     preferredQuality: row.preferredQuality,
   };
-}
-
-/**
- * The media server's picture (issue #172), for titles that Mediarr keeps none
- * of: a URL only when the row is linked to a
- * synced item AND that item carries a primary image — a link without a
- * thumb must not produce a URL the proxy would 404.
- */
-function mediaItemUrl(mediaItemId: string | null, thumbKey: string | null): string | null {
-  return mediaItemId !== null && thumbKey !== null
-    ? mediaItemArtworkPath(mediaItemId)
-    : null;
 }
 
 export function toMusicArtistDto(row: MusicArtistLibraryRow): MusicArtistDto {
@@ -261,10 +229,7 @@ export function toMusicArtistDto(row: MusicArtistLibraryRow): MusicArtistDto {
     monitored: row.monitored,
     path: row.path,
     qualityProfileId: row.qualityProfileId,
-    artworkUrl: artistArtworkUrl({
-      ...row,
-      mediaItemUrl: mediaItemUrl(row.mediaItemId, row.mediaItemThumbKey),
-    }),
+    artworkUrl: artistArtworkUrl(row),
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -278,10 +243,7 @@ export function toMusicAlbumDto(row: MusicAlbumLibraryRow): MusicAlbumDto {
     releaseGroupId: row.releaseGroupId,
     year: row.year,
     monitored: row.monitored,
-    mediaItemId: row.mediaItemId,
-    artworkUrl:
-      artworkUrl('album', row.id, 'cover', row.artworkVersion) ??
-      mediaItemUrl(row.mediaItemId, row.mediaItemThumbKey),
+    artworkUrl: artworkUrl('album', row.id, 'cover', row.artworkVersion),
     quality: parseMusicFileQualityOrNull(row.quality),
     createdAt: row.createdAt.toISOString(),
   };
@@ -316,7 +278,6 @@ const ARTIST_COLUMNS = {
   monitored: schema.musicArtists.monitored,
   path: schema.musicArtists.path,
   qualityProfileId: schema.musicArtists.qualityProfileId,
-  mediaItemId: schema.musicArtists.mediaItemId,
   createdAt: schema.musicArtists.createdAt,
 } as const;
 
@@ -328,7 +289,6 @@ const ALBUM_COLUMNS = {
   releaseGroupId: schema.musicAlbums.releaseGroupId,
   year: schema.musicAlbums.year,
   monitored: schema.musicAlbums.monitored,
-  mediaItemId: schema.musicAlbums.mediaItemId,
   quality: schema.musicAlbums.quality,
   createdAt: schema.musicAlbums.createdAt,
 } as const;
@@ -341,13 +301,12 @@ const TRACK_COLUMNS = {
   title: schema.musicTracks.title,
   durationMs: schema.musicTracks.durationMs,
   isrc: schema.musicTracks.isrc,
-  mediaItemId: schema.musicTracks.mediaItemId,
   filePath: schema.musicTracks.filePath,
   quality: schema.musicTracks.quality,
 } as const;
 
 export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
-  const { musicArtists, musicAlbums, musicTracks, mediaItems } = schema;
+  const { musicArtists, musicAlbums, musicTracks } = schema;
 
   // Counted per row in the select, so a page counts only its own rows.
   const albumsOfArtist = (condition?: SQL) =>
@@ -366,7 +325,6 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
     return db
       .select({
         ...ALBUM_COLUMNS,
-        mediaItemThumbKey: mediaItems.thumbKey,
         artworkVersion: artworkVersion('album', 'cover'),
         artistName: musicArtists.name,
         trackCount: tracksOfAlbum(),
@@ -377,8 +335,7 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
         missing: sql<boolean>`${missingAlbums(db)}`,
       })
       .from(musicAlbums)
-      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
-      .leftJoin(mediaItems, eq(musicAlbums.mediaItemId, mediaItems.id));
+      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id)); 
   }
 
   const albumMatches = (q?: string) => containsText(q, musicArtists.name, musicAlbums.title);
@@ -403,8 +360,6 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           artistName: schema.musicArtists.name,
           albumTitle: schema.musicAlbums.title,
           albumArtworkVersion: artworkVersion('album', 'cover'),
-          albumMediaItemId: schema.musicAlbums.mediaItemId,
-          albumMediaItemThumbKey: schema.mediaItems.thumbKey,
         })
         .from(schema.musicTracks)
         .innerJoin(
@@ -412,7 +367,6 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           eq(schema.musicTracks.albumId, schema.musicAlbums.id),
         )
         .innerJoin(schema.musicArtists, eq(schema.musicAlbums.artistId, schema.musicArtists.id))
-        .leftJoin(schema.mediaItems, eq(schema.musicAlbums.mediaItemId, schema.mediaItems.id))
         .where(
           and(
             // The has-file rule (#638, with the gone mark of #639 review):
@@ -462,14 +416,12 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
         db
           .select({
             ...ARTIST_COLUMNS,
-            mediaItemThumbKey: schema.mediaItems.thumbKey,
             artworkVersion: artworkVersion('artist', 'cover'),
             albumCover: artistAlbumCover(),
             albumCount: albumsOfArtist(),
             missingCount: albumsOfArtist(missingAlbums(db)),
           })
           .from(schema.musicArtists)
-          .leftJoin(schema.mediaItems, eq(schema.musicArtists.mediaItemId, schema.mediaItems.id))
           .where(containsText(query.q, schema.musicArtists.name))
           .orderBy(asc(schema.musicArtists.name), asc(schema.musicArtists.id))
           .$dynamic(),
@@ -513,12 +465,10 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
       const [artist] = await db
         .select({
           ...ARTIST_COLUMNS,
-          mediaItemThumbKey: schema.mediaItems.thumbKey,
           artworkVersion: artworkVersion('artist', 'cover'),
           albumCover: artistAlbumCover(),
         })
         .from(schema.musicArtists)
-        .leftJoin(schema.mediaItems, eq(schema.musicArtists.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.musicArtists.id, artistId))
         .limit(1);
       if (artist === undefined) {
@@ -537,7 +487,6 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
         .select({
           album: {
             ...ALBUM_COLUMNS,
-            mediaItemThumbKey: schema.mediaItems.thumbKey,
             artworkVersion: artworkVersion('album', 'cover'),
           },
           artistName: schema.musicArtists.name,
@@ -549,7 +498,6 @@ export function createMusicLibraryStore(db: MediarrDb): MusicLibraryStore {
           schema.qualityProfiles,
           eq(schema.musicArtists.qualityProfileId, schema.qualityProfiles.id),
         )
-        .leftJoin(schema.mediaItems, eq(schema.musicAlbums.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.musicAlbums.id, albumId))
         .limit(1);
       if (row === undefined) {

@@ -1,6 +1,5 @@
 import { createRegradeTrigger, regradeRoutes } from '../regrade/routes.js';
 import { musicGrabRoutes } from '../grabs/routes.js';
-import { createMusicImportTrigger, musicImportRoutes } from '../music-import/routes.js';
 import {
   createMusicMetadataRefreshTrigger,
   musicMetadataRefreshRoutes,
@@ -18,13 +17,6 @@ import { createModuleGrabs } from './downloads.js';
 
 /** The admin side of the music module; the reads are on its own router. */
 export function setupMusic(routes: Routes, deps: AppDeps): void {
-  // Music library import (issue #160): a whole-library operation like the
-  // TV/movie imports — admin-only with the same 202 + job-id trigger shape
-  // and fixed dedupe id.
-  routes.admin(
-    '/music',
-    musicImportRoutes({ triggerImport: createMusicImportTrigger(deps.enqueueJob) }),
-  );
   // Music metadata refresh (#596): same 202 + job-id trigger shape as the
   // movie refresh (#36), admin-only. MusicBrainz is anonymous, so — unlike
   // the movies mount — there is no provider gate to answer 503 with. The

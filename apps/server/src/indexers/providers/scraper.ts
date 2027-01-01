@@ -23,7 +23,7 @@
  */
 import { parseHTML } from 'linkedom';
 import type { IndexerRelease } from '@mediarr/shared';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import {
   asNonNegativeInt,
   asString,

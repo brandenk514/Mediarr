@@ -17,7 +17,6 @@ vi.mock('../../lib/api', async (importOriginal) => {
       episodeNaming: vi.fn(),
       tvMissing: vi.fn(),
       previewEpisodeNaming: vi.fn(),
-      filenameAttribution: vi.fn(),
     },
   };
 });
@@ -78,7 +77,6 @@ function mockAdminData() {
   vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE]);
   vi.mocked(api.episodeNaming).mockResolvedValue({ format: EPISODE_NAMING_DEFAULT_FORMAT });
   vi.mocked(api.tvMissing).mockResolvedValue({ episodes: [], total: 0 });
-  vi.mocked(api.filenameAttribution).mockResolvedValue({ enabled: false });
 }
 
 beforeEach(() => {
@@ -87,7 +85,6 @@ beforeEach(() => {
   vi.mocked(api.episodeNaming).mockReset();
   vi.mocked(api.tvMissing).mockReset();
   vi.mocked(api.previewEpisodeNaming).mockReset();
-  vi.mocked(api.filenameAttribution).mockReset();
 });
 
 describe('TvTab', () => {
@@ -100,12 +97,6 @@ describe('TvTab', () => {
     expect(
       screen.getByText('No missing episodes to preview right now.'),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('switch', {
-        name: 'Use file names as a fallback',
-        checked: false,
-      }),
-    ).toBeInTheDocument();
   });
 
   it('shows the admin gating for non-admins', async () => {
@@ -114,7 +105,7 @@ describe('TvTab', () => {
 
     expect(
       await screen.findAllByText('Only admins can change these settings.'),
-    ).toHaveLength(3);
+    ).toHaveLength(2);
     expect(screen.queryByText('HD-1080p')).not.toBeInTheDocument();
   });
 

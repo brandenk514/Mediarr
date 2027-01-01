@@ -27,7 +27,6 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
   const full: FakeState = { movies: [], links: [], ...state };
   const store: MovieImportStore & { state: FakeState } = {
     state: full,
-    listMovieItems: vi.fn(() => never()),
     findMovieByTmdbId: vi.fn(() => never()),
     findMoviesByTitle: vi.fn(async (title: string) =>
       full.movies
@@ -36,13 +35,12 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
           id,
           tmdbId: null,
           year,
-          mediaItemId: null,
           libraryFileId: null,
+          hasOldFile: false,
           quality: null,
         })),
     ),
     createMovie: vi.fn(() => never()),
-    updateMovieFile: vi.fn(() => never()),
     linkImportedFile: vi.fn(async (write: MovieFileLinkWrite) => {
       full.links.push(write);
       return true;
@@ -180,7 +178,7 @@ describe('linkImportedMovieFile — a link that writes nothing (#521)', () => {
     vi.mocked(store.linkImportedFile).mockResolvedValue(false);
     vi.mocked(store.findMovieForFile).mockResolvedValue(
       hasMovie
-        ? { id: 'movie-9', tmdbId: null, year: null, mediaItemId: null, libraryFileId: 'lf-1', quality: null }
+        ? { id: 'movie-9', tmdbId: null, year: null, libraryFileId: 'lf-1', hasOldFile: false, quality: null }
         : null,
     );
     expect(await linkImportedMovieFile(store, linkInput({ movieId: 'movie-9' }))).toBe(hasMovie);

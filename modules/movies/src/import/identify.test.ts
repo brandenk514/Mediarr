@@ -74,7 +74,6 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
   };
   const store: MovieImportStore & { state: FakeState } = {
     state: full,
-    listMovieItems: () => unexpected('listMovieItems'),
     findMovieByTmdbId: async (tmdbId: number) =>
       full.movies.find((movie) => movie.tmdbId === tmdbId) ?? null,
     findMoviesByTitle: () => unexpected('findMoviesByTitle'),
@@ -99,17 +98,16 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
         id: createdId(),
         tmdbId: row.tmdbId,
         year: row.year,
-        mediaItemId: null,
         libraryFileId: null,
         quality: null,
         title: row.title,
         filePath: null,
+        hasOldFile: false,
         addedAt: null,
       };
       full.movies.push(created);
       return created;
     },
-    updateMovieFile: () => unexpected('updateMovieFile'),
     linkImportedFile: (write: MovieFileLinkWrite) => unexpected(`linkImportedFile (${write.movieId})`),
     linkIdentifiedFile: async (write: IdentifiedFileLinkWrite) => {
       full.links.push(write);
@@ -168,7 +166,7 @@ function fakeStore(state: Partial<FakeState> = {}): MovieImportStore & { state: 
       full.movies.filter(
         (movie) =>
           (movie.libraryFileId === null
-            ? movie.mediaItemId === null
+            ? !movie.hasOldFile
             : full.goneFiles.includes(movie.libraryFileId)) &&
           full.versions.some(
             (version) =>
@@ -247,10 +245,10 @@ function trackedMovie(overrides: Partial<FakeMovie> & { title: string }): FakeMo
     id,
     tmdbId: null,
     year: null,
-    mediaItemId: null,
     libraryFileId: null,
     quality: null,
     filePath: null,
+    hasOldFile: false,
     addedAt: null,
     ...rest,
   };
@@ -1148,12 +1146,12 @@ describe('identifyMovieFile — the file slot and versions (#640)', () => {
     ]);
   });
 
-  it('keeps a better file that only the media server knows (#687 review)', async () => {
+  it('keeps a better file of the older library (#687 review)', async () => {
     const synced = {
       title: 'Dune',
       year: 2021,
-      mediaItemId: 'mi-1',
-      filePath: '/plex/Dune.mkv',
+      filePath: '/old/Dune.mkv',
+      hasOldFile: true,
     };
     const better = fakeStore({ movies: [trackedMovie({ ...synced, quality: BLURAY_2160 })] });
     expect(await identifyMovieFile(depsFor(better), evidence())).toEqual({
@@ -1163,10 +1161,10 @@ describe('identifyMovieFile — the file slot and versions (#640)', () => {
     expect(better.state.movies[0]).toMatchObject({
       libraryFileId: null,
       quality: BLURAY_2160,
-      filePath: '/plex/Dune.mkv',
+      filePath: '/old/Dune.mkv',
     });
 
-    // The same grade is most likely the same file, under the server's path.
+    // The same grade is most likely the same file, under another path.
     const same = fakeStore({ movies: [trackedMovie({ ...synced, quality: BLURAY_1080 })] });
     expect(await identifyMovieFile(depsFor(same), evidence())).toMatchObject({ outcome: 'linked' });
   });
@@ -1300,8 +1298,8 @@ describe('a movie that is removed while its file is identified (#521)', () => {
     const store = fakeStore({
       movies: [
         {
-          id: 'movie-9', tmdbId: 438631, year: 2021, mediaItemId: null, libraryFileId: null,
-          quality: null, title: 'Dune', filePath: null, addedAt: null, ...movie,
+          id: 'movie-9', tmdbId: 438631, year: 2021, libraryFileId: null,
+          quality: null, title: 'Dune', filePath: null, hasOldFile: false, addedAt: null, ...movie,
         },
       ],
     });

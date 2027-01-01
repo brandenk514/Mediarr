@@ -22,7 +22,6 @@ function statRow(overrides: Partial<TvSeriesEpisodeStatRow> = {}): TvSeriesEpiso
   return {
     seriesId: 'series-1',
     airDate: null,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,
@@ -42,10 +41,6 @@ function seriesRow(overrides: Partial<TvSeriesLibraryRow> = {}): TvSeriesLibrary
     overview: 'A conspiracy-theory action comedy.',
     posterUrl: null,
     backdropPath: null,
-    // The episode-resolved media-server fallback (#586 review); tests that
-    // exercise it override both.
-    mediaItemId: null,
-    mediaItemBackdropKey: null,
     coverVersion: null,
     backdropVersion: null,
     status: 'Returning Series',
@@ -75,7 +70,6 @@ function detailEpisodeRow(
     title: ' Pilot ',
     airDate: new Date('2021-10-22T00:00:00.000Z'),
     stillUrl: null,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,
@@ -93,8 +87,8 @@ describe('aggregateEpisodeStatsBySeries', () => {
         statRow({ airDate: new Date('2026-12-02T00:00:00.000Z'), missing: true }),
         // Unaired (future) with a file — counts toward total/withFile only.
         statRow({ airDate: new Date('2027-01-01T00:00:00.000Z'), filePath: '/tv/b.mkv' }),
-        // No air date, matched to a media item — total/withFile only.
-        statRow({ mediaItemId: 'mi-1' }),
+        // No air date, with a file — total/withFile only.
+        statRow({ filePath: '/tv/c.mkv' }),
         // A second series, whose episode aired but isn't looked for, keeps its own counts.
         statRow({ seriesId: 'series-2', airDate: new Date('2026-11-01T00:00:00.000Z') }),
       ],
@@ -277,53 +271,14 @@ describe('toSeriesListItemDto / toSeriesDetailDto', () => {
     expect(dto.bestQuality).toBeNull();
   });
 
-  it('serves a TMDB-unmatched series backdrop from a linked episode item (#586 review)', () => {
-    // The series row carries no item link of its own — the store resolves
-    // one episode whose media item has a backdrop, and the DTO serves it
-    // through the proxy at the tile and featured widths.
-    const dto = toSeriesListItemDto(
-      entry({
-        tmdbId: null,
-        backdropPath: null,
-        mediaItemId: 'mi-ep-3',
-        mediaItemBackdropKey: 'tag-show-backdrop',
-      }),
-    );
-    expect(dto.backdropUrl).toBe(
-      '/api/v1/media-servers/items/mi-ep-3/artwork?type=backdrop&width=780',
-    );
-    expect(dto.backdropUrlLarge).toBe(
-      '/api/v1/media-servers/items/mi-ep-3/artwork?type=backdrop&width=1280',
-    );
-
-    // The same fallback rides the detail surface.
-    const detail = toSeriesDetailDto({
-      series: seriesRow({
-        tmdbId: null,
-        mediaItemId: 'mi-ep-3',
-        mediaItemBackdropKey: 'tag-show-backdrop',
-      }),
-      stats: { total: 0, aired: 0, withFile: 0, missing: 0 },
-      bestQuality: null,
-      episodes: [],
-    });
-    expect(detail.backdropUrl).toBe(dto.backdropUrl);
-    expect(detail.backdropUrlLarge).toBe(dto.backdropUrlLarge);
-  });
-
-  it('lets the stored TMDB backdrop win and answers null without one (#586)', () => {
-    // A matched series keeps its TMDB backdrop even with a linked item.
+  it('serves the stored TMDB backdrop and answers null without one (#586)', () => {
     const matched = toSeriesListItemDto(
       entry({
         backdropPath: '/inside-job.jpg',
-        mediaItemId: 'mi-ep-3',
-        mediaItemBackdropKey: 'tag-show-backdrop',
       }),
     );
     expect(matched.backdropUrl).toBe('https://image.tmdb.org/t/p/w780/inside-job.jpg');
     expect(matched.backdropUrlLarge).toBe('https://image.tmdb.org/t/p/w1280/inside-job.jpg');
-    // No TMDB backdrop and no episode item with one — null, never a URL
-    // the web only learns is broken from a failed picture.
     const none = toSeriesListItemDto(entry());
     expect(none.backdropUrl).toBeNull();
     expect(none.backdropUrlLarge).toBeNull();
@@ -414,7 +369,7 @@ describe('a series in parts (issue #590)', () => {
         { ...detailEpisodeRow({ episodeNumber: '3', airDate: past }), missing: false, canPlay: false },
         { ...detailEpisodeRow({ episodeNumber: '4', airDate: day('2027-01-01') }), missing: false, canPlay: false },
         // A file counts, whatever the date says.
-        { ...detailEpisodeRow({ episodeNumber: '1', airDate: null, mediaItemId: 'mi' }), missing: false, canPlay: false },
+        { ...detailEpisodeRow({ episodeNumber: '1', airDate: null, filePath: '/tv/a.mkv' }), missing: false, canPlay: false },
       ],
       NOW,
     );
@@ -427,8 +382,8 @@ describe('a series in parts (issue #590)', () => {
     ]);
   });
 
-  it('tells a file that only the media server has from one that Mediarr can play (#612)', () => {
-    const row = { ...detailEpisodeRow({ mediaItemId: 'mi' }), missing: false };
+  it('tells a file that no scan has found from one that Mediarr can play (#612)', () => {
+    const row = { ...detailEpisodeRow({ filePath: '/tv/a.mkv' }), missing: false };
     const season = toSeasonDto(1, [{ ...row, canPlay: false }], NOW);
     expect(season.episodes[0]).toMatchObject({ state: 'inLibrary', canPlay: false });
     expect(toSeasonDto(1, [{ ...row, canPlay: true }], NOW).episodes[0]?.canPlay).toBe(true);

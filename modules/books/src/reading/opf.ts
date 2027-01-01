@@ -21,7 +21,7 @@
  * edition (#643's matching).
  */
 
-import { normalizeIsbn } from '../import/engine.js';
+import { normalizeIsbn } from '../import/isbn.js';
 
 /** What an OPF says about a book; null or empty where it says nothing. */
 export interface BookOpfFacts {

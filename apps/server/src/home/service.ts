@@ -33,7 +33,7 @@ export interface HomeServiceDeps {
 }
 
 export interface HomeService {
-  /** Only an admin is told that a media server is missing: only they can add one. */
+  /** Only an admin is told that a media folder is missing: only they can add one. */
   home(session: SessionData): Promise<HomeResponseDto>;
 }
 

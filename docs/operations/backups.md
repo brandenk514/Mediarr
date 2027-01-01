@@ -8,15 +8,15 @@ rebuildable runtime state. Backing the instance up therefore means one
 
 | Store | Contents | Back it up? |
 |---|---|---|
-| Postgres | Users and roles, media libraries and imported items, metadata, module settings (quality profiles, naming), media-server, indexer, and download-client registrations with **encrypted** credentials (tokens, API keys, passwords), health history. | **Yes — this is the backup.** |
-| `.env` | `CREDENTIAL_KEY` (the AES-256-GCM key decrypting every stored credential — media-server tokens, indexer API keys, download-client passwords), `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, pins. | **Yes — keep it with your backups, offline.** |
+| Postgres | Users and roles, the library, metadata, module settings (quality profiles, naming), indexer and download-client registrations with **encrypted** credentials (tokens, API keys, passwords), health history. | **Yes — this is the backup.** |
+| `.env` | `CREDENTIAL_KEY` (the AES-256-GCM key decrypting every stored credential — indexer API keys, download-client passwords), `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, pins. | **Yes — keep it with your backups, offline.** |
 | Redis | Login sessions (7-day TTL), BullMQ job queues, caches. | No — losing it means users sign in again and in-flight jobs need re-triggering. Nothing durable is only in Redis. |
 | Covers | The `artwork` volume (`ARTWORK_DIR`): smaller copies of the pictures in your media folders and files, and covers from the Cover Art Archive and Open Library. | No. Mediarr fills an empty volume again, see [covers](/architecture#covers). |
 | Your media files | The files in your media folders. | Not by Mediarr. Back them up yourself. |
 
 ::: warning `CREDENTIAL_KEY` is not in the database.
-The encrypted credentials in Postgres — media-server tokens, indexer API
-keys, download-client passwords — are useless without the key from `.env`.
+The encrypted credentials in Postgres — indexer API keys,
+download-client passwords — are useless without the key from `.env`.
 Lose the key and you must re-enter every one of them; lose the database
 and the re-entry is the least of it. The restore command (#569) reports
 how many restored credentials still decrypt with the key you give it —

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   WantedGetDto,
   WantedGetReason,
@@ -5,7 +6,7 @@ import type {
 } from '@mediarr/shared';
 import type { GrabService } from '../grabs/service.js';
 import { searchErrorCode } from '../grabs/release-selection.js';
-import { RECENT_IMPORT_GRAB_WINDOW_MS, type DownloadGrabStore } from '../grabs/store.js';
+import type { DownloadGrabStore } from '../grabs/store.js';
 import type { Logger } from '../lib/logger.js';
 import { emptySearchReason, getReason } from './get-reason.js';
 import type { GetTracker } from './get-tracker.js';
@@ -128,7 +129,10 @@ export function createModuleGet<Row extends WantedRow, Quality>(
       // In flight first: a grab can finish importing between the two reads.
       const now = (await deps.grabStore.openGrabs(module)).get(id);
       if (now === 'sent' || (now === 'failed' && !upgrade)) return true;
-      return new Set(await sweep.recentlyImportedIds(startedAt)).has(id);
+      const current = await byHand.getTarget(id);
+      if (current === null) return true;
+      // A file that arrived meanwhile may be all that the upgrade was for.
+      return upgrade ? !isDeepStrictEqual(current.qualities, files) : !current.lacksFile;
     });
     return null;
   }
@@ -163,15 +167,12 @@ export function createModuleGet<Row extends WantedRow, Quality>(
     async askForAll(query) {
       const now = new Date();
       const inFlight = await sweep.inFlightIds();
-      const recentlyImported = await sweep.recentlyImportedIds(
-        new Date(now.getTime() - RECENT_IMPORT_GRAB_WINDOW_MS),
-      );
       const queued = await deps.wantedStore.ask(
         query,
         now,
         // A second press must not send the first ten to the front again.
         new Date(now.getTime() - WANTED_SEARCH_INTERVAL_MS),
-        new Set([...inFlight, ...recentlyImported]),
+        new Set(inFlight),
       );
       // The others were just searched, so what became of them still holds.
       deps.getTracker.forgetFailures(module, await deps.wantedStore.askedIds(now));

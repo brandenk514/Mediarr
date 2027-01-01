@@ -14,7 +14,7 @@
  * terms. The contract only asks for a static-code outcome.
  */
 import type { IndexerProtocol, IndexerRelease } from '@mediarr/shared';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import { IndexerClientError, type IndexerSearchRequest } from '../clients.js';
 
 /**

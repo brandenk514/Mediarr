@@ -1,9 +1,8 @@
 import { schema, type MediarrDb } from '@mediarr/db';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import { describe, expect, it } from 'vitest';
-import { mediaItemArtworkPath } from '@mediarr/shared';
+import { artworkUrl } from '@mediarr/shared';
 import {
-  bookCoverUrl,
   createBooksLibraryStore,
   parseBookFileQualityOrNull,
   toBookAuthorDto,
@@ -33,13 +32,11 @@ function editionRow(overrides: Partial<BookEditionCandidateRow> = {}): BookEditi
     isbn10: '054792822X',
     isbn13: '9780547928227',
     format: 'epub',
-    mediaItemId: 'mi-1',
     filePath: '/data/media/books/J.R.R. Tolkien/The Hobbit.epub',
     quality: { format: 'epub', gradedFrom: 'filename' },
     authorQualityProfileId: null,
     authorName: 'J.R.R. Tolkien',
     bookTitle: 'The Hobbit',
-    coverItemId: null,
     coverVersion: null,
     ...overrides,
   };
@@ -106,7 +103,6 @@ describe('toBookEditionDto — quality slot (issue #45)', () => {
       isbn10: '054792822X',
       isbn13: '9780547928227',
       format: 'epub',
-      mediaItemId: 'mi-1',
       filePath: '/data/media/books/J.R.R. Tolkien/The Hobbit.epub',
       quality: { format: 'epub', gradedFrom: 'filename' },
     });
@@ -115,12 +111,12 @@ describe('toBookEditionDto — quality slot (issue #45)', () => {
 
 describe('toBookWantedEditionDto (issue #46)', () => {
   it('spreads the edition fields and adds the hierarchy context', () => {
-    const row = { ...editionRow({ coverItemId: 'mi-1' }), preferredQuality: { format: 'epub' as const } };
+    const row = { ...editionRow({ coverVersion: 'v1' }), preferredQuality: { format: 'epub' as const } };
     expect(toBookWantedEditionDto(row)).toEqual({
       ...toBookEditionDto(editionRow()),
       authorName: 'J.R.R. Tolkien',
       bookTitle: 'The Hobbit',
-      coverUrl: mediaItemArtworkPath('mi-1'),
+      coverUrl: artworkUrl('book', 'book-1', 'cover', 'v1'),
       preferredQuality: { format: 'epub' },
     });
   });
@@ -152,10 +148,10 @@ describe('toBookAuthorDto / toBookDto (issue #46)', () => {
 
 describe('toBookLibraryBookDto (issue #594)', () => {
   it('adds the cover and what is there', () => {
-    const stats = { coverItemId: 'mi-1', coverVersion: null, hasFile: true, formats: ['epub'], missing: false };
+    const stats = { coverVersion: 'v1', hasFile: true, formats: ['epub'], missing: false };
     expect(toBookLibraryBookDto({ ...bookRow(), ...stats })).toEqual({
       ...toBookDto(bookRow()),
-      coverUrl: mediaItemArtworkPath('mi-1'),
+      coverUrl: artworkUrl('book', 'book-1', 'cover', 'v1'),
       hasFile: true,
       formats: ['epub'],
       missing: false,
@@ -163,31 +159,12 @@ describe('toBookLibraryBookDto (issue #594)', () => {
   });
 
   it('has no cover and no formats for a book without a file', () => {
-    const stats = { coverItemId: null, coverVersion: null, hasFile: false, formats: null, missing: true };
+    const stats = { coverVersion: null, hasFile: false, formats: null, missing: true };
     expect(toBookLibraryBookDto({ ...bookRow(), ...stats })).toMatchObject({
       coverUrl: null,
       formats: [],
       missing: true,
     });
-  });
-});
-
-describe('bookCoverUrl (issue #591)', () => {
-  const edition = (id: string, mediaItemId: string | null, mediaItemThumbKey: string | null) => ({
-    id, mediaItemId, mediaItemThumbKey,
-  });
-
-  it('takes the first edition by id that has a picture, like the tiles', () => {
-    const editions = [
-      edition('c', 'item-c', 'thumb'),
-      edition('b', 'item-b', 'thumb'),
-      edition('a', 'item-a', null),
-    ];
-    expect(bookCoverUrl(editions)).toBe(mediaItemArtworkPath('item-b'));
-  });
-
-  it('has none when no edition has a picture', () => {
-    expect(bookCoverUrl([edition('a', 'item-a', null), edition('b', null, null)])).toBeNull();
   });
 });
 
@@ -226,9 +203,9 @@ describe('books library store — the edition has-file rule (#639 review)', () =
     // "file_path is not null" would offer an edition whose file the
     // scanner marked gone (#637) as upgradeable, with nothing on disk.
     expect(queries[0]?.sql).toContain(
-      '"book_editions"."media_item_id" is not null or ("book_editions"."file_path" is not null ' +
+      '"book_editions"."file_path" is not null ' +
         'and not (exists (select 1 from library_files lf where lf.id = "book_editions"."library_file_id" ' +
-        'and lf.gone_at is not null)))',
+        'and lf.gone_at is not null))',
     );
   });
 });

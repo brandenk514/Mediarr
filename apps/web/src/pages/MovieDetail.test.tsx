@@ -89,7 +89,6 @@ function detailFixture(
     monitored: true,
     path: '/movies/The Matrix (1999)',
     qualityProfileId: null,
-    mediaItemId: null,
     filePath: '/movies/The Matrix (1999)/The Matrix (1999).mkv',
     quality: { resolution: '1080p', source: 'bluray', gradedFrom: 'filename' },
     createdAt: '2026-12-13T00:00:00.000Z',

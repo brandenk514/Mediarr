@@ -55,10 +55,6 @@ function createFakeStore(rows: DownloadImportRow[] = []): DownloadImportStore {
     async trackedTorrents() {
       return new Map();
     },
-    async pendingScans() {
-      return [];
-    },
-    async clearPendingScans() {},
   };
 }
 

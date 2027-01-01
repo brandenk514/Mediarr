@@ -1,9 +1,7 @@
 /**
  * Episode filename parse rules (issue #87) — pure logic, no I/O.
  *
- * Turns a media-server file path into season/episode numbers for the TV
- * import engine (#88). Runs only as a fallback when the media server does
- * not report numbering itself (walker details, issue #86).
+ * Turns a file's path into season/episode numbers.
  *
  * Supported patterns (case-insensitive, separators . _ - + and spaces all
  * normalize the same):
@@ -240,10 +238,8 @@ export function parseQuality(path: string): TvEpisodeQuality | null {
 }
 
 /**
- * Candidate series-title extraction (issue #98) — pure logic, consumed
- * only as an opt-in fallback when the media server reports an episode
- * item without a parent series (loose items) while the
- * `tv.filename-series-attribution` setting is enabled.
+ * Candidate series-title extraction (issue #98) — pure logic, for a file or
+ * a release that says which series it is only in its name.
  *
  * Takes the text before the first season/episode token — the same
  * patterns parseEpisodePath recognizes, so anything that can't be

@@ -43,7 +43,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
 
 const MOVIE = {
   id: 'dune', title: 'Dune', tmdbId: null, year: 2000, overview: null, posterUrl: null, backdropUrl: null,
-  backdropUrlLarge: null, monitored: true, released: true, filePath: 'Dune.mp4', mediaItemId: null, quality: null,
+  backdropUrlLarge: null, monitored: true, released: true, filePath: 'Dune.mp4', quality: null,
   qualityProfileName: null, path: null, collectionId: null, collectionName: null, collectionMonitored: null,
 } as MovieLibraryDetailDto;
 

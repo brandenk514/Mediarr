@@ -21,7 +21,7 @@ interface FakeState {
 }
 
 function album(id: string, artistId: string, title: string, year: number | null): MusicAlbumRow {
-  return { id, artistId, title, year, releaseGroupId: null, mediaItemId: null };
+  return { id, artistId, title, year, releaseGroupId: null };
 }
 
 function never(): never {
@@ -32,15 +32,9 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
   const full: FakeState = { artists: [], albums: [], links: [], albumDates: [], ...state };
   const store: MusicImportStore & { state: FakeState } = {
     state: full,
-    listMusicAudioItems: vi.fn(() => never()),
-    listMusicContainerItems: vi.fn(() => never()),
-    linkArtistMediaItem: vi.fn(() => never()),
-    linkAlbumMediaItem: vi.fn(() => never()),
     backfillArtistMbid: vi.fn(() => never()),
     backfillAlbumReleaseGroupId: vi.fn(() => never()),
     replaceArtistMbid: vi.fn(() => never()),
-    findLinkedTracks: vi.fn(() => never()),
-    linkTrackItem: vi.fn(() => never()),
     findArtistByMbid: vi.fn(() => never()),
     findArtistByName: vi.fn(async (name: string) => {
       const match = full.artists.find((artist) => artist.name === name);
@@ -54,7 +48,6 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
         .map((row) => album(row.id, row.artistId, row.title, row.year)),
     ),
     createAlbum: vi.fn(() => never()),
-    upsertTrack: vi.fn(() => never()),
     linkTrackFile: vi.fn(async (write: MusicTrackFileLinkWrite) => {
       full.links.push(write);
       return true;
@@ -63,8 +56,6 @@ function fakeStore(state: Partial<FakeState> = {}): MusicImportStore & { state: 
       full.albumDates.push({ albumId, addedAt });
       return true;
     }),
-    deleteStaleTracksForItem: vi.fn(() => never()),
-    deleteAlbumIfEmpty: vi.fn(() => never()),
   };
   return store;
 }

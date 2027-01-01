@@ -49,9 +49,8 @@ import type { DownloadImportRow, DownloadImportStore } from './store.js';
  * seeding continues (the mode is a setting), copying where the library is
  * on another filesystem. Every processed torrent gets a tracking row;
  * failures carry static reasons and are reported, never silently dropped,
- * and the fixable ones are attempted again (see failures.ts). On ≥1 placed
- * file the sweep enqueues a module.sync job so the library catches up as
- * soon as the media server has scanned.
+ * and the fixable ones are attempted again (see failures.ts). Placed files are
+ * linked to their titles right away (see placement-link.ts).
  *
  * Grab attribution (#29): a torrent the grab pipeline pushed carries its
  * grab record — the record's root-folder override steers placement when
@@ -88,15 +87,6 @@ export interface DownloadImportDeps extends PlacementLinkDeps {
     music: () => Promise<string | null>;
     books: () => Promise<string | null>;
   };
-  /** Enqueues a module.sync sweep after successful placements. */
-  enqueueModuleSync: () => Promise<string>;
-  /**
-   * Post-import catch-up (#294): queues the library.scan job, which asks
-   * the media servers to rescan the libraries of the modules that received
-   * files. Only the hand-off to the queue — the requests themselves can
-   * take a timeout per library.
-   */
-  enqueueLibraryScan: (moduleIds: RootFolderModule[]) => Promise<unknown>;
   /**
    * Grab records (#29): the sweep reads the root-folder override a grab
    * recorded for the torrent and stamps the grab with its verdict. The
@@ -130,9 +120,6 @@ export interface DownloadImportSweepSummary {
   filesSkipped: number;
   /** Stale `sent` grabs failed by the expiry rule (#281). */
   grabsExpired: number;
-  syncEnqueued: boolean;
-  /** The #294 catch-up (media-server scans + delayed re-sync) was queued. */
-  refreshScheduled: boolean;
 }
 
 interface TorrentImportContext {
@@ -691,8 +678,7 @@ async function importTorrent(
   }
 
   // #639: record what landed in library_files and link it to the rows it
-  // names, so the library shows the import's work right away — without a
-  // media server. This runs before any verdict: files that landed before
+  // names, so the library shows the import's work right away. This runs before any verdict: files that landed before
   // a conflict or an IO failure are recorded and linked too (#639
   // review). The step is best-effort per file inside (the placement is
   // the outcome), and it asks for scans of the folders the files landed
@@ -877,57 +863,7 @@ async function reconcileSentGrabs(
   return pending;
 }
 
-/**
- * Whether the media servers must scan for this torrent (#294): its files
- * are in the library. That includes an import whose files were all in
- * place already — a torrent only gets here again when the attempt that
- * placed them ended before recording it — and one that failed half way.
- */
-function owesScan(outcome: TorrentOutcome): boolean {
-  return outcome.moduleId !== null && (outcome.status === 'imported' || outcome.filesImported > 0);
-}
-
-/**
- * Hands every scan still owed to the queue (#294), including those of an
- * earlier sweep that stopped before it got here. Cleared only once the job
- * is queued, so a failure leaves them to the next sweep. Never throws: the
- * placements landed, and it also runs while an error is on its way out.
- */
-async function handOffPendingScans(
-  deps: Pick<DownloadImportDeps, 'importStore' | 'enqueueLibraryScan'>,
-  logger: DownloadImportLogger,
-): Promise<boolean> {
-  try {
-    const pending = await deps.importStore.pendingScans();
-    const moduleIds = new Set(pending.flatMap((row) => (row.moduleId === null ? [] : [row.moduleId])));
-    if (moduleIds.size === 0) {
-      return false;
-    }
-    await deps.enqueueLibraryScan([...moduleIds]);
-    await deps.importStore.clearPendingScans(pending.map((row) => row.id));
-    return true;
-  } catch {
-    logger.warn({ code: 'schedule_failed' }, 'Post-import library scan scheduling failed');
-    return false;
-  }
-}
-
 export async function runDownloadImport(
-  deps: DownloadImportDeps,
-  logger: DownloadImportLogger,
-): Promise<DownloadImportSweepSummary> {
-  let summary: DownloadImportSweepSummary;
-  let refreshScheduled: boolean;
-  try {
-    summary = await sweepClients(deps, logger);
-  } finally {
-    // Also when the sweep aborts: the files it placed are in the library.
-    refreshScheduled = await handOffPendingScans(deps, logger);
-  }
-  return { ...summary, refreshScheduled };
-}
-
-async function sweepClients(
   deps: DownloadImportDeps,
   logger: DownloadImportLogger,
 ): Promise<DownloadImportSweepSummary> {
@@ -943,8 +879,6 @@ async function sweepClients(
     filesImported: 0,
     filesSkipped: 0,
     grabsExpired: 0,
-    syncEnqueued: false,
-    refreshScheduled: false,
   };
 
   for (const client of clients) {
@@ -1039,7 +973,6 @@ async function sweepClients(
             reason: 'io_error',
             filesImported: 0,
             filesSkipped: 0,
-            scanPending: false,
           });
           summary.failed += 1;
           continue;
@@ -1058,7 +991,6 @@ async function sweepClients(
           reason: outcome.reason,
           filesImported: outcome.filesImported,
           filesSkipped: outcome.filesSkipped,
-          scanPending: owesScan(outcome),
         });
         if (outcome.status === 'imported') {
           summary.imported += 1;
@@ -1127,16 +1059,6 @@ async function sweepClients(
     }
   }
 
-  if (summary.filesImported > 0) {
-    try {
-      await deps.enqueueModuleSync();
-      summary.syncEnqueued = true;
-    } catch {
-      // The placements landed; a failed sync enqueue is logged, not fatal —
-      // the daily sweep remains the backstop.
-      logger.warn({ code: 'enqueue_failed' }, 'Module sync enqueue after download import failed');
-    }
-  }
   return summary;
 }
 
@@ -1157,8 +1079,7 @@ export type DownloadImportRetryResult =
  * forced, whatever the automatic retry rule says, because an admin who
  * hits retry has usually just fixed the cause (added the root folder,
  * removed the conflicting file). The verdict is recorded and the grab
- * stamped exactly like the sweep's; any placed file enqueues the module
- * sync.
+ * stamped exactly like the sweep's.
  */
 export async function retryDownloadImport(
   deps: DownloadImportDeps,
@@ -1173,8 +1094,6 @@ export async function retryDownloadImport(
     return await retryLocked(deps, row, logger);
   } finally {
     release();
-    // After the lock: the next import need not wait for the queue.
-    await handOffPendingScans(deps, logger);
   }
 }
 
@@ -1232,7 +1151,6 @@ async function retryLocked(
     reason: outcome.reason,
     filesImported: outcome.filesImported,
     filesSkipped: outcome.filesSkipped,
-    scanPending: owesScan(outcome),
   });
   try {
     await deps.grabStore.stampStatusByTorrent(
@@ -1246,19 +1164,6 @@ async function retryLocked(
       { clientId: row.clientId, torrentId: row.torrentId },
       'Grab status stamp failed',
     );
-  }
-  // Like the sweep: files placed before a failure are in the library too.
-  if (outcome.filesImported > 0) {
-    try {
-      await deps.enqueueModuleSync();
-    } catch {
-      // The placements landed; a failed sync enqueue is logged, not fatal
-      // — the daily sweep remains the backstop.
-      logger.warn(
-        { code: 'enqueue_failed' },
-        'Module sync enqueue after manual retry failed',
-      );
-    }
   }
   // record() answers null only when a racing sweep imported the torrent
   // first — the row is then readable and its verdict is the final one.

@@ -66,7 +66,6 @@ export async function replaceSeriesTmdbId(
     const providerRows = await tx
       .select({
         id: schema.tvEpisodes.id,
-        mediaItemId: schema.tvEpisodes.mediaItemId,
         filePath: schema.tvEpisodes.filePath,
       })
       .from(schema.tvEpisodes)
@@ -77,9 +76,7 @@ export async function replaceSeriesTmdbId(
           eq(schema.tvEpisodes.providerCreated, true),
         ),
       );
-    const fileless = providerRows.filter(
-      (row) => row.mediaItemId === null && row.filePath === null,
-    );
+    const fileless = providerRows.filter((row) => row.filePath === null);
     if (fileless.length > 0) {
       await tx
         .delete(schema.tvEpisodes)

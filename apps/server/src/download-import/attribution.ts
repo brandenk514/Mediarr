@@ -6,7 +6,7 @@ import { parseBookPath } from '@mediarr/module-books';
 /**
  * Per-module attribution for files found under a download's save path
  * (#32) — the filename parsers each module already ships, repurposed for
- * downloads: where the import engines attribute from media-server data,
+ * downloads: where identification reads the files in the media folders,
  * these attribute from file layout alone. Everything a layout can't carry
  * is reported as unparsed — the pipeline skips the file and counts it;
  * nothing is ever guessed across fields.

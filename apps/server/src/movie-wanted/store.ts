@@ -62,11 +62,8 @@ export interface MovieWantedRow {
 
 export interface MovieWantedStore extends WantedGetStore<MovieWantedRow> {
   /**
-   * Missing movies eligible for a search: monitored, no file on disk and
-   * no synced media-server item — the same missing definition the TV
-   * sweep uses (#26's posture: media-item-linked rows are managed by the
-   * sync/attribution flow, never auto-searched) — released (#519), and
-   * not searched within the cooldown. Never-searched movies sort first
+   * Missing movies eligible for a search: monitored, no file on disk,
+   * released (#519), and not searched within the cooldown. Never-searched movies sort first
    * (coalesced to -infinity), then least-recently-searched, then oldest
    * tracked — a backlog of unmatchable releases can't starve the queue.
    * `excludeIds` are left out before the limit applies: dropped after it,

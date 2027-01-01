@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { IndexerProtocol } from '@mediarr/shared';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { createIndexerService, IndexerError, normalizeIndexerUrl } from './service.js';
 import type { IndexerSolverSettingsStore } from './solver.js';
 import type { IndexerRow, IndexerStore } from './store.js';

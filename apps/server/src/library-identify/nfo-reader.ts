@@ -66,7 +66,7 @@ export function createNfoReader({
     const dir = cut === -1 ? '' : file.path.slice(0, cut);
     const stem = baseStem(file.path);
     // The file's own NFO first; the folder's `movie.nfo` is the fallback
-    // KODI, Emby and Jellyfin libraries write beside a folder of movies.
+    // Kodi and others write beside a folder of movies.
     const ownName = dir === '' ? `${stem}.nfo` : `${dir}/${stem}.nfo`;
     const own = await readOne(file, ownName);
     // An NFO that parsed but says nothing (#640): the next candidate may.

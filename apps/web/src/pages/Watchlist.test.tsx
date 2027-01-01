@@ -205,7 +205,7 @@ describe('the button in a pop-up (#533)', () => {
   it('is there for a movie of the library without a file', async () => {
     vi.mocked(api.movieLibraryDetail).mockResolvedValue({
       ...{ id: 'm1', title: 'Metropolis', year: 1927, tmdbId: 7, overview: null, monitored: true },
-      ...{ filePath: null, mediaItemId: null, quality: null, collectionName: null },
+      ...{ filePath: null, quality: null, collectionName: null },
     } as unknown as Awaited<ReturnType<typeof api.movieLibraryDetail>>);
     const user = show(
       <Routes>

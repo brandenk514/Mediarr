@@ -78,7 +78,6 @@ export function createMovieRefreshStore(db: MediarrDb): MovieRefreshStore {
           tmdbId: schema.movies.tmdbId,
           year: schema.movies.year,
           collectionId: schema.movies.collectionId,
-          mediaItemId: schema.movies.mediaItemId,
           filePath: schema.movies.filePath,
           // The gone mark of the row's library file (#639 review): the
           // JS form of the rule answers it from the fetched row.

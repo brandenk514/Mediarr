@@ -1,4 +1,7 @@
 import type {
+  LibraryMatchCheck,
+  LibraryMatchDto,
+  LibraryMatchRequest,
   ApiTokenDto,
   BackupListItemDto,
   BackupSchedule,
@@ -69,18 +72,11 @@ import type {
   LibraryScanListResponse,
   LibraryScanRequest,
   LibraryScanSettings,
-  LibrarySourceDto,
-  LibrarySwitchCheck,
-  LibrarySwitchRequest,
   LibraryScanStartedResponse,
   LoginRequest,
-  MediaLibraryDto,
   MediaRequestDto,
   MediaRequestListDto,
   MediaRequestListQuery,
-  MediaServerDto,
-  MediaServerRequest,
-  MediaServerTestResult,
   ModuleDto,
   ModuleVisibilityRequest,
   ModuleVisibilityResponse,
@@ -136,8 +132,7 @@ import type {
   StatsHistoryResponseDto,
   StatsModuleStatsDto,
   StatsOverviewResponseDto,
-  SyncJobDto,
-  TvFilenameAttributionDto,
+  StartedJobDto,
   TvGrabDto,
   TvGrabListResponse,
   TvGrabRequest,
@@ -410,27 +405,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
-  mediaServers: () => request<MediaServerDto[]>('/api/v1/media-servers'),
-  createMediaServer: (body: MediaServerRequest) =>
-    request<MediaServerDto>('/api/v1/media-servers', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  updateMediaServer: (id: string, body: MediaServerRequest) =>
-    request<MediaServerDto>(`/api/v1/media-servers/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    }),
-  deleteMediaServer: (id: string) =>
-    request<void>(`/api/v1/media-servers/${id}`, { method: 'DELETE' }),
-  testMediaServer: (id: string) =>
-    request<MediaServerTestResult>(`/api/v1/media-servers/${id}/test`, { method: 'POST' }),
-  testMediaServerConfig: (body: MediaServerRequest) =>
-    request<MediaServerTestResult>('/api/v1/media-servers/test', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  libraries: () => request<MediaLibraryDto[]>('/api/v1/libraries'),
   rootFolders: () => request<RootFolderDto[]>('/api/v1/root-folders'),
   createRootFolder: (body: RootFolderRequest) =>
     request<RootFolderDto>('/api/v1/root-folders', {
@@ -498,18 +472,16 @@ export const api = {
     request<TitleFilesDto>(`/api/v1/title-files?${new URLSearchParams({ module, titleId })}`),
   scanTitleFolder: (title: TitleFilesQuery) =>
     request<void>('/api/v1/title-files/scan', { method: 'POST', body: JSON.stringify(title) }),
-  // Where the library comes from, and the switch to the media folders (#646).
-  librarySource: () => request<LibrarySourceDto>('/api/v1/library-source'),
-  checkLibrarySwitch: () => request<LibrarySwitchCheck>('/api/v1/library-source/check'),
-  switchLibrary: (body: LibrarySwitchRequest) =>
-    request<LibrarySourceDto>('/api/v1/library-source/switch', {
+  // Matching an older library to the media folders (#648).
+  libraryMatch: () => request<LibraryMatchDto>('/api/v1/library-match'),
+  checkLibraryMatch: () => request<LibraryMatchCheck>('/api/v1/library-match/check'),
+  matchLibrary: (body: LibraryMatchRequest) =>
+    request<LibraryMatchDto>('/api/v1/library-match', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  switchLibraryBack: () =>
-    request<LibrarySourceDto>('/api/v1/library-source/switch-back', { method: 'POST' }),
-  resumeSearches: () =>
-    request<LibrarySourceDto>('/api/v1/library-source/resume-searches', { method: 'POST' }),
+  startSearches: () =>
+    request<LibraryMatchDto>('/api/v1/library-match/start-searches', { method: 'POST' }),
   libraryScanSettings: () => request<LibraryScanSettings>('/api/v1/library-scans/settings'),
   setLibraryScanSettings: (body: LibraryScanSettings) =>
     request<LibraryScanSettings>('/api/v1/library-scans/settings', {
@@ -602,21 +574,21 @@ export const api = {
   removeDownload: (clientId: string, id: string) =>
     request<void>(`/api/v1/download-clients/${clientId}/torrents/${id}`, { method: 'DELETE' }),
   downloadImports: () => request<DownloadImportListResponse>('/api/v1/download-imports?limit=50'),
-  checkDownloads: () => request<SyncJobDto>('/api/v1/download-imports/sweep', { method: 'POST' }),
+  checkDownloads: () => request<StartedJobDto>('/api/v1/download-imports/sweep', { method: 'POST' }),
   /** The outcome, or that it takes longer than a request should. */
   retryImport: (id: string) =>
     request<DownloadImportDto | DownloadImportRunning>(`/api/v1/download-imports/${id}/retry`, {
       method: 'POST',
     }),
   refreshDetails: (module: 'tv' | 'movies') =>
-    request<SyncJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
+    request<StartedJobDto>(`/api/v1/${module}/metadata/refresh`, { method: 'POST' }),
   regradeLibrary: (module: RootFolderModule) =>
-    request<SyncJobDto>(`/api/v1/${module}/regrade`, { method: 'POST' }),
+    request<StartedJobDto>(`/api/v1/${module}/regrade`, { method: 'POST' }),
   // Settings > Backups (#571). A backup is downloaded by a plain link, so that
   // the browser writes it to disk as it comes.
   backups: () => request<BackupListItemDto[]>('/api/v1/backups'),
   backupStatus: () => request<BackupStatusDto>('/api/v1/backups/status'),
-  createBackup: () => request<SyncJobDto>('/api/v1/backups', { method: 'POST' }),
+  createBackup: () => request<StartedJobDto>('/api/v1/backups', { method: 'POST' }),
   deleteBackup: (name: string) =>
     request<void>(`/api/v1/backups/${name}`, { method: 'DELETE' }),
   backupDownloadPath: (name: string) => `/api/v1/backups/${name}/download`,
@@ -626,12 +598,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
-  // Sync triggers answer 202 with the job that will run; repeated triggers
-  // for the same target deduplicate server-side via BullMQ jobIds.
-  triggerLibrarySync: (id: string) =>
-    request<SyncJobDto>(`/api/v1/libraries/${id}/sync`, { method: 'POST' }),
-  triggerMediaServerSync: (id: string) =>
-    request<SyncJobDto>(`/api/v1/media-servers/${id}/sync`, { method: 'POST' }),
   // What comes out when, of every media type (#596); both days are YYYY-MM-DD and included.
   // Requests for titles that are not in the library (#343, #344).
   requests: ({ scope, status, library, limit, offset = 0 }: MediaRequestListQuery) => {
@@ -1002,16 +968,6 @@ export const api = {
     request<EpisodeNamingPreviewDto>('/api/v1/tv/naming/preview', {
       method: 'POST',
       body: JSON.stringify(format === undefined ? { episodeId } : { episodeId, format }),
-    }),
-  // Filename→series attribution opt-in (issue #98); the settings UI lands
-  // with issue #120. The import worker reads it per run — changes apply to
-  // the next import without a restart.
-  filenameAttribution: () =>
-    request<TvFilenameAttributionDto>('/api/v1/tv/filename-attribution'),
-  setFilenameAttribution: (enabled: boolean) =>
-    request<TvFilenameAttributionDto>('/api/v1/tv/filename-attribution', {
-      method: 'PUT',
-      body: JSON.stringify({ enabled }),
     }),
   // Library statistics (M18, issues #261-#263): the Statistics page's
   // overview, one module's stat set and the daily rollup behind the growth

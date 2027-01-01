@@ -5,7 +5,6 @@ import {
   BOOK_FILE_QUALITY,
   BOOK_QUALITY,
   artworkUrl,
-  mediaItemArtworkPath,
   type BookAuthorDto,
   type BookDto,
   type BookEditionDto,
@@ -46,7 +45,6 @@ export interface BookEditionCandidateRow {
   isbn10: string | null;
   isbn13: string | null;
   format: string | null;
-  mediaItemId: string | null;
   filePath: string | null;
   /** Raw jsonb quality slot; serialized via parseBookFileQualityOrNull. */
   quality: unknown;
@@ -55,8 +53,6 @@ export interface BookEditionCandidateRow {
   /** Hierarchy context for the wanted rows (#46) — names, never ids. */
   authorName: string;
   bookTitle: string;
-  /** The media-server item whose picture is the book's cover (#594). */
-  coverItemId: string | null;
   /** The cover that Mediarr keeps (#644). */
   coverVersion: string | null;
 }
@@ -64,7 +60,7 @@ export interface BookEditionCandidateRow {
 /** An edition row inside a book detail (#46): no profile/author joins. */
 export type BookEditionLibraryRow = Omit<
   BookEditionCandidateRow,
-  'authorQualityProfileId' | 'authorName' | 'bookTitle' | 'coverItemId' | 'coverVersion'
+  'authorQualityProfileId' | 'authorName' | 'bookTitle' | 'coverVersion'
 >;
 
 /** An author row in full BOOK_AUTHOR_DTO shape (#46 library views). */
@@ -92,7 +88,6 @@ export interface BookLibraryRow {
 
 /** A book with its cover and what is there of it (#594). */
 export interface BookStatsRow extends BookLibraryRow {
-  coverItemId: string | null;
   /** The cover that Mediarr keeps (#644). */
   coverVersion: string | null;
   hasFile: boolean;
@@ -180,30 +175,14 @@ export function toBookEditionDto(row: BookEditionLibraryRow): BookEditionDto {
     isbn10: row.isbn10,
     isbn13: row.isbn13,
     format: row.format,
-    mediaItemId: row.mediaItemId,
     filePath: row.filePath,
     quality: parseBookFileQualityOrNull(row.quality),
   };
 }
 
-/**
- * The cover of a book is the picture of one of its editions. Which one must
- * match the lists below (`coverItem`) and the tiles (the server's
- * titles/store.ts): the first by id.
- */
-export function bookCoverUrl(
-  editions: { id: string; mediaItemId: string | null; mediaItemThumbKey: string | null }[],
-): string | null {
-  const [first] = editions
-    .filter((edition) => edition.mediaItemThumbKey !== null)
-    .sort((a, b) => (a.id < b.id ? -1 : 1));
-  return first?.mediaItemId ? mediaItemArtworkPath(first.mediaItemId) : null;
-}
-
-/** The cover that Mediarr keeps of a book (#644), or else the media server's. */
-const coverOf = (bookId: string, version: string | null, mediaItemId: string | null) =>
-  artworkUrl('book', bookId, 'cover', version) ??
-  (mediaItemId === null ? null : mediaItemArtworkPath(mediaItemId));
+/** The cover that Mediarr keeps of a book (#644). */
+const coverOf = (bookId: string, version: string | null) =>
+  artworkUrl('book', bookId, 'cover', version);
 
 /** Wanted rows carry the hierarchy context (#46); the edition fields pass through. */
 export function toBookWantedEditionDto(
@@ -213,7 +192,7 @@ export function toBookWantedEditionDto(
     ...toBookEditionDto(row),
     authorName: row.authorName,
     bookTitle: row.bookTitle,
-    coverUrl: coverOf(row.bookId, row.coverVersion, row.coverItemId),
+    coverUrl: coverOf(row.bookId, row.coverVersion),
     preferredQuality: row.preferredQuality,
   };
 }
@@ -246,7 +225,7 @@ export function toBookDto(row: BookLibraryRow): BookDto {
 export function toBookLibraryBookDto(row: BookStatsRow): BookLibraryBookDto {
   return {
     ...toBookDto(row),
-    coverUrl: coverOf(row.id, row.coverVersion, row.coverItemId),
+    coverUrl: coverOf(row.id, row.coverVersion),
     hasFile: row.hasFile,
     formats: row.formats ?? [],
     missing: row.missing,
@@ -281,13 +260,12 @@ const EDITION_COLUMNS = {
   isbn10: schema.bookEditions.isbn10,
   isbn13: schema.bookEditions.isbn13,
   format: schema.bookEditions.format,
-  mediaItemId: schema.bookEditions.mediaItemId,
   filePath: schema.bookEditions.filePath,
   quality: schema.bookEditions.quality,
 } as const;
 
 export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
-  const { bookAuthors, bookBooks, bookEditions, mediaItems } = schema;
+  const { bookAuthors, bookBooks, bookEditions } = schema;
 
   // Looked up per row in the select, so a page looks at only its own rows.
   const booksOfAuthor = (condition?: SQL) =>
@@ -295,15 +273,6 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       .select({ count: count(bookBooks.id) })
       .from(bookBooks)
       .where(and(eq(bookBooks.authorId, bookAuthors.id), condition))}`.mapWith(Number);
-  /** The first edition by id that has a picture, like `bookCoverUrl`. */
-  const coverItem = () =>
-    sql<string | null>`${db
-      .select({
-        id: sql`(array_agg(${mediaItems.id} order by ${bookEditions.id}))[1]`,
-      })
-      .from(bookEditions)
-      .innerJoin(mediaItems, eq(mediaItems.id, bookEditions.mediaItemId))
-      .where(and(eq(bookEditions.bookId, bookBooks.id), isNotNull(mediaItems.thumbKey)))}`;
   const withFile = () => and(eq(bookEditions.bookId, bookBooks.id), editionHasFile());
 
   /** Books with their author, their cover and what is there of them. */
@@ -312,7 +281,6 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       .select({
         ...BOOK_COLUMNS,
         authorName: bookAuthors.name,
-        coverItemId: coverItem(),
         coverVersion: artworkVersion('book', 'cover'),
         hasFile: sql<boolean>`${exists(
           db.select({ id: bookEditions.id }).from(bookEditions).where(withFile()),
@@ -352,7 +320,6 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
           // names — edition rows are meaningless without them.
           authorName: schema.bookAuthors.name,
           bookTitle: schema.bookBooks.title,
-          coverItemId: coverItem(),
         coverVersion: artworkVersion('book', 'cover'),
         })
         .from(schema.bookEditions)
@@ -489,16 +456,15 @@ export function createBooksLibraryStore(db: MediarrDb): BooksLibraryStore {
       // the deterministic one the schema affords, unknown ISBNs last
       // (Postgres asc default).
       const editions = await db
-        .select({ ...EDITION_COLUMNS, mediaItemThumbKey: schema.mediaItems.thumbKey })
+        .select(EDITION_COLUMNS)
         .from(schema.bookEditions)
-        .leftJoin(schema.mediaItems, eq(schema.bookEditions.mediaItemId, schema.mediaItems.id))
         .where(eq(schema.bookEditions.bookId, bookId))
         .orderBy(asc(schema.bookEditions.isbn13), asc(schema.bookEditions.isbn10));
       const { coverVersion, ...rest } = row;
       return {
         ...rest,
         book: toBookDto(row.book),
-        coverUrl: artworkUrl('book', bookId, 'cover', coverVersion) ?? bookCoverUrl(editions),
+        coverUrl: coverOf(bookId, coverVersion),
         editions: editions.map(toBookEditionDto),
       };
     },

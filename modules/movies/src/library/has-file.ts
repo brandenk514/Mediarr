@@ -1,10 +1,9 @@
-import { and, isNotNull, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { and, isNotNull, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 
 /**
  * The has-file rule (issue #638): a movie counts as having a file when its
- * media_item_id is set, or when its file_path is set and the library file
- * it links to is not marked gone. This is the one condition the
+ * file_path is set and the library file it links to is not marked gone. This is the one condition the
  * missing list, the wanted sweep, the library's with-file list, the
  * metadata refresh and the statistics mean by "in the library" — before
  * #638 every surface spelled it out, and the spellings could drift.
@@ -12,9 +11,8 @@ import { schema } from '@mediarr/db';
  * A library file the scanner has marked gone (#637 — a second scan missed
  * it) is no file: the row still carries its path, but the file is not on
  * the disk, and the wanted searches must see the movie as missing again
- * (#639 review). A media-server item is the exception — a synced item is
- * the library's own word that the file is there — and a file that comes
- * back clears the mark itself, so the row counts again on its own.
+ * (#639 review). A file that comes back clears the mark itself, so the row
+ * counts again on its own.
  *
  * The rule exists twice on purpose, the way the released rule (#519) does:
  * `hasFile` answers it in JS for rows already fetched — the refresh store's
@@ -26,21 +24,17 @@ import { schema } from '@mediarr/db';
 
 /** The stored file slots of a fetched movie row (#638). */
 export interface MovieFileSlots {
-  mediaItemId: string | null;
   filePath: string | null;
   /**
    * Whether the row's library-file link points at a file the scanner has
-   * marked gone (#637). False for a row without the link — a row synced
-   * from the media server carries no library file of its own.
+   * marked gone (#637). False for a row without the link: nothing says that
+   * its file is gone.
    */
   libraryFileGone: boolean;
 }
 
 /** Whether a fetched movie row has a file (#638's JS form). */
 export function hasFile(row: MovieFileSlots): boolean {
-  if (row.mediaItemId !== null) {
-    return true;
-  }
   return row.filePath !== null && !row.libraryFileGone;
 }
 
@@ -58,17 +52,13 @@ export function libraryFileGone(libraryFileId: SQLWrapper): SQL<boolean> {
 
 /**
  * The has-file rule as a SQL condition over movies (#638) — the
- * query-time mirror of `hasFile`. Both columns are nullable and the OR
- * reads NULL as "not set", which is the rule's own meaning; the file-path
- * branch carries the gone mark of the row's library file (#639 review).
+ * query-time mirror of `hasFile`, with the gone mark of the row's library
+ * file (#639 review).
  */
 export function movieHasFile(): SQL {
   const movies = schema.movies;
-  return or(
-    isNotNull(movies.mediaItemId),
-    and(
-      isNotNull(movies.filePath),
-      sql`not (${libraryFileGone(movies.libraryFileId)})`,
-    ),
+  return and(
+    isNotNull(movies.filePath),
+    sql`not (${libraryFileGone(movies.libraryFileId)})`,
   ) as SQL;
 }

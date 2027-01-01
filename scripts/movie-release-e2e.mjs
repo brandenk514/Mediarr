@@ -391,7 +391,7 @@ const sweepSummary = await runMovieWantedSearch(
     indexerSearch: {
       search: async (request) => {
         searchQueries.push(request.query);
-        return { results: [] };
+        return { results: [], errors: [] };
       },
     },
     indexerStore: createIndexerStore(db),

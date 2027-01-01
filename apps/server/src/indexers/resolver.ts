@@ -23,7 +23,7 @@
  * download clients report. Anything else is a no_magnet failure: the page
  * was delivered, the release is not usable here.
  */
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import { torrentIdFromMagnet } from '../grabs/service.js';
 import { fetchFeed, IndexerClientError } from './clients.js';
 import { resolveScraperDefinition } from './definitions/registry.js';

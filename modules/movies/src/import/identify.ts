@@ -32,15 +32,13 @@ import type {
 
 /**
  * Movie file identification (M25, issue #640): what a file in a root folder
- * says about which movie it is, turned into a library row — the library
- * import engine's counterpart for files the scanner found, where the engine
- * reads a media server's items. The order is the issue's, and a provider id
- * is identity:
+ * says about which movie it is, turned into a library row. The order is the
+ * issue's, and a provider id is identity:
  *
  *   1. the file is already the movie's file — the link stands, and nothing
  *      here ever re-links it (a person's identify or replace-match choice
- *      outlasts every scan); a movie the media server reported matches by
- *      path and carries no file link, and playback needs that link, so it
+ *      outlasts every scan); a movie with a path and no link matches by
+ *      that path, and playback needs that link, so it
  *      is set here (#687 review);
  *   2. a TMDB id in the folder or file name, or in the sidecar NFO — no
  *      provider call needed; without one, an IMDb id resolves through the
@@ -51,8 +49,7 @@ import type {
  *      another id is another movie, whatever its title;
  *   3. the sidecar NFO's title and year, which outrank the name's;
  *   4. title and year from the folder name and the file name, against the
- *      movies the library tracks — the engine's rules verbatim (#276), so a
- *      library synced from Plex or Jellyfin ends with the same movies. Each
+ *      movies the library tracks (#276). Each
  *      source is a claim of its own title AND year (#687 review): a folder
  *      that names another title than the file ("Action", holding Heat) is
  *      never paired with the file's year, and does not outrank it — see
@@ -106,7 +103,7 @@ export interface MovieFileEvidence {
   fileId: string;
   /** The path inside the root folder. */
   filePath: string;
-  /** The root folder path + filePath — what a media server reports for it. */
+  /** The root folder path + filePath. */
   absolutePath: string;
   /** The name of the folder that holds the title; null in the root folder itself. */
   folderName: string | null;
@@ -389,9 +386,9 @@ async function settleLink(
     return { outcome: 'version', movieId: movie.id };
   };
   if (movie.libraryFileId === null) {
-    // A better file that only the media server knows keeps the slot. An
-    // equal one is most likely this very file under the server's own path.
-    if (movie.mediaItemId !== null && isBetter(movie.quality, quality)) {
+    // A better file of the older library keeps the slot. An equal one is
+    // most likely this very file under another path.
+    if (movie.hasOldFile && isBetter(movie.quality, quality)) {
       return keepAsVersion();
     }
   } else if (await store.movieFileGone(movie.libraryFileId)) {
@@ -539,8 +536,7 @@ export async function identifyMovieFile(
   //    final). The match is the file's own row or its ABSOLUTE path (#687
   //    review): a relative path only identifies a file together with its
   //    root folder, and the same relative path in two folders is two
-  //    files. A movie the media server reported matches by that path and
-  //    carries no file link — playback needs the link, and the file is
+  //    files. A movie with that path and no link matches too — playback needs the link, and the file is
   //    never looked at again, so it is set here (#687 review).
   const existing = await store.findMovieForFile({
     libraryFileId: evidence.fileId,
@@ -568,8 +564,7 @@ export async function identifyMovieFile(
   //    creates: a title-only row the title rule matches takes the id (the
   //    backfill in settleLink), and only a library that tracks nothing by
   //    the title is born with the id — after the title rule, so a
-  //    duplicate is never the first answer (#640: a synced library ends
-  //    with the same movies).
+  //    duplicate is never the first answer (#640).
   if (identity.tmdbId !== null) {
     const byId = await store.findMovieByTmdbId(identity.tmdbId);
     if (byId !== null) {

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { IndexerProtocol } from '@mediarr/shared';
 import { encryptSecret } from '../../lib/crypto.js';
-import type { HttpFetch } from '../../media-servers/clients.js';
+import type { HttpFetch } from '../../lib/http-fetch.js';
 import { createIndexerSearchService } from '../search.js';
 import { createIndexerService } from '../service.js';
 import type { IndexerRow, IndexerStore } from '../store.js';

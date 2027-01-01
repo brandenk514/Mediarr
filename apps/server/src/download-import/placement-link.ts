@@ -25,7 +25,7 @@ import { errnoCode, type FsOps } from './fsops.js';
  * in place on a re-run — is recorded in `library_files` with the scanner's
  * own facts, so the next scan recognizes it and adds it not a second time,
  * and is then linked to the movie, episodes, track or edition it names.
- * The library shows the import's work right away, without a media server.
+ * The library shows the import's work right away.
  *
  * The linking rules live in the modules (linkImported*File): each applies
  * its engine's certainty rules to the same inputs the placement used — the

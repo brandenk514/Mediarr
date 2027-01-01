@@ -1,13 +1,13 @@
 /**
  * Identifying music files (issue #642) against Postgres. Half of the rules
  * are in SQL — the track row a file owns, the set-when-null MBID backfills, a
- * media server's row adopted by path — so this needs TEST_DATABASE_URL, as in
+ * row of an older library adopted by path — so this needs TEST_DATABASE_URL, as in
  * CI. The rules themselves (the step order, the claims merge, the folder
  * memory) are covered unit-for-unit over a fake store in the module's
  * identify.test.ts; this file exercises the store's SQL and the matching,
  * where the issue's acceptance points live: the library fills from tags alone
  * with no provider in the wiring, an album's folder is one album, a compilation
- * goes under Various Artists, and a library synced from a media server ends
+ * goes under Various Artists, and a library from before the scans ends
  * with the same albums and no duplicates. The stubbed reader hands the rules
  * what a probe would have found; the last section runs the real probe over
  * real generated MP3, FLAC and M4A files, the acceptance criterion's own
@@ -24,7 +24,6 @@ import {
   createMusicIdentifier,
   createMusicIdentifyStore,
   createMusicImportStore,
-  runMusicImport,
   type MusicFileTags,
 } from '@mediarr/module-music';
 import { createProbe, type ProbeResult } from '../library-details/ffprobe.js';
@@ -278,10 +277,10 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
     expect(artist?.name).toBe('Various Artists');
   });
 
-  it('adopts a media server’s row by path, without a duplicate, on every run', async () => {
+  it('adopts a row of an older library by path, without a duplicate, on every run', async () => {
     const artistId = await seedArtist('Radiohead');
     const albumId = await seedAlbum(artistId, 'OK Computer', { year: 1997 });
-    // What a Jellyfin sync leaves: a row named by the absolute path, no file
+    // What an older library leaves: a row named by the absolute path, no file
     // link — the scanner's job is to link the file, not to re-found the album.
     await database.db.insert(musicTracks).values({
       albumId,
@@ -463,59 +462,6 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
       });
       expect(await store.findArtistByName('Nirvana', 'uk')).toBeNull();
       expect(await store.findArtistByName('!!!', null)).toBeNull();
-    });
-
-    it('keeps one album when a media server syncs the files afterwards', async () => {
-      const { db } = database;
-      const folder = 'Radiohead/OK Computer (1997)';
-      const claims = tags({ album: 'OK Computer OKNOTOK', albumArtist: 'Radiohead' });
-      const files = [`${folder}/a.flac`, `${folder}/b.flac`];
-      await add(files);
-      await run(new Map(files.map((path) => [path, { tags: claims }])));
-
-      const [server] = await db
-        .insert(schema.mediaServers)
-        .values({ type: 'jellyfin', name: 'server', url: 'http://server.test' })
-        .returning();
-      const [libraryRow] = await db
-        .insert(schema.mediaLibraries)
-        .values({
-          mediaServerId: server!.id,
-          externalId: 'lib',
-          name: 'Music',
-          contentType: 'music',
-          moduleId: 'music',
-          path: '/data/tunes',
-        })
-        .returning();
-      try {
-        // The server sees the folder under another mount, and knows a number.
-        await db.insert(schema.mediaItems).values(
-          files.map((path, index) => ({
-            mediaLibraryId: libraryRow!.id,
-            externalId: path,
-            contentType: 'audio',
-            title: `Song ${index + 1}`,
-            details: { filePath: `/data/tunes/${path}`, episodeNumber: index + 1 },
-          })),
-        );
-        for (let again = 0; again < 2; again += 1) {
-          expect(await runMusicImport(createMusicImportStore(db))).toMatchObject({
-            albumsCreated: 0,
-            artistsCreated: 0,
-            tracksWritten: 2,
-          });
-        }
-        expect(await db.select().from(musicAlbums)).toHaveLength(1);
-        const rows = await db.select().from(musicTracks);
-        expect(rows.map((row) => [row.trackNumber, row.title]).sort()).toEqual([
-          [1, 'Song 1'],
-          [2, 'Song 2'],
-        ]);
-        expect(rows.every((row) => row.mediaItemId !== null && row.libraryFileId !== null)).toBe(true);
-      } finally {
-        await db.delete(schema.mediaServers).where(eq(schema.mediaServers.id, server!.id));
-      }
     });
 
     it('corrects an artist id, unless another artist has it', async () => {

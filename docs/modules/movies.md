@@ -7,9 +7,7 @@ and tells you what is missing and what is worth upgrading.
 ## What you need
 
 - A **media folder** with your movies
-  ([getting started](/getting-started)). An older install can have a synced
-  Plex or Jellyfin library until it
-  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
+  ([getting started](/getting-started)).
 - **`TMDB_API_KEY`** for metadata (search, movie details). Without it,
   metadata routes answer `provider_not_configured` — everything else keeps
   working.
@@ -25,8 +23,8 @@ and tells you what is missing and what is worth upgrading.
 - **Collections**: TMDB collections (franchises) are tracked with their
   member movies; each collection can be monitored from the
   Manage tab of its movies.
-- Movies track their file state from the synced media-server items; a movie
-  whose file disappears in Plex/Jellyfin stops counting as present.
+- A movie has its file while that file is in one of your media folders. When it
+  disappears there, the movie counts as missing.
 - **Remove**: an admin can take a movie that was added by mistake out of the
   library, in the Manage tab. Only without files, because the next scan would
   bring it back and Mediarr deletes no media, and not while a download for it
@@ -94,21 +92,12 @@ Monitored movies without a file are also searched for **automatically**.
 Better versions are not: press **Upgrade** for those. See
 [Downloads](/architecture#downloads) for how auto-search and import work.
 
-## Library import
+## How files are matched
 
-Admins trigger an **import** job that walks the synced media-server items
-from your movie libraries and attributes them:
-
-1. The media server's TMDB provider id when present (Jellyfin exposes it),
-2. otherwise an exact title match, with the year as tie-break for remakes —
-   a surviving tie is reported `ambiguous_title`, never guessed,
-3. otherwise a new tracked movie, created with the server's year or a
-   filename-year backfill.
-
-Filenames also supply a missing year and the movie's quality grade (parsed,
-never guessed — it stays null when unparseable). Items that cannot be
-attributed are reported with static reason codes. Import reads no media
-files: attribution is by provider ids, paths, and filenames only.
+A scan of your media folders lists the files, and Mediarr finds out which movie each
+one is, from an id in the names, a `.nfo` file next to it, or the title and the
+year. A file that fits more than one title is never guessed: it waits under
+[unmatched files](/architecture#unmatched-files) until you say what it is.
 
 ## UI surface
 

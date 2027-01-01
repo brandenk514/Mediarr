@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { JOB_NAMES, type JobName } from '@mediarr/queue';
-import { ERROR_RESPONSE, SYNC_JOB_DTO } from '@mediarr/shared';
+import { ERROR_RESPONSE, STARTED_JOB_DTO } from '@mediarr/shared';
 
 /**
  * TV metadata-refresh trigger (issue #103). Same shape as the TV import
@@ -47,7 +47,7 @@ export function tvMetadataRefreshRoutes(deps: TvMetadataRefreshRouteDeps): Route
     }
     try {
       const jobId = await deps.triggerRefresh();
-      res.status(202).json(SYNC_JOB_DTO.parse({ jobId }));
+      res.status(202).json(STARTED_JOB_DTO.parse({ jobId }));
     } catch (error) {
       next(error);
     }

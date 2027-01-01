@@ -104,7 +104,7 @@ const LIBRARY_MOVIE = {
   id: 'metropolis', title: 'Metropolis', tmdbId: 19, year: 1927, posterUrl: null, backdropUrl: null,
   backdropUrlLarge: null, monitored: true, qualityProfileId: null, qualityProfileName: null,
   filePath: '/movies/metropolis.mkv', released: true, quality: null, sortTitle: null, overview: null,
-  path: null, mediaItemId: null, createdAt: '2026-01-01T00:00:00.000Z', collectionId: null,
+  path: null, createdAt: '2026-01-01T00:00:00.000Z', collectionId: null,
   collectionName: null, collectionMonitored: null,
 } as MovieLibraryDetailDto;
 const UNCONFIGURED = new ApiError(503, { error: 'provider_not_configured' });

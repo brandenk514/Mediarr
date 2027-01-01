@@ -322,12 +322,11 @@ const NON_EMPTY_SQL =
 const MIGRATION_COUNT_SQL = 'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations';
 
 /**
- * The three places a credential is stored encrypted (#569): media-server
- * tokens, indexer API keys and download-client passwords. Queried one table
+ * The places a credential is stored encrypted (#569): indexer API keys and
+ * download-client passwords. Queried one table
  * at a time so a dump older than one of them simply contributes nothing.
  */
 const CREDENTIAL_QUERIES = [
-  'SELECT credential AS secret FROM media_servers WHERE credential IS NOT NULL',
   'SELECT api_key AS secret FROM indexers WHERE api_key IS NOT NULL',
   'SELECT password AS secret FROM download_clients WHERE password IS NOT NULL',
 ];

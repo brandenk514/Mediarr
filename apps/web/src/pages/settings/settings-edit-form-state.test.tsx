@@ -2,16 +2,15 @@
 // state from the edited row once (useState initializers), so clicking Edit on
 // a second row without cancelling kept the first row's values — and Save then
 // wrote them under the second row's id. Each form is keyed on the edited row
-// id so switching targets remounts it; these tests pin that for all five
-// managers the audit flagged: media servers, indexers, download clients, root
-// folders and quality profiles.
+// id so switching targets remounts it; these tests pin that for all
+// managers the audit flagged: indexers, download clients, root folders and
+// quality profiles.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { MediaServersManager } from './MediaServersManager';
 import { IndexersManager } from './IndexersManager';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { MediaFolders } from './MediaFolders';
@@ -24,7 +23,6 @@ import type {
   DownloadAcquisitionDefaults,
   DownloadClientDto,
   IndexerDto,
-  MediaServerDto,
   RootFolderDto,
   TvQualityProfileDto,
 } from '@mediarr/shared';
@@ -34,8 +32,6 @@ vi.mock('../../lib/api', async (importOriginal) => {
   return {
     ...actual,
     api: {
-      mediaServers: vi.fn(),
-      updateMediaServer: vi.fn(),
       indexers: vi.fn(),
       indexerDefinitions: vi.fn(),
       indexerSolver: vi.fn(),
@@ -45,7 +41,6 @@ vi.mock('../../lib/api', async (importOriginal) => {
       downloadClientDefaults: vi.fn(),
       updateDownloadClient: vi.fn(),
       rootFolders: vi.fn(),
-      libraries: vi.fn(),
       libraryScans: vi.fn(),
       updateRootFolder: vi.fn(),
       qualityProfiles: vi.fn(),
@@ -71,23 +66,6 @@ const { ADMIN_USER } = vi.hoisted(() => ({
 vi.mock('../../lib/auth', () => ({ useAuth: () => ({ user: ADMIN_USER }) }));
 
 const TS = '2026-12-18T00:00:00.000Z';
-
-const SERVER_A: MediaServerDto = {
-  id: 'srv-a',
-  name: 'Alpha',
-  type: 'plex',
-  url: 'http://alpha.local:32400',
-  createdAt: TS,
-  health: null,
-};
-const SERVER_B: MediaServerDto = {
-  id: 'srv-b',
-  name: 'Beta',
-  type: 'jellyfin',
-  url: 'http://beta.local:8096',
-  createdAt: TS,
-  health: null,
-};
 
 const INDEXER_A: IndexerDto = {
   id: 'idx-a',
@@ -234,8 +212,6 @@ async function clickRowEdit(user: UserEvent, index: number): Promise<void> {
 }
 
 beforeEach(() => {
-  vi.mocked(api.mediaServers).mockReset();
-  vi.mocked(api.updateMediaServer).mockReset();
   vi.mocked(api.indexers).mockReset();
   vi.mocked(api.indexerDefinitions).mockReset();
   vi.mocked(api.indexerSolver).mockReset();
@@ -245,7 +221,6 @@ beforeEach(() => {
   vi.mocked(api.downloadClientDefaults).mockReset();
   vi.mocked(api.updateDownloadClient).mockReset();
   vi.mocked(api.rootFolders).mockReset();
-  vi.mocked(api.libraries).mockReset();
   vi.mocked(api.libraryScans).mockResolvedValue({ scans: [] });
   vi.mocked(api.updateRootFolder).mockReset();
   vi.mocked(api.qualityProfiles).mockReset();
@@ -258,30 +233,6 @@ beforeEach(() => {
 });
 
 describe('settings manager edit forms (#279)', () => {
-  it('re-seeds and saves the switched-to row for media servers', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.mediaServers).mockResolvedValue([SERVER_A, SERVER_B]);
-    vi.mocked(api.updateMediaServer).mockResolvedValue(SERVER_B);
-    renderManager(<MediaServersManager />);
-
-    await clickRowEdit(user, 0);
-    expect(screen.getByLabelText('Name')).toHaveValue('Alpha');
-
-    // The bug: the heading says "Edit Beta" while the fields keep Alpha.
-    await clickRowEdit(user, 1);
-    expect(await screen.findByRole('heading', { name: 'Edit Beta' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Name')).toHaveValue('Beta');
-    expect(screen.getByLabelText('URL')).toHaveValue(SERVER_B.url);
-
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    // The form closing on success proves the mutation resolved.
-    expect(await screen.findByRole('button', { name: 'Add media server' })).toBeInTheDocument();
-    expect(vi.mocked(api.updateMediaServer)).toHaveBeenCalledWith(
-      'srv-b',
-      expect.objectContaining({ name: 'Beta', type: 'jellyfin', url: SERVER_B.url }),
-    );
-  });
-
   it('re-seeds and saves the switched-to row for indexers', async () => {
     const user = userEvent.setup();
     vi.mocked(api.indexers).mockResolvedValue([INDEXER_A, INDEXER_B]);
@@ -404,7 +355,6 @@ describe('settings manager edit forms (#279)', () => {
   it('re-seeds and saves the switched-to row for root folders', async () => {
     const user = userEvent.setup();
     vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A, FOLDER_B]);
-    vi.mocked(api.libraries).mockResolvedValue([]);
     vi.mocked(api.updateRootFolder).mockResolvedValue(FOLDER_B);
     renderManager(<MediaFolders />);
 
@@ -458,14 +408,6 @@ describe('settings manager edit forms (#279)', () => {
   // inline form allowed, so the error simply has to stay where it was raised.
   it.each([
     {
-      name: 'media servers',
-      manager: <MediaServersManager />,
-      arrange: (save: Promise<never>) => {
-        vi.mocked(api.mediaServers).mockResolvedValue([SERVER_A, SERVER_B]);
-        vi.mocked(api.updateMediaServer).mockReturnValue(save);
-      },
-    },
-    {
       name: 'indexers',
       manager: <IndexersManager />,
       arrange: (save: Promise<never>) => {
@@ -488,7 +430,6 @@ describe('settings manager edit forms (#279)', () => {
       manager: <MediaFolders />,
       arrange: (save: Promise<never>) => {
         vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A, FOLDER_B]);
-        vi.mocked(api.libraries).mockResolvedValue([]);
         vi.mocked(api.updateRootFolder).mockReturnValue(save);
       },
     },
@@ -525,8 +466,6 @@ describe('settings manager edit forms (#279)', () => {
 
 describe('settings manager focus (#392)', () => {
   beforeEach(() => {
-    vi.mocked(api.mediaServers).mockResolvedValue([SERVER_A, SERVER_B]);
-    vi.mocked(api.updateMediaServer).mockResolvedValue(SERVER_A);
     vi.mocked(api.indexers).mockResolvedValue([INDEXER_A, INDEXER_B]);
     vi.mocked(api.indexerDefinitions).mockResolvedValue([]);
     vi.mocked(api.updateIndexer).mockResolvedValue(INDEXER_A);
@@ -534,7 +473,6 @@ describe('settings manager focus (#392)', () => {
     vi.mocked(api.downloadClientDefaults).mockResolvedValue(DEFAULTS);
     vi.mocked(api.updateDownloadClient).mockResolvedValue(CLIENT_A);
     vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A, FOLDER_B]);
-    vi.mocked(api.libraries).mockResolvedValue([]);
     vi.mocked(api.updateRootFolder).mockResolvedValue(FOLDER_A);
     vi.mocked(api.qualityProfiles).mockResolvedValue([PROFILE_A, PROFILE_B]);
     vi.mocked(api.updateQualityProfile).mockResolvedValue(PROFILE_A);
@@ -548,7 +486,6 @@ describe('settings manager focus (#392)', () => {
   });
 
   const EDITABLE = [
-    { name: 'media servers', manager: <MediaServersManager />, add: 'Add media server', field: 'Name' },
     { name: 'indexers', manager: <IndexersManager />, add: 'Add indexer', field: 'Name' },
     { name: 'download clients', manager: <DownloadClientsManager />, add: 'Add download client', field: 'Name' },
     { name: 'root folders', manager: <MediaFolders />, add: 'Add media folder', field: 'Media type' },
@@ -633,7 +570,6 @@ describe('media folder states (#604)', () => {
       { ...FOLDER_A, state: 'read_only' },
       FOLDER_B,
     ]);
-    vi.mocked(api.libraries).mockResolvedValue([]);
     renderManager(<MediaFolders />);
     expect(await screen.findByText(/^Read-only: files can be scanned and played/)).toBeVisible();
     expect(screen.getAllByText(/^(Read-only|Not found|No answer|Not checked)/)).toHaveLength(1);
@@ -742,7 +678,6 @@ describe('the unsaved-changes guard covers every form edit (#598 review)', () =>
   it('keeps the dialog up and refreshes the list when a save is in flight', async () => {
     const user = userEvent.setup();
     vi.mocked(api.rootFolders).mockResolvedValue([FOLDER_A]);
-    vi.mocked(api.libraries).mockResolvedValue([]);
     let finishSave: (folder: RootFolderDto) => void = () => {};
     vi.mocked(api.updateRootFolder).mockReturnValue(
       new Promise((resolve) => {

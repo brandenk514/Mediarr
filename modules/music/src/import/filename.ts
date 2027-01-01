@@ -2,12 +2,10 @@
  * Music track filename/path + release-title parse rules (issues #160,
  * #161) — pure logic, no I/O.
  *
- * The music import engine attributes tracks from synced media-server audio
- * items. The walker reports file paths, track numbers (IndexNumber) and
- * disc numbers (ParentIndexNumber), but not album/artist NAMES for music
- * items — so this module recovers them from the file layout, in the same
- * spirit as the TV module's filename rules (#87/#98): media-server data
- * always wins; the filename and directory structure are the fallback.
+ * Recovers the artist, the album and the position of a track from the file
+ * layout, in the same spirit as the TV module's filename rules (#87). The
+ * tags in the file win; the filename and directory structure are the
+ * fallback.
  *
  * Supported patterns, in priority order:
  *   - four-token filenames: "<artist> - <album> - <NN> - <title>.<ext>"
@@ -37,8 +35,7 @@ export interface MusicPathParse {
    * Track title from the filename token (#32 download import): the title
    * group of the four-token shape, or of "<NN> - <title>". Null when the
    * filename carries no title token — the download import renders the
-   * placeholder empty in that case. The import engine never uses this
-   * field; it attributes titles from server-reported data (#160).
+   * placeholder empty in that case. 
    */
   title: string | null;
 }
@@ -154,8 +151,7 @@ function stripExtension(name: string): string {
  * Four-token Kodi-style track: artist, album, position, title. Lazy
  * segments keep the FIRST " - NN - " split canonical, so an album that
  * contains a number ("The 1975 - 1975 - 01 - The 1975") still splits at
- * the position token. The title group is required by the shape but the
- * engine uses the server-reported title, never this one.
+ * the position token. The title group is required by the shape.
  */
 const FOUR_TOKEN_PATTERN =
   /^(?<artist>.+?) - (?<album>.+?) - (?<track>\d{1,3}) - (?<title>.+)$/;

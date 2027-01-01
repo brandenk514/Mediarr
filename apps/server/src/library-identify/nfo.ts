@@ -1,8 +1,8 @@
 /**
  * The sidecar tag file beside a media file (M25, issue #640 — shared with
- * #641 to #643): the KODI, Emby and Jellyfin NFO. Identification reads it
+ * #641 to #643): the NFO that Kodi and others write. Identification reads it
  * for <title>, <year>, <uniqueid type="tmdb"> and <uniqueid type="imdb">,
- * and for the older, simpler tags Jellyfin and Emby write (#687 review):
+ * and for the older, simpler tags others write (#687 review):
  * <tmdbid>603</tmdbid> and <imdbid>tt0133093</imdbid> — the uniqueid form
  * outranks them, and a legacy tag fills what the uniqueid scan left empty.
  * The first occurrence of each wins. The IMDb rule is the one the TMDB
@@ -34,7 +34,7 @@ export interface NfoFacts {
 /** The year range the name rules use (#144) — an NFO year outside it is unknown. */
 const YEAR_PATTERN = /^(?:18|19|20)\d{2}$/;
 
-// `tmdbid` and `imdbid` are the older, simpler tags Jellyfin and Emby write
+// `tmdbid` and `imdbid` are the older, simpler tags others write
 // (#687 review): the uniqueid form outranks them, and they fill what it left
 // empty.
 const TAG_PATTERN = /<(\/?)(title|year|premiered|uniqueid|tmdbid|imdbid|tvdbid)\b([^<>]*)>/gi;

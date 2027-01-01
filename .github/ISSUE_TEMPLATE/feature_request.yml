@@ -33,7 +33,7 @@ body:
         - Books module
         - Discover and requests
         - Playing and reading
-        - Media servers (Plex/Jellyfin)
+        - Library and media folders
         - Download clients
         - Web UI
         - Deployment / infra

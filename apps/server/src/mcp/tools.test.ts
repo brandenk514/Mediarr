@@ -85,8 +85,6 @@ function seriesDetail(): TvSeriesDetailRow {
       overview: null,
       posterUrl: null,
       backdropPath: null,
-      mediaItemId: null,
-      mediaItemBackdropKey: null,
       coverVersion: null,
       backdropVersion: null,
       status: 'Returning Series',
@@ -116,8 +114,6 @@ function movieDetail(): MovieDetailRow {
     monitored: true,
     path: null,
     qualityProfileId: null,
-    mediaItemId: null,
-    mediaItemBackdropKey: null,
     coverVersion: null,
     backdropVersion: null,
     filePath: null,
@@ -141,8 +137,6 @@ function artistRow(): MusicArtistLibraryRow {
     monitored: true,
     path: null,
     qualityProfileId: null,
-    mediaItemId: null,
-    mediaItemThumbKey: null,
     createdAt: CREATED_AT,
   };
 }
@@ -157,8 +151,6 @@ function albumRow(): MusicAlbumStatsRow {
     releaseGroupId: null,
     year: 1997,
     monitored: true,
-    mediaItemId: null,
-    mediaItemThumbKey: null,
     quality: null,
     trackCount: 1,
     tracksWithFile: 0,
@@ -176,7 +168,6 @@ function trackRow(): MusicAlbumTrackRow {
     title: 'Airbag',
     durationMs: 282_000,
     isrc: null,
-    mediaItemId: null,
     filePath: null,
     quality: null,
     canPlay: false,
@@ -196,7 +187,6 @@ function calendarEpisode(
     airDate: new Date('2026-12-15T00:00:00.000Z'),
     stillUrl: null,
     monitored: true,
-    mediaItemId: null,
     filePath: null,
     libraryFileGone: false,
     quality: null,
@@ -240,7 +230,6 @@ const bookEdition = {
   isbn10: null,
   isbn13: '9780553262551',
   format: 'epub',
-  mediaItemId: null,
   filePath: null,
   quality: null,
 };
@@ -343,7 +332,6 @@ function neutralStatsOverview(): StatsOverviewResponseDto {
       grabbedUnknownSize: 0,
       imports: { succeeded: 0, failed: 0, filesImported: 0, filesSkipped: 0 },
     },
-    libraries: [],
   };
 }
 
@@ -460,7 +448,6 @@ function stubDeps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
       setMonitored: async () => {},
       assignQualityProfile: async () => null,
       listQualityProfiles: async () => [],
-      triggerImport: async () => 'job-id',
       triggerMetadataRefresh: async () => 'job-id',
       triggerRegrade: async () => 'job-id',
     },
@@ -521,7 +508,6 @@ describe('MCP read tools (issue #217)', () => {
         'set_monitored',
         'assign_quality_profile',
         'list_quality_profiles',
-        'trigger_import',
         'trigger_metadata_refresh',
         'trigger_regrade',
         'grab_release',
@@ -550,7 +536,6 @@ describe('MCP read tools (issue #217)', () => {
       expect(shapeOf('set_monitored')).toEqual(['entity', 'id', 'monitored']);
       expect(shapeOf('assign_quality_profile')).toEqual(['entity', 'id', 'profileId']);
       expect(shapeOf('list_quality_profiles')).toEqual(['module']);
-      expect(shapeOf('trigger_import')).toEqual(['module']);
       expect(shapeOf('trigger_metadata_refresh')).toEqual(['module']);
       expect(shapeOf('trigger_regrade')).toEqual(['module']);
       expect(shapeOf('grab_release')).toEqual(['module', 'id', 'releaseHandle']);
@@ -1200,30 +1185,21 @@ describe('MCP read tools (issue #217)', () => {
     const overview: StatsOverviewResponseDto = {
       modules: [sharedStats],
       totals: pipeline,
-      libraries: [
-        { name: 'TV Shows', moduleId: 'tv', lastSyncAt: '2026-12-25T04:00:00Z', itemCount: 120 },
-      ],
     };
 
-    it('answers the overview with the caller\'s role passed to the service', async () => {
-      const overviewFn = vi.fn(async () => overview);
+    it('answers the overview to every caller', async () => {
       const deps = stubDeps({
-        stats: { overview: overviewFn, moduleStats: async () => tvStats },
+        stats: { overview: async () => overview, moduleStats: async () => tvStats },
       });
 
       const admin = await tool(deps, 'get_library_stats').run({}, ADMIN_CTX);
-      expect(overviewFn).toHaveBeenLastCalledWith(true);
       expect(admin.isError).toBeUndefined();
       expect(payload(admin)).toEqual(overview);
 
       const user = await tool(deps, 'get_library_stats').run({}, USER_CTX);
-      expect(overviewFn).toHaveBeenLastCalledWith(false);
       expect(payload(user)).toEqual(overview);
 
-      // A missing context fails closed to the user view, like the mutation
-      // tools' gate does.
       const anonymous = await tool(deps, 'get_library_stats').run({});
-      expect(overviewFn).toHaveBeenLastCalledWith(false);
       expect(payload(anonymous)).toEqual(overview);
     });
 
@@ -1912,7 +1888,6 @@ describe('MCP manage tools (issue #220)', () => {
         setMonitored: async () => {},
         assignQualityProfile: async () => null,
         listQualityProfiles: async () => [],
-        triggerImport: async () => 'job-id',
         triggerMetadataRefresh: async () => 'job-id',
         triggerRegrade: async () => 'job-id',
         ...overrides,
@@ -1920,21 +1895,10 @@ describe('MCP manage tools (issue #220)', () => {
     });
   }
 
-  it('describes trigger_import as an import of synced media-server items, not a disk scan', () => {
-    // Agents pick tools by description: the import engines read the synced
-    // media_items rows and never touch the filesystem.
-    const description = createMcpTools(stubDeps()).find(
-      (definition) => definition.name === 'trigger_import',
-    )?.description;
-    expect(description).toContain('synced from the media servers');
-    expect(description).not.toContain('files on disk');
-  });
-
   const MANAGE_CALLS = [
     ['set_monitored', { entity: 'series', id: SERIES_ID, monitored: true }],
     ['assign_quality_profile', { entity: 'series', id: SERIES_ID, profileId: null }],
     ['list_quality_profiles', { module: 'tv' }],
-    ['trigger_import', { module: 'tv' }],
     ['trigger_metadata_refresh', { module: 'tv' }],
     ['trigger_regrade', { module: 'tv' }],
   ] as const;
@@ -1943,14 +1907,12 @@ describe('MCP manage tools (issue #220)', () => {
     const setMonitored = vi.fn(async () => {});
     const assignQualityProfile = vi.fn(async (): Promise<string | null> => null);
     const listQualityProfiles = vi.fn(async () => []);
-    const triggerImport = vi.fn(async () => 'job-id');
     const triggerMetadataRefresh = vi.fn(async () => 'job-id');
     const triggerRegrade = vi.fn(async () => 'job-id');
     const deps = manageDeps({
       setMonitored,
       assignQualityProfile,
       listQualityProfiles,
-      triggerImport,
       triggerMetadataRefresh,
       triggerRegrade,
     });
@@ -1963,7 +1925,6 @@ describe('MCP manage tools (issue #220)', () => {
       setMonitored,
       assignQualityProfile,
       listQualityProfiles,
-      triggerImport,
       triggerMetadataRefresh,
       triggerRegrade,
     ]) {
@@ -2095,15 +2056,10 @@ describe('MCP manage tools (issue #220)', () => {
   });
 
   it('answers jobId from the triggers and the provider gate', async () => {
-    const triggerImport = vi.fn(async (): Promise<string> => 'import-job');
     const triggerMetadataRefresh = vi.fn(async (): Promise<string> => 'refresh-job');
     const triggerRegrade = vi.fn(async (): Promise<string> => 'regrade-job');
-    const deps = manageDeps({ triggerImport, triggerMetadataRefresh, triggerRegrade });
+    const deps = manageDeps({ triggerMetadataRefresh, triggerRegrade });
 
-    expect(payload(await tool(deps, 'trigger_import').run({ module: 'books' }, ADMIN_CTX))).toEqual({
-      jobId: 'import-job',
-    });
-    expect(triggerImport).toHaveBeenCalledWith('books');
     expect(
       payload(await tool(deps, 'trigger_metadata_refresh').run({ module: 'movies' }, ADMIN_CTX)),
     ).toEqual({ jobId: 'refresh-job' });

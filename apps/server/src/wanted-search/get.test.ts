@@ -79,7 +79,6 @@ function setup({
     grabStore: {
       grabsByGuids: async () => new Map(),
       inFlightMovieIds: async () => new Set(open.keys()),
-      recentlyImportedMovieIds: async () => new Set<string>(),
       openGrabs: async () => new Map(open),
     },
     grabService: { grab, checkClient: vi.fn(async () => {}) },
@@ -223,7 +222,6 @@ describe('Upgrade', () => {
       grabStore: {
         ...deps.grabStore,
         inFlightAlbumIds: async () => new Set<string>(),
-        recentlyImportedAlbumIds: async () => new Set<string>(),
       },
       profileStore: {
         getById: async () => null,
@@ -266,7 +264,6 @@ describe('Upgrade of a book', () => {
         grabStore: {
           ...deps.grabStore,
           inFlightBookIds: async () => new Set<string>(),
-          recentlyImportedBookIds: async () => new Set<string>(),
         },
         profileStore: {
           getById: async () => null,
@@ -304,7 +301,6 @@ describe('episodes', () => {
       grabStore: {
         ...deps.grabStore,
         inFlightEpisodeIds: async () => new Set<string>(),
-        recentlyImportedEpisodeIds: async () => new Set<string>(),
       },
     };
     return createModuleGet(tvWantedSweep(tvDeps), tvDeps, { warn: vi.fn() });

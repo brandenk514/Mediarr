@@ -365,14 +365,10 @@ describe('stats DTOs (issue #260)', () => {
     ).toMatchObject({ percent: null });
   });
 
-  it('accepts the overview response with per-module sets, totals and library freshness', () => {
+  it('accepts the overview response with per-module sets and totals', () => {
     const overview = {
       modules: [moduleStats],
       totals: pipeline,
-      libraries: [
-        { name: 'TV Shows', moduleId: 'tv', lastSyncAt: '2026-12-25T04:00:00Z', itemCount: 120 },
-        { name: 'Unmatched Section', moduleId: null, lastSyncAt: null, itemCount: 0 },
-      ],
     };
     expect(STATS_OVERVIEW_RESPONSE_DTO.parse(overview)).toEqual(overview);
     expect(STATS_OVERVIEW_RESPONSE_DTO.safeParse({ modules: [moduleStats] }).success).toBe(false);
@@ -383,7 +379,7 @@ describe('system stats DTOs (issue #266)', () => {
   const systemStats = {
     postgres: {
       databaseSizeBytes: 8_421_344,
-      topTables: [{ table: 'public.media_items', sizeBytes: 2_097_152 }],
+      topTables: [{ table: 'public.library_files', sizeBytes: 2_097_152 }],
       connections: 3,
       cacheHitRatio: 0.9876,
     },
@@ -586,48 +582,16 @@ describe('backdropUrlsFor (issue #586)', () => {
   it('builds TMDB URLs at the tile and featured widths from a stored path', () => {
     expect(BACKDROP_TILE_WIDTH).toBe(780);
     expect(BACKDROP_FEATURED_WIDTH).toBe(1280);
-    expect(backdropUrlsFor({ backdropPath: '/backdrop.jpg', mediaItemId: null })).toEqual({
+    expect(backdropUrlsFor({ backdropPath: '/backdrop.jpg' })).toEqual({
       backdropUrl: 'https://image.tmdb.org/t/p/w780/backdrop.jpg',
       backdropUrlLarge: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
     });
   });
 
-  it('serves a linked item backdrop through the proxy only with a recorded key', () => {
-    // The review finding (#586): a linked item without a synced backdrop_key
-    // must answer null, not a URL the web only learns is broken from a
-    // failed picture.
-    expect(
-      backdropUrlsFor({
-        backdropPath: null,
-        mediaItemId: 'mi-1',
-        mediaItemBackdropKey: 'tag-backdrop',
-      }),
-    ).toEqual({
-      backdropUrl: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=780',
-      backdropUrlLarge: '/api/v1/media-servers/items/mi-1/artwork?type=backdrop&width=1280',
-    });
-    for (const mediaItemBackdropKey of [null, '', undefined]) {
-      expect(
-        backdropUrlsFor({ backdropPath: null, mediaItemId: 'mi-1', mediaItemBackdropKey }),
-      ).toEqual({ backdropUrl: null, backdropUrlLarge: null });
-    }
-    // No linked item at all — the stored path alone decides.
+  it('answers null without a stored path', () => {
     expect(backdropUrlsFor({ backdropPath: null })).toEqual({
       backdropUrl: null,
       backdropUrlLarge: null,
-    });
-  });
-
-  it('lets the stored TMDB path win over the media-server item', () => {
-    expect(
-      backdropUrlsFor({
-        backdropPath: '/backdrop.jpg',
-        mediaItemId: 'mi-1',
-        mediaItemBackdropKey: 'tag-backdrop',
-      }),
-    ).toEqual({
-      backdropUrl: 'https://image.tmdb.org/t/p/w780/backdrop.jpg',
-      backdropUrlLarge: 'https://image.tmdb.org/t/p/w1280/backdrop.jpg',
     });
   });
 });
@@ -660,16 +624,14 @@ describe('the pictures that Mediarr keeps (issue #644)', () => {
     expect(artworkUrl('album', 'a1', 'cover', null)).toBeNull();
   });
 
-  it('go before that of the media server for an artist, and an album cover after it', () => {
+  it('go before an album cover for an artist', () => {
     const artist = {
-      ...{ id: 'x', artworkVersion: 'v1', mediaItemUrl: '/item' },
+      id: 'x',
+      artworkVersion: 'v1',
       albumCover: { albumId: 'a1', version: 'v2' },
     };
     expect(artistArtworkUrl(artist)).toContain('/artwork/artist/x/cover');
-    expect(artistArtworkUrl({ ...artist, artworkVersion: null })).toBe('/item');
-    expect(artistArtworkUrl({ ...artist, artworkVersion: null, mediaItemUrl: null })).toContain(
-      '/artwork/album/a1/cover',
-    );
+    expect(artistArtworkUrl({ ...artist, artworkVersion: null })).toContain('/artwork/album/a1/cover');
   });
 
   it('are the backdrop only for a title that TMDB has none of', () => {

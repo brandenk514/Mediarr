@@ -17,7 +17,7 @@ afterEach(cleanup);
 const ALBUM: MusicAlbumDetailDto = {
   album: {
     ...{ id: 'planets', artistId: 'holst', title: 'The Planets', releaseMbid: null },
-    ...{ releaseGroupId: null, year: 1918, monitored: true, mediaItemId: null, artworkUrl: null },
+    ...{ releaseGroupId: null, year: 1918, monitored: true, artworkUrl: null },
     ...{ quality: null, createdAt: '2026-01-01T00:00:00.000Z' },
   },
   artistName: 'Gustav Holst',

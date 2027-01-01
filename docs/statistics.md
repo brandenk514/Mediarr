@@ -36,16 +36,15 @@ The page, the API and the agent tool all follow the same definitions.
 
 Each module counts one kind of unit — TV counts **episodes**, movies count
 **movies**, music counts **albums**, books count **books** — and splits
-that unit into *have* and *missing*. An item that is linked to a
-media-server item counts as having its file, even when Mediarr knows no
-path for it:
+that unit into *have* and *missing*. An item has
+its file when Mediarr knows the path and the file is still there:
 
 | Module | What counts as missing |
 |---|---|
-| TV | Monitored episodes that have aired, with no file and no media-server item. Season-0 specials and unaired episodes are never missing — the TV page's own rule, so both pages show the same number |
-| Movies | Monitored, released movies with no file and no media-server item. A movie that is not released yet is not missing |
-| Music | Monitored albums of monitored artists that are not linked to a media-server item, and have either no tracks at all or a track with neither a file nor a media-server item |
-| Books | Monitored books of monitored authors that have no edition with a file or a media-server item |
+| TV | Monitored episodes that have aired, with no file. Season-0 specials and unaired episodes are never missing — the TV page's own rule, so both pages show the same number |
+| Movies | Monitored, released movies with no file. A movie that is not released yet is not missing |
+| Music | Monitored albums of monitored artists that have either no tracks at all or a track without a file |
+| Books | Monitored books of monitored authors that have no edition with a file |
 
 In every module, *have* is the rest of the same population: everything
 the rule counts, minus the missing. Unmonitored items sit in neither
@@ -62,7 +61,7 @@ count yet".
 - **Monitored** counts the units the module tracks — the episodes, movies,
   albums or books marked monitored.
 - **Titles** counts the library's titles: a series, movie, album or book
-  with at least one file or media-server item behind it. The growth chart
+  with at least one file behind it. The growth chart
   counts titles; the have/missing counts above count the units.
 - **Unmatched** counts rows that carry no provider id yet — the
   needs-identify state that an identify resolves.
@@ -71,9 +70,8 @@ count yet".
 
 "Added" counts **titles** — series, movies, albums and books, never
 individual episodes, tracks or editions. A title gets its added
-date when its file is linked: a media-server item brings the server's own
-added date, and a file that Mediarr imported or identified itself takes
-the day Mediarr linked it. For a series or a book, the earliest date among
+date when its file is linked: the day on which Mediarr imported or identified the
+file. For a series or a book, the earliest date among
 its episodes or editions counts. A title with no such date counts from the
 day Mediarr first saw it. The **Added by month** chart covers the last
 6 months, the current one included, and shows a zero for a month nothing
@@ -95,8 +93,8 @@ is left out of the chart; the API reports how many there are
 
 Mediarr knows the size of the releases **it grabbed itself** — the size
 the indexer listed for the release — and nothing else. It does not measure
-the files in your library: the media lives on your disks and media servers,
-and Mediarr keeps no running total of their size. The grabbed figures
+the files in your library: the media lives on your disks, and
+Mediarr keeps no running total of their size. The grabbed figures
 answer "how much did Mediarr download for you", not "how big is your
 library".
 
@@ -160,7 +158,7 @@ module hidden, the page says there is nothing to count.
 
 | Route | What it answers |
 |---|---|
-| `GET /api/v1/stats/overview` | One stat set per **visible** module, the cross-module totals, and the sync freshness of every library, except those of hidden modules. The libraries list is admin-only — for anyone else it is empty. The overview is cached for a minute, best effort |
+| `GET /api/v1/stats/overview` | One stat set per **visible** module and the cross-module totals. The overview is cached for a minute, best effort |
 | `GET /api/v1/stats/:module` | One module's full stat set, its own figures included. Answers for hidden modules; an id the registry does not know — or one without a stat set — answers `not_found` |
 | `GET /api/v1/stats/history` | The recorded rows, oldest first, and `firstDay`. `?module=` narrows to one module (hidden ones included); `?days=` narrows the look-back, up to 3660 days |
 

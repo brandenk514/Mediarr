@@ -40,7 +40,7 @@ const BOOK: ReadingBookDto = {
 const DETAIL = {
   book: { id: 'b1', authorId: 'a1', title: 'The Time Machine', workKey: null, year: 1895, monitored: true, createdAt: '2026-01-01T00:00:00.000Z' },
   ...{ authorName: 'H. G. Wells', qualityProfileName: null, coverUrl: null },
-  editions: [{ id: 'e1', bookId: 'b1', editionKey: null, isbn10: null, isbn13: null, format: 'epub', mediaItemId: null, filePath: 'a.epub', quality: null }],
+  editions: [{ id: 'e1', bookId: 'b1', editionKey: null, isbn10: null, isbn13: null, format: 'epub', filePath: 'a.epub', quality: null }],
 } as unknown as BookBookDetailDto;
 
 const POSITION: BookPosition = {

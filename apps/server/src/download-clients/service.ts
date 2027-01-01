@@ -15,7 +15,7 @@ import { DOWNLOAD_CLIENT_HEALTH, REMOTE_PATH_MAPPING, ROOT_FOLDER_MODULE } from 
 import { z } from 'zod';
 import { decryptSecret, encryptSecret } from '../lib/crypto.js';
 import { classifyCategory } from '../download-import/categories.js';
-import type { HttpFetch } from '../media-servers/clients.js';
+import type { HttpFetch } from '../lib/http-fetch.js';
 import {
   createTransmissionClient,
   DownloadClientRpcError,
@@ -107,7 +107,7 @@ function parseRemotePathMappings(value: unknown): RemotePathMapping[] {
  * Accepts only plain http(s) origins, rejecting embedded userinfo, queries
  * and fragments so a stored URL can't smuggle credentials or redirect the
  * probe elsewhere. Trailing slash is normalized away. Mirrors the
- * media-server URL rules (normalizeServerUrl) with this service's error type.
+ * shared URL rules with this service's error type.
  */
 export function normalizeClientUrl(raw: string): string {
   let url: URL;

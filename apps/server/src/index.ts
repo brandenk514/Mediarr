@@ -7,6 +7,7 @@ import {
   createQueue,
   createWorker,
   JOB_NAMES,
+  removeRetiredJobs,
 } from '@mediarr/queue';
 import type { LibraryScanSettings } from '@mediarr/shared';
 import {
@@ -15,7 +16,6 @@ import {
   createTvModule,
   createTvRegradeStore,
   createTvRefreshStore,
-  runTvImport,
   runTvRegrade,
 } from '@mediarr/module-tv';
 import {
@@ -24,7 +24,6 @@ import {
   createMovieRefreshStore,
   createMoviesModule,
   createTmdbMovieClient,
-  runMovieImport,
   runMovieRegrade,
 } from '@mediarr/module-movies';
 import {
@@ -32,7 +31,6 @@ import {
   createMusicImportStore,
   createMusicModule,
   createMusicRegradeStore,
-  runMusicImport,
   runMusicRegrade,
 } from '@mediarr/module-music';
 import {
@@ -41,7 +39,6 @@ import {
   createBooksModule,
   createOpenLibraryClient,
   runBookRegrade,
-  runBooksImport,
 } from '@mediarr/module-books';
 import { audiobookScanUnit } from '@mediarr/module-audiobooks';
 import { createDiscoverModule, createWorkCatalogs } from '@mediarr/module-discover';
@@ -65,12 +62,7 @@ import {
   MUSIC_MODULE,
   TV_MODULE,
 } from './quality-profiles/modules.js';
-import { createFilenameAttributionStore } from './filename-attribution/store.js';
 import { createApp } from './app.js';
-import {
-  MEDIA_SERVER_HEALTH_INTERVAL_MS,
-  runMediaServerHealthCheck,
-} from './jobs/media-server-health.js';
 import {
   INDEXER_BOOT_CHECK_JOB,
   INDEXER_HEALTH_INTERVAL_MS,
@@ -81,7 +73,6 @@ import {
   runDownloadClientHealthCheck,
 } from './jobs/download-client-health.js';
 import { ROOT_FOLDER_CHECK_INTERVAL_MS, runRootFolderCheck } from './jobs/root-folder-check.js';
-import { LIBRARY_SYNC_INTERVAL_MS, runLibrarySync } from './jobs/library-sync.js';
 import {
   DOWNLOAD_IMPORT_INTERVAL_MS,
   createDownloadImportSweep,
@@ -97,11 +88,6 @@ import {
   bootBackupSchedule,
   syncBackupSchedule as applyBackupSchedule,
 } from './backups/schedule.js';
-import {
-  createModuleImportGuard,
-  enqueueModuleImports,
-  runModuleImport,
-} from './import-jobs.js';
 import { createDownloadImportStore } from './download-import/store.js';
 import { createDownloadImportSettingsStore } from './download-import/settings.js';
 import { createFsOps } from './download-import/fsops.js';
@@ -110,14 +96,13 @@ import { createDownloadClientService } from './download-clients/service.js';
 import { createDownloadDefaultsStore } from './download-clients/settings.js';
 import { startArtwork } from './artwork/worker.js';
 import { startFileReading } from './library-details/worker.js';
-import { loadChosenTitles } from './library-identify/chosen-titles.js';
 import { createAddedTitlesRefresh, retryAddedMovies } from './library-identify/added-titles.js';
 import { startLibraryIdentify } from './library-identify/worker.js';
 import { startMetadataRefresh } from './metadata-refresh/worker.js';
-import { createSourceJobs } from './library-source/jobs.js';
-import { createLibrarySourceService } from './library-source/service.js';
-import { bootLibrarySource, createLibrarySourceStore } from './library-source/settings.js';
-import { createWorkGate } from './library-source/work-gate.js';
+import { createLibraryMatchService } from './library-match/service.js';
+import { createLibraryMatchStore } from './library-match/settings.js';
+import { createPausableSearches } from './library-match/searches.js';
+import { createWorkGate } from './library-match/work-gate.js';
 import { syncLibraryScanSchedule } from './library-scan/schedule.js';
 import { createLibraryScanSettingsStore } from './library-scan/settings.js';
 import { createLibraryScanStore } from './library-scan/store.js';
@@ -176,15 +161,6 @@ import {
   TV_METADATA_REFRESH_INTERVAL_MS,
   runTvMetadataRefreshJob,
 } from './jobs/tv-metadata-refresh.js';
-import { createLibraryStore } from './libraries/store.js';
-import type { LibrarySyncDeps } from './libraries/sync.js';
-import {
-  LIBRARY_SCAN_JOB_OPTS,
-  POST_IMPORT_SYNC_RETRY_DELAY_MS,
-  runLibraryScan,
-} from './libraries/post-import.js';
-import { createMediaServerStore } from './media-servers/store.js';
-import { createMediaServerService } from './media-servers/service.js';
 import { createIndexerStore } from './indexers/store.js';
 import { createMagnetResolver } from './indexers/resolver.js';
 import { createIndexerSearchService } from './indexers/search.js';
@@ -225,16 +201,10 @@ async function main(): Promise<void> {
 
   const connection = connectionOptionsFromUrl(config.redisUrl);
   const queue = createQueue(connection);
-  const mediaServerStore = createMediaServerStore(db);
-  const mediaServerHealthService = createMediaServerService({
-    store: mediaServerStore,
-    credentialKey: config.credentialKey,
-  });
-  const librarySyncDeps: LibrarySyncDeps = {
-    libraryStore: createLibraryStore(db),
-    mediaServerStore,
-    credentialKey: config.credentialKey,
-  };
+  const retiredJobs = await removeRetiredJobs(queue);
+  if (retiredJobs > 0) {
+    logger.info({ removed: retiredJobs }, 'Removed jobs and schedules of an earlier version');
+  }
   // One TMDB transport per process (issue #340): the TV and movies providers
   // ride it for the worker's refresh jobs, the MCP tools and the module
   // routes below, so the key's quota is spent through a single throttle and
@@ -259,7 +229,6 @@ async function main(): Promise<void> {
   // music/books metadata refresh jobs ride them like the TMDB refreshes.
   const musicMetadataProvider = createMusicBrainzClient();
   const booksMetadataProvider = createOpenLibraryClient();
-  const filenameAttributionStore = createFilenameAttributionStore(db);
   // One indexer store backs both the health sweep (worker) and the module
   // search capability (ModuleContext below); the admin API builds its own
   // instances in app.ts.
@@ -444,18 +413,6 @@ async function main(): Promise<void> {
       books: () => bookNamingStore.getFormat(),
     },
     fsOps: createFsOps(),
-    enqueueModuleSync: async () => {
-      // Ephemeral like every scheduled job (#289): finished post-place
-      // syncs must not pile up in Redis.
-      const job = await queue.add(JOB_NAMES.moduleSync, {}, {
-        removeOnComplete: true,
-        removeOnFail: true,
-      });
-      return String(job.id);
-    },
-    // Post-import catch-up (#294): the library.scan job below.
-    enqueueLibraryScan: (moduleIds) =>
-      queue.add(JOB_NAMES.libraryScan, { moduleIds }, LIBRARY_SCAN_JOB_OPTS),
     grabStore: downloadGrabStore,
     // #639: the rows placed files link to, the library_files recording of
     // them, and the folder-scan trigger. The trigger belongs to
@@ -518,24 +475,12 @@ async function main(): Promise<void> {
     indexerStore,
     profileStore: createQualityProfileStore(db, 'books'),
   };
-  // One attribution run per module at a time (#289). The queue's dedupe ids
-  // already keep a module's import jobs apart; these are the in-process
-  // guard — an overlapping run becomes one more pass of the running import
-  // instead of racing its find-then-create rows.
-  const moduleImportGuards = {
-    tv: createModuleImportGuard(),
-    movies: createModuleImportGuard(),
-    music: createModuleImportGuard(),
-    books: createModuleImportGuard(),
-  };
-  // Where the library comes from (#646): the jobs below ask at every run, so a
-  // switch needs no restart.
-  const { source } = await bootLibrarySource(db);
-  logger.info({ source }, 'Library source');
-  const librarySourceStore = createLibrarySourceStore(db);
+  // Until an older library is matched to the media folders (#648), nothing is
+  // searched for; the jobs ask at every run.
+  const libraryMatchStore = createLibraryMatchStore(db);
   const workGate = createWorkGate();
-  const sourceJobs = createSourceJobs({
-    store: librarySourceStore,
+  const searches = createPausableSearches({
+    store: libraryMatchStore,
     gate: workGate,
     rootFolders: createRootFolderStore(db),
     logger,
@@ -550,47 +495,6 @@ async function main(): Promise<void> {
       status: backupStatus,
       scheduleStore: backupScheduleStore,
       logger,
-    }),
-    [JOB_NAMES.moduleSync]: sourceJobs.withMediaServer(JOB_NAMES.moduleSync, async (job) => {
-      const summary = await runLibrarySync(job.data, librarySyncDeps, logger);
-      logger.info(summary, 'Module sync job completed');
-      // Library attribution chains after sync (#29): placed files reach the
-      // module tables without a manual import trigger. The media server's
-      // own scan cadence remains the pacing factor; a failed enqueue is
-      // logged, never fatal — the daily sweep is the backstop. The
-      // module's dedupe id (#289 — the same one the manual trigger uses)
-      // collapses a chained import into a waiting one; if one is already
-      // running, which listed its items before this sync's rows existed, a
-      // single follow-up run is queued behind it.
-      await enqueueModuleImports(
-        async (jobName, data, opts) => {
-          const job = await queue.add(jobName, data, opts);
-          return String(job.id);
-        },
-        logger,
-      );
-    }),
-    [JOB_NAMES.libraryScan]: sourceJobs.withMediaServer(JOB_NAMES.libraryScan, async (job) => {
-      // Post-import catch-up (#294): request the media-server scans, then
-      // queue the delayed re-sync that runs after they have scanned — the
-      // walk chains the module imports (#289) and the library catches up
-      // without waiting for the daily sweep.
-      const result = await runLibraryScan(
-        job,
-        librarySyncDeps,
-        () =>
-          queue.add(JOB_NAMES.moduleSync, {}, {
-            delay: POST_IMPORT_SYNC_RETRY_DELAY_MS,
-            removeOnComplete: true,
-            removeOnFail: true,
-          }),
-        logger,
-      );
-      logger.info(result, 'Library scan job completed');
-    }),
-    [JOB_NAMES.mediaServerHealth]: sourceJobs.withMediaServer(JOB_NAMES.mediaServerHealth, async () => {
-      const sweep = await runMediaServerHealthCheck(mediaServerHealthService, logger);
-      logger.info(sweep, 'Media server health sweep completed');
     }),
     [JOB_NAMES.indexerHealth]: async (job) => {
       const sweep = await runIndexerHealthJob(
@@ -619,65 +523,29 @@ async function main(): Promise<void> {
       logger.info(summary, 'Stats snapshot completed');
     },
     [JOB_NAMES.tvWantedSearch]: oneAtATime(
-      sourceJobs.search('tv', async () => {
+      searches.search('tv', async () => {
         const summary = await runTvWantedSearch(tvWantedSearchDeps, logger);
         logger.info(summary, 'TV wanted-episode search completed');
       }),
     ),
-    [JOB_NAMES.tvImport]: sourceJobs.withMediaServer(JOB_NAMES.tvImport, async () => {
-      await runModuleImport(moduleImportGuards.tv, logger, 'TV', async () => {
-        // The opt-in is read per run (issue #98): a settings change applies
-        // to the next import without a restart.
-        const filenameSeriesAttribution = await filenameAttributionStore.getEnabled();
-        const summary = await runTvImport(createTvImportStore(db), {
-          filenameSeriesAttribution,
-          chosenTitleOf: await loadChosenTitles(db, 'tv'),
-        });
-        logger.info(summary, 'TV import completed');
-      });
-    }),
     [JOB_NAMES.movieWantedSearch]: oneAtATime(
-      sourceJobs.search('movies', async () => {
+      searches.search('movies', async () => {
         const summary = await runMovieWantedSearch(movieWantedSearchDeps, logger);
         logger.info(summary, 'Movie wanted search completed');
       }),
     ),
     [JOB_NAMES.musicWantedSearch]: oneAtATime(
-      sourceJobs.search('music', async () => {
+      searches.search('music', async () => {
         const summary = await runMusicWantedSearch(musicWantedSearchDeps, logger);
         logger.info(summary, 'Music wanted search completed');
       }),
     ),
     [JOB_NAMES.booksWantedSearch]: oneAtATime(
-      sourceJobs.search('books', async () => {
+      searches.search('books', async () => {
         const summary = await runBookWantedSearch(bookWantedSearchDeps, logger);
         logger.info(summary, 'Books wanted search completed');
       }),
     ),
-    [JOB_NAMES.movieImport]: sourceJobs.withMediaServer(JOB_NAMES.movieImport, async () => {
-      await runModuleImport(moduleImportGuards.movies, logger, 'Movie', async () => {
-        const summary = await runMovieImport(createMovieImportStore(db), {
-          chosenTitleOf: await loadChosenTitles(db, 'movies'),
-        });
-        logger.info(summary, 'Movie import completed');
-      });
-    }),
-    [JOB_NAMES.musicImport]: sourceJobs.withMediaServer(JOB_NAMES.musicImport, async () => {
-      await runModuleImport(moduleImportGuards.music, logger, 'Music', async () => {
-        const summary = await runMusicImport(createMusicImportStore(db), {
-          chosenTitleOf: await loadChosenTitles(db, 'music'),
-        });
-        logger.info(summary, 'Music import completed');
-      });
-    }),
-    [JOB_NAMES.booksImport]: sourceJobs.withMediaServer(JOB_NAMES.booksImport, async () => {
-      await runModuleImport(moduleImportGuards.books, logger, 'Books', async () => {
-        const summary = await runBooksImport(createBooksImportStore(db), {
-          chosenTitleOf: await loadChosenTitles(db, 'books'),
-        });
-        logger.info(summary, 'Books import completed');
-      });
-    }),
     [JOB_NAMES.movieMetadataRefresh]: async (job) => {
       const result = await runMovieMetadataRefreshJob(
         createMovieRefreshStore(db),
@@ -734,17 +602,7 @@ async function main(): Promise<void> {
   // the existing schedule instead of stacking duplicates. Only a new or
   // re-timed scheduler runs its first job right away; an unchanged one keeps
   // its pending slot, so a restart alone waits out the rest of the interval.
-  await queue.upsertJobScheduler(
-    JOB_NAMES.mediaServerHealth,
-    { every: MEDIA_SERVER_HEALTH_INTERVAL_MS },
-    {
-      name: JOB_NAMES.mediaServerHealth,
-      data: {},
-      opts: { removeOnComplete: true, removeOnFail: true },
-    },
-  );
-  // Indexer health sweep (issue #79): same cadence and posture as the
-  // media-server sweep; manual trigger: POST /indexers/:id/test.
+  // Indexer health sweep (issue #79); manual trigger: POST /indexers/:id/test.
   await queue.upsertJobScheduler(
     JOB_NAMES.indexerHealth,
     { every: INDEXER_HEALTH_INTERVAL_MS },
@@ -857,17 +715,6 @@ async function main(): Promise<void> {
     { every: BOOK_WANTED_SEARCH_INTERVAL_MS },
     {
       name: JOB_NAMES.booksWantedSearch,
-      data: {},
-      opts: { removeOnComplete: true, removeOnFail: true },
-    },
-  );
-  // Daily full library sweep; manual triggers enqueue targeted jobs instead
-  // (POST /libraries/:id/sync, POST /media-servers/:id/sync).
-  await queue.upsertJobScheduler(
-    JOB_NAMES.moduleSync,
-    { every: LIBRARY_SYNC_INTERVAL_MS },
-    {
-      name: JOB_NAMES.moduleSync,
       data: {},
       opts: { removeOnComplete: true, removeOnFail: true },
     },
@@ -1065,30 +912,22 @@ async function main(): Promise<void> {
       books: createModuleGet(bookWantedSweep(bookWantedSearchDeps), bookWantedSearchDeps, logger),
     },
     sweepQueue: queue,
-    whyNoSearch: sourceJobs.whyNoSearch,
+    whyNoSearch: searches.whyNoSearch,
     redis,
     connection,
     logger,
   });
-  const librarySource = createLibrarySourceService({
+  const libraryMatch = createLibraryMatchService({
     db,
-    store: librarySourceStore,
+    store: libraryMatchStore,
     gate: workGate,
     rootFolders: rootFolderStore,
     monitor: rootFolderMonitor,
     scans: createLibraryScanStore(db),
     control: libraryScans.control,
-    async onSwitched(to) {
-      logger.info({ source: to }, 'Library source switched');
-      if (to === 'media_server') {
-        // The daily one is the backstop.
-        await queue
-          .add(JOB_NAMES.moduleSync, {}, { removeOnComplete: true, removeOnFail: true })
-          .catch(() => logger.warn('The sync after switching back did not start'));
-        return;
-      }
-      // Files that got no title by their path may get one now that its place is
-      // free, and pictures no longer come from the media server.
+    async onMatched() {
+      logger.info('Library matched to the media folders');
+      // Files that got no title by their path may get one now that its place is free.
       await libraryIdentify.start();
       await artwork.start();
     },
@@ -1180,8 +1019,7 @@ async function main(): Promise<void> {
     rootFolderMonitor,
     libraryScanTrigger: libraryScans.trigger,
     libraryScanControl: libraryScans.control,
-    librarySource,
-    librarySourceStore,
+    libraryMatch,
     startLibraryIdentify: libraryIdentify.start,
     startArtwork: artwork.start,
     libraryWatcher,

@@ -5,8 +5,8 @@ import type { TrackedAlbum } from './album-seeds.js';
 
 /**
  * The write surface the add-artist flow needs (M16 slice D2, issue #219):
- * the MCP add_artist tool tracks a provider item that no media-server sync
- * or import has ever seen, and seeds the artist's release groups as
+ * the MCP add_artist tool tracks a provider item that no scan or import
+ * has ever seen, and seeds the artist's release groups as
  * file-less monitored albums. Kept interface-first so the service logic is
  * testable without a live Postgres — same pattern as TvAddStore (#218).
  */
