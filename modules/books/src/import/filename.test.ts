@@ -49,10 +49,19 @@ describe('parseBookPath', () => {
     expect(parsed).toEqual({ author: 'Some Author', bookYear: 1965, title: 'The Dune' });
   });
 
-  it('ignores bracketed noise that is not a 18xx-20xx year suffix', () => {
+  it('reads the years of books from before 1800', () => {
+    const parsed = parseBookPath("/books/Jonathan Swift/Gulliver's Travels (1726)/file.epub");
+    expect(parsed).toEqual({
+      author: 'Jonathan Swift',
+      bookYear: 1726,
+      title: "Gulliver's Travels",
+    });
+  });
+
+  it('ignores bracketed noise that is not a 14xx-20xx year suffix', () => {
     const parsed = parseBookPath('/books/Some Author/The Dune (special edition)/file.epub');
     expect(parsed.bookYear).toBeNull();
-    const odd = parseBookPath('/books/Some Author/The Dune (1799)/file.epub');
+    const odd = parseBookPath('/books/Some Author/The Dune (1234)/file.epub');
     expect(odd.bookYear).toBeNull();
   });
 

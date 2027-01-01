@@ -3325,6 +3325,8 @@ export const BOOK_METADATA_SEARCH_HIT = z.object({
   /** Empty when the index carries no author names — never invented. */
   authorNames: z.array(z.string()),
   firstPublishYear: z.number().int().nullable(),
+  /** How many editions the index lists under the work; absent when it says nothing. */
+  editionCount: z.number().int().optional(),
   coverImageUrl: z.string().nullable(),
 });
 export type BookMetadataSearchHit = z.infer<typeof BOOK_METADATA_SEARCH_HIT>;

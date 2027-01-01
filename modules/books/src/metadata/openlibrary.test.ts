@@ -51,6 +51,7 @@ const SEARCH_BODY = {
       title: 'The Hobbit',
       author_name: ['J.R.R. Tolkien'],
       first_publish_year: 1937,
+      edition_count: 484,
       cover_i: 14627509,
     },
     {
@@ -130,6 +131,7 @@ describe('createOpenLibraryClient — parsing', () => {
         title: 'The Hobbit',
         authorNames: ['J.R.R. Tolkien'],
         firstPublishYear: 1937,
+        editionCount: 484,
         coverImageUrl: `${COVER_HOST}/b/id/14627509-L.jpg`,
       },
       {
