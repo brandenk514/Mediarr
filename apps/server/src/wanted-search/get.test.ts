@@ -80,6 +80,7 @@ function setup({
       grabsByGuids: async () => new Map(),
       inFlightMovieIds: async () => new Set(open.keys()),
       openGrabs: async () => new Map(open),
+      recentlyImportedIds: vi.fn(async () => new Set<string>()),
     },
     grabService: { grab, checkClient: vi.fn(async () => {}) },
     indexerSearch: { search },
@@ -242,6 +243,67 @@ describe('Upgrade', () => {
       results: [release('Gustav Holst - The Planets [FLAC]')], errors: [],
     });
     expect(await get.run('a1', true)).toBeNull();
+  });
+});
+
+describe('Upgrade, when the files are read again before the grab', () => {
+  const track = (format: string) => ({ format, bitrateKbps: null, gradedFrom: 'filename' });
+  /** An album whose files are `before` at first, and `after` once the search is done. */
+  function upgrade(before: unknown[], after: unknown[] | null) {
+    const { deps, grab } = setup({ releases: [release('Gustav Holst - The Planets [FLAC]')] });
+    const row = {
+      albumId: 'a1', albumTitle: 'The Planets', artistName: 'Gustav Holst',
+      artistQualityProfileId: null, lastWantedSearchAt: null,
+    };
+    let reads = 0;
+    const albumDeps = {
+      ...deps,
+      wantedStore: {
+        ...deps.wantedStore,
+        listWanted: async () => [row],
+        getTarget: async () => {
+          reads += 1;
+          const qualities = reads === 1 ? before : after;
+          return qualities && { row, lacksFile: false, qualities };
+        },
+      },
+      grabStore: { ...deps.grabStore, inFlightAlbumIds: async () => new Set<string>() },
+      profileStore: {
+        getById: async () => null,
+        getDefault: async () =>
+          ({
+            qualities: ['flac', 'mp3'].map((format) => ({ format })),
+            upgradeAllowed: true,
+          }) as unknown as QualityProfileRow,
+      },
+    };
+    const get = createModuleGet(musicWantedSweep(albumDeps), albumDeps, { warn: vi.fn() });
+    return { deps, grab, run: () => get.run('a1', true) };
+  }
+
+  it('grabs whatever order they come in', async () => {
+    const { grab, run } = upgrade([track('flac'), track('mp3')], [track('mp3'), track('flac')]);
+    expect(await run()).toBeNull();
+    expect(grab).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when a file that arrived meanwhile is as good', async () => {
+    const { grab, run } = upgrade([track('mp3')], [track('flac')]);
+    expect(await run()).toBe('nothing_better_wanted');
+    expect(grab).not.toHaveBeenCalled();
+  });
+
+  it('says so when the title is gone', async () => {
+    const { grab, run } = upgrade([track('mp3')], null);
+    expect(await run()).toBe('gone');
+    expect(grab).not.toHaveBeenCalled();
+  });
+
+  it('does not grab again what was imported during the search', async () => {
+    const { deps, grab, run } = upgrade([track('flac'), track('mp3')], [track('flac'), track('mp3')]);
+    deps.grabStore.recentlyImportedIds.mockResolvedValue(new Set(['a1']));
+    expect(await run()).toBeNull();
+    expect(grab).not.toHaveBeenCalled();
   });
 });
 

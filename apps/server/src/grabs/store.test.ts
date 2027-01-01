@@ -1,7 +1,8 @@
 import { schema, type MediarrDb } from '@mediarr/db';
 import { drizzle } from 'drizzle-orm/pg-proxy';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBookWantedStore } from '../book-wanted/store.js';
+import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createMovieWantedStore } from '../movie-wanted/store.js';
 import { createMusicWantedStore } from '../music-wanted/store.js';
 import { createTvWantedStore } from '../tv-wanted/store.js';
@@ -214,5 +215,68 @@ describe('download grab store — the filed-item check (#639 review)', () => {
         'not null)))',
     );
     expect(sql).not.toContain('"music_tracks"."file_path" is null');
+  });
+});
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(databaseUrl === undefined)('recently imported items (#294)', () => {
+  let database: Awaited<ReturnType<typeof openTestDatabase>>;
+  beforeAll(async () => {
+    database = await openTestDatabase(databaseUrl!);
+  }, 60_000);
+  afterAll(() => database?.close());
+
+  it('counts from the import, and only for its own module', async () => {
+    const { db } = database;
+    const { downloadClients, downloadGrabs, downloadImports, movies, tvEpisodes } = schema;
+    const [client] = await db
+      .insert(downloadClients)
+      .values({ name: 'Client', type: 'qbittorrent', url: 'http://client' })
+      .returning();
+    const clientId = client!.id;
+    const old = new Date(SINCE.getTime() - 1000);
+    const imported = async (torrentId: string, status: 'imported' | 'failed', createdAt: Date) => {
+      await db
+        .insert(downloadImports)
+        .values({ clientId, torrentId, name: torrentId, status, createdAt });
+      return {
+        ...{ clientId, torrentId, status, title: torrentId, downloadUrl: 'magnet:?xt=1' },
+        // Long before: what counts is when the import was done.
+        createdAt: new Date(0),
+      };
+    };
+    const [recent, before, failed, waiting] = await db
+      .insert(movies)
+      .values(['Recent', 'Before', 'Failed', 'Waiting'].map((title) => ({ title })))
+      .returning();
+    const [series] = await db.insert(schema.tvSeries).values({ title: 'Lost' }).returning();
+    const [season] = await db
+      .insert(schema.tvSeasons)
+      .values({ seriesId: series!.id, seasonNumber: 1 })
+      .returning();
+    const episodes = await db
+      .insert(tvEpisodes)
+      .values(['1', '2', '3'].map((episodeNumber) => ({ seasonId: season!.id, episodeNumber })))
+      .returning();
+    await db.insert(downloadGrabs).values([
+      { ...(await imported('a', 'imported', SINCE)), moduleId: 'movies', movieId: recent!.id },
+      { ...(await imported('b', 'imported', old)), moduleId: 'movies', movieId: before!.id },
+      { ...(await imported('c', 'failed', SINCE)), moduleId: 'movies', movieId: failed!.id },
+      {
+        ...{ clientId, torrentId: 'd', status: 'sent', title: 'd', downloadUrl: 'magnet:?xt=1' },
+        ...{ moduleId: 'movies', movieId: waiting!.id },
+      },
+    ]);
+    const store = createDownloadGrabStore(db);
+    await store.insert(
+      { ...(await imported('e', 'imported', SINCE)), moduleId: 'tv', seriesId: series!.id } as never,
+      [episodes[0]!.id, episodes[1]!.id],
+    );
+    expect(await store.recentlyImportedIds('movies', SINCE)).toEqual(new Set([recent!.id]));
+    expect(await store.recentlyImportedIds('tv', SINCE)).toEqual(
+      new Set([episodes[0]!.id, episodes[1]!.id]),
+    );
+    expect(await store.recentlyImportedIds('books', SINCE)).toEqual(new Set());
   });
 });

@@ -33,10 +33,10 @@ it('asks first about missing titles, unless it is told not to', async () => {
     result: { modules: [] },
   }));
   expect((await post(match, {})).status).toBe(200);
-  expect(match).toHaveBeenLastCalledWith({ acceptMissing: false });
+  expect(match).toHaveBeenLastCalledWith({ acceptMissing: false, acceptNothingFound: false });
   server?.close();
   expect((await post(match, { acceptMissing: true })).status).toBe(200);
-  expect(match).toHaveBeenLastCalledWith({ acceptMissing: true });
+  expect(match).toHaveBeenLastCalledWith({ acceptMissing: true, acceptNothingFound: false });
   server?.close();
   expect((await post(match, { acceptMissing: 'yes' })).status).toBe(400);
 });

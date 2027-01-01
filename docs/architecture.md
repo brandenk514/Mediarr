@@ -515,14 +515,16 @@ admins, under `/api/v1/library-match`:
   (`/data/movies/…` and `/media/movies/…`), or else to the file that a scan gave to
   the same movie, episode, track or edition. It answers `problems`; the blocking ones
   are a folder that is out of reach, not scanned completely or still being scanned, and
-  a media type of which nothing was found. Of two files with the same path in
+  an install without any media folder. Of two files with the same path in
   different media folders, the one whose folder is called the same is taken, and none
   when that says nothing either.
 - `POST /` links the files in one transaction, while no import, search or
   identification runs (`library_busy` when one does not finish in time). A title that
   a scan had added next to the old one is joined with it. Titles without a file
   lose their old path and added date. When folders were not found or could not be
-  opened, it needs `{"acceptMissing": true}`.
+  opened, it needs `{"acceptMissing": true}`. When nothing of a media type was found,
+  which also happens when its disk is not mounted, it needs `"acceptNothingFound": true`
+  as well (`findsNothing` in the check says so): the files may be gone for good.
 - **The searches wait.** Until `POST /start-searches`, the automatic search does
   nothing and "Get all" answers `searches_paused`, so that a folder that was forgotten
   does not lead to a library that is downloaded again. Getting one title works. Media
@@ -579,7 +581,8 @@ passes through three steps:
 
 **Auto-search** runs every 15 minutes for each module. It searches up to 10
 missing, monitored items per run and waits at least six hours before it
-searches for the same item again. It only takes releases that match the item
+searches for the same item again, or a day after a download for it was
+imported, if it is still missing something. It only takes releases that match the item
 and its quality profile. It never replaces a file you already have.
 
 **Get** and **Upgrade** search for one title right away, whenever it was last

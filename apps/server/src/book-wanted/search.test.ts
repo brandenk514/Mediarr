@@ -150,6 +150,8 @@ interface HarnessOptions {
   /** Static result list, or a per-query function. */
   searchResults?: IndexerRelease[] | ((query: string) => IndexerRelease[]);
   inFlight?: Set<string>;
+  /** Ids that a grab was imported for a short while ago (#294). */
+  recentlyImported?: Set<string>;
   grabsByGuids?: Map<string, GrabVerdict>;
   /** undefined → a working assigned profile; null → getById returns null. */
   profile?: QualityProfileRow | null;
@@ -196,6 +198,9 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async inFlightBookIds() {
         return options.inFlight ?? new Set<string>();
+      },
+      async recentlyImportedIds() {
+        return options.recentlyImported ?? new Set<string>();
       },
     },
     grabService: {
@@ -300,6 +305,15 @@ describe('runBookWantedSearch — gating and budget', () => {
     const summary = await runBookWantedSearch(h.deps, logger);
     expect(summary.candidates).toBe(1);
     expect(h.markSearchedCalls).toEqual([[eligible.bookId]]);
+  });
+
+  it('leaves a book alone that an import left missing a short while ago (#294)', async () => {
+    const h = createHarness({
+      wanted: [bookRow({ bookId: 'imported' }), bookRow({ bookId: 'eligible' })],
+      recentlyImported: new Set(['imported']),
+    });
+    expect(await runBookWantedSearch(h.deps, logger)).toMatchObject({ candidates: 1 });
+    expect(h.markSearchedCalls).toEqual([['eligible']]);
   });
 
   it('does not grab a book that got a file during its search (#389)', async () => {

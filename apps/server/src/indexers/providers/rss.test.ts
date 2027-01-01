@@ -323,6 +323,7 @@ describe('rss release grabs end-to-end (#243)', () => {
         return new Set<string>();
       },
       openGrabs: async () => new Map(),
+      recentlyImportedIds: async () => new Set<string>(),
     };
     const service = createGrabService({
       moduleId: 'tv',
