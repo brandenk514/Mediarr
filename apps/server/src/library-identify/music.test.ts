@@ -1,13 +1,13 @@
 /**
  * Identifying music files (issue #642) against Postgres. Half of the rules
  * are in SQL — the track row a file owns, the set-when-null MBID backfills, a
- * media server's row adopted by path — so this needs TEST_DATABASE_URL, as in
+ * row of an older library adopted by path — so this needs TEST_DATABASE_URL, as in
  * CI. The rules themselves (the step order, the claims merge, the folder
  * memory) are covered unit-for-unit over a fake store in the module's
  * identify.test.ts; this file exercises the store's SQL and the matching,
  * where the issue's acceptance points live: the library fills from tags alone
  * with no provider in the wiring, an album's folder is one album, a compilation
- * goes under Various Artists, and a library synced from a media server ends
+ * goes under Various Artists, and a library from before the scans ends
  * with the same albums and no duplicates. The stubbed reader hands the rules
  * what a probe would have found; the last section runs the real probe over
  * real generated MP3, FLAC and M4A files, the acceptance criterion's own
@@ -277,10 +277,10 @@ describe.skipIf(databaseUrl === undefined)('identifying music files (#642)', () 
     expect(artist?.name).toBe('Various Artists');
   });
 
-  it('adopts a media server’s row by path, without a duplicate, on every run', async () => {
+  it('adopts a row of an older library by path, without a duplicate, on every run', async () => {
     const artistId = await seedArtist('Radiohead');
     const albumId = await seedAlbum(artistId, 'OK Computer', { year: 1997 });
-    // What a Jellyfin sync leaves: a row named by the absolute path, no file
+    // What an older library leaves: a row named by the absolute path, no file
     // link — the scanner's job is to link the file, not to re-found the album.
     await database.db.insert(musicTracks).values({
       albumId,

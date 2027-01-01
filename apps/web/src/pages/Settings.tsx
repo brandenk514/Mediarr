@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { LibrarySourceNotice } from './settings/LibrarySourceNotice';
+import { LibraryMatchNotice } from './settings/LibraryMatchNotice';
 import { hasModuleSettings, settingsOrder } from './settings/module-config';
 
 export default function Settings() {
@@ -74,7 +74,7 @@ export default function Settings() {
           </ul>
         </nav>
         <div className="min-w-0 flex-1 space-y-10">
-          {isAdmin && <LibrarySourceNotice />}
+          {isAdmin && <LibraryMatchNotice />}
           <Outlet />
         </div>
       </div>

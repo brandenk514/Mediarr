@@ -78,8 +78,6 @@ const CREATED = '2026-12-01 10:00:00+00';
  * inline subqueries.
  */
 const MOVIES_DATED = /order by "movies"."added_at" desc/;
-const SERIES_DATED = /order by "tv_episodes"."added_at" desc/;
-const SERIES_UNDATED = /"with_file"/;
 const ALBUMS_DATED = /order by "music_albums"."added_at" desc/;
 const BOOKS_DATED = /order by "book_editions"."added_at" desc/;
 

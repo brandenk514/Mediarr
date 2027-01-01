@@ -6,8 +6,8 @@
  *   {tmdb-603}   [tmdbid-603]   [tmdbid=603]
  *   {imdb-tt0133093}   [imdbid-tt0133093]   [imdbid=tt0133093]
  *
- * and [tmdb-603], as Sonarr and Radarr name folders for Emby, in any case. The first id of a kind wins — a name carrying several is not
- * ambiguous about which id it carries, only about the tag form. The IMDb
+ * and [tmdb-603], in any case. The first id of a kind wins — a name carrying
+ * several is not ambiguous about which id it carries, only about the tag form. The IMDb
  * rule is the one the TMDB client enforces (#687 review): one pattern the
  * names and the NFO read with and the client sends with, so a tag the
  * client would reject as malformed is never parsed as an id here and made
@@ -39,7 +39,7 @@ const TMDB_PATTERNS: readonly RegExp[] = [
   /\{tmdb-(\d+)\}/i,
   /\[tmdbid-(\d+)\]/i,
   /\[tmdbid=(\d+)\]/i,
-  // Any other mix, such as Emby's [tmdb-603].
+  // Any other mix, such as [tmdb-603].
   /[{[]tmdb(?:id)?[-=](\d+)[}\]]/i,
 ];
 const TVDB_PATTERNS: readonly RegExp[] = [

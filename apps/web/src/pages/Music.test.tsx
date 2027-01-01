@@ -47,7 +47,6 @@ function album(overrides: Partial<MusicAlbumListItemDto> = {}): MusicAlbumListIt
     releaseGroupId: null,
     year: 1918,
     monitored: true,
-    mediaItemId: null,
     artworkUrl: null,
     quality: null,
     trackCount: 7,
@@ -67,7 +66,6 @@ function track(overrides: Partial<MusicWantedTrackDto> = {}): MusicWantedTrackDt
     title: 'Jupiter',
     durationMs: null,
     isrc: null,
-    mediaItemId: null,
     filePath: '/music/jupiter.mp3',
     quality: { format: 'mp3', bitrateKbps: 320, gradedFrom: 'filename' },
     preferredQuality: { format: 'flac' },
@@ -207,7 +205,7 @@ describe('wanted music', () => {
     renderMusic('/?view=wanted');
     expect(
       await screen.findByText(
-        'No missing albums. Albums matched to your media server aren’t checked for missing tracks.',
+        'No missing albums.',
       ),
     ).toBeInTheDocument();
     expect(await screen.findByText(/^Nothing to upgrade/)).toBeInTheDocument();

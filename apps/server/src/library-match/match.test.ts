@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { eq, isNotNull, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
 import {
   createBookIdentifyStore,
-  createBooksImportStore,
   identifyBookFile,
 } from '@mediarr/module-books';
 import {
@@ -15,14 +14,12 @@ import {
 import {
   createMusicIdentifier,
   createMusicIdentifyStore,
-  createMusicImportStore,
   missingAlbums,
   type MusicFileTags,
 } from '@mediarr/module-music';
 import {
   createTvIdentifier,
   createTvIdentifyStore,
-  createTvImportStore,
   tvEpisodeHasFile,
 } from '@mediarr/module-tv';
 import type { LibraryMatchModule, MatchedModule, RootFolderState } from '@mediarr/shared';

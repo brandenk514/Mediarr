@@ -58,7 +58,6 @@ function movieDto(overrides: Partial<MovieDto> = {}): MovieDto {
     monitored: true,
     path: null,
     qualityProfileId: null,
-    mediaItemId: null,
     filePath: null,
     quality: null,
     createdAt: '2026-12-13T00:00:00.000Z',

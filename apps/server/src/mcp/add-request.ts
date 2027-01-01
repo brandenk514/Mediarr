@@ -383,7 +383,7 @@ export function createAddRequestService(deps: AddRequestDeps): AddRequestService
 
   /**
    * Seeds seasons and episodes through the sweep's one implementation, so
-   * an added series carries the same episode tracking as a synced one:
+   * an added series carries the same episode tracking as a scanned one:
    * provider rows marked, specials unmonitored, air dates in. The series is
    * tracked by now, so a provider failure answers false instead of failing
    * the add.

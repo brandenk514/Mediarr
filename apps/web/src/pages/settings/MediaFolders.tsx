@@ -2,7 +2,7 @@
 // docs/design/settings-infrastructure.webp): what is in each, when it was last
 // scanned, and "Scan now". In the code and the API they are root folders (#22).
 import { useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -27,7 +27,6 @@ import {
   useLibraryScans,
   useMediaFolders,
 } from '../../lib/library-scans';
-import { useLibrarySource } from '../../lib/library-source';
 import { moduleLabel } from '../../lib/module-label';
 import { unmatchedAddress } from '../../lib/unmatched-files';
 import { MediaFolderDialog } from './MediaFolderDialog';
@@ -134,7 +133,6 @@ function FolderList() {
               {t('settings.infrastructure.folders.scansError')}
             </ErrorState>
           )}
-          <UnmappedModules folders={rows} />
           {rows.map((folder) => (
             <LostFiles key={folder.id} folder={folder} scan={scanOf(folder)} />
           ))}
@@ -321,25 +319,5 @@ function LostFiles({ folder, scan }: { folder: RootFolderDto; scan: LibraryScanD
         <ErrorMessage className="text-[15px]">{folderErrorText(t, answer.error)}</ErrorMessage>
       )}
     </div>
-  );
-}
-
-/** Until #648: a media server fills these, but a download of theirs has nowhere to go. */
-function UnmappedModules({ folders }: { folders: RootFolderDto[] }) {
-  const { t } = useTranslation();
-  const libraries = useQuery({ queryKey: ['libraries'], queryFn: api.libraries });
-  const isUsed = useLibrarySource().data?.source === 'media_server';
-  const unmapped = ROOT_FOLDER_MODULE.options.filter(
-    (module) =>
-      libraries.data?.some(({ moduleId }) => moduleId === module) &&
-      !folders.some(({ moduleId }) => moduleId === module),
-  );
-  if (unmapped.length === 0 || !isUsed) return null;
-  return (
-    <p role="status" className="rounded-lg bg-accent-surface px-5 py-4 text-[15px]">
-      {t('settings.infrastructure.folders.unmapped', {
-        modules: unmapped.map((module) => moduleLabel(t, module)).join(', '),
-      })}
-    </p>
   );
 }

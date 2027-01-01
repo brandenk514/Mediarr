@@ -196,7 +196,7 @@ describe('parseQuality — ungraded, never guessed', () => {
 describe('parseSeriesTitle — filename→series fallback (issue #98)', () => {
   const cases: Array<[string, string]> = [
     // [path, expected title]
-    // The case that prompted #98: loose Jellyfin items, clean layout.
+    // The case that prompted #98: loose files, clean layout.
     ['Abbott Elementary - S01E01 - Pilot WEBDL-1080p.mkv', 'Abbott Elementary'],
     ['/tv/Abbott Elementary/Season 1/Abbott Elementary S01E02.mkv', 'Abbott Elementary'],
     // Scene-style separators fold to spaces, like tracked titles.

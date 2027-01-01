@@ -113,7 +113,7 @@ export default function AlbumDetail({ onUnknown }: { onUnknown: () => void }) {
   useFollowGets('music');
   const get = useGetButton({ module: 'music', id, name: detail?.album.title ?? '' }, 'accent');
   const isMissing =
-    detail?.album.mediaItemId === null && withFile(detail) < Math.max(1, detail.tracks.length);
+    detail !== undefined && withFile(detail) < Math.max(1, detail.tracks.length);
 
   return (
     <TitlePopUp

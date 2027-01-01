@@ -7,9 +7,7 @@ on top, and tells you what aired, what is missing, and what to look for.
 ## What you need
 
 - A **media folder** with your TV series
-  ([getting started](/getting-started)). An older install can have a synced
-  Plex or Jellyfin library until it
-  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
+  ([getting started](/getting-started)).
 - **`TMDB_API_KEY`** for metadata (search, series details, episode lists,
   the daily refresh). Without it, metadata routes answer
   `provider_not_configured` — everything else keeps working.
@@ -22,8 +20,8 @@ on top, and tells you what aired, what is missing, and what to look for.
   what is missing; season 0 holds the specials. Its **Manage** tab is for admins.
 - **Monitored** flag per series, in the Manage tab. Monitored series feed the
   **Wanted** view and the metadata refresh.
-- Episodes track their file state from the synced media-server items; an
-  episode whose file disappears in Jellyfin/Plex stops counting as present.
+- An episode has its file while that file is in one of your media folders. When it
+  disappears there, the episode counts as missing.
 
 ![The pop-up of a series: Resume, the marks, the description and the list of episodes](/screenshots/series.webp)
 
@@ -122,21 +120,12 @@ Monitored episodes that have aired and have no file are also searched for
 grabs. See
 [Downloads](/architecture#downloads) for how auto-search and import work.
 
-## Library import
+## How files are matched
 
-Admins trigger an **import** job that walks the synced media-server items
-from your TV libraries and attributes them to tracked series:
-
-1. The media server's TMDB provider id when present (Jellyfin exposes it),
-2. otherwise an exact title match,
-3. with an optional **filename attribution** mode (default off, admin
-   setting) that tries a filename-derived series title before creating
-   anything new.
-
-Episode numbering comes from the media-server item first, filename parsing
-as fallback. Items that cannot be attributed are reported with static reason
-codes — Mediarr never guesses a match. Import reads no media files:
-attribution is by provider ids, paths, and filenames only.
+A scan of your media folders lists the files, and Mediarr finds out which episode
+each one is, from an id in the names, a `.nfo` file next to it, or the title of the
+folder. A file that fits more than one title is never guessed: it waits under
+[unmatched files](/architecture#unmatched-files) until you say what it is.
 
 ## UI surface
 
@@ -145,9 +134,9 @@ attribution is by provider ids, paths, and filenames only.
 | `/tv` | The library, and **Wanted**: missing episodes and better versions |
 | `/calendar` | Releases of every media type in four weeks, missing episodes |
 | `/tv/series/:id` | Series in a pop-up: episodes by season with what is missing; Manage tab with quality profile, match, files, release search and grabs |
-| `/settings/tv` | Quality profiles, episode file names, matching episodes by file name |
+| `/settings/tv` | Quality profiles, episode file names |
 
-Reads are available to any signed-in user; imports, refresh, regrade,
+Reads are available to any signed-in user; refresh, regrade,
 grabs, naming, identify, removal, monitored toggles, and profile assignment are
 **admin-only** (the TV settings tab and the Manage tab — module settings
 follow the [settings architecture](/architecture#settings-architecture)).

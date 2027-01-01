@@ -47,7 +47,6 @@ function editionDto(overrides: Partial<BookEditionDto> = {}): BookEditionDto {
     isbn10: '034541826X',
     isbn13: '9780345418265',
     format: 'epub',
-    mediaItemId: null,
     filePath: '/data/media/books/rick-riordan/the-lightning-thief.epub',
     quality: { format: 'epub', gradedFrom: 'filename' },
     ...overrides,

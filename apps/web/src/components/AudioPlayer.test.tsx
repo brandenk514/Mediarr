@@ -30,13 +30,13 @@ vi.mock('../lib/api', async (importOriginal) => ({
 
 const track = (number: number, canPlay = true) => ({
   ...{ id: `t${number}`, albumId: 'planets', discNumber: 1, trackNumber: number },
-  ...{ title: `Planet ${number}`, durationMs: 200_000, isrc: null, mediaItemId: null },
+  ...{ title: `Planet ${number}`, durationMs: 200_000, isrc: null, },
   ...{ filePath: canPlay ? 'a.flac' : null, quality: null, canPlay },
 });
 const ALBUM: MusicAlbumDetailDto = {
   album: {
     ...{ id: 'planets', artistId: 'holst', title: 'The Planets', releaseMbid: null },
-    ...{ releaseGroupId: null, year: 1918, monitored: true, mediaItemId: null, artworkUrl: null },
+    ...{ releaseGroupId: null, year: 1918, monitored: true, artworkUrl: null },
     ...{ quality: null, createdAt: '2026-01-01T00:00:00.000Z' },
   },
   artistName: 'Gustav Holst',

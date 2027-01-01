@@ -49,8 +49,8 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   `ADMIN_PASSWORD` env when the users table is empty
   (`apps/server/src/db/bootstrap.ts`).
 - **Credential encryption**: AES-256-GCM, key from `CREDENTIAL_KEY` (32-byte
-  hex). `apps/server/src/lib/crypto.ts` — used for media-server credentials
-  (M2+). Format: `base64(iv).base64(tag).base64(ciphertext)`.
+  hex). `apps/server/src/lib/crypto.ts` — used for the credentials of
+  indexers and download clients. Format: `base64(iv).base64(tag).base64(ciphertext)`.
 - **Modules**: implement `MediarrModule` from `@mediarr/module-api`
   (descriptor + `createRouter(ctx)` + optional `onStartup`). Registered in
   `apps/server/src/modules/registry.ts`, mounted at
@@ -106,18 +106,15 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   decides about files: which title they are, or that Mediarr leaves them alone.
   `library_files.title_id` is the title a file belongs to, and `choice` says that
   a person chose it and how it was before, for Undo. Identification and scans
-  must leave both alone; only another type for the media folder clears them. The
-  syncs with media servers ask `loadChosenTitles` first, so that they do not give
-  a file back to the title that the server takes it for. In
+  must leave both alone; only another type for the media folder clears them. In
   the web app, `TitleChooser` asks which title files are, on the page and in the
   Manage tabs.
-- **Where the library comes from (#646)**: `library.source` in `settings`, through
-  `apps/server/src/library-source/`. Start a job that writes titles from a media
-  server only through `withMediaServer`, and one that searches for wanted titles
-  through `search` (both in `jobs.ts` there): they keep it from running during
-  the switch, after it, and while the searches are paused. `library_switch_rows`
-  holds what the switch changed; a new column that links a title to a file has to
-  be handled in `switch.ts` too, or switching back loses it. #648 removes it all.
+- **Libraries from before the scans (#648)**: `apps/server/src/library-match/`.
+  `library.match` in `settings` says whether the titles of such a library still
+  have to be matched to the media folders; no row means there is nothing to do.
+  Until an admin has gone through the result, start a job that searches for wanted
+  titles only through `work-gate.ts` there. `library_old_files` holds where the
+  files were before.
 - **What is inside a file (#605)**: `apps/server/src/library-details/` reads each
   file once into `library_file_details`. For a player, call
   `FileReader.details(fileId)`, which reads the file at once if need be. To read

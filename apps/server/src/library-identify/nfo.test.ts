@@ -66,7 +66,7 @@ describe('parseNfo', () => {
     expect(parseNfo('<movie><year>1799</year></movie>').year).toBeNull();
   });
 
-  it('reads the older, simpler id tags Jellyfin and Emby write (#687 review)', () => {
+  it('reads the older, simpler id tags (#687 review)', () => {
     // <tmdbid> and <imdbid> are the older form KODI-family libraries
     // write; they fill what the uniqueid scan left empty.
     const facts = parseNfo(

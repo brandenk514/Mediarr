@@ -238,10 +238,8 @@ export function parseQuality(path: string): TvEpisodeQuality | null {
 }
 
 /**
- * Candidate series-title extraction (issue #98) — pure logic, consumed
- * only as an opt-in fallback when the media server reports an episode
- * item without a parent series (loose items) while the
- * `tv.filename-series-attribution` setting is enabled.
+ * Candidate series-title extraction (issue #98) — pure logic, for a file or
+ * a release that says which series it is only in its name.
  *
  * Takes the text before the first season/episode token — the same
  * patterns parseEpisodePath recognizes, so anything that can't be

@@ -3,8 +3,8 @@
 // calendar / missing-episode queries (issue #102).
 //
 // Stands up a throwaway Postgres 18 container (the major CI uses), applies
-// the repo migrations, seeds series/seasons/episodes directly (no media
-// server needed — the calendar reads tracked TV rows), then exercises the
+// the repo migrations, seeds series/seasons/episodes directly
+// (the calendar reads tracked TV rows), then exercises the
 // same createTvCalendarStore(db) the routes use and asserts:
 //   - the air-date window is inclusive at both bounds and ordered,
 //   - episodes without an air date never appear,

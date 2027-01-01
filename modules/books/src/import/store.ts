@@ -117,7 +117,6 @@ export interface BooksImportStore {
 
 export function createBooksImportStore(db: MediarrDb): BooksImportStore {
   return {
-
     async findAuthorByName(name) {
       const [row] = await db
         .select({ id: schema.bookAuthors.id, name: schema.bookAuthors.name })

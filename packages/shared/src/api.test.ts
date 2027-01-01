@@ -379,7 +379,7 @@ describe('system stats DTOs (issue #266)', () => {
   const systemStats = {
     postgres: {
       databaseSizeBytes: 8_421_344,
-      topTables: [{ table: 'public.media_items', sizeBytes: 2_097_152 }],
+      topTables: [{ table: 'public.library_files', sizeBytes: 2_097_152 }],
       connections: 3,
       cacheHitRatio: 0.9876,
     },

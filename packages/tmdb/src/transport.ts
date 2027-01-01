@@ -7,7 +7,7 @@ import { z } from 'zod';
  * the same wire core twice; those modules keep their provider interfaces,
  * response schemas and domain mapping on top of this transport.
  *
- * Conventions follow the media-server clients in apps/server: an injectable
+ * The conventions of every provider client: an injectable
  * fetch implementation, a request timeout, and failures mapped to static
  * reason codes so upstream bodies, URLs and the API key never reach logs or
  * HTTP responses.

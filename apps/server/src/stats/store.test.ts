@@ -155,11 +155,8 @@ describe('stats store — module predicates (#510)', () => {
   });
 
   it('answers have as the population minus the missing rows (#510)', async () => {
-    // The state query answered population 5 and missing 1. A media-server-
-    // linked album is one the missing rule — which requires a null link —
-    // cannot reach, so it lands in have: 6e80252's rule preserved through
-    // the #510 extraction (#628 review: "keep this rule when you do
-    // point 5"). The subtraction keeps have + missing exactly the
+    // The state query answered population 5 and missing 1. The
+    // subtraction keeps have + missing exactly the
     // population, so the percent can never pass 100.
     const { db } = recordingDb([[[5, 1]]]);
     const rows = await createStatsStore(db).moduleStats(
@@ -210,8 +207,7 @@ describe('stats store — chart queries', () => {
     expect(months).toContain('to_char(');
     expect(months).toContain("at time zone 'UTC', 'YYYY-MM'");
     // The earliest episode's date copied at link time (#638), else the
-    // row's own created_at — read off the module's own columns, not the
-    // media server's items.
+    // row's own created_at.
     expect(months).toContain('select min("tv_episodes"."added_at")');
     expect(months).toContain('"tv_series"."created_at"');
     expect(months).toContain('"added" >=');

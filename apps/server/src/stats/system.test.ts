@@ -205,7 +205,7 @@ function zeroJobs(): SystemJobStatsDto[] {
 /** One full base-row-set + table-row-set pair for the Postgres collector. */
 const POSTGRES_ROWS = [
   [{ databaseSizeBytes: '8421344', connections: '3', blksHit: '100', blksRead: '2' }],
-  [{ table: 'public.media_items', sizeBytes: '2097152' }],
+  [{ table: 'public.library_files', sizeBytes: '2097152' }],
 ];
 
 describe('postgres collector (#266)', () => {
@@ -215,7 +215,7 @@ describe('postgres collector (#266)', () => {
     const { postgres } = await service({ rowSets: POSTGRES_ROWS }).stats();
     expect(postgres).toEqual({
       databaseSizeBytes: 8_421_344,
-      topTables: [{ table: 'public.media_items', sizeBytes: 2_097_152 }],
+      topTables: [{ table: 'public.library_files', sizeBytes: 2_097_152 }],
       connections: 3,
       cacheHitRatio: 0.9804,
     });
@@ -487,7 +487,7 @@ describe('the assembled reading (#266)', () => {
     expect(response).toEqual({
       postgres: {
         databaseSizeBytes: 8_421_344,
-        topTables: [{ table: 'public.media_items', sizeBytes: 2_097_152 }],
+        topTables: [{ table: 'public.library_files', sizeBytes: 2_097_152 }],
         connections: 3,
         cacheHitRatio: 0.9804,
       },

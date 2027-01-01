@@ -55,7 +55,6 @@ export interface TvImportStore {
 
 export function createTvImportStore(db: MediarrDb): TvImportStore {
   return {
-
     async findSeriesByTmdbId(tmdbId) {
       const [row] = await db
         .select({ id: schema.tvSeries.id })

@@ -85,7 +85,7 @@ beforeEach(() => {
     const found = MOVIES.find((movie) => movie.id === id);
     if (!found) throw new ApiError(404, { error: 'not_found' });
     return {
-      ...found, sortTitle: null, overview: null, path: null, mediaItemId: null,
+      ...found, sortTitle: null, overview: null, path: null,
       createdAt: '2026-01-01T00:00:00.000Z', collectionId: null, collectionName: null, collectionMonitored: null,
     } as MovieLibraryDetailDto;
   });
@@ -319,7 +319,7 @@ describe('an address that says where to start', () => {
     signIn('admin');
     vi.mocked(api.movieLibrary).mockResolvedValue({ movies: [{ ...item('haxan', 'Haxan'), tmdbId: null }], total: 1 });
     vi.mocked(api.movieLibraryDetail).mockResolvedValue({
-      ...item('haxan', 'Haxan'), tmdbId: null, sortTitle: null, overview: null, path: null, mediaItemId: null,
+      ...item('haxan', 'Haxan'), tmdbId: null, sortTitle: null, overview: null, path: null,
       createdAt: '2026-01-01T00:00:00.000Z', collectionId: null, collectionName: null, collectionMonitored: null,
     } as MovieLibraryDetailDto);
     const user = openAt('/movies');
@@ -352,7 +352,7 @@ describe('albums and books', () => {
   const createdAt = '2026-01-01T00:00:00.000Z';
   const album = {
     id: 'planets', artistId: 'holst', title: 'The Planets', releaseMbid: null, releaseGroupId: null,
-    year: null, monitored: true, mediaItemId: null, artworkUrl: null, quality: null, createdAt,
+    year: null, monitored: true, artworkUrl: null, quality: null, createdAt,
     trackCount: 7, tracksWithFile: 7, missing: false,
   };
   const artist = {

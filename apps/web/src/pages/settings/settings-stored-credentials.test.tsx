@@ -6,11 +6,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { MediaServersManager } from './MediaServersManager';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { api } from '../../lib/api';
 import { AuthProvider } from '../../lib/auth';
-import type { DownloadClientDto, MediaServerDto, UserDto } from '@mediarr/shared';
+import type { DownloadClientDto, UserDto } from '@mediarr/shared';
 
 vi.mock('../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api')>();
@@ -18,10 +17,6 @@ vi.mock('../../lib/api', async (importOriginal) => {
     ...actual,
     api: {
       me: vi.fn(),
-      mediaServers: vi.fn(),
-      updateMediaServer: vi.fn(),
-      testMediaServer: vi.fn(),
-      testMediaServerConfig: vi.fn(),
       downloadClients: vi.fn(),
       downloadClientDefaults: vi.fn(),
       updateDownloadClient: vi.fn(),
@@ -51,14 +46,6 @@ const CLIENT: DownloadClientDto = {
   seedRatioLimit: null,
   seedLimitMinutes: null,
   remotePathMappings: [],
-};
-const SERVER: MediaServerDto = {
-  id: 'srv-a',
-  name: 'Alpha',
-  type: 'plex',
-  url: 'http://alpha.local:32400',
-  createdAt: TS,
-  health: { ok: false, message: 'unreachable', checkedAt: TS },
 };
 const HEALTHY = { ok: true, version: '5.0.2', checkedAt: TS };
 
@@ -92,7 +79,6 @@ beforeEach(() => {
       audiobooks: 'audiobooks',
     },
   });
-  vi.mocked(api.mediaServers).mockResolvedValue([SERVER]);
 });
 
 describe('download client edit form', () => {
@@ -175,15 +161,6 @@ describe.each([
     healthyList: () =>
       vi.mocked(api.downloadClients).mockResolvedValue([{ ...CLIENT, health: HEALTHY }]),
   },
-  {
-    name: 'media server',
-    manager: <MediaServersManager />,
-    id: 'srv-a',
-    probe: () => vi.mocked(api.testMediaServer),
-    probeConfig: () => vi.mocked(api.testMediaServerConfig),
-    healthyList: () =>
-      vi.mocked(api.mediaServers).mockResolvedValue([{ ...SERVER, health: HEALTHY }]),
-  },
 ])('$name form — testing the stored credential', ({ manager, id, probe, probeConfig, healthyList }) => {
   it('probes the saved row once and refreshes its health', async () => {
     let finish: (result: { ok: boolean }) => void = () => {};
@@ -226,17 +203,5 @@ describe.each([
     healthyList();
     finish({ ok: true });
     await waitFor(() => expect(screen.queryByText(/Unhealthy/)).not.toBeInTheDocument());
-  });
-});
-
-describe('media server edit form', () => {
-  it('never probes a changed URL with the stored credential', async () => {
-    vi.mocked(api.testMediaServerConfig).mockResolvedValue({ ok: false, message: 'unauthorized' });
-    const user = await openEdit(<MediaServersManager />);
-    await user.clear(screen.getByLabelText('URL'));
-    await user.type(screen.getByLabelText('URL'), 'http://beta.local:32400');
-    await user.click(testButton());
-    await waitFor(() => expect(api.testMediaServerConfig).toHaveBeenCalledTimes(1));
-    expect(api.testMediaServer).not.toHaveBeenCalled();
   });
 });

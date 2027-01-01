@@ -2,7 +2,7 @@
  * Identifying book files (issue #643) against Postgres and a stand-in for
  * OpenLibrary that only knows the books its catalog names. Half of the rules
  * are in SQL — the edition row a file owns, the fill-never-wipe ISBN and key
- * backfills, a media server's row adopted by path — so this needs
+ * backfills, a row of an older library adopted by path — so this needs
  * TEST_DATABASE_URL, as in CI.
  *
  * The file reader is a stand-in by default: reading EPUB and PDF bytes is
@@ -522,10 +522,10 @@ describe.skipIf(databaseUrl === undefined)('identifying book files (#643)', () =
     expect(corrupt?.reason).toBe('unreadable_file');
   });
 
-  it('adopts a media server’s row by path, without a duplicate, on every run', async () => {
+  it('adopts a row of an older library by path, without a duplicate, on every run', async () => {
     const authorId = await seedAuthor('Frank Herbert');
     const bookId = await seedBook(authorId, 'Dune', { year: 1965 });
-    // What a Jellyfin sync leaves: a row named by the absolute path, no file
+    // What an older library leaves: a row named by the absolute path, no file
     // link, no ISBN — the scanner's job is to link the file, not to re-found
     // the book.
     await database.db.insert(bookEditions).values({

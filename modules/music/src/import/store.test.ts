@@ -16,8 +16,6 @@ function fakeDb(answers: unknown[][][] = []) {
   return { db: db as unknown as MediarrDb, queries };
 }
 
-const ADDED = new Date('2026-12-20T10:00:00.000Z');
-
 describe('music import store — the link write’s path-or-grade guard (#639 review)', () => {
   const QUALITY_FLAC = { format: 'flac', bitrateKbps: null, gradedFrom: 'filename' } as const;
   const TRACK_WRITE = {

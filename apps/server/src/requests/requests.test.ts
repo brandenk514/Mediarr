@@ -832,7 +832,7 @@ describe.skipIf(databaseUrl === undefined)('requests', () => {
         .returning();
       // An artist has one album of each title, so this one could never be approved.
       expect(await refusal(askWork(anna, 'music', 7))).toEqual([409, 'already_in_library']);
-      // The year of an edition, as media servers have it.
+      // The year of an edition, as files carry it.
       const request = await askedWork(anna, 'books', 1);
       await db.update(schema.bookBooks).set({ year: 2012 });
       expect(await refusal(askWork(anna, 'books', 2))).toEqual([409, 'already_in_library']);

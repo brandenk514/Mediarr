@@ -159,7 +159,7 @@ function fakeQuery(
     tables?: number;
     migrations?: number | 'throw';
     /** Encrypted values per table, like the real queries return them. */
-    secretsByTable?: Partial<Record<'media_servers' | 'indexers' | 'download_clients', string[]>>;
+    secretsByTable?: Partial<Record<'indexers' | 'download_clients', string[]>>;
     secretsThrowOn?: string;
     guardThrows?: boolean;
   } = {},
@@ -189,15 +189,10 @@ function fakeQuery(
       throw new Error('table does not exist');
     }
     if (
-      statement.includes('media_servers') ||
       statement.includes('indexers') ||
       statement.includes('download_clients')
     ) {
-      const table = statement.includes('media_servers')
-        ? 'media_servers'
-        : statement.includes('indexers')
-          ? 'indexers'
-          : 'download_clients';
+      const table = statement.includes('indexers') ? 'indexers' : 'download_clients';
       // eslint-disable-next-line security/detect-object-injection -- table comes from the fixed credential-table names above
       return (overrides.secretsByTable?.[table] ?? []).map((secret) => ({ secret }));
     }

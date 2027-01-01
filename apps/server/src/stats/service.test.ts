@@ -327,7 +327,7 @@ describe('stats service — overview assembly (#510)', () => {
   it('shares one window across modules', async () => {
     const store = fakeStore({});
     const { redis } = fakeRedis();
-    const response = await serviceFor(store, redis).overview();
+    await serviceFor(store, redis).overview();
     const first = store.calls[0];
     expect(first?.now).toEqual(NOW);
     expect(first?.windowStart).toEqual(new Date(NOW.getTime() - 30 * 24 * 60 * 60 * 1000));

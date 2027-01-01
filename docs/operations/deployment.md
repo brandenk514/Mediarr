@@ -107,17 +107,6 @@ too, finished downloads wait until a drive is back.
 
 ### How imports use the folders
 
-**Only while your library still comes from Plex or Jellyfin, the media server
-needs the media directory too** (you can
-[switch to media folders](/operations/upgrades#from-plex-or-jellyfin-to-media-folders)).
-Mediarr then learns about imported files by syncing that library, so it
-has to include the folder Mediarr imports into. Either add the shared
-`media/` directory to a Plex/Jellyfin library, or set `MEDIARR_DATA_DIR` to
-a parent directory that already contains your existing library. The media
-server may see it at a different path; it only has to be the same files.
-If it cannot see them, imports succeed but the items stay missing, and
-auto-search can download them again.
-
 **Why one shared mount:** the default import mode *hardlinks* each finished
 download into its root folder — instant, no extra disk use, and seeding
 continues from the original file. Hardlinks only work within a single
@@ -256,7 +245,7 @@ plain `http://` address. Once HTTPS works and the setting is off:
       sessions).
 - [ ] Treat `CREDENTIAL_KEY` as a secret: 64 hex characters from
       `openssl rand -hex 32`, out of version control, backed up separately —
-      losing it means re-entering every media-server credential.
+      losing it means re-entering every stored credential.
 - [ ] Schedule and periodically test backups:
       [backups & restore](/operations/backups).
 - [ ] Decide deliberately whether to track `latest` or pin

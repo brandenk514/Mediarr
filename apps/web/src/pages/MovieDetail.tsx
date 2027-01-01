@@ -130,8 +130,7 @@ export default function MovieDetail({ onUnknown }: { onUnknown: () => void }) {
   const movie = detail.data;
   useFollowGets('movies');
   const get = useGetButton({ module: 'movies', id, name: movie?.title ?? '' }, 'accent');
-  const isMissing =
-    movie?.filePath === null && movie.mediaItemId === null;
+  const isMissing = movie?.filePath === null;
 
   const hasFile = movie !== undefined && movie.filePath !== null;
   const progress = useTitleProgress('movie', id, movie !== undefined && !isMissing);

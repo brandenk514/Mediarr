@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ArtworkImage } from './ArtworkImage';
 
 const FALLBACK_CLASS = 'fallback-tile-classes';
-const ARTWORK_SRC = '/api/v1/media-servers/items/mi-1/artwork';
+const ARTWORK_SRC = '/api/v1/artwork/music/1/artwork';
 
 describe('ArtworkImage (issue #172)', () => {
   it('renders the initial tile when the row carries no artwork', () => {
@@ -39,13 +39,13 @@ describe('ArtworkImage (issue #172)', () => {
 
   it('retries a different artwork URL instead of inheriting the previous failure', () => {
     const { rerender } = render(
-      <ArtworkImage src="/api/v1/media-servers/items/mi-1/artwork" name="Akon" fallbackClassName={FALLBACK_CLASS} />,
+      <ArtworkImage src="/api/v1/artwork/music/1/artwork" name="Akon" fallbackClassName={FALLBACK_CLASS} />,
     );
     fireEvent.error(document.querySelector('img') as Element);
     expect(screen.getByText('A')).toBeInTheDocument();
 
     rerender(
-      <ArtworkImage src="/api/v1/media-servers/items/mi-2/artwork" name="AFI" fallbackClassName={FALLBACK_CLASS} />,
+      <ArtworkImage src="/api/v1/artwork/music/2/artwork" name="AFI" fallbackClassName={FALLBACK_CLASS} />,
     );
     expect(document.querySelector('img')).not.toBeNull();
     expect(screen.queryByText('A')).not.toBeInTheDocument();

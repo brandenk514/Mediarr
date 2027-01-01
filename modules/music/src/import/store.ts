@@ -43,8 +43,7 @@ export interface MusicTrackFileLinkWrite {
 
 export interface MusicImportStore {
   /**
-   * Backfills an artist's MusicBrainz id from its synced container item's
-   * provider ids (issue #173), only when null — an already-matched or
+   * Backfills an artist's MusicBrainz id (issue #173), only when null — an already-matched or
    * user-confirmed id is never overwritten, and an id another artist holds
    * is left there; resolves true when THIS call wrote the id.
    */
@@ -95,7 +94,6 @@ export interface MusicImportStore {
 
 export function createMusicImportStore(db: MediarrDb): MusicImportStore {
   return {
-
     async backfillArtistMbid(artistId, artistMbid) {
       // Conflict check first: artist_mbid is UNIQUE, and a row that took the
       // id meanwhile must make this a no-op, not a constraint error (mirrors

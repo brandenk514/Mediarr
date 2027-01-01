@@ -7,7 +7,7 @@ const OTHER_KEY = randomBytes(32).toString('hex');
 
 describe('encryptSecret / decryptSecret', () => {
   it('round-trips a secret', () => {
-    const plaintext = 'plex-token:s3cr3t-ünicode-🎬';
+    const plaintext = 'token:s3cr3t-ünicode-🎬';
     const encrypted = encryptSecret(KEY, plaintext);
     expect(encrypted).not.toContain(plaintext);
     expect(decryptSecret(KEY, encrypted)).toBe(plaintext);

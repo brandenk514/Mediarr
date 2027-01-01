@@ -3735,7 +3735,7 @@ export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST
  * predicates; sizes are grabbed release bytes only, failed grabs left out;
  * the daily row carries that UTC day's figures, never running totals and
  * never a second source of truth for current stats. Module ids are plain
- * text, like media_libraries.module_id, so future modules slot in without
+ * text, like root_folders.module_id, so future modules slot in without
  * an enum change (#510).
  */
 
@@ -3978,7 +3978,7 @@ export type StatsOverviewResponseDto = z.infer<typeof STATS_OVERVIEW_RESPONSE_DT
 
 /** One table's stored size among the largest tables (#266). */
 export const SYSTEM_TABLE_SIZE_DTO = z.object({
-  /** Schema-qualified table name, e.g. "public.media_items". */
+  /** Schema-qualified table name, e.g. "public.library_files". */
   table: z.string(),
   /** The table's total stored size: the table, its indexes and its toast. */
   sizeBytes: STATS_COUNT,

@@ -3,7 +3,7 @@ import { parseNameIds, parseSeriesIds, titleFolderOf } from './names.js';
 
 /**
  * The provider-id tags in folder and file names (M25, issue #640): the
- * forms Plex and Jellyfin write into library names, in any case.
+ * forms libraries have in their names, in any case.
  */
 describe('titleFolderOf (#687 review)', () => {
   it.each([
@@ -99,7 +99,7 @@ describe('parseSeriesIds (#641)', () => {
   it.each([
     ['Doctor Who (2005) {tvdb-78804}', { tmdbId: null, imdbId: null, tvdbId: '78804' }],
     ['Doctor Who [tvdbid-78804] [tmdbid=57243]', { tmdbId: 57243, imdbId: null, tvdbId: '78804' }],
-    // Emby's form.
+    // Sonarr's and Radarr's other form.
     ['Doctor Who [tvdb-78804] [tmdb-57243]', { tmdbId: 57243, imdbId: null, tvdbId: '78804' }],
     ['Doctor Who [imdb-tt0436992]', { tmdbId: null, imdbId: 'tt0436992', tvdbId: null }],
     ['Doctor Who {tvdb-0}', { tmdbId: null, imdbId: null, tvdbId: null }],

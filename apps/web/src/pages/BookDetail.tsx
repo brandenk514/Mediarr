@@ -116,8 +116,7 @@ export default function BookDetail({ onUnknown }: { onUnknown: () => void }) {
   );
   useFollowGets('books');
   const get = useGetButton({ module: 'books', id, name: detail?.book.title ?? '' }, 'accent');
-  const isMissing =
-    detail !== undefined && withFile(detail) === 0 && detail.editions.every(({ mediaItemId }) => mediaItemId === null);
+  const isMissing = detail !== undefined && withFile(detail) === 0;
 
   return (
     <TitlePopUp

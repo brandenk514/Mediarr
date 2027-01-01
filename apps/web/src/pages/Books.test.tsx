@@ -62,7 +62,6 @@ function edition(overrides: Partial<BookWantedEditionDto> = {}): BookWantedEditi
     isbn10: null,
     isbn13: null,
     format: 'pdf',
-    mediaItemId: null,
     filePath: '/books/the-time-machine.pdf',
     quality: { format: 'pdf', gradedFrom: 'filename' },
     preferredQuality: { format: 'epub' },

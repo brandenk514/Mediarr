@@ -78,7 +78,6 @@ const OVERVIEW: StatsOverviewResponseDto = {
     grabbedUnknownSize: 2,
     imports: { succeeded: 39, failed: 0, filesImported: 39, filesSkipped: 0 },
   },
-  libraries: [],
 };
 
 // The grabbed chart covers the last 14 UTC days, so the fixture's days ride

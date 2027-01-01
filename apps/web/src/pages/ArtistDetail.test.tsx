@@ -60,7 +60,6 @@ function albumDto(overrides: Partial<MusicLibraryAlbumDto> = {}): MusicLibraryAl
     releaseGroupId: 'f705d323-0008-45e0-b631-f41f3e7189de',
     year: 1963,
     monitored: true,
-    mediaItemId: 'mi-1',
     artworkUrl: null,
     quality: null,
     trackCount: 14,

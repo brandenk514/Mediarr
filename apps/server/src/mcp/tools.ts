@@ -804,7 +804,7 @@ export function createMcpTools(deps: McpToolDeps): McpToolDefinition[] {
         'know.',
       inputSchema: GET_LIBRARY_STATS_INPUT.shape,
       annotations: { readOnlyHint: true },
-      run: async (args, ctx) => {
+      run: async (args) => {
         const input = GET_LIBRARY_STATS_INPUT.parse(args);
         try {
           if (input.module === undefined) {

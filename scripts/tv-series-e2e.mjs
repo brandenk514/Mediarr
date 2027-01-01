@@ -4,7 +4,7 @@
 //
 // Stands up a throwaway Postgres 18 container (the major CI uses), applies
 // the repo migrations, seeds quality profiles and series/seasons/episodes
-// directly (no media server needed — these surfaces read tracked TV rows),
+// directly (these surfaces read tracked TV rows),
 // then exercises the same stores/services the routes use and asserts:
 //   - the module series store lists every series with its profile join,
 //     stats (total/aired/withFile/missing) and the representative best quality
@@ -234,7 +234,7 @@ const [hdProfile] = await db
 // The stats subject: 5 episodes — 4 aired, 3 with files; two seasons.
 const trackedId = await seedSeries('Backfill Show', {
   tmdbId: 4245,
-  overview: 'Tracked from the media server.',
+  overview: 'Tracked from a folder.',
   path: '/tv/Backfill Show',
   qualityProfileId: hdProfile.id,
 });
@@ -385,7 +385,7 @@ checkEqual(
   },
 );
 checkEqual('the detail carries overview/path and the same stats', [detailDto.overview, detailDto.path, detailDto.stats], [
-  'Tracked from the media server.',
+  'Tracked from a folder.',
   '/tv/Backfill Show',
   { total: 5, aired: 4, withFile: 3, missing: 1 },
 ]);

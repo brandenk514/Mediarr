@@ -7,9 +7,7 @@ artist → album → track database on top, with metadata from MusicBrainz.
 ## What you need
 
 - A **media folder** with your music
-  ([getting started](/getting-started)). An older install can have a synced
-  Plex or Jellyfin library until it
-  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
+  ([getting started](/getting-started)).
 - **No API key** — MusicBrainz is anonymous, so music metadata works out of
   the box. Mediarr self-throttles to MusicBrainz's rate limit (~1 request/s)
   and sends the required descriptive User-Agent; album covers come from
@@ -27,17 +25,15 @@ artist → album → track database on top, with metadata from MusicBrainz.
 - **Wanted** has two lists: **Missing**, the monitored albums of monitored artists
   that lack files, and **Better version available**, the tracks whose format ranks
   below the best one of the artist's quality profile. **Get**, **Get all** and
-  **Upgrade** search [right away](/architecture#downloads). Albums that are matched
-  to a media server are not checked for missing tracks.
+  **Upgrade** search [right away](/architecture#downloads).
 
 ## Metadata (MusicBrainz)
 
 - Artist search, artist details, album (release-group) details with editions,
   and edition details with track lists — all searchable from the UI and the
   API.
-- Matching happens **during library import**; there is no manual-identify
-  flow for music (the MusicBrainz ids Jellyfin/Plex carry are authoritative
-  when present).
+- Matching happens **while files are identified**. MusicBrainz ids in the tags of
+  a file win.
 - A **daily** job looks up release dates, for albums that have none or whose date is
   recent or still to come, and the MusicBrainz ids of albums without one. It asks
   once a second, so it can take hours in a large library. New albums that a scan
@@ -64,33 +60,15 @@ configured indexers. For an album, admins can **grab** a result, which sends it 
 download client, and see the grab history in the Manage tab.
 
 Monitored albums with missing tracks, by a monitored artist, are also
-searched for **automatically**, unless the album is already matched to an item in your
-media server. Better versions are not: press **Upgrade** for those. See [Downloads](/architecture#downloads) for how auto-search and
+searched for **automatically**. Better versions are not: press **Upgrade** for those. See [Downloads](/architecture#downloads) for how auto-search and
 import work.
 
-## Library import
+## How files are matched
 
-Admins trigger an **import** job that walks the synced media-server items
-from your music libraries and attributes them:
-
-1. The media server's MusicBrainz provider ids when present (Jellyfin
-   exposes them),
-2. otherwise path/filename parsing — patterns like
-   `<artist> - <album> - <NN> - <title>` and `<artist>/<album> (<year])/`,
-3. otherwise an exact-title match with a year tie-break (a surviving tie is
-   reported `ambiguous_title`, never guessed),
-4. otherwise new tracked artists/albums/tracks.
-
-Track position and disc come from the media-server item's numbering,
-durations from its runtime. Items that cannot be attributed are reported
-with static reason codes (`no_file`, `no_artist`, `no_album`,
-`no_track_number`, `ambiguous_title`).
-
-::: info No audio-tag reading
-Import parses paths and filenames only — it does not read ID3/Vorbis/FLAC
-tags. Well-named libraries (the patterns above) attribute cleanly; messy
-ones may need the media server's own MusicBrainz tagging to help.
-:::
+A scan of your media folders lists the files, and Mediarr finds out which track each
+one is, from its tags, or else from the names of the file and its folders. A file
+that fits more than one title is never guessed: it waits under [unmatched
+files](/architecture#unmatched-files) until you say what it is.
 
 ## Listening
 
@@ -103,8 +81,7 @@ the full player with the track list, shuffle, repeat and volume. After a reload
 the bar is back at the same track, paused. Starting a video pauses the music.
 
 The buttons appear only for tracks whose file is in one of your media folders:
-Mediarr links them when it scans the folder or imports a download. Music that was
-only synced from a media server cannot be played. In an album, tracks without a file are skipped and
+Mediarr links them when it scans the folder or imports a download. In an album, tracks without a file are skipped and
 marked, and so are files that turn out to be damaged.
 
 Browsers play FLAC, MP3, AAC, Ogg and WAV as they are. Formats that your
@@ -144,6 +121,4 @@ settings tab and artist/album pages — module settings follow the
 
 - An album cannot be given another match by hand, only its files: **Wrong title** in
   the Manage tab moves them to another album.
-- The library import from a media server reads no tags. A scan of your media
-  folders does.
 - Files already in your library are never renamed.

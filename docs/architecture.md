@@ -12,7 +12,7 @@ running it in production.
   (`modules/*`) implementing a shared module API — not separate services.
   New media types (audiobooks, podcasts) arrive the same way.
 - **Postgres is the source of truth.** Users, libraries, metadata, settings,
-  and encrypted media-server credentials live there; the schema is
+  and encrypted credentials live there; the schema is
   migration-versioned and migrations run on server startup.
 - **Redis holds runtime state.** Login sessions, BullMQ job queues, and
   caches — everything rebuildable, nothing durable.
@@ -24,7 +24,7 @@ running it in production.
 
 | Workspace | Role |
 |---|---|
-| `apps/server` | Express 5 API: auth, sessions, media servers, libraries, indexers, module registry, queue worker, startup migrations |
+| `apps/server` | Express 5 API: auth, sessions, media folders, indexers, module registry, queue worker, startup migrations |
 | `apps/web` | React + Vite + Tailwind SPA (dark, artwork first; shared parts in `src/components`), built to static files and served by nginx |
 | `packages/shared` | Zod schemas + DTOs shared by server and web — the wire contract |
 | `packages/db` | Drizzle ORM schema, client, and migrations |
@@ -64,8 +64,8 @@ in issue #205, from the settings/API structure decision in #117):
 
 | Tier | Path | What lives there | Access |
 |---|---|---|---|
-| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `media-servers`, `libraries`, `indexers`, `root-folders`, `unmatched-files`, `title-files`, `stats`, `home`, `search`, `calendar`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `calendar`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
-| Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, import / refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
+| Global infrastructure | `/api/v1/<resource>` | `health` (public), `auth`, `users`, `indexers`, `root-folders`, `library-scans`, `library-match`, `unmatched-files`, `title-files`, `stats`, `home`, `search`, `calendar`, `playback`, `reading`, `progress`, `requests`, `watchlist` | mixed — health is public, `stats`, `home`, `search`, `calendar`, `playback`, `reading`, `progress`, `requests` and `watchlist` any signed-in user; the rest are admin-only |
+| Module configuration | `/api/v1/<module>/…` | naming, quality-profile management and assignment, monitored toggles, refresh / regrade triggers — e.g. `/api/v1/tv/naming`, `/api/v1/movies/quality-profiles` | admin-only |
 | Module content | `/api/v1/modules/<id>/…` | user-facing reads: libraries, metadata lookups, release search | any signed-in user |
 
 Most of what any signed-in user may call only reads. **`progress` is the first
@@ -96,7 +96,7 @@ across module pages:
 | Tab | Contents |
 |---|---|
 | **General** | for admins, which modules are shown (#166) and the limits for converting videos; for everyone, API tokens, and system health with the version |
-| **Infrastructure** | media folders with "Scan now", when Mediarr looks for new files (#645), indexers, download clients, download import; for an install that still uses Plex or Jellyfin also the [switch to media folders](/operations/upgrades#from-plex-or-jellyfin-to-media-folders), the media server and its libraries |
+| **Infrastructure** | media folders with "Scan now", when Mediarr looks for new files (#645), indexers, download clients, download import; for a library from before the scans also [matching it](#matching-an-older-library) |
 | **Unmatched files** | the files whose title Mediarr is not sure about, and those it ignores (#645) |
 | **Activity** | the scans that are running or waiting, with "Stop" (#645), what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
 | **Backups** | the backups with download and delete, their schedule, and what to know before a restore (#571) |
@@ -174,7 +174,7 @@ browser
       ├─ request logging with cookie/authorization redaction
       ├─ zod-validated JSON bodies (1 MB cap)
       └─ /api/v1 routes: health (public), global infrastructure
-         (auth, users, media-servers, libraries, indexers, root-folders,
+         (auth, users, indexers, root-folders, library-scans,
          stats), /<module>/ config surfaces, modules/:id module content
   → Postgres (Drizzle ORM)  +  Redis (sessions, BullMQ)
 ```
@@ -194,7 +194,7 @@ contract is inventoried in the
   live in Redis.
 - Two roles: `admin` and `user`. Every signed-in user gets module reads
   (libraries, metadata lookups, release search); everything that changes
-  configuration — imports, media servers, indexers, quality profiles,
+  configuration — media folders, indexers, quality profiles,
   naming, users — is admin-only.
 - Changing a password, changing a role, or deleting a user bumps an auth
   epoch that invalidates all of that user's *other* sessions at once.
@@ -213,10 +213,9 @@ contract is inventoried in the
 
 The job types registered in `JOB_NAMES` (`packages/queue`) run mostly on
 one BullMQ queue (`mediarr`) with a single worker (concurrency 2): the
-platform jobs (`module.sync`, `library.scan`, `media-server.health`,
-`indexer.health`, `download-client.health`, `root-folder.check`,
+platform jobs (`indexer.health`, `download-client.health`, `root-folder.check`,
 `download.import`, `backup.create`, `stats.snapshot`) and the per-module
-jobs — `import`, `regrade` and `wanted-search` for each of the four
+jobs — `regrade` and `wanted-search` for each of the four
 modules, plus TV and movies `metadata-refresh`.
 
 Work that is slow, or that opens media files, gets a queue and worker of
@@ -236,13 +235,11 @@ Scheduled work (idempotent schedulers, re-armed on every boot):
 
 | Job | Cadence |
 |---|---|
-| `media-server.health` | every 5 minutes |
 | `indexer.health` | hourly — plus a check at every boot, an hour being too long to show pre-restart results |
 | `download-client.health` | every 5 minutes |
 | `root-folder.check` | every 5 minutes — plus a check at every boot; a disk can go away or turn read-only long after the folder was saved (#604) |
 | `download.import` | every 5 minutes — checks every client for finished torrents and places their files |
 | `tv.wanted-search`, `movie.wanted-search`, `music.wanted-search`, `books.wanted-search` | every 15 minutes each — the auto-search sweeps |
-| `module.sync` | every 24 hours (full sweep of every registered server) |
 | `tv.metadata-refresh`, `movie.metadata-refresh` | every 24 hours — only when a TMDB key is configured |
 | `music.metadata-refresh`, `books.metadata-refresh` | every 24 hours — no configuration needed |
 | `media-file.read` | every 6 hours, after every scan and at startup — reads only files that are new or changed |
@@ -252,18 +249,15 @@ Scheduled work (idempotent schedulers, re-armed on every boot):
 | `library-scan.sweep` | from the settings (#647): daily or weekly at a chosen time, or every 12 hours — daily at 04:00 by default |
 | `backup.create` | from the settings (#570): daily or weekly at a chosen time — off by default |
 
-Everything else is on demand: admin triggers enqueue import/refresh/regrade
-jobs behind fixed dedupe ids (repeat clicks collapse into the running job;
-for imports, which every `module.sync` also chains, a request that arrives
-mid-run queues one follow-up run instead),
+Everything else is on demand: admin triggers enqueue refresh/regrade
+jobs behind fixed dedupe ids (repeat clicks collapse into the running job),
 and editing, deleting, or reassigning a quality profile automatically
 enqueues the affected module's regrade job.
 
 ## Data model (short version)
 
-- **Platform:** `users`, `media_servers` (credentials encrypted AES-256-GCM
-  with `CREDENTIAL_KEY`), `media_libraries`, `media_items` (generic items
-  synced from media servers), `indexers`, `root_folders` (configured in
+- **Platform:** `users`, `indexers` and `download_clients` (credentials encrypted
+  AES-256-GCM with `CREDENTIAL_KEY`), `root_folders` (configured in
   Settings; whether each can be reached is checked in the background and kept
   in memory), `library_files` (the media files found in them, and the title
   that each belongs to),
@@ -408,8 +402,7 @@ themselves are on `/api/v1/modules/discover`.
 
 ## Library scanner
 
-Mediarr is moving to a library of its own that needs no media server (#636).
-The first part is a scanner that lists the media files of each root folder in
+The library comes from your media folders (#636). A scanner lists the media files of each root folder in
 `library_files`. In the interface a root folder is a "media folder". A scan
 starts when a folder is added, on the schedule, when files change on the disk,
 and from **Settings → Infrastructure**, which sends `POST /api/v1/library-scans`
@@ -463,7 +456,7 @@ Mediarr finds and keeps covers itself (#644). It takes the first that there is:
   it is new.
 
 `GET /api/v1/artwork/<kind>/<title>/<cover or backdrop>` serves them to signed-in
-users. A title without a cover of its own falls back to the one its media server has.
+users.
 
 ### Unmatched files
 
@@ -474,8 +467,7 @@ title with "Wrong title", and scans only the folder of this title. None of this
 moves or changes a file on the disk.
 
 - **A choice lasts.** Later scans keep it, also when the file is moved or
-  renamed. So does the sync with a media server, even when the server takes the
-  file for another title. Undo puts the file back as it was, with its reason and its
+  renamed. Undo puts the file back as it was, with its reason and its
   guesses, and takes back what the match added to the library.
 - **Season and episode** still come from the file names when a series folder is
   matched. A file whose name does not say which episode it is stays on the list
@@ -509,76 +501,33 @@ tags, in `library_file_details`.
 - **Not read:** HDR10+ is stored as HDR10, and the MusicBrainz recording id of
   MP3 files is missing, because ffprobe does not give either.
 
-## Media-server integration
+## Matching an older library
 
-::: warning Support ends with the next version
-New installs start with [media folders](#library-scanner) and are not offered a
-media server. Installs that use one can
-[switch](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
-:::
+Versions up to 0.11 could take the library from another program instead of the media
+folders. Its titles are matched to the files in the media folders once (#648), in
+`apps/server/src/library-match/`. The setting `library.match` says how far that is:
+`match`, `review` or `done`; an install without the setting has nothing to match.
+The upgrade keeps where the files were in `library_old_files`. Everything is for
+admins, under `/api/v1/library-match`:
 
-Where the library comes from is one setting for the whole install,
-`library.source` (#646): `media_server` or `folders`. The first start of this
-version decides it: an install that has a media server or titles from one goes
-on with it, any other uses the media folders. With `folders`, no sync, import or
-health check of a media server runs, and changes to one answer
-`media_server_not_used`.
-
-**The switch** (`apps/server/src/library-source/`) is made of these parts, all for
-admins, under `/api/v1/library-source`:
-
-- `GET /check` compares and changes nothing. A title of the media server belongs
-  to the file at the same path, or to the one whose path ends the same after
-  another start (`/data/movies/…` and `/media/movies/…`), or else to the file
-  that a scan gave to the same movie, episode, track or edition. It answers
-  `problems`; the blocking ones are a folder that is out of reach, not scanned
-  completely or still being scanned, and a media type of which nothing was
-  found. Of two files with the same path in different media folders, the one
-  whose folder is called the same is taken, and none when that says nothing
-  either. An admin has to confirm a switch with missing titles when the scan
-  could not open some folders.
-- `POST /switch` links the files in one transaction, while no import, search or
-  identification runs (`library_busy` when one does not finish in time). A title
-  that a scan had added next to the one of the media server is joined with it.
-  Titles without a file lose their old path and added date. Every changed row is
-  kept in `library_switch_rows`.
-- **The searches wait.** Until `POST /resume-searches`, the automatic search does
-  nothing and "Get all" answers `searches_paused`, so that a folder that was
-  forgotten does not lead to a library that is downloaded again. Getting one title
-  works. Media types without a media folder are never searched, and "Get all"
-  answers `no_media_folder` for them.
-- `POST /switch-back` puts back what the switch changed, except for what somebody
-  or something changed since.
-
-What follows is how an install with a media server works. Plex and Jellyfin are
-where the media files live; Mediarr syncs their libraries and builds its tracking
-data on top. The sync reads no media files: attribution works from provider ids,
-paths, and filenames.
-
-1. **Register a server** (admin): name, type, URL, and credentials — a Plex
-   token, or a Jellyfin API token / username+password exchanged for a token
-   at save time (only the token is ever stored). Credentials are encrypted
-   at rest and never appear in API responses.
-2. **Test and monitor:** connectivity is verified on save, and a health
-   sweep runs every 5 minutes with results persisted per server.
-3. **Sync:** library sections are discovered and reconciled; items land in
-   `media_items`. Sync uses incremental change detection — the server's
-   modification time when present, otherwise a listing fingerprint (Jellyfin
-   12.x omits modification dates). A daily sweep covers everything; single
-   libraries or whole servers can also be synced manually. After a download
-   import places files, a `library.scan` job asks the media servers to scan
-   the affected libraries — retrying while one is down — and a sync follows.
-4. **Map content types to modules:** Jellyfin `movies`, `tvshows`,
-   `music*`, and `books` libraries and Plex `movie`, `show`, and `artist`
-   libraries map to the movies, TV, and music modules; everything else
-   (photos, home videos, boxsets, playlists…) is ignored. Note: **Plex has
-   no books mapping** — books libraries sync through Jellyfin only.
-5. **Artwork** streams through the server
-   (`/api/v1/media-servers/items/:id/artwork`) so media-server credentials
-   never reach the browser.
-
-Modules import from these synced items — see each
-[module guide](/modules/tv) for how attribution works.
+- `GET /check` compares and changes nothing. An old title belongs to the file at the
+  same path, or to the one whose path ends the same after another start
+  (`/data/movies/…` and `/media/movies/…`), or else to the file that a scan gave to
+  the same movie, episode, track or edition. It answers `problems`; the blocking ones
+  are a folder that is out of reach, not scanned completely or still being scanned, and
+  a media type of which nothing was found. Of two files with the same path in
+  different media folders, the one whose folder is called the same is taken, and none
+  when that says nothing either.
+- `POST /` links the files in one transaction, while no import, search or
+  identification runs (`library_busy` when one does not finish in time). A title that
+  a scan had added next to the old one is joined with it. Titles without a file
+  lose their old path and added date. When folders were not found or could not be
+  opened, it needs `{"acceptMissing": true}`.
+- **The searches wait.** Until `POST /start-searches`, the automatic search does
+  nothing and "Get all" answers `searches_paused`, so that a folder that was forgotten
+  does not lead to a library that is downloaded again. Getting one title works. Media
+  types without a media folder are not searched either, and "Get all" answers
+  `no_media_folder` for them.
 
 ## Indexers and release search
 

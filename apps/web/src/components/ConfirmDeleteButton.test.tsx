@@ -8,7 +8,7 @@ describe('ConfirmDeleteButton (issue #302)', () => {
     const onConfirm = vi.fn();
     render(
       <ConfirmDeleteButton
-        itemName="Living Room Jellyfin"
+        itemName="Living Room qBittorrent"
         consequence="Its libraries and synced items will also be removed."
         onConfirm={onConfirm}
       />,
@@ -18,7 +18,7 @@ describe('ConfirmDeleteButton (issue #302)', () => {
     expect(onConfirm).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole('alertdialog');
-    expect(dialog).toHaveTextContent('Delete “Living Room Jellyfin”?');
+    expect(dialog).toHaveTextContent('Delete “Living Room qBittorrent”?');
     expect(dialog).toHaveTextContent('Its libraries and synced items will also be removed.');
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
