@@ -1,8 +1,9 @@
 name: Release
 
 # Cutting a release is one action: push a tag like v0.8.0. The workflow
-# verifies the tagged commit passed CI on main, builds both images natively
-# for amd64 and arm64, merges them into multi-arch manifest lists, signs
+# verifies the tagged commit is on main or on its version's release branch
+# and passed CI there (RELEASE.md, "Release cycle"), builds both images
+# natively for amd64 and arm64, merges them into multi-arch manifest lists, signs
 # them keylessly with cosign, attaches syft SBOMs, and creates the GitHub
 # Release (issue #52). Images are published for the compose file to pull —
 # see the `image:` entries in compose.yml — and the verification commands
@@ -77,14 +78,14 @@ jobs:
       contents: read
       actions: read
     # Issue #52: "publishing only ever runs after CI passes, on the exact
-    # tested commit". ci.yml runs on every push to main, so the merge commit
-    # a release tag points at carries its own check runs — verify they are
-    # all green before anything is built or pushed. Dry runs have no tag to
-    # gate, so the step is skipped.
+    # tested commit". ci.yml runs on every push to main and release/*, so
+    # the merge commit a release tag points at carries its own check runs —
+    # verify they are all green before anything is built or pushed. Dry runs
+    # have no tag to gate, so the step is skipped.
     runs-on: ubuntu-latest
     needs: context
     steps:
-      - name: Verify the tagged commit passed CI on main
+      - name: Verify the tagged commit passed CI on main or its release branch
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -101,16 +102,28 @@ jobs:
           else
             tag_sha="$obj_sha"
           fi
-          # The tag must point at a commit reachable from main — a tag
-          # pushed off a side branch cannot publish.
-          compare="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$tag_sha" --jq .status)"
-          case "$compare" in
-            identical|behind) ;;
-            *)
-              echo "::error::Tagged commit $tag_sha is not on main (compare status: $compare) — refusing to publish"
-              exit 1
-              ;;
-          esac
+          # The tag must point at a commit reachable from main or from the
+          # release branch of its own version (v0.11.0-rc.2 -> release/v0.11)
+          # — a tag pushed off any other branch cannot publish.
+          minor="$(printf '%s\n' "$REF_NAME" | sed -nE 's/^(v[0-9]+\.[0-9]+)\.[0-9]+(-.+)?$/\1/p')"
+          branches=(main)
+          if [ -n "$minor" ]; then
+            branches+=("release/$minor")
+          fi
+          found=""
+          for branch in "${branches[@]}"; do
+            # A failed call (the release branch may not exist) counts as
+            # "not on this branch"; gh reports the reason in the log.
+            if compare="$(gh api "repos/$GITHUB_REPOSITORY/compare/${branch//\//%2F}...$tag_sha" --jq .status)"; then
+              case "$compare" in
+                identical|behind) found="$branch"; break ;;
+              esac
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error::Tagged commit $tag_sha is not on any of: ${branches[*]} — refusing to publish"
+            exit 1
+          fi
           # The tag push can race the merge commit's CI run: poll until
           # every check run on the tagged commit is complete (20-minute
           # ceiling, far beyond CI's runtime), then require green.
@@ -145,7 +158,7 @@ jobs:
             printf '%s\n' "$bad"
             exit 1
           fi
-          echo "Tagged commit $tag_sha is on main with green CI:"
+          echo "Tagged commit $tag_sha is on $found with green CI:"
           printf '%s\n' "$runs"
 
   build:
@@ -302,21 +315,38 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Move latest tag after signing stable releases
+      # Each version has a release branch of its own, so an older one can still
+      # be tagged after a newer one is out. `latest` must not go back to it:
+      # installs that follow it would run old code on a migrated database.
+      # Compared with published releases, not with tags: a tag that the gate
+      # refused stays in the repository, but was never released.
+      - name: Check whether this is the newest stable version
+        id: newest
         if: needs.context.outputs.publish == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          released="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+          newest="$(printf '%s\n' "$released" "$GITHUB_REF_NAME" \
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [ "$newest" = "$GITHUB_REF_NAME" ]; then
+            latest=true
+          else
+            latest=false
+          fi
+          echo "Newest stable version: ${newest:-none}; $GITHUB_REF_NAME becomes latest: $latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Move latest tag after signing stable releases
+        if: needs.context.outputs.publish == 'true' && steps.newest.outputs.latest == 'true'
+        env:
           REPO_LC: ${{ needs.context.outputs.repo_lc }}
-          SUFFIX: ${{ needs.context.outputs.suffix }}
           DIGEST_server: ${{ steps.sign.outputs.server_digest }}
           DIGEST_web: ${{ steps.sign.outputs.web_digest }}
         run: |
           set -euo pipefail
-          case "$SUFFIX" in
-            *-*)
-              echo "Skipping :latest for pre-release tag $SUFFIX"
-              exit 0
-              ;;
-          esac
           for image in server web; do
             # Point at the digest that was signed, never the mutable tag.
             digest_var="DIGEST_$image"
@@ -329,10 +359,11 @@ jobs:
         if: needs.context.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.newest.outputs.latest }}
         run: |
-          # A tag like v0.8.0-beta is a pre-release: like the images' :latest,
-          # GitHub's "Latest" stays on the last stable release.
-          flags=()
+          # GitHub's "Latest" goes with the images' :latest: a pre-release
+          # like v0.8.0-beta or a fix for an older version leaves it alone.
+          flags=("--latest=$LATEST")
           case "$GITHUB_REF_NAME" in
             *-*) flags+=(--prerelease) ;;
           esac

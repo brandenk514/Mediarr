@@ -117,6 +117,7 @@ const searchSchema = z.object({
         author_name: z.array(looseField).nullish(),
         author_key: z.array(looseField).nullish(),
         first_publish_year: looseField,
+        edition_count: looseField,
         cover_i: looseField,
       }),
     )
@@ -520,6 +521,7 @@ export function createOpenLibraryClient(
           title: toNullableString(doc.title) ?? '',
           authorNames: toStringArray(doc.author_name),
           firstPublishYear: toNullableInt(doc.first_publish_year),
+          editionCount: toNullableInt(doc.edition_count) ?? undefined,
           coverImageUrl: toCoverImageUrl(doc.cover_i),
         });
       }

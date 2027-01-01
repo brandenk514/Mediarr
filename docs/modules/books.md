@@ -7,7 +7,7 @@ author → book → edition database on top, with metadata from OpenLibrary.
 ## What you need
 
 - A **media folder** with your books
-  ([getting started](/getting-started)).
+  ([folders and file names](/media-folders#books)).
 - **No API key** — OpenLibrary is anonymous, so book metadata works out of
   the box. Mediarr self-throttles (~1 request/s) and sends the required
   descriptive User-Agent; covers come from your folders and EPUBs, or
@@ -49,7 +49,7 @@ MOBI, and copy-protected books cannot.
   addressable.
 - **ASINs intentionally return an empty result** — OpenLibrary indexes none,
   and conflating identifier systems is a documented non-goal.
-- Matching happens **during library import**, and when a media folder is scanned.
+- Matching happens when a media folder is scanned.
 - A **daily** job looks up publish dates, for books that have none or whose date is
   recent or still to come. Titles and other details are not refreshed.
 
@@ -95,7 +95,7 @@ it is.
 | `/books/books/:id` | Book in a pop-up: reading, editions; Manage tab with files, release search and grabs |
 | `/settings/books` | Quality profiles (per author) and file names |
 
-Reads are available to any signed-in user; imports, regrade, grabs, naming,
+Reads are available to any signed-in user; regrade, grabs, naming,
 monitored toggles, and profile assignment are **admin-only** (the book
 settings tab and author/book pages — module settings follow the
 [settings architecture](/architecture#settings-architecture)).

@@ -3,7 +3,8 @@
 Mediarr finds the TV, movies, music and books in your media folders, adds
 metadata, tracks what is missing and plays them. This page gets a fresh instance
 running; the [module guides](/modules/tv) cover what each media type does
-once it is up.
+once it is up. If you use Plex or Jellyfin today, read
+[moving from Plex or Jellyfin](/moving-from-plex-or-jellyfin) as well.
 
 ## Requirements
 
@@ -38,7 +39,7 @@ Fill in every value the compose file requires:
 | `POSTGRES_PASSWORD` | Any strong password for the `mediarr` Postgres user. |
 | `ADMIN_PASSWORD` | The first admin's password (minimum 8 characters). |
 | `CREDENTIAL_KEY` | Generate with `openssl rand -hex 32` — 64 hex characters. Encrypts the stored credentials of indexers and download clients. |
-| `TMDB_API_KEY` | Optional but recommended: enables TV and movie metadata lookups. A v3 API key or a v4 read token both work. |
+| `TMDB_API_KEY` | Optional but recommended: gives movies and series their names, pictures and descriptions, and enables Discover. Set it before you add your folders. A v3 API key or a v4 read token both work. |
 | `MEDIARR_DATA_DIR` | The directory on this machine that holds your media and downloads, such as `/srv/mediarr-data`. Mediarr sees it as `/data`. Media on several disks: see [deployment](/operations/deployment#media-on-several-disks). |
 | `MEDIARR_PORT` | Optional; defaults to `8080`. |
 
@@ -74,14 +75,14 @@ recover access, the users table in Postgres is the source of truth — see
 
 ## 5. First steps
 
-1. **Show Mediarr where your media is.** Mount your media in `compose.yml`
-   ([deployment](/operations/deployment)), then choose **Add a media folder** on
-   Home and give the path as the container sees it, such as `/media/tv`.
-   Mediarr scans the folder right away. Later, folders are under
-   **Settings → Infrastructure**, and the files that Mediarr could not place under
-   **Settings → Unmatched files**.
-2. **Add metadata.** With `TMDB_API_KEY` set, movies and series get their pictures and
-   descriptions right after a scan, and Discover works.
+1. **Show Mediarr where your media is.** Choose **Add a media folder** on Home, and add
+   one folder for each media type. Give the path as Mediarr sees it: what is in
+   `MEDIARR_DATA_DIR` is in `/data`, so `/srv/mediarr-data/media/tv` on your machine is
+   `/data/media/tv`. Mediarr scans the folder right away, and the titles appear on Home.
+   Later, the folders are under **Settings → Infrastructure**.
+2. **Look at what was not recognised.** Files that Mediarr is not sure about wait under
+   **Settings → Unmatched files**. [Folders and file names](/media-folders) explains
+   which names it recognises.
 3. **Put it behind TLS.** Mediarr is *not* designed to be exposed directly
    to the internet — run it behind a reverse proxy on a trusted network.
    See [deployment](/operations/deployment). On a home network without a
@@ -125,6 +126,7 @@ in [CONTRIBUTING.md](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTI
 
 ## Where to go next
 
+- [Folders and file names](/media-folders) — what Mediarr recognises, and what it skips.
 - [A tour of the interface](/interface) — where everything is.
 - [Configuration reference](/configuration) — every variable, its default, and what it does.
 - [Module guides](/modules/tv) — TV, movies, music, and books in detail.
