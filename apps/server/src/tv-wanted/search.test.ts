@@ -148,6 +148,8 @@ interface HarnessOptions {
   /** Static result list, or a per-query function. */
   searchResults?: IndexerRelease[] | ((query: string) => IndexerRelease[]);
   inFlight?: Set<string>;
+  /** Ids that a grab was imported for a short while ago (#294). */
+  recentlyImported?: Set<string>;
   grabsByGuids?: Map<string, GrabVerdict>;
   /** undefined → a working assigned profile; null → getById returns null. */
   profile?: QualityProfileRow | null;
@@ -202,6 +204,9 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async inFlightEpisodeIds() {
         return options.inFlight ?? new Set<string>();
+      },
+      async recentlyImportedIds() {
+        return options.recentlyImported ?? new Set<string>();
       },
     },
     grabService: {
@@ -301,6 +306,15 @@ describe('runTvWantedSearch — gating and budget', () => {
     const summary = await runTvWantedSearch(h.deps, logger);
     expect(summary.candidates).toBe(1);
     expect(h.markSearchedCalls).toEqual([[eligible.episodeId]]);
+  });
+
+  it('leaves an episode alone that an import left missing a short while ago (#294)', async () => {
+    const h = createHarness({
+      wanted: [episodeRow({ episodeId: 'imported' }), episodeRow({ episodeId: 'eligible' })],
+      recentlyImported: new Set(['imported']),
+    });
+    expect(await runTvWantedSearch(h.deps, logger)).toMatchObject({ candidates: 1 });
+    expect(h.markSearchedCalls).toEqual([['eligible']]);
   });
 
   it('does not grab an episode that got a file during its search (#389)', async () => {

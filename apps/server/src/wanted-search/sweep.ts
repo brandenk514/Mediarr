@@ -3,7 +3,7 @@ import type { IndexerRelease, WantedModule } from '@mediarr/shared';
 import type { GrabService } from '../grabs/service.js';
 import { isGrabbableLink } from '../grabs/service.js';
 import { isGuidBlocked, pickBetterRelease, searchErrorCode } from '../grabs/release-selection.js';
-import type { DownloadGrabStore } from '../grabs/store.js';
+import { RECENT_IMPORT_GRAB_WINDOW_MS, type DownloadGrabStore } from '../grabs/store.js';
 import type { MagnetResolver } from '../indexers/resolver.js';
 import type { IndexerSearchService } from '../indexers/search.js';
 import type { IndexerStore } from '../indexers/store.js';
@@ -54,7 +54,7 @@ export interface WantedSweepDeps {
     /** Stamps the search time so the cooldown applies; empty input is a no-op. */
     markSearched(ids: string[], at: Date): Promise<void>;
   };
-  grabStore: Pick<DownloadGrabStore, 'grabsByGuids'>;
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'recentlyImportedIds'>;
   grabService: Pick<GrabService, 'grab'>;
   indexerSearch: Pick<IndexerSearchService, 'search'>;
   /** The early bail: no enabled indexer means nothing to search. */
@@ -273,11 +273,19 @@ export async function grabOnce<Row extends WantedRow, Quality>(
   });
 }
 
-function has(ids: Iterable<string>, wanted: string): boolean {
-  for (const id of ids) {
-    if (id === wanted) return true;
-  }
-  return false;
+/**
+ * Items the automatic search leaves alone: those with a grab in flight, and
+ * those that an import left missing a short while ago (#294). In flight first:
+ * a grab can finish importing between the two reads.
+ */
+export async function shieldedIds<Row extends WantedRow, Quality>(
+  sweep: Pick<WantedSweep<Row, Quality>, 'module' | 'inFlightIds'>,
+  grabStore: Pick<DownloadGrabStore, 'recentlyImportedIds'>,
+  now: Date,
+): Promise<Set<string>> {
+  const inFlight = await sweep.inFlightIds();
+  const since = new Date(now.getTime() - RECENT_IMPORT_GRAB_WINDOW_MS);
+  return new Set([...inFlight, ...(await grabStore.recentlyImportedIds(sweep.module, since))]);
 }
 
 export async function runWantedSweep<Row extends WantedRow, Quality>(
@@ -303,12 +311,11 @@ export async function runWantedSweep<Row extends WantedRow, Quality>(
   // Left out in the query, before its limit: dropped afterwards, they would
   // hold their place at the front of the queue and block everything behind
   // them (#389).
-  const inFlight = await sweep.inFlightIds();
   const targets = await sweep.listWanted(
     now,
     new Date(now.getTime() - WANTED_SEARCH_COOLDOWN_MS),
     WANTED_SEARCH_BUDGET,
-    new Set(inFlight),
+    await shieldedIds(sweep, deps.grabStore, now),
   );
   summary.candidates = targets.length;
 
@@ -318,7 +325,7 @@ export async function runWantedSweep<Row extends WantedRow, Quality>(
     Awaited<ReturnType<typeof usableProfile<Quality>>>
   >();
   const searchedIds: string[] = [];
-  // Items an earlier grab of this sweep already covers: `inFlight` was read
+  // Items an earlier grab of this sweep already covers: the shield was read
   // before it, and searching them again would grab a second pack.
   const coveredIds = new Set<string>();
   for (const row of targets) {
@@ -357,9 +364,9 @@ export async function runWantedSweep<Row extends WantedRow, Quality>(
           deps,
           row,
           found.best,
-          // In flight first: a grab can finish importing between the two reads.
+          // The file last: a grab can finish importing between the reads.
           async () =>
-            has(await sweep.inFlightIds(), id) ||
+            (await shieldedIds(sweep, deps.grabStore, now)).has(id) ||
             (await sweep.byHand.getTarget(id))?.lacksFile !== true,
         );
         if (filled !== null) {

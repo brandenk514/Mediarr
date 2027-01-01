@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import type {
   WantedGetDto,
   WantedGetReason,
@@ -14,6 +13,7 @@ import type { WantedGetStore, WantedQuery } from './queue.js';
 import {
   findRelease,
   grabOnce,
+  shieldedIds,
   usableProfile,
   WANTED_SEARCH_INTERVAL_MS,
   type ReleaseRule,
@@ -42,7 +42,7 @@ export class WantedGetError extends Error {
 export interface WantedGetDeps extends WantedSweepDeps {
   wantedStore: WantedSweepDeps['wantedStore'] &
     Pick<WantedGetStore<unknown>, 'ask' | 'askedIds'>;
-  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'openGrabs'>;
+  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'openGrabs' | 'recentlyImportedIds'>;
   grabService: Pick<GrabService, 'grab' | 'checkClient'>;
   getTracker: GetTracker;
 }
@@ -106,9 +106,9 @@ export function createModuleGet<Row extends WantedRow, Quality>(
     const profile = await usableProfile(deps.profileStore, sweep.quality, sweep.profileId(row));
     if (profile === null) return 'no_profile';
     const { qualities, upgradeAllowed } = profile;
-    if (upgrade && !files.some((file) => byHand.isUpgrade(file, qualities, upgradeAllowed))) {
-      return 'nothing_better_wanted';
-    }
+    const wantsBetter = (current: unknown[]) =>
+      current.some((file) => byHand.isUpgrade(file, qualities, upgradeAllowed));
+    if (upgrade && !wantsBetter(files)) return 'nothing_better_wanted';
 
     const found = await findRelease(
       sweep,
@@ -125,16 +125,27 @@ export function createModuleGet<Row extends WantedRow, Quality>(
       await deps.wantedStore.markSearched([id], startedAt);
     }
     if (found.best === null) return nothing;
+    const { title } = found.best;
+    let skipped: WantedGetReason | null = null;
     await grabOnce(sweep, deps, row, found.best, async () => {
       // In flight first: a grab can finish importing between the two reads.
       const now = (await deps.grabStore.openGrabs(module)).get(id);
       if (now === 'sent' || (now === 'failed' && !upgrade)) return true;
+      if ((await deps.grabStore.recentlyImportedIds(module, startedAt)).has(id)) return true;
       const current = await byHand.getTarget(id);
-      if (current === null) return true;
+      if (current === null) {
+        skipped = 'gone';
+        return true;
+      }
+      if (!upgrade) return !current.lacksFile;
       // A file that arrived meanwhile may be all that the upgrade was for.
-      return upgrade ? !isDeepStrictEqual(current.qualities, files) : !current.lacksFile;
+      if (wantsBetter(current.qualities) && upgradeRule(sweep, current.qualities).accepts(title)) {
+        return false;
+      }
+      skipped = 'nothing_better_wanted';
+      return true;
     });
-    return null;
+    return skipped;
   }
 
   return {
@@ -166,13 +177,12 @@ export function createModuleGet<Row extends WantedRow, Quality>(
 
     async askForAll(query) {
       const now = new Date();
-      const inFlight = await sweep.inFlightIds();
       const queued = await deps.wantedStore.ask(
         query,
         now,
         // A second press must not send the first ten to the front again.
         new Date(now.getTime() - WANTED_SEARCH_INTERVAL_MS),
-        new Set(inFlight),
+        await shieldedIds(sweep, deps.grabStore, now),
       );
       // The others were just searched, so what became of them still holds.
       deps.getTracker.forgetFailures(module, await deps.wantedStore.askedIds(now));

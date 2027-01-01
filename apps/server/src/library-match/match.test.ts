@@ -670,17 +670,44 @@ describe.skipIf(databaseUrl === undefined).each(PLACES)(
 
     it('says that a folder is not mounted, and matches nothing', async () => {
       await addFolders({ movies: [] });
-      const { problems, folders } = await service.check();
+      const { problems, folders, findsNothing } = await service.check();
       expect(problems).toEqual([
-        { code: 'nothing_found', moduleId: 'movies', path: null, isBlocking: true },
+        { code: 'nothing_found', moduleId: 'movies', path: null, isBlocking: false },
       ]);
+      expect(findsNothing).toBe(true);
       expect(folders).toContainEqual(expect.objectContaining({ moduleId: 'movies', found: 0 }));
       const before = await everything();
-      await expect(service.match({ acceptMissing: true })).rejects.toMatchObject({
-        code: 'match_not_possible',
-      });
+      for (const options of [
+        { acceptMissing: true },
+        { acceptMissing: false, acceptNothingFound: true },
+      ]) {
+        await expect(service.match(options)).rejects.toMatchObject({
+          code: 'match_needs_confirmation',
+        });
+      }
       expect(await everything()).toEqual(before);
       expect((await service.get()).step).toBe('match');
+    });
+
+    it.each<[string, Partial<typeof FILES>, MatchedModule[]]>([
+      ['empty folders', { movies: [], tv: [], music: [], books: [] }, []],
+      ['a folder for some of it', { movies: [] }, ['tv', 'music', 'books']],
+    ])('goes on without files that are gone for good: %s', async (_name, files, without) => {
+      await addFolders(files);
+      for (const module of without) {
+        await db.delete(rootFolders).where(eq(rootFolders.moduleId, module));
+      }
+      const { problems, findsNothing } = await service.check();
+      expect(problems.some(({ isBlocking }) => isBlocking)).toBe(false);
+      expect(findsNothing).toBe(true);
+      const titles = (await db.select().from(movies)).length;
+      expect(
+        await service.match({ acceptMissing: true, acceptNothingFound: true }),
+      ).toMatchObject({ step: 'review' });
+      const rows = await db.select().from(movies);
+      expect(rows).toHaveLength(titles);
+      expect(rows.every(({ filePath }) => filePath === null)).toBe(true);
+      expect(await service.startSearches()).toMatchObject({ step: 'done' });
     });
 
     it('does not empty the library of an install without media folders', async () => {
@@ -689,9 +716,9 @@ describe.skipIf(databaseUrl === undefined).each(PLACES)(
       expect(problems.map(({ code, isBlocking }) => [code, isBlocking])).toEqual(
         Array(4).fill(['no_media_folder', true]),
       );
-      await expect(service.match({ acceptMissing: true })).rejects.toMatchObject({
-        code: 'match_not_possible',
-      });
+      await expect(
+        service.match({ acceptMissing: true, acceptNothingFound: true }),
+      ).rejects.toMatchObject({ code: 'match_not_possible' });
     });
 
     it('waits for a scan, and for a folder that is out of reach', async () => {

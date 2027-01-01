@@ -5,6 +5,7 @@ import {
   eq,
   exists,
   gt,
+  gte,
   inArray,
   isNotNull,
   ne,
@@ -23,6 +24,14 @@ import { tvEpisodeHasFile } from '@mediarr/module-tv';
 import type { GrabStatus, RootFolderModule } from '@mediarr/shared';
 import type { BookGrabScope, MusicGrabScope } from '../download-import/attribution.js';
 import { LOCAL_FAILURE_REASONS, type SentGrab } from '../download-import/failures.js';
+
+/**
+ * How long an import keeps its item away from the automatic search (#294).
+ * A release can leave its item missing, such as an album without one of its
+ * tracks. The cooldown counts from the search, so after a long download the
+ * sweep would grab the next incomplete release at once, and so on.
+ */
+export const RECENT_IMPORT_GRAB_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Persistence surface for grab records (#29, movie scope #145, music
@@ -158,6 +167,11 @@ export interface DownloadGrabStore {
    * on its way, or arrived but not imported.
    */
   openGrabs(moduleId: RootFolderModule): Promise<Map<string, 'sent' | 'failed'>>;
+  /**
+   * The items of one module that a grab was imported for since then (#294),
+   * however long its download took.
+   */
+  recentlyImportedIds(moduleId: RootFolderModule, since: Date): Promise<Set<string>>;
 }
 
 export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
@@ -206,6 +220,10 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
     );
   const inFlight = () => inFlightUnless(itemImportedLater());
   const inFlightEpisode = () => inFlightUnless(episodeImportedLater());
+  /** The item of a grab, with its episodes joined: a pack has one row for each. */
+  const itemId = sql<
+    string | null
+  >`coalesce(${grabEpisodes.episodeId}, ${grabs.movieId}, ${grabs.albumId}, ${grabs.bookId})`;
 
   return {
     async insert(row, episodeIds) {
@@ -537,7 +555,7 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
     async openGrabs(moduleId) {
       const rows = await db
         .select({
-          itemId: sql<string | null>`coalesce(${grabEpisodes.episodeId}, ${grabs.movieId}, ${grabs.albumId}, ${grabs.bookId})`,
+          itemId,
           status: grabs.status,
         })
         .from(grabs)
@@ -555,5 +573,26 @@ export function createDownloadGrabStore(db: MediarrDb): DownloadGrabStore {
       return open;
     },
 
+    async recentlyImportedIds(moduleId, since) {
+      const imports = schema.downloadImports;
+      const rows = await db
+        .select({ itemId })
+        .from(grabs)
+        // Its record says when the import was done; the grab only that it was.
+        .innerJoin(
+          imports,
+          and(eq(imports.clientId, grabs.clientId), eq(imports.torrentId, grabs.torrentId)),
+        )
+        .leftJoin(grabEpisodes, eq(grabEpisodes.grabId, grabs.id))
+        .where(
+          and(
+            eq(grabs.moduleId, moduleId),
+            eq(grabs.status, 'imported'),
+            eq(imports.status, 'imported'),
+            gte(imports.createdAt, since),
+          ),
+        );
+      return new Set(rows.flatMap((row) => row.itemId ?? []));
+    },
   };
 }
