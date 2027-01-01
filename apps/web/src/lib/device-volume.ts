@@ -9,6 +9,7 @@ export interface Volume {
 const KEY = 'mediarr.volume';
 /** What could not be stored. It then counts until the page closes. */
 let unsaved: Volume | null = null;
+const listeners = new Set<() => void>();
 
 export function storedVolume(): Volume {
   if (unsaved !== null) return unsaved;
@@ -30,6 +31,13 @@ export function storeVolume(volume: Volume): void {
   } catch {
     unsaved = volume;
   }
+  for (const listener of listeners) listener();
+}
+
+/** Calls the listener after every `storeVolume`, until the returned function is called. */
+export function onVolumeStored(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
 }
 
 /** On an iPhone, only the buttons on its side change the volume. */
