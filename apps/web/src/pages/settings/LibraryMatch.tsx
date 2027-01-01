@@ -260,17 +260,31 @@ function MatchButton({
   const { t } = useTranslation();
   const hasProblems = check.problems.length > 0;
   const missing = check.modules.reduce((sum, module) => sum + module.missing.titles, 0);
-  const change = useLibraryChange(() => api.matchLibrary({ acceptMissing: hasProblems }));
+  const { findsNothing } = check;
+  const change = useLibraryChange(() =>
+    api.matchLibrary({ acceptMissing: hasProblems, acceptNothingFound: findsNothing }),
+  );
   if (check.problems.some(({ isBlocking }) => isBlocking)) return null;
   return (
     <ConfirmButton
-      variant="accent"
-      label={t('settings.infrastructure.match.confirm.action')}
-      title={t('settings.infrastructure.match.confirm.title')}
-      confirmLabel={
-        hasProblems
-          ? t('settings.infrastructure.match.confirm.accept')
+      // Mounting the folder is the better way out, so this is not the main button.
+      variant={findsNothing ? undefined : 'accent'}
+      label={
+        findsNothing
+          ? t('settings.infrastructure.match.confirm.withoutFiles')
           : t('settings.infrastructure.match.confirm.action')
+      }
+      title={
+        findsNothing
+          ? t('settings.infrastructure.match.confirm.withoutFilesTitle')
+          : t('settings.infrastructure.match.confirm.title')
+      }
+      confirmLabel={
+        findsNothing
+          ? t('settings.infrastructure.match.confirm.withoutFiles')
+          : hasProblems
+            ? t('settings.infrastructure.match.confirm.accept')
+            : t('settings.infrastructure.match.confirm.action')
       }
       isDisabled={isStale}
       focusAfter={focusAfter}
@@ -280,6 +294,9 @@ function MatchButton({
         <strong className="mb-2 block text-ink">
           {t('settings.infrastructure.match.confirm.missing', { count: missing })}
         </strong>
+      )}
+      {findsNothing && (
+        <p className="mb-2">{t('settings.infrastructure.match.confirm.withoutFilesText')}</p>
       )}
       {t('settings.infrastructure.match.confirm.text')}
     </ConfirmButton>

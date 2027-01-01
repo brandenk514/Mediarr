@@ -1499,7 +1499,10 @@
           "missing_one": "{{count, number}} title has no file in your media folders.",
           "missing_other": "{{count, number}} titles have no file in your media folders.",
           "text": "Your titles keep their matches, monitoring, quality profiles, requests and history. Automatic searches wait until you have gone through the result. You can’t undo this, so make a backup first if you aren’t sure.",
-          "title": "Match your library?"
+          "title": "Match your library?",
+          "withoutFiles": "Go on without these files",
+          "withoutFilesText": "Mediarr found none of the files of a media type. If they still exist, cancel, mount their folder and scan it first. Go on only if they are gone for good: once you start the searches, Mediarr downloads the monitored titles again.",
+          "withoutFilesTitle": "Go on without these files?"
         },
         "description": "Your titles were added through another program, which Mediarr doesn’t use any more. Match them to the files in your media folders, so that Mediarr finds and plays them itself. Automatic searches are paused until then. The check compares both and changes nothing.",
         "failed": {

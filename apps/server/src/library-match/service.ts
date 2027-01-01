@@ -42,7 +42,7 @@ export interface LibraryMatchService {
   get(): Promise<LibraryMatchDto>;
   /** What matching would do; changes nothing. */
   check(): Promise<LibraryMatchCheck>;
-  match(options: { acceptMissing: boolean }): Promise<LibraryMatchDto>;
+  match(options: { acceptMissing: boolean; acceptNothingFound?: boolean }): Promise<LibraryMatchDto>;
   startSearches(): Promise<LibraryMatchDto>;
 }
 
@@ -59,13 +59,24 @@ export interface LibraryMatchServiceDeps {
   now?: () => Date;
 }
 
+const isNothingFound = (plans: readonly Pick<ModulePlan, 'summary'>[]) =>
+  plans.every(({ summary }) => summary.matched === 0);
+
+/** Whether matching would take the files of a whole media type off the library. */
+const findsNothing = (
+  plans: readonly Pick<ModulePlan, 'summary'>[],
+  problems: readonly LibraryMatchProblem[],
+): boolean =>
+  problems.some(({ code }) => code === 'nothing_found') ||
+  // Every media type with files has a problem then.
+  (problems.length > 0 && isNothingFound(plans));
+
 /** The reasons to wait with matching, or to think twice about it. */
 export function problemsOf(
   plans: readonly Pick<ModulePlan, 'module' | 'summary' | 'folders'>[],
   mediaFolders: readonly FolderState[],
 ): LibraryMatchProblem[] {
   const problems: LibraryMatchProblem[] = [];
-  const isNothingFound = plans.every(({ summary }) => summary.matched === 0);
   for (const { module: moduleId, summary, folders } of plans) {
     // Without titles from before there is nothing to lose.
     if (summary.files === 0) continue;
@@ -77,8 +88,9 @@ export function problemsOf(
     const own = mediaFolders.filter((folder) => folder.moduleId === moduleId);
     if (own.length === 0) {
       // Somebody may never have wanted their music in Mediarr. But without
-      // anything that was found, this would only empty the library.
-      add('no_media_folder', null, isNothingFound);
+      // any folder, nobody has said yet where the files are, and this would
+      // only empty the library.
+      add('no_media_folder', null, mediaFolders.length === 0);
       continue;
     }
     let isIncomplete = false;
@@ -95,8 +107,9 @@ export function problemsOf(
       isIncomplete = true;
     }
     if (summary.matched === 0) {
-      // Without a scan that is no surprise.
-      if (!isIncomplete) add('nothing_found');
+      // Without a scan that is no surprise. Not blocking: the disk may be dead,
+      // and the searches would wait for its files for good.
+      if (!isIncomplete) add('nothing_found', null, false);
       continue;
     }
     for (const { path, found } of folders) {
@@ -151,11 +164,15 @@ export function createLibraryMatchService({
   const toCheck = (
     plans: readonly ModulePlan[],
     mediaFolders: readonly FolderState[],
-  ): LibraryMatchCheck => ({
-    modules: plans.map(({ summary }) => summary).filter(({ files }) => files > 0),
-    folders: plans.flatMap(({ folders }) => folders),
-    problems: problemsOf(plans, mediaFolders),
-  });
+  ): LibraryMatchCheck => {
+    const problems = problemsOf(plans, mediaFolders);
+    return {
+      modules: plans.map(({ summary }) => summary).filter(({ files }) => files > 0),
+      folders: plans.flatMap(({ folders }) => folders),
+      problems,
+      findsNothing: findsNothing(plans, problems),
+    };
+  };
 
   async function get(): Promise<LibraryMatchDto> {
     const stored = await store.get();
@@ -192,7 +209,7 @@ export function createLibraryMatchService({
       return toCheck(await plansOf(db), await folderStates());
     },
 
-    async match({ acceptMissing }) {
+    async match({ acceptMissing, acceptNothingFound = false }) {
       const mediaFolders = await folderStates();
       await change(async (tx) => {
         if ((await readLibraryMatch(tx)).step !== 'match') {
@@ -204,7 +221,10 @@ export function createLibraryMatchService({
         if (problems.some(({ isBlocking }) => isBlocking)) {
           throw new CodedError(409, 'match_not_possible');
         }
-        if (problems.length > 0 && !acceptMissing) {
+        if (
+          (problems.length > 0 && !acceptMissing) ||
+          (findsNothing(plans, problems) && !acceptNothingFound)
+        ) {
           throw new CodedError(409, 'match_needs_confirmation');
         }
         await applyMatch(tx, plans);

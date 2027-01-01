@@ -27,6 +27,7 @@ const CHECK: LibraryMatchCheck = {
     { moduleId: 'movies', path: '/data/movies', files: 3, found: 2, mediaFolder: '/media/movies' },
   ],
   problems: [],
+  findsNothing: false,
 };
 const MATCHED: LibraryMatchDto = {
   step: 'review',
@@ -127,7 +128,7 @@ describe('before the matching', () => {
     expect(question.getByText(/1 title has no file/)).toBeVisible();
     await user.click(question.getByRole('button', { name: 'Match my library' }));
     expect(await screen.findByText(/looks for 1 monitored title/)).toBeVisible();
-    expect(requests).toEqual([{ address: `POST ${API}`, body: { acceptMissing: false } }]);
+    expect(requests).toEqual([{ address: `POST ${API}`, body: { acceptMissing: false, acceptNothingFound: false } }]);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(document.activeElement).toContainElement(screen.getByText(/looks for 1 monitored/));
   });
@@ -151,14 +152,33 @@ describe('before the matching', () => {
     answer(`POST ${API}`, MATCHED);
     await user.click(screen.getByRole('button', { name: 'Match my library' }));
     await user.click(screen.getByRole('button', { name: 'Match all the same' }));
-    await waitFor(() => expect(requests[0]?.body).toEqual({ acceptMissing: true }));
+    await waitFor(() => expect(requests[0]?.body).toEqual({ acceptMissing: true, acceptNothingFound: false }));
+  });
+
+  it('goes on without files that are gone for good, after another question', async () => {
+    answer(`GET ${API}/check`, {
+      ...CHECK,
+      problems: [{ code: 'nothing_found', moduleId: 'movies', path: null, isBlocking: false }],
+      findsNothing: true,
+    });
+    const user = await check();
+    expect(screen.getByText(/Your files were in \/data\/movies/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Match my library' })).toBeNull();
+    answer(`POST ${API}`, MATCHED);
+    await user.click(screen.getByRole('button', { name: 'Go on without these files' }));
+    const question = within(screen.getByRole('alertdialog'));
+    expect(question.getByText(/mount their folder and scan it first/)).toBeVisible();
+    await user.click(question.getByRole('button', { name: 'Go on without these files' }));
+    await waitFor(() =>
+      expect(requests[0]?.body).toEqual({ acceptMissing: true, acceptNothingFound: true }),
+    );
   });
 
   it.each([
     ['folder_unreachable', '/media/movies', /can’t reach \/media\/movies/],
     ['not_scanned', '/media/movies', /hasn’t been scanned completely/],
     ['scanning', '/media/movies', /still being scanned/],
-    ['nothing_found', null, /Your files were in \/data\/movies/],
+    ['no_media_folder', null, /there is no media folder/],
   ])('does not offer it when: %s', async (code, path, text) => {
     answer(`GET ${API}/check`, {
       ...CHECK,

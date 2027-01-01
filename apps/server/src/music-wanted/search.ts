@@ -25,7 +25,10 @@ export {
 
 export interface MusicWantedSearchDeps extends WantedSweepDeps {
   wantedStore: MusicWantedStore;
-  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightAlbumIds'>;
+  grabStore: Pick<
+    DownloadGrabStore,
+    'grabsByGuids' | 'inFlightAlbumIds' | 'recentlyImportedIds'
+  >;
 }
 
 /**
