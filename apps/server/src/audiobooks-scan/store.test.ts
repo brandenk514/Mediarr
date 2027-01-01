@@ -407,6 +407,50 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
     expect(after.path).toBe('/media/year/Author/(1981) - Other Name');
   });
 
+  it('keeps a corrected play order across a rescan, and appends a new file (#408)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/corrected-order');
+    const one = await file(folder.id, 'Book/01 - One.mp3');
+    const two = await file(folder.id, 'Book/02 - Two.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ files: 2, books: 1, booksAdded: 1 });
+
+    // A person corrected the order by hand — the second track first — and
+    // locked it (#408).
+    await db
+      .update(audiobookFiles)
+      .set({ playOrder: 2 })
+      .where(eq(audiobookFiles.libraryFileId, one.id));
+    await db
+      .update(audiobookFiles)
+      .set({ playOrder: 1 })
+      .where(eq(audiobookFiles.libraryFileId, two.id));
+    const [book] = await booksOf(folder.id);
+    await db
+      .update(audiobooks)
+      .set({ lockedFields: ['playOrder'] })
+      .where(eq(audiobooks.id, book!.id));
+
+    // A new file joins the book: it takes the end of the corrected order,
+    // highest + 1 — the folder's number would land inside an order a hand
+    // set — and the corrected order stays (#408).
+    await file(folder.id, 'Book/03 - Three.mp3');
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ files: 3, books: 1, booksAdded: 0, filesAdded: 1 });
+
+    const rows = await db
+      .select({ path: libraryFiles.path, playOrder: audiobookFiles.playOrder })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+      .where(eq(audiobookFiles.bookId, book!.id));
+    const order = new Map(rows.map(({ path, playOrder }) => [path, playOrder]));
+    expect(order.get('Book/02 - Two.mp3')).toBe(1);
+    expect(order.get('Book/01 - One.mp3')).toBe(2);
+    expect(order.get('Book/03 - Three.mp3')).toBe(3);
+  });
+
   it('gives a second loose file a book of its own (#404 review)', async () => {
     const { db } = database;
     const store = createAudiobookScanStore(db);

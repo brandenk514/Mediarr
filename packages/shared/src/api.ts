@@ -3728,6 +3728,220 @@ export const AUDIOBOOK_SETTINGS_REQUEST = z.object({
 export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST>;
 
 /**
+ * The metadata editing API (M24, issue #408): correcting books by hand.
+ * Every field an edit writes is locked on the book — scans and the
+ * provider matching (#409) leave locked fields alone — and a lock can be
+ * lifted again through the locks route. The edit routes answer in the
+ * `AUDIOBOOK_*_DTO` shapes above; a description is sanitized on the way
+ * in, so every reader gets safe text whatever the writer sent.
+ */
+
+/**
+ * The fields a book can lock (#408). The names are the book's own fields
+ * and the three credit lists plus the chapters and the files' play order —
+ * exactly what the scan's grouping and the read step (#405) write, so a
+ * locked field is one no scan can change. The service layer checks the
+ * shape, the way the stored `locked_fields` column's comment says.
+ */
+export const AUDIOBOOK_LOCKABLE_FIELDS = z.enum([
+  'title',
+  'subtitle',
+  'description',
+  'publisher',
+  'publishDate',
+  'publishPrecision',
+  'language',
+  'asin',
+  'isbn',
+  'explicit',
+  'abridged',
+  'genres',
+  'tags',
+  'authors',
+  'narrators',
+  'series',
+  'chapters',
+  'playOrder',
+]);
+export type AudiobookLockableField = z.infer<typeof AUDIOBOOK_LOCKABLE_FIELDS>;
+
+/**
+ * A publish date as the providers report it (#596's convention): a real
+ * calendar day at whatever precision the edit says it was reported at.
+ * The date and its precision are one value — an edit carries both or
+ * neither, the way the fold treats them (#405).
+ */
+const AUDIOBOOK_EDIT_PUBLISH_DATE = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    if (year === undefined || month === undefined || day === undefined) return false;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    );
+  });
+
+const AUDIOBOOK_EDIT_PUBLISH_PRECISION = z.enum(['day', 'month', 'year']);
+
+/** One series a book belongs to, at the sequence its owner gives it (#408). */
+const AUDIOBOOK_SERIES_ENTRY = z.object({
+  name: z.string().trim().min(1).max(500),
+  /** Null or absent: the book belongs to the series with no sequence. */
+  sequence: z.string().trim().max(100).nullable().optional(),
+});
+
+/**
+ * The fields one edit can write (#408), each optional: a field the
+ * request names is written and locked, a field it leaves out keeps its
+ * stored value. Names carry no id: an author, narrator or series is found
+ * or created by its exact name, the way the scan resolves them, so an
+ * edit and a scan agree on who is who. A list is trimmed and deduped on
+ * the way in; the credit order is the list's order, first is 1 (#404).
+ */
+const AUDIOBOOK_EDIT_FIELDS = {
+  title: z.string().trim().min(1).max(500).optional(),
+  subtitle: z.string().trim().max(500).nullable().optional(),
+  /** Sanitized on the way in (#408): providers and sidecars carry HTML. */
+  description: z.string().nullable().optional(),
+  publisher: z.string().trim().max(500).nullable().optional(),
+  publishDate: AUDIOBOOK_EDIT_PUBLISH_DATE.optional(),
+  publishPrecision: AUDIOBOOK_EDIT_PUBLISH_PRECISION.optional(),
+  language: z.string().trim().max(100).nullable().optional(),
+  /** Upper-cased on the way in, the way the `metadata.json` sidecar reads it (#405). */
+  asin: z.string().trim().max(32).nullable().optional(),
+  isbn: z.string().trim().max(32).nullable().optional(),
+  explicit: z.boolean().optional(),
+  abridged: z.boolean().optional(),
+  genres: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+  tags: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+  /** In credit order, first is 1 (#404). */
+  authors: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  narrators: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  series: z.array(AUDIOBOOK_SERIES_ENTRY).max(100).optional(),
+};
+
+/** Whether an edit or a batch names at least one field to write. */
+function namesAField(value: Record<string, unknown>): boolean {
+  return Object.values(value).some((field) => field !== undefined);
+}
+
+/**
+ * Edit one book (#408): every field the request names is written and
+ * locked; every field it leaves out keeps its stored value. The date and
+ * its precision are one value — both or neither (#596). An edit that
+ * names no field is a mistake, not a no-op.
+ */
+export const AUDIOBOOK_EDIT_REQUEST = z
+  .strictObject(AUDIOBOOK_EDIT_FIELDS)
+  .refine(namesAField)
+  .refine((value) => (value.publishDate === undefined) === (value.publishPrecision === undefined));
+export type AudiobookEditRequest = z.infer<typeof AUDIOBOOK_EDIT_REQUEST>;
+
+/**
+ * The lock set of one book (#408): PUT replaces the whole list, so an
+ * empty list lifts every lock and a field absent from the request can be
+ * locked without being edited. The edit routes lock what they write on
+ * their own; this route is the hand on the rest.
+ */
+export const AUDIOBOOK_LOCKS_REQUEST = z.strictObject({
+  lockedFields: z.array(AUDIOBOOK_LOCKABLE_FIELDS),
+});
+export type AudiobookLocksRequest = z.infer<typeof AUDIOBOOK_LOCKS_REQUEST>;
+
+/**
+ * How many books one batch edit may name (#408). The same cap the list
+ * routes carry (LIST_PAGE_LIMIT_MAX): a batch is one transaction that
+ * applies to every named book or to none, and the cap keeps that
+ * transaction bounded.
+ */
+export const AUDIOBOOK_BATCH_EDIT_LIMIT = 200;
+
+/**
+ * Batch edit across many books (#408): `set` replaces the fields it names
+ * on every book, `add` appends to the lists it names — genres and tags
+ * join what is there without a repeat, credits join the book's credits
+ * after the ones it has. Both are optional; a batch that names neither
+ * changes nothing and is a mistake. Every field a book's batch touches is
+ * locked on it, the way a single edit locks what it writes.
+ */
+export const AUDIOBOOK_BATCH_EDIT_REQUEST = z
+  .strictObject({
+    bookIds: z.array(z.string().uuid()).min(1).max(AUDIOBOOK_BATCH_EDIT_LIMIT),
+    set: z.strictObject(AUDIOBOOK_EDIT_FIELDS).optional(),
+    add: z
+      .strictObject({
+        genres: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+        tags: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+        authors: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+        narrators: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+        series: z.array(AUDIOBOOK_SERIES_ENTRY).max(100).optional(),
+      })
+      .optional(),
+  })
+  .refine((value) => namesAField(value.set ?? {}) || namesAField(value.add ?? {}))
+  .refine(
+    (value) =>
+      value.set === undefined ||
+      (value.set.publishDate === undefined) === (value.set.publishPrecision === undefined),
+  );
+export type AudiobookBatchEditRequest = z.infer<typeof AUDIOBOOK_BATCH_EDIT_REQUEST>;
+
+/**
+ * Rename an author, narrator or series (#408). Renaming to a name that
+ * already exists merges the two: every book link moves to the row that
+ * keeps the name, and the row that gave its name up goes. `sortName`
+ * absent keeps the stored one; null clears it.
+ */
+export const AUDIOBOOK_RENAME_REQUEST = z.strictObject({
+  name: z.string().trim().min(1).max(500),
+  sortName: z.string().trim().max(500).nullable().optional(),
+});
+export type AudiobookRenameRequest = z.infer<typeof AUDIOBOOK_RENAME_REQUEST>;
+
+/**
+ * Rename a tag or a genre across the library (#408). Tags and genres are
+ * free text on the books, not rows of their own, so the rename and the
+ * removal run over every book that carries the value: renaming to a value
+ * a book already carries merges the two there, without a repeat.
+ */
+export const AUDIOBOOK_TAG_RENAME_REQUEST = z.strictObject({
+  from: z.string().trim().min(1).max(200),
+  to: z.string().trim().min(1).max(200),
+});
+export type AudiobookTagRenameRequest = z.infer<typeof AUDIOBOOK_TAG_RENAME_REQUEST>;
+
+/** Remove a tag or a genre from every book that carries it (#408). */
+export const AUDIOBOOK_TAG_REMOVE_REQUEST = z.strictObject({
+  value: z.string().trim().min(1).max(200),
+});
+export type AudiobookTagRemoveRequest = z.infer<typeof AUDIOBOOK_TAG_REMOVE_REQUEST>;
+
+/**
+ * Correct a book's play order (#408): the book's audio files in the order
+ * they should play, first is 1. The list must name every audio file of
+ * the book exactly once — a partial order would leave the rest of the
+ * book's files guessing. The correction locks the book's play order, so
+ * the read step (#405) keeps it; a file that joins the book later joins
+ * the end of the corrected order, and a file that leaves never renumbers
+ * what is left.
+ */
+export const AUDIOBOOK_PLAY_ORDER_REQUEST = z.strictObject({
+  libraryFileIds: z.array(z.string().uuid()).min(1).max(10_000),
+});
+export type AudiobookPlayOrderRequest = z.infer<typeof AUDIOBOOK_PLAY_ORDER_REQUEST>;
+
+/**
+ * How many books an operation wrote (#408): the batch edit and the
+ * library-wide tag and genre operations answer in this shape. An
+ * operation that matches nothing answers 0, not an error — a rename of a
+ * value no book carries is a no-op, the same one a repeated request makes.
+ */
+export const AUDIOBOOK_COUNT_RESPONSE = z.object({ updated: z.number().int().min(0) });
+export type AudiobookCountResponse = z.infer<typeof AUDIOBOOK_COUNT_RESPONSE>;
+
+/**
  * Library statistics (M18, issue #260) — the data contracts behind the
  * Statistics page and the daily snapshot rollup. Every definition here was
  * settled in #510: "have" and "missing" use each module's file-state unit

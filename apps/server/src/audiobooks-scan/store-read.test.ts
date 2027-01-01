@@ -209,6 +209,34 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
       });
     });
 
+    it('sanitizes the description the fold carries (#408)', async () => {
+      const folder = await root('/media/read-desc');
+      await file(folder.id, 'Author/Book/01 - One.mp3');
+      const { store, book } = await scannedBook(folder.id, '/media/read-desc/Author/Book');
+
+      // A sidecar or a provider carries HTML: the write strips the script,
+      // the markup and the comment, and every reader gets safe text.
+      const dirty = emptyAudiobookMetadata();
+      dirty.description = '<p>A <script>alert(1)</script><b>bold</b> claim<!-- note --></p>';
+      expect((await store.applyBookMetadata(update(book.id, { metadata: dirty }))).updated).toBe(true);
+      expect((await bookRow(book.id)).description).toBe('A bold claim');
+
+      // The same HTML again: the sanitized form is the fixed point, so
+      // the second run writes nothing (#408's idempotence).
+      expect((await store.applyBookMetadata(update(book.id, { metadata: dirty }))).updated).toBe(false);
+
+      // A row written before #408 holds its markup until the next read
+      // finds it clean and rewrites it.
+      await database.db
+        .update(audiobooks)
+        .set({ description: '<b>kept</b> markup' })
+        .where(eq(audiobooks.id, book.id));
+      const clean = emptyAudiobookMetadata();
+      clean.description = 'kept markup';
+      expect((await store.applyBookMetadata(update(book.id, { metadata: clean }))).updated).toBe(true);
+      expect((await bookRow(book.id)).description).toBe('kept markup');
+    });
+
     it('keeps the locked fields whatever the fold says — every one of them (#405 review)', async () => {
       const folder = await root('/media/locked');
       // No author folder above the book: the scan writes no credits, so
@@ -379,6 +407,50 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
       ]);
 
       expect((await store.applyBookMetadata(update(book.id, refined))).filesUpdated).toBe(false);
+    });
+
+    it('keeps a corrected play order whatever the tags refine (#408)', async () => {
+      const folder = await root('/media/locked-order');
+      const one = await file(folder.id, 'Book/01 - One.mp3');
+      const two = await file(folder.id, 'Book/02 - Two.mp3');
+      const { store, book } = await scannedBook(folder.id, '/media/locked-order/Book');
+
+      // A person corrected the order by hand and locked it (#408): the
+      // scan filled 1 and 2, the hand swapped them.
+      await database.db
+        .update(audiobooks)
+        .set({ lockedFields: ['playOrder'] })
+        .where(eq(audiobooks.id, book.id));
+      await database.db
+        .update(audiobookFiles)
+        .set({ playOrder: 2 })
+        .where(eq(audiobookFiles.libraryFileId, one.id));
+      await database.db
+        .update(audiobookFiles)
+        .set({ playOrder: 1 })
+        .where(eq(audiobookFiles.libraryFileId, two.id));
+
+      // The read step refines disc and track from the tags' numbers, but
+      // the corrected order stays whatever the tags say.
+      const refined = {
+        files: [
+          { libraryFileId: one.id, discNumber: 1, trackNumber: 5, playOrder: 1 },
+          { libraryFileId: two.id, discNumber: 1, trackNumber: 6, playOrder: 2 },
+        ],
+      };
+      expect((await store.applyBookMetadata(update(book.id, refined))).filesUpdated).toBe(true);
+      const after = await database.db
+        .select()
+        .from(audiobookFiles)
+        .where(eq(audiobookFiles.bookId, book.id));
+      const byId = new Map(
+        after.map(({ libraryFileId, discNumber, trackNumber, playOrder }) => [
+          libraryFileId,
+          { discNumber, trackNumber, playOrder },
+        ]),
+      );
+      expect(byId.get(one.id)).toEqual({ discNumber: 1, trackNumber: 5, playOrder: 2 });
+      expect(byId.get(two.id)).toEqual({ discNumber: 1, trackNumber: 6, playOrder: 1 });
     });
 
     it('writes nothing for a book that is gone', async () => {

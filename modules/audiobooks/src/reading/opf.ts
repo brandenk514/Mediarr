@@ -28,6 +28,7 @@
 
 import type { AudiobookMetadata } from './metadata.js';
 import { dedupeNames, emptyAudiobookMetadata } from './metadata.js';
+import { decodeEntities } from './entities.js';
 import { parsePreciseDate } from '@mediarr/shared';
 
 /** One tag of the document, found by its positions alone. */
@@ -134,38 +135,6 @@ function attribute(attributes: string, name: string): string | null {
 
 const CDATA_OPEN = '<![CDATA[';
 const CDATA_CLOSE = ']]>';
-
-function codePoint(value: number): string {
-  // Zero is no character: a NUL is the byte sequence Postgres text
-  // rejects, and `&#0;` in a sidecar used to carry one to the store
-  // (#405 review). The surrogate range is no character, and Postgres
-  // text rejects one.
-  if (!Number.isInteger(value) || value < 1 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
-    return '';
-  }
-  try {
-    return String.fromCodePoint(value);
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Decodes the numeric character references and the five XML entities,
- * &amp; last: "&amp;lt;" is the literal "&lt;" text, never "<". Every other
- * entity reference stays as written — the scan never reaches out for a DTD,
- * so an external entity cannot be resolved.
- */
-function decodeEntities(text: string): string {
-  return text
-    .replaceAll(/&#x([0-9a-fA-F]{1,6});/g, (_all, hex: string) => codePoint(parseInt(hex, 16)))
-    .replaceAll(/&#(\d{1,7});/g, (_all, decimal: string) => codePoint(Number(decimal)))
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&');
-}
 
 function plainText(raw: string): string {
   return decodeEntities(raw.replaceAll(CDATA_OPEN, '').replaceAll(CDATA_CLOSE, '')).trim();
