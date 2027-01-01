@@ -234,7 +234,7 @@ describe('the music player', () => {
     openAt('/movies');
     await waitFor(() => expect(hasBar()).toBe(true));
     expect(inBar(/^Open the player:\s*Planet 3/)).toBeTruthy();
-    expect(within(bar()).getByRole('slider', { hidden: true }).getAttribute('aria-valuetext')).toBe('0:42 of 3:20');
+    expect(within(bar()).getByRole('slider', { name: 'Position', hidden: true }).getAttribute('aria-valuetext')).toBe('0:42 of 3:20');
     expect(inBar('Play')).toBeTruthy();
     expect(api.startPlayback).not.toHaveBeenCalled();
   });
