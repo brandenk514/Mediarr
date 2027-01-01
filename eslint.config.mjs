@@ -65,6 +65,7 @@ export default tseslint.config(
       'apps/web/src/components/TmdbMatchPanel.tsx',
       'apps/web/src/components/TmdbNotice.tsx',
       'apps/web/src/components/Toast.tsx',
+      'apps/web/src/components/VolumeControl.tsx',
       'apps/web/src/components/WantedList.tsx',
       'apps/web/src/components/WantedLists.tsx',
       'apps/web/src/components/WatchlistButton.tsx',
