@@ -554,15 +554,19 @@ export type LibraryMatchFolder = z.infer<typeof LIBRARY_MATCH_FOLDER>;
 
 export const LIBRARY_MATCH_PROBLEM = z.object({
   code: z.enum([
-    /** An admin can accept these three, if anything was found: the files may be gone on purpose. */
+    /**
+     * An admin can accept these four: the files may be gone on purpose. Only
+     * an install without any media folder has to add one first.
+     */
     'no_media_folder',
     'folder_not_found',
     /** The scan could not open some folders in this one, and titles are missing. */
     'partly_unreadable',
+    /** A media type with a scanned folder, and none of its files. */
+    'nothing_found',
     'folder_unreachable',
     'not_scanned',
     'scanning',
-    'nothing_found',
   ]),
   moduleId: MATCHED_MODULE,
   /** The media folder, or for `folder_not_found` the old one. */
@@ -577,6 +581,8 @@ export const LIBRARY_MATCH_CHECK = z.object({
   modules: z.array(LIBRARY_MATCH_MODULE),
   folders: z.array(LIBRARY_MATCH_FOLDER),
   problems: z.array(LIBRARY_MATCH_PROBLEM),
+  /** A whole media type would lose its files, so matching needs `acceptNothingFound` too. */
+  findsNothing: z.boolean(),
 });
 export type LibraryMatchCheck = z.infer<typeof LIBRARY_MATCH_CHECK>;
 
@@ -613,6 +619,12 @@ export type LibraryMatchDto = z.infer<typeof LIBRARY_MATCH_DTO>;
 export const LIBRARY_MATCH_REQUEST = z.strictObject({
   /** The admin has seen the problems that do not block, and goes on all the same. */
   acceptMissing: z.boolean().default(false),
+  /**
+   * Nothing of a media type was found, and the admin says that its files are
+   * gone for good. Apart from `acceptMissing`, since a disk that is not mounted
+   * looks the same.
+   */
+  acceptNothingFound: z.boolean().default(false),
 });
 export type LibraryMatchRequest = z.input<typeof LIBRARY_MATCH_REQUEST>;
 

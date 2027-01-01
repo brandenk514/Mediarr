@@ -28,7 +28,10 @@ export {
 
 export interface MovieWantedSearchDeps extends WantedSweepDeps {
   wantedStore: MovieWantedStore;
-  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightMovieIds'>;
+  grabStore: Pick<
+    DownloadGrabStore,
+    'grabsByGuids' | 'inFlightMovieIds' | 'recentlyImportedIds'
+  >;
 }
 
 /** Wanted-movie auto-search (#145), with the movies module's own parsers (#144). */

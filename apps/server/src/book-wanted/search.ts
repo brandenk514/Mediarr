@@ -26,7 +26,10 @@ export {
 
 export interface BookWantedSearchDeps extends WantedSweepDeps {
   wantedStore: BookWantedStore;
-  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightBookIds'>;
+  grabStore: Pick<
+    DownloadGrabStore,
+    'grabsByGuids' | 'inFlightBookIds' | 'recentlyImportedIds'
+  >;
 }
 
 /**
