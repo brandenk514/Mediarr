@@ -1,5 +1,6 @@
 import type { SubtitleTrack, VideoTrack } from '../library-details/details.js';
 import { INPUT_FILE, INPUT_LIMITS } from '../media-files/tool-input.js';
+import type { Card } from './hardware.js';
 import type { ConversionPlan } from './plan.js';
 
 /** What to tell ffmpeg (issue #609). It runs inside the folder that it writes to. */
@@ -21,6 +22,8 @@ const MAX_KILOBITS: [height: number, kilobits: number][] = [
 ];
 
 const QUIET = ['-nostdin', '-v', 'quiet'];
+/** With what `hardwareFailure` reads. */
+const ERRORS_ONLY = ['-nostdin', '-v', 'error'];
 const seconds = (ms: number) => (ms / 1000).toFixed(3);
 
 /** Brings bright HDR colors into the range of normal screens. */
@@ -67,7 +70,32 @@ function withSubtitles(
   );
 }
 
-function pictureArgs(track: VideoTrack, height: number, subtitles: SubtitleTrack | null): string[] {
+/**
+ * Everything between reading and writing stays with the processor: bright
+ * colors, interlaced pictures and subtitles then look the same with and without
+ * a graphics card (issue #610).
+ */
+const PROCESSOR_ENCODER = [
+  ...['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-crf', '22'],
+];
+const ENCODER: Record<Card['hardware'], string[]> = {
+  nvidia: [
+    ...['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-profile:v', 'high'],
+    ...['-rc', 'vbr', '-cq', '23', '-b:v', '0'],
+    // Without it, a forced whole picture is none that a player can begin with.
+    ...['-forced-idr', '1'],
+  ],
+};
+
+/** Before the input. Most formats that the card cannot read are then left to the processor. */
+const DECODER: Record<Card['hardware'], string[]> = { nvidia: ['-hwaccel', 'cuda'] };
+
+function pictureArgs(
+  track: VideoTrack,
+  height: number,
+  subtitles: SubtitleTrack | null,
+  card: Card | null,
+): string[] {
   const width = Math.round((height * 16) / 9);
   // Square pixels, which DVDs do not have, and never larger than it is.
   const share = `min(1,min(${width}/(iw*sar),${height}/ih))`;
@@ -87,7 +115,7 @@ function pictureArgs(track: VideoTrack, height: number, subtitles: SubtitleTrack
           ...['-filter_complex', withSubtitles({ track, subtitles }, filters, width, height)],
           ...['-map', '[v]'],
         ]),
-    ...['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-crf', '22'],
+    ...(card === null ? PROCESSOR_ENCODER : ENCODER[card.hardware]),
     ...['-maxrate', `${kilobits}k`, '-bufsize', `${kilobits * 2}k`],
     // A segment can only begin with a whole picture.
     ...['-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_SECONDS})`],
@@ -115,11 +143,18 @@ function copiedSoundArgs(codec: string | null, keepsPicture: boolean): string[] 
   ];
 }
 
-export function conversionArgs({ picture, sound }: ConversionPlan, positionMs: number): string[] {
+/** `card` only matters to a picture that is converted; null leaves it to the processor. */
+export function conversionArgs(
+  { picture, sound }: ConversionPlan,
+  positionMs: number,
+  card: Card | null = null,
+): string[] {
   const keepsPicture = picture !== null && picture.height === null;
+  const convertsPicture = picture !== null && picture.height !== null;
   return [
-    ...QUIET,
+    ...(card === null ? QUIET : ERRORS_ONLY),
     ...INPUT_LIMITS,
+    ...(convertsPicture && card?.reads === true ? DECODER[card.hardware] : []),
     // A picture that is kept starts earlier than asked; the sound then has to as well.
     ...(keepsPicture ? ['-noaccurate_seek'] : []),
     ...['-ss', seconds(positionMs)],
@@ -132,7 +167,7 @@ export function conversionArgs({ picture, sound }: ConversionPlan, positionMs: n
             ...['-map', `0:${picture.track.index}`, '-c:v', 'copy'],
             ...(picture.track.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []),
           ]
-        : pictureArgs(picture.track, picture.height, picture.subtitles)),
+        : pictureArgs(picture.track, picture.height, picture.subtitles, card)),
     ...(sound === null ? [] : ['-map', `0:${sound.track.index}`]),
     ...(sound === null
       ? []

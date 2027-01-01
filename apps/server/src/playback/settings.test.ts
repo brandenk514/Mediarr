@@ -43,16 +43,29 @@ describe.skipIf(databaseUrl === undefined)('the limits on converting', () => {
   it('keeps what an admin chose, and refuses what makes no sense', async () => {
     await expect(read()).resolves.toEqual(DEFAULT_PLAYBACK_SETTINGS);
     for (const chosen of [
-      { maxVideos: 4, maxDiskGb: 50 },
-      { maxVideos: 1, maxDiskGb: 5 },
+      { maxVideos: 4, maxDiskGb: 50, hardware: 'nvidia' },
+      { maxVideos: 1, maxDiskGb: 5, hardware: 'none' },
     ]) {
       expect((await put(chosen)).status).toBe(200);
       await expect(read()).resolves.toEqual(chosen);
     }
-    for (const wrong of [{}, { maxVideos: 0, maxDiskGb: 5 }, { maxVideos: 1, maxDiskGb: 1.5 }]) {
+    for (const wrong of [
+      {},
+      { maxVideos: 0, maxDiskGb: 5 },
+      { maxVideos: 1, maxDiskGb: 1.5 },
+      { maxVideos: 1, maxDiskGb: 5, hardware: 'abacus' },
+    ]) {
       expect((await put(wrong)).status).toBe(400);
     }
-    await expect(read()).resolves.toEqual({ maxVideos: 1, maxDiskGb: 5 });
+    await expect(read()).resolves.toEqual({ maxVideos: 1, maxDiskGb: 5, hardware: 'none' });
+  });
+
+  it('reads what was stored before there was a choice of hardware', async () => {
+    await database.db
+      .insert(schema.settings)
+      .values({ key: PLAYBACK_SETTINGS_KEY, value: { maxVideos: 3, maxDiskGb: 7 } })
+      .onConflictDoUpdate({ target: schema.settings.key, set: { value: { maxVideos: 3, maxDiskGb: 7 } } });
+    await expect(read()).resolves.toEqual({ maxVideos: 3, maxDiskGb: 7, hardware: 'none' });
   });
 
   it('uses the defaults instead of something damaged', async () => {

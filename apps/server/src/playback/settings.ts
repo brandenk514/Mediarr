@@ -2,10 +2,13 @@ import { Router } from 'express';
 import { eq } from 'drizzle-orm';
 import {
   DEFAULT_PLAYBACK_SETTINGS,
+  HARDWARE_TEST_REQUEST,
   PLAYBACK_SETTINGS,
   type PlaybackSettings,
 } from '@mediarr/shared';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { ToolMissingError } from '../media-files/run-tool.js';
+import type { Conversions } from './conversions.js';
 
 /** The admin's limits on converting (issue #609), in the generic settings table. */
 export const PLAYBACK_SETTINGS_KEY = 'playback.conversion';
@@ -58,6 +61,32 @@ export function playbackSettingsRoutes(store: PlaybackSettingsStore): Router {
       res.json(parsed.data);
     } catch (error) {
       next(error);
+    }
+  });
+  return router;
+}
+
+/** For admins: whether a graphics card converts videos (issue #610). */
+export function hardwareRoutes(
+  conversions: Pick<Conversions, 'hardwareStatus' | 'testHardware'>,
+): Router {
+  const router = Router();
+  router.get('/', (_req, res) => {
+    res.json(conversions.hardwareStatus());
+  });
+  router.post('/test', async (req, res, next) => {
+    try {
+      const parsed = HARDWARE_TEST_REQUEST.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      const result = await conversions.testHardware(parsed.data.hardware);
+      if (result === null) res.status(409).json({ error: 'test_running' });
+      else res.json(result);
+    } catch (error) {
+      if (error instanceof ToolMissingError) res.status(503).json({ error: error.code });
+      else next(error);
     }
   });
   return router;

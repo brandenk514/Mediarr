@@ -86,7 +86,7 @@ const conversions = createConversions({
       return { handle, size, modifiedAt, close: () => handle.close() };
     },
   },
-  settings: { get: async () => ({ maxVideos: 1, maxDiskGb: 1 }) },
+  settings: { get: async () => ({ maxVideos: 1, maxDiskGb: 1, hardware: 'none' }) },
   logger: { warn: console.error },
 });
 const conversion = await conversions.start({

@@ -154,6 +154,11 @@ export interface LongToolRequest {
   inputFd: number;
   /** Where it writes what it makes, under names relative to it. */
   cwd: string;
+  /**
+   * Gets each line that the program writes to its standard error, which is
+   * ignored otherwise. They can hold parts of the file, so do not keep them.
+   */
+  onMessage?: (line: string) => void;
 }
 
 /** A program that runs for as long as someone needs it (issue #609). */
@@ -175,11 +180,18 @@ export async function startTool({
   args,
   inputFd,
   cwd,
+  onMessage,
 }: LongToolRequest): Promise<LongTool> {
   const child = spawn(command, args, {
     cwd,
     env: { PATH: process.env.PATH },
-    stdio: ['ignore', 'ignore', 'ignore', inputFd],
+    stdio: ['ignore', 'ignore', onMessage === undefined ? 'ignore' : 'pipe', inputFd],
+  });
+  let rest = '';
+  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop()!.slice(-1000);
+    for (const line of lines) onMessage?.(line);
   });
   if (child.pid !== undefined) {
     try {
@@ -189,7 +201,8 @@ export async function startTool({
       // It has ended already, or the system does not allow it.
     }
   }
-  const ended = new Promise<boolean>((resolve) => child.on('exit', (code) => resolve(code === 0)));
+  // Once its last message was read, too.
+  const ended = new Promise<boolean>((resolve) => child.on('close', (code) => resolve(code === 0)));
   await new Promise<void>((resolve, reject) => {
     child.on('spawn', resolve);
     // Stays, because a program that runs reports it here when killing it fails.
