@@ -32,7 +32,7 @@ import { SubtitleError, type SubtitleReader } from './subtitles.js';
 
 /** How long a stream may go on after its user signed out or lost access. */
 const RECHECK_MS = 5_000;
-/** How long one check may take: without Redis it would wait, and the stream go on. */
+/** How long a stream goes on without an answer: a restart of Redis should not end it. */
 const RECHECK_TIMEOUT_MS = 10_000;
 
 export interface PlaybackRouteDeps {
@@ -61,18 +61,30 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
       const current = (await req.checkSession?.()) ?? null;
       return current?.userId === userId && (await mayOpenModule(current, stream.source.moduleId));
     }
-    let checkingSince: number | null = null;
+    let isChecking = false;
+    let waitingSince: number | null = null;
+    function stopIfTimeIsUp(): void {
+      if (waitingSince !== null && performance.now() - waitingSince >= recheckTimeoutMs) {
+        stream.stop();
+      }
+    }
     const timer = setInterval(() => {
-      if (checkingSince !== null) {
-        if (performance.now() - checkingSince >= recheckTimeoutMs) stream.stop();
+      if (isChecking) {
+        stopIfTimeIsUp();
         return;
       }
-      checkingSince = performance.now();
+      isChecking = true;
+      waitingSince ??= performance.now();
       mayGoOn()
-        .catch(() => false)
         .then((allowed) => {
-          checkingSince = null;
+          waitingSince = null;
           if (!allowed) stream.stop();
+        })
+        // No answer: the next round asks again. Once the time is up it does so
+        // one last time, because Redis may be back since the round before.
+        .catch(stopIfTimeIsUp)
+        .finally(() => {
+          isChecking = false;
         });
     }, recheckMs);
     return () => clearInterval(timer);
