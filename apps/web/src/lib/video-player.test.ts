@@ -264,10 +264,16 @@ describe('losing the connection', () => {
     expect(video.paused).toBe(false);
   });
 
-  it('takes an answer from a proxy without the server for a lost connection', async () => {
-    vi.mocked(api.startPlayback).mockRejectedValueOnce(new ApiError(502, null));
+  it.each([
+    ['a proxy without the server', new ApiError(502, null)],
+    ['a server without Redis (#751)', new ApiError(503, { error: 'redis_unavailable' })],
+  ])('takes an answer from %s for a lost connection', async (_name, error) => {
+    vi.mocked(api.startPlayback).mockRejectedValueOnce(error);
     await open();
     expect(state.phase).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.startPlayback).toHaveBeenCalledTimes(2);
+    expect(state.phase).toBe('loading');
   });
 
   it('does not wait for the next try once the network is back', async () => {

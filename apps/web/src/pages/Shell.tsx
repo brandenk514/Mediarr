@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet } from 'react-router-dom';
 import { AudioBar } from '../components/AudioBar';
@@ -12,6 +13,7 @@ import { useLibrarySearch } from '../lib/library-search';
 import { CALENDAR_TYPES } from '../lib/calendar';
 import { DISCOVER_PATH, useShownTypes } from '../lib/discover';
 import { SEARCH_MAX_LENGTH } from '../lib/list-params';
+import { useShowToast } from '../lib/toast';
 
 const CALENDAR_PATH = '/calendar';
 
@@ -34,7 +36,9 @@ const NAV_ITEMS: (NavItem & { moduleId?: string })[] = [
  * instead of above it.
  */
 export default function Shell() {
+  const { t } = useTranslation();
   const { user, logout } = useAuth();
+  const showToast = useShowToast();
   // Hidden modules drop out of the nav (#166); until the visibility list
   // loads every entry shows, so the bar never flashes empty.
   const visibility = useQuery({ queryKey: ['module-visibility'], queryFn: api.moduleVisibility });
@@ -67,7 +71,9 @@ export default function Shell() {
       <TopNav
         items={items}
         user={user}
-        onSignOut={() => void logout()}
+        onSignOut={() => {
+          logout().catch(() => showToast({ text: t('account.signOutFailed') }));
+        }}
         search={
           <NavSearch
             value={search.text}

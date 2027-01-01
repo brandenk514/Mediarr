@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import Shell from './Shell';
+import { ToastProvider } from '../components/Toast';
 import { api } from '../lib/api';
 import { AuthProvider } from '../lib/auth';
 import type { UserDto } from '@mediarr/shared';
@@ -29,7 +30,9 @@ function renderShell(path = '/') {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <MemoryRouter initialEntries={[path]}>
-          <Shell />
+          <ToastProvider>
+            <Shell />
+          </ToastProvider>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
@@ -218,5 +221,17 @@ describe('Shell account menu', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true');
     await user.click(screen.getByRole('main'));
     expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('signing out', () => {
+  it('says so when it did not work', async () => {
+    vi.mocked(api.logout).mockRejectedValue(new Error('no network'));
+    renderShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Account, signed in as admin/ }));
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    // Once to see and once to hear.
+    expect(await screen.findAllByText('Signing out didn’t work. Try again.')).not.toHaveLength(0);
   });
 });
