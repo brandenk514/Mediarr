@@ -407,6 +407,168 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
     expect(after.path).toBe('/media/year/Author/(1981) - Other Name');
   });
 
+  it('keeps a corrected play order across a rescan, and appends a new file (#408)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/corrected-order');
+    const one = await file(folder.id, 'Book/01 - One.mp3');
+    const two = await file(folder.id, 'Book/02 - Two.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ files: 2, books: 1, booksAdded: 1 });
+
+    // A person corrected the order by hand — the second track first — and
+    // locked it (#408).
+    await db
+      .update(audiobookFiles)
+      .set({ playOrder: 2 })
+      .where(eq(audiobookFiles.libraryFileId, one.id));
+    await db
+      .update(audiobookFiles)
+      .set({ playOrder: 1 })
+      .where(eq(audiobookFiles.libraryFileId, two.id));
+    const [book] = await booksOf(folder.id);
+    await db
+      .update(audiobooks)
+      .set({ lockedFields: ['playOrder'] })
+      .where(eq(audiobooks.id, book!.id));
+
+    // A new file joins the book: it takes the end of the corrected order,
+    // highest + 1 — the folder's number would land inside an order a hand
+    // set — and the corrected order stays (#408).
+    await file(folder.id, 'Book/03 - Three.mp3');
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ files: 3, books: 1, booksAdded: 0, filesAdded: 1 });
+
+    const rows = await db
+      .select({ path: libraryFiles.path, playOrder: audiobookFiles.playOrder })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+      .where(eq(audiobookFiles.bookId, book!.id));
+    const order = new Map(rows.map(({ path, playOrder }) => [path, playOrder]));
+    expect(order.get('Book/02 - Two.mp3')).toBe(1);
+    expect(order.get('Book/01 - One.mp3')).toBe(2);
+    expect(order.get('Book/03 - Three.mp3')).toBe(3);
+  });
+
+  it('gives every new audio file of a corrected book its own number, and none to a cover or a sidecar (#408 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/corrected-order-many');
+    const one = await file(folder.id, 'Book/01 - One.mp3');
+    const two = await file(folder.id, 'Book/02 - Two.mp3');
+    const three = await file(folder.id, 'Book/03 - Three.mp3');
+    const four = await file(folder.id, 'Book/04 - Four.mp3');
+    const five = await file(folder.id, 'Book/05 - Five.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ files: 5, books: 1, booksAdded: 1 });
+
+    // A person corrected the order — reversed — and locked it (#408).
+    const [book] = await booksOf(folder.id);
+    const corrections: Array<[string, number]> = [
+      [one.id, 5],
+      [two.id, 4],
+      [three.id, 3],
+      [four.id, 2],
+      [five.id, 1],
+    ];
+    for (const [libraryFileId, playOrder] of corrections) {
+      await db
+        .update(audiobookFiles)
+        .set({ playOrder })
+        .where(eq(audiobookFiles.libraryFileId, libraryFileId));
+    }
+    await db
+      .update(audiobooks)
+      .set({ lockedFields: ['playOrder'] })
+      .where(eq(audiobooks.id, book!.id));
+
+    // The review's scan: two more tracks, a cover and a sidecar. All four
+    // used to take the one number the scan computed once — the cover and
+    // the sidecar with them, roles unchecked. Each audio file counts up
+    // one from the corrected order's highest; the two keep their nulls.
+    await file(folder.id, 'Book/06 - Six.mp3');
+    await file(folder.id, 'Book/07 - Seven.mp3');
+    await file(folder.id, 'Book/folder.jpg');
+    await file(folder.id, 'Book/reader.txt');
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ files: 9, books: 1, filesAdded: 4 });
+
+    const rows = await db
+      .select({ path: libraryFiles.path, playOrder: audiobookFiles.playOrder })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+      .where(eq(audiobookFiles.bookId, book!.id));
+    const order = new Map(rows.map(({ path, playOrder }) => [path, playOrder]));
+    // The corrected order stands.
+    expect(order.get('Book/05 - Five.mp3')).toBe(1);
+    expect(order.get('Book/01 - One.mp3')).toBe(5);
+    // The new tracks take the end of it, one number each.
+    expect(order.get('Book/06 - Six.mp3')).toBe(6);
+    expect(order.get('Book/07 - Seven.mp3')).toBe(7);
+    // The cover and the sidecar keep null.
+    expect(order.get('Book/folder.jpg')).toBeNull();
+    expect(order.get('Book/reader.txt')).toBeNull();
+  });
+
+  it('lets a file that moves in from another book join the end of a corrected order (#408 review)', async () => {
+    const { db } = database;
+    const store = createAudiobookScanStore(db);
+    const folder = await root('/media/move-in');
+    await file(folder.id, 'Book A/01 - One.mp3');
+    const aTwo = await file(folder.id, 'Book A/02 - Two.mp3');
+    const bThree = await file(folder.id, 'Book B/01 - Three.mp3');
+    const bFour = await file(folder.id, 'Book B/02 - Four.mp3');
+
+    const first = await store.scanRootFolder(folder.id, OFF);
+    expect(first).toMatchObject({ files: 4, books: 2, booksAdded: 2 });
+
+    const [bookA, bookB] = await booksOf(folder.id);
+
+    // Book B's order is corrected — Four first — and locked (#408): its
+    // highest is 2, so a file that joins must take 3.
+    await db
+      .update(audiobookFiles)
+      .set({ playOrder: 2 })
+      .where(eq(audiobookFiles.libraryFileId, bThree.id));
+    await db
+      .update(audiobookFiles)
+      .set({ playOrder: 1 })
+      .where(eq(audiobookFiles.libraryFileId, bFour.id));
+    await db
+      .update(audiobooks)
+      .set({ lockedFields: ['playOrder'] })
+      .where(eq(audiobooks.id, bookB!.id));
+
+    // A file moves in from book A: the 2 it carried out of A's order
+    // belongs to the order it left — and would land on top of Three's.
+    // It joins the end of B's corrected order instead (#408 review).
+    await db
+      .update(libraryFiles)
+      .set({ path: 'Book B/03 - Two.mp3' })
+      .where(eq(libraryFiles.id, aTwo.id));
+    const second = await store.scanRootFolder(folder.id, OFF);
+    expect(second).toMatchObject({ files: 4, books: 2, filesAdded: 0, filesUpdated: 1 });
+
+    const rows = await db
+      .select({
+        bookId: audiobookFiles.bookId,
+        path: libraryFiles.path,
+        playOrder: audiobookFiles.playOrder,
+      })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+      .where(eq(libraryFiles.rootFolderId, folder.id));
+    const byPath = new Map(rows.map(({ path, bookId, playOrder }) => [path, { bookId, playOrder }]));
+    expect(byPath.get('Book B/03 - Two.mp3')).toEqual({ bookId: bookB!.id, playOrder: 3 });
+    expect(byPath.get('Book B/01 - Three.mp3')?.playOrder).toBe(2);
+    expect(byPath.get('Book B/02 - Four.mp3')?.playOrder).toBe(1);
+    // Book A keeps what is left, unrenumbered: a file that leaves never
+    // renumbers what is left (#408).
+    expect(byPath.get('Book A/01 - One.mp3')).toEqual({ bookId: bookA!.id, playOrder: 1 });
+  });
+
   it('gives a second loose file a book of its own (#404 review)', async () => {
     const { db } = database;
     const store = createAudiobookScanStore(db);
