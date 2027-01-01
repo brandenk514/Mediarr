@@ -4,7 +4,7 @@ import type { TitleStore } from '../titles/store.js';
 import type { LibrarySearchInput } from './library-search.js';
 import { createSearchService } from './service.js';
 
-const MODULES = ['tv', 'movies', 'music', 'books'].map(
+const MODULES = ['tv', 'movies', 'music', 'books', 'audiobooks'].map(
   (id): ModuleDto => ({ id, name: id, description: '', path: `/api/v1/modules/${id}` }),
 );
 
@@ -31,6 +31,8 @@ function titleStore(deleted: string[]): TitleStore {
   return {
     series: load('series'), movies: load('movie'), artists: load('artist'),
     albums: load('album'), authors: load('author'), books: load('book'),
+    audiobooks: load('audiobook'), audiobookAuthors: load('audiobookAuthor'),
+    audiobookSeries: load('audiobookSeries'),
   } as unknown as TitleStore;
 }
 
@@ -61,6 +63,9 @@ const DUNE = [
   hit('music', 'album', 'Jodorowsky’s Dune'),
   hit('books', 'author', 'Dune Author'),
   hit('books', 'book', 'Dune'),
+  hit('audiobooks', 'audiobook', 'Dune'),
+  hit('audiobooks', 'audiobookSeries', 'Dune Chronicles'),
+  hit('audiobooks', 'audiobookAuthor', 'Frank Herbert'),
 ];
 
 describe('search service (#588)', () => {
@@ -69,17 +74,20 @@ describe('search service (#588)', () => {
     expect(await find('dune')).toEqual([
       'movie:DUNE',
       'book:Dune',
+      'audiobook:Dune',
       'series:Dune: Prophecy',
       'artist:Dune Rats',
       'author:Dune Author',
+      'audiobookSeries:Dune Chronicles',
       'series:Children of Dune',
       'album:Jodorowsky’s Dune',
+      'audiobookAuthor:Frank Herbert',
     ]);
   });
 
   it('does not search hidden modules, or ones that are not installed', async () => {
     const { find, search } = setup(DUNE, {
-      hidden: ['books', 'tv'],
+      hidden: ['books', 'tv', 'audiobooks'],
       modules: MODULES.filter((mod) => mod.id !== 'music'),
     });
     expect(await find('dune')).toEqual(['movie:DUNE']);

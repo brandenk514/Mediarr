@@ -2533,14 +2533,25 @@ export type IndexerSearchResponse = z.infer<typeof INDEXER_SEARCH_RESPONSE>;
 /**
  * Library text-search hit (M16 slice C, issue #217): one tracked entity
  * matching a query. `type` says which entity the id addresses — a music
- * artist and a music album are different types — and `context` carries the
- * parent's name for child entities (an album's artist, a book's author),
- * null for top-level entities. The id is the library row's primary key:
- * the same key the get_item MCP tool resolves.
+ * artist and a music album are different types, and so are an audiobook,
+ * its author and its series (#411) — and `context` carries the parent's
+ * name for child entities (an album's artist, a book's author), null for
+ * top-level entities. The id is the library row's primary key: the same key
+ * the get_item MCP tool resolves.
  */
 export const LIBRARY_SEARCH_HIT = z.object({
-  module: z.enum(['tv', 'movies', 'music', 'books']),
-  type: z.enum(['series', 'movie', 'artist', 'album', 'author', 'book']),
+  module: z.enum(['tv', 'movies', 'music', 'books', 'audiobooks']),
+  type: z.enum([
+    'series',
+    'movie',
+    'artist',
+    'album',
+    'author',
+    'book',
+    'audiobook',
+    'audiobookAuthor',
+    'audiobookSeries',
+  ]),
   id: z.string(),
   /** The entity's title — or name, for artists and authors. */
   title: z.string(),
@@ -2548,6 +2559,10 @@ export const LIBRARY_SEARCH_HIT = z.object({
   context: z.string().nullable(),
   /** Release year for movies, albums and books; null otherwise or unknown. */
   year: z.number().nullable(),
+  /**
+   * Whether the entity is monitored. Audiobook authors and series answer
+   * false: monitoring for them arrives with the requests work (#416).
+   */
   monitored: z.boolean(),
 });
 export type LibrarySearchHit = z.infer<typeof LIBRARY_SEARCH_HIT>;
@@ -3647,6 +3662,151 @@ export const AUDIOBOOK_DTO = z.object({
   createdAt: z.string(),
 });
 export type AudiobookDto = z.infer<typeof AUDIOBOOK_DTO>;
+
+/**
+ * Browse, search and filter of the audiobook library (#411): the shared
+ * search and paging parameters (#395) plus the filters and sorts of the
+ * library page, and the answers those reads give. Filters and paging run in
+ * SQL, and every order ends in the book's id, so paging never repeats or
+ * skips a book.
+ */
+
+/** A boolean as it comes in a query: only 'true' and 'false' count. */
+const AUDIOBOOK_BOOLEAN = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+/**
+ * The sorts of the library page (#411): the field, then the direction — the
+ * shape Discover's sorts use (#523). `random` has no direction: it is a
+ * stable shuffle of the books by a hash of their ids, so the order stays the
+ * same while paging.
+ */
+export const AUDIOBOOK_SORT = z.enum([
+  'title.asc',
+  'title.desc',
+  'author.asc',
+  'author.desc',
+  'year.asc',
+  'year.desc',
+  'added.asc',
+  'added.desc',
+  'duration.asc',
+  'duration.desc',
+  'size.asc',
+  'size.desc',
+  'series.asc',
+  'series.desc',
+  'random',
+]);
+export type AudiobookSort = z.infer<typeof AUDIOBOOK_SORT>;
+
+/**
+ * The book list of the library page (#411). `q` looks at the titles, the
+ * authors, the narrators, the series, the tags and the genres. The filters
+ * combine: a book answers when it meets every one given.
+ */
+export const AUDIOBOOK_LIST_QUERY = LIST_QUERY.extend({
+  authorId: z.string().uuid().optional(),
+  narratorId: z.string().uuid().optional(),
+  seriesId: z.string().uuid().optional(),
+  /** A book in this root folder; the root folder of its files decides. */
+  rootFolderId: z.string().uuid().optional(),
+  genre: z.string().trim().min(1).max(200).optional(),
+  tag: z.string().trim().min(1).max(200).optional(),
+  language: z.string().trim().min(1).max(64).optional(),
+  publisher: z.string().trim().min(1).max(200).optional(),
+  /** A decade as its first year: 1990 is the 1990s. */
+  decade: QUERY_COUNT.pipe(z.number().int().min(1900).max(2100)).optional(),
+  abridged: AUDIOBOOK_BOOLEAN.optional(),
+  explicit: AUDIOBOOK_BOOLEAN.optional(),
+  /** Books nothing established anything for: no ASIN, description, publisher or language. */
+  missingMetadata: AUDIOBOOK_BOOLEAN.optional(),
+  /** Books no audio file of theirs is on disk (#638's rule, the gone mark aside). */
+  missingFiles: AUDIOBOOK_BOOLEAN.optional(),
+  sort: AUDIOBOOK_SORT.optional(),
+  /** Order titles without their leading article ("The", "A"). */
+  ignoreArticles: AUDIOBOOK_BOOLEAN.optional(),
+});
+export type AudiobookListQuery = z.infer<typeof AUDIOBOOK_LIST_QUERY>;
+
+/** One page of the book list (#411). */
+export const AUDIOBOOK_LIST_RESPONSE_DTO = z.object({
+  books: z.array(AUDIOBOOK_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookListResponse = z.infer<typeof AUDIOBOOK_LIST_RESPONSE_DTO>;
+
+/** One page of the author list (#411). */
+export const AUDIOBOOK_AUTHOR_LIST_RESPONSE_DTO = z.object({
+  authors: z.array(AUDIOBOOK_AUTHOR_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookAuthorListResponse = z.infer<typeof AUDIOBOOK_AUTHOR_LIST_RESPONSE_DTO>;
+
+/** One page of the narrator list (#411). */
+export const AUDIOBOOK_NARRATOR_LIST_RESPONSE_DTO = z.object({
+  narrators: z.array(AUDIOBOOK_NARRATOR_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookNarratorListResponse = z.infer<typeof AUDIOBOOK_NARRATOR_LIST_RESPONSE_DTO>;
+
+/** One page of the series list (#411). */
+export const AUDIOBOOK_SERIES_LIST_RESPONSE_DTO = z.object({
+  series: z.array(AUDIOBOOK_SERIES_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookSeriesListResponse = z.infer<typeof AUDIOBOOK_SERIES_LIST_RESPONSE_DTO>;
+
+/**
+ * One book with everything its detail shows (#411): the names it credits in
+ * credit order, the series it belongs to, the files that make it up in play
+ * order, and its chapters in book order.
+ */
+export const AUDIOBOOK_DETAIL_DTO = z.object({
+  book: AUDIOBOOK_DTO,
+  authors: z.array(AUDIOBOOK_AUTHOR_DTO),
+  narrators: z.array(AUDIOBOOK_NARRATOR_DTO),
+  series: z.array(AUDIOBOOK_SERIES_DTO),
+  files: z.array(AUDIOBOOK_FILE_DTO),
+  chapters: z.array(AUDIOBOOK_CHAPTER_DTO),
+});
+export type AudiobookDetailDto = z.infer<typeof AUDIOBOOK_DETAIL_DTO>;
+
+/** One author with their books (#411); the books page like the list. */
+export const AUDIOBOOK_AUTHOR_DETAIL_DTO = z.object({
+  author: AUDIOBOOK_AUTHOR_DTO,
+  books: z.array(AUDIOBOOK_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookAuthorDetailDto = z.infer<typeof AUDIOBOOK_AUTHOR_DETAIL_DTO>;
+
+/** One narrator with the books they read (#411); the books page like the list. */
+export const AUDIOBOOK_NARRATOR_DETAIL_DTO = z.object({
+  narrator: AUDIOBOOK_NARRATOR_DTO,
+  books: z.array(AUDIOBOOK_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookNarratorDetailDto = z.infer<typeof AUDIOBOOK_NARRATOR_DETAIL_DTO>;
+
+/** One series with its books (#411), in sequence order; the books page like the list. */
+export const AUDIOBOOK_SERIES_DETAIL_DTO = z.object({
+  series: AUDIOBOOK_SERIES_DTO,
+  books: z.array(AUDIOBOOK_DTO),
+  total: LIST_TOTAL,
+});
+export type AudiobookSeriesDetailDto = z.infer<typeof AUDIOBOOK_SERIES_DETAIL_DTO>;
+
+/**
+ * The filter values the library page offers (#411): what the library
+ * actually holds, distinct and ordered.
+ */
+export const AUDIOBOOK_FILTER_VALUES_DTO = z.object({
+  genres: z.array(z.string()),
+  tags: z.array(z.string()),
+  languages: z.array(z.string()),
+  publishers: z.array(z.string()),
+  decades: z.array(z.number().int()),
+});
+export type AudiobookFilterValuesDto = z.infer<typeof AUDIOBOOK_FILTER_VALUES_DTO>;
 
 /**
  * The audiobook scan (M24, issue #404). The scan groups the files a

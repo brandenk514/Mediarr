@@ -15,6 +15,8 @@ export type MediaKind =
   | 'album'
   | 'book'
   | 'audiobook'
+  | 'audiobookAuthor'
+  | 'audiobookSeries'
   | 'podcast'
   | 'artist'
   | 'author'
@@ -28,6 +30,9 @@ export const KIND_SHAPE: Record<TitleKind, TileShape> = {
   album: 'square',
   author: 'round',
   book: 'book',
+  audiobook: 'square',
+  audiobookAuthor: 'round',
+  audiobookSeries: 'square',
 };
 
 /** The title's own address: a pop-up (`lib/pop-up.ts`), or a page for artists and authors. */
@@ -45,6 +50,14 @@ export function titleAddress(kind: TitleKind, id: string): string {
       return `/books/authors/${id}`;
     case 'book':
       return `/books/books/${id}`;
+    // The audiobook pages arrive with #413; until then the addresses lead
+    // nowhere (#411 keeps the search from answering a kind it cannot route).
+    case 'audiobook':
+      return `/audiobooks/${id}`;
+    case 'audiobookAuthor':
+      return `/audiobooks/authors/${id}`;
+    case 'audiobookSeries':
+      return `/audiobooks/series/${id}`;
   }
 }
 
@@ -81,6 +94,10 @@ export function kindText(t: TFunction, kind: MediaKind, year: number | null): st
       return t('kinds.book');
     case 'audiobook':
       return t('kinds.audiobook');
+    case 'audiobookAuthor':
+      return t('kinds.audiobookAuthor');
+    case 'audiobookSeries':
+      return t('kinds.audiobookSeries');
     case 'podcast':
       return t('kinds.podcast');
     case 'person':

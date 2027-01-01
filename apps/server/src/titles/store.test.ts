@@ -35,8 +35,42 @@ describe('title store (#588)', () => {
     });
   });
 
+  it('gives an audiobook its published year and first author, no cover yet (#411)', async () => {
+    const books = await storeWith([
+      ['ab1', 'Dune', '1965-01-01', 'Frank Herbert', CREATED],
+      ['ab2', 'Solaris', null, null, CREATED],
+    ]).audiobooks(['ab1', 'ab2']);
+    expect(books[0]?.title).toMatchObject({
+      kind: 'audiobook',
+      title: 'Dune',
+      year: 1965,
+      creator: 'Frank Herbert',
+      // The artwork table has no audiobook kind until #410 lands covers.
+      artworkUrl: null,
+    });
+    expect(books[1]?.title).toMatchObject({ year: null, creator: null });
+  });
+
+  it('gives audiobook authors and series their names as titles (#411)', async () => {
+    const [author] = await storeWith([['aa1', 'Frank Herbert', CREATED]]).audiobookAuthors(['aa1']);
+    expect(author?.title).toMatchObject({
+      kind: 'audiobookAuthor',
+      title: 'Frank Herbert',
+      artworkUrl: null,
+    });
+    const [series] = await storeWith([['as1', 'Dune Chronicles', CREATED]]).audiobookSeries(['as1']);
+    expect(series?.title).toMatchObject({
+      kind: 'audiobookSeries',
+      title: 'Dune Chronicles',
+      artworkUrl: null,
+    });
+  });
+
   it('asks nothing for no titles', async () => {
     const store = createTitleStore({} as MediarrDb);
     expect(await store.movies([])).toEqual([]);
+    expect(await store.audiobooks([])).toEqual([]);
+    expect(await store.audiobookAuthors([])).toEqual([]);
+    expect(await store.audiobookSeries([])).toEqual([]);
   });
 });

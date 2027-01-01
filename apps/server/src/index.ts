@@ -40,7 +40,7 @@ import {
   createOpenLibraryClient,
   runBookRegrade,
 } from '@mediarr/module-books';
-import { audiobookScanUnit } from '@mediarr/module-audiobooks';
+import { audiobookScanUnit, createAudiobooksModule } from '@mediarr/module-audiobooks';
 import { createDiscoverModule, createWorkCatalogs } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
@@ -957,6 +957,10 @@ async function main(): Promise<void> {
   // (#217) share one instance of each.
   registry.register(createMusicModule({ metadataProvider: musicMetadataProvider }));
   registry.register(createBooksModule({ metadataProvider: booksMetadataProvider }));
+  // The audiobooks module's read surface (#411): the library browse,
+  // search and filter API. The scan and the provider wiring (#404/#407)
+  // run from the server's setup, not from the module.
+  registry.register(createAudiobooksModule());
   const discoverSettings = createDiscoverSettingsStore(db);
   registry.register(
     createDiscoverModule({

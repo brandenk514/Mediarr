@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { artistAlbumCover, artworkVersion, schema, type MediarrDb } from '@mediarr/db';
 import {
   artistArtworkUrl,
@@ -14,7 +14,17 @@ import {
  * answers in no particular order, without the ids that no longer exist.
  */
 
-const { tvSeries, movies, musicArtists, musicAlbums, bookAuthors, bookBooks } = schema;
+const {
+  tvSeries,
+  movies,
+  musicArtists,
+  musicAlbums,
+  bookAuthors,
+  bookBooks,
+  audiobooks,
+  audiobookAuthors,
+  audiobookSeries,
+} = schema;
 
 export interface TitleRow<Kind extends SearchTitleDto['kind']> {
   title: SearchTitleDto & { kind: Kind };
@@ -35,6 +45,9 @@ export interface TitleStore {
   albums(ids: string[]): Promise<TitleRow<'album'>[]>;
   authors(ids: string[]): Promise<TitleRow<'author'>[]>;
   books(ids: string[]): Promise<TitleRow<'book'>[]>;
+  audiobooks(ids: string[]): Promise<TitleRow<'audiobook'>[]>;
+  audiobookAuthors(ids: string[]): Promise<TitleRow<'audiobookAuthor'>[]>;
+  audiobookSeries(ids: string[]): Promise<TitleRow<'audiobookSeries'>[]>;
 }
 
 export function createTitleStore(db: MediarrDb): TitleStore {
@@ -229,6 +242,95 @@ export function createTitleStore(db: MediarrDb): TitleStore {
             posterUrl: null,
           },
           createdAt: row.createdAt,
+      }));
+    },
+
+    async audiobooks(ids) {
+      if (ids.length === 0) return [];
+      const rows = await db
+        .select({
+          id: audiobooks.id,
+          title: audiobooks.title,
+          publishDate: audiobooks.publishDate,
+          author: sql<string | null>`(
+            select credit.name
+            from audiobook_book_authors link
+            join audiobook_authors credit on credit.id = link.author_id
+            where link.book_id = ${audiobooks.id}
+            order by link.position nulls last, credit.name
+            limit 1
+          )`,
+          createdAt: audiobooks.createdAt,
+        })
+        .from(audiobooks)
+        .where(inArray(audiobooks.id, ids));
+      return rows.map((row) => ({
+        title: {
+          kind: 'audiobook',
+          id: row.id,
+          tmdbId: null,
+          title: row.title,
+          // The published year at the precision the providers report
+          // (#596): a YYYY-MM-DD date answers it through its first
+          // characters.
+          year: row.publishDate === null ? null : Number(row.publishDate.slice(0, 4)),
+          creator: row.author,
+          // No covers yet: the artwork table has no audiobook kind until
+          // #410 lands them.
+          artworkUrl: null,
+          posterUrl: null,
+        },
+        createdAt: row.createdAt,
+      }));
+    },
+
+    async audiobookAuthors(ids) {
+      if (ids.length === 0) return [];
+      const rows = await db
+        .select({
+          id: audiobookAuthors.id,
+          name: audiobookAuthors.name,
+          createdAt: audiobookAuthors.createdAt,
+        })
+        .from(audiobookAuthors)
+        .where(inArray(audiobookAuthors.id, ids));
+      return rows.map((row) => ({
+        title: {
+          kind: 'audiobookAuthor',
+          id: row.id,
+          tmdbId: null,
+          title: row.name,
+          year: null,
+          creator: null,
+          artworkUrl: null,
+          posterUrl: null,
+        },
+        createdAt: row.createdAt,
+      }));
+    },
+
+    async audiobookSeries(ids) {
+      if (ids.length === 0) return [];
+      const rows = await db
+        .select({
+          id: audiobookSeries.id,
+          name: audiobookSeries.name,
+          createdAt: audiobookSeries.createdAt,
+        })
+        .from(audiobookSeries)
+        .where(inArray(audiobookSeries.id, ids));
+      return rows.map((row) => ({
+        title: {
+          kind: 'audiobookSeries',
+          id: row.id,
+          tmdbId: null,
+          title: row.name,
+          year: null,
+          creator: null,
+          artworkUrl: null,
+          posterUrl: null,
+        },
+        createdAt: row.createdAt,
       }));
     },
   };
