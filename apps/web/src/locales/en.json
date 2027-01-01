@@ -403,6 +403,7 @@
       "goodEnough": "The file is already as good as its quality profile asks for.",
       "hasFile": "It already has a file. Reload the page to see it.",
       "import": "It was downloaded, but could not be imported. The grab history under Manage says why.",
+      "noMediaFolder": "There is no media folder for this media type, so Mediarr doesn’t search for it. Add one in Settings, under Infrastructure.",
       "nothingFound": "Nothing suitable found.",
       "profile": "Its quality profile can’t be used. Choose another one under Manage.",
       "searchesPaused": "Automatic searches are paused since the switch to your media folders. Go through the result in Settings, under Infrastructure, first.",
@@ -1578,6 +1579,7 @@
           "noMediaFolder": "{{module}}: there is no media folder. Add the folder with these files below, or their titles will have no file.",
           "nothingFound": "{{module}}: none of the files from your media server were found. The folder is probably not mounted, or another one than your media server uses. Your media server has them in {{path}}.",
           "notScanned": "{{module}}: {{path}} hasn’t been scanned completely yet. Scan it below, then check again.",
+          "partlyUnreadable": "{{module}}: Mediarr couldn’t open some folders in {{path}}, so files in them count as missing. Check their permissions, scan the folder below, then check again.",
           "scanning": "{{module}}: {{path}} is still being scanned. Check again when that is done."
         },
         "problemsBlocking": "You can’t switch yet",

@@ -529,19 +529,24 @@ admins, under `/api/v1/library-source`:
 
 - `GET /check` compares and changes nothing. A title of the media server belongs
   to the file at the same path, or to the one whose path ends the same after
-  another start (`/data/movies/…` and `/media/movies/…`), or else to the file that a
-  scan gave to the same movie, episode, track or edition. It answers `problems`; the
-  blocking ones are a folder that is out of reach, not scanned completely or still
-  being scanned, and a media type of which nothing was found.
+  another start (`/data/movies/…` and `/media/movies/…`), or else to the file
+  that a scan gave to the same movie, episode, track or edition. It answers
+  `problems`; the blocking ones are a folder that is out of reach, not scanned
+  completely or still being scanned, and a media type of which nothing was
+  found. Of two files with the same path in different media folders, the one
+  whose folder is called the same is taken, and none when that says nothing
+  either. An admin has to confirm a switch with missing titles when the scan
+  could not open some folders.
 - `POST /switch` links the files in one transaction, while no import, search or
   identification runs (`library_busy` when one does not finish in time). A title
   that a scan had added next to the one of the media server is joined with it.
-  Titles without a file lose their old path. Every changed row is kept in
-  `library_switch_rows`.
+  Titles without a file lose their old path and added date. Every changed row is
+  kept in `library_switch_rows`.
 - **The searches wait.** Until `POST /resume-searches`, the automatic search does
   nothing and "Get all" answers `searches_paused`, so that a folder that was
   forgotten does not lead to a library that is downloaded again. Getting one title
-  works. Media types without a media folder are never searched.
+  works. Media types without a media folder are never searched, and "Get all"
+  answers `no_media_folder` for them.
 - `POST /switch-back` puts back what the switch changed, except for what somebody
   or something changed since.
 

@@ -284,6 +284,8 @@ export function wantedReasonText(t: TFunction, reason: WantedGetReason): string 
       return t('errors.indexerUnavailable');
     case 'searches_paused':
       return t('get.failed.searchesPaused');
+    case 'no_media_folder':
+      return t('get.failed.noMediaFolder');
     case 'no_profile':
       return t('get.failed.profile');
     case 'several_episodes':

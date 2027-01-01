@@ -1058,7 +1058,7 @@ async function main(): Promise<void> {
       books: createModuleGet(bookWantedSweep(bookWantedSearchDeps), bookWantedSearchDeps, logger),
     },
     sweepQueue: queue,
-    isPaused: async () => (await librarySourceStore.get()).searchesPaused,
+    whyNoSearch: sourceJobs.whyNoSearch,
     redis,
     connection,
     logger,

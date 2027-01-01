@@ -83,4 +83,13 @@ describe('createSourceJobs', () => {
     expect(await search({ switchedAt }, ['tv'])).toBe(false);
     expect(await search({}, [])).toBe(true);
   });
+
+  it('says why a search would do nothing', async () => {
+    const why = (stored: Partial<StoredLibrarySource>, modules: string[]) =>
+      setup(stored, modules).whyNoSearch('movies');
+    const switchedAt = '2027-01-01T00:00:00.000Z';
+    expect(await why({ searchesPaused: true, switchedAt }, ['movies'])).toBe('searches_paused');
+    expect(await why({ switchedAt }, ['tv'])).toBe('no_media_folder');
+    expect(await why({ switchedAt }, ['movies'])).toBeNull();
+  });
 });

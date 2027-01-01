@@ -78,6 +78,8 @@ export function problemText(
       return t('settings.infrastructure.switch.problem.folderNotFound', { module, path });
     case 'folder_unreachable':
       return t('settings.infrastructure.switch.problem.folderUnreachable', { module, path });
+    case 'partly_unreadable':
+      return t('settings.infrastructure.switch.problem.partlyUnreadable', { module, path });
     case 'not_scanned':
       return t('settings.infrastructure.switch.problem.notScanned', { module, path });
     case 'scanning':

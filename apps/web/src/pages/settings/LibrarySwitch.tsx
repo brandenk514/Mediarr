@@ -87,14 +87,11 @@ type FocusTarget = RefObject<HTMLElement | null>;
 
 function BeforeSwitch({ focusAfter }: { focusAfter: FocusTarget }) {
   const { t } = useTranslation();
-  const [isAsked, setIsAsked] = useState(false);
   const check = useQuery({
     queryKey: CHECK_KEY,
     queryFn: api.checkLibrarySwitch,
-    enabled: isAsked,
-    // It reads the whole library, so only when somebody asks for it.
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
+    // It reads the whole library, so only when somebody presses the button.
+    enabled: false,
   });
   return (
     <SettingsSection
@@ -119,9 +116,7 @@ function BeforeSwitch({ focusAfter }: { focusAfter: FocusTarget }) {
             variant={check.data === undefined ? 'accent' : 'neutral'}
             aria-disabled={check.isFetching}
             onClick={() => {
-              if (check.isFetching) return;
-              if (isAsked) void check.refetch();
-              else setIsAsked(true);
+              if (!check.isFetching) void check.refetch();
             }}
           >
             {check.data === undefined

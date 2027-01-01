@@ -1,13 +1,13 @@
 import { sql, type SQL, type SQLChunk } from 'drizzle-orm';
 import type { MatchedModule } from '@mediarr/shared';
 import type { Transaction } from '../management/remove.js';
-import { oldSlots, type ModulePlan } from './plan.js';
+import { oldSlots, type ModulePlan, type Slot } from './plan.js';
 
 /**
  * The switch from the media server to the media folders, and back (issue
  * #646). Every row that it changes goes into `library_switch_rows` first, as it
- * was. Monitoring, profiles, requests, grabs and the added dates are not
- * touched at all.
+ * was. Monitoring, profiles, requests and grabs are not touched at all. Only a
+ * title without a file loses its added date, which would keep it on Home.
  */
 
 interface Kind {
@@ -77,14 +77,14 @@ const PROGRESS = ['movie_id', 'episode_id', 'album_id', 'book_id'];
 
 /** What is kept of a row that the switch changes, by its table. */
 const CHANGED: Record<string, string[]> = {
-  movies: ['media_item_id', ...FILE, ...KINDS.movies.facts],
+  movies: ['media_item_id', 'added_at', ...FILE, ...KINDS.movies.facts],
   tv_series: KINDS.tv.facts,
-  tv_episodes: ['media_item_id', ...FILE],
+  tv_episodes: ['media_item_id', 'added_at', ...FILE],
   music_artists: ['media_item_id'],
-  music_albums: ['media_item_id', ...KINDS.music.facts],
+  music_albums: ['media_item_id', 'added_at', ...KINDS.music.facts],
   music_tracks: ['media_item_id', ...FILE, ...KINDS.music.slotFacts],
   book_books: KINDS.books.facts,
-  book_editions: ['media_item_id', ...FILE, ...KINDS.books.slotFacts],
+  book_editions: ['media_item_id', 'added_at', ...FILE, ...KINDS.books.slotFacts],
   library_files: ['state', 'reason', 'candidates', 'title_id'],
   title_progress: PROGRESS,
 };
@@ -162,22 +162,34 @@ async function removable(tx: Transaction, plan: ModulePlan): Promise<[string, st
     plan.module === 'movies' || plan.module === 'tv'
       ? sql`f.quality_profile_id is not null`
       : sql`false`;
+  // A user has one place in a title: theirs may be in the old one already, or
+  // come from another duplicate of it, such as the second disc of an album.
+  const episodes = progressPairs(plan);
   const isInTheWay =
     plan.module === 'tv'
-      ? // One that is not known to be an episode of the other series, or was
-        // watched there as well.
+      ? // Or the episode is not known to be one of the other series.
         sql`exists (
           select 1 from title_progress p
           join tv_episodes e on e.id = p.episode_id
           join tv_seasons n on n.id = e.season_id and n.series_id = f.id
-          left join ${given(progressPairs(plan), sql`"from" uuid, "to" uuid`)} on given."from" = e.id
+          left join ${given(episodes, sql`"from" uuid, "to" uuid`)} on given."from" = e.id
           where given."to" is null or exists (
-            select 1 from title_progress o where o.user_id = p.user_id and o.episode_id = given."to"
+            select 1 from title_progress o where o.user_id = p.user_id and (
+              o.episode_id = given."to" or o.episode_id in (
+                select twin."from" from (select * from ${given(episodes, sql`"from" uuid, "to" uuid`)}) twin
+                where twin."to" = given."to" and twin."from" < given."from"
+              )
+            )
           )
         )`
       : sql`exists (
           select 1 from title_progress p join title_progress o on o.user_id = p.user_id
-          where p.${name(column)} = f.id and o.${name(column)} = t.id
+          where p.${name(column)} = f.id and (
+            o.${name(column)} = t.id or o.${name(column)} in (
+              select twin."from" from (select * from ${given(pairs, sql`"from" uuid, "to" uuid`)}) twin
+              where twin."to" = t.id and twin."from" < f.id
+            )
+          )
         )`;
   const found = await tx.execute<{ from: string; to: string }>(sql`
     select pairs."from", pairs."to"
@@ -198,10 +210,25 @@ async function removable(tx: Transaction, plan: ModulePlan): Promise<[string, st
 
 /** The episodes of a duplicate series, and those of the old one with the same files. */
 function progressPairs({ slots, links, duplicates }: ModulePlan) {
-  const holders = new Map([...links].map(([slotId, file]) => [file.id, slotId]));
-  return slots.flatMap(({ id, titleId, fileId }) => {
-    const to = holders.get(fileId ?? '');
-    return duplicates.has(titleId) && to !== undefined ? [{ from: id, to }] : [];
+  const old = new Map<string, Slot[]>();
+  const copies = new Map<string, Slot[]>();
+  for (const slot of slots) {
+    const isCopy = duplicates.has(slot.titleId);
+    const fileId = isCopy ? slot.fileId : links.get(slot.id)?.id;
+    if (fileId == null) continue;
+    const byFile = isCopy ? copies : old;
+    byFile.set(fileId, [...(byFile.get(fileId) ?? []), slot]);
+  }
+  return [...copies].flatMap(([fileId, own]) => {
+    const others = old.get(fileId) ?? [];
+    return own.flatMap(({ id, position }) => {
+      // A file can hold several episodes. Only when it is one on both sides, it
+      // is the same one whatever its number.
+      const same =
+        others.find((other) => other.position === position) ??
+        (own.length === 1 && others.length === 1 ? others[0] : undefined);
+      return same === undefined ? [] : [{ from: id, to: same.id }];
+    });
   });
 }
 
@@ -336,7 +363,22 @@ async function applyModule(tx: Transaction, plan: ModulePlan): Promise<void> {
     where t.id = given.id`);
   await tx.execute(sql`
     update ${name(slots)} t set file_path = null, quality = null
+      ${plan.module === 'music' ? sql`` : sql`, added_at = null`}
     where t.id = ${idsOf(empty.map(({ id }) => id))}`);
+  if (plan.module === 'music') {
+    // An album has the date of its tracks.
+    const withFile = new Set(
+      plan.slots.flatMap(({ id, titleId, hasLink }) =>
+        hasLink || plan.links.has(id) ? [titleId] : [],
+      ),
+    );
+    const emptied = plan.slots.flatMap(({ isOld, titleId }) =>
+      isOld && !withFile.has(titleId) ? [titleId] : [],
+    );
+    const isEmptied = sql`t.id = ${idsOf(new Set(emptied))}`;
+    await remember(tx, titles, isEmptied);
+    await tx.execute(sql`update ${name(titles)} t set added_at = null where ${isEmptied}`);
+  }
 
   if (plan.module === 'movies') {
     // The file has the movie's own place now.

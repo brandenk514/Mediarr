@@ -25,12 +25,22 @@ type Queries = MediarrDb | Transaction;
 
 /**
  * An install without the setting is new, or comes from a version that had none.
- * The second kind has a media server, or titles from one. A backup of such a
- * version that is restored later is decided in the same way.
+ * The second kind has a media server, or titles from one. Those of a server that
+ * was removed are only known by their paths, which no scan has found and which
+ * are in none of the media folders. A backup of such a version that is restored
+ * later is decided in the same way.
  */
 async function decide(db: Queries): Promise<StoredLibrarySource> {
+  const hasOldPath = ['movies', 'tv_episodes', 'music_tracks', 'book_editions'].map(
+    (table) => sql`exists (
+      select 1 from ${sql.identifier(table)} t
+      where t.file_path is not null and t.library_file_id is null
+        and not exists (select 1 from root_folders rf where starts_with(t.file_path, rf.path || '/'))
+    )`,
+  );
   const [found] = await db.execute<{ has: boolean }>(sql`
-    select exists (select 1 from media_servers) or exists (select 1 from media_items) as has`);
+    select exists (select 1 from media_servers) or exists (select 1 from media_items)
+      or ${sql.join(hasOldPath, sql` or `)} as has`);
   return {
     source: found?.has === true ? 'media_server' : 'folders',
     switchedAt: null,

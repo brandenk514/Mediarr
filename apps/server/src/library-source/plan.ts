@@ -19,7 +19,7 @@ import { matchPaths, normalizePath, serverFolders } from './paths.js';
  */
 
 /** A movie, episode, track or edition that has a file, or that the media server says is there. */
-interface Slot {
+export interface Slot {
   id: string;
   titleId: string;
   title: string;
@@ -38,6 +38,8 @@ interface Slot {
   hasLink: boolean;
   /** Only of a book's edition. */
   format: string | null;
+  /** Only of an episode: its season and number. */
+  position: string | null;
 }
 
 interface FolderFile {
@@ -82,7 +84,7 @@ const SLOTS: Record<MatchedModule, SQL> = {
       m.media_item_id is not null as "hasItem", mi.details->>'filePath' as "itemPath",
       m.file_path as "filePath", mi.media_library_id as "libraryId",
       case when lf.gone_at is null then lf.id end as "fileId", lf.id is not null as "hasLink",
-      null as "format",
+      null as "format", null as "position",
       m.id in (select row_id from library_switch_rows where table_name = 'movies') as "wasSwitched"
     from movies m
     left join media_items mi on mi.id = m.media_item_id
@@ -96,7 +98,7 @@ const SLOTS: Record<MatchedModule, SQL> = {
       e.media_item_id is not null as "hasItem", mi.details->>'filePath' as "itemPath",
       e.file_path as "filePath", mi.media_library_id as "libraryId",
       case when lf.gone_at is null then lf.id end as "fileId", lf.id is not null as "hasLink",
-      null as "format",
+      null as "format", n.season_number || '/' || e.episode_number as "position",
       e.id in (select row_id from library_switch_rows where table_name = 'tv_episodes') as "wasSwitched"
     from tv_episodes e
     join tv_seasons n on n.id = e.season_id
@@ -116,7 +118,7 @@ const SLOTS: Record<MatchedModule, SQL> = {
       mi.details->>'filePath' as "itemPath",
       t.file_path as "filePath", mi.media_library_id as "libraryId",
       case when lf.gone_at is null then lf.id end as "fileId", lf.id is not null as "hasLink",
-      null as "format",
+      null as "format", null as "position",
       coalesce(t.id in (select row_id from library_switch_rows where table_name = 'music_tracks'),
         a.id in (select row_id from library_switch_rows where table_name = 'music_albums')) as "wasSwitched"
     from music_albums a
@@ -135,7 +137,7 @@ const SLOTS: Record<MatchedModule, SQL> = {
       e.media_item_id is not null as "hasItem", mi.details->>'filePath' as "itemPath",
       e.file_path as "filePath", mi.media_library_id as "libraryId",
       case when lf.gone_at is null then lf.id end as "fileId", lf.id is not null as "hasLink",
-      lower(e.format) as "format",
+      lower(e.format) as "format", null as "position",
       e.id in (select row_id from library_switch_rows where table_name = 'book_editions') as "wasSwitched"
     from book_editions e
     join book_books b on b.id = e.book_id

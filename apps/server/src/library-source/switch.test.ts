@@ -445,7 +445,11 @@ describe.skipIf(databaseUrl === undefined).each(SERVERS)(
           searchesPaused: true,
         });
         expect(onSwitched).toHaveBeenCalledWith('folders');
-        expect(await kept()).toEqual(before);
+        // Only the title without a file changes: its added date would keep it on Home.
+        expect(await kept()).toEqual({
+          ...before,
+          movies: before.movies.map((row) => (row.title === 'Gone' ? { ...row, addedAt: null } : row)),
+        });
 
         // Every title has its file, in the media folders, and nothing of the server.
         for (const [title, path] of [
@@ -571,6 +575,104 @@ describe.skipIf(databaseUrl === undefined).each(SERVERS)(
       await service.switchToFolders({ acceptMissing: false });
       expect(await db.select().from(tvSeries)).toHaveLength(3);
       expect(await db.select().from(titleProgress)).toHaveLength(3);
+    });
+
+    it('takes over both episodes of one file that somebody watched in a second copy', async () => {
+      await addFolders();
+      const path = FILES.tv[1]!;
+      const [file] = await db.select().from(libraryFiles).where(eq(libraryFiles.path, path));
+      const [old] = await db
+        .select({ seasonId: tvSeasons.id })
+        .from(tvSeasons)
+        .innerJoin(tvSeries, eq(tvSeries.id, tvSeasons.seriesId))
+        .where(eq(tvSeries.title, 'Lost'));
+      await db
+        .insert(tvEpisodes)
+        .values({ seasonId: old!.seasonId, episodeNumber: '3', filePath: at(`tv/${path}`), addedAt: ADDED });
+      const [copy] = await db.insert(tvSeries).values({ title: 'Lost again' }).returning();
+      const [season] = await db.insert(tvSeasons).values({ seriesId: copy!.id, seasonNumber: 1 }).returning();
+      const watched = await db
+        .insert(tvEpisodes)
+        .values(
+          ['2', '3'].map((episodeNumber) => ({
+            ...{ seasonId: season!.id, episodeNumber, libraryFileId: file!.id },
+            filePath: `/media/tv/${path}`,
+          })),
+        )
+        .returning();
+      await db
+        .update(libraryFiles)
+        .set({ state: 'identified', titleId: copy!.id })
+        .where(eq(libraryFiles.id, file!.id));
+      await db
+        .insert(titleProgress)
+        .values(watched.map(({ id }) => ({ userId, episodeId: id, playedAt: ADDED, recordedAt: ADDED })));
+      const before = await everything();
+
+      await service.switchToFolders({ acceptMissing: false });
+      expect(await db.select().from(tvSeries).where(eq(tvSeries.id, copy!.id))).toEqual([]);
+      const progress = await db
+        .select({ seasonId: tvEpisodes.seasonId, number: tvEpisodes.episodeNumber })
+        .from(titleProgress)
+        .innerJoin(tvEpisodes, eq(tvEpisodes.id, titleProgress.episodeId))
+        .orderBy(tvEpisodes.episodeNumber);
+      expect(progress).toEqual(['2', '3'].map((number) => ({ seasonId: old!.seasonId, number })));
+      await service.switchBack();
+      expect(await everything()).toEqual(before);
+    });
+
+    it('loses no place when somebody has one in two copies of an album', async () => {
+      await addFolders();
+      const [old] = await db.select().from(musicAlbums);
+      for (const [index, path] of FILES.music.entries()) {
+        const [file] = await db.select().from(libraryFiles).where(eq(libraryFiles.path, path));
+        const [copy] = await db
+          .insert(musicAlbums)
+          .values({ artistId: old!.artistId, title: `Moon Safari (Disc ${index + 1})` })
+          .returning();
+        await db.insert(musicTracks).values({
+          ...{ albumId: copy!.id, title: path, discNumber: index + 1, trackNumber: 1 },
+          ...{ libraryFileId: file!.id, filePath: `/media/music/${path}` },
+        });
+        await db
+          .update(libraryFiles)
+          .set({ state: 'identified', titleId: copy!.id })
+          .where(eq(libraryFiles.id, file!.id));
+        await db.insert(titleProgress).values({ userId, albumId: copy!.id, playedAt: ADDED, recordedAt: ADDED });
+      }
+      const before = await everything();
+
+      await service.switchToFolders({ acceptMissing: false });
+      // One copy went into the old album; the other one stays, with its place.
+      const albums = (await db.select().from(musicAlbums)).map(({ id }) => id);
+      expect(albums).toHaveLength(2);
+      const places = await db.select().from(titleProgress).where(isNotNull(titleProgress.albumId));
+      expect(places.map(({ albumId }) => albumId).sort()).toEqual(albums.sort());
+      await service.switchBack();
+      expect(await everything()).toEqual(before);
+    });
+
+    it('takes an album without files off Home, and puts it back', async () => {
+      await addFolders({ music: [] });
+      await db.delete(rootFolders).where(eq(rootFolders.moduleId, 'music'));
+      const added = async () => (await db.select().from(musicAlbums)).map(({ addedAt }) => addedAt);
+      expect(await added()).toEqual([ADDED]);
+      const before = await everything();
+      await service.switchToFolders({ acceptMissing: true });
+      expect(await added()).toEqual([null]);
+      await service.switchBack();
+      expect(await everything()).toEqual(before);
+    });
+
+    it('asks first when a scan could not open every folder', async () => {
+      await addFolders();
+      await db.update(libraryScans).set({ unreadable: 2 });
+      expect((await service.check()).problems).toEqual([
+        { code: 'partly_unreadable', moduleId: 'movies', path: '/media/movies', isBlocking: false },
+      ]);
+      await expect(service.switchToFolders({ acceptMissing: false })).rejects.toMatchObject({
+        code: 'switch_needs_confirmation',
+      });
     });
 
     it('keeps both titles when somebody asked for the second one, and looks for neither', async () => {
@@ -725,6 +827,14 @@ describe.skipIf(databaseUrl === undefined)('the source of an install (#646)', ()
       // Removing the server later does not make it a new install.
       await db.delete(mediaServers);
       expect(await bootLibrarySource(db)).toMatchObject({ source: 'media_server' });
+      // Nor does removing it before the update: its titles still have its paths.
+      await db.delete(settings);
+      await db.insert(movies).values({ title: 'Heat', filePath: '/data/movies/Heat.mkv' });
+      expect(await bootLibrarySource(db)).toMatchObject({ source: 'media_server' });
+      // A path in a media folder is one of Mediarr's own.
+      await db.delete(settings);
+      await db.insert(rootFolders).values({ moduleId: 'movies', path: '/data/movies' });
+      expect(await bootLibrarySource(db)).toMatchObject({ source: 'folders' });
     } finally {
       await close();
     }

@@ -1,7 +1,6 @@
 import type { MediarrDb } from '@mediarr/db';
 import {
   MATCHED_MODULE,
-  type LibraryScanReason,
   type LibrarySourceDto,
   type LibrarySwitchCheck,
   type LibrarySwitchProblem,
@@ -30,6 +29,8 @@ export interface FolderState {
   isScanning: boolean;
   /** The last scan went through the whole folder. */
   isScanned: boolean;
+  /** That scan could not open some of the folders in it, whose files nobody knows. */
+  hasUnreadable: boolean;
 }
 
 export interface LibrarySourceService {
@@ -77,11 +78,16 @@ export function problemsOf(
       continue;
     }
     let isIncomplete = false;
-    for (const { path, state, isScanning, isScanned } of own) {
+    for (const { path, state, isScanning, isScanned, hasUnreadable } of own) {
       if (state !== 'writable' && state !== 'read_only') add('folder_unreachable', path);
       else if (isScanning) add('scanning', path);
       else if (!isScanned) add('not_scanned', path);
-      else continue;
+      else {
+        // Not blocking: a disk can have a folder that is only for root, such as
+        // `lost+found`. Without missing titles it hides nothing of the library.
+        if (hasUnreadable && summary.missing.titles > 0) add('partly_unreadable', path, false);
+        continue;
+      }
       isIncomplete = true;
     }
     if (summary.matched === 0) {
@@ -95,10 +101,6 @@ export function problemsOf(
   }
   return problems;
 }
-
-/** These say that a scan did not see all of the folder. */
-const isWholeScan = (scan: { status: string; reason: LibraryScanReason | string | null } | undefined) =>
-  scan?.status === 'completed';
 
 export function createLibrarySourceService({
   db,
@@ -128,7 +130,8 @@ export function createLibrarySourceService({
           path,
           state,
           isScanning: id === running || waiting.has(id),
-          isScanned: isWholeScan(scanOf.get(id)),
+          isScanned: scanOf.get(id)?.status === 'completed',
+          hasUnreadable: (scanOf.get(id)?.unreadable ?? 0) > 0,
         }));
       }),
     );

@@ -43,11 +43,23 @@ export function normalizePath(path: string): string {
   return slashed.normalize('NFC');
 }
 
+/** How many names the two paths have in common, counted from the end. */
+function commonEnding(a: string, b: string): number {
+  const [left, right] = [a.split('/'), b.split('/')];
+  let same = 0;
+  while (same < left.length && same < right.length && left.at(-1 - same) === right.at(-1 - same)) {
+    same += 1;
+  }
+  return same;
+}
+
 const isBareName = (path: string) => !path.includes('/');
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 interface Candidate {
   fileId: string;
+  /** How much of the old path's end the file has, its media folder included. */
+  ending: number;
   from: string;
   to: string;
   isBare: boolean;
@@ -83,6 +95,7 @@ export function matchPaths(
       for (const file of byRelativePath.get(path.slice(slash + 1)) ?? []) {
         found.push({
           fileId: file.id,
+          ending: commonEnding(path, `${normalizePath(file.root)}/${file.path}`),
           from: path.slice(0, slash),
           to: file.root,
           isBare: isBareName(file.path),
@@ -121,14 +134,18 @@ export function matchPaths(
   const isNameEnough = (path: string) =>
     (module === 'movies' || module === 'books') && pathsOfName.get(nameOf(path))?.size === 1;
 
+  // Two media folders can have a file under the same path, such as `movies` and
+  // `movies-4k`. The one in the folder that is called the same is meant, then the
+  // one under the start with more votes. When that says nothing, neither is.
+  const compare = (a: Candidate, b: Candidate) =>
+    b.ending - a.ending || votesFor(b).files.size - votesFor(a).files.size;
   const chosen = new Map<string, Candidate>();
   for (const { path, candidates } of rows) {
-    const [best] = candidates
+    const [best, second] = candidates
       .filter((one) => !one.isBare || votesFor(one).hasFolders || isNameEnough(path))
-      .sort(
-        (a, b) => votesFor(b).files.size - votesFor(a).files.size || (a.to < b.to ? -1 : 1),
-      );
-    if (best !== undefined) chosen.set(path, best);
+      .sort(compare);
+    if (best === undefined || (second !== undefined && compare(best, second) === 0)) continue;
+    chosen.set(path, best);
   }
 
   // One file cannot be two: the path under the start with more votes has it,
@@ -160,7 +177,8 @@ export function matchPaths(
     if (claim.path !== path || claim.isTied) continue;
     matches.set(id, candidate.fileId);
     const key = keyOf(candidate);
-    const mapping = used.get(key) ?? { ...candidate, files: 0, paths: new Set<string>() };
+    const { from, to } = candidate;
+    const mapping = used.get(key) ?? { from, to, files: 0, paths: new Set<string>() };
     mapping.paths.add(path);
     used.set(key, mapping);
   }

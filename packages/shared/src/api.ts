@@ -658,9 +658,11 @@ export type LibrarySwitchFolder = z.infer<typeof LIBRARY_SWITCH_FOLDER>;
 
 export const LIBRARY_SWITCH_PROBLEM = z.object({
   code: z.enum([
-    /** An admin can accept these two, if anything was found: the files may be gone on purpose. */
+    /** An admin can accept these three, if anything was found: the files may be gone on purpose. */
     'no_media_folder',
     'folder_not_found',
+    /** The scan could not open some folders in this one, and titles are missing. */
+    'partly_unreadable',
     'folder_unreachable',
     'not_scanned',
     'scanning',
@@ -3575,6 +3577,8 @@ export const WANTED_GET_REASON = z.enum([
   'no_profile',
   /** Until an admin has seen what the switch to the media folders did (issue #646). */
   'searches_paused',
+  /** After that switch, for a media type that no media folder is for. */
+  'no_media_folder',
   /** An episode row that covers several episodes; no single search names it. */
   'several_episodes',
   'has_file',

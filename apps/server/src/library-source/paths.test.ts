@@ -80,6 +80,19 @@ describe('matchPaths', () => {
     expect(Object.keys(found)).toEqual(['/a/Lost/1.mkv', '/a/Lost/2.mkv']);
   });
 
+  it('takes the folder with the same name when two hold the same paths', () => {
+    const files = ['/media/movies|A/a.mkv', '/media/movies-4k|A/a.mkv'];
+    expect(match('movies', ['/data/movies-4k/A/a.mkv'], files).found).toEqual({
+      '/data/movies-4k/A/a.mkv': '/media/movies-4k/A/a.mkv',
+    });
+    expect(match('movies', ['/data/movies/A/a.mkv', '/data/movies-4k/A/a.mkv'], files).found).toEqual({
+      '/data/movies/A/a.mkv': '/media/movies/A/a.mkv',
+      '/data/movies-4k/A/a.mkv': '/media/movies-4k/A/a.mkv',
+    });
+    // Nothing says which of the two is meant.
+    expect(match('movies', ['/data/films/A/a.mkv'], files).found).toEqual({});
+  });
+
   it('finds each copy when two media folders share a folder of the server', () => {
     const { found } = match(
       'movies',

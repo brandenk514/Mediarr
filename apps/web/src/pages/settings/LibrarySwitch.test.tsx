@@ -79,11 +79,11 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderPage(address = '/settings/infrastructure') {
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function renderPage(address = '/settings/infrastructure', client = newClient()) {
+  return render(
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[address]}>
         <LibrarySourceNotice />
         <LibrarySwitch />
@@ -112,6 +112,20 @@ describe('before the switch', () => {
     expect(requests).toEqual([]);
   });
 
+  it('checks again at the first press after coming back to the page', async () => {
+    const user = userEvent.setup();
+    const client = newClient();
+    const { unmount } = renderPage(undefined, client);
+    await user.click(await screen.findByRole('button', { name: 'Check my library' }));
+    await screen.findByText('2 of 3 movies found');
+    unmount();
+    renderPage(undefined, client);
+    expect(await screen.findByText('2 of 3 movies found')).toBeVisible();
+    answer(`GET ${API}/check`, { ...CHECK, modules: [{ ...MOVIES, matched: 3 }] });
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText('3 of 3 movies found')).toBeVisible();
+  });
+
   it('switches after a question, and shows the result with the focus on it', async () => {
     const user = await check();
     answer(`POST ${API}/switch`, SWITCHED);
@@ -123,6 +137,18 @@ describe('before the switch', () => {
     expect(requests).toEqual([{ address: `POST ${API}/switch`, body: { acceptMissing: false } }]);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(document.activeElement).toContainElement(screen.getByText(/looks for 1 monitored/));
+  });
+
+  it('says that a scan could not open some folders', async () => {
+    answer(`GET ${API}/check`, {
+      ...CHECK,
+      problems: [
+        { code: 'partly_unreadable', moduleId: 'movies', path: '/media/movies', isBlocking: false },
+      ],
+    });
+    await check();
+    expect(screen.getByText(/couldn’t open some folders in \/media\/movies/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Switch to media folders' })).toBeVisible();
   });
 
   it('asks to accept a folder that was not found', async () => {
