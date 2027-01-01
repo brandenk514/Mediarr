@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
   EMAIL_ENCRYPTION,
+  EMAIL_FAILURE,
   EMAIL_SETTINGS_REQUEST,
   type EmailEncryption,
   type EmailSettingsDto,
@@ -103,7 +104,7 @@ function EmailDialog({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [host, setHost] = useState(saved?.host ?? '');
-  const [encryption, setEncryption] = useState<EmailEncryption>(saved?.encryption ?? 'starttls');
+  const [encryption, setEncryption] = useState<EmailEncryption>(saved?.encryption ?? EMAIL_ENCRYPTION.enum.starttls);
   const [port, setPort] = useState(String(saved?.port ?? USUAL_PORT.starttls));
   const [username, setUsername] = useState(saved?.username ?? '');
   const [password, setPassword] = useState('');
@@ -256,7 +257,7 @@ function EmailDialog({
             <ResultMessage ok={test.data.ok} className="text-[15px]">
               {test.data.ok
                 ? t('settings.email.testOk', { sender })
-                : emailFailureText(t, test.data.reason ?? 'failed')}
+                : emailFailureText(t, test.data.reason ?? EMAIL_FAILURE.enum.failed)}
             </ResultMessage>
           )}
           {(isInvalid || error !== null) && (
