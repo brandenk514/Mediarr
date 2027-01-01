@@ -7,15 +7,17 @@ import {
 import { schema, type MediarrDb } from '@mediarr/db';
 
 /**
- * The audiobook settings (#404, #405), in the generic settings table under
- * 'audiobooks.*' keys, the way the Discover settings are stored (#522):
- * whether `Title - Subtitle` in a folder name is a subtitle — off by
- * default, so a dash inside a title stays part of it — and the order the
- * metadata sources fold in, the last one winning (#405).
+ * The audiobook settings (#404, #405, #407), in the generic settings table
+ * under 'audiobooks.*' keys, the way the Discover settings are stored
+ * (#522): whether `Title - Subtitle` in a folder name is a subtitle — off
+ * by default, so a dash inside a title stays part of it — the order the
+ * metadata sources fold in, the last one winning (#405), and the store
+ * region the metadata provider looks ASINs up in (#407).
  */
 export const AUDIOBOOK_SETTING_KEYS = {
   subtitleFromFolder: 'audiobooks.subtitle-from-folder',
   metadataPrecedence: 'audiobooks.metadata-precedence',
+  metadataRegion: 'audiobooks.metadata-region',
 } as const satisfies Record<keyof AudiobookSettings, string>;
 
 const { settings: settingsTable } = schema;
@@ -45,6 +47,12 @@ export function createAudiobookSettingsStore(db: MediarrDb): AudiobookSettingsSt
         metadataPrecedence:
           shape.metadataPrecedence.safeParse(stored.get(AUDIOBOOK_SETTING_KEYS.metadataPrecedence))
             .data ?? DEFAULT_AUDIOBOOK_SETTINGS.metadataPrecedence,
+        // A damaged or unknown region falls back to the default the same
+        // way (#407): a lookup asks the catalog the setting means, never
+        // one the stored value broke.
+        metadataRegion:
+          shape.metadataRegion.safeParse(stored.get(AUDIOBOOK_SETTING_KEYS.metadataRegion))
+            .data ?? DEFAULT_AUDIOBOOK_SETTINGS.metadataRegion,
       };
     },
 
@@ -62,6 +70,11 @@ export function createAudiobookSettingsStore(db: MediarrDb): AudiobookSettingsSt
           {
             key: AUDIOBOOK_SETTING_KEYS.metadataPrecedence,
             value: settings.metadataPrecedence,
+            updatedAt,
+          },
+          {
+            key: AUDIOBOOK_SETTING_KEYS.metadataRegion,
+            value: settings.metadataRegion,
             updatedAt,
           },
         ])

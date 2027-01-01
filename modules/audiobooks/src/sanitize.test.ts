@@ -54,6 +54,22 @@ describe('sanitizeAudiobookDescription (#408)', () => {
     expect(sanitizeAudiobookDescription('a&lsquo;b&rdquo;c&ldquo;d&ndash;e&hellip;')).toBe(
       'a\u2018b\u201dc\u201cd\u2013e\u2026',
     );
+    // The #407 extension: the Latin-1 letters an author's name carries,
+    // the copyright, registered and trade marks, and the currency and
+    // symbol set the issue names ("é, ©, ™ and the like") decode the
+    // same way the first round's references do.
+    expect(sanitizeAudiobookDescription('Caf&eacute; &copy; 2021 &trade;')).toBe(
+      'Caf\u00e9 \u00a9 2021 \u2122',
+    );
+    expect(sanitizeAudiobookDescription('S&ouml;ren &aring;ngstr&ouml;m &Ntilde;')).toBe(
+      'S\u00f6ren \u00e5ngstr\u00f6m \u00d1',
+    );
+    expect(sanitizeAudiobookDescription('&pound;1 &euro;2 &yen;3 &bull; &dagger; &rarr;')).toBe(
+      '\u00a31 \u20ac2 \u00a53 \u2022 \u2020 \u2192',
+    );
+    // A reference outside the table stays as written, the way the ones
+    // beyond the table always did.
+    expect(sanitizeAudiobookDescription('&fnof; &weierp;')).toBe('&fnof; &weierp;');
     // A `<` that opens no tag — no letter, `/`, `!` or `?` behind it —
     // stands as text, the way a browser reads it.
     expect(sanitizeAudiobookDescription('Price < 5 and 7 > 6. I <3 this. <b>bold</b>')).toBe(

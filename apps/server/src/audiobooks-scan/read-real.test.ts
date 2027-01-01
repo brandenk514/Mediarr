@@ -316,6 +316,7 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('the read step over rea
     // The audio tags last: their album tag wins over the sidecar (#405).
     const settings = createAudiobookSettingsStore(database.db);
     await settings.set({
+      ...DEFAULT_AUDIOBOOK_SETTINGS,
       subtitleFromFolder: false,
       metadataPrecedence: [
         ...DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE.filter(

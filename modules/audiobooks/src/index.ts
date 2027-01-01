@@ -5,7 +5,9 @@
  * naming rules and the book grouping the scan runs; slice C (#405) adds
  * the metadata readers — the sidecar parsers, the tag mapping and the
  * chapter merge the read step folds —; slice D (#406) adds the scan-unit
- * rule the folder watcher runs; slice F (#408) adds the description
+ * rule the folder watcher runs; slice E (#407) adds the online metadata
+ * provider — the Audnexus client, the provider interface and the series
+ * position cleaning —; slice F (#408) adds the description
  * sanitizer the editing routes write through; the module itself
  * registers with slice I (#411).
  */
@@ -36,6 +38,18 @@ export {
 } from './grouping.js';
 export { audiobookScanUnit } from './scan-unit.js';
 export { sanitizeAudiobookDescription } from './sanitize.js';
+export { createAudnexusClient } from './metadata/audnexus.js';
+export type {
+  AudnexusClientOptions,
+  AudnexusFetch,
+  AudnexusFetchResponse,
+} from './metadata/audnexus.js';
+export { AudiobookMetadataError } from './metadata/types.js';
+export type {
+  AudiobookMetadataErrorReason,
+  AudiobookMetadataProvider,
+} from './metadata/types.js';
+export { parseSeriesPosition } from './metadata/series-position.js';
 export type {
   AudiobookAudioTagFacts,
 } from './reading/audio-tags.js';

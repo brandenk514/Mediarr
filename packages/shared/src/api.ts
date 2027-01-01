@@ -3713,6 +3713,26 @@ export const AUDIOBOOK_METADATA_PRECEDENCE = z
   );
 
 /**
+ * The Audible store regions the audiobook metadata provider (#407) looks
+ * up in: ASINs are per-store — the same book carries a different ASIN in
+ * each region — so the setting decides which catalog a lookup means. The
+ * set audiobookshelf supports, under another name.
+ */
+export const AUDIOBOOK_METADATA_REGION = z.enum([
+  'us',
+  'ca',
+  'uk',
+  'au',
+  'fr',
+  'de',
+  'jp',
+  'it',
+  'in',
+  'es',
+]);
+export type AudiobookMetadataRegion = z.infer<typeof AUDIOBOOK_METADATA_REGION>;
+
+/**
  * The audiobook settings (#404), in the generic settings table under
  * 'audiobooks.*' keys, the way the other module settings are stored.
  */
@@ -3725,6 +3745,8 @@ export const AUDIOBOOK_SETTINGS = z.object({
   subtitleFromFolder: z.boolean(),
   /** The order the metadata sources fold in; the last one wins (#405). */
   metadataPrecedence: AUDIOBOOK_METADATA_PRECEDENCE,
+  /** The store region the metadata provider (#407) looks ASINs up in. */
+  metadataRegion: AUDIOBOOK_METADATA_REGION,
 });
 export type AudiobookSettings = z.infer<typeof AUDIOBOOK_SETTINGS>;
 
@@ -3732,14 +3754,114 @@ export type AudiobookSettings = z.infer<typeof AUDIOBOOK_SETTINGS>;
 export const DEFAULT_AUDIOBOOK_SETTINGS: AudiobookSettings = {
   subtitleFromFolder: false,
   metadataPrecedence: DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE,
+  metadataRegion: 'us',
 };
 
 /** Settings edit request; omitted fields keep their stored value (#404). */
 export const AUDIOBOOK_SETTINGS_REQUEST = z.object({
   subtitleFromFolder: z.boolean().optional(),
   metadataPrecedence: AUDIOBOOK_METADATA_PRECEDENCE.optional(),
+  metadataRegion: AUDIOBOOK_METADATA_REGION.optional(),
 });
 export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST>;
+
+/**
+ * The online metadata provider (M24, issue #407): Audnexus answers the
+ * search that finds the ASIN, over Audible's catalog on its side, and the
+ * book, author and chapter data by ASIN. It is the only source. The
+ * provider interface carries no Audible specifics, so another store source
+ * can land behind it; every description arrives sanitized (#408's
+ * sanitizer decodes the entity codes these sources carry, which is where
+ * the named-entity handling #408 deferred was built).
+ */
+
+/** One credit — an author or a narrator — the provider names (#407). */
+export const AUDIOBOOK_METADATA_CREDIT = z.object({
+  /** Null when the source names no ASIN for the credit. */
+  asin: z.string().nullable(),
+  name: z.string(),
+});
+export type AudiobookMetadataCredit = z.infer<typeof AUDIOBOOK_METADATA_CREDIT>;
+
+/** A series and the book's position in it (#407). */
+export const AUDIOBOOK_METADATA_SERIES = z.object({
+  name: z.string(),
+  /**
+   * The position as a plain number: the sources carry "Book 1" and
+   * "2, Dramatized Adaptation", and a position that is not one number —
+   * a compilation's "1-3" — is null, never guessed.
+   */
+  sequence: z.number().nullable(),
+});
+export type AudiobookMetadataSeries = z.infer<typeof AUDIOBOOK_METADATA_SERIES>;
+
+/** One search hit: enough to pick a book, nothing more (#407). */
+export const AUDIOBOOK_METADATA_SEARCH_HIT = z.object({
+  asin: z.string(),
+  title: z.string(),
+  /** Empty when the source carries no author names — never invented. */
+  authorNames: z.array(z.string()),
+  coverImageUrl: z.string().nullable(),
+  runtimeMinutes: z.number().nullable(),
+  /** ISO-8601 as the source carries it; null when it says nothing. */
+  releaseDate: z.string().nullable(),
+});
+export type AudiobookMetadataSearchHit = z.infer<typeof AUDIOBOOK_METADATA_SEARCH_HIT>;
+
+/** A book by its ASIN (#407): what the matching (#409) fills a book with. */
+export const AUDIOBOOK_BOOK_METADATA = z.object({
+  asin: z.string(),
+  title: z.string(),
+  subtitle: z.string().nullable(),
+  /** Sanitized plain text: the source's full blurb when it carries one. */
+  description: z.string().nullable(),
+  /** In credit order, as the source names them. */
+  authors: z.array(AUDIOBOOK_METADATA_CREDIT),
+  narrators: z.array(AUDIOBOOK_METADATA_CREDIT),
+  publisher: z.string().nullable(),
+  /** ISO-8601 as the source carries it; null when it says nothing. */
+  releaseDate: z.string().nullable(),
+  language: z.string().nullable(),
+  isbn: z.string().nullable(),
+  /** The source's genre categories; empty when it names none. */
+  genres: z.array(z.string()),
+  /** Everything else the source tags the book with, deduped (#407). */
+  tags: z.array(z.string()),
+  /** True "abridged", false "unabridged", null when the source says neither. */
+  abridged: z.boolean().nullable(),
+  explicit: z.boolean().nullable(),
+  runtimeMinutes: z.number().nullable(),
+  /** The primary series first, then the secondary; empty when the book is in none. */
+  series: z.array(AUDIOBOOK_METADATA_SERIES),
+  coverImageUrl: z.string().nullable(),
+});
+export type AudiobookBookMetadata = z.infer<typeof AUDIOBOOK_BOOK_METADATA>;
+
+/** An author the search answers with, by name (#407); details follow the ASIN. */
+export const AUDIOBOOK_AUTHOR_SEARCH_HIT = z.object({
+  asin: z.string(),
+  name: z.string(),
+});
+export type AudiobookAuthorSearchHit = z.infer<typeof AUDIOBOOK_AUTHOR_SEARCH_HIT>;
+
+/** An author by ASIN (#407): the biography and the image. */
+export const AUDIOBOOK_AUTHOR_METADATA = z.object({
+  asin: z.string(),
+  name: z.string(),
+  /** Sanitized plain text; null when the source carries no biography. */
+  biography: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+});
+export type AudiobookAuthorMetadata = z.infer<typeof AUDIOBOOK_AUTHOR_METADATA>;
+
+/** One chapter of a book, at times relative to the whole book (#407). */
+export const AUDIOBOOK_CHAPTER_METADATA = z.object({
+  startMs: z.number(),
+  /** Null when the source gives the chapter no length to end at. */
+  endMs: z.number().nullable(),
+  title: z.string().nullable(),
+});
+export type AudiobookChapterMetadata = z.infer<typeof AUDIOBOOK_CHAPTER_METADATA>;
 
 /**
  * The metadata editing API (M24, issue #408): correcting books by hand.
