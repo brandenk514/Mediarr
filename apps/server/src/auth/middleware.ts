@@ -7,6 +7,11 @@ declare module 'express-serve-static-core' {
   interface Request {
     session?: SessionData;
     /**
+     * The token of the session cookie, when that is what signed the request in.
+     * Absent with an API token: a cookie sent along with one proves nothing.
+     */
+    sessionToken?: string;
+    /**
      * Checks the request's credentials again: null once they no longer count.
      * For answers that go on for a long time, such as a stream (issue #606).
      */
@@ -56,12 +61,12 @@ async function resolveRequestSession(
   cookieToken: string | undefined,
   authorizationHeader: string | undefined,
   resolveBearer?: BearerSessionResolver,
-): Promise<SessionData | null> {
+): Promise<{ session: SessionData; isFromCookie: boolean } | null> {
   const cookieSession = await readSession(store, cookieToken ?? '');
   if (cookieSession) {
     const currentEpoch = await readAuthEpoch(store, cookieSession.userId);
     if (cookieSession.epoch === currentEpoch) {
-      return cookieSession;
+      return { session: cookieSession, isFromCookie: true };
     }
   }
   // Bearer fallback (issue #215): API tokens and MCP agents authenticate
@@ -75,7 +80,7 @@ async function resolveRequestSession(
     if (bearerToken !== null) {
       const bearerSession = await resolveBearer(bearerToken);
       if (bearerSession) {
-        return bearerSession;
+        return { session: bearerSession, isFromCookie: false };
       }
     }
   }
@@ -90,15 +95,16 @@ export const requireAuth: (
   async (req, res, next) => {
     // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
     const cookieToken = req.cookies?.[SESSION_COOKIE];
-    const checkSession = () =>
+    const resolve = () =>
       resolveRequestSession(store, cookieToken, req.get('authorization'), resolveBearer);
-    const session = await checkSession();
-    if (session === null) {
+    const resolved = await resolve();
+    if (resolved === null) {
       res.status(401).json({ error: 'unauthenticated' });
       return;
     }
-    req.session = session;
-    req.checkSession = checkSession;
+    req.session = resolved.session;
+    if (resolved.isFromCookie) req.sessionToken = cookieToken;
+    req.checkSession = async () => (await resolve())?.session ?? null;
     next();
   };
 

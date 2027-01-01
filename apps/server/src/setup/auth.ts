@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { API_PREFIX } from '@mediarr/shared';
 import { authRoutes } from '../auth/routes.js';
 import { requireAuth } from '../auth/middleware.js';
+import { createUnfinishedSignOuts } from '../auth/unfinished-sign-outs.js';
 import { createLoginThrottle, createRedisLoginThrottleStore } from '../lib/login-throttle.js';
 import { createUserStore } from '../users/store.js';
 import { createUserService } from '../users/service.js';
@@ -38,9 +39,11 @@ export function setupAuth(app: Express, deps: AppDeps): Routes {
   // codeql[js/missing-rate-limiting]
   app.use(`${API_PREFIX}/auth/login`, loginThrottle.middleware);
   const userStore = createUserStore(deps.db);
+  const signOuts = createUnfinishedSignOuts(deps.db, deps.logger);
   const userService = createUserService({
     userStore,
     sessionStore: deps.store,
+    signOuts,
     logger: deps.logger,
   });
   app.use(
@@ -48,6 +51,7 @@ export function setupAuth(app: Express, deps: AppDeps): Routes {
     authRoutes({
       db: deps.db,
       store: deps.store,
+      signOuts,
       config: deps.config,
       logger: deps.logger,
       // A successful login clears the username counters and takes its own

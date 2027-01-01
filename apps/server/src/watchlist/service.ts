@@ -15,6 +15,7 @@ import {
 import type { LibraryStatusStore } from '@mediarr/module-discover';
 import type { SessionData, SessionStore } from '../auth/sessions.js';
 import { CodedError } from '../lib/coded-error.js';
+import { evenWithoutRedis } from '../lib/redis.js';
 import { lookUpTitle, typeOf, type TitleProviders } from '../titles/lookup.js';
 import { createShownModules, type ShownModulesDeps } from '../titles/shown-modules.js';
 import type { AddOutcome, WatchlistRow, WatchlistStore } from './store.js';
@@ -108,8 +109,12 @@ export function createWatchlistService(deps: WatchlistServiceDeps): WatchlistSer
     async remove(title, session) {
       const removed = await store.remove(session.userId, title);
       if (removed === null) return { undoId: null };
-      const undoId = randomUUID();
-      await undos.set(undoKey(session.userId, undoId), JSON.stringify(removed), UNDO_TTL_SECONDS);
+      let undoId: string | null = randomUUID();
+      const key = undoKey(session.userId, undoId);
+      // It is removed by now, also when Redis can't keep what Undo needs.
+      await evenWithoutRedis(undos.set(key, JSON.stringify(removed), UNDO_TTL_SECONDS), () => {
+        undoId = null;
+      });
       return { undoId };
     },
 
@@ -118,7 +123,8 @@ export function createWatchlistService(deps: WatchlistServiceDeps): WatchlistSer
       const stored = await undos.get(key);
       if (stored === null) throw new CodedError(404, 'undo_expired');
       checkOutcome(await store.add(session.userId, REMOVED.parse(JSON.parse(stored))));
-      await undos.del(key);
+      // The title is back. Without Redis, what Undo needed goes away later.
+      await evenWithoutRedis(undos.del(key), () => undefined);
     },
   };
 }
