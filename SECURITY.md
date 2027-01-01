@@ -43,8 +43,13 @@ address on their GitHub profile instead, and say that it is a security report.
   run behind a reverse proxy with TLS on a trusted network. The session cookie
   is `Secure` by default; `ALLOW_INSECURE_HTTP=true` turns that off for home
   networks without a certificate, and is off unless someone sets it.
+- **Mediarr serves the media files themselves**, to signed-in users only, and only from the
+  media folders that an admin added. No request names a path: a player gets a session for
+  one title, which nobody else can use, and it ends when the user signs out or loses
+  access. Every path is checked again before a file is opened, links in it included.
 - **Media files and downloads are untrusted input.** The server reads their names, tags
-  and contents, and runs ffprobe and ffmpeg on them. Reports about a file that makes
+  and contents, and runs ffprobe and ffmpeg on them, without a shell, without its
+  environment, and with access to that one file only. Reports about a file that makes
   Mediarr read outside the media folders, run something or stop working are welcome.
 - Request access logs redact the `cookie` and `authorization` headers, so
   session tokens never reach `docker logs` or a log aggregator. Tokens logged
