@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AudioContext } from '../lib/audio';
 import { createAudioPlayer, type AudioList, type AudioPlayer } from '../lib/audio-player';
+import { storedVolume, storeVolume } from '../lib/device-volume';
 import { AudioBar } from './AudioBar';
 import { AudioFull } from './AudioFull';
 
@@ -67,4 +68,15 @@ it('shares its volume with the full player', () => {
   const slider = full.getByRole('slider', { name: 'Volume', hidden: true });
   fireEvent.change(slider, { target: { value: '25' } });
   expect(bar().getByRole('slider', { name: 'Volume' })).toHaveProperty('value', '25');
+});
+
+it('shows and keeps the volume that was chosen in the video player', () => {
+  act(() => storeVolume({ level: 0.2, isMuted: false }));
+  expect(bar().getByRole('slider', { name: 'Volume' })).toHaveProperty('value', '20');
+  fireEvent.click(bar().getByRole('button', { name: 'Mute' }));
+  fireEvent.click(bar().getByRole('button', { name: 'Unmute' }));
+  expect(storedVolume()).toEqual({ level: 0.2, isMuted: false });
+
+  act(() => storeVolume({ level: 0.2, isMuted: true }));
+  expect(bar().getByRole('button', { name: 'Unmute' })).toBeTruthy();
 });

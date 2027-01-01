@@ -1,4 +1,4 @@
-import { storedVolume, storeVolume, type Volume } from './device-volume';
+import { onVolumeStored, storedVolume, storeVolume, type Volume } from './device-volume';
 import { errorCode } from './error-text';
 import { ApiError } from './api';
 import { UnplayableError } from './unplayable-error';
@@ -212,7 +212,7 @@ export function createAudioPlayer(): AudioPlayer {
     }
   }
 
-  /** The video player may have changed it. */
+  /** The video player or another tab may have changed it. */
   function takeStoredVolume(): void {
     state = { ...state, volume: storedVolume() };
     applyVolume();
@@ -397,6 +397,12 @@ export function createAudioPlayer(): AudioPlayer {
   }
 
   applyVolume();
+  // The bar stays while a video plays, so it has to follow. There is one player
+  // for as long as the page is open, so this never ends.
+  onVolumeStored(() => {
+    takeStoredVolume();
+    change({});
+  });
 
   return {
     getState: () => state,
@@ -455,11 +461,7 @@ export function createAudioPlayer(): AudioPlayer {
       checkAhead();
       change({});
     },
-    setVolume(volume) {
-      change({ volume });
-      applyVolume();
-      storeVolume(volume);
-    },
+    setVolume: storeVolume,
     stop() {
       unload(now);
       unload(ahead);
