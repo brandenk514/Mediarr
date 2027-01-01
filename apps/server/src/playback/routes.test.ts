@@ -383,6 +383,30 @@ describe('a check that gets no answer for a moment', () => {
     expect(await isOpen()).toBe(true);
     res.destroy();
   });
+
+  it('asks once more when the time is up', async () => {
+    await truncate(film, LARGE);
+    const { cookie } = await signIn();
+    const res = await paused((await start(cookie)).streamUrl, cookie);
+    const { get } = store;
+    let skippedMs = 0;
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + skippedMs);
+    try {
+      store.get = async () => {
+        // It fails, and is back before the next round, which comes after the limit.
+        store.get = get;
+        setTimeout(() => (skippedMs = 1_000), 0);
+        throw new Error('no answer');
+      };
+      await vi.waitFor(() => expect(skippedMs).toBe(1_000));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await isOpen()).toBe(true);
+    } finally {
+      clock.mockRestore();
+      res.destroy();
+    }
+  });
 });
 
 describe('what stays behind', () => {

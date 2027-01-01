@@ -83,6 +83,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function login(username: string, password: string): Promise<void> {
     await api.login({ username, password });
+    // A check that is still under way was sent without the new session.
+    await queryClient.cancelQueries({ queryKey: ['me'] });
     await queryClient.invalidateQueries({ queryKey: ['me'] });
     // invalidateQueries does not report how the check went.
     const session = queryClient.getQueryState(['me']);

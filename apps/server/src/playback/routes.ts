@@ -63,21 +63,26 @@ export function playbackRoutes(deps: PlaybackRouteDeps): Router {
     }
     let isChecking = false;
     let waitingSince: number | null = null;
-    const timer = setInterval(() => {
-      waitingSince ??= performance.now();
-      if (performance.now() - waitingSince >= recheckTimeoutMs) {
+    function stopIfTimeIsUp(): void {
+      if (waitingSince !== null && performance.now() - waitingSince >= recheckTimeoutMs) {
         stream.stop();
+      }
+    }
+    const timer = setInterval(() => {
+      if (isChecking) {
+        stopIfTimeIsUp();
         return;
       }
-      if (isChecking) return;
       isChecking = true;
+      waitingSince ??= performance.now();
       mayGoOn()
         .then((allowed) => {
           waitingSince = null;
           if (!allowed) stream.stop();
         })
-        // No answer: the next round asks again, until the time is up.
-        .catch(() => undefined)
+        // No answer: the next round asks again. Once the time is up it does so
+        // one last time, because Redis may be back since the round before.
+        .catch(stopIfTimeIsUp)
         .finally(() => {
           isChecking = false;
         });

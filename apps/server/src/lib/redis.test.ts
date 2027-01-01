@@ -14,7 +14,7 @@ import { requireAuth } from '../auth/middleware.js';
 import { createRedisSessionStore, createSession } from '../auth/sessions.js';
 import { healthRoutes } from '../routes/health.js';
 import { setupErrors } from '../setup/errors.js';
-import { createRequestRedisClient } from './redis.js';
+import { createRedisClient, createRequestRedis, RedisTimeoutError } from './redis.js';
 
 const TIMEOUT_MS = 200;
 
@@ -97,7 +97,7 @@ let cookie: string;
 
 beforeEach(async () => {
   standIn = new StandInRedis();
-  redis = createRequestRedisClient(await standIn.start(), TIMEOUT_MS);
+  redis = createRequestRedis(createRedisClient(await standIn.start()), TIMEOUT_MS);
   redis.on('error', () => undefined);
   const store = createRedisSessionStore(redis);
   const { token } = await createSession(store, {
@@ -156,10 +156,20 @@ it.each([
   expect(await get('/health')).toMatchObject({ status: 200, body: { status: 'ok' } });
 });
 
-it('still runs a command that timed out, once Redis is back', async () => {
+it.each([
+  { how: 'at once', isSlow: false },
+  // Longer than the limit, which must not count for connecting again.
+  { how: 'but slow to answer', isSlow: true },
+])('still runs a command that timed out, once Redis is back $how', async ({ isSlow }) => {
   await standIn.stop();
-  await expect(redis.set('auth-epoch:u1', '1')).rejects.toThrow();
+  await once(redis, 'close');
+  await expect(redis.set('auth-epoch:u1', '1')).rejects.toThrow(RedisTimeoutError);
+  if (isSlow) standIn.freeze();
   await standIn.start();
+  if (isSlow) {
+    await new Promise((resolve) => setTimeout(resolve, 8 * TIMEOUT_MS));
+    standIn.thaw();
+  }
   await expect
     .poll(() => redis.get('auth-epoch:u1').catch(() => null), { timeout: 4_000 })
     .toBe('1');

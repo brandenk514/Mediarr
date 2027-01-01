@@ -41,6 +41,7 @@ export function setupAuth(app: Express, deps: AppDeps): Routes {
   const userService = createUserService({
     userStore,
     sessionStore: deps.store,
+    logger: deps.logger,
   });
   app.use(
     `${API_PREFIX}/auth`,
@@ -76,7 +77,6 @@ export function setupAuth(app: Express, deps: AppDeps): Routes {
     '/users',
     userRoutes({
       service: userService,
-      sessionStore: deps.store,
       throttle: loginThrottle,
       logger: deps.logger,
     }),

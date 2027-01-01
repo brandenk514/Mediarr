@@ -1,6 +1,6 @@
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { Logger } from '../lib/logger.js';
-import { isRedisTimeout } from '../lib/redis.js';
+import { RedisTimeoutError } from '../lib/redis.js';
 
 /** The answers when no route matched or one failed. Must come last. */
 export function setupErrors(app: Express, logger: Logger): void {
@@ -9,7 +9,7 @@ export function setupErrors(app: Express, logger: Logger): void {
   });
 
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
-    if (isRedisTimeout(error)) {
+    if (error instanceof RedisTimeoutError) {
       logger.warn('Redis does not answer, so a request failed');
       // Not a 401: the sessions are still there, they only can't be read.
       if (!res.headersSent) res.status(503).json({ error: 'redis_unavailable' });
