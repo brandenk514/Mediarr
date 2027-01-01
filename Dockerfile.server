@@ -73,11 +73,21 @@ RUN chmod -R a+rX /app
 # volume seeded from it inherits that ownership; the folder for covers (#644)
 # likewise. ca-certificates is for the TLS
 # connection to a Postgres elsewhere (`sslrootcert`); the client only recommends it.
+#
+# The VA drivers and libmfx-gen convert videos with AMD and Intel chips (#627),
+# which are only in PCs. Intel's driver is Debian's `non-free` one: the free one
+# cannot write H.264 on chips before the 11th generation without extra firmware.
 COPY --chmod=644 docker/apt.postgresql.org.asc /etc/apt/keyrings/
 RUN echo 'deb [signed-by=/etc/apt/keyrings/apt.postgresql.org.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main' \
     > /etc/apt/sources.list.d/pgdg.list \
+  && gpu_drivers='' \
+  && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+    sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && gpu_drivers='mesa-va-drivers intel-media-va-driver-non-free libmfx-gen1.2'; \
+  fi \
   && apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates ffmpeg postgresql-client-18 \
+  && if [ -n "$gpu_drivers" ]; then apt-get install -y --no-install-recommends $gpu_drivers; fi \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/backups/mediarr /var/lib/mediarr/artwork \
   && chown node:node /var/backups/mediarr /var/lib/mediarr/artwork \

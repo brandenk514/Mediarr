@@ -1,7 +1,7 @@
 /** Runs the real ffmpeg on generated files. CI installs it; elsewhere this is skipped without it. */
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readlinkSync } from 'node:fs';
-import { chmod, mkdtemp, open, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import {
   type ConversionLimits,
   type Conversions,
 } from './conversions.js';
-import { hardwareFailure } from './hardware.js';
+import { findCard, hardwareFailure, type CardFolders } from './hardware.js';
 import type { ConversionPlan } from './plan.js';
 import { pgsSubtitles } from './test-subtitles.js';
 
@@ -97,7 +97,11 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-function create(limits: Partial<ConversionLimits> = {}, command?: string): Conversions {
+function create(
+  limits: Partial<ConversionLimits> = {},
+  command?: string,
+  cards?: CardFolders,
+): Conversions {
   const conversions = createConversions({
     folder,
     access: {
@@ -110,6 +114,7 @@ function create(limits: Partial<ConversionLimits> = {}, command?: string): Conve
     settings: { get: async () => settings },
     logger: { warn: vi.fn() },
     command,
+    cards,
     limits: { reservedBytes: 0, leastBytes: 0, pollMs: 20, ...limits },
   });
   all.push(conversions);
@@ -399,13 +404,17 @@ describe.runIf(hasFfmpeg)('createConversions', { timeout: 30_000 }, () => {
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 const args = process.argv.slice(2);
-const at = args.indexOf('h264_nvenc');
+const at = args.findIndex((arg) => /^h264_(nvenc|qsv|vaapi)$/.test(arg));
 appendFileSync(${JSON.stringify(`${path}.log`)}, at < 0 ? 'processor\\n' : 'card\\n');
 if (at >= 0) {
   ${answer}
   if (args.includes('-hwaccel')) args.splice(args.indexOf('-hwaccel'), 2);
-  args.splice(args.indexOf('-preset'), args.indexOf('-maxrate') - args.indexOf('-preset'), '-preset', 'ultrafast');
-  args[args.indexOf('h264_nvenc')] = 'libx264';
+  const encoder = args.findIndex((arg) => /^h264_(nvenc|qsv|vaapi)$/.test(arg));
+  args.splice(encoder, args.indexOf('-maxrate') - encoder, 'libx264', '-preset', 'ultrafast');
+  for (const option of ['-hwaccel_device', '-init_hw_device', '-init_hw_device', '-filter_hw_device']) {
+    if (args.includes(option)) args.splice(args.indexOf(option), 2);
+  }
+  for (const [index, arg] of args.entries()) args[index] = arg.replace('format=nv12,hwupload', 'format=yuv420p');
 }
 const { status } = spawnSync('ffmpeg', args, { stdio: [0, 1, 2, 3] });
 process.exit(status ?? 1);
@@ -520,6 +529,10 @@ process.exit(status ?? 1);
       ['OpenEncodeSessionEx failed: incompatible client key (21): (no details)', 'busy'],
       ['OpenEncodeSessionEx failed: unsupported device (2): (no details)', 'card_cannot_encode'],
       ['dl_fn->cuda_dl->cuInit(0) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected', 'no_card'],
+      ['Failed to initialise VAAPI connection: -1 (unknown libva error).', 'no_driver'],
+      ['No VA display found for device /dev/dri/renderD128.', 'no_driver'],
+      ['No usable encoding entrypoint found for profile VAProfileH264High (7).', 'card_cannot_encode'],
+      ['Error creating a MFX session: -9.', 'card_cannot_encode'],
       ['Something new', 'failed'],
     ])('knows what it means: %s', (message, reason) => {
       expect(hardwareFailure(`[h264_nvenc @ 0x55] ${message}`) ?? 'failed').toBe(reason);
@@ -542,6 +555,58 @@ process.exit(status ?? 1);
       const half = await withCard("console.error('[h264 @ 0x55] Cannot load libnvcuvid.so.1');");
       await expect(create({}, half).testHardware('nvidia')).resolves.toEqual({
         ...{ ok: false, reason: 'no_video_capability' },
+      });
+    });
+
+    /** A computer with these cards, such as `{ renderD128: '0x8086' }`. */
+    async function withCards(makers: Record<string, string>): Promise<CardFolders> {
+      const folders = { devices: join(folder, 'dri'), about: join(folder, 'drm') };
+      await mkdir(folders.devices, { recursive: true });
+      for (const [name, maker] of Object.entries(makers)) {
+        await writeFile(join(folders.devices, name), '');
+        await mkdir(join(folders.about, name, 'device'), { recursive: true });
+        await writeFile(join(folders.about, name, 'device/vendor'), `${maker}\n`);
+      }
+      return folders;
+    }
+
+    it('finds the card of the right maker', async () => {
+      const cards = await withCards({
+        ...{ card0: '0x8086', renderD128: '0x10de', renderD129: '0x8086', renderD130: '0x1002' },
+      });
+      const device = async (hardware: 'quick_sync' | 'vaapi' | 'nvidia', from = cards) =>
+        (await findCard(hardware, from)).device;
+      await expect(device('quick_sync')).resolves.toBe(join(cards.devices, 'renderD129'));
+      await expect(device('vaapi')).resolves.toBe(join(cards.devices, 'renderD130'));
+      await expect(device('nvidia')).resolves.toBeNull();
+      await expect(device('vaapi', { ...cards, about: '/nowhere' })).resolves.toBe(
+        join(cards.devices, 'renderD128'),
+      );
+      await expect(device('vaapi', { ...cards, devices: '/nowhere' })).rejects.toMatchObject({
+        code: 'no_access',
+      });
+      await rm(folder, { recursive: true });
+      const nvidia = await withCards({ renderD128: '0x10de' });
+      await expect(device('vaapi', nvidia)).rejects.toMatchObject({ code: 'no_card' });
+    });
+
+    it.each(['quick_sync', 'vaapi'] as const)('converts with %s, also with subtitles', async (kind) => {
+      settings.hardware = kind;
+      const cards = await withCards({ renderD128: '0x8086' });
+      const command = await withCard('');
+      const conversions = create({}, command, cards);
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      const drawn = await conversions.start(await request('pictures.mkv', 720, 1_000));
+      expect((await delivered(drawn)).video).toMatchObject({ width: 1280, height: 534 });
+      expect(await usedBy(command)).toEqual(['card', 'card']);
+    });
+
+    it('leaves it to the processor when the card is not there', async () => {
+      settings.hardware = 'vaapi';
+      const conversions = create({}, undefined, { devices: '/nowhere', about: '/nowhere' });
+      await whole(await conversions.start(await request('dolby.mkv', 180)));
+      expect(conversions.hardwareStatus().lastFallback).toMatchObject({
+        ...{ hardware: 'vaapi', reason: 'no_access', count: 1 },
       });
     });
 

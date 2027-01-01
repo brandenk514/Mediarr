@@ -128,10 +128,20 @@ function ConversionForm({ saved }: { saved: PlaybackSettings }) {
   );
 }
 
-function hardwareFailureText(t: TFunction, reason: HardwareFailure): string {
+function hardwareFailureText(
+  t: TFunction,
+  hardware: ConversionHardware,
+  reason: HardwareFailure,
+): string {
   switch (reason) {
     case 'no_access':
-      return t('settings.general.conversion.hardware.failed.noAccess');
+      return hardware === HARDWARE.nvidia
+        ? t('settings.general.conversion.hardware.failed.noAccess')
+        : t('settings.general.conversion.hardware.failed.noAccessDri');
+    case 'no_permission':
+      return t('settings.general.conversion.hardware.failed.noPermission');
+    case 'no_driver':
+      return t('settings.general.conversion.hardware.failed.noDriver');
     case 'no_video_capability':
       return t('settings.general.conversion.hardware.failed.noVideo');
     case 'driver_too_old':
@@ -171,7 +181,7 @@ function HardwareField({
 
   function resultText(): string | null {
     if (test.data === undefined) return null;
-    if (!test.data.ok) return hardwareFailureText(t, test.data.reason);
+    if (!test.data.ok) return hardwareFailureText(t, value, test.data.reason);
     const { speed, cpuSpeed } = test.data;
     return cpuSpeed === null
       ? t('settings.general.conversion.hardware.works', { speed: number.format(speed) })
@@ -202,6 +212,10 @@ function HardwareField({
           <option value={HARDWARE.nvidia}>
             {t('settings.general.conversion.hardware.nvidia')}
           </option>
+          <option value={HARDWARE.quick_sync}>
+            {t('settings.general.conversion.hardware.quickSync')}
+          </option>
+          <option value={HARDWARE.vaapi}>{t('settings.general.conversion.hardware.vaapi')}</option>
         </SelectField>
         {value !== HARDWARE.none && (
           <Button
@@ -240,7 +254,7 @@ function HardwareField({
               dateStyle: 'medium',
               timeStyle: 'short',
             }),
-            reason: hardwareFailureText(t, fallback.reason),
+            reason: hardwareFailureText(t, fallback.hardware, fallback.reason),
           })}
         </p>
       )}

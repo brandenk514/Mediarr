@@ -151,11 +151,11 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   one position on; a viewer who goes elsewhere gets a new session with `replaces`.
   A session's time is therefore `conversion.startMs` plus that of the `<video>`.
   Its folder is made in `index.ts`, not in `createApp`, so that tests make none.
-  With a graphics card (#610), only reading and writing the picture changes:
-  `DECODER` and `ENCODER` in `ffmpeg-args.ts`. When it fails before the first
-  segment, `conversions.ts` starts again without it. `playback/hardware.ts` knows
-  what the driver's messages mean and has the test for admins. A new kind of card
-  needs an entry in `CONVERSION_HARDWARE`, in those two lists, and its messages.
+  With a graphics card (#610, #627), only reading and writing the picture changes:
+  `DEVICE`, `DECODER`, `ENCODER` and `FOR_ENCODER` in `ffmpeg-args.ts`. When it fails before the first
+  segment, `conversions.ts` starts again without it. `playback/hardware.ts` finds
+  the card, knows what the drivers' messages mean and has the test for admins. A new kind of card
+  needs an entry in `CONVERSION_HARDWARE`, in those lists, and its messages.
 - **Subtitles and audio tracks (#611)**: `playback/tracks.ts` says which ones a
   title has and which to play, by what the user picked or `playback/preferences.ts`
   remembers. Text goes to the player a piece at a time, always as plain text;

@@ -19,7 +19,15 @@ import {
   PLAYLIST_FILE,
   segmentFile,
 } from './ffmpeg-args.js';
-import { cannotReadVideo, hardwareFailure, testHardware, type Card } from './hardware.js';
+import {
+  cannotReadVideo,
+  CardError,
+  findCard,
+  hardwareFailure,
+  testHardware,
+  type Card,
+  type CardFolders,
+} from './hardware.js';
 import type { ConversionPlan } from './plan.js';
 import type { SendableFile } from './send-file.js';
 
@@ -89,6 +97,8 @@ export interface ConversionsDeps {
   logger: Pick<Logger, 'warn'>;
   command?: string;
   limits?: Partial<ConversionLimits>;
+  /** Where the graphics cards are; for tests. */
+  cards?: CardFolders;
 }
 
 export interface ConversionLimits {
@@ -195,6 +205,7 @@ export function createConversions({
   logger,
   command = 'ffmpeg',
   limits: limitOverrides = {},
+  cards,
 }: ConversionsDeps): Conversions {
   const limits = { ...LIMITS, ...limitOverrides };
   const running = new Set<Running>();
@@ -208,18 +219,28 @@ export function createConversions({
   const withoutAv1 = new Set<Card['hardware']>();
   const versionOf = ({ path, modifiedAt }: ConversionRequest) => `${modifiedAt.getTime()} ${path}`;
 
-  function cardFor(request: ConversionRequest, wanted: PlaybackSettings['hardware']): Card | null {
+  async function cardFor(
+    request: ConversionRequest,
+    wanted: PlaybackSettings['hardware'],
+  ): Promise<Card | null> {
     const { picture } = request.plan;
     if (wanted === 'none' || (picture?.height ?? null) === null) return null;
     if (unfit.has(versionOf(request))) return null;
-    return { hardware: wanted, reads: !(picture!.track.codec === 'av1' && withoutAv1.has(wanted)) };
+    try {
+      const card = await findCard(wanted, cards);
+      return { ...card, reads: !(picture!.track.codec === 'av1' && withoutAv1.has(wanted)) };
+    } catch (error) {
+      if (!(error instanceof CardError)) throw error;
+      noteFallback(wanted, error.code);
+      return null;
+    }
   }
 
   /** For admins: the viewer only notices that it is slower. */
-  function noteFallback(reason: HardwareFailure): void {
+  function noteFallback(hardware: Card['hardware'], reason: HardwareFailure): void {
     const count = (lastFallback?.count ?? 0) + 1;
-    lastFallback = { at: new Date().toISOString(), reason, count };
-    logger.warn({ reason }, 'The graphics card did not convert a video, so the processor does');
+    lastFallback = { at: new Date().toISOString(), hardware, reason, count };
+    logger.warn({ hardware, reason }, 'The graphics card did not convert a video, so the processor does');
   }
 
   async function attempt(
@@ -426,10 +447,10 @@ export function createConversions({
         // The player has parts of it. When it asks anew, the processor does the rest.
         if (unfit.size >= REMEMBERED_FILES) unfit.clear();
         unfit.add(versionOf(request));
-        noteFallback(reason);
+        noteFallback(card.hardware, reason);
         return false;
       } else {
-        noteFallback(reason);
+        noteFallback(card.hardware, reason);
       }
       current = await startAgain(canStillWrite ? { ...card, reads: false } : null);
       if (!isStopped) {
@@ -563,7 +584,7 @@ export function createConversions({
             throw new ConversionError('conversion_folder');
           });
         await makeFolder();
-        const started = await attempt(request, seekMs, own, cardFor(request, wanted));
+        const started = await attempt(request, seekMs, own, await cardFor(request, wanted));
         return follow(request, startMs, entry, started, own, async (next) => {
           // ffmpeg does not write over what the one before has left.
           await rm(own, { recursive: true, force: true });
@@ -583,7 +604,7 @@ export function createConversions({
       if (isTesting) return null;
       isTesting = true;
       try {
-        return await testHardware(hardware, { folder, command });
+        return await testHardware(hardware, { folder, command, cards });
       } finally {
         isTesting = false;
       }

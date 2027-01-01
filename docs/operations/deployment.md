@@ -283,23 +283,37 @@ in the server container that its `node` user (UID 1000) can write to.
 To build from source instead of pulling published images:
 `docker compose up -d --build`.
 
-### Converting with an NVIDIA card
+### Converting with a graphics card
 
 ::: warning Untested
-Mediarr has not been tried on a real card yet. The setting is off by default, and the
+Mediarr has not been tried on a real NVIDIA, AMD or Intel chip yet. The setting is off by default, and the
 processor takes over when the card fails.
 :::
 
-A card can read and write the video instead of the processor. To turn it on:
+A graphics card, or the graphics part of a processor, can read and write the video
+instead of the processor cores. First give it to the server container.
+
+**NVIDIA:**
 
 1. Install the NVIDIA driver on the host, and the
    [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 2. Remove the `#` in front of the `deploy` lines of the `server` service in
    `compose.yml`, and run `docker compose up -d`. The `video` capability in them is what
-   makes converting possible. The container needs no root user and no `privileged`.
-3. In **Settings → General → Playing videos**, choose the card and press **Test the
-   card**. The test converts a short clip, compares the speed with that of the processor,
-   and otherwise says what is missing. Then save.
+   makes converting possible.
+
+**AMD and Intel**, on PCs only, since the image for ARM has no drivers for them:
+
+1. On the host, run `stat -c %g /dev/dri/renderD128`. It prints the number of the group
+   that may use the card. Without that file, the host has no driver for it.
+2. Remove the `#` in front of the `devices` and `group_add` lines of the `server`
+   service in `compose.yml`, put that number in, and run `docker compose up -d`.
+
+None of them needs a root user or `privileged`. Then turn it on:
+
+1. In **Settings → General → Playing videos**, choose the card:
+   **NVIDIA**, **Intel, 11th generation or newer**, or **AMD or older Intel**.
+2. Press **Test the card**. The test converts a short clip, compares the speed with that
+   of the processor, and otherwise says what is missing. Then save.
 
 The processor still scales the picture, turns HDR into normal colors and draws
 subtitles, so it is not idle. Formats that the card cannot read are left to it as well.
