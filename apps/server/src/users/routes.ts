@@ -3,23 +3,16 @@ import { z } from 'zod';
 import {
   CHANGE_ROLE_REQUEST,
   CREATE_USER_REQUEST,
-  SESSION_COOKIE,
   SET_USER_PASSWORD_REQUEST,
   type UserDto,
 } from '@mediarr/shared';
-import {
-  readAuthEpoch,
-  restampSession,
-  type SessionStore,
-} from '../auth/sessions.js';
 import type { Logger } from '../lib/logger.js';
 import { confirmingUser, type LoginThrottle } from '../lib/login-throttle.js';
+import { evenWithoutRedis } from '../lib/redis.js';
 import { UserError, type UserService } from './service.js';
 
 export interface UserRouteDeps {
   service: UserService;
-  /** Needed to re-stamp the acting admin's own session after a self role change. */
-  sessionStore: SessionStore;
   /** Limits guesses at the acting admin's password (issue #599). */
   throttle: Pick<LoginThrottle, 'allowConfirmation' | 'recordConfirmation' | 'clearUser'>;
   logger: Logger;
@@ -73,22 +66,11 @@ export function userRoutes(deps: UserRouteDeps): Router {
         res.status(400).json({ error: 'invalid_request' });
         return;
       }
-      const updated = await deps.service.changeRole(params.data.id, parsed.data);
-      // The epoch bump invalidated the acting admin's own session when they
-      // changed their own role; re-stamp it so they stay signed in. The
-      // guard reads the service-returned row, not the request param, so no
-      // user-controlled value decides whether the session is rewritten
-      // (issue #53 review finding, CodeQL #18).
-      const session = req.session;
-      if (session && session.userId === updated.id) {
-        // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
-        const token = req.cookies?.[SESSION_COOKIE];
-        if (typeof token === 'string' && token.length > 0) {
-          const epoch = await readAuthEpoch(deps.sessionStore, session.userId);
-          await restampSession(deps.sessionStore, token, { ...session, role: parsed.data.role }, epoch);
-        }
-      }
-      res.json(updated);
+      // An admin who changes their own role stays signed in on this device.
+      // With an API token there is no such device, whatever cookie came along.
+      const { session, sessionToken: token } = req;
+      const acting = session && token !== undefined ? { token, session } : undefined;
+      res.json(await deps.service.changeRole(params.data.id, parsed.data, acting));
     } catch (error) {
       respondError(res, next, error);
     }
@@ -123,10 +105,16 @@ export function userRoutes(deps: UserRouteDeps): Router {
         throw error;
       }
       // Only after the admin's password proved right: anything else has to
-      // leave the attempt counted.
-      await deps.throttle.recordConfirmation(who);
-      // They may have locked themselves out guessing at the forgotten one.
-      await deps.throttle.clearUser(target);
+      // leave the attempt counted. Without Redis the counters run out by
+      // themselves: the password is set all the same.
+      await evenWithoutRedis(
+        Promise.all([
+          deps.throttle.recordConfirmation(who),
+          // They may have locked themselves out guessing at the forgotten one.
+          deps.throttle.clearUser(target),
+        ]),
+        () => deps.logger.warn(event, 'Redis does not answer: failed sign-ins stay counted'),
+      );
       deps.logger.info(event, 'Admin set another user’s password');
       res.status(204).end();
     } catch (error) {

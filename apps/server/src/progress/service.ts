@@ -20,6 +20,7 @@ import {
   type RootFolderModule,
 } from '@mediarr/shared';
 import type { SessionData, SessionStore } from '../auth/sessions.js';
+import { evenWithoutRedis } from '../lib/redis.js';
 import type { ModuleVisibilityStore } from '../modules/visibility.js';
 import type { ModuleAccess } from '../playback/service.js';
 import type { TitleStore } from '../titles/store.js';
@@ -244,7 +245,8 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       const stored = await undos.get(key);
       if (stored === null) throw new ProgressError(404, 'undo_expired');
       await store.undo(session.userId, STORED_CHANGE.parse(JSON.parse(stored)));
-      await undos.del(key);
+      // It is undone. Without Redis, what Undo needed goes away later.
+      await evenWithoutRedis(undos.del(key), () => undefined);
     },
 
     async title(type, id, session) {

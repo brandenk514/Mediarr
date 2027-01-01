@@ -1,8 +1,9 @@
 import bcrypt from 'bcryptjs';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionData, SessionStore } from '../auth/sessions.js';
 import { DEFAULT_AUTH_EPOCH } from '../auth/sessions.js';
 import { createUserService, UserError } from './service.js';
+import { RedisTimeoutError } from '../lib/redis.js';
 import type { UserRow, UserStore } from './store.js';
 
 const OLD_PASSWORD = 'correct-old-password';
@@ -104,9 +105,13 @@ async function expectError(promise: Promise<unknown>, status: number, code: stri
   expect(userError.code).toBe(code);
 }
 
+const signOuts = { addUser: vi.fn(async (_userId: string, _epoch: string) => undefined) };
+beforeEach(() => void signOuts.addUser.mockClear());
+
 describe('createUserService', () => {
   it('lists users as DTOs without hashes', async () => {
     const service = createUserService({
+      signOuts,
       userStore: createFakeUserStore([userRow('user-1', 'admin', 'admin')]),
       sessionStore: createFakeSessionStore(),
     });
@@ -123,7 +128,7 @@ describe('createUserService', () => {
 
   it('creates users with a hashed password', async () => {
     const userStore = createFakeUserStore();
-    const service = createUserService({ userStore, sessionStore: createFakeSessionStore() });
+    const service = createUserService({ userStore, sessionStore: createFakeSessionStore(), signOuts });
     const created = await service.create({ username: 'viewer', password: 'a-strong-password', role: 'user' });
     expect(created).toMatchObject({ username: 'viewer', role: 'user' });
     const stored = userStore.rows.find((row) => row.username === 'viewer');
@@ -133,6 +138,7 @@ describe('createUserService', () => {
 
   it('rejects duplicate usernames with 409 username_conflict', async () => {
     const service = createUserService({
+      signOuts,
       userStore: createFakeUserStore([userRow('user-1', 'admin', 'admin')]),
       sessionStore: createFakeSessionStore(),
     });
@@ -149,7 +155,7 @@ describe('createUserService', () => {
       userRow('user-2', 'viewer', 'user'),
     ]);
     const sessionStore = createFakeSessionStore();
-    const service = createUserService({ userStore, sessionStore });
+    const service = createUserService({ userStore, sessionStore, signOuts });
 
     const updated = await service.changeRole('user-2', { role: 'admin' });
     expect(updated).toMatchObject({ id: 'user-2', role: 'admin' });
@@ -160,6 +166,7 @@ describe('createUserService', () => {
 
   it('refuses to demote or delete the last admin', async () => {
     const service = createUserService({
+      signOuts,
       userStore: createFakeUserStore([
         userRow('user-1', 'admin', 'admin'),
         userRow('user-2', 'viewer', 'user'),
@@ -176,7 +183,7 @@ describe('createUserService', () => {
       userRow('user-2', 'viewer', 'user'),
     ]);
     const sessionStore = createFakeSessionStore();
-    const service = createUserService({ userStore, sessionStore });
+    const service = createUserService({ userStore, sessionStore, signOuts });
 
     await service.remove('user-2', 'user-1');
     expect(userStore.rows.some((row) => row.id === 'user-2')).toBe(false);
@@ -185,6 +192,7 @@ describe('createUserService', () => {
 
   it('guards self-delete and unknown ids', async () => {
     const service = createUserService({
+      signOuts,
       userStore: createFakeUserStore([
         userRow('user-1', 'admin', 'admin'),
         userRow('user-2', 'other-admin', 'admin'),
@@ -205,7 +213,7 @@ describe('createUserService', () => {
         { ...userRow('user-2', 'viewer', 'user'), passwordHash: 'untouched' },
       ]);
       const sessionStore = createFakeSessionStore();
-      return { userStore, sessionStore, service: createUserService({ userStore, sessionStore }) };
+      return { userStore, sessionStore, service: createUserService({ userStore, sessionStore, signOuts }) };
     }
 
     it('stores the new password and ends that user’s sessions only', async () => {
@@ -257,7 +265,7 @@ describe('createUserService', () => {
         'session:token-1',
         JSON.stringify({ ...session, epoch: DEFAULT_AUTH_EPOCH }),
       );
-      const service = createUserService({ userStore, sessionStore });
+      const service = createUserService({ userStore, sessionStore, signOuts });
       return { userStore, sessionStore, service };
     }
 
@@ -293,6 +301,84 @@ describe('createUserService', () => {
       expect(restamped).toMatchObject({ userId: 'user-1', epoch });
       // ...and the re-stamp refreshes the session TTL like a fresh login.
       expect(sessionStore.ttls.get('session:token-1')).toBeGreaterThan(0);
+    });
+  });
+
+  // Each write arrives once Redis is back, but its caller hears of a timeout (#751).
+  describe('while Redis does not answer', () => {
+    const acting: SessionData = {
+      userId: 'user-1',
+      username: 'admin',
+      role: 'admin',
+      epoch: DEFAULT_AUTH_EPOCH,
+      createdAt: '2026-12-10T00:00:00Z',
+    };
+
+    function seeded() {
+      const userStore = createFakeUserStore([
+        userRow('user-1', 'admin', 'admin'),
+        userRow('user-2', 'second-admin', 'admin'),
+      ]);
+      const sessionStore = createFakeSessionStore();
+      const write = sessionStore.set;
+      const late: (() => Promise<void>)[] = [];
+      sessionStore.set = async (...args) => {
+        late.push(() => write(...args));
+        throw new RedisTimeoutError();
+      };
+      const logger = { warn: vi.fn() };
+      const service = createUserService({ userStore, sessionStore, signOuts, logger });
+      const comeBack = async () => {
+        for (const run of late) await run();
+      };
+      return { userStore, sessionStore, service, logger, comeBack };
+    }
+
+    it('changes the own password and keeps this device signed in', async () => {
+      const { userStore, sessionStore, service, logger, comeBack } = seeded();
+      await service.changeOwnPassword('user-1', 'token-1', acting, {
+        currentPassword: OLD_PASSWORD,
+        newPassword: 'a-new-strong-password',
+      });
+      expect(userStore.rows[0]?.passwordHash).not.toBe(OLD_HASH);
+      expect(logger.warn).toHaveBeenCalledOnce();
+
+      await comeBack();
+      const epoch = sessionStore.data.get('auth-epoch:user-1');
+      expect(epoch).toMatch(/^\d+$/);
+      // For a restart before Redis is back, which loses what waits for it.
+      expect(signOuts.addUser.mock.calls).toEqual([['user-1', epoch]]);
+      expect(JSON.parse(sessionStore.data.get('session:token-1') ?? '{}')).toMatchObject({ epoch });
+    });
+
+    it('changes the own role and keeps this device signed in with it', async () => {
+      const { sessionStore, service, comeBack } = seeded();
+      await service.changeRole('user-1', { role: 'user' }, { token: 'token-1', session: acting });
+      await comeBack();
+      expect(JSON.parse(sessionStore.data.get('session:token-1') ?? '{}')).toMatchObject({
+        role: 'user',
+        epoch: sessionStore.data.get('auth-epoch:user-1'),
+      });
+    });
+
+    it('deletes a user, whose sessions end later', async () => {
+      const { userStore, sessionStore, service, comeBack } = seeded();
+      await service.remove('user-2', 'user-1');
+      expect(userStore.rows).toHaveLength(1);
+      await comeBack();
+      expect([...sessionStore.data.keys()]).toEqual(['auth-epoch:user-2']);
+    });
+
+    it('does not claim a sign-out that could not be kept either', async () => {
+      const { service } = seeded();
+      signOuts.addUser.mockRejectedValueOnce(new Error('no database'));
+      await expect(service.remove('user-2', 'user-1')).rejects.toThrow('no database');
+    });
+
+    it('still reports any other failure', async () => {
+      const { sessionStore, service } = seeded();
+      sessionStore.set = async () => Promise.reject(new Error('READONLY'));
+      await expect(service.remove('user-2', 'user-1')).rejects.toThrow('READONLY');
     });
   });
 });

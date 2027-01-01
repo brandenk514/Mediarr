@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import bcrypt from 'bcryptjs';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
@@ -17,11 +18,13 @@ import { requireAdmin, requireAuth } from '../auth/middleware.js';
 import { createSession, type SessionData } from '../auth/sessions.js';
 import type { ServerConfig } from '../config.js';
 import { createLogger } from '../lib/logger.js';
+import { RedisTimeoutError } from '../lib/redis.js';
 import { createUserService } from './service.js';
-import { userRoutes } from './routes.js';
+import { userRoutes, type UserRouteDeps } from './routes.js';
 import type { UserRow, UserStore } from './store.js';
 
 const servers: Server[] = [];
+const API_TOKEN = 'an-api-token';
 
 const ADMIN_ID = randomUUID();
 const OTHER_ID = randomUUID();
@@ -99,6 +102,7 @@ function fakeSessionStore() {
 
 async function mount(
   rows: UserRow[],
+  throttle: Partial<UserRouteDeps['throttle']> = {},
 ): Promise<{
   url: string;
   token: string;
@@ -107,7 +111,11 @@ async function mount(
 }> {
   const userStore = fakeUserStore(rows);
   const sessionStore = fakeSessionStore();
-  const service = createUserService({ userStore, sessionStore });
+  const service = createUserService({
+    userStore,
+    sessionStore,
+    signOuts: { addUser: async () => {} },
+  });
   // The acting admin signs in normally, so the route runs behind the real
   // cookie → session → epoch chain rather than a hand-stubbed req.session.
   const { token } = await createSession(sessionStore, {
@@ -122,15 +130,20 @@ async function mount(
   app.use(cookieParser());
   app.use(
     '/api/v1/users',
-    requireAuth(sessionStore),
+    // The only API token there is, and it is the admin's.
+    requireAuth(sessionStore, async (plaintext) =>
+      plaintext === API_TOKEN
+        ? { userId: ADMIN_ID, username: 'admin', role: 'admin', epoch: '0', createdAt: '' }
+        : null,
+    ),
     requireAdmin,
     userRoutes({
       service,
-      sessionStore,
       throttle: {
         allowConfirmation: async () => true,
         recordConfirmation: async () => {},
         clearUser: async () => {},
+        ...throttle,
       },
       logger: createLogger({ logLevel: 'fatal' } as ServerConfig),
     }),
@@ -237,5 +250,38 @@ describe('user routes (issue #53 / CodeQL #18)', () => {
     });
     expect(res.status).toBe(204);
     expect(sessionStore.data.has(`auth-epoch:${OTHER_ID}`)).toBe(true);
+  });
+
+  it('makes no browser session for an API token that changes its own role', async () => {
+    const rows = [row(ADMIN_ID, 'admin', 'admin'), row(OTHER_ID, 'second-admin', 'admin')];
+    const { url, sessionStore } = await mount(rows);
+    const res = await fetch(`${url}/${ADMIN_ID}/role`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${API_TOKEN}`,
+        cookie: `${SESSION_COOKIE}=chosen`,
+      },
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    expect(res.status).toBe(200);
+    expect(sessionStore.data.has('session:chosen')).toBe(false);
+  });
+
+  it('says that a password was set when only the counters could not be cleared (#751)', async () => {
+    const admin = { ...row(ADMIN_ID, 'admin', 'admin'), passwordHash: bcrypt.hashSync('pass', 4) };
+    const { url, token, userStore } = await mount([admin, row(OTHER_ID, 'viewer', 'user')], {
+      recordConfirmation: () => Promise.reject(new RedisTimeoutError()),
+      clearUser: () => Promise.reject(new RedisTimeoutError()),
+    });
+    const before = userStore.rows[1]?.passwordHash;
+
+    const res = await fetch(`${url}/${OTHER_ID}/password`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: `${SESSION_COOKIE}=${token}` },
+      body: JSON.stringify({ adminPassword: 'pass', newPassword: 'a-new-strong-password' }),
+    });
+    expect(res.status).toBe(204);
+    expect(userStore.rows[1]?.passwordHash).not.toBe(before);
   });
 });

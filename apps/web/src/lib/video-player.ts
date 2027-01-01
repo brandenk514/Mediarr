@@ -123,7 +123,10 @@ const NOT_SUPPORTED_ERROR = 4;
 /** The server did not answer, or only what stands in front of it did. */
 function isConnectionLost(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
-  return error.status >= 502 && error.status <= 504 && errorCode(error) === null;
+  const code = errorCode(error);
+  // Without Redis the server can't tell who asks, which passes as well.
+  if (code === 'redis_unavailable') return true;
+  return error.status >= 502 && error.status <= 504 && code === null;
 }
 
 export function createVideoPlayer(

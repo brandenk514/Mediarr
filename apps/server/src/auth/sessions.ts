@@ -26,7 +26,7 @@ export interface SessionStore {
   del(key: string): Promise<void>;
 }
 
-const SESSION_KEY_PREFIX = 'session:';
+export const SESSION_KEY_PREFIX = 'session:';
 const AUTH_EPOCH_KEY_PREFIX = 'auth-epoch:';
 export const DEFAULT_AUTH_EPOCH = '0';
 
@@ -48,6 +48,11 @@ export function createRedisSessionStore(redis: Redis): SessionStore {
 
 export function newSessionToken(): string {
   return randomBytes(32).toString('hex');
+}
+
+/** Whether it has the form of a token from here; not whether its session exists. */
+export function isSessionToken(text: string): boolean {
+  return /^[0-9a-f]{64}$/.test(text);
 }
 
 export async function createSession(
@@ -100,8 +105,11 @@ export async function readAuthEpoch(store: SessionStore, userId: string): Promis
  * millisecond timestamp; two bumps within the same millisecond are harmless
  * for admin-only operations. Returns the new epoch.
  */
-export async function bumpAuthEpoch(store: SessionStore, userId: string): Promise<string> {
-  const epoch = String(Date.now());
+export async function bumpAuthEpoch(
+  store: SessionStore,
+  userId: string,
+  epoch = String(Date.now()),
+): Promise<string> {
   // Persistent on purpose: an expiring epoch would silently revert to
   // DEFAULT_AUTH_EPOCH and invalidate every session after the TTL.
   await store.set(`${AUTH_EPOCH_KEY_PREFIX}${userId}`, epoch);

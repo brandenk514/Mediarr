@@ -7,7 +7,8 @@
     "roleUser": "Role: user",
     "settings": "Account settings",
     "signedInAs": "Signed in as {{name}}",
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "signOutFailed": "Signing out didn’t work. Try again."
   },
   "album": {
     "details": {
@@ -387,6 +388,7 @@
     "removeDownloading": "A download for this title is still running. Let it finish, or remove it in your download client and try again later: it can take up to an hour to notice. If you no longer use that client, remove it in Settings, under Infrastructure.",
     "removeHasFiles": "This title still has files, so it can’t be removed. Mediarr doesn’t delete media files.",
     "request": "Request failed (HTTP {{status}}).",
+    "serverUnreachable": "The server isn’t ready right now. This page keeps trying.",
     "solverUnreachable": "The Cloudflare solver didn’t answer. Check it in Settings, under Infrastructure.",
     "unknown": "Something went wrong."
   },
