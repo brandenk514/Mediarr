@@ -7,6 +7,7 @@ import type { TvIdentifyProvider } from '@mediarr/module-tv';
 import type { Logger } from '../lib/logger.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import type { LibraryIdentifyDeps, LibraryIdentifySummary } from './job.js';
+import { createWorkGate } from '../library-source/work-gate.js';
 import { startLibraryIdentify } from './worker.js';
 
 const mocks = vi.hoisted(() => ({
@@ -69,6 +70,7 @@ describe('the metadata refresh for titles that were just added (#641)', () => {
       redis,
       connection: {} as never,
       gate: {} as FsGate,
+      workGate: createWorkGate(),
       metadataProvider: hasTmdb ? ({} as MovieMetadataProvider) : null,
       tvMetadataProvider: hasTmdb ? ({} as TvIdentifyProvider) : null,
       booksMetadataProvider: {} as BooksMetadataProvider,

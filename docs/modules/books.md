@@ -1,15 +1,18 @@
 # Books module
 
 Book library tracking — the Readarr-parity module. It watches the book
-libraries your media server exposes and keeps a tracked
+files in your media folders and keeps a tracked
 author → book → edition database on top, with metadata from OpenLibrary.
 
 ## What you need
 
-- A synced **Jellyfin** book library
-  ([how syncing works](/architecture#media-server-integration)).
+- A **media folder** with your books
+  ([getting started](/getting-started)). An older install can have a synced
+  Jellyfin library until it
+  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
 
 ::: warning Plex cannot map book libraries
+This is only about installs that still use a media server.
 The content-type mapping has no Plex books entry: a books library synced
 through Plex is kept for display but never walked or imported. Books
 tracking requires Jellyfin (with its books plugin).

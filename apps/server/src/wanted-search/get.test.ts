@@ -326,7 +326,7 @@ describe('Get all', () => {
     const { deps, get } = setup();
     const startSweep = vi.fn(async () => {});
     const gets = createWantedGets({ movies: get } as unknown as Record<'movies', ModuleGet> as never, {
-      enqueue: vi.fn(), startSweep,
+      enqueue: vi.fn(), startSweep, whyNoSearch: async () => null,
     });
     expect(await gets.getAll('movies', { q: 'heat' })).toBe(3);
     expect(deps.wantedStore.ask).toHaveBeenCalledWith(
@@ -338,12 +338,23 @@ describe('Get all', () => {
     expect(startSweep).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['searches_paused', 'no_media_folder'] as const)('says why the sweep would not run (#646): %s', async (reason) => {
+    const { deps, get } = setup();
+    const startSweep = vi.fn();
+    const gets = createWantedGets({ movies: get } as never, {
+      enqueue: vi.fn(), startSweep, whyNoSearch: async () => reason,
+    });
+    await expect(gets.getAll('movies', {})).rejects.toMatchObject({ code: reason });
+    expect(deps.wantedStore.ask).not.toHaveBeenCalled();
+    expect(startSweep).not.toHaveBeenCalled();
+  });
+
   it('starts the sweep once per interval, however often it is pressed', async () => {
     const { get } = setup();
     let now = 0;
     const startSweep = vi.fn(async () => {});
     const gets = createWantedGets(
-      { movies: get, tv: get } as never, { enqueue: vi.fn(), startSweep }, () => now,
+      { movies: get, tv: get } as never, { enqueue: vi.fn(), startSweep, whyNoSearch: async () => null }, () => now,
     );
     startSweep.mockRejectedValueOnce(new Error('redis'));
     await expect(gets.getAll('movies', {})).rejects.toThrow('redis');
@@ -396,7 +407,9 @@ describe('the background job', () => {
     const enqueue = vi.fn(async (job: WantedGetJob) => void jobs.push(job));
     return {
       ...s, jobs, enqueue,
-      gets: createWantedGets({ movies: s.get } as never, { enqueue, startSweep: vi.fn() }),
+      gets: createWantedGets({ movies: s.get } as never, {
+        enqueue, startSweep: vi.fn(), whyNoSearch: async () => null,
+      }),
     };
   }
 

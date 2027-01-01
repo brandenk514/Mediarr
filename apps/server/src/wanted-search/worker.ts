@@ -9,7 +9,7 @@ import {
   type connectionOptionsFromUrl,
   type JobName,
 } from '@mediarr/queue';
-import type { WantedModule } from '@mediarr/shared';
+import type { WantedGetReason, WantedModule } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
 import { createWantedGets, type ModuleGet, type WantedGetJob, type WantedGets } from './get.js';
 
@@ -24,6 +24,7 @@ const SWEEP_JOBS: Record<WantedModule, JobName> = {
 export function startWantedGets({
   modules,
   sweepQueue,
+  whyNoSearch,
   redis,
   connection,
   logger,
@@ -31,6 +32,8 @@ export function startWantedGets({
   modules: Record<WantedModule, ModuleGet>;
   /** The queue that the sweeps run on. */
   sweepQueue: ReturnType<typeof createQueue>;
+  /** Why a module's sweep would do nothing now (#646); null when it would search. */
+  whyNoSearch(module: WantedModule): Promise<WantedGetReason | null>;
   redis: Redis;
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   logger: Logger;
@@ -38,6 +41,7 @@ export function startWantedGets({
   const queue = createQueue(connection, WANTED_GET_QUEUE_NAME);
   const ephemeral = { removeOnComplete: true, removeOnFail: true };
   const gets = createWantedGets(modules, {
+    whyNoSearch,
     async enqueue(job) {
       // Not deduplicated here: the tracker keeps two presses apart, and a press
       // right after a search ends must not be dropped as part of it.

@@ -594,6 +594,125 @@ export const LIBRARY_SCAN_STARTED_RESPONSE = z.object({
 });
 export type LibraryScanStartedResponse = z.infer<typeof LIBRARY_SCAN_STARTED_RESPONSE>;
 
+/**
+ * Where the library comes from (issue #646), for the whole install. New
+ * installs use the media folders; older ones stay with their Plex or Jellyfin
+ * server until an admin switches.
+ */
+export const LIBRARY_SOURCE = z.enum(['folders', 'media_server']);
+export type LibrarySource = z.infer<typeof LIBRARY_SOURCE>;
+
+/** A movie, series, album or book whose files the media folders do not have. */
+export const LIBRARY_SWITCH_TITLE = z.object({
+  id: z.string(),
+  title: z.string(),
+  year: z.number().int().nullable(),
+  /** How many of its episodes, tracks or editions have no file. */
+  files: z.number().int(),
+  /** Mediarr looks for it once the searches go on. */
+  isMonitored: z.boolean(),
+});
+export type LibrarySwitchTitle = z.infer<typeof LIBRARY_SWITCH_TITLE>;
+
+/** How many titles without a file are named; the counts cover all of them. */
+export const LIBRARY_SWITCH_TITLES_LIMIT = 200;
+
+const LIBRARY_SWITCH_MISSING = z.object({
+  /** Titles with at least one file that was not found. */
+  titles: z.number().int(),
+  /** Those of them that Mediarr looks for. */
+  monitored: z.number().int(),
+  items: z.array(LIBRARY_SWITCH_TITLE),
+});
+
+/**
+ * What the titles of a media server have in the media folders. It counts
+ * files: movies, episodes, tracks and book editions.
+ */
+export const LIBRARY_SWITCH_MODULE = z.object({
+  moduleId: MATCHED_MODULE,
+  /** What the library has from the media server. */
+  files: z.number().int(),
+  /** Those of them that are in the media folders. */
+  matched: z.number().int(),
+  missing: LIBRARY_SWITCH_MISSING,
+  /** Files in the media folders that the media server did not have. */
+  newFiles: z.number().int(),
+  /** Files that nobody could give a title yet. */
+  unidentified: z.number().int(),
+  /** Files that were not looked at yet. */
+  waiting: z.number().int(),
+});
+export type LibrarySwitchModule = z.infer<typeof LIBRARY_SWITCH_MODULE>;
+
+/** A folder of the media server, as the media server calls it. */
+export const LIBRARY_SWITCH_FOLDER = z.object({
+  moduleId: MATCHED_MODULE,
+  path: z.string(),
+  files: z.number().int(),
+  found: z.number().int(),
+  /** Where Mediarr found most of them; null when it found none by their paths. */
+  mediaFolder: z.string().nullable(),
+});
+export type LibrarySwitchFolder = z.infer<typeof LIBRARY_SWITCH_FOLDER>;
+
+export const LIBRARY_SWITCH_PROBLEM = z.object({
+  code: z.enum([
+    /** An admin can accept these three, if anything was found: the files may be gone on purpose. */
+    'no_media_folder',
+    'folder_not_found',
+    /** The scan could not open some folders in this one, and titles are missing. */
+    'partly_unreadable',
+    'folder_unreachable',
+    'not_scanned',
+    'scanning',
+    'nothing_found',
+  ]),
+  moduleId: MATCHED_MODULE,
+  /** The media folder, or for `folder_not_found` that of the media server. */
+  path: z.string().nullable(),
+  /** Whether the switch is refused, or only has to be confirmed. */
+  isBlocking: z.boolean(),
+});
+export type LibrarySwitchProblem = z.infer<typeof LIBRARY_SWITCH_PROBLEM>;
+
+/** What a switch would do, found without changing anything. */
+export const LIBRARY_SWITCH_CHECK = z.object({
+  modules: z.array(LIBRARY_SWITCH_MODULE),
+  folders: z.array(LIBRARY_SWITCH_FOLDER),
+  problems: z.array(LIBRARY_SWITCH_PROBLEM),
+});
+export type LibrarySwitchCheck = z.infer<typeof LIBRARY_SWITCH_CHECK>;
+
+export const LIBRARY_SOURCE_DTO = z.object({
+  source: LIBRARY_SOURCE,
+  /** When an admin switched from the media server; null for an install that never had one. */
+  switchedAt: z.string().nullable(),
+  /** The automatic searches wait until an admin has seen the result. */
+  searchesPaused: z.boolean(),
+  /** What the switch did, as it is now; null unless there was one. */
+  result: z
+    .object({
+      modules: z.array(
+        LIBRARY_SWITCH_MODULE.pick({
+          moduleId: true,
+          files: true,
+          matched: true,
+          missing: true,
+          waiting: true,
+        }),
+      ),
+    })
+    .nullable(),
+});
+export type LibrarySourceDto = z.infer<typeof LIBRARY_SOURCE_DTO>;
+
+export const LIBRARY_SWITCH_REQUEST = z.strictObject({
+  /** The admin has seen the problems that do not block, and switches all the same. */
+  acceptMissing: z.boolean().default(false),
+});
+export type LibrarySwitchRequest = z.input<typeof LIBRARY_SWITCH_REQUEST>;
+
 /** When the scheduled library scan runs (issue #647): one schedule for every media type. */
 export const LIBRARY_SCAN_FREQUENCY = z.enum(['daily', 'every12hours', 'weekly']);
 export type LibraryScanFrequency = z.infer<typeof LIBRARY_SCAN_FREQUENCY>;
@@ -3456,6 +3575,10 @@ export const WANTED_GET_REASON = z.enum([
   'solver_unreachable',
   'indexer_unavailable',
   'no_profile',
+  /** Until an admin has seen what the switch to the media folders did (issue #646). */
+  'searches_paused',
+  /** After that switch, for a media type that no media folder is for. */
+  'no_media_folder',
   /** An episode row that covers several episodes; no single search names it. */
   'several_episodes',
   'has_file',

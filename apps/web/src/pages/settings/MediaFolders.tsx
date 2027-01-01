@@ -27,6 +27,7 @@ import {
   useLibraryScans,
   useMediaFolders,
 } from '../../lib/library-scans';
+import { useLibrarySource } from '../../lib/library-source';
 import { moduleLabel } from '../../lib/module-label';
 import { unmatchedAddress } from '../../lib/unmatched-files';
 import { MediaFolderDialog } from './MediaFolderDialog';
@@ -327,12 +328,13 @@ function LostFiles({ folder, scan }: { folder: RootFolderDto; scan: LibraryScanD
 function UnmappedModules({ folders }: { folders: RootFolderDto[] }) {
   const { t } = useTranslation();
   const libraries = useQuery({ queryKey: ['libraries'], queryFn: api.libraries });
+  const isUsed = useLibrarySource().data?.source === 'media_server';
   const unmapped = ROOT_FOLDER_MODULE.options.filter(
     (module) =>
       libraries.data?.some(({ moduleId }) => moduleId === module) &&
       !folders.some(({ moduleId }) => moduleId === module),
   );
-  if (unmapped.length === 0) return null;
+  if (unmapped.length === 0 || !isUsed) return null;
   return (
     <p role="status" className="rounded-lg bg-accent-surface px-5 py-4 text-[15px]">
       {t('settings.infrastructure.folders.unmapped', {

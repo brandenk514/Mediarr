@@ -96,7 +96,7 @@ across module pages:
 | Tab | Contents |
 |---|---|
 | **General** | for admins, which modules are shown (#166) and the limits for converting videos; for everyone, API tokens, and system health with the version |
-| **Infrastructure** | media folders with "Scan now", when Mediarr looks for new files (#645), indexers, download clients, download import; media servers and libraries only while there is one |
+| **Infrastructure** | media folders with "Scan now", when Mediarr looks for new files (#645), indexers, download clients, download import; for an install that still uses Plex or Jellyfin also the [switch to media folders](/operations/upgrades#from-plex-or-jellyfin-to-media-folders), the media server and its libraries |
 | **Unmatched files** | the files whose title Mediarr is not sure about, and those it ignores (#645) |
 | **Activity** | the scans that are running or waiting, with "Stop" (#645), what every download client holds, recent imports, and the library jobs that can be started by hand (#600) |
 | **Backups** | the backups with download and delete, their schedule, and what to know before a restore (#571) |
@@ -511,9 +511,49 @@ tags, in `library_file_details`.
 
 ## Media-server integration
 
-Plex and Jellyfin are where the media files live; Mediarr syncs their
-libraries and builds its tracking data on top. Nothing ever reads your media
-files directly — attribution works from provider ids, paths, and filenames.
+::: warning Support ends with the next version
+New installs start with [media folders](#library-scanner) and are not offered a
+media server. Installs that use one can
+[switch](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
+:::
+
+Where the library comes from is one setting for the whole install,
+`library.source` (#646): `media_server` or `folders`. The first start of this
+version decides it: an install that has a media server or titles from one goes
+on with it, any other uses the media folders. With `folders`, no sync, import or
+health check of a media server runs, and changes to one answer
+`media_server_not_used`.
+
+**The switch** (`apps/server/src/library-source/`) is made of these parts, all for
+admins, under `/api/v1/library-source`:
+
+- `GET /check` compares and changes nothing. A title of the media server belongs
+  to the file at the same path, or to the one whose path ends the same after
+  another start (`/data/movies/…` and `/media/movies/…`), or else to the file
+  that a scan gave to the same movie, episode, track or edition. It answers
+  `problems`; the blocking ones are a folder that is out of reach, not scanned
+  completely or still being scanned, and a media type of which nothing was
+  found. Of two files with the same path in different media folders, the one
+  whose folder is called the same is taken, and none when that says nothing
+  either. An admin has to confirm a switch with missing titles when the scan
+  could not open some folders.
+- `POST /switch` links the files in one transaction, while no import, search or
+  identification runs (`library_busy` when one does not finish in time). A title
+  that a scan had added next to the one of the media server is joined with it.
+  Titles without a file lose their old path and added date. Every changed row is
+  kept in `library_switch_rows`.
+- **The searches wait.** Until `POST /resume-searches`, the automatic search does
+  nothing and "Get all" answers `searches_paused`, so that a folder that was
+  forgotten does not lead to a library that is downloaded again. Getting one title
+  works. Media types without a media folder are never searched, and "Get all"
+  answers `no_media_folder` for them.
+- `POST /switch-back` puts back what the switch changed, except for what somebody
+  or something changed since.
+
+What follows is how an install with a media server works. Plex and Jellyfin are
+where the media files live; Mediarr syncs their libraries and builds its tracking
+data on top. The sync reads no media files: attribution works from provider ids,
+paths, and filenames.
 
 1. **Register a server** (admin): name, type, URL, and credentials — a Plex
    token, or a Jellyfin API token / username+password exchanged for a token

@@ -11,6 +11,8 @@ import type { ApiTrafficMetrics } from '../lib/api-traffic.js';
 import type { Logger } from '../lib/logger.js';
 import { requireAdmin } from '../auth/middleware.js';
 import type { ImportLock } from '../download-import/lock.js';
+import type { LibrarySourceService } from '../library-source/service.js';
+import type { LibrarySourceStore } from '../library-source/settings.js';
 import type { LibraryScanControl, LibraryScanTrigger } from '../library-scan/jobs.js';
 import type { LibraryFolderWatcher } from '../library-scan/watcher.js';
 import type { MetadataRefreshEnqueue } from '../metadata-refresh/worker.js';
@@ -70,6 +72,9 @@ export interface AppDeps {
   libraryScanTrigger: LibraryScanTrigger;
   /** The progress of the scans, and stopping them (#645). */
   libraryScanControl: LibraryScanControl;
+  /** Where the library comes from, and switching it (#646). */
+  librarySource: LibrarySourceService;
+  librarySourceStore: LibrarySourceStore;
   /** Looks at the files that have no title yet (#640), after a person changed some of them (#645). */
   startLibraryIdentify(): Promise<void>;
   /** Looks for covers that are missing (#644). */
