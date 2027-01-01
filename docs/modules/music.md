@@ -76,8 +76,9 @@ files](/architecture#unmatched-files) until you say what it is.
 
 **Listen** in an album's pop-up plays the album, and the button at a track
 plays from that track on. The music goes on in a bar at the bottom while you
-visit other pages, and ends when you sign out. Click the cover in the bar for
-the full player with the track list, shuffle, repeat and volume. After a reload
+visit other pages, and ends when you sign out. In a wide window the bar also
+has the volume. Click the cover in the bar for the full player with the track
+list, shuffle, repeat and, at any width, the volume. After a reload
 the bar is back at the same track, paused. Starting a video pauses the music.
 
 The buttons appear only for tracks whose file is in one of your media folders:

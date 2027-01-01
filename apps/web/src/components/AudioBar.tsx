@@ -12,6 +12,7 @@ import { NextIcon, PauseIcon, PlayingIcon, PreviousIcon } from './player-icons';
 import { SMALL_INITIAL_CLASS } from './PosterTile';
 import { ProgressTrack } from './ProgressBar';
 import { SeekSlider, useSeek } from './SeekSlider';
+import { VolumeControl } from './VolumeControl';
 
 const BAR_BUTTON = 'size-12! rounded-lg! hover:bg-control!';
 
@@ -102,6 +103,12 @@ function Bar({ state, player, open }: { state: AudioState; player: AudioPlayer; 
         </IconButton>
       </div>
       <BarPosition key={item.title.id} state={state} player={player} />
+      {/* Narrower windows have no room for it; it is in the large player, too. */}
+      <VolumeControl
+        volume={state.volume}
+        player={player}
+        className="w-40 shrink-0 max-lg:hidden"
+      />
       <IconButton
         label={t('listen.stop')}
         onClick={(event) => {

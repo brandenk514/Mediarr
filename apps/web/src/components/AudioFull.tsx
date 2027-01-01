@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAudio, useAudioState } from '../lib/audio';
 import type { AudioItem, AudioPlayer, AudioState } from '../lib/audio-player';
-import { canSetVolume, type Volume } from '../lib/device-volume';
 import { isWorthRetrying } from '../lib/error-text';
 import { useModalDialog } from '../lib/modal-dialog';
 import { clockText } from '../lib/play-time';
@@ -18,11 +17,11 @@ import {
   RepeatIcon,
   ShrinkIcon,
   ShuffleIcon,
-  SoundIcon,
 } from './player-icons';
 import { INITIAL_CLASS } from './PosterTile';
 import { SeekSlider, useSeek } from './SeekSlider';
 import { ToastOutlet } from './Toast';
+import { VolumeControl } from './VolumeControl';
 
 const BUTTON = 'size-12! rounded-lg! hover:bg-control!';
 
@@ -39,41 +38,6 @@ function Position({ state, player }: { state: AudioState; player: AudioPlayer })
         <span>{clockText(shownMs)}</span>
         <span>{clockText(durationMs)}</span>
       </div>
-    </div>
-  );
-}
-
-function VolumeControl({ volume, player }: { volume: Volume; player: AudioPlayer }) {
-  const { t } = useTranslation();
-  const [canChange] = useState(() => canSetVolume(new Audio()));
-  const { level, isMuted } = volume;
-  const percent = isMuted ? 0 : Math.round(level * 100);
-  return (
-    <div className="flex items-center gap-2">
-      <IconButton
-        label={isMuted ? t('play.unmute') : t('play.mute')}
-        // Unmuting at zero would change nothing that anyone can hear.
-        onClick={() => player.setVolume({ level: level === 0 ? 0.5 : level, isMuted: !isMuted })}
-        className={BUTTON}
-      >
-        <SoundIcon isMuted={isMuted} />
-      </IconButton>
-      {canChange && (
-        <input
-          type="range"
-          aria-label={t('play.volume')}
-          aria-valuetext={t('play.volumeOf', { percent })}
-          min={0}
-          max={100}
-          step={5}
-          value={percent}
-          onChange={(event) => {
-            const next = Number(event.target.value) / 100;
-            player.setVolume({ level: next, isMuted: next === 0 });
-          }}
-          className="h-8 min-w-0 flex-1 cursor-pointer accent-white"
-        />
-      )}
     </div>
   );
 }
