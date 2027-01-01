@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE,
+  DEFAULT_AUDIOBOOK_SETTINGS,
   type AudiobookMetadataSource,
   type AudiobookSettings,
 } from '@mediarr/shared';
@@ -95,8 +96,7 @@ function harness(options: HarnessOptions): Harness {
   const probes: string[] = [];
   const warns: object[] = [];
   const settings: AudiobookSettings = {
-    subtitleFromFolder: false,
-    metadataPrecedence: [...DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE],
+    ...DEFAULT_AUDIOBOOK_SETTINGS,
     ...options.settings,
   };
   const sidecars = options.sidecars ?? new Map<string, string>();
@@ -678,7 +678,7 @@ describe('the audiobook read step (#405)', () => {
         },
       } as unknown as MediaFileAccess,
       settings: {
-        get: async () => ({ subtitleFromFolder: false, metadataPrecedence: [...DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE] }),
+        get: async () => ({ ...DEFAULT_AUDIOBOOK_SETTINGS }),
       },
       logger: { warn: () => undefined },
     });

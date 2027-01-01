@@ -526,8 +526,16 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
         ),
         'audio_tags',
       ];
-      await settings.set({ subtitleFromFolder: true, metadataPrecedence: reordered });
-      expect(await settings.get()).toEqual({ subtitleFromFolder: true, metadataPrecedence: reordered });
+      await settings.set({
+        ...DEFAULT_AUDIOBOOK_SETTINGS,
+        subtitleFromFolder: true,
+        metadataPrecedence: reordered,
+      });
+      expect(await settings.get()).toEqual({
+        ...DEFAULT_AUDIOBOOK_SETTINGS,
+        subtitleFromFolder: true,
+        metadataPrecedence: reordered,
+      });
 
       // A precedence that drops a source is damaged: it falls back on the
       // default, and the setting beside it keeps its stored value (#404).
@@ -543,6 +551,7 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
           set: { value: ['folder_names'], updatedAt: new Date() },
         });
       expect(await settings.get()).toEqual({
+        ...DEFAULT_AUDIOBOOK_SETTINGS,
         subtitleFromFolder: true,
         metadataPrecedence: DEFAULT_AUDIOBOOK_SETTINGS.metadataPrecedence,
       });

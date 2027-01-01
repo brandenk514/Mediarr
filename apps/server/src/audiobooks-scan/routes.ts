@@ -4,6 +4,7 @@ import {
   AUDIOBOOK_SCAN_REQUEST,
   AUDIOBOOK_SCAN_STARTED_RESPONSE,
   AUDIOBOOK_SETTINGS_REQUEST,
+  type AudiobookMetadataRegion,
   type AudiobookMetadataSource,
   type AudiobookSettings,
 } from '@mediarr/shared';
@@ -29,14 +30,19 @@ export interface AudiobookScanRouteDeps {
 
 const ID_SCHEMA = z.string().uuid();
 
-/** Omitted settings fields keep their stored value (#404, #405). */
+/** Omitted settings fields keep their stored value (#404, #405, #407). */
 function mergeSettingsUpdate(
   current: AudiobookSettings,
-  patch: { subtitleFromFolder?: boolean; metadataPrecedence?: AudiobookMetadataSource[] },
+  patch: {
+    subtitleFromFolder?: boolean;
+    metadataPrecedence?: AudiobookMetadataSource[];
+    metadataRegion?: AudiobookMetadataRegion;
+  },
 ): AudiobookSettings {
   return {
     subtitleFromFolder: patch.subtitleFromFolder ?? current.subtitleFromFolder,
     metadataPrecedence: patch.metadataPrecedence ?? current.metadataPrecedence,
+    metadataRegion: patch.metadataRegion ?? current.metadataRegion,
   };
 }
 
