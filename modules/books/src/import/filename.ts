@@ -174,9 +174,10 @@ export function bookFileStem(filePath: string): string {
  */
 const TWO_TOKEN_PATTERN = /^(?<author>.+?) - (?<title>.+)$/;
 
-/** Trailing "(1999)" on a book directory — the 18/19/20 prefix keeps
- *  arbitrary bracketed noise out, mirroring the music/movie year rules. */
-const YEAR_SUFFIX_PATTERN = /\s\(((?:18|19|20)\d{2})\)$/;
+/** Trailing "(1999)" on a book directory — the 14-20 prefix keeps
+ *  arbitrary bracketed noise out. It starts earlier than the music and
+ *  movie year rules, because books do ("Gulliver's Travels (1726)"). */
+const YEAR_SUFFIX_PATTERN = /\s\(((?:1[4-9]|20)\d{2})\)$/;
 
 /** Any trailing "(...)" on a book directory: a year, or an id ("Dune (12)"). */
 const PAREN_SUFFIX_PATTERN = /\s\([^()]*\)$/;

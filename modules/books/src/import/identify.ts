@@ -49,7 +49,10 @@ import type { BookRow } from './store.js';
  * The claims merge field by field before any of it: the sidecar
  * (metadata.opf, <stem>.opf) outranks the file's own container, which
  * outranks the path — a curated sidecar is a person's work, the package
- * document is the publisher's, and the path is the fallback "as today". A
+ * document is the publisher's, and the path is the fallback "as today".
+ * The year alone goes the other way: the folder's outranks the file's,
+ * because an EPUB often carries the year of its own edition while the
+ * folder's "(1813)" is the book's. A
  * file whose container could not be read falls to the sidecar and the path
  * like any other hole; one that cannot be read at all and has no sidecar
  * is recorded `unreadable_file` and the scan goes on past it (#643). And
@@ -183,7 +186,7 @@ function readIdentity(evidence: BookFileEvidence): BookIdentity {
     authors,
     isbn10: firstText(sidecar?.isbn10, file?.isbn10),
     isbn13: firstText(sidecar?.isbn13, file?.isbn13),
-    year: sidecar?.year ?? file?.year ?? path.bookYear,
+    year: sidecar?.year ?? path.bookYear ?? file?.year ?? null,
   };
 }
 
@@ -279,6 +282,26 @@ function scaleHits(
     scaled.push({ title: foldedTitle, year: hit.firstPublishYear, hit });
   }
   return scaled;
+}
+
+/**
+ * OpenLibrary lists many classics more than once: several works with the
+ * same title, author and year, one of them with nearly all the editions
+ * (live-checked 2027-01-01: "Pride and Prejudice" 1813 is there with 4051,
+ * 132, 14 and 5). Those are one book, so the work with the most editions
+ * is it. It must have the most of ALL the hits, not only of its year: a
+ * file's edition year can fit stray duplicates of a later year, and the
+ * largest of those is still not the book. Null when nothing stands out.
+ */
+function mostEditionsOfYear(scaled: readonly ScaledHit[], year: number | null): ScaledHit | null {
+  if (year === null) {
+    return null;
+  }
+  const count = (candidate: ScaledHit): number => candidate.hit.editionCount ?? 0;
+  const most = Math.max(...scaled.map(count));
+  const top = scaled.filter((candidate) => count(candidate) === most);
+  const [only] = top;
+  return most > 0 && top.length === 1 && only !== undefined && only.year === year ? only : null;
 }
 
 /**
@@ -631,10 +654,12 @@ async function identifyWith(
     // claimed title and author is clear on its own, whatever year the
     // file's sidecar or package document claims.
     const lone = scaled.length === 1 ? scaled[0] : undefined;
-    const clear =
+    const byYear =
       lone !== undefined
         ? ({ status: 'clear', match: lone } as const)
         : clearTitleYearMatch({ title: foldedTitle, year: identity.year }, scaled);
+    const most = byYear.status === 'ambiguous' ? mostEditionsOfYear(scaled, identity.year) : null;
+    const clear = most === null ? byYear : ({ status: 'clear', match: most } as const);
     if (clear.status === 'clear') {
       const hit = clear.match.hit;
       if (hit.workKey !== null) {

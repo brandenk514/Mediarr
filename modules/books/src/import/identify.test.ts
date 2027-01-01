@@ -1969,3 +1969,72 @@ describe('identifyBookFile — #643 review: the PDF path gets its turn', () => {
     expect(provider.searchBooks).toHaveBeenCalledTimes(1);
   });
 });
+describe('identifyBookFile — classics with several entries and an edition year in the file', () => {
+  const PRIDE = { title: 'Pride and Prejudice', authorNames: ['Jane Austen'] };
+  const pride = (folder: string): BookFileEvidence =>
+    evidence({
+      filePath: `Jane Austen/${folder}/pride.epub`,
+      absolutePath: `${ROOT}/Jane Austen/${folder}/pride.epub`,
+      file: details({ title: PRIDE.title, authors: PRIDE.authorNames, year: 2003 }),
+    });
+  // What OpenLibrary answers (2027-01-01), shortened.
+  const HITS = [
+    hit({ ...PRIDE, workKey: '/w-small', firstPublishYear: 1813, editionCount: 132 }),
+    hit({ ...PRIDE, workKey: '/w-main', firstPublishYear: 1813, editionCount: 4051 }),
+    hit({ ...PRIDE, workKey: '/w-2003a', firstPublishYear: 2003, editionCount: 9 }),
+    hit({ ...PRIDE, workKey: '/w-2003b', firstPublishYear: 2003, editionCount: 2 }),
+  ];
+  const identify = (
+    store: ReturnType<typeof fakeStore>,
+    hits: BookMetadataSearchHit[],
+    folder: string,
+  ) =>
+    identifyBookFile(
+      depsFor(store, fakeProvider({ searchBooks: vi.fn(async () => hits) })),
+      pride(folder),
+    );
+
+  it('takes the year of the folder before the one inside the EPUB', async () => {
+    const store = fakeStore();
+    const hits = HITS.filter((entry) => entry.workKey !== '/w-small');
+    const outcome = await identify(store, hits, 'Pride and Prejudice (1813)');
+    expect(outcome).toMatchObject({ outcome: 'linked', created: true });
+    expect(store.state.books[0]).toMatchObject({ year: 1813, workKey: '/w-main' });
+  });
+
+  it('breaks a tie between tracked books with the year of the folder', async () => {
+    const store = fakeStore({
+      authors: [{ id: 'author-1', name: 'Jane Austen', key: null }],
+      books: [
+        { id: 'book-1', authorId: 'author-1', title: PRIDE.title, year: 2003, workKey: null },
+        { id: 'book-2', authorId: 'author-1', title: PRIDE.title, year: 1813, workKey: null },
+      ],
+    });
+    const outcome = await identify(store, [], 'Pride and Prejudice (1813)');
+    expect(outcome).toEqual({ outcome: 'linked', bookId: 'book-2', created: false });
+  });
+
+  it('takes the entry with the most editions when several share the year', async () => {
+    const store = fakeStore();
+    const outcome = await identify(store, HITS, 'Pride and Prejudice (1813)');
+    expect(outcome).toMatchObject({ outcome: 'linked', created: true });
+    expect(store.state.books[0]).toMatchObject({ year: 1813, workKey: '/w-main' });
+  });
+
+  it('does not take the largest of the stray entries of an edition year', async () => {
+    const store = fakeStore();
+    const outcome = await identify(store, HITS, 'Pride and Prejudice');
+    expect(outcome).toMatchObject({ outcome: 'unidentified', reason: 'no_clear_match' });
+    expect(store.state.books).toHaveLength(0);
+  });
+
+  it.each([7, undefined])('leaves entries with equal edition counts (%s) to a person', async (n) => {
+    const store = fakeStore();
+    const hits = [
+      hit({ ...PRIDE, workKey: '/w1', firstPublishYear: 1813, editionCount: n }),
+      hit({ ...PRIDE, workKey: '/w2', firstPublishYear: 1813, editionCount: n }),
+    ];
+    const outcome = await identify(store, hits, 'Pride and Prejudice (1813)');
+    expect(outcome).toMatchObject({ outcome: 'unidentified', reason: 'no_clear_match' });
+  });
+});
