@@ -338,6 +338,8 @@ export function emailFailureText(t: TFunction, reason: EmailFailure): string {
       return t('settings.email.failed.tooLarge');
     case 'refused':
       return t('settings.email.failed.refused');
+    case 'unconfirmed':
+      return t('settings.email.failed.unconfirmed');
     case 'failed':
       return t('settings.email.failed.other');
   }

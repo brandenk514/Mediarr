@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SMTPServer, type SMTPServerOptions } from 'smtp-server';
@@ -70,18 +70,78 @@ export async function startMailServer(
   };
 }
 
-/** One that nobody trusts. */
-export function selfSignedCertificate(): { key: string; cert: string } {
+/**
+ * One that answers as `answer` says: with a text, or by hanging up. `.` stands for
+ * the end of a message. Without an answer it stays silent.
+ */
+export async function startScriptedServer(
+  answer: (line: string) => string | 'hang up' | null,
+): Promise<{ port: number; lines: string[]; close(): Promise<void> }> {
+  const lines: string[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => undefined);
+    let isBody = false;
+    let rest = '';
+    const respond = (line: string) => {
+      lines.push(line);
+      const text = answer(line);
+      if (text === 'hang up') socket.destroy();
+      else if (text !== null) socket.write(`${text}\r\n`);
+      isBody = text?.startsWith('354') ?? false;
+    };
+    respond('');
+    socket.on('data', (data) => {
+      rest += data.toString('latin1');
+      for (let end = rest.indexOf('\r\n'); end !== -1; end = rest.indexOf('\r\n')) {
+        const line = rest.slice(0, end);
+        rest = rest.slice(end + 2);
+        if (!isBody || line === '.') respond(line);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => void server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as AddressInfo).port,
+    lines,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        for (const socket of sockets) socket.destroy();
+      }),
+  };
+}
+
+/** What a server says that takes everything. */
+export function friendlyAnswer(line: string): string {
+  if (line === '') return '220 hello';
+  return line === 'DATA' ? '354 go on' : '250 fine';
+}
+
+/** One that nobody trusts: signed by itself, or by a CA that the server does not name. */
+export function untrustedCertificate(by: 'itself' | 'unknown CA' = 'itself'): {
+  key: string;
+  cert: string;
+} {
   const folder = mkdtempSync(join(tmpdir(), 'mediarr-cert-'));
   /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
   try {
-    const [key, cert] = [join(folder, 'key.pem'), join(folder, 'cert.pem')];
-    execFileSync(
-      'openssl',
+    const file = (name: string) => join(folder, name);
+    const [key, cert] = [file('key.pem'), file('cert.pem')];
+    const openssl = (...args: string[]) => execFileSync('openssl', args, { stdio: 'ignore' });
+    const newKey = ['-newkey', 'rsa:2048', '-nodes'];
+    if (by === 'itself') {
       // prettier-ignore
-      ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-keyout', key, '-out', cert],
-      { stdio: 'ignore' },
-    );
+      openssl('req', '-x509', ...newKey, '-days', '2', '-subj', '/CN=localhost', '-keyout', key, '-out', cert);
+    } else {
+      const [caKey, ca, request] = [file('ca-key.pem'), file('ca.pem'), file('request.pem')];
+      // prettier-ignore
+      openssl('req', '-x509', ...newKey, '-days', '2', '-subj', '/CN=Some CA', '-keyout', caKey, '-out', ca);
+      openssl('req', '-new', ...newKey, '-subj', '/CN=localhost', '-keyout', key, '-out', request);
+      // prettier-ignore
+      openssl('x509', '-req', '-in', request, '-CA', ca, '-CAkey', caKey, '-set_serial', '1', '-days', '2', '-out', cert);
+    }
     return { key: readFileSync(key, 'utf8'), cert: readFileSync(cert, 'utf8') };
   } finally {
     rmSync(folder, { recursive: true, force: true });

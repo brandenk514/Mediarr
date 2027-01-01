@@ -21,6 +21,8 @@ export interface EreaderRouteDeps {
   mayOpenModule: ModuleAccess;
   /** Starts the job for a send that is stored. */
   enqueue(sendId: string): Promise<void>;
+  /** Whether that job is still waiting or running. */
+  isQueued(sendId: string): Promise<boolean>;
 }
 
 type Handler = (req: Request, res: Response) => Promise<void>;
@@ -142,6 +144,7 @@ export function bookSendingRoutes({
   email,
   mayOpenModule,
   enqueue,
+  isQueued,
 }: EreaderRouteDeps): Router {
   const router = Router();
 
@@ -157,7 +160,7 @@ export function bookSendingRoutes({
       const [settings, ereaders, sends] = await Promise.all([
         email.settings(),
         store.usable(user.userId),
-        store.sends(user.userId, id.data!),
+        store.sends(user.userId, id.data!, isQueued),
       ]);
       res.json(
         BOOK_SENDING_DTO.parse({

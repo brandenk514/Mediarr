@@ -17,8 +17,8 @@ export interface EmailService {
   remove(): Promise<void>;
   /** Sends a message to the sender, with settings that do not have to be saved. */
   test(request: EmailSettingsRequest): Promise<EmailTestResult>;
-  /** Rejects with an EmailError. */
-  send(message: EmailMessage): Promise<void>;
+  /** Rejects with an EmailError, at once when `signal` is aborted. */
+  send(message: EmailMessage, signal?: AbortSignal): Promise<void>;
 }
 
 export interface EmailServiceDeps {
@@ -108,10 +108,10 @@ export function createEmailService({
       }
     },
 
-    async send(message) {
+    async send(message, signal) {
       const saved = await store.get();
       if (saved === null) throw new EmailError('not_configured');
-      await deliver({ ...saved, password: openPassword(saved.password) }, message);
+      await deliver({ ...saved, password: openPassword(saved.password) }, message, signal);
     },
   };
 }

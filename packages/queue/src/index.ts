@@ -1,4 +1,4 @@
-import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
+import { Queue, WaitingError, Worker, type ConnectionOptions, type Job } from 'bullmq';
 
 export * from './connection.js';
 export * from './job-failure.js';
@@ -103,6 +103,16 @@ export const JOB_NAMES = {
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
 export type JobHandler = (job: Job) => Promise<void>;
+
+/**
+ * For a handler that a shutdown cuts off: puts its job back, to run again after
+ * the restart, without using up one of its attempts. Never returns; let what it
+ * throws through, it tells the worker.
+ */
+export async function putBack(job: Job): Promise<never> {
+  await job.moveToWait(job.token);
+  throw new WaitingError();
+}
 
 export function createQueue(
   connection: ConnectionOptions,

@@ -61,7 +61,9 @@ send email and the book has a file.
 
 The pop-up lists what you sent lately. **Sent** means that the mail server took the
 message. Whether the book arrived, only the e-reader shows. When the mail server
-cannot be reached, Mediarr tries three times before it gives up.
+cannot be reached, Mediarr tries three times before it gives up. When the mail server
+got the whole message but did not confirm it, Mediarr does not send it again: the book
+may still arrive.
 
 - Amazon takes EPUB, PDF, TXT, RTF and HTML files, up to 50 MB. It does not take
   MOBI or AZW3 files, so Mediarr refuses to send those to a Kindle. Mediarr

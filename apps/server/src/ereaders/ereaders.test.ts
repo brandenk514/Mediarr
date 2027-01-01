@@ -19,13 +19,18 @@ import {
 import type { SessionData } from '../auth/sessions.js';
 import { createEmailService } from '../email/service.js';
 import { createEmailSettingsStore } from '../email/settings.js';
-import { startMailServer, type TestMailServer } from '../email/test-mail-server.js';
+import {
+  friendlyAnswer,
+  startMailServer,
+  startScriptedServer,
+  type TestMailServer,
+} from '../email/test-mail-server.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createMediaFileAccess } from '../media-files/access.js';
 import { createFsGate } from '../media-files/fs-gate.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import { bookSendingRoutes, ereaderRoutes, sharedEreaderRoutes } from './routes.js';
-import { bookFilename, createBookSender } from './send.js';
+import { bookFilename, createBookSender, SendStopped, type BookSenderDeps } from './send.js';
 import { createEreaderStore } from './store.js';
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths inside a throwaway temp directory */
@@ -46,6 +51,7 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
   let store: ReturnType<typeof createEreaderStore>;
   let email: ReturnType<typeof createEmailService>;
   let run: ReturnType<typeof createBookSender>;
+  let sender: BookSenderDeps;
   let mail: TestMailServer;
   let http: Server;
   let base: string;
@@ -129,7 +135,7 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
 
     store = createEreaderStore(db);
     email = createEmailService({ store: createEmailSettingsStore(db) });
-    run = createBookSender({
+    sender = {
       store,
       email,
       access: createMediaFileAccess({
@@ -137,7 +143,8 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
         gate: createFsGate(),
       }),
       logger: { warn },
-    });
+    };
+    run = createBookSender(sender);
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
@@ -154,6 +161,7 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
         email,
         mayOpenModule: async () => allowed,
         enqueue: async (id) => void queued.push(id),
+        isQueued: async (id) => queued.includes(id),
       }),
     );
     http = app.listen(0, '127.0.0.1');
@@ -313,6 +321,8 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
       await send(anna, 'Book.EPUB', id);
       await expect(run(queued[0]!, false)).rejects.toMatchObject({ code: 'refused' });
       expect((await sending(anna)).sends[0]!.status).toBe('sending');
+      // It answered, so the book is not there yet: the next try sends it again.
+      expect(await store.pending(queued[0]!)).toMatchObject({ isHandedOver: false });
       await run(queued[0]!, true);
       expect((await sending(anna)).sends[0]).toMatchObject({ status: 'failed', reason: 'refused' });
 
@@ -322,6 +332,70 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
       expect((await sending(anna)).sends[0]!.reason).toBe('recipient_refused');
     } finally {
       await Promise.all([busy.close(), strict.close()]);
+    }
+  });
+
+  it('sends no book twice when its database is gone for a moment', async () => {
+    const { id } = await addOwn(anna, 'anna@example.com');
+    const down = async () => Promise.reject(new Error('no database'));
+
+    // After it was sent: the next try only stores that.
+    await send(anna, 'Book.EPUB', id);
+    const finish = vi.fn(store.finish).mockImplementationOnce(down);
+    const first = createBookSender({ ...sender, store: { ...store, finish } });
+    await expect(first(queued[0]!, false)).rejects.toThrow('no database');
+    expect(mail.messages).toHaveLength(1);
+    await first(queued[0]!, false);
+    expect(mail.messages).toHaveLength(1);
+    expect((await sending(anna)).sends[0]).toMatchObject({ status: 'sent', reason: null });
+
+    // Before its end was sent: the mail server gets nothing, and the next try all of it.
+    await send(anna, 'Book.EPUB', id);
+    const handOver = vi.fn(store.handOver).mockImplementationOnce(down);
+    const second = createBookSender({ ...sender, store: { ...store, handOver } });
+    await expect(second(queued[1]!, false)).rejects.toThrow('no database');
+    expect(mail.messages).toHaveLength(1);
+    await second(queued[1]!, false);
+    expect(mail.messages).toHaveLength(2);
+    expect((await sending(anna)).sends[0]).toMatchObject({ status: 'sent', reason: null });
+  });
+
+  it('does not send again what the mail server may have, as after a crash', async () => {
+    const { id } = await addOwn(anna, 'anna@example.com');
+    await send(anna, 'Book.EPUB', id);
+    await store.handOver(queued[0]!);
+    expect((await sending(anna)).sends[0]).toMatchObject({ status: 'sending', reason: null });
+    await run(queued[0]!, false);
+    expect(mail.messages).toEqual([]);
+    const unconfirmed = { status: 'failed', reason: 'unconfirmed' };
+    expect((await sending(anna)).sends[0]).toMatchObject(unconfirmed);
+    // Over is over.
+    await run(queued[0]!, false);
+    expect((await sending(anna)).sends[0]).toMatchObject(unconfirmed);
+  });
+
+  it('sends it later when Mediarr is stopped before the end', async () => {
+    const { id } = await addOwn(anna, 'anna@example.com');
+    const stop = new AbortController();
+    const silent = await startScriptedServer((line) => {
+      if (line !== 'DATA') return friendlyAnswer(line);
+      setTimeout(() => stop.abort());
+      return null;
+    });
+    try {
+      await useMailServer(silent.port);
+      await send(anna, 'Book.EPUB', id);
+      // Also on the last try: it did not fail.
+      await expect(
+        createBookSender({ ...sender, signal: stop.signal })(queued[0]!, true),
+      ).rejects.toBeInstanceOf(SendStopped);
+      expect((await sending(anna)).sends[0]!.status).toBe('sending');
+      await useMailServer(mail.port);
+      await run(queued[0]!, true);
+      expect(mail.messages).toHaveLength(1);
+      expect((await sending(anna)).sends[0]!.status).toBe('sent');
+    } finally {
+      await silent.close();
     }
   });
 
@@ -340,10 +414,13 @@ describe.skipIf(databaseUrl === undefined)('sending books', () => {
     const others = await addOwn(ben, 'ben@example.com');
     expect((await send(ben, 'Book.EPUB', others.id)).status).toBe(202);
 
-    // An hour later there is room again, and what never ended counts as failed.
+    // An hour later there is room again. What still waits behind other books goes
+    // on, and what has no job any more counts as failed.
     await database.db
       .update(schema.ereaderSends)
       .set({ createdAt: new Date(Date.now() - 61 * 60_000) });
+    expect((await sending(anna)).sends[0]).toMatchObject({ status: 'sending', reason: null });
+    queued = [];
     expect((await sending(anna)).sends[0]).toMatchObject({ status: 'failed', reason: 'interrupted' });
     expect((await send(anna, 'Book.EPUB', again.id)).status).toBe(202);
   });

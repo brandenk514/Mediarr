@@ -1253,6 +1253,7 @@
         "signIn": "The mail server refused the username or password. Some providers want an app password here.",
         "timeout": "The mail server did not answer in time.",
         "tooLarge": "The file is larger than can be sent.",
+        "unconfirmed": "The mail server did not confirm the message. It may still arrive, so check before you send it again.",
         "unreachable": "The mail server cannot be reached. Check its name and port."
       },
       "host": "Mail server",

@@ -10,10 +10,12 @@ import { emailRoutes } from './routes.js';
 import { createEmailService } from './service.js';
 import type { StoredEmailSettings } from './settings.js';
 import {
+  friendlyAnswer,
   MAIL_PASSWORD,
-  selfSignedCertificate,
   startMailServer,
+  startScriptedServer,
   type TestMailServer,
+  untrustedCertificate,
 } from './test-mail-server.js';
 
 const KEY = 'a'.repeat(64);
@@ -26,6 +28,12 @@ afterEach(async () => {
 
 async function mailServer(options?: Parameters<typeof startMailServer>[0]): Promise<TestMailServer> {
   const server = await startMailServer(options);
+  closers.push(server.close);
+  return server;
+}
+
+async function scriptedServer(answer: Parameters<typeof startScriptedServer>[0]) {
+  const server = await startScriptedServer(answer);
   closers.push(server.close);
   return server;
 }
@@ -136,7 +144,7 @@ describe('sendEmail', () => {
       sendEmail(at(plain.port, { encryption: 'starttls', ...signIn }), MESSAGE),
     ).rejects.toMatchObject({ code: 'encryption_failed' });
 
-    const certificate = selfSignedCertificate();
+    const certificate = untrustedCertificate();
     const startTls = await mailServer({ ...certificate, disabledCommands: [] });
     const tls = await mailServer({ ...certificate, secure: true });
     await expect(
@@ -146,6 +154,69 @@ describe('sendEmail', () => {
       sendEmail(at(tls.port, { encryption: 'tls', ...signIn }), MESSAGE),
     ).rejects.toMatchObject({ code: 'encryption_failed' });
     expect([plain, startTls, tls].flatMap(({ messages }) => messages)).toEqual([]);
+  });
+
+  it('says so when it does not know who signed the certificate', async () => {
+    const certificate = untrustedCertificate('unknown CA');
+    const startTls = await mailServer({ ...certificate, disabledCommands: [] });
+    const tls = await mailServer({ ...certificate, secure: true });
+    for (const [{ port }, encryption] of [[startTls, 'starttls'], [tls, 'tls']] as const) {
+      await expect(sendEmail(at(port, { encryption }), MESSAGE)).rejects.toMatchObject({
+        code: 'encryption_failed',
+        isTemporary: false,
+      });
+    }
+  });
+
+  it('tries again later when the server is too busy to begin', async () => {
+    for (const [greeting, isTemporary] of [['421 Too many connections', true], ['554 Go away', false]] as const) {
+      const server = await scriptedServer(() => greeting);
+      await expect(sendEmail(at(server.port), MESSAGE)).rejects.toMatchObject({
+        code: 'failed',
+        isTemporary,
+      });
+    }
+  });
+
+  it('does not try again when the server may have taken the message', async () => {
+    const content = Buffer.alloc(300_000, 'x');
+    const hangsUpAt = (at: string) =>
+      scriptedServer((line) => (line.startsWith(at) ? 'hang up' : friendlyAnswer(line)));
+
+    const atTheEnd = await hangsUpAt('.');
+    await expect(sendEmail(at(atTheEnd.port), attached(content))).rejects.toMatchObject({
+      code: 'unconfirmed',
+      isTemporary: false,
+    });
+    // However small the file is, and read long before.
+    const before = await hangsUpAt('RCPT TO');
+    await expect(sendEmail(at(before.port), attached(Buffer.from('x')))).rejects.toMatchObject({
+      code: 'unreachable',
+      isTemporary: true,
+    });
+    // An answer leaves nothing open.
+    const busy = await mailServer({ refuse: { at: 'data', code: 451 } });
+    await expect(sendEmail(at(busy.port), attached(content))).rejects.toMatchObject({
+      code: 'refused',
+      isTemporary: true,
+    });
+  });
+
+  it('ends at once when it is stopped', async () => {
+    for (const [silentAt, error] of [
+      ['EHLO', { code: 'failed', isTemporary: true }],
+      ['.', { code: 'unconfirmed', isTemporary: false }],
+    ] as const) {
+      const stop = new AbortController();
+      const server = await scriptedServer((line) => {
+        if (!line.startsWith(silentAt)) return friendlyAnswer(line);
+        setTimeout(() => stop.abort());
+        return null;
+      });
+      await expect(
+        sendEmail(at(server.port), attached(Buffer.from('a book')), stop.signal),
+      ).rejects.toMatchObject(error);
+    }
   });
 });
 

@@ -25,7 +25,7 @@ export function setupEmail(routes: Routes, deps: AppDeps): void {
       store,
       email,
       mayOpenModule: createModuleAccess(deps),
-      enqueue: deps.enqueueBookSend,
+      ...deps.bookSending,
     }),
   );
 }

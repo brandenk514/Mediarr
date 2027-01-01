@@ -1043,7 +1043,7 @@ async function main(): Promise<void> {
     fsGate,
     conversions,
     wantedGets: wantedGets.gets,
-    enqueueBookSend: bookSending.enqueue,
+    bookSending,
     backupService,
     backupStatus,
     backupSchedule: backupScheduleStore,

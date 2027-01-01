@@ -6,12 +6,12 @@ import {
   createWorker,
   EMAIL_QUEUE_NAME,
   JOB_NAMES,
+  putBack,
   type connectionOptionsFromUrl,
 } from '@mediarr/queue';
 import type { Logger } from '../lib/logger.js';
-import { createBookSender, type BookSenderDeps } from './send.js';
+import { createBookSender, SendStopped, type BookSenderDeps } from './send.js';
 
-/** With the wait between them, over after a few minutes. */
 const TRIES = 3;
 const FIRST_WAIT_MS = 30_000;
 
@@ -21,18 +21,25 @@ export function startBookSending({
   connection,
   logger,
   ...deps
-}: Omit<BookSenderDeps, 'logger'> & {
+}: Omit<BookSenderDeps, 'logger' | 'signal'> & {
   redis: Redis;
   connection: ReturnType<typeof connectionOptionsFromUrl>;
   logger: Logger;
 }) {
   const queue = createQueue(connection, EMAIL_QUEUE_NAME);
-  const run = createBookSender({ ...deps, logger });
+  const shutdown = new AbortController();
+  const run = createBookSender({ ...deps, logger, signal: shutdown.signal });
   const worker = createWorker(
     connection,
     {
-      [JOB_NAMES.bookSend]: (job) =>
-        run((job.data as { sendId: string }).sendId, job.attemptsMade + 1 >= TRIES),
+      [JOB_NAMES.bookSend]: async (job) => {
+        try {
+          await run((job.data as { sendId: string }).sendId, job.attemptsMade + 1 >= TRIES);
+        } catch (error) {
+          if (error instanceof SendStopped) await putBack(job);
+          throw error;
+        }
+      },
     },
     2,
     EMAIL_QUEUE_NAME,
@@ -47,6 +54,8 @@ export function startBookSending({
         JOB_NAMES.bookSend,
         { sendId },
         {
+          // To find it again.
+          jobId: sendId,
           attempts: TRIES,
           backoff: { type: 'exponential', delay: FIRST_WAIT_MS },
           removeOnComplete: true,
@@ -54,7 +63,13 @@ export function startBookSending({
         },
       );
     },
+    /** Every job is removed once it is over. */
+    async isQueued(sendId: string): Promise<boolean> {
+      return (await queue.getJob(sendId)) != null;
+    },
     async close(): Promise<void> {
+      // Abort first: a large file can take minutes, and Docker waits ten seconds.
+      shutdown.abort();
       await worker.close();
       await queue.close();
     },

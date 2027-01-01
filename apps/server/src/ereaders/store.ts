@@ -28,9 +28,11 @@ const {
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const KEEP_MS = 30 * DAY_MS;
-/** All tries of a send take far less; its job is gone then. */
-const INTERRUPTED_MS = HOUR_MS;
+/** Most sends are over long before; for the others it is worth asking the queue. */
+const OVERDUE_MS = HOUR_MS;
 const SHOWN_SENDS = 5;
+/** The reason of a send that is still going on, once the mail server may have all of it. */
+const HANDED_OVER: BookSendFailure = 'unconfirmed';
 
 export interface SendableEdition {
   id: string;
@@ -44,6 +46,8 @@ export interface PendingSend {
   ereaderAddress: string | null;
   /** Null when the edition has no file any more. */
   file: { storedPath: string; format: string; title: string; author: string } | null;
+  /** The mail server may have it already, so it must not be sent again. */
+  isHandedOver: boolean;
 }
 
 export interface EreaderStore {
@@ -65,8 +69,12 @@ export interface EreaderStore {
   editions(bookId: string): Promise<SendableEdition[] | null>;
   edition(id: string): Promise<(SendableEdition & { bookId: string }) | null>;
 
-  /** The newest few. */
-  sends(userId: string, bookId: string): Promise<BookSendDto[]>;
+  /** The newest few. `isQueued` tells whether the job of a send is still there. */
+  sends(
+    userId: string,
+    bookId: string,
+    isQueued: (sendId: string) => Promise<boolean>,
+  ): Promise<BookSendDto[]>;
   /** Null when the user sent too many lately. */
   addSend(send: {
     userId: string;
@@ -75,6 +83,10 @@ export interface EreaderStore {
   }): Promise<{ id: string } | null>;
   /** Null once it is over. */
   pending(sendId: string): Promise<PendingSend | null>;
+  /** Before the mail server gets the end of it. */
+  handOver(sendId: string): Promise<void>;
+  /** After all, the mail server did not take it. */
+  takeBack(sendId: string): Promise<void>;
   finish(sendId: string, failure: BookSendFailure | null): Promise<void>;
 }
 
@@ -246,29 +258,31 @@ export function createEreaderStore(db: MediarrDb): EreaderStore {
         : { id, bookId: row.bookId, size: row.size, format: extensionOf(row.path) };
     },
 
-    async sends(userId, bookId) {
+    async sends(userId, bookId, isQueued) {
       const rows = await db
         .select()
         .from(ereaderSends)
         .where(and(eq(ereaderSends.userId, userId), eq(ereaderSends.bookId, bookId)))
         .orderBy(desc(ereaderSends.createdAt), desc(ereaderSends.id))
         .limit(SHOWN_SENDS);
-      return rows.map(({ id, ereaderName, format, status, reason, createdAt }) => {
-        const isLost = status === 'sending' && createdAt.getTime() < Date.now() - INTERRUPTED_MS;
-        const isFailed = isLost || status === 'failed';
-        return {
-          id,
-          ereaderName,
-          format,
-          status: isFailed ? 'failed' : status,
-          reason: isLost
-            ? 'interrupted'
-            : isFailed
-              ? (BOOK_SEND_FAILURE.safeParse(reason).data ?? 'failed')
+      return Promise.all(
+        rows.map(async ({ id, ereaderName, format, status, reason, createdAt }) => {
+          // It may wait behind many others, so its age alone says nothing.
+          const isLost =
+            status === 'sending' &&
+            createdAt.getTime() < Date.now() - OVERDUE_MS &&
+            !(await isQueued(id));
+          const isFailed = isLost || status === 'failed';
+          return {
+            ...{ id, ereaderName, format },
+            status: isFailed ? ('failed' as const) : status,
+            reason: isFailed
+              ? (BOOK_SEND_FAILURE.safeParse(reason).data ?? (isLost ? 'interrupted' : 'failed'))
               : null,
-          createdAt: createdAt.toISOString(),
-        };
-      });
+            createdAt: createdAt.toISOString(),
+          };
+        }),
+      );
     },
 
     async addSend({ userId, ereader, edition }) {
@@ -313,6 +327,7 @@ export function createEreaderStore(db: MediarrDb): EreaderStore {
           path: libraryFiles.path,
           title: bookBooks.title,
           author: bookAuthors.name,
+          reason: ereaderSends.reason,
         })
         .from(ereaderSends)
         .leftJoin(
@@ -329,14 +344,29 @@ export function createEreaderStore(db: MediarrDb): EreaderStore {
         .leftJoin(rootFolders, eq(rootFolders.id, libraryFiles.rootFolderId))
         .where(and(eq(ereaderSends.id, sendId), eq(ereaderSends.status, 'sending')));
       if (row === undefined) return null;
-      const { address, rootPath, path, title, author } = row;
+      const { address, rootPath, path, title, author, reason } = row;
       return {
         ereaderAddress: address,
         file:
           rootPath === null || path === null || title === null || author === null
             ? null
             : { storedPath: `${rootPath}/${path}`, format: extensionOf(path), title, author },
+        isHandedOver: reason === HANDED_OVER,
       };
+    },
+
+    async handOver(sendId) {
+      await db
+        .update(ereaderSends)
+        .set({ reason: HANDED_OVER })
+        .where(and(eq(ereaderSends.id, sendId), eq(ereaderSends.status, 'sending')));
+    },
+
+    async takeBack(sendId) {
+      await db
+        .update(ereaderSends)
+        .set({ reason: null })
+        .where(and(eq(ereaderSends.id, sendId), eq(ereaderSends.status, 'sending')));
     },
 
     async finish(sendId, failure) {

@@ -35,7 +35,9 @@ export interface MailServer extends Omit<EmailSettingsDto, 'maxAttachmentMb'> {
   password: string | null;
 }
 
-const TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 120_000 };
+const TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout: 15_000 };
+/** Without a word from the server. RFC 5321 (4.5.3.2.6) gives it 10 minutes to take a message. */
+const SILENCE_MS = { withFile: 600_000, withoutFile: 120_000 };
 
 /** Headers, text and the lines between the parts. */
 const MESSAGE_OVERHEAD_BYTES = 4096;
@@ -89,29 +91,59 @@ function toEmailError(error: unknown): EmailError {
       return new EmailError('refused', isTemporary);
     case 'EMESSAGE':
       return new EmailError('refused', isTemporary);
+    case 'EABORT':
+      return new EmailError('failed', true);
     default:
-      return new EmailError('failed');
+      // Such as a greeting that says the server is busy.
+      return new EmailError('failed', isTemporary);
   }
 }
+
+/** What Node calls a certificate that it does not trust, or a TLS connection that failed. */
+const TLS_ERROR =
+  /CERT|SELF_SIGNED|^UNABLE_TO_|^CRL_|^(INVALID_CA|INVALID_PURPOSE|PATH_LENGTH_EXCEEDED|HOSTNAME_MISMATCH)$|^ERR_(TLS|SSL)_|^EPROTO$/;
 
 /** Certificate errors reach us as socket errors; only their own code tells them apart. */
 function isCertificateError(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth += 1) {
     const { code, originalCode, cause } = current as Error & { code?: string; originalCode?: string };
-    if ([code, originalCode].some((value) => /CERT|SELF_SIGNED|^ERR_(TLS|SSL)_|^EPROTO$/.test(value ?? ''))) {
-      return true;
-    }
+    if ([code, originalCode].some((value) => TLS_ERROR.test(value ?? ''))) return true;
     current = cause;
   }
   return false;
 }
 
-/** Resolves once the mail server took the message; rejects with an EmailError. */
-export async function sendEmail(server: MailServer, message: EmailMessage): Promise<void> {
+/**
+ * Calls back once the whole message is on its way to the server, which may take
+ * it from then on. The library tells this in its log only; nothing else of the
+ * log is kept, because it holds addresses.
+ */
+function whenHandedOver(callback: () => void) {
+  const ignore = () => undefined;
+  const info = (entry: unknown) => {
+    if ((entry as { tnx?: unknown } | null)?.tnx === 'message') callback();
+  };
+  return { trace: ignore, debug: ignore, info, warn: ignore, error: ignore, fatal: ignore };
+}
+
+/**
+ * Resolves once the mail server took the message; rejects with an EmailError.
+ * `unconfirmed` is the one that leaves open whether the server took it. After an
+ * abort it rejects at once.
+ */
+export async function sendEmail(
+  server: MailServer,
+  message: EmailMessage,
+  signal?: AbortSignal,
+): Promise<void> {
   // The library would read several addresses from one text.
   if (!EMAIL_ADDRESS.safeParse(message.to).success) throw new EmailError('recipient_refused');
+  const { attachment } = message;
+  let isHandedOver = false;
   const transport = createTransport({
     ...TIMEOUTS,
+    socketTimeout: attachment === undefined ? SILENCE_MS.withoutFile : SILENCE_MS.withFile,
+    logger: whenHandedOver(() => (isHandedOver = true)),
     host: server.host,
     port: server.port,
     secure: server.encryption === 'tls',
@@ -124,11 +156,11 @@ export async function sendEmail(server: MailServer, message: EmailMessage): Prom
     disableFileAccess: true,
     disableUrlAccess: true,
   });
-  const { attachment } = message;
   // Nobody listens to it once the sending ended early.
   attachment?.content.on('error', () => undefined);
   try {
     await transport.sendMail({
+      signal,
       from: { name: 'Mediarr', address: server.sender },
       to: { name: '', address: message.to },
       // With the size, a mail server can refuse the message before it is sent.
@@ -144,6 +176,10 @@ export async function sendEmail(server: MailServer, message: EmailMessage): Prom
       ],
     });
   } catch (error) {
+    // Without an answer, the server may have taken it all the same.
+    if (isHandedOver && typeof (error as SmtpError | null)?.responseCode !== 'number') {
+      throw new EmailError('unconfirmed');
+    }
     throw isCertificateError(error) ? new EmailError('encryption_failed') : toEmailError(error);
   } finally {
     attachment?.content.destroy();

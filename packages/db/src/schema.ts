@@ -1390,7 +1390,8 @@ export const ereaderSends = pgTable(
     ereaderName: text('ereader_name').notNull(),
     format: text('format').notNull(),
     status: text('status', { enum: ['sending', 'sent', 'failed'] }).notNull().default('sending'),
-    // A BOOK_SEND_FAILURE code while the status is `failed`.
+    // A BOOK_SEND_FAILURE code while the status is `failed`. Already `unconfirmed`
+    // while it is `sending`, once the mail server may have all of the message.
     reason: text('reason'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

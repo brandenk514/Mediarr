@@ -4715,6 +4715,8 @@ export const EMAIL_FAILURE = z.enum([
   'recipient_refused',
   'too_large',
   'refused',
+  /** The whole message went out, but no answer came back: it may arrive all the same. */
+  'unconfirmed',
   'failed',
 ]);
 export type EmailFailure = z.infer<typeof EMAIL_FAILURE>;
