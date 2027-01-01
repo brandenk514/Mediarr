@@ -9,6 +9,7 @@ import {
 import type { MediarrDb } from '@mediarr/db';
 import type { ServerConfig } from '../config.js';
 import type { Logger } from '../lib/logger.js';
+import { evenWithoutRedis } from '../lib/redis.js';
 import {
   loginIdentity,
   confirmingUser,
@@ -91,10 +92,13 @@ export function authRoutes(deps: AuthRouteDeps): Router {
     try {
       // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
       const token = req.cookies?.[SESSION_COOKIE];
-      if (typeof token === 'string' && token.length > 0) {
-        await destroySession(deps.store, token);
-      }
+      // First, so that this browser is signed out whatever becomes of the rest.
       res.clearCookie(SESSION_COOKIE, { path: '/' });
+      if (typeof token === 'string' && token.length > 0) {
+        await evenWithoutRedis(destroySession(deps.store, token), () =>
+          deps.logger.warn('Redis does not answer: a session ends once it is back'),
+        );
+      }
       res.status(204).end();
     } catch (error) {
       next(error);
@@ -148,7 +152,13 @@ export function authRoutes(deps: AuthRouteDeps): Router {
         }
         throw error;
       }
-      await deps.throttle.recordConfirmation(who);
+      // The password is changed, also when the counter can't be cleared now.
+      await evenWithoutRedis(deps.throttle.recordConfirmation(who), () =>
+        deps.logger.warn(
+          { ip: who.ip, username: who.username },
+          'Redis does not answer: a password confirmation stays counted',
+        ),
+      );
       res.status(204).end();
     } catch (error) {
       respondError(res, next, error);

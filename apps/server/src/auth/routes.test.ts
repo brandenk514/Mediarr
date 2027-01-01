@@ -11,10 +11,12 @@
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import type { NextFunction, Request, Response as ExpressResponse } from 'express';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { MediarrDb } from '@mediarr/db';
+import { SESSION_COOKIE } from '@mediarr/shared';
 import type { ServerConfig } from '../config.js';
 import type { Logger } from '../lib/logger.js';
 import {
@@ -22,6 +24,7 @@ import {
   type LoginThrottleOptions,
   type LoginThrottleStore,
 } from '../lib/login-throttle.js';
+import { RedisTimeoutError } from '../lib/redis.js';
 import type { SessionStore } from './sessions.js';
 
 const { compare } = vi.hoisted(() => ({
@@ -146,12 +149,14 @@ function mixedCaseRow(): Record<string, unknown> {
 
 const servers: Server[] = [];
 
-async function mount(config: ServerConfig = CONFIG): Promise<{
+async function mount(
+  config: ServerConfig = CONFIG,
+  sessionStore: SessionStore = fakeSessionStore(),
+): Promise<{
   url: string;
   throttleStore: ReturnType<typeof createFakeThrottleStore>;
 }> {
   const throttleStore = createFakeThrottleStore();
-  const sessionStore = fakeSessionStore();
   const throttle = createLoginThrottle({
     store: throttleStore,
     options: OPTIONS,
@@ -161,6 +166,7 @@ async function mount(config: ServerConfig = CONFIG): Promise<{
   // Mirrors app.ts: JSON bodies parsed first, then the throttle middleware
   // mounted in front of the auth router so every attempt is counted.
   app.use(express.json());
+  app.use(cookieParser());
   app.use('/api/v1/auth/login', throttle.middleware);
   app.use(
     '/api/v1/auth',
@@ -245,5 +251,33 @@ describe('the session cookie without HTTPS', () => {
     expect(/; Secure/i.test(cookie)).toBe(secure);
     expect(cookie).toMatch(/; HttpOnly/i);
     expect(cookie).toMatch(/; SameSite=Lax/i);
+  });
+});
+
+describe('signing out', () => {
+  async function signOut(error?: Error) {
+    const del = vi.fn<SessionStore['del']>(async () => {
+      if (error) throw error;
+    });
+    const { url } = await mount(CONFIG, { ...fakeSessionStore(), del });
+    const res = await fetch(url.replace(/login$/, 'logout'), {
+      method: 'POST',
+      headers: { cookie: `${SESSION_COOKIE}=token-1` },
+    });
+    expect(del).toHaveBeenCalledWith('session:token-1');
+    expect(res.headers.get('set-cookie')).toContain(`${SESSION_COOKIE}=;`);
+    return res.status;
+  }
+
+  it('ends the session and takes the cookie away', async () => {
+    expect(await signOut()).toBe(204);
+  });
+
+  it('works without Redis, which ends the session later (#751)', async () => {
+    expect(await signOut(new RedisTimeoutError())).toBe(204);
+  });
+
+  it('reports any other failure, but takes the cookie away', async () => {
+    expect(await signOut(new Error('READONLY'))).toBe(500);
   });
 });

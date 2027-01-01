@@ -93,7 +93,7 @@ export interface AppDeps {
    */
   fsGate: FsGate;
   /** Converts videos for browsers that cannot play them (#609). */
-  conversions: Pick<Conversions, 'start'>;
+  conversions: Pick<Conversions, 'start' | 'hardwareStatus' | 'testHardware'>;
   /** Get, Upgrade and Get all (#595); shares its lock and state with the sweeps. */
   wantedGets: WantedGets;
   /** The jobs that send books to e-readers (#442), by the id of the send. */

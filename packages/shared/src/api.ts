@@ -4996,15 +4996,56 @@ export const PLAYBACK_PREFERENCES = z.object({
 });
 export type PlaybackPreferences = z.infer<typeof PLAYBACK_PREFERENCES>;
 
+/** What converts pictures (issue #610): the processor alone, or a graphics card. */
+export const CONVERSION_HARDWARE = z.enum(['none', 'nvidia']);
+export type ConversionHardware = z.infer<typeof CONVERSION_HARDWARE>;
+
 /** GET and PUT /playback/settings, for admins: limits on converting (issue #609). */
 export const PLAYBACK_SETTINGS = z.object({
   /** How many videos may have their picture converted at once. */
   maxVideos: z.number().int().min(1).max(50),
   /** Temporary disk space for all conversions together. */
   maxDiskGb: z.number().int().min(1).max(10_000),
+  /** Missing in what was stored before there was a choice. */
+  hardware: CONVERSION_HARDWARE.default('none'),
 });
 export type PlaybackSettings = z.infer<typeof PLAYBACK_SETTINGS>;
-export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = { maxVideos: 2, maxDiskGb: 10 };
+export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
+  ...{ maxVideos: 2, maxDiskGb: 10 },
+  hardware: 'none',
+};
+
+/** Why a graphics card did not convert something. */
+export const HARDWARE_FAILURE = z.enum([
+  /** The server sees no driver: none on the host, or not handed to the container. */
+  'no_access',
+  /** The container got the driver without its video part. */
+  'no_video_capability',
+  'driver_too_old',
+  'no_card',
+  'card_cannot_encode',
+  /** It converts as many videos as it can. */
+  'busy',
+  'too_slow',
+  'failed',
+]);
+export type HardwareFailure = z.infer<typeof HARDWARE_FAILURE>;
+
+/** POST /playback/hardware/test, for admins: converts a short clip. */
+export const HARDWARE_TEST_REQUEST = z.object({
+  hardware: CONVERSION_HARDWARE.exclude(['none']),
+});
+export type HardwareTestRequest = z.infer<typeof HARDWARE_TEST_REQUEST>;
+/** Speeds are times as fast as the clip plays. */
+export type HardwareTestResult =
+  | { ok: true; speed: number; /** Null when it took too long. */ cpuSpeed: number | null }
+  | { ok: false; reason: HardwareFailure };
+
+/** GET /playback/hardware, for admins. */
+export interface HardwareStatusDto {
+  /** When the processor last had to stand in for the card, since the server started. */
+  lastFallback: { at: string; reason: HardwareFailure; count: number } | null;
+}
 
 /**
  * Reading books in the browser (M22, issue #440). What a user chose for the
