@@ -9,6 +9,7 @@ import type {
 import { toUserDto } from '../auth/service.js';
 import type { SessionData, SessionStore } from '../auth/sessions.js';
 import { bumpAuthEpoch, restampSession } from '../auth/sessions.js';
+import type { UnfinishedSignOuts } from '../auth/unfinished-sign-outs.js';
 import type { Logger } from '../lib/logger.js';
 import { evenWithoutRedis } from '../lib/redis.js';
 import type { UserRow, UserStore } from './store.js';
@@ -27,6 +28,8 @@ export class UserError extends Error {
 export interface UserServiceDeps {
   userStore: UserStore;
   sessionStore: SessionStore;
+  /** Keeps a sign-out that Redis did not answer, in case of a restart. */
+  signOuts: Pick<UnfinishedSignOuts, 'addUser'>;
   logger?: Pick<Logger, 'warn'>;
 }
 
@@ -75,6 +78,7 @@ export function createUserService(deps: UserServiceDeps): UserService {
    * change that is already stored, so it does not fail without Redis: nobody
    * gets in meanwhile, and both writes come first once it is back. They are sent
    * together for that, or the device that stays would be signed out as well.
+   * A restart before that loses both: then every device is signed out.
    */
   async function endSessions(userId: string, staying?: ActingDevice): Promise<void> {
     const epoch = String(Date.now());
@@ -82,9 +86,10 @@ export function createUserService(deps: UserServiceDeps): UserService {
     if (staying) {
       writes.push(restampSession(deps.sessionStore, staying.token, staying.session, epoch));
     }
-    await evenWithoutRedis(Promise.all(writes), () =>
-      deps.logger?.warn({ userId }, 'Redis does not answer: sessions end once it is back'),
-    );
+    await evenWithoutRedis(Promise.all(writes), async () => {
+      deps.logger?.warn({ userId }, 'Redis does not answer: sessions end once it is back');
+      await deps.signOuts.addUser(userId, epoch);
+    });
   }
 
   return {

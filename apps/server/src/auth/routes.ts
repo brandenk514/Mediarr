@@ -21,10 +21,13 @@ import type { SessionStore } from './sessions.js';
 import { destroySession } from './sessions.js';
 import { loginUser } from './service.js';
 import { requireAuth } from './middleware.js';
+import type { UnfinishedSignOuts } from './unfinished-sign-outs.js';
 
 export interface AuthRouteDeps {
   db: MediarrDb;
   store: SessionStore;
+  /** Keeps a sign-out that Redis did not answer, in case of a restart. */
+  signOuts: Pick<UnfinishedSignOuts, 'addSession'>;
   config: ServerConfig;
   logger: Logger;
   /** Called after a successful login; settles the throttling counters. */
@@ -95,9 +98,10 @@ export function authRoutes(deps: AuthRouteDeps): Router {
       // First, so that this browser is signed out whatever becomes of the rest.
       res.clearCookie(SESSION_COOKIE, { path: '/' });
       if (typeof token === 'string' && token.length > 0) {
-        await evenWithoutRedis(destroySession(deps.store, token), () =>
-          deps.logger.warn('Redis does not answer: a session ends once it is back'),
-        );
+        await evenWithoutRedis(destroySession(deps.store, token), async () => {
+          deps.logger.warn('Redis does not answer: a session ends once it is back');
+          await deps.signOuts.addSession(token);
+        });
       }
       res.status(204).end();
     } catch (error) {

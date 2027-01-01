@@ -17,6 +17,7 @@ import type {
 } from '@mediarr/shared';
 import { requireAuth } from '../auth/middleware.js';
 import type { SessionStore } from '../auth/sessions.js';
+import { RedisTimeoutError } from '../lib/redis.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createTitleStore } from '../titles/store.js';
 import { createUserStore } from '../users/store.js';
@@ -38,6 +39,8 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
   let hidden: string[];
   let closed: RootFolderModule[];
   let undos: Map<string, string>;
+  /** Redis does not answer when something is to be deleted. */
+  let isRedisAway: boolean;
 
   beforeAll(async () => {
     database = await openTestDatabase(databaseUrl!);
@@ -45,7 +48,10 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     const keys: SessionStore = {
       get: async (key) => undos.get(key) ?? null,
       set: async (key, value) => void undos.set(key, value),
-      del: async (key) => void undos.delete(key),
+      del: async (key) => {
+        if (isRedisAway) throw new RedisTimeoutError();
+        undos.delete(key);
+      },
     };
     const app = express();
     app.use(cookieParser());
@@ -81,6 +87,7 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     hidden = [];
     closed = [];
     undos = new Map();
+    isRedisAway = false;
     await db.delete(schema.users);
     await db.delete(schema.tvSeries);
     await db.delete(schema.movies);
@@ -690,6 +697,14 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect((await seriesOf(anna, show.id)).episodes).toMatchObject([
         { episodeId: show.episode('1x2')[1], positionMs: HOUR / 2 },
       ]);
+    });
+
+    it('is done also when Redis could not forget it', async () => {
+      const film = await addMovie();
+      const id = await mark(anna, { type: 'movie', id: film });
+      isRedisAway = true;
+      expect(await undo(anna, id)).toBe(204);
+      expect(await titleOf(anna, 'movie', film)).toMatchObject({ played: false });
     });
 
     it('is for the user who did it', async () => {

@@ -152,6 +152,7 @@ const servers: Server[] = [];
 async function mount(
   config: ServerConfig = CONFIG,
   sessionStore: SessionStore = fakeSessionStore(),
+  addSession = vi.fn(async (_token: string) => undefined),
 ): Promise<{
   url: string;
   throttleStore: ReturnType<typeof createFakeThrottleStore>;
@@ -173,6 +174,7 @@ async function mount(
     authRoutes({
       db: fakeDb([mixedCaseRow()]),
       store: sessionStore,
+      signOuts: { addSession },
       config,
       logger: { warn: vi.fn() } as unknown as Logger,
       onLoginSuccess: (who) => throttle.recordSuccess(who),
@@ -259,25 +261,26 @@ describe('signing out', () => {
     const del = vi.fn<SessionStore['del']>(async () => {
       if (error) throw error;
     });
-    const { url } = await mount(CONFIG, { ...fakeSessionStore(), del });
+    const addSession = vi.fn(async (_token: string) => undefined);
+    const { url } = await mount(CONFIG, { ...fakeSessionStore(), del }, addSession);
     const res = await fetch(url.replace(/login$/, 'logout'), {
       method: 'POST',
       headers: { cookie: `${SESSION_COOKIE}=token-1` },
     });
     expect(del).toHaveBeenCalledWith('session:token-1');
     expect(res.headers.get('set-cookie')).toContain(`${SESSION_COOKIE}=;`);
-    return res.status;
+    return { status: res.status, kept: addSession.mock.calls.flat() };
   }
 
   it('ends the session and takes the cookie away', async () => {
-    expect(await signOut()).toBe(204);
+    expect(await signOut()).toEqual({ status: 204, kept: [] });
   });
 
   it('works without Redis, which ends the session later (#751)', async () => {
-    expect(await signOut(new RedisTimeoutError())).toBe(204);
+    expect(await signOut(new RedisTimeoutError())).toEqual({ status: 204, kept: ['token-1'] });
   });
 
   it('reports any other failure, but takes the cookie away', async () => {
-    expect(await signOut(new Error('READONLY'))).toBe(500);
+    expect(await signOut(new Error('READONLY'))).toEqual({ status: 500, kept: [] });
   });
 });

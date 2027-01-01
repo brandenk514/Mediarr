@@ -53,15 +53,16 @@ export function createRequestRedis(redis: Redis, timeoutMs = REQUEST_TIMEOUT_MS)
 /**
  * For what follows a change that is already stored: saying that it failed would
  * be wrong, so a Redis that does not answer is only reported to `onTimeout`.
+ * When that fails, so does this.
  */
 export async function evenWithoutRedis(
   step: Promise<unknown>,
-  onTimeout: () => void,
+  onTimeout: () => void | Promise<void>,
 ): Promise<void> {
   try {
     await step;
   } catch (error) {
     if (!(error instanceof RedisTimeoutError)) throw error;
-    onTimeout();
+    await onTimeout();
   }
 }
