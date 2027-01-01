@@ -223,6 +223,8 @@ export function createWantedGets(
     enqueue(job: WantedGetJob): Promise<void>;
     /** Starts the module's sweep now instead of at its next turn. */
     startSweep(module: WantedModule): Promise<void>;
+    /** Why the module's sweep would do nothing now (#646); null when it would search. */
+    whyNoSearch(module: WantedModule): Promise<WantedGetReason | null>;
   },
   now: () => number = Date.now,
 ): WantedGets {
@@ -269,6 +271,8 @@ export function createWantedGets(
     },
 
     async getAll(module, query) {
+      const reason = await queue.whyNoSearch(module);
+      if (reason !== null) throw new WantedGetError(409, reason);
       await of(module).checkReady();
       const queued = await of(module).askForAll(query);
       if (queued > 0) await startSweep(module);

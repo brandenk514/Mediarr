@@ -144,6 +144,8 @@ beforeEach(async () => {
     importLock: createImportLock(),
     rootFolderMonitor: {} as AppDeps['rootFolderMonitor'],
     libraryScanTrigger: {} as AppDeps['libraryScanTrigger'],
+    librarySource: {} as AppDeps['librarySource'],
+    librarySourceStore: {} as AppDeps['librarySourceStore'],
     libraryScanControl: {} as AppDeps['libraryScanControl'],
     startLibraryIdentify: async () => {},
     startArtwork: vi.fn(async () => {}),

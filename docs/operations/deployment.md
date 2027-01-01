@@ -107,8 +107,10 @@ too, finished downloads wait until a drive is back.
 
 ### How imports use the folders
 
-**Your media server needs the media directory too.** Mediarr learns about
-imported files by syncing your Plex or Jellyfin library, so that library
+**Only while your library still comes from Plex or Jellyfin, the media server
+needs the media directory too** (you can
+[switch to media folders](/operations/upgrades#from-plex-or-jellyfin-to-media-folders)).
+Mediarr then learns about imported files by syncing that library, so it
 has to include the folder Mediarr imports into. Either add the shared
 `media/` directory to a Plex/Jellyfin library, or set `MEDIARR_DATA_DIR` to
 a parent directory that already contains your existing library. The media

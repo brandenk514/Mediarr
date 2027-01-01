@@ -1,12 +1,15 @@
 # TV module
 
 Series and episode tracking — the Sonarr-parity module. It watches the TV
-libraries your media server exposes, keeps a tracked series/episode database
+files in your media folders, keeps a tracked series/episode database
 on top, and tells you what aired, what is missing, and what to look for.
 
 ## What you need
 
-- A synced **Plex or Jellyfin** TV library ([how syncing works](/architecture#media-server-integration)).
+- A **media folder** with your TV series
+  ([getting started](/getting-started)). An older install can have a synced
+  Plex or Jellyfin library until it
+  [switches](/operations/upgrades#from-plex-or-jellyfin-to-media-folders).
 - **`TMDB_API_KEY`** for metadata (search, series details, episode lists,
   the daily refresh). Without it, metadata routes answer
   `provider_not_configured` — everything else keeps working.

@@ -47,6 +47,29 @@ everything works, but the covers stay inside the container, and after every
 upgrade Mediarr has to find and download them all again. The volume needs no
 backup, and rolling back needs nothing done to it.
 
+## From Plex or Jellyfin to media folders
+
+Mediarr now finds and plays the files in your media folders itself, and **support
+for Plex and Jellyfin ends with the next version**. An install that uses one goes
+on with it after this upgrade, until an admin switches:
+
+1. **Mount the folders** that your media server reads into the Mediarr server
+   ([deployment](/operations/deployment)). They may have another path there.
+2. Add them under **Settings → Infrastructure → Media folders**, one or more for
+   each media type, and wait until they have been scanned.
+3. Press **Check my library** at the top of that page. It changes nothing, and shows
+   for each media type how many files it found, which titles have none, and where
+   the folders of your media server are now. When a whole folder is missing, it is
+   usually not mounted.
+4. Press **Switch to media folders**. Matches, monitoring, quality profiles,
+   requests, history and the dates on which titles were added stay as they are.
+5. Go through the result. Automatic searches are paused until you press **Start
+   searches**. Then Mediarr looks for the monitored titles that have no file.
+
+**Switch back**, on the same page, returns to the media server until you install
+the next version. What changed after the switch stays. Mediarr changes nothing in
+Plex or Jellyfin, so you can keep using them next to it.
+
 ## Pinning versions
 
 `MEDIARR_VERSION` in `.env` pins the image tag the stack runs (default:

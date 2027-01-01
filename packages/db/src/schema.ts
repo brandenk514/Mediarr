@@ -3,6 +3,7 @@ import {
   pgEnum,
   pgTable,
   bigint,
+  bigserial,
   boolean,
   check,
   customType,
@@ -1438,6 +1439,26 @@ export const settings = pgTable('settings', {
   value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// What the switch from a media server to the media folders changed (M25, issue
+// #646), for switching back: one row per row that it touched. Written in the
+// switch's own transaction, and empty again after switching back. #648 drops
+// it together with the media server's tables.
+export const librarySwitchRows = pgTable(
+  'library_switch_rows',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    // The table and id of the row; no foreign key, because it may be gone. A
+    // table without ids has none here either.
+    tableName: text('table_name').notNull(),
+    rowId: uuid('row_id'),
+    // The columns as they were, by their database names.
+    before: jsonb('before').notNull(),
+    // The same columns after the switch; null for a row that it removed.
+    after: jsonb('after'),
+  },
+  (table) => [unique().on(table.tableName, table.rowId)],
+);
 
 // What a user chose for themselves (issue #611), such as the language of
 // subtitles. `value` is an object, checked where it is read. A new preference

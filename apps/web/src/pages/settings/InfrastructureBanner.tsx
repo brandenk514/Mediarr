@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { useLibrarySource } from '../../lib/library-source';
 import { Button } from '../../components/Button';
 import { ErrorMessage } from '../../components/Message';
 import {
@@ -33,6 +34,8 @@ export function InfrastructureBanner() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const [testError, setTestError] = useState<string | null>(null);
+  // After the switch (#646) nobody checks the media servers, so what is stored is old.
+  const isUsed = useLibrarySource(isAdmin).data?.source === 'media_server';
   const servers = useQuery({
     queryKey: ['media-servers'],
     queryFn: api.mediaServers,
@@ -78,7 +81,7 @@ export function InfrastructureBanner() {
   });
 
   const problems: Problem[] = [
-    ...(servers.data ?? [])
+    ...(isUsed ? (servers.data ?? []) : [])
       .filter((server) => server.health !== null && !server.health.ok)
       .map((server) => ({
         id: `server-${server.id}`,

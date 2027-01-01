@@ -1,5 +1,5 @@
 {
-  "id": "7b5f4c86-96ca-4ca9-a9b2-4b66eceb6d3c",
+  "id": "0111176e-aa38-4422-8bcd-f879ad815272",
   "prevId": "bac970ae-3604-49e4-ba63-fbe37ac773f9",
   "version": "7",
   "dialect": "postgresql",
@@ -2082,18 +2082,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
-        },
-        "chapters": {
-          "name": "chapters",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "overdrive_markers": {
-          "name": "overdrive_markers",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -2529,6 +2517,58 @@
           "columns": [
             "module",
             "day"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.library_switch_rows": {
+      "name": "library_switch_rows",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "table_name": {
+          "name": "table_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "row_id": {
+          "name": "row_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "before": {
+          "name": "before",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "after": {
+          "name": "after",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "library_switch_rows_table_name_row_id_unique": {
+          "name": "library_switch_rows_table_name_row_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "table_name",
+            "row_id"
           ]
         }
       },

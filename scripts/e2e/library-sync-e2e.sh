@@ -162,6 +162,13 @@ login_code=$(curl -s -m 10 -c "$COOKIES" -X POST "$API/auth/login" \
 pass "session cookie established"
 
 # --------------------------------------------- media server create (exchange)
+# A new install uses the media folders and takes no media server (#646), so this
+# one is made to look like an older one.
+step "making the install one that uses a media server"
+psql -c "update settings set value = value || '{\"source\": \"media_server\"}' where key = 'library.source'" >/dev/null \
+  || die "could not set library.source"
+pass "library.source = media_server"
+
 step "creating the Jellyfin media server with username+password (exchange path)"
 create_resp=$(curl -s -m 30 -b "$COOKIES" -X POST "$API/media-servers" \
   -H 'Content-Type: application/json' \
