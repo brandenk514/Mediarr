@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   CHANGE_ROLE_REQUEST,
   CREATE_USER_REQUEST,
-  SESSION_COOKIE,
   SET_USER_PASSWORD_REQUEST,
   type UserDto,
 } from '@mediarr/shared';
@@ -68,11 +67,9 @@ export function userRoutes(deps: UserRouteDeps): Router {
         return;
       }
       // An admin who changes their own role stays signed in on this device.
-      const { session } = req;
-      // eslint-disable-next-line security/detect-object-injection -- key is the fixed SESSION_COOKIE constant
-      const token: unknown = req.cookies?.[SESSION_COOKIE];
-      const acting =
-        session && typeof token === 'string' && token.length > 0 ? { token, session } : undefined;
+      // With an API token there is no such device, whatever cookie came along.
+      const { session, sessionToken: token } = req;
+      const acting = session && token !== undefined ? { token, session } : undefined;
       res.json(await deps.service.changeRole(params.data.id, parsed.data, acting));
     } catch (error) {
       respondError(res, next, error);
