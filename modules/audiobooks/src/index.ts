@@ -5,8 +5,9 @@
  * naming rules and the book grouping the scan runs; slice C (#405) adds
  * the metadata readers — the sidecar parsers, the tag mapping and the
  * chapter merge the read step folds —; slice D (#406) adds the scan-unit
- * rule the folder watcher runs; the module itself registers with
- * slice I (#411).
+ * rule the folder watcher runs; slice F (#408) adds the description
+ * sanitizer the editing routes write through; the module itself
+ * registers with slice I (#411).
  */
 export {
   AUDIO_EXTENSIONS,
@@ -24,14 +25,17 @@ export type {
   AudiobookGroupFile,
   AudiobookGroupOptions,
   AudiobookPlayableFile,
+  AudiobookStoredPlayableFile,
 } from './grouping.js';
 export {
   groupAudiobookFiles,
   orderAudiobookFiles,
+  orderAudiobookFilesByStoredOrder,
   parseAudiobookFolderPath,
   parseAudiobookPathNumbers,
 } from './grouping.js';
 export { audiobookScanUnit } from './scan-unit.js';
+export { sanitizeAudiobookDescription } from './sanitize.js';
 export type {
   AudiobookAudioTagFacts,
 } from './reading/audio-tags.js';

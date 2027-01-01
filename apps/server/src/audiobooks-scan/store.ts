@@ -3,12 +3,14 @@ import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';
 import type { AudiobookFileRole } from '@mediarr/shared';
 import {
   groupAudiobookFiles,
+  sanitizeAudiobookDescription,
   type AudiobookChapterSet,
   type AudiobookGroup,
   type AudiobookGroupOptions,
   type AudiobookMetadata,
 } from '@mediarr/module-audiobooks';
 import type { Transaction } from '../management/remove.js';
+import { findOrCreateAuthor, findOrCreateNarrator, findOrCreateSeries } from './credits.js';
 
 /**
  * The audiobook scan's store (#404): what the grouping found, written into
@@ -132,6 +134,12 @@ export interface AudiobookBookForReading {
   bookId: string;
   /** The book's stored path, absolute; null only for a book never scanned. */
   path: string | null;
+  /**
+   * The book's locks (#408): the read step reads a corrected play order
+   * as the order, and every locked field keeps its value whatever the
+   * fold says.
+   */
+  lockedFields: string[];
   files: AudiobookFileForReading[];
 }
 
@@ -257,9 +265,6 @@ function sameStrings(a: readonly string[], b: readonly string[]): boolean {
 export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
   const {
     audiobooks,
-    audiobookAuthors,
-    audiobookNarrators,
-    audiobookSeries,
     audiobookBookAuthors,
     audiobookBookNarrators,
     audiobookBookSeries,
@@ -333,45 +338,6 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         .filter(({ bookId }) => bookId === row.id)
         .map(({ seriesId, sequence }) => ({ seriesId, sequence })),
     }));
-  }
-
-  async function findOrCreateAuthor(tx: Transaction, name: string): Promise<string> {
-    const [existing] = await tx
-      .select({ id: audiobookAuthors.id })
-      .from(audiobookAuthors)
-      .where(eq(audiobookAuthors.name, name))
-      .orderBy(asc(audiobookAuthors.createdAt), asc(audiobookAuthors.id))
-      .limit(1);
-    if (existing !== undefined) return existing.id;
-    const [created] = await tx.insert(audiobookAuthors).values({ name }).returning();
-    if (created === undefined) throw new Error('Audiobook author insert returned no row');
-    return created.id;
-  }
-
-  async function findOrCreateNarrator(tx: Transaction, name: string): Promise<string> {
-    const [existing] = await tx
-      .select({ id: audiobookNarrators.id })
-      .from(audiobookNarrators)
-      .where(eq(audiobookNarrators.name, name))
-      .orderBy(asc(audiobookNarrators.createdAt), asc(audiobookNarrators.id))
-      .limit(1);
-    if (existing !== undefined) return existing.id;
-    const [created] = await tx.insert(audiobookNarrators).values({ name }).returning();
-    if (created === undefined) throw new Error('Audiobook narrator insert returned no row');
-    return created.id;
-  }
-
-  async function findOrCreateSeries(tx: Transaction, name: string): Promise<string> {
-    const [existing] = await tx
-      .select({ id: audiobookSeries.id })
-      .from(audiobookSeries)
-      .where(eq(audiobookSeries.name, name))
-      .orderBy(asc(audiobookSeries.createdAt), asc(audiobookSeries.id))
-      .limit(1);
-    if (existing !== undefined) return existing.id;
-    const [created] = await tx.insert(audiobookSeries).values({ name }).returning();
-    if (created === undefined) throw new Error('Audiobook series insert returned no row');
-    return created.id;
   }
 
   /** Writes one group's book, its links and its files; returns the book's id. */
@@ -579,26 +545,59 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     // play order: those come from the fold alone (#405 review) — the
     // grouping writing the folder's numbers back over them wrote every
     // file twice, every scan. A new file row starts with the folder's
-    // numbers, the way a new book starts with the folder's values.
+    // numbers, the way a new book starts with the folder's values —
+    // except in a book whose play order a person corrected (#408): the
+    // new file joins the end of that order, the folder's number would
+    // land inside an order a hand set, and the correction stands. The
+    // joining number counts up one file at a time (#408 review): the
+    // book's files do not change inside the loop, so every file taking
+    // "the highest plus one" from the same snapshot got one number and
+    // the order guessed — and only audio files take a number, a cover or
+    // a sidecar keeps its null. A file that moves in from another book
+    // joins the end too: its old number belongs to the order it left. A
+    // file that leaves never renumbers what is left: its row goes with
+    // the file (#661) and the order around it is untouched.
+    let nextFreeOrder: number | null = null;
+    if (book !== undefined && book.row.lockedFields.includes('playOrder')) {
+      nextFreeOrder =
+        book.files.reduce((max, { playOrder: order }) => Math.max(max, order ?? 0), 0) + 1;
+    }
     for (const file of group.files) {
       const libraryFileId = rowByPath.get(file.path);
       if (libraryFileId === undefined) continue;
       const existingFile = fileRowByFile.get(libraryFileId);
       if (existingFile === undefined) {
+        let playOrder = file.playOrder;
+        if (nextFreeOrder !== null && file.role === 'audio') {
+          playOrder = nextFreeOrder;
+          nextFreeOrder += 1;
+        }
         await tx.insert(audiobookFiles).values({
           bookId,
           libraryFileId,
           role: file.role,
           discNumber: file.discNumber,
           trackNumber: file.trackNumber,
-          playOrder: file.playOrder,
+          playOrder,
         });
         summary.filesAdded += 1;
       } else if (existingFile.bookId !== bookId || existingFile.role !== file.role) {
-        await tx
-          .update(audiobookFiles)
-          .set({ bookId, role: file.role })
-          .where(eq(audiobookFiles.id, existingFile.id));
+        // A file that moves in from another book joins the end of a
+        // corrected order (#408 review); in any other book it keeps its
+        // number until the fold renumbers it (#405).
+        const patch: { bookId: string; role: AudiobookFileRole; playOrder?: number } = {
+          bookId,
+          role: file.role,
+        };
+        if (
+          existingFile.bookId !== bookId &&
+          nextFreeOrder !== null &&
+          file.role === 'audio'
+        ) {
+          patch.playOrder = nextFreeOrder;
+          nextFreeOrder += 1;
+        }
+        await tx.update(audiobookFiles).set(patch).where(eq(audiobookFiles.id, existingFile.id));
         summary.filesUpdated += 1;
       }
     }
@@ -731,15 +730,20 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
       if (bookIds.length === 0) return [];
       // The books in the load order every tie breaks on: oldest first (#404).
       const bookRows = await db
-        .select({ id: audiobooks.id, path: audiobooks.path })
+        .select({
+          id: audiobooks.id,
+          path: audiobooks.path,
+          lockedFields: audiobooks.lockedFields,
+        })
         .from(audiobooks)
         .where(inArray(audiobooks.id, bookIds))
         .orderBy(asc(audiobooks.createdAt), asc(audiobooks.id));
       const pathById = new Map(bookRows.map(({ id, path }) => [id, path]));
       return bookRows
-        .map(({ id }) => ({
+        .map(({ id, lockedFields }) => ({
           bookId: id,
           path: pathById.get(id) ?? null,
+          lockedFields,
           // The files sorted by their path, so a run reads the same order
           // whatever order the rows come back in.
           files: fileRows
@@ -761,11 +765,18 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         filesUpdated: false,
       };
       await db.transaction(async (tx) => {
+        // The book is read with its row held (#408 review): the read step
+        // reads the book and writes later, and without the row a title
+        // saved meanwhile landed between the two — the fold wrote over it
+        // and the field stayed locked with the wrong value. Holding the
+        // row, the fold reads the locks the edit just took and keeps
+        // them.
         const [book] = await tx
           .select()
           .from(audiobooks)
           .where(eq(audiobooks.id, update.bookId))
-          .limit(1);
+          .limit(1)
+          .for('update');
         if (book === undefined) return;
         const locked = book.lockedFields;
         const metadata = update.metadata;
@@ -791,12 +802,19 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         ) {
           patch.subtitle = metadata.subtitle;
         }
-        if (
-          metadata.description !== null &&
-          !locked.includes('description') &&
-          book.description !== metadata.description
-        ) {
-          patch.description = metadata.description;
+        // The description is sanitized on the way in (#408): a sidecar or
+        // a provider carries HTML, and every reader gets safe text. A row
+        // written before #408 holds its markup until the next read finds
+        // it clean and rewrites it. A description that cleans to nothing
+        // stores as null, the way the other fields hold their empty
+        // (#408 review): the fold carries `<p></p>`, and the column holds
+        // null for it — not an empty text — however the sidecar wrote it.
+        if (metadata.description !== null && !locked.includes('description')) {
+          const cleaned = sanitizeAudiobookDescription(metadata.description);
+          const description = cleaned === '' ? null : cleaned;
+          if (book.description !== description) {
+            patch.description = description;
+          }
         }
         if (
           metadata.publisher !== null &&
@@ -1003,7 +1021,11 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         // stand in for the ones the names carried (#405). Only the audio
         // files are in the update; the rest keep their null play order.
         // One query for the whole set: asking per file took the read step
-        // minutes over a folder of thousands (#405 review).
+        // minutes over a folder of thousands (#405 review). A play order a
+        // person corrected is locked like any other field (#408): the
+        // tags' numbers still refine disc and track, but the corrected
+        // order stays whatever the tags say.
+        const orderLocked = locked.includes('playOrder');
         if (update.files.length > 0) {
           const rows = await tx
             .select()
@@ -1020,17 +1042,18 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
           for (const file of update.files) {
             const existing = byFile.get(file.libraryFileId);
             if (existing === undefined) continue;
+            const playOrder = orderLocked ? existing.playOrder : file.playOrder;
             if (
               existing.discNumber !== file.discNumber ||
               existing.trackNumber !== file.trackNumber ||
-              existing.playOrder !== file.playOrder
+              existing.playOrder !== playOrder
             ) {
               await tx
                 .update(audiobookFiles)
                 .set({
                   discNumber: file.discNumber,
                   trackNumber: file.trackNumber,
-                  playOrder: file.playOrder,
+                  playOrder,
                 })
                 .where(eq(audiobookFiles.id, existing.id));
               result.filesUpdated = true;

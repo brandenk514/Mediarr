@@ -167,6 +167,8 @@ function harness(options: HarnessOptions): Harness {
 function book(options: {
   audio?: Array<{ name: string; details?: FileDetails }>;
   sidecars?: Record<string, string>;
+  /** The book's locks (#408): a corrected play order reads as the order. */
+  lockedFields?: string[];
 } = {}): { book: AudiobookBookForReading; stored: Map<string, ProbeResult>; sidecars: Map<string, string> } {
   const files: AudiobookBookForReading['files'] = [];
   const stored = new Map<string, ProbeResult>();
@@ -203,7 +205,16 @@ function book(options: {
     });
     meta += 1;
   }
-  return { book: { bookId: 'book-1', path: `${ROOT}/Book`, files }, stored, sidecars };
+  return {
+    book: {
+      bookId: 'book-1',
+      path: `${ROOT}/Book`,
+      lockedFields: options.lockedFields ?? [],
+      files,
+    },
+    stored,
+    sidecars,
+  };
 }
 
 function run(fixture: ReturnType<typeof book>, options: Omit<HarnessOptions, 'books' | 'stored' | 'sidecars'> = {}) {
@@ -541,6 +552,51 @@ describe('the audiobook read step (#405)', () => {
       { libraryFileId: 'lf1', discNumber: 1, trackNumber: 9, playOrder: 1 },
       { libraryFileId: 'lf0', discNumber: 2, trackNumber: 1, playOrder: 2 },
     ]);
+  });
+
+  it('reads a hand-corrected play order as the order (#408 review)', async () => {
+    // The stored order says "02 - Two" plays first; the tags' track
+    // numbers say "01 - One" does (7 before 9). A corrected order is the
+    // order (#408 review): the read step builds the book — and its
+    // chapters — in the order that plays, and the tags refine disc and
+    // track without reordering it. The fixture stores the files at the
+    // play order it is given them in — "02 - Two" first, the
+    // correction's order.
+    const audio = () => [
+      { name: '02 - Two.mp3', details: details({ tags: { ...TAGS, title: 'Two', track: 9 } }) },
+      { name: '01 - One.mp3', details: details({ tags: { ...TAGS, title: 'One', track: 7 } }) },
+    ];
+    const locked = run(book({ audio: audio(), lockedFields: ['playOrder'] }));
+    await locked.reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(locked.applied[0]?.files).toEqual([
+      { libraryFileId: 'lf0', discNumber: null, trackNumber: 9, playOrder: 1 },
+      { libraryFileId: 'lf1', discNumber: null, trackNumber: 7, playOrder: 2 },
+    ]);
+    // The chapters follow the corrected order: the file that plays first
+    // opens the book, titled by its own tag the way per-file chapters are.
+    expect(locked.applied[0]?.chapters).toMatchObject({
+      source: 'file',
+      chapters: [
+        { startMs: 0, endMs: 60_000, title: 'Two' },
+        { startMs: 60_000, endMs: 120_000, title: 'One' },
+      ],
+    });
+
+    // The same book without the correction: the tags' numbers order it —
+    // "01 - One" plays first, the way the read step always did.
+    const unlocked = run(book({ audio: audio() }));
+    await unlocked.reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(unlocked.applied[0]?.files).toEqual([
+      { libraryFileId: 'lf1', discNumber: null, trackNumber: 7, playOrder: 1 },
+      { libraryFileId: 'lf0', discNumber: null, trackNumber: 9, playOrder: 2 },
+    ]);
+    expect(unlocked.applied[0]?.chapters).toMatchObject({
+      source: 'file',
+      chapters: [
+        { startMs: 0, endMs: 60_000, title: 'One' },
+        { startMs: 60_000, endMs: 120_000, title: 'Two' },
+      ],
+    });
   });
 
   it('falls back to the numbers the file name carries, not the stored row (#405 review)', async () => {

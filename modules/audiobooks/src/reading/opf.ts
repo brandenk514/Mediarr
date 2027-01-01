@@ -10,10 +10,10 @@
  * The parse is a textual scan — one pass from tag to tag, the sidecar
  * readers' posture (library-identify's nfo.ts) — so no DTD machinery
  * exists at all and no external entity can ever be resolved; the five XML
- * entities and the numeric character references decode, and every other
- * entity reference stays as written. The reader caps the file size before
- * reading it. Malformed markup never throws: whatever well-formed tags are
- * found are reported, the rest is ignored.
+ * entities, the named references and the numeric character references
+ * decode, and every other entity reference stays as written. The reader
+ * caps the file size before reading it. Malformed markup never throws:
+ * whatever well-formed tags are found are reported, the rest is ignored.
  *
  * The tags are found by their positions — `indexOf('<')` and
  * `indexOf('>')`, the way this pull request's OverDrive reader scans its
@@ -28,6 +28,8 @@
 
 import type { AudiobookMetadata } from './metadata.js';
 import { dedupeNames, emptyAudiobookMetadata } from './metadata.js';
+import { decodeEntities } from './entities.js';
+import { sanitizeAudiobookDescription } from '../sanitize.js';
 import { parsePreciseDate } from '@mediarr/shared';
 
 /** One tag of the document, found by its positions alone. */
@@ -134,38 +136,6 @@ function attribute(attributes: string, name: string): string | null {
 
 const CDATA_OPEN = '<![CDATA[';
 const CDATA_CLOSE = ']]>';
-
-function codePoint(value: number): string {
-  // Zero is no character: a NUL is the byte sequence Postgres text
-  // rejects, and `&#0;` in a sidecar used to carry one to the store
-  // (#405 review). The surrogate range is no character, and Postgres
-  // text rejects one.
-  if (!Number.isInteger(value) || value < 1 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
-    return '';
-  }
-  try {
-    return String.fromCodePoint(value);
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Decodes the numeric character references and the five XML entities,
- * &amp; last: "&amp;lt;" is the literal "&lt;" text, never "<". Every other
- * entity reference stays as written — the scan never reaches out for a DTD,
- * so an external entity cannot be resolved.
- */
-function decodeEntities(text: string): string {
-  return text
-    .replaceAll(/&#x([0-9a-fA-F]{1,6});/g, (_all, hex: string) => codePoint(parseInt(hex, 16)))
-    .replaceAll(/&#(\d{1,7});/g, (_all, decimal: string) => codePoint(Number(decimal)))
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&');
-}
 
 function plainText(raw: string): string {
   return decodeEntities(raw.replaceAll(CDATA_OPEN, '').replaceAll(CDATA_CLOSE, '')).trim();
@@ -411,41 +381,21 @@ export function parseAudiobookOpf(text: string): AudiobookMetadata {
 }
 
 /**
- * Takes every tag off the text, by position and not by pattern: each run
- * from a `<` to the next `>` comes off, and the scan moves on past it —
- * one pass whatever the text holds, where the pattern this replaces went
- * quadratic on a description full of `<` (#405 review's CodeQL finding).
- * A `<` whose `>` never comes stays as written: it is damage, and the
- * text around it stands, the way the pattern it replaced left it.
- */
-function stripTags(text: string): string {
-  let result = '';
-  let last = 0;
-  for (;;) {
-    const at = text.indexOf('<', last);
-    if (at === -1) break;
-    const close = text.indexOf('>', at + 1);
-    if (close === -1) break;
-    result += text.slice(last, at);
-    last = close + 1;
-  }
-  return result + text.slice(last);
-}
-
-/**
  * The description on its own pass: the first `dc:description`, its text
- * with every tag off it — calibre stores the publisher's HTML — and
- * trimmed. The same position scan as the elements' read, so the pass
+ * cleaned by the description sanitizer — calibre stores the publisher's
+ * HTML, and the sanitizer is the one cleaner every description passes
+ * through before it is written (#408 review), so the sidecar's markup
+ * comes off the same way a provider's does: the line breaks its elements
+ * end in stand, the named references decode, and a `<` that opens no tag
+ * stays text. The same position scan as the elements' read, so the pass
  * stays linear whatever the file holds: the description runs from its
  * opening tag to the closing tag that follows it.
  *
- * The text is decoded first, then the tags come off, then what is left is
- * decoded again: calibre escapes the publisher's HTML into the XML, so a
- * single decode turns `&amp;lt;b&amp;gt;` into the tag `<b>` the second
- * pass removes, and the entities that survive are the text the publisher
- * wrote (#405 review). The tags come off without leaving their place
- * behind, the way the sanitizer audiobookshelf's reader runs discards
- * them; the text between them stands as it is.
+ * The sanitizer decodes before it strips and repeats until the value
+ * stops changing: calibre escapes the publisher's HTML into the XML, so a
+ * single decode turns `&amp;lt;b&amp;gt;` into the tag `<b>` the next pass
+ * removes, and the entities that survive are the text the publisher wrote
+ * (#405 review).
  */
 function readDescription(text: string): string | null {
   let openEnd = -1;
@@ -462,7 +412,6 @@ function readDescription(text: string): string | null {
     }
   }
   if (inner === null) return null;
-  const decoded = decodeEntities(inner.replaceAll(CDATA_OPEN, '').replaceAll(CDATA_CLOSE, ''));
-  const plain = decodeEntities(stripTags(decoded)).trim();
+  const plain = sanitizeAudiobookDescription(inner);
   return plain === '' ? null : plain;
 }
