@@ -64,8 +64,9 @@ export const SIDECAR_EXTENSIONS: ReadonlySet<string> = new Set([
  * The lowercased extension of a path, '' when it has none — the same rule
  * the download import's layout uses: the part after the last dot of the
  * file name. A name that is only a dot-file (".mp3") has no extension.
+ * Exported for the sidecar selection (#405), which reads the same rule.
  */
-function extensionOf(filePath: string): string {
+export function extensionOf(filePath: string): string {
   const normalized = filePath.replaceAll('\\', '/');
   const name = normalized.split('/').pop() ?? '';
   const dot = name.lastIndexOf('.');

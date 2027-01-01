@@ -100,6 +100,8 @@ function toResult(row: typeof libraryFileDetails.$inferSelect): ProbeResult {
       audio: row.audio,
       subtitles: row.subtitles,
       tags: row.tags,
+      chapters: row.chapters,
+      overdriveMarkers: row.overdriveMarkers,
     } as FileDetails,
   };
 }
@@ -175,6 +177,8 @@ export function createFileDetailsStore(db: MediarrDb): FileDetailsStore {
         audio: details?.audio ?? [],
         subtitles: details?.subtitles ?? [],
         tags: details?.tags ?? null,
+        chapters: details?.chapters ?? null,
+        overdriveMarkers: details?.overdriveMarkers ?? null,
       };
       try {
         await db

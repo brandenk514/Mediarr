@@ -155,13 +155,16 @@ describe('audiobook settings routes (#404)', () => {
   });
 
   it('stores a partial edit merged over the stored settings', async () => {
-    const stored: AudiobookSettings = { subtitleFromFolder: true };
+    const stored: AudiobookSettings = { ...DEFAULT_AUDIOBOOK_SETTINGS, subtitleFromFolder: true };
     const { call, settingsStore } = await mount(FOLDERS, stored);
     expect(await call('PUT', '/settings', { subtitleFromFolder: false })).toEqual({
       status: 200,
-      body: { subtitleFromFolder: false },
+      body: { ...DEFAULT_AUDIOBOOK_SETTINGS, subtitleFromFolder: false },
     });
-    expect(settingsStore.set).toHaveBeenCalledWith({ subtitleFromFolder: false });
+    expect(settingsStore.set).toHaveBeenCalledWith({
+      ...DEFAULT_AUDIOBOOK_SETTINGS,
+      subtitleFromFolder: false,
+    });
     // An omitted field keeps the stored value.
     expect(await call('PUT', '/settings', {})).toEqual({ status: 200, body: stored });
     expect(settingsStore.set).toHaveBeenLastCalledWith(stored);

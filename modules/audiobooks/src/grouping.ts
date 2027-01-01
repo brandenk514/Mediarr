@@ -21,6 +21,7 @@
 
 import type { AudiobookFileRole } from '@mediarr/shared';
 import { parseAudiobookFileRole } from './file-types.js';
+import type { AudiobookNameParse } from './folder-name.js';
 import {
   parseAudiobookName,
   parseDiscFolderName,
@@ -104,6 +105,50 @@ function stemOf(name: string): string {
  */
 const PATH_COLLATOR = new Intl.Collator('en', { numeric: true });
 
+/** The facts the play order compares on: where a file sits and what it is numbered. */
+export interface AudiobookPlayableFile {
+  /** Relative to the root folder. */
+  path: string;
+  discNumber: number | null;
+  trackNumber: number | null;
+}
+
+/**
+ * Compares two audio files by what plays first: the disc, then the track
+ * number, then the whole path with its numbers as numbers, then by path
+ * (#404 review). The files that name no track follow the numbered ones;
+ * two nulls must not compare as NaN, or the order goes undefined.
+ */
+function compareAudiobookFiles(a: AudiobookPlayableFile, b: AudiobookPlayableFile): number {
+  const disc = (a.discNumber ?? 0) - (b.discNumber ?? 0);
+  if (disc !== 0) return disc;
+  if (a.trackNumber !== null || b.trackNumber !== null) {
+    if (a.trackNumber === null) return 1;
+    if (b.trackNumber === null) return -1;
+    const track = (a.trackNumber ?? 0) - (b.trackNumber ?? 0);
+    if (track !== 0) return track;
+    // Equal track numbers ("1-01", "1-02"): on to the paths' numbers.
+  }
+  const byName = PATH_COLLATOR.compare(a.path, b.path);
+  if (byName !== 0) return byName;
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+/**
+ * Orders a book's audio files and numbers the play order from 1 (#404).
+ * The grouping orders the files it finds by their names; the read step
+ * (#405) orders them again once the files' own tags have spoken — the
+ * tags' disc and track numbers stand in for the ones the names carry,
+ * and the names stay the fallback the grouping already applied.
+ */
+export function orderAudiobookFiles<T extends AudiobookPlayableFile>(
+  files: readonly T[],
+): Array<T & { playOrder: number }> {
+  return [...files]
+    .sort(compareAudiobookFiles)
+    .map((file, index) => ({ ...file, playOrder: index + 1 }));
+}
+
 /** The folders above a book folder, by depth: `Author/Series/Title` and below it. */
 function foldersAbove(segments: readonly string[]): { author: string | null; series: string | null } {
   const depth = segments.length;
@@ -136,6 +181,73 @@ function collectFiles(
   }
 }
 
+/**
+ * What the folder tree says about a book (#404): the folder name's own
+ * tokens, the author folder above it and the series folder above that, by
+ * their depth. The grouping builds its groups with it, and the read step
+ * (#405) reads a book's stored path with it again, so the fold's
+ * folder-names source always says what the folder says — whatever an
+ * earlier scan wrote over it.
+ */
+function folderNaming(
+  segments: readonly string[],
+  options: AudiobookGroupOptions,
+): { parsed: AudiobookNameParse; authors: string[]; series: string | null } {
+  const name = segments[segments.length - 1] ?? '';
+  const { author, series } = foldersAbove(segments);
+  const parsed = parseAudiobookName(name, {
+    subtitleFromFolder: options.subtitleFromFolder,
+    // A sequence number is a series position only inside a series folder;
+    // without one, "Vol 3" stays part of the title (#404).
+    allowSequence: series !== null,
+  });
+  return {
+    parsed,
+    authors: splitCredits(author ?? ''),
+    series: series === null || series.trim() === '' ? null : series.trim(),
+  };
+}
+
+/** What a book's folder says about it, for the read step's fold (#405). */
+export interface AudiobookFolderFacts {
+  parsed: AudiobookNameParse;
+  /** The author folder's names, in credit order; empty when the tree names none. */
+  authors: string[];
+  /** The series folder's name; null when the book sits in no series folder. */
+  series: string | null;
+}
+
+/**
+ * Reads what the folder a book sits in says about it, from the book's
+ * stored path (#405): the same rules the grouping applies, so the fold's
+ * folder-names source says what the folder says whatever an earlier scan
+ * wrote. A loose file's book is named by its file, and the folders above
+ * it name no credit (#404). A path that no longer sits under its root
+ * folder reads as the folder its own name carries — a stale row says what
+ * it can, and the next grouping corrects it.
+ */
+export function parseAudiobookFolderPath(
+  input: { rootPath: string; bookPath: string; audioPaths: readonly string[] },
+  options: AudiobookGroupOptions,
+): AudiobookFolderFacts {
+  const prefix = `${input.rootPath}/`;
+  const relative = input.bookPath.startsWith(prefix)
+    ? input.bookPath.slice(prefix.length)
+    : input.bookPath;
+  if (input.audioPaths.length === 1 && input.audioPaths[0] === relative) {
+    const name = relative.split('/').pop() ?? relative;
+    return {
+      parsed: parseAudiobookName(stemOf(name), {
+        subtitleFromFolder: options.subtitleFromFolder,
+        allowSequence: false,
+      }),
+      authors: [],
+      series: null,
+    };
+  }
+  return folderNaming(relative.split('/'), options);
+}
+
 function bookFolder(
   folderPath: string,
   segments: readonly string[],
@@ -143,14 +255,7 @@ function bookFolder(
   options: AudiobookGroupOptions,
   out: AudiobookGroup[],
 ): void {
-  const name = segments[segments.length - 1] ?? '';
-  const { author, series } = foldersAbove(segments);
-  // A sequence number is a series position only inside a series folder;
-  // without one, "Vol 3" stays part of the title (#404).
-  const parsed = parseAudiobookName(name, {
-    subtitleFromFolder: options.subtitleFromFolder,
-    allowSequence: series !== null,
-  });
+  const { parsed, authors, series } = folderNaming(segments, options);
   const found: FoundFile[] = [];
   collectFiles(folderPath, node, null, found);
   // The tracks play in disc order, then track number, then by the whole
@@ -158,28 +263,12 @@ function bookFolder(
   // files that do not play follow the audio in the list, without a play
   // order.
   const audio = found.filter(({ role }) => role === 'audio');
-  audio.sort((a, b) => {
-    const disc = (a.discNumber ?? 0) - (b.discNumber ?? 0);
-    if (disc !== 0) return disc;
-    // The files that name no track follow the numbered ones; two nulls
-    // must not compare as NaN, or the order goes undefined.
-    if (a.trackNumber !== null || b.trackNumber !== null) {
-      if (a.trackNumber === null) return 1;
-      if (b.trackNumber === null) return -1;
-      const track = (a.trackNumber ?? 0) - (b.trackNumber ?? 0);
-      if (track !== 0) return track;
-      // Equal track numbers ("1-01", "1-02"): on to the paths' numbers.
-    }
-    const byName = PATH_COLLATOR.compare(a.path, b.path);
-    if (byName !== 0) return byName;
-    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-  });
-  const files: AudiobookGroupFile[] = audio.map((file, index) => ({
+  const files: AudiobookGroupFile[] = orderAudiobookFiles(audio).map((file) => ({
     path: file.path,
     role: file.role,
     discNumber: file.discNumber,
     trackNumber: file.trackNumber,
-    playOrder: index + 1,
+    playOrder: file.playOrder,
   }));
   const others = found.filter(({ role }) => role !== 'audio');
   others.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -194,9 +283,9 @@ function bookFolder(
     asin: parsed.asin,
     year: parsed.year,
     sequence: parsed.sequence,
-    authors: splitCredits(author ?? ''),
+    authors,
     narrators: parsed.narrators,
-    series: series === null || series.trim() === '' ? null : series.trim(),
+    series,
     files,
   });
 }

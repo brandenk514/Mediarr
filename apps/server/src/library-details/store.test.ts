@@ -15,7 +15,7 @@ const NOW = new Date(Date.UTC(2026, 11, 27));
 const FACTS = { size: 5_000_000_000, modifiedAt: new Date(1_700_000_000_123), inode: '7', device: '1' };
 const DETAILS: ProbeResult = {
   details: {
-    ...{ container: 'flac', durationMs: 1000, bitRate: 5_000_000_000, video: null },
+    ...{ container: 'flac', durationMs: 1000, bitRate: 5_000_000_000, video: null, chapters: null, overdriveMarkers: null },
     ...{ audio: [], subtitles: [], tags: { title: 'Söng "1" \\ 🎵' } as FileDetails['tags'] },
   },
 };

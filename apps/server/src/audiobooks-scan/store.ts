@@ -1,9 +1,12 @@
 import { and, asc, eq, inArray, isNull, like } from 'drizzle-orm';
 import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';
+import type { AudiobookFileRole } from '@mediarr/shared';
 import {
   groupAudiobookFiles,
+  type AudiobookChapterSet,
   type AudiobookGroup,
   type AudiobookGroupOptions,
+  type AudiobookMetadata,
 } from '@mediarr/module-audiobooks';
 import type { Transaction } from '../management/remove.js';
 
@@ -82,6 +85,79 @@ export interface AudiobookScanStore {
    * loose file's book.
    */
   rescanTarget(bookId: string): Promise<{ rootFolderId: string; folder: string } | null>;
+  /**
+   * The books of a root folder the read step (#405) works on: the books
+   * with at least one present audio file, oldest first, each with its
+   * files' rows and the library file's facts the reader needs. A book
+   * whose audio is all gone is left out — there is nothing to read.
+   */
+  loadBooksForReading(rootFolderId: string): Promise<AudiobookBookForReading[]>;
+  /**
+   * Writes what the read step (#405) folded for one book: the fields, the
+   * credits, the chapters and the files' refined disc, track and play
+   * order. A value the fold does not carry — null, an empty list, no
+   * chapters — keeps what is stored, and a locked field keeps its value
+   * whatever the fold says (#405). Only what changed is written, so a
+   * second scan of an unchanged library writes nothing (#404's rule).
+   */
+  applyBookMetadata(update: AudiobookMetadataUpdate): Promise<AudiobookMetadataApplyResult>;
+}
+
+/**
+ * A file of a book the read step works on. The library file's facts — the
+ * reader needs them to open and probe it (#605) — come from the details
+ * store's own row, which is the version the last scan saw; this carries
+ * only the audiobook's own facts about the file.
+ */
+export interface AudiobookFileForReading {
+  /** The audiobook_files row's id. */
+  id: string;
+  libraryFileId: string;
+  /** Relative to the root folder. */
+  path: string;
+  role: AudiobookFileRole;
+  discNumber: number | null;
+  trackNumber: number | null;
+  playOrder: number | null;
+  /** Set when the last scan that completed did not find the file (#661). */
+  missingSince: Date | null;
+}
+
+/** One book the read step works on. */
+export interface AudiobookBookForReading {
+  bookId: string;
+  /** The book's stored path, absolute; null only for a book never scanned. */
+  path: string | null;
+  files: AudiobookFileForReading[];
+}
+
+/**
+ * What the read step (#405) wants written for one book. Every value the
+ * fold does not carry keeps what is stored.
+ */
+export interface AudiobookMetadataUpdate {
+  bookId: string;
+  /** The folded metadata, in the precedence setting's order already applied. */
+  metadata: AudiobookMetadata;
+  /** The book's chapters; null keeps what is stored. */
+  chapters: AudiobookChapterSet | null;
+  /** The book's total playtime; null keeps what is stored. */
+  durationMs: number | null;
+  /** The audio files' refined disc, track and play order (#405). */
+  files: Array<{
+    libraryFileId: string;
+    discNumber: number | null;
+    trackNumber: number | null;
+    playOrder: number;
+  }>;
+}
+
+/** What the apply wrote, for the run's summary. */
+export interface AudiobookMetadataApplyResult {
+  updated: boolean;
+  chaptersRewritten: boolean;
+  linksRewritten: boolean;
+  filesUpdated: boolean;
 }
 
 type AudiobookRow = typeof schema.audiobooks.$inferSelect;
@@ -164,6 +240,16 @@ function sameCredits(
   return sameOrder(current, desired, (a, b) => a.id === b.id && a.position === b.position);
 }
 
+/** Two lists of the same strings in the same order, or not at all (#405). */
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const entries = b[Symbol.iterator]();
+  return a.every((value) => {
+    const next = entries.next();
+    return !next.done && next.value === value;
+  });
+}
+
 export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
   const {
     audiobooks,
@@ -173,6 +259,7 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     audiobookBookAuthors,
     audiobookBookNarrators,
     audiobookBookSeries,
+    audiobookChapters,
     audiobookFiles,
     libraryFiles,
     rootFolders,
@@ -641,6 +728,285 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
       const folder =
         book.path !== null && book.path !== root.path ? book.path.slice(root.path.length + 1) : '';
       return { rootFolderId: root.id, folder };
+    },
+
+    async loadBooksForReading(rootFolderId) {
+      const fileRows = await db
+        .select({
+          bookId: audiobookFiles.bookId,
+          id: audiobookFiles.id,
+          libraryFileId: audiobookFiles.libraryFileId,
+          role: audiobookFiles.role,
+          discNumber: audiobookFiles.discNumber,
+          trackNumber: audiobookFiles.trackNumber,
+          playOrder: audiobookFiles.playOrder,
+          path: libraryFiles.path,
+          missingSince: libraryFiles.missingSince,
+        })
+        .from(audiobookFiles)
+        .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))
+        .where(eq(libraryFiles.rootFolderId, rootFolderId));
+      const bookIds = [...new Set(fileRows.map(({ bookId }) => bookId))];
+      if (bookIds.length === 0) return [];
+      // The books in the load order every tie breaks on: oldest first (#404).
+      const bookRows = await db
+        .select({ id: audiobooks.id, path: audiobooks.path })
+        .from(audiobooks)
+        .where(inArray(audiobooks.id, bookIds))
+        .orderBy(asc(audiobooks.createdAt), asc(audiobooks.id));
+      const pathById = new Map(bookRows.map(({ id, path }) => [id, path]));
+      return bookRows
+        .map(({ id }) => ({
+          bookId: id,
+          path: pathById.get(id) ?? null,
+          // The files sorted by their path, so a run reads the same order
+          // whatever order the rows come back in.
+          files: fileRows
+            .filter((file) => file.bookId === id)
+            .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+        }))
+        // A book whose audio is all gone has nothing for the read step to
+        // read; the grouping flags it missing (#404) and it stays that way.
+        .filter(({ files }) =>
+          files.some(({ role, missingSince }) => role === 'audio' && missingSince === null),
+        );
+    },
+
+    async applyBookMetadata(update) {
+      const result: AudiobookMetadataApplyResult = {
+        updated: false,
+        chaptersRewritten: false,
+        linksRewritten: false,
+        filesUpdated: false,
+      };
+      await db.transaction(async (tx) => {
+        const [book] = await tx
+          .select()
+          .from(audiobooks)
+          .where(eq(audiobooks.id, update.bookId))
+          .limit(1);
+        if (book === undefined) return;
+        const locked = book.lockedFields;
+        const metadata = update.metadata;
+        // Only a value the fold has is written, the way the grouping writes
+        // only what the folder names (#404 review) — an ASIN from matching
+        // (#409) survives the next scan — and a locked field keeps its
+        // value whatever the fold says (#405).
+        const patch: Partial<AudiobookRow> = {};
+        if (
+          metadata.title !== null &&
+          !locked.includes('title') &&
+          book.title !== metadata.title
+        ) {
+          patch.title = metadata.title;
+        }
+        if (
+          metadata.subtitle !== null &&
+          !locked.includes('subtitle') &&
+          book.subtitle !== metadata.subtitle
+        ) {
+          patch.subtitle = metadata.subtitle;
+        }
+        if (metadata.description !== null && book.description !== metadata.description) {
+          patch.description = metadata.description;
+        }
+        if (metadata.publisher !== null && book.publisher !== metadata.publisher) {
+          patch.publisher = metadata.publisher;
+        }
+        // The date and its precision are one value (#596); each keeps its
+        // own lock, the way the grouping seeds them (#404).
+        if (metadata.publishDate !== null && metadata.publishPrecision !== null) {
+          if (!locked.includes('publishDate') && book.publishDate !== metadata.publishDate) {
+            patch.publishDate = metadata.publishDate;
+          }
+          if (
+            !locked.includes('publishPrecision') &&
+            book.publishPrecision !== metadata.publishPrecision
+          ) {
+            patch.publishPrecision = metadata.publishPrecision;
+          }
+        }
+        if (metadata.language !== null && book.language !== metadata.language) {
+          patch.language = metadata.language;
+        }
+        if (metadata.asin !== null && !locked.includes('asin') && book.asin !== metadata.asin) {
+          patch.asin = metadata.asin;
+        }
+        if (metadata.isbn !== null && book.isbn !== metadata.isbn) {
+          patch.isbn = metadata.isbn;
+        }
+        if (metadata.explicit !== null && book.explicit !== metadata.explicit) {
+          patch.explicit = metadata.explicit;
+        }
+        if (metadata.abridged !== null && book.abridged !== metadata.abridged) {
+          patch.abridged = metadata.abridged;
+        }
+        if (update.durationMs !== null && book.durationMs !== update.durationMs) {
+          patch.durationMs = update.durationMs;
+        }
+        // A list only lands when the fold carries one (#404's rule for the
+        // credits, over the genres and tags).
+        if (metadata.genres.length > 0 && !sameStrings(book.genres, metadata.genres)) {
+          patch.genres = metadata.genres;
+        }
+        if (metadata.tags.length > 0 && !sameStrings(book.tags, metadata.tags)) {
+          patch.tags = metadata.tags;
+        }
+        if (Object.keys(patch).length > 0) {
+          await tx.update(audiobooks).set(patch).where(eq(audiobooks.id, update.bookId));
+          result.updated = true;
+        }
+
+        // The credits, in the order the fold names them: the links are
+        // rewritten only when they changed, and never over a locked field
+        // (#404 review, #405).
+        if (!locked.includes('authors') && metadata.authors.length > 0) {
+          const desiredAuthors: Array<{ authorId: string; position: number }> = [];
+          for (const [index, name] of metadata.authors.entries()) {
+            desiredAuthors.push({ authorId: await findOrCreateAuthor(tx, name), position: index + 1 });
+          }
+          const currentAuthors = await tx
+            .select()
+            .from(audiobookBookAuthors)
+            .where(eq(audiobookBookAuthors.bookId, update.bookId));
+          if (
+            !sameCredits(
+              currentAuthors.map(({ authorId, position }) => ({ id: authorId, position })),
+              desiredAuthors.map(({ authorId, position }) => ({ id: authorId, position })),
+            )
+          ) {
+            await tx.delete(audiobookBookAuthors).where(eq(audiobookBookAuthors.bookId, update.bookId));
+            await tx
+              .insert(audiobookBookAuthors)
+              .values(desiredAuthors.map(({ authorId, position }) => ({ bookId: update.bookId, authorId, position })));
+            result.linksRewritten = true;
+          }
+        }
+        if (!locked.includes('narrators') && metadata.narrators.length > 0) {
+          const desiredNarrators: Array<{ narratorId: string; position: number }> = [];
+          for (const [index, name] of metadata.narrators.entries()) {
+            desiredNarrators.push({
+              narratorId: await findOrCreateNarrator(tx, name),
+              position: index + 1,
+            });
+          }
+          const currentNarrators = await tx
+            .select()
+            .from(audiobookBookNarrators)
+            .where(eq(audiobookBookNarrators.bookId, update.bookId));
+          if (
+            !sameCredits(
+              currentNarrators.map(({ narratorId, position }) => ({ id: narratorId, position })),
+              desiredNarrators.map(({ narratorId, position }) => ({ id: narratorId, position })),
+            )
+          ) {
+            await tx
+              .delete(audiobookBookNarrators)
+              .where(eq(audiobookBookNarrators.bookId, update.bookId));
+            await tx
+              .insert(audiobookBookNarrators)
+              .values(
+                desiredNarrators.map(({ narratorId, position }) => ({
+                  bookId: update.bookId,
+                  narratorId,
+                  position,
+                })),
+              );
+            result.linksRewritten = true;
+          }
+        }
+        if (!locked.includes('series') && metadata.series !== null) {
+          const desiredSeries: Array<{ seriesId: string; sequence: string | null }> = [
+            { seriesId: await findOrCreateSeries(tx, metadata.series.name), sequence: metadata.series.sequence },
+          ];
+          const currentSeries = await tx
+            .select()
+            .from(audiobookBookSeries)
+            .where(eq(audiobookBookSeries.bookId, update.bookId));
+          const seriesChanged = !sameOrder(currentSeries, desiredSeries, (a, b) =>
+            a.seriesId === b.seriesId && a.sequence === b.sequence,
+          );
+          if (seriesChanged) {
+            await tx.delete(audiobookBookSeries).where(eq(audiobookBookSeries.bookId, update.bookId));
+            await tx
+              .insert(audiobookBookSeries)
+              .values(desiredSeries.map(({ seriesId, sequence }) => ({ bookId: update.bookId, seriesId, sequence })));
+            result.linksRewritten = true;
+          }
+        }
+
+        // The chapters: replaced only when the set changed, so a second run
+        // of an unchanged library writes nothing (#404's rule, #405). A
+        // chapter whose source says no end — the merge fills them, but a
+        // damaged set must not store a null the column rejects — ends where
+        // it starts.
+        if (update.chapters !== null && update.chapters.chapters.length > 0) {
+          const source = update.chapters.source;
+          const desired = update.chapters.chapters.map((chapter) => ({
+            startMs: chapter.startMs,
+            endMs: chapter.endMs ?? chapter.startMs,
+            title: chapter.title,
+          }));
+          const current = await tx
+            .select()
+            .from(audiobookChapters)
+            .where(eq(audiobookChapters.bookId, update.bookId))
+            .orderBy(asc(audiobookChapters.chapterOrder));
+          const changed =
+            current.length !== desired.length ||
+            !sameOrder(
+              current.map(({ startMs, endMs, title, source: stored }) => ({ startMs, endMs, title, stored })),
+              desired.map(({ startMs, endMs, title }) => ({ startMs, endMs, title, stored: source })),
+              (a, b) =>
+                a.startMs === b.startMs &&
+                a.endMs === b.endMs &&
+                a.title === b.title &&
+                a.stored === b.stored,
+            );
+          if (changed) {
+            await tx.delete(audiobookChapters).where(eq(audiobookChapters.bookId, update.bookId));
+            await tx.insert(audiobookChapters).values(
+              desired.map(({ startMs, endMs, title }, index) => ({
+                bookId: update.bookId,
+                chapterOrder: index + 1,
+                startMs,
+                endMs,
+                title,
+                source,
+              })),
+            );
+            result.chaptersRewritten = true;
+          }
+        }
+
+        // The files' refined disc, track and play order: the tags' numbers
+        // stand in for the ones the names carried (#405). Only the audio
+        // files are in the update; the rest keep their null play order.
+        for (const file of update.files) {
+          const [existing] = await tx
+            .select()
+            .from(audiobookFiles)
+            .where(eq(audiobookFiles.libraryFileId, file.libraryFileId))
+            .limit(1);
+          if (existing === undefined) continue;
+          if (
+            existing.discNumber !== file.discNumber ||
+            existing.trackNumber !== file.trackNumber ||
+            existing.playOrder !== file.playOrder
+          ) {
+            await tx
+              .update(audiobookFiles)
+              .set({
+                discNumber: file.discNumber,
+                trackNumber: file.trackNumber,
+                playOrder: file.playOrder,
+              })
+              .where(eq(audiobookFiles.id, existing.id));
+            result.filesUpdated = true;
+          }
+        }
+      });
+      return result;
     },
   };
 }

@@ -3607,6 +3607,15 @@ export const AUDIOBOOK_FILE_DTO = z.object({
 export type AudiobookFileDto = z.infer<typeof AUDIOBOOK_FILE_DTO>;
 
 /**
+ * Where a chapter came from (#405): the OverDrive media markers a file's
+ * tags carry, chapters embedded in the audio files, one chapter per file
+ * when the files carry no embedded chapters, or a `metadata.json`
+ * sidecar. The provider lookup (#407) adds its own value with #423.
+ */
+export const AUDIOBOOK_CHAPTER_SOURCE = z.enum(['overdrive', 'embedded', 'file', 'metadata_json']);
+export type AudiobookChapterSource = z.infer<typeof AUDIOBOOK_CHAPTER_SOURCE>;
+
+/**
  * A chapter of a book (#403). #405 reads them from the audio files and
  * sidecars; the chapter editor (#423) edits them.
  */
@@ -3619,11 +3628,10 @@ export const AUDIOBOOK_CHAPTER_DTO = z.object({
   endMs: z.number(),
   title: z.string().nullable(),
   /**
-   * Where the chapter came from — an embedded tag, a sidecar file, a
-   * provider lookup. The vocabulary lands with #405/#423; null until one
-   * does.
+   * Where the chapter came from (#405); null for a chapter that was
+   * written before the vocabulary landed, or by hand (#423).
    */
-  source: z.string().nullable(),
+  source: AUDIOBOOK_CHAPTER_SOURCE.nullable(),
 });
 export type AudiobookChapterDto = z.infer<typeof AUDIOBOOK_CHAPTER_DTO>;
 
@@ -3692,6 +3700,49 @@ export const AUDIOBOOK_SCAN_STARTED_RESPONSE = z.object({
 export type AudiobookScanStartedResponse = z.infer<typeof AUDIOBOOK_SCAN_STARTED_RESPONSE>;
 
 /**
+ * The metadata sources a scan folds into a book's fields (#405): each
+ * source in turn overwrites what the sources before it said, so the last
+ * source in the list wins — audiobookshelf's `metadataPrecedence` under
+ * another name. `folder_names` is what the scan writes from the folder
+ * and file names; `audio_tags` is the audio files' own tags; the rest are
+ * the sidecar files beside them.
+ */
+export const AUDIOBOOK_METADATA_SOURCE = z.enum([
+  'folder_names',
+  'audio_tags',
+  'nfo',
+  'txt',
+  'opf',
+  'metadata_json',
+]);
+export type AudiobookMetadataSource = z.infer<typeof AUDIOBOOK_METADATA_SOURCE>;
+
+/** The default order (#405): folder names, audio tags, then the sidecars. */
+export const DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE: AudiobookMetadataSource[] = [
+  'folder_names',
+  'audio_tags',
+  'nfo',
+  'txt',
+  'opf',
+  'metadata_json',
+];
+
+/**
+ * A precedence names every source exactly once: reordering the list is
+ * the setting, and a list that drops or repeats a source would lose or
+ * double that source's fields (#405). A damaged stored value falls back
+ * to the default, the settings store's rule (#404).
+ */
+export const AUDIOBOOK_METADATA_PRECEDENCE = z
+  .array(AUDIOBOOK_METADATA_SOURCE)
+  .refine(
+    (value) =>
+      value.length === DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE.length &&
+      new Set(value).size === value.length &&
+      DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE.every((source) => value.includes(source)),
+  );
+
+/**
  * The audiobook settings (#404), in the generic settings table under
  * 'audiobooks.*' keys, the way the other module settings are stored.
  */
@@ -3702,15 +3753,21 @@ export const AUDIOBOOK_SETTINGS = z.object({
    * this on.
    */
   subtitleFromFolder: z.boolean(),
+  /** The order the metadata sources fold in; the last one wins (#405). */
+  metadataPrecedence: AUDIOBOOK_METADATA_PRECEDENCE,
 });
 export type AudiobookSettings = z.infer<typeof AUDIOBOOK_SETTINGS>;
 
 /** The effective settings when no settings row exists yet (#404). */
-export const DEFAULT_AUDIOBOOK_SETTINGS: AudiobookSettings = { subtitleFromFolder: false };
+export const DEFAULT_AUDIOBOOK_SETTINGS: AudiobookSettings = {
+  subtitleFromFolder: false,
+  metadataPrecedence: DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE,
+};
 
 /** Settings edit request; omitted fields keep their stored value (#404). */
 export const AUDIOBOOK_SETTINGS_REQUEST = z.object({
   subtitleFromFolder: z.boolean().optional(),
+  metadataPrecedence: AUDIOBOOK_METADATA_PRECEDENCE.optional(),
 });
 export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST>;
 

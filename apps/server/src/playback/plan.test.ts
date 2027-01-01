@@ -19,7 +19,7 @@ const DOLBY = { ...SOUND, codec: 'eac3', channels: 6 };
 function details(more: Partial<FileDetails> = {}): FileDetails {
   return {
     ...{ container: 'matroska', durationMs: 1000, bitRate: 1000, video: VIDEO, audio: [SOUND] },
-    ...{ subtitles: [], tags: null },
+    ...{ subtitles: [], tags: null, chapters: null, overdriveMarkers: null },
     ...more,
   };
 }

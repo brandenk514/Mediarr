@@ -940,19 +940,21 @@ async function main(): Promise<void> {
     }),
     logger,
   });
-  // The audiobook grouping (#404): its own queue and worker too — grouping
-  // a whole library writes the module's rows for every book it finds, and
-  // the shared worker's two slots must not hold up health checks behind
-  // it. It walks no folder: the library scans record the files, and this
-  // groups their rows, so it follows scans of audiobook folders only
-  // (#404 review) — a scan of another medium has no books to regroup, and
-  // the grouping reads every book's rows.
+  // The audiobook grouping (#404) and the metadata read that follows it
+  // (#405): its own queue and worker too — grouping a whole library writes
+  // the module's rows for every book it finds, and the shared worker's two
+  // slots must not hold up health checks behind it. It walks no folder:
+  // the library scans record the files, and this groups their rows and
+  // reads each book's metadata, so it follows scans of audiobook folders
+  // only (#404 review) — a scan of another medium has no books to regroup,
+  // and the grouping reads every book's rows.
   const audiobookScans = await startAudiobookScans({
     db,
     redis,
     connection,
     monitor: rootFolderMonitor,
     logger,
+    gate: fsGate,
   });
   const rootFolderStore = createRootFolderStore(db);
   // Scans of the media folders (#637) have a queue and worker of their own.

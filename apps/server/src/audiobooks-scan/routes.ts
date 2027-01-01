@@ -4,6 +4,7 @@ import {
   AUDIOBOOK_SCAN_REQUEST,
   AUDIOBOOK_SCAN_STARTED_RESPONSE,
   AUDIOBOOK_SETTINGS_REQUEST,
+  type AudiobookMetadataSource,
   type AudiobookSettings,
 } from '@mediarr/shared';
 import type { LibraryScanTrigger } from '../library-scan/jobs.js';
@@ -28,11 +29,15 @@ export interface AudiobookScanRouteDeps {
 
 const ID_SCHEMA = z.string().uuid();
 
-/** Omitted settings fields keep their stored value (#404). */
-function mergeSettingsUpdate(current: AudiobookSettings, patch: { subtitleFromFolder?: boolean }): AudiobookSettings {
-  return patch.subtitleFromFolder === undefined
-    ? current
-    : { ...current, subtitleFromFolder: patch.subtitleFromFolder };
+/** Omitted settings fields keep their stored value (#404, #405). */
+function mergeSettingsUpdate(
+  current: AudiobookSettings,
+  patch: { subtitleFromFolder?: boolean; metadataPrecedence?: AudiobookMetadataSource[] },
+): AudiobookSettings {
+  return {
+    subtitleFromFolder: patch.subtitleFromFolder ?? current.subtitleFromFolder,
+    metadataPrecedence: patch.metadataPrecedence ?? current.metadataPrecedence,
+  };
 }
 
 export function audiobookScanRoutes(deps: AudiobookScanRouteDeps): Router {
