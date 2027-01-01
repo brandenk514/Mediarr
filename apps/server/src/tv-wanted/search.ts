@@ -27,7 +27,10 @@ export {
 
 export interface TvWantedSearchDeps extends WantedSweepDeps {
   wantedStore: TvWantedStore;
-  grabStore: Pick<DownloadGrabStore, 'grabsByGuids' | 'inFlightEpisodeIds'>;
+  grabStore: Pick<
+    DownloadGrabStore,
+    'grabsByGuids' | 'inFlightEpisodeIds' | 'recentlyImportedIds'
+  >;
 }
 
 function pad2(value: number): string {

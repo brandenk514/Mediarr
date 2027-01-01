@@ -172,6 +172,7 @@ function createFakeGrabStore(): FakeGrabStore {
       return new Set<string>();
     },
     openGrabs: async () => new Map(),
+    recentlyImportedIds: async () => new Set<string>(),
   };
   return { store, inserts, listCalls, listMovieCalls, listAlbumCalls, listBookCalls };
 }
