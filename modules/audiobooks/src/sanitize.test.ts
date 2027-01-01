@@ -109,6 +109,32 @@ describe('sanitizeAudiobookDescription (#408)', () => {
     expect(cleaned).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 
+  it('sweeps the tag a reassembly leaves behind the pass cap (#408 review)', () => {
+    // The passes take one reassembly layer off per pass: the review's
+    // value loses a `<x>` each pass, and three passes leave the last `<`
+    // in front of a working tag. The sweep after the passes takes that
+    // `<` off, so the stored value is text and no tag a reader could run.
+    expect(
+      sanitizeAudiobookDescription('<<<<x>x>x>img src=x onerror=alert(1)>'),
+    ).toBe('img src=x onerror=alert(1)>');
+    // One layer more than the cap peels: the value ends the passes with
+    // two `<` in front of the tag — and the sweep reads right to left,
+    // so the `<` its removal exposes is decided against the same
+    // character and goes too. Only the `<` goes; the `x>` the innermost
+    // layer leaves stands as the plain text it is.
+    expect(
+      sanitizeAudiobookDescription('<<<<<x>x>x>x>img src=x onerror=alert(1)>'),
+    ).toBe('x>img src=x onerror=alert(1)>');
+    // No `<` survives either value, so no reader of the stored text can
+    // read a tag in it however it renders.
+    for (const value of [
+      '<<<<x>x>x>img src=x onerror=alert(1)>',
+      '<<<<<x>x>x>x>img src=x onerror=alert(1)>',
+    ]) {
+      expect(sanitizeAudiobookDescription(value)).not.toContain('<');
+    }
+  });
+
   it('unwraps CDATA and takes NUL bytes off', () => {
     expect(sanitizeAudiobookDescription('<![CDATA[<b>hi</b>]]>')).toBe('hi');
     expect(sanitizeAudiobookDescription('a\u0000b')).toBe('ab');
@@ -124,6 +150,10 @@ describe('sanitizeAudiobookDescription (#408)', () => {
       '&amp;lt;script&amp;gt;x&amp;lt;/script&amp;gt;',
       'C++ & Co <3',
       'Hi<!-- c -->Bye',
+      // The reassembly the sweep answers (#408 review): the cleaned form
+      // holds no `<`, so the second cleaning changes nothing.
+      '<<<<x>x>x>img src=x onerror=alert(1)>',
+      '<<<<<x>x>x>x>img src=x onerror=alert(1)>',
     ]) {
       const once = sanitizeAudiobookDescription(value);
       expect(sanitizeAudiobookDescription(once)).toBe(once);

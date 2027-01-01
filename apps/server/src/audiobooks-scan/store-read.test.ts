@@ -225,6 +225,16 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
       // the second run writes nothing (#408's idempotence).
       expect((await store.applyBookMetadata(update(book.id, { metadata: dirty }))).updated).toBe(false);
 
+      // A description that cleans to nothing stores as null, the way the
+      // other fields hold their empty (#408 review): the fold carries
+      // `<p></p>`, and the column holds null for it — not an empty text.
+      const nothing = emptyAudiobookMetadata();
+      nothing.description = '<p></p>';
+      expect((await store.applyBookMetadata(update(book.id, { metadata: nothing }))).updated).toBe(true);
+      expect((await bookRow(book.id)).description).toBeNull();
+      // The same again: null is the fixed point, so the run writes nothing.
+      expect((await store.applyBookMetadata(update(book.id, { metadata: nothing }))).updated).toBe(false);
+
       // A row written before #408 holds its markup until the next read
       // finds it clean and rewrites it.
       await database.db

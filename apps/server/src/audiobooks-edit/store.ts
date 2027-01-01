@@ -408,8 +408,15 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
       locks.push('subtitle');
     }
     if (set.description !== undefined) {
-      patch.description =
+      // A description that cleans to nothing stores as null, the way the
+      // other empty fields do (#408 review): `<p></p>` says the book has
+      // no description, not one that holds an empty text, and matching
+      // (#409) sees the field as empty rather than as one with nothing
+      // in it — the rule the subtitle, the publisher, the language, the
+      // ASIN and the ISBN above follow.
+      const cleaned =
         set.description === null ? null : sanitizeAudiobookDescription(set.description);
+      patch.description = cleaned === null || cleaned === '' ? null : cleaned;
       locks.push('description');
     }
     if (set.publisher !== undefined) {

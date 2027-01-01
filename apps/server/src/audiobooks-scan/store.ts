@@ -805,9 +805,13 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         // The description is sanitized on the way in (#408): a sidecar or
         // a provider carries HTML, and every reader gets safe text. A row
         // written before #408 holds its markup until the next read finds
-        // it clean and rewrites it.
+        // it clean and rewrites it. A description that cleans to nothing
+        // stores as null, the way the other fields hold their empty
+        // (#408 review): the fold carries `<p></p>`, and the column holds
+        // null for it — not an empty text — however the sidecar wrote it.
         if (metadata.description !== null && !locked.includes('description')) {
-          const description = sanitizeAudiobookDescription(metadata.description);
+          const cleaned = sanitizeAudiobookDescription(metadata.description);
+          const description = cleaned === '' ? null : cleaned;
           if (book.description !== description) {
             patch.description = description;
           }

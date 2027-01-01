@@ -271,6 +271,12 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
 
       await edited.editBook(book.id, { description: null });
       expect((await bookRow(book.id)).description).toBeNull();
+
+      // A description that cleans to nothing stores as null, the way the
+      // other empty fields do (#408 review): `<p></p>` says the book has
+      // no description, not one that holds an empty text.
+      await edited.editBook(book.id, { description: '<p></p>' });
+      expect((await bookRow(book.id)).description).toBeNull();
     });
 
     it('finds credits by their exact name, and creates the ones it does not know (#408)', async () => {

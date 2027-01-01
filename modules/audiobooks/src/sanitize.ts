@@ -31,6 +31,13 @@
  * text: a reader that renders a description as text — the only safe way to
  * render one — never runs it.
  *
+ * A pass takes one reassembly layer off, and a value that carries more
+ * layers than the cap peels ends the passes holding a `<` that opens a
+ * tag: `<<<<x>x>x>img src=x onerror=alert(1)>` loses a `<x>` per pass, and
+ * the last `<` ends up in front of a working tag (#408 review). The sweep
+ * after the passes takes the `<` off every tag-start that remains, so the
+ * stored value is text and no tag, whatever layers the value carried.
+ *
  * Every step is a position scan — `indexOf` over markers, no backtracking
  * pattern — the sidecar readers' CodeQL posture (#405 review): a
  * description can be as large as a sidecar, and a pattern that walks one
@@ -59,11 +66,22 @@ const CDATA_OPEN = '<![CDATA[';
 const CDATA_CLOSE = ']]>';
 
 /**
+ * The characters that open a tag behind a `<`: a letter, a `/`, a `!` or a
+ * `?` — the way a browser reads it (#408 review). One character class for
+ * the two readers of the rule: `findTagStart`, which takes the tag off,
+ * and the sweep, which takes the `<` off whatever is left (#408 review).
+ */
+const TAG_OPEN_CHAR = /[A-Za-z/!?]/;
+
+/**
  * Cleans one description to the plain text it stands for: no script or
  * style content, no comments, no tags, no NUL — the byte sequence Postgres
  * text rejects, which a hand-written value can carry. The text between the
  * markup stands as it is, with the line breaks its elements end in; an
  * empty value stays empty, and the caller decides what empty means for it.
+ * The sweep after the passes takes the `<` off every tag-start that
+ * remains, so no tag survives the cleaning — however many reassembly
+ * layers the value carried (#408 review).
  */
 export function sanitizeAudiobookDescription(text: string): string {
   let current = text.replaceAll('\u0000', '');
@@ -72,7 +90,7 @@ export function sanitizeAudiobookDescription(text: string): string {
     if (stripped === current) break;
     current = stripped;
   }
-  return current.trim();
+  return stripStrayTagOpens(current).trim();
 }
 
 /**
@@ -202,9 +220,54 @@ function isBoundary(char: string | undefined): boolean {
  */
 function findTagStart(text: string, from: number): number {
   for (let at = text.indexOf('<', from); at !== -1; at = text.indexOf('<', at + 1)) {
-    if (/[A-Za-z/!?]/.test(text.charAt(at + 1))) return at;
+    if (TAG_OPEN_CHAR.test(text.charAt(at + 1))) return at;
   }
   return -1;
+}
+
+/**
+ * The sweep after the passes (#408 review): a pass takes one reassembly
+ * layer off — `<<<<x>x>x>img src=x onerror=alert(1)>` loses a `<x>` each
+ * pass — and a value that carries more layers than the cap peels ends the
+ * passes holding a `<` that opens a tag once the layer behind it went:
+ * the review's value ends at `<img src=x onerror=alert(1)>`, a working
+ * tag no pass removed. The sweep takes the `<` off every tag-start that
+ * remains — the one a reader of the value, not of the input, would find —
+ * so the value holds text and no tag: the `<` goes, and the tag's content
+ * stands as the plain text it is.
+ *
+ * The sweep reads the value right to left and decides each `<` against
+ * the value it ends up in: a removed `<` exposes the one behind it —
+ * `<<x>` would end as `<x>`, a tag, if the sweep read left to right —
+ * and the right-to-left order decides the exposed one too, against the
+ * same character it keeps, so the result holds no tag-start whatever. One
+ * pass over the value's characters, linear whatever it holds — the
+ * position-scan posture the rest of the file keeps, so a long value full
+ * of `<` finishes in one sweep.
+ */
+function stripStrayTagOpens(text: string): string {
+  if (!text.includes('<')) return text;
+  // The sweep builds the value from its end: `kept` collects the
+  // characters that stay, in the order the sweep meets them, and the
+  // result is that list reversed. The character a position ends up
+  // beside in the result is the one the sweep decided against last —
+  // a `<` is a tag-start only against the character that stands behind
+  // it there.
+  const kept: string[] = [];
+  let right: string | undefined;
+  for (let at = text.length - 1; at >= 0; at -= 1) {
+    const char = text.charAt(at);
+    if (char === '<' && right !== undefined && TAG_OPEN_CHAR.test(right)) {
+      // The removed `<` changes what the position behind it ends up
+      // beside: the character the removed one stood against stays the
+      // one behind it stands against, and the decision reads it.
+      continue;
+    }
+    kept.push(char);
+    right = char;
+  }
+  kept.reverse();
+  return kept.join('');
 }
 
 /**
