@@ -100,8 +100,11 @@ export async function readAuthEpoch(store: SessionStore, userId: string): Promis
  * millisecond timestamp; two bumps within the same millisecond are harmless
  * for admin-only operations. Returns the new epoch.
  */
-export async function bumpAuthEpoch(store: SessionStore, userId: string): Promise<string> {
-  const epoch = String(Date.now());
+export async function bumpAuthEpoch(
+  store: SessionStore,
+  userId: string,
+  epoch = String(Date.now()),
+): Promise<string> {
   // Persistent on purpose: an expiring epoch would silently revert to
   // DEFAULT_AUTH_EPOCH and invalidate every session after the TTL.
   await store.set(`${AUTH_EPOCH_KEY_PREFIX}${userId}`, epoch);

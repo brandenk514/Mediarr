@@ -115,6 +115,79 @@ describe('expired sessions', () => {
   });
 });
 
+describe('opening the app while the server cannot tell who is signed in', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it('asks again instead of showing the sign-in page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    routes[ME] = () => Response.json({ error: 'redis_unavailable' }, { status: 503 });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthProvider>
+          <MemoryRouter>
+            <Routes>
+              <Route path="/" element={<RequireAuth>protected content</RequireAuth>} />
+              <Route path="/login" element={<div>login route</div>} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('isn’t ready');
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(meCalls()).toBe(2);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    routes[ME] = SIGNED_IN;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await screen.findByText('protected content')).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(meCalls()).toBe(3);
+  });
+});
+
+describe('signing in while the server is asked who is signed in', () => {
+  it('does not take the answer from before for the new session', async () => {
+    // The first check fails, and the next one is still on its way after signing in.
+    routes[ME] = () => Response.json({ error: 'redis_unavailable' }, { status: 503 });
+    routes['/api/v1/auth/login'] = SIGNED_IN;
+    const queryClient = new QueryClient();
+    let result: Promise<void> | undefined;
+    function Session() {
+      const { user, login, isUnreachable } = useAuth();
+      if (user) return <p>in as {user.username}</p>;
+      return (
+        <button onClick={() => (result = login('admin', 'x'))}>
+          {isUnreachable ? 'sign in later' : 'sign in'}
+        </button>
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <Session />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const button = await screen.findByRole('button', { name: 'sign in later' });
+    let answer = (_: Response) => {};
+    routes[ME] = () => new Promise<Response>((resolve) => (answer = resolve));
+    void queryClient.refetchQueries({ queryKey: ['me'] });
+    await waitFor(() => expect(meCalls()).toBe(2));
+
+    const before = answer;
+    routes[ME] = SIGNED_IN;
+    await userEvent.click(button);
+    await waitFor(() => expect(calls).toContain('/api/v1/auth/login'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    before(NO_SESSION());
+
+    await expect(result).resolves.toBeUndefined();
+    expect(await screen.findByText('in as admin')).toBeInTheDocument();
+  });
+});
+
 describe('another user on the same browser', () => {
   function Watched() {
     const query = useQuery({
