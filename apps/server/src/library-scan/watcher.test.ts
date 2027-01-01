@@ -7,6 +7,7 @@
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { audiobookScanUnit } from '@mediarr/module-audiobooks';
 import type { RootFolderModule } from '@mediarr/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FsGate } from '../media-files/fs-gate.js';
@@ -533,6 +534,21 @@ describe('createLibraryFolderWatcher (#647)', () => {
     // Both changes belong to the same unit: one scan of the wider folder.
     expect(h.trigger.scanFolder).toHaveBeenCalledOnce();
     expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Author');
+  });
+
+  it('scans an audiobook’s book folder for a change below its discs (#406)', async () => {
+    const dir = await tempTree();
+    await mkdir(join(dir, 'Author', 'Book', 'CD1'), { recursive: true });
+    const h = await harness({ scanUnits: { audiobooks: audiobookScanUnit } });
+    h.setRoots([{ id: ROOT_ID, moduleId: 'audiobooks', path: dir }]);
+    await h.watcher.setEnabled(true);
+    h.watches.get(join(dir, 'Author', 'Book'))?.emit('01-track.m4b');
+    h.watches.get(join(dir, 'Author', 'Book', 'CD1'))?.emit('02-track.m4b');
+    await settle();
+    // The book is the unit for both: one scan of it, not of the disc folder
+    // a change landed in — the way #404's grouping treats the discs.
+    expect(h.trigger.scanFolder).toHaveBeenCalledOnce();
+    expect(h.trigger.scanFolder).toHaveBeenCalledWith(ROOT_ID, 'Author/Book');
   });
 
   it('falls back to the changed folder when a rule’s answer is unusable', async () => {

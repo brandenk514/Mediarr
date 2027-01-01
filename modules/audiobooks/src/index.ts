@@ -4,7 +4,8 @@
  * rules and the scanner (#404) build on; slice B (#404) adds the folder
  * naming rules and the book grouping the scan runs; slice C (#405) adds
  * the metadata readers — the sidecar parsers, the tag mapping and the
- * chapter merge the read step folds —; the module itself registers with
+ * chapter merge the read step folds —; slice D (#406) adds the scan-unit
+ * rule the folder watcher runs; the module itself registers with
  * slice I (#411).
  */
 export {
@@ -30,6 +31,7 @@ export {
   parseAudiobookFolderPath,
   parseAudiobookPathNumbers,
 } from './grouping.js';
+export { audiobookScanUnit } from './scan-unit.js';
 export type {
   AudiobookAudioTagFacts,
 } from './reading/audio-tags.js';
