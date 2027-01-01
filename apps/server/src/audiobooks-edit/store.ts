@@ -212,12 +212,20 @@ function appendSeriesEntries(current: readonly SeriesEntry[], added: readonly Se
   return next;
 }
 
+/**
+ * The book, read with its row held (#408 review): an edit reads the book
+ * first and writes later, and without the row another writer — an edit, a
+ * lock, a running scan — can land between the two, so the locks computed
+ * from what was read are the ones that land. Every transaction that
+ * writes a book reads it here.
+ */
 async function loadBook(tx: Transaction, bookId: string): Promise<AudiobookRow> {
   const [book] = await tx
     .select()
     .from(schema.audiobooks)
     .where(eq(schema.audiobooks.id, bookId))
-    .limit(1);
+    .limit(1)
+    .for('update');
   if (book === undefined) throw new ManagementError(404, 'book_not_found');
   return book;
 }
@@ -229,10 +237,15 @@ async function lockBooks(
   lockField: AudiobookLockableField,
 ): Promise<void> {
   if (bookIds.length === 0) return;
+  // The rows are read in one fixed order — by id (#408 review): a rename
+  // and a batch that share a book take the locks in the same order, and
+  // two batches cannot block each other.
   const books = await tx
     .select({ id: schema.audiobooks.id, lockedFields: schema.audiobooks.lockedFields })
     .from(schema.audiobooks)
-    .where(inArray(schema.audiobooks.id, bookIds));
+    .where(inArray(schema.audiobooks.id, bookIds))
+    .orderBy(asc(schema.audiobooks.id))
+    .for('update');
   for (const book of books) {
     const lockedFields = withLocks(book.lockedFields, [lockField]);
     if (lockedFields === null) continue;
@@ -387,7 +400,11 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
       locks.push('title');
     }
     if (set.subtitle !== undefined) {
-      patch.subtitle = set.subtitle;
+      // An empty text stores as null, so that matching (#409) sees the
+      // field as empty rather than as one with nothing in it (#408
+      // review) — the same rule the publisher, language, ASIN and ISBN
+      // below follow.
+      patch.subtitle = set.subtitle === '' ? null : set.subtitle;
       locks.push('subtitle');
     }
     if (set.description !== undefined) {
@@ -396,7 +413,7 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
       locks.push('description');
     }
     if (set.publisher !== undefined) {
-      patch.publisher = set.publisher;
+      patch.publisher = set.publisher === '' ? null : set.publisher;
       locks.push('publisher');
     }
     // The date and its precision are one value (#596): both land or stay
@@ -407,15 +424,15 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
       locks.push('publishDate', 'publishPrecision');
     }
     if (set.language !== undefined) {
-      patch.language = set.language;
+      patch.language = set.language === '' ? null : set.language;
       locks.push('language');
     }
     if (set.asin !== undefined) {
-      patch.asin = set.asin === null ? null : set.asin.toUpperCase();
+      patch.asin = set.asin === null || set.asin === '' ? null : set.asin.toUpperCase();
       locks.push('asin');
     }
     if (set.isbn !== undefined) {
-      patch.isbn = set.isbn;
+      patch.isbn = set.isbn === '' ? null : set.isbn;
       locks.push('isbn');
     }
     if (set.explicit !== undefined) {
@@ -486,7 +503,18 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
     from: string,
     to: string,
   ): Promise<AudiobookCountResponse> {
+    // Renaming a value to its own name changes nothing, and the swap
+    // below would take the value off every book that carries it: both
+    // names being equal makes the merge branch's filter remove the
+    // value instead of renaming it, and the lock would go with it
+    // (#408 review: {"from":"Fantasy","to":"Fantasy"} took "Fantasy"
+    // off all the books that had it, locked). Answer zero, touch
+    // nothing, lock nothing.
+    if (from === to) return { updated: 0 };
     return db.transaction(async (tx) => {
+      // The books are read in one fixed order — by id (#408 review),
+      // the way a batch reads them — and held, so a concurrent edit
+      // cannot land between the read and the write.
       const rows = await tx
         .select({
           id: audiobooks.id,
@@ -494,7 +522,9 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
           genres: audiobooks.genres,
           lockedFields: audiobooks.lockedFields,
         })
-        .from(audiobooks);
+        .from(audiobooks)
+        .orderBy(asc(audiobooks.id))
+        .for('update');
       let updated = 0;
       for (const row of rows) {
         const values = kind === 'tags' ? row.tags : row.genres;
@@ -517,6 +547,8 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
   /** Removes a tag or a genre from every book that carries it (#408). */
   async function removeListValue(kind: 'tags' | 'genres', value: string): Promise<AudiobookCountResponse> {
     return db.transaction(async (tx) => {
+      // The fixed order and the held rows, the way the rename reads them
+      // (#408 review).
       const rows = await tx
         .select({
           id: audiobooks.id,
@@ -524,7 +556,9 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
           genres: audiobooks.genres,
           lockedFields: audiobooks.lockedFields,
         })
-        .from(audiobooks);
+        .from(audiobooks)
+        .orderBy(asc(audiobooks.id))
+        .for('update');
       let updated = 0;
       for (const row of rows) {
         const values = kind === 'tags' ? row.tags : row.genres;
@@ -600,7 +634,17 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
     async batchEdit(request) {
       const bookIds = [...new Set(request.bookIds)];
       return db.transaction(async (tx) => {
-        const books = await tx.select().from(audiobooks).where(inArray(audiobooks.id, bookIds));
+        // The books are read with their rows held, in one fixed order —
+        // by id (#408 review): an edit reads the book and writes later,
+        // and two batches that share a book take the rows in the same
+        // order, so neither blocks the other nor lands between a read
+        // and its write.
+        const books = await tx
+          .select()
+          .from(audiobooks)
+          .where(inArray(audiobooks.id, bookIds))
+          .orderBy(asc(audiobooks.id))
+          .for('update');
         // One transaction that applies to every named book or to none: an
         // unknown id fails the batch before anything is written (#408).
         if (books.length !== bookIds.length) {
@@ -646,6 +690,13 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
           .limit(1);
 
         if (target !== undefined) {
+          // The books are held before the links move (#408 review): the
+          // batch and the edit read a book and write its credits with
+          // the row held, so the rename takes the rows in the one order
+          // — books first, links behind — or the two can block each
+          // other, and a credit edit landing between the read and the
+          // write is lost when the merge re-points the links.
+          await lockBooks(tx, bookIds, 'authors');
           // The merge (#408): every book link moves to the row that keeps
           // the name. A book that carried both rows keeps the target's
           // link at the earlier of the two positions; the rest are
@@ -684,12 +735,16 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
                 );
               continue;
             }
+            // The merged link keeps the earlier position, and the
+            // position only one of the two rows carries survives the
+            // merge — the way the series sequence does (#408 review): a
+            // book credited the renaming row at a position and the
+            // keeping row unpositioned keeps the position, and the
+            // credit does not slide to the end of the list.
             const position =
-              sourceLink.position !== null &&
-              targetLink.position !== null &&
-              sourceLink.position < targetLink.position
-                ? sourceLink.position
-                : targetLink.position;
+              sourceLink.position !== null && targetLink.position !== null
+                ? Math.min(sourceLink.position, targetLink.position)
+                : (sourceLink.position ?? targetLink.position);
             if (position !== targetLink.position) {
               await tx
                 .update(audiobookBookAuthors)
@@ -711,20 +766,22 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
               );
           }
           await tx.delete(audiobookAuthors).where(eq(audiobookAuthors.id, authorId));
-          await lockBooks(tx, bookIds, 'authors');
           return toEntityDto(target);
         }
 
+        // A null sort name clears the stored one — the schema says null
+        // clears it, and `??` kept the old name behind a null (#408
+        // review); an absent one keeps it. The narrator and series renames
+        // follow the same rule. The books are held before the row is
+        // renamed, the way the merge holds them, so the rename and a
+        // batch of the same books take the rows in one order.
+        await lockBooks(tx, bookIds, 'authors');
+        const sortName = rename.sortName !== undefined ? rename.sortName : source.sortName;
         await tx
           .update(audiobookAuthors)
-          .set({ name: rename.name, sortName: rename.sortName ?? source.sortName })
+          .set({ name: rename.name, sortName })
           .where(eq(audiobookAuthors.id, authorId));
-        await lockBooks(tx, bookIds, 'authors');
-        return toEntityDto({
-          ...source,
-          name: rename.name,
-          sortName: rename.sortName ?? source.sortName,
-        });
+        return toEntityDto({ ...source, name: rename.name, sortName });
       });
     },
 
@@ -775,6 +832,10 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
           .limit(1);
 
         if (target !== undefined) {
+          // The books are held before the links move, the way the author
+          // merge holds them (#408 review): books first, links behind,
+          // the one order every credit writer takes.
+          await lockBooks(tx, bookIds, 'narrators');
           for (const bookId of bookIds) {
             const [sourceLink] = await tx
               .select()
@@ -809,12 +870,12 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
                 );
               continue;
             }
+            // The carried position survives the merge, the way the
+            // author merge keeps it (#408 review).
             const position =
-              sourceLink.position !== null &&
-              targetLink.position !== null &&
-              sourceLink.position < targetLink.position
-                ? sourceLink.position
-                : targetLink.position;
+              sourceLink.position !== null && targetLink.position !== null
+                ? Math.min(sourceLink.position, targetLink.position)
+                : (sourceLink.position ?? targetLink.position);
             if (position !== targetLink.position) {
               await tx
                 .update(audiobookBookNarrators)
@@ -836,20 +897,16 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
               );
           }
           await tx.delete(audiobookNarrators).where(eq(audiobookNarrators.id, narratorId));
-          await lockBooks(tx, bookIds, 'narrators');
           return toEntityDto(target);
         }
 
+        const sortName = rename.sortName !== undefined ? rename.sortName : source.sortName;
+        await lockBooks(tx, bookIds, 'narrators');
         await tx
           .update(audiobookNarrators)
-          .set({ name: rename.name, sortName: rename.sortName ?? source.sortName })
+          .set({ name: rename.name, sortName })
           .where(eq(audiobookNarrators.id, narratorId));
-        await lockBooks(tx, bookIds, 'narrators');
-        return toEntityDto({
-          ...source,
-          name: rename.name,
-          sortName: rename.sortName ?? source.sortName,
-        });
+        return toEntityDto({ ...source, name: rename.name, sortName });
       });
     },
 
@@ -896,6 +953,10 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
           .limit(1);
 
         if (target !== undefined) {
+          // The books are held before the links move, the way the author
+          // merge holds them (#408 review): books first, links behind,
+          // the one order every credit writer takes.
+          await lockBooks(tx, bookIds, 'series');
           // The merge: series links carry no position, so a book that
           // belongs to both rows keeps the surviving row's link and its
           // sequence; the rest are re-pointed (#408).
@@ -933,6 +994,22 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
                 );
               continue;
             }
+            // The sequence survives the merge when the row that gives its
+            // name up is the one carrying it (#408 review): a book that
+            // belonged to "Saga" #3 and "The Saga" without a number ended
+            // the merge with no number. The surviving row's link stays,
+            // at the sequence that exists.
+            if (targetLink.sequence === null && sourceLink.sequence !== null) {
+              await tx
+                .update(audiobookBookSeries)
+                .set({ sequence: sourceLink.sequence })
+                .where(
+                  and(
+                    eq(audiobookBookSeries.bookId, bookId),
+                    eq(audiobookBookSeries.seriesId, target.id),
+                  ),
+                );
+            }
             await tx
               .delete(audiobookBookSeries)
               .where(
@@ -943,20 +1020,16 @@ export function createAudiobookEditStore(db: MediarrDb): AudiobookEditStore {
               );
           }
           await tx.delete(audiobookSeries).where(eq(audiobookSeries.id, seriesId));
-          await lockBooks(tx, bookIds, 'series');
           return toEntityDto(target);
         }
 
+        const sortName = rename.sortName !== undefined ? rename.sortName : source.sortName;
+        await lockBooks(tx, bookIds, 'series');
         await tx
           .update(audiobookSeries)
-          .set({ name: rename.name, sortName: rename.sortName ?? source.sortName })
+          .set({ name: rename.name, sortName })
           .where(eq(audiobookSeries.id, seriesId));
-        await lockBooks(tx, bookIds, 'series');
-        return toEntityDto({
-          ...source,
-          name: rename.name,
-          sortName: rename.sortName ?? source.sortName,
-        });
+        return toEntityDto({ ...source, name: rename.name, sortName });
       });
     },
 

@@ -22,7 +22,9 @@ describe('sanitizeAudiobookDescription (#408)', () => {
 
   it('removes script content, not just the script tag', () => {
     expect(sanitizeAudiobookDescription('<script>alert(1)</script>')).toBe('');
-    expect(sanitizeAudiobookDescription('<p>Hi</p><script>alert(1)</script>Bye')).toBe('HiBye');
+    // The block leaves its line break behind (#408 review), so the text
+    // after the script stands on a line of its own.
+    expect(sanitizeAudiobookDescription('<p>Hi</p><script>alert(1)</script>Bye')).toBe('Hi\nBye');
     expect(sanitizeAudiobookDescription('<SCRIPT >alert(1)</SCRIPT>')).toBe('');
     expect(sanitizeAudiobookDescription('<script src="/x.js"></script>Hi')).toBe('Hi');
     // Two scripts, and one inside markup the sanitizer takes off in turns.
@@ -32,6 +34,35 @@ describe('sanitizeAudiobookDescription (#408)', () => {
   it('removes event-handler content with the tag that carries it', () => {
     expect(sanitizeAudiobookDescription('<p onclick="evil()">Hi</p>')).toBe('Hi');
     expect(sanitizeAudiobookDescription('<img src=x onerror="evil()">Hi')).toBe('Hi');
+  });
+
+  it('keeps the shape of the text the review measured (#408 review)', () => {
+    // The review's table — what a publisher's markup was written as, and
+    // what the cleaner used to store. The blocks leave their line breaks
+    // behind, and the repeated ones collapse into one.
+    expect(
+      sanitizeAudiobookDescription('<p>First sentence.</p><p>Second one.<br>Third'),
+    ).toBe('First sentence.\nSecond one.\nThird');
+    expect(sanitizeAudiobookDescription('<li>a</li><li>b</li>')).toBe('a\nb');
+    expect(sanitizeAudiobookDescription('<div>a</div><div></div><div>b</div>')).toBe('a\nb');
+    expect(sanitizeAudiobookDescription('<h1>Title</h1>text')).toBe('Title\ntext');
+    // The named references decode to their characters, so the reader sees
+    // the text and not the codes.
+    expect(sanitizeAudiobookDescription('Ender&rsquo;s&nbsp;end &mdash; x')).toBe(
+      'Ender\u2019s\u00a0end \u2014 x',
+    );
+    expect(sanitizeAudiobookDescription('a&lsquo;b&rdquo;c&ldquo;d&ndash;e&hellip;')).toBe(
+      'a\u2018b\u201dc\u201cd\u2013e\u2026',
+    );
+    // A `<` that opens no tag — no letter, `/`, `!` or `?` behind it —
+    // stands as text, the way a browser reads it.
+    expect(sanitizeAudiobookDescription('Price < 5 and 7 > 6. I <3 this. <b>bold</b>')).toBe(
+      'Price < 5 and 7 > 6. I <3 this. bold',
+    );
+    // A tag that never closes takes the rest of the value with it: the
+    // event-handler content goes, the way the issue asks.
+    expect(sanitizeAudiobookDescription('Hi <img src=x onerror=alert(1)')).toBe('Hi');
+    expect(sanitizeAudiobookDescription('&lt;img src=x onerror=alert(1)')).toBe('');
   });
 
   it('removes a script whose closing tag never comes, to the end', () => {

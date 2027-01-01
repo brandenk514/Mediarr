@@ -20,10 +20,20 @@ import {
 } from '@mediarr/shared';
 import { deleteItem, putItem } from '../management/routes.js';
 import { ManagementError } from '../management/service.js';
+import type { LibraryScanTrigger } from '../library-scan/jobs.js';
+import type { AudiobookScanStore } from '../audiobooks-scan/store.js';
 import type { AudiobookEditStore } from './store.js';
 
 export interface AudiobookEditRouteDeps {
   store: AudiobookEditStore;
+  /**
+   * The book's rescan target (#408 review): a corrected play order moves
+   * the chapters, and the book's rescan is what rebuilds them in the
+   * order that plays now.
+   */
+  rescan: Pick<AudiobookScanStore, 'rescanTarget'>;
+  /** The library scans the correction's rescan starts (#637/#661). */
+  libraryScanTrigger: Pick<LibraryScanTrigger, 'scan' | 'scanFolder'>;
 }
 
 export function audiobookEditRoutes(deps: AudiobookEditRouteDeps): Router {
@@ -46,10 +56,28 @@ export function audiobookEditRoutes(deps: AudiobookEditRouteDeps): Router {
   // Correct the book's play order (#408): the audio files in the order
   // they should play, first is 1. The list must name every audio file of
   // the book exactly once; the correction locks the play order, and the
-  // read step (#405) keeps it from then on.
-  putItem(router, '/:bookId/play-order', AUDIOBOOK_PLAY_ORDER_REQUEST, (id, body) =>
-    deps.store.setPlayOrder(id, body.libraryFileIds),
-  );
+  // read step (#405) keeps it from then on. The chapters were built in
+  // the order that played, so the correction starts the book's rescan
+  // (#408 review): the read step rebuilds the chapters in the order that
+  // plays now. A book whose chapters a person locked keeps them — the
+  // read step would leave them alone anyway — and a book whose files are
+  // all gone has no folder to rescan.
+  putItem(router, '/:bookId/play-order', AUDIOBOOK_PLAY_ORDER_REQUEST, async (id, body) => {
+    const book = await deps.store.setPlayOrder(id, body.libraryFileIds);
+    if (!book.lockedFields.includes('chapters')) {
+      const target = await deps.rescan.rescanTarget(id);
+      if (target !== null) {
+        // A loose file's book sits in the root folder itself: the whole
+        // folder's scan is its rescan, the way the rescan route reads it.
+        if (target.folder === '') {
+          await deps.libraryScanTrigger.scan(target.rootFolderId);
+        } else {
+          await deps.libraryScanTrigger.scanFolder(target.rootFolderId, target.folder);
+        }
+      }
+    }
+    return book;
+  });
 
   // Batch edit across many books (#408): one transaction that applies to
   // every named book or to none — an unknown book id fails the batch. The

@@ -84,6 +84,15 @@ async function mount(role: 'admin' | 'user' | 'none' = 'admin') {
     renameGenres: vi.fn(async () => ({ updated: 1 })),
     removeGenre: vi.fn(async () => ({ updated: 1 })),
   };
+  // The play-order correction's rescan (#408 review): the mocks the
+  // routes reach for, a null target by default so the trigger stays out.
+  const rescan: Pick<AudiobookScanStore, 'rescanTarget'> = {
+    rescanTarget: vi.fn(async () => null),
+  };
+  const libraryScanTrigger = {
+    scan: vi.fn(async (_rootFolderId: string) => 'job-scan'),
+    scanFolder: vi.fn(async (_rootFolderId: string, _folder: string) => 'job-folder'),
+  };
   const app = express();
   app.use(express.json());
   if (role !== 'none') {
@@ -101,7 +110,7 @@ async function mount(role: 'admin' | 'user' | 'none' = 'admin') {
   // The gate routes.admin applies at the mount (#408's acceptance), the
   // real middleware rather than a stand-in.
   app.use(requireAdmin);
-  app.use(audiobookEditRoutes({ store }));
+  app.use(audiobookEditRoutes({ store, rescan, libraryScanTrigger }));
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
     expect(error.message).toBeTruthy();
     res.status(500).json({ error: 'internal_error' });
@@ -120,7 +129,7 @@ async function mount(role: 'admin' | 'user' | 'none' = 'admin') {
       body: response.status === 204 ? null : ((await response.json()) as unknown),
     };
   };
-  return { call, store };
+  return { call, store, rescan, libraryScanTrigger };
 }
 
 /** Every route the module serves, with a body that passes its schema. */
@@ -208,6 +217,95 @@ describe('audiobook edit routes (#408)', () => {
       body: { error: 'invalid_request' },
     });
     expect(store.setPlayOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the book\'s rescan when the play order is corrected (#408 review)', async () => {
+    // The chapters were built in the order that played, so the
+    // correction starts the book's rescan: the read step rebuilds the
+    // chapters in the order that plays now.
+    const { call, rescan, libraryScanTrigger } = await mount();
+    rescan.rescanTarget = vi.fn(async () => ({ rootFolderId: 'root-1', folder: 'Author/Book' }));
+    expect((await call('PUT', `/${BOOK}/play-order`, { libraryFileIds: [FILE] })).status).toBe(200);
+    expect(rescan.rescanTarget).toHaveBeenCalledWith(BOOK);
+    // The book's folder is rescanned the way the rescan route rescans it.
+    expect(libraryScanTrigger.scanFolder).toHaveBeenCalledWith('root-1', 'Author/Book');
+    expect(libraryScanTrigger.scan).not.toHaveBeenCalled();
+  });
+
+  it('rescans the whole folder for a loose file\'s book, and not a locked-chapters book (#408 review)', async () => {
+    const { call, rescan, libraryScanTrigger } = await mount();
+    rescan.rescanTarget = vi.fn(async () => ({ rootFolderId: 'root-2', folder: '' }));
+    expect((await call('PUT', `/${BOOK}/play-order`, { libraryFileIds: [FILE] })).status).toBe(200);
+    // A loose file's book sits in the root folder itself: the whole
+    // folder's scan is its rescan.
+    expect(libraryScanTrigger.scan).toHaveBeenCalledWith('root-2');
+    expect(libraryScanTrigger.scanFolder).not.toHaveBeenCalled();
+
+    // A book whose chapters a person locked keeps them: no rescan to
+    // rebuild what the read step would leave alone anyway.
+    server?.close();
+    const second = await mount();
+    second.rescan.rescanTarget = vi.fn(async () => ({ rootFolderId: 'root-3', folder: 'Book' }));
+    second.store.setPlayOrder = vi.fn(async () => ({ ...BOOK_ROW, lockedFields: ['chapters'] }));
+    expect((await second.call('PUT', `/${BOOK}/play-order`, { libraryFileIds: [FILE] })).status).toBe(200);
+    expect(second.store.setPlayOrder).toHaveBeenCalledWith(BOOK, [FILE]);
+    expect(second.rescan.rescanTarget).not.toHaveBeenCalled();
+    expect(second.libraryScanTrigger.scan).not.toHaveBeenCalled();
+    expect(second.libraryScanTrigger.scanFolder).not.toHaveBeenCalled();
+  });
+
+  it('answers a NUL character with a 400, not a 500 (#408 review)', async () => {
+    // The NUL is the byte sequence the Postgres text type rejects: the
+    // gate refuses it as an invalid request, the way the list query
+    // refuses one in `q` — the store never sees it.
+    const { call, store } = await mount();
+    for (const body of [
+      { title: `Bad${'\u0000'}Title` },
+      { tags: [`Bad${'\u0000'}Tag`] },
+      { genres: [`Bad${'\u0000'}Genre`] },
+    ]) {
+      expect(await call('PUT', `/${BOOK}`, body)).toEqual({
+        status: 400,
+        body: { error: 'invalid_request' },
+      });
+    }
+    for (const body of [{ from: 'old', to: `new${'\u0000'}` }, { from: `old${'\u0000'}`, to: 'new' }]) {
+      expect(await call('POST', '/tags/rename', body)).toEqual({
+        status: 400,
+        body: { error: 'invalid_request' },
+      });
+    }
+    expect(
+      await call('POST', '/batch', { bookIds: [BOOK], set: { title: `Bad${'\u0000'}Title` } }),
+    ).toEqual({ status: 400, body: { error: 'invalid_request' } });
+    // The added values carry the same rule (#408 review): a NUL in an
+    // added tag, genre, author or narrator is refused at the gate too,
+    // the way a set value is — the store never sees it.
+    for (const add of [
+      { tags: [`Bad${'\u0000'}Tag`] },
+      { genres: [`Bad${'\u0000'}Genre`] },
+      { authors: [`Bad${'\u0000'}Author`] },
+      { narrators: [`Bad${'\u0000'}Narrator`] },
+    ]) {
+      expect(await call('POST', '/batch', { bookIds: [BOOK], add })).toEqual({
+        status: 400,
+        body: { error: 'invalid_request' },
+      });
+    }
+    expect(store.editBook).not.toHaveBeenCalled();
+    expect(store.renameTags).not.toHaveBeenCalled();
+    expect(store.batchEdit).not.toHaveBeenCalled();
+  });
+
+  it('clears the publish date with nulls together (#408 review)', async () => {
+    // A wrong date clears: the date and its precision are one value, and
+    // both nulls together are that value's clearing (#596, #408 review).
+    const { call, store } = await mount();
+    expect(await call('PUT', `/${BOOK}`, { publishDate: null, publishPrecision: null })).toEqual({
+      status: 200,
+      body: BOOK_ROW,
+    });
+    expect(store.editBook).toHaveBeenCalledWith(BOOK, { publishDate: null, publishPrecision: null });
   });
 
   it('batch-edits and answers the count', async () => {
@@ -368,7 +466,13 @@ describe('the scan and edit routers together (#408)', () => {
     app.use(
       audiobookScanRoutes({ rootFolderStore, libraryScanTrigger: trigger, settings: settingsStore, store: scanStore }),
     );
-    app.use(audiobookEditRoutes({ store: editStore as AudiobookEditStore }));
+    app.use(
+      audiobookEditRoutes({
+        store: editStore as AudiobookEditStore,
+        rescan: scanStore,
+        libraryScanTrigger: trigger,
+      }),
+    );
     server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server!.once('listening', resolve));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

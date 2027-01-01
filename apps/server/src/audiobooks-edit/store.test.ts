@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
+import { emptyAudiobookMetadata } from '@mediarr/module-audiobooks';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createAudiobookScanStore } from '../audiobooks-scan/store.js';
 import { createAudiobookEditStore } from './store.js';
@@ -222,6 +223,34 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
       expect(after.asin).toBeNull();
       expect(after.tags).toEqual([]);
       expect(after.path).toBe('/media/edit-kept/Author/Book');
+    });
+
+    it('stores an empty text as null, so matching sees the field empty (#408 review)', async () => {
+      const folder = await root('/media/empty-text');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const { book } = await scannedBook(folder.id, '/media/empty-text/Book');
+
+      // An empty text stores as null, not as one with nothing in it — the
+      // matching (#409) sees the field as empty either way, and a stored
+      // "" is not (#408 review).
+      await editStore().editBook(book.id, {
+        subtitle: '',
+        publisher: '',
+        language: '',
+        asin: '',
+        isbn: '',
+      });
+
+      const after = await bookRow(book.id);
+      expect(after.subtitle).toBeNull();
+      expect(after.publisher).toBeNull();
+      expect(after.language).toBeNull();
+      expect(after.asin).toBeNull();
+      expect(after.isbn).toBeNull();
+      // The hand still set them: they lock like any other edit.
+      expect(after.lockedFields).toEqual(
+        expect.arrayContaining(['subtitle', 'publisher', 'language', 'asin', 'isbn']),
+      );
     });
 
     it('sanitizes the description on the way in, and stores null as null (#408)', async () => {
@@ -458,6 +487,89 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
     });
   });
 
+  describe('edits at the same moment (#408 review)', () => {
+    it('keeps every lock when three edits of one book run at once', async () => {
+      const folder = await root('/media/concurrent');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const { book } = await scannedBook(folder.id, '/media/concurrent/Book');
+
+      // The review ran three edits of one book at once — publisher,
+      // language, ISBN — and 20 of 20 times only one of the three locks
+      // survived: every edit read the book before the others wrote, and
+      // the last write carried the one lock it knew. With the row held,
+      // the three take the locks one after another and every one lands.
+      await Promise.all([
+        editStore().editBook(book.id, { publisher: 'Ace Books' }),
+        editStore().editBook(book.id, { language: 'en' }),
+        editStore().editBook(book.id, { isbn: '9780000000001' }),
+      ]);
+
+      const after = await bookRow(book.id);
+      expect(after.publisher).toBe('Ace Books');
+      expect(after.language).toBe('en');
+      expect(after.isbn).toBe('9780000000001');
+      expect(after.lockedFields).toEqual(
+        expect.arrayContaining(['publisher', 'language', 'isbn']),
+      );
+    });
+
+    it('takes two batches of the same books in either order without losing a lock', async () => {
+      const { db } = database;
+      const folder = await root('/media/concurrent-batch');
+      await file(folder.id, 'Book A/01 - One.mp3');
+      await file(folder.id, 'Book B/01 - One.mp3');
+      const scan = createAudiobookScanStore(db);
+      await scan.scanRootFolder(folder.id, OFF);
+      const [bookA, bookB] = await booksOf(folder.id);
+
+      // The batches name the same books in opposite orders. The rows are
+      // locked by id, so both take them in one order: neither blocks the
+      // other, and neither lands between a read and its write.
+      const [first, second] = await Promise.all([
+        editStore().batchEdit({ bookIds: [bookA!.id, bookB!.id], set: { language: 'en' } }),
+        editStore().batchEdit({ bookIds: [bookB!.id, bookA!.id], set: { publisher: 'Ace Books' } }),
+      ]);
+      expect(first).toEqual({ updated: 2 });
+      expect(second).toEqual({ updated: 2 });
+      for (const book of [bookA!, bookB!]) {
+        const after = await bookRow(book.id);
+        expect(after.language).toBe('en');
+        expect(after.publisher).toBe('Ace Books');
+        expect(after.lockedFields).toEqual(expect.arrayContaining(['language', 'publisher']));
+      }
+    });
+
+    it('keeps a hand title against the read step writing the same book at once', async () => {
+      const { db } = database;
+      const folder = await root('/media/concurrent-scan');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const scan = createAudiobookScanStore(db);
+      await scan.scanRootFolder(folder.id, OFF);
+      const [book] = await booksOf(folder.id);
+
+      // A title saved while the read step writes the same book: the fold
+      // used to write over it — the field stayed locked with the wrong
+      // title. Both hold the row, so whichever commits second reads the
+      // other's write, and the hand title is the one that stands.
+      const metadata = emptyAudiobookMetadata();
+      metadata.title = 'Fold Title';
+      await Promise.all([
+        editStore().editBook(book!.id, { title: 'Hand Title' }),
+        scan.applyBookMetadata({
+          bookId: book!.id,
+          metadata,
+          chapters: null,
+          durationMs: null,
+          files: [],
+        }),
+      ]);
+
+      const after = await bookRow(book!.id);
+      expect(after.title).toBe('Hand Title');
+      expect(after.lockedFields).toContain('title');
+    });
+  });
+
   describe('authors', () => {
     it('renames an author, keeping the row and its links (#408)', async () => {
       const folder = await root('/media/rename-author');
@@ -474,6 +586,38 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
       const credits = await creditsOf(book.id);
       expect(credits.authors.map(({ name }) => name)).toEqual(['New Name']);
       expect((await bookRow(book.id)).lockedFields).toContain('authors');
+    });
+
+    it('clears the sort name a rename carries null, and keeps one it leaves out (#408 review)', async () => {
+      const { db } = database;
+      const folder = await root('/media/sortname');
+      // Names of their own: the suite shares one database, and a rename
+      // onto a name another test left behind merges instead.
+      await file(folder.id, 'Sort Test Author/Book/01 - One.mp3');
+      const { book } = await scannedBook(folder.id, '/media/sortname/Sort Test Author/Book');
+      const authorId = (await creditsOf(book.id)).authors[0]!.id;
+      const sortNameOf = async () => {
+        const [row] = await db
+          .select({ sortName: audiobookAuthors.sortName })
+          .from(audiobookAuthors)
+          .where(eq(audiobookAuthors.id, authorId));
+        return row!.sortName;
+      };
+
+      const edited = editStore();
+      await edited.renameAuthor(authorId, { name: 'Sort Test Author One', sortName: 'Sort, One' });
+      expect(await sortNameOf()).toBe('Sort, One');
+
+      // The schema says null clears the sort name: `?? source.sortName`
+      // kept the old one behind a null (#408 review) — and the route
+      // tests' store stand-in could not notice. An absent sort name
+      // keeps the stored one; the two must not be confused.
+      await edited.renameAuthor(authorId, { name: 'Sort Test Author Two', sortName: null });
+      expect(await sortNameOf()).toBeNull();
+
+      await edited.renameAuthor(authorId, { name: 'Sort Test Author Three', sortName: 'Sort, Three' });
+      await edited.renameAuthor(authorId, { name: 'Sort Test Author Four' });
+      expect(await sortNameOf()).toBe('Sort, Three');
     });
 
     it('merges an author into the row that already carries the name (#408)', async () => {
@@ -517,6 +661,40 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
       // Both touched books lock their authors: the fold must not rewrite.
       expect((await bookRow(bookOne!.id)).lockedFields).toContain('authors');
       expect((await bookRow(bookTwo!.id)).lockedFields).toContain('authors');
+    });
+
+    it('keeps the position a book carries when the other row has none (#408 review)', async () => {
+      const { db } = database;
+      const folder = await root('/media/merge-position');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const scan = createAudiobookScanStore(db);
+      await scan.scanRootFolder(folder.id, OFF);
+      const [book] = await booksOf(folder.id);
+
+      // The book carries the renaming row at a position and the keeping
+      // row unpositioned: the position survives the merge — the way the
+      // series sequence does (#408 review) — and the credit does not
+      // slide to the end of the list.
+      const [source] = await db
+        .insert(audiobookAuthors)
+        .values({ name: 'Position Source' })
+        .returning();
+      const [target] = await db
+        .insert(audiobookAuthors)
+        .values({ name: 'Position Kept' })
+        .returning();
+      await db.insert(audiobookBookAuthors).values([
+        { bookId: book!.id, authorId: source!.id, position: 2 },
+        { bookId: book!.id, authorId: target!.id, position: null },
+      ]);
+
+      const merged = await editStore().renameAuthor(source!.id, { name: 'Position Kept' });
+      expect(merged!.id).toBe(target!.id);
+      const credits = await creditsOf(book!.id);
+      expect(credits.authors.map(({ id, name, position }) => ({ id, name, position }))).toEqual([
+        { id: target!.id, name: 'Position Kept', position: 2 },
+      ]);
+      expect((await bookRow(book!.id)).lockedFields).toContain('authors');
     });
 
     it('refuses an unknown author, and removes a known one with its links (#408)', async () => {
@@ -584,6 +762,39 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
       expect((await bookRow(bookTwo!.id)).lockedFields).toContain('narrators');
     });
 
+    it('keeps the position a narrator credit carries when the other row has none (#408 review)', async () => {
+      const { db } = database;
+      const folder = await root('/media/merge-narrator-position');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const scan = createAudiobookScanStore(db);
+      await scan.scanRootFolder(folder.id, OFF);
+      const [book] = await booksOf(folder.id);
+
+      // The credit position survives the merge the way the author merge
+      // keeps it (#408 review): the carrying row's position stands when
+      // the other row has none.
+      const [source] = await db
+        .insert(audiobookNarrators)
+        .values({ name: 'Position Voice Source' })
+        .returning();
+      const [target] = await db
+        .insert(audiobookNarrators)
+        .values({ name: 'Position Voice Kept' })
+        .returning();
+      await db.insert(audiobookBookNarrators).values([
+        { bookId: book!.id, narratorId: source!.id, position: 2 },
+        { bookId: book!.id, narratorId: target!.id, position: null },
+      ]);
+
+      const merged = await editStore().renameNarrator(source!.id, { name: 'Position Voice Kept' });
+      expect(merged!.id).toBe(target!.id);
+      const credits = await creditsOf(book!.id);
+      expect(credits.narrators.map(({ id, name, position }) => ({ id, name, position }))).toEqual([
+        { id: target!.id, name: 'Position Voice Kept', position: 2 },
+      ]);
+      expect((await bookRow(book!.id)).lockedFields).toContain('narrators');
+    });
+
     it('removes a narrator with its links, locking the books (#408)', async () => {
       const { db } = database;
       const folder = await root('/media/delete-narrator');
@@ -638,6 +849,26 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
       expect(rows).toHaveLength(1);
       expect((await bookRow(bookOne!.id)).lockedFields).toContain('series');
       expect((await bookRow(bookTwo!.id)).lockedFields).toContain('series');
+    });
+
+    it('keeps the sequence a book carries when the other row has none (#408 review)', async () => {
+      const { db } = database;
+      const folder = await root('/media/merge-series-sequence');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const { book } = await scannedBook(folder.id, '/media/merge-series-sequence/Book');
+
+      // The book belongs to "Saga" at 3 and to "The Saga" without a
+      // number. Merging the two used to end with no number at all — the
+      // sequence that exists is the one that survives (#408 review).
+      const [saga] = await db.insert(audiobookSeries).values({ name: 'Saga' }).returning();
+      const [theSaga] = await db.insert(audiobookSeries).values({ name: 'The Saga' }).returning();
+      await db.insert(audiobookBookSeries).values([
+        { bookId: book.id, seriesId: saga!.id, sequence: '3' },
+        { bookId: book.id, seriesId: theSaga!.id, sequence: null },
+      ]);
+
+      await editStore().renameSeries(saga!.id, { name: 'The Saga' });
+      expect(await seriesOf(book.id)).toEqual([{ name: 'The Saga', sequence: '3' }]);
     });
 
     it('removes a series with its links, locking the books (#408)', async () => {
@@ -733,6 +964,29 @@ describe.skipIf(databaseUrl === undefined)('audiobook editing in Postgres (#408)
       expect(await editStore().removeGenre('new')).toEqual({ updated: 2 });
       expect((await bookRow(bookA!.id)).genres).toEqual([]);
       expect((await bookRow(bookB!.id)).genres).toEqual([]);
+    });
+
+    it('renaming a value to its own name changes nothing and locks nothing (#408 review)', async () => {
+      const { db } = database;
+      const folder = await root('/media/rename-self');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const { book } = await scannedBook(folder.id, '/media/rename-self/Book');
+      await db
+        .update(audiobooks)
+        .set({ tags: ['Fantasy'], genres: ['Epic'] })
+        .where(eq(audiobooks.id, book.id));
+
+      // The review's repro: {"from":"Fantasy","to":"Fantasy"} took
+      // "Fantasy" off every book that had it and locked the field, so a
+      // rescan did not bring it back. Renaming a value to its own name
+      // answers zero and touches nothing — value, lock and all.
+      expect(await editStore().renameTags('Fantasy', 'Fantasy')).toEqual({ updated: 0 });
+      expect(await editStore().renameGenres('Epic', 'Epic')).toEqual({ updated: 0 });
+
+      const after = await bookRow(book.id);
+      expect(after.tags).toEqual(['Fantasy']);
+      expect(after.genres).toEqual(['Epic']);
+      expect(after.lockedFields).toEqual([]);
     });
   });
 

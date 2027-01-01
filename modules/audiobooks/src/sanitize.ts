@@ -8,9 +8,18 @@
  * write side turns the value into plain text: the content of `script` and
  * `style` elements comes off with them, comments come off, and every
  * remaining tag — and the event-handler attributes it carries — is taken
- * off, the text between the tags standing as it is. That is the OPF
- * reader's description pass (#405) extended to a whole value: tags come
- * off without leaving their place behind.
+ * off, the text between the tags standing as it is.
+ *
+ * The cleaning keeps the shape of the text, not only its safety (#408
+ * review — the old strip damaged ordinary descriptions): the elements
+ * whose end is a line break — `p`, `div`, `li`, the headings, and `br` —
+ * leave a line break behind, and repeated breaks collapse into one; the
+ * common named entities decode with the numeric and XML ones, so a
+ * publisher's `&rsquo;` is a quote and not a code; and a `<` opens a tag
+ * only when a letter, a `/`, a `!` or a `?` follows it — the way a browser
+ * reads it — so `Price < 5` and `I <3 this` stand as text. A tag whose
+ * `>` never comes takes the rest of the value with it: the event-handler
+ * content inside an unclosed tag goes, the way the issue asks.
  *
  * The cleaning is a fixed point, not one pass. A value escaped twice —
  * `&amp;lt;script&amp;gt;` — only becomes a tag after the first decode, and
@@ -36,6 +45,14 @@ const MAX_PASSES = 3;
 /** The elements whose whole span — opening tag, content, closing tag — comes off. */
 const DROPPED_ELEMENTS = ['script', 'style'] as const;
 
+/**
+ * The elements whose end carries a line break (#408 review): the blocks a
+ * publisher's markup separates text with. Without the break the tags came
+ * off and the sentences ran together — "First sentence.Second one" — and
+ * the reader could not tell where one ended and the next began.
+ */
+const LINE_BREAK_ELEMENTS = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br']);
+
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 const CDATA_OPEN = '<![CDATA[';
@@ -45,8 +62,8 @@ const CDATA_CLOSE = ']]>';
  * Cleans one description to the plain text it stands for: no script or
  * style content, no comments, no tags, no NUL — the byte sequence Postgres
  * text rejects, which a hand-written value can carry. The text between the
- * markup stands as it is, trimmed; an empty value stays empty, and the
- * caller decides what empty means for it.
+ * markup stands as it is, with the line breaks its elements end in; an
+ * empty value stays empty, and the caller decides what empty means for it.
  */
 export function sanitizeAudiobookDescription(text: string): string {
   let current = text.replaceAll('\u0000', '');
@@ -60,12 +77,13 @@ export function sanitizeAudiobookDescription(text: string): string {
 
 /**
  * One decode's worth of cleaning: the CDATA wrappers come off, the
- * comments and the dropped elements' spans come off, and the tags that
- * remain come off. Linear in the value whatever it holds.
+ * comments and the dropped elements' spans come off, the tags that remain
+ * come off — with the line breaks their elements end in — and the breaks
+ * collapse. Linear in the value whatever it holds.
  */
 function stripOnce(text: string): string {
   const unwrapped = text.replaceAll(CDATA_OPEN, '').replaceAll(CDATA_CLOSE, '');
-  return stripTags(stripComments(dropElements(unwrapped)));
+  return collapseLineBreaks(stripTags(stripComments(dropElements(unwrapped))));
 }
 
 /**
@@ -176,22 +194,94 @@ function isBoundary(char: string | undefined): boolean {
 }
 
 /**
- * Takes every tag off the text, by position and not by pattern: each run
- * from a `<` to the next `>` comes off, and the scan moves on past it —
- * the OPF reader's strip, one pass whatever the text holds (#405 review's
- * CodeQL finding). A `<` whose `>` never comes stays as written: it is
- * damage, and the text around it stands.
+ * The position of the next `<` that opens a tag — one a letter, a `/`, a
+ * `!` or a `?` follows it — at or behind `from`, or -1 (#408 review): a
+ * `<` beside anything else is the text a browser keeps it as, so `Price
+ * < 5` and `I <3 this` stand as written and the old strip, which took the
+ * span between any two `<` and `>` off, no longer eats them.
+ */
+function findTagStart(text: string, from: number): number {
+  for (let at = text.indexOf('<', from); at !== -1; at = text.indexOf('<', at + 1)) {
+    if (/[A-Za-z/!?]/.test(text.charAt(at + 1))) return at;
+  }
+  return -1;
+}
+
+/**
+ * Whether the tag at `content` — the text between its `<` and its `>` —
+ * is one whose end carries a line break (#408 review): an optional `/`,
+ * then the name up to the first whitespace or slash, lowercased — the way
+ * the tokenizer ends a tag name, so `<br/>` and `<div class="x">` read as
+ * their elements are.
+ */
+function isLineBreakTag(content: string): boolean {
+  const name = content.replace(/^\//, '').split(/[\s/]/)[0] ?? '';
+  return LINE_BREAK_ELEMENTS.has(name.toLowerCase());
+}
+
+/**
+ * Takes every tag off the text, by position and not by pattern: a
+ * tag-like `<` — one a letter, a `/`, a `!` or a `?` follows — runs to the
+ * next `>` and comes off, and the scan moves on past it. The tags whose
+ * element ends in a line break leave one behind, and the breaks collapse
+ * (#408 review). A tag-like `<` whose `>` never comes takes the rest of
+ * the value with it: the event-handler content inside an unclosed tag
+ * goes, the way the issue asks — the old strip left such a tag as written
+ * text, and the handler the publisher's markup carried stood visible.
  */
 function stripTags(text: string): string {
   let result = '';
   let last = 0;
+  let closed = true;
   for (;;) {
-    const at = text.indexOf('<', last);
+    const at = findTagStart(text, last);
     if (at === -1) break;
     const close = text.indexOf('>', at + 1);
-    if (close === -1) break;
     result += text.slice(last, at);
+    if (close === -1) {
+      closed = false;
+      break;
+    }
+    if (isLineBreakTag(text.slice(at + 1, close))) result += '\n';
     last = close + 1;
   }
-  return result + text.slice(last);
+  return collapseLineBreaks(closed ? result + text.slice(last) : result);
+}
+
+/**
+ * Collapses the line breaks and the whitespace around them into one break
+ * (#408 review): the blocks leave a break where they end, the text between
+ * them carries its own, and a run of the two is one line break — the way
+ * the reader shows it. A position scan over the value's characters, the
+ * way the rest of the file scans, so a description full of whitespace
+ * finishes in one pass.
+ */
+function collapseLineBreaks(text: string): string {
+  if (!text.includes('\n')) return text;
+  const out: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    const char = text.charAt(at);
+    at += 1;
+    if (char !== '\n') {
+      out.push(char);
+      continue;
+    }
+    // The break stands for the run around it: the spaces and tabs behind
+    // it come off what is built, and the breaks and whitespace in front of
+    // it are skipped.
+    while (out.length > 0) {
+      const last = out[out.length - 1] ?? '';
+      if (last !== ' ' && last !== '\t') break;
+      out.pop();
+    }
+    while (
+      at < text.length &&
+      (text.charAt(at) === '\n' || text.charAt(at) === ' ' || text.charAt(at) === '\t')
+    ) {
+      at += 1;
+    }
+    out.push('\n');
+  }
+  return out.join('');
 }

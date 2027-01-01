@@ -25,10 +25,12 @@ export type {
   AudiobookGroupFile,
   AudiobookGroupOptions,
   AudiobookPlayableFile,
+  AudiobookStoredPlayableFile,
 } from './grouping.js';
 export {
   groupAudiobookFiles,
   orderAudiobookFiles,
+  orderAudiobookFilesByStoredOrder,
   parseAudiobookFolderPath,
   parseAudiobookPathNumbers,
 } from './grouping.js';

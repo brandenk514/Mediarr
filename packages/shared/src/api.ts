@@ -3783,7 +3783,8 @@ export type AudiobookLockableField = z.infer<typeof AUDIOBOOK_LOCKABLE_FIELDS>;
  * A publish date as the providers report it (#596's convention): a real
  * calendar day at whatever precision the edit says it was reported at.
  * The date and its precision are one value — an edit carries both or
- * neither, the way the fold treats them (#405).
+ * neither, the way the fold treats them (#405), and a cleared pair
+ * clears both together (#408 review: a wrong date must be clearable).
  */
 const AUDIOBOOK_EDIT_PUBLISH_DATE = z
   .string()
@@ -3799,11 +3800,45 @@ const AUDIOBOOK_EDIT_PUBLISH_DATE = z
 
 const AUDIOBOOK_EDIT_PUBLISH_PRECISION = z.enum(['day', 'month', 'year']);
 
+/**
+ * The date and its precision are one value (#596, #408 review): an edit
+ * names both or neither, and a null in one is a null in the other — a
+ * date without its precision, or the other way round, is no date.
+ */
+function publishDatePair(value: {
+  publishDate?: string | null;
+  publishPrecision?: 'day' | 'month' | 'year' | null;
+}): boolean {
+  return (value.publishDate === undefined) === (value.publishPrecision === undefined);
+}
+
+function publishDatePairMatches(value: {
+  publishDate?: string | null;
+  publishPrecision?: 'day' | 'month' | 'year' | null;
+}): boolean {
+  return (value.publishDate === null) === (value.publishPrecision === null);
+}
+
+/**
+ * A string an edit writes: trimmed, `min`–`max` characters, and without
+ * the NUL — the byte sequence the Postgres text type rejects, which a
+ * hand-written value can carry (#408 review: the store answered 500 for
+ * one, and the answer must be a 400 at the gate, the way the list query
+ * refuses one in `q`).
+ */
+function editText(minLength: number, maxLength: number) {
+  return z
+    .string()
+    .trim()
+    .max(maxLength)
+    .refine((value) => value.length >= minLength && !value.includes('\u0000'));
+}
+
 /** One series a book belongs to, at the sequence its owner gives it (#408). */
 const AUDIOBOOK_SERIES_ENTRY = z.object({
-  name: z.string().trim().min(1).max(500),
+  name: editText(1, 500),
   /** Null or absent: the book belongs to the series with no sequence. */
-  sequence: z.string().trim().max(100).nullable().optional(),
+  sequence: editText(0, 100).nullable().optional(),
 });
 
 /**
@@ -3812,27 +3847,29 @@ const AUDIOBOOK_SERIES_ENTRY = z.object({
  * stored value. Names carry no id: an author, narrator or series is found
  * or created by its exact name, the way the scan resolves them, so an
  * edit and a scan agree on who is who. A list is trimmed and deduped on
- * the way in; the credit order is the list's order, first is 1 (#404).
+ * the way in; the credit order is the list's order, first is 1 (#404). An
+ * empty text lands as null, so that matching (#409) sees the field as
+ * empty rather than as one with nothing in it (#408 review).
  */
 const AUDIOBOOK_EDIT_FIELDS = {
-  title: z.string().trim().min(1).max(500).optional(),
-  subtitle: z.string().trim().max(500).nullable().optional(),
+  title: editText(1, 500).optional(),
+  subtitle: editText(0, 500).nullable().optional(),
   /** Sanitized on the way in (#408): providers and sidecars carry HTML. */
   description: z.string().nullable().optional(),
-  publisher: z.string().trim().max(500).nullable().optional(),
-  publishDate: AUDIOBOOK_EDIT_PUBLISH_DATE.optional(),
-  publishPrecision: AUDIOBOOK_EDIT_PUBLISH_PRECISION.optional(),
-  language: z.string().trim().max(100).nullable().optional(),
+  publisher: editText(0, 500).nullable().optional(),
+  publishDate: AUDIOBOOK_EDIT_PUBLISH_DATE.nullable().optional(),
+  publishPrecision: AUDIOBOOK_EDIT_PUBLISH_PRECISION.nullable().optional(),
+  language: editText(0, 100).nullable().optional(),
   /** Upper-cased on the way in, the way the `metadata.json` sidecar reads it (#405). */
-  asin: z.string().trim().max(32).nullable().optional(),
-  isbn: z.string().trim().max(32).nullable().optional(),
+  asin: editText(0, 32).nullable().optional(),
+  isbn: editText(0, 32).nullable().optional(),
   explicit: z.boolean().optional(),
   abridged: z.boolean().optional(),
-  genres: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
-  tags: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+  genres: z.array(editText(1, 200)).max(100).optional(),
+  tags: z.array(editText(1, 200)).max(100).optional(),
   /** In credit order, first is 1 (#404). */
-  authors: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
-  narrators: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  authors: z.array(editText(1, 500)).max(100).optional(),
+  narrators: z.array(editText(1, 500)).max(100).optional(),
   series: z.array(AUDIOBOOK_SERIES_ENTRY).max(100).optional(),
 };
 
@@ -3844,13 +3881,15 @@ function namesAField(value: Record<string, unknown>): boolean {
 /**
  * Edit one book (#408): every field the request names is written and
  * locked; every field it leaves out keeps its stored value. The date and
- * its precision are one value — both or neither (#596). An edit that
- * names no field is a mistake, not a no-op.
+ * its precision are one value — both or neither, null together clears
+ * them both (#596, #408 review). An edit that names no field is a
+ * mistake, not a no-op.
  */
 export const AUDIOBOOK_EDIT_REQUEST = z
   .strictObject(AUDIOBOOK_EDIT_FIELDS)
   .refine(namesAField)
-  .refine((value) => (value.publishDate === undefined) === (value.publishPrecision === undefined));
+  .refine((value) => publishDatePair(value))
+  .refine((value) => publishDatePairMatches(value));
 export type AudiobookEditRequest = z.infer<typeof AUDIOBOOK_EDIT_REQUEST>;
 
 /**
@@ -3884,33 +3923,35 @@ export const AUDIOBOOK_BATCH_EDIT_REQUEST = z
   .strictObject({
     bookIds: z.array(z.string().uuid()).min(1).max(AUDIOBOOK_BATCH_EDIT_LIMIT),
     set: z.strictObject(AUDIOBOOK_EDIT_FIELDS).optional(),
+    // The added values carry the same edits carry (#408 review's NUL
+    // rule): the gate refuses the byte sequence the Postgres text type
+    // rejects whatever the request writes it through, so an added value
+    // never reaches the store with one in it.
     add: z
       .strictObject({
-        genres: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
-        tags: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
-        authors: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
-        narrators: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+        genres: z.array(editText(1, 200)).max(100).optional(),
+        tags: z.array(editText(1, 200)).max(100).optional(),
+        authors: z.array(editText(1, 500)).max(100).optional(),
+        narrators: z.array(editText(1, 500)).max(100).optional(),
         series: z.array(AUDIOBOOK_SERIES_ENTRY).max(100).optional(),
       })
       .optional(),
   })
   .refine((value) => namesAField(value.set ?? {}) || namesAField(value.add ?? {}))
-  .refine(
-    (value) =>
-      value.set === undefined ||
-      (value.set.publishDate === undefined) === (value.set.publishPrecision === undefined),
-  );
+  .refine((value) => value.set === undefined || publishDatePair(value.set))
+  .refine((value) => value.set === undefined || publishDatePairMatches(value.set));
 export type AudiobookBatchEditRequest = z.infer<typeof AUDIOBOOK_BATCH_EDIT_REQUEST>;
 
 /**
  * Rename an author, narrator or series (#408). Renaming to a name that
  * already exists merges the two: every book link moves to the row that
  * keeps the name, and the row that gave its name up goes. `sortName`
- * absent keeps the stored one; null clears it.
+ * absent keeps the stored one; null clears it (#408 review: the old
+ * sort name stayed behind a null).
  */
 export const AUDIOBOOK_RENAME_REQUEST = z.strictObject({
-  name: z.string().trim().min(1).max(500),
-  sortName: z.string().trim().max(500).nullable().optional(),
+  name: editText(1, 500),
+  sortName: editText(0, 500).nullable().optional(),
 });
 export type AudiobookRenameRequest = z.infer<typeof AUDIOBOOK_RENAME_REQUEST>;
 
@@ -3921,14 +3962,14 @@ export type AudiobookRenameRequest = z.infer<typeof AUDIOBOOK_RENAME_REQUEST>;
  * a book already carries merges the two there, without a repeat.
  */
 export const AUDIOBOOK_TAG_RENAME_REQUEST = z.strictObject({
-  from: z.string().trim().min(1).max(200),
-  to: z.string().trim().min(1).max(200),
+  from: editText(1, 200),
+  to: editText(1, 200),
 });
 export type AudiobookTagRenameRequest = z.infer<typeof AUDIOBOOK_TAG_RENAME_REQUEST>;
 
 /** Remove a tag or a genre from every book that carries it (#408). */
 export const AUDIOBOOK_TAG_REMOVE_REQUEST = z.strictObject({
-  value: z.string().trim().min(1).max(200),
+  value: editText(1, 200),
 });
 export type AudiobookTagRemoveRequest = z.infer<typeof AUDIOBOOK_TAG_REMOVE_REQUEST>;
 

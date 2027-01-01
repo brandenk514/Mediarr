@@ -25,15 +25,40 @@ export function codePoint(value: number): string {
 }
 
 /**
- * Decodes the numeric character references and the five XML entities,
- * &amp; last: "&amp;lt;" is the literal "&lt;" text, never "<". Every other
- * entity reference stays as written — the readers never reach out for a
- * DTD, so an external entity cannot be resolved.
+ * The common HTML named references beyond the five XML entities (#408
+ * review): the codes a publisher's description carries — the no-break
+ * space, the quotes, the dashes, the ellipsis — that the reader used to
+ * see as the codes themselves. The set is what the review names; any
+ * other reference stays as written, the way the others beyond these do.
+ */
+const NAMED_ENTITIES: ReadonlyArray<readonly [entity: string, character: string]> = [
+  ['&nbsp;', '\u00a0'],
+  ['&lsquo;', '\u2018'],
+  ['&rsquo;', '\u2019'],
+  ['&ldquo;', '\u201c'],
+  ['&rdquo;', '\u201d'],
+  ['&ndash;', '\u2013'],
+  ['&mdash;', '\u2014'],
+  ['&hellip;', '\u2026'],
+];
+
+/**
+ * Decodes the numeric character references, the named references above,
+ * and the five XML entities, &amp; last: "&amp;lt;" is the literal "&lt;"
+ * text, never "<" — and the named references decode before &amp; for the
+ * same reason, so "&amp;nbsp;" is the escaped "&nbsp;" text and the next
+ * pass decodes it. Every other entity reference stays as written — the
+ * readers never reach out for a DTD, so an external entity cannot be
+ * resolved.
  */
 export function decodeEntities(text: string): string {
-  return text
+  let result = text
     .replaceAll(/&#x([0-9a-fA-F]{1,6});/g, (_all, hex: string) => codePoint(parseInt(hex, 16)))
-    .replaceAll(/&#(\d{1,7});/g, (_all, decimal: string) => codePoint(Number(decimal)))
+    .replaceAll(/&#(\d{1,7});/g, (_all, decimal: string) => codePoint(Number(decimal)));
+  for (const [entity, character] of NAMED_ENTITIES) {
+    result = result.replaceAll(entity, character);
+  }
+  return result
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"')

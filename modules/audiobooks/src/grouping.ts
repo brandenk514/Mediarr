@@ -149,6 +149,38 @@ export function orderAudiobookFiles<T extends AudiobookPlayableFile>(
     .map((file, index) => ({ ...file, playOrder: index + 1 }));
 }
 
+/** A file carrying the play order it is stored at, for a corrected order (#408 review). */
+export interface AudiobookStoredPlayableFile extends AudiobookPlayableFile {
+  /** The stored play order; null for a file that never got one. */
+  storedPlayOrder: number | null;
+}
+
+/**
+ * Orders a book's audio files by the play order a hand corrected (#408
+ * review): the stored order is the order, and a file that carries no
+ * number — the row that never got one — sits at the end, by its path,
+ * the way the names order. The numbers are assigned from 1 again, so the
+ * corrected order and the stored one agree file for file: a book whose
+ * order is locked reads, and builds its chapters, in the order that
+ * plays — the tags refine disc and track without reordering it.
+ */
+export function orderAudiobookFilesByStoredOrder<T extends AudiobookStoredPlayableFile>(
+  files: readonly T[],
+): Array<T & { playOrder: number }> {
+  return [...files]
+    .sort((a, b) => {
+      if (a.storedPlayOrder !== b.storedPlayOrder) {
+        if (a.storedPlayOrder === null) return 1;
+        if (b.storedPlayOrder === null) return -1;
+        return a.storedPlayOrder - b.storedPlayOrder;
+      }
+      const byName = PATH_COLLATOR.compare(a.path, b.path);
+      if (byName !== 0) return byName;
+      return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+    })
+    .map((file, index) => ({ ...file, playOrder: index + 1 }));
+}
+
 /** The folders above a book folder, by depth: `Author/Series/Title` and below it. */
 function foldersAbove(segments: readonly string[]): { author: string | null; series: string | null } {
   const depth = segments.length;

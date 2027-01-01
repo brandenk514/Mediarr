@@ -5,6 +5,7 @@ import {
   foldAudiobookMetadata,
   mergeAudiobookChapters,
   orderAudiobookFiles,
+  orderAudiobookFilesByStoredOrder,
   parseAudiobookAudioTags,
   parseAudiobookFolderPath,
   parseAudiobookMetadataJson,
@@ -78,7 +79,14 @@ const STOP_READ_CODES: ReadonlySet<MediaFileErrorCode> = new Set(['folder_unresp
  */
 interface ProbedAudio {
   /** The audiobook_files row's facts the order and the write work with. */
-  file: { libraryFileId: string; path: string; discNumber: number | null; trackNumber: number | null };
+  file: {
+    libraryFileId: string;
+    path: string;
+    discNumber: number | null;
+    trackNumber: number | null;
+    /** The stored order a corrected book reads as the order (#408 review). */
+    playOrder: number | null;
+  };
   details: FileDetails | null;
 }
 
@@ -263,19 +271,25 @@ export function createAudiobookReader(deps: AudiobookReaderDeps): AudiobookReade
     // numbers stand in for the ones the names carry, and the names stay
     // the fallback — read from the file's path, not from its stored row,
     // so a file renamed since the last scan never keeps the numbers an
-    // earlier name carried (#405 review).
-    const ordered = orderAudiobookFiles(
-      probed.map(({ file, details }) => {
-        const named = parseAudiobookPathNumbers(file.path);
-        return {
-          file,
-          details,
-          path: file.path,
-          discNumber: details?.tags?.disc ?? named.discNumber,
-          trackNumber: details?.tags?.track ?? named.trackNumber,
-        };
-      }),
-    );
+    // earlier name carried (#405 review). A hand-corrected order is the
+    // order (#408 review): the stored play order stands in for the
+    // tags' numbers, the tags still refine disc and track, and the book
+    // — and the chapters built from it — play in the order that was
+    // corrected instead of the one the names and tags guess.
+    const namedFiles = probed.map(({ file, details }) => {
+      const numbers = parseAudiobookPathNumbers(file.path);
+      return {
+        file,
+        details,
+        path: file.path,
+        discNumber: details?.tags?.disc ?? numbers.discNumber,
+        trackNumber: details?.tags?.track ?? numbers.trackNumber,
+        storedPlayOrder: file.playOrder,
+      };
+    });
+    const ordered = book.lockedFields.includes('playOrder')
+      ? orderAudiobookFilesByStoredOrder(namedFiles)
+      : orderAudiobookFiles(namedFiles);
 
     const chapterFacts: AudiobookFileChapterFacts[] = ordered.map(({ path, details }) => ({
       path,

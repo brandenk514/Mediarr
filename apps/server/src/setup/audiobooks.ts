@@ -14,19 +14,24 @@ import type { AppDeps, Routes } from './context.js';
 export function setupAudiobooks(routes: Routes, deps: AppDeps): void {
   // The scan router goes first: it owns PUT /settings, and the edit
   // router's PUT /:bookId would swallow it.
+  const scanStore = createAudiobookScanStore(deps.db);
   routes.admin(
     '/audiobooks',
     audiobookScanRoutes({
       rootFolderStore: createRootFolderStore(deps.db),
       libraryScanTrigger: deps.libraryScanTrigger,
       settings: createAudiobookSettingsStore(deps.db),
-      store: createAudiobookScanStore(deps.db),
+      store: scanStore,
     }),
   );
   routes.admin(
     '/audiobooks',
     audiobookEditRoutes({
       store: createAudiobookEditStore(deps.db),
+      // A corrected play order rescans the book, so its chapters follow
+      // the order that plays (#408 review).
+      rescan: scanStore,
+      libraryScanTrigger: deps.libraryScanTrigger,
     }),
   );
 }
