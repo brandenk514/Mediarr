@@ -159,7 +159,7 @@ function fakeQuery(
     tables?: number;
     migrations?: number | 'throw';
     /** Encrypted values per table, like the real queries return them. */
-    secretsByTable?: Partial<Record<'indexers' | 'download_clients', string[]>>;
+    secretsByTable?: Partial<Record<'indexers' | 'download_clients' | 'email', string[]>>;
     secretsThrowOn?: string;
     guardThrows?: boolean;
   } = {},
@@ -195,6 +195,9 @@ function fakeQuery(
       const table = statement.includes('indexers') ? 'indexers' : 'download_clients';
       // eslint-disable-next-line security/detect-object-injection -- table comes from the fixed credential-table names above
       return (overrides.secretsByTable?.[table] ?? []).map((secret) => ({ secret }));
+    }
+    if (statement.includes('email.server')) {
+      return (overrides.secretsByTable?.email ?? []).map((secret) => ({ secret }));
     }
     throw new Error(`unexpected statement: ${statement}`);
   };
@@ -828,11 +831,12 @@ describe('runRestore the credentials report (#569)', () => {
           secretsByTable: {
             indexers: [encryptSecret(KEY, 'indexer-key')],
             download_clients: [encryptSecret(OTHER_KEY, 'download-password')],
+            email: [encryptSecret(KEY, 'mail-password')],
           },
         }).query,
       }),
     );
-    expect(summary.credentials).toEqual({ total: 2, failed: 1 });
+    expect(summary.credentials).toEqual({ total: 3, failed: 1 });
   });
 
   it('skips the check without CREDENTIAL_KEY and says so', async () => {

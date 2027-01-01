@@ -144,6 +144,7 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     syncLibraryScanSettings: {} as AppDeps['syncLibraryScanSettings'],
     fsGate: {} as AppDeps['fsGate'],
     conversions: {} as AppDeps['conversions'],
+    enqueueBookSend: async () => undefined,
     wantedGets: {} as AppDeps['wantedGets'],
     backupService: {} as unknown as AppDeps['backupService'],
     backupStatus: {} as unknown as AppDeps['backupStatus'],

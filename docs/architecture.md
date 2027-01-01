@@ -230,6 +230,7 @@ its own so it cannot hold up the shared worker:
 | `mediarr-artwork` | `artwork.refresh`: finds [covers](#covers); a new library asks the providers for hours (#644) |
 | `mediarr-metadata-refresh` | Music and books `metadata-refresh` — an album or an edition is one provider call each, and a large library makes the sweep run for hours (#596) |
 | `mediarr-wanted-get` | `wanted.get` — titles that an admin gets by hand, so that they do not wait behind the other jobs (#595) |
+| `mediarr-email` | `book.send`: sends a book to an [e-reader](/modules/books#sending-books-to-an-e-reader); a mail server can take minutes for a large file (#442) |
 
 Scheduled work (idempotent schedulers, re-armed on every boot):
 
@@ -266,11 +267,14 @@ enqueues the affected module's regrade job.
   scan of each), `library_stats_daily` (one row per module per UTC day —
   the statistics page's history, written by the `stats.snapshot` job), and
   a generic `settings` table (key + jsonb value; keys are
-  dot-namespaced per module).
+  dot-namespaced per module). The mail server is in it under `email.server`, its
+  password encrypted like the others.
 - **Per user:** `api_tokens`, `title_progress` (how far a user is in an episode,
   movie, album or book, and whether it was played) and `title_not_interested`.
   All of it is deleted with the user, and with the title. `watchlist_titles` is
-  what a user wants to remember; it is deleted with the user only.
+  what a user wants to remember; it is deleted with the user only. `ereaders` holds
+  each user's own e-readers and, without an owner, the shared ones, with `ereader_users`
+  for who may use those. `ereader_sends` is what was sent to them.
 - **Requests:** `media_requests`, what users asked for and what an admin decided.
   They are deleted with the user who asked, but not with the title.
 - **Per module:** series/seasons/episodes (TV), movies, artists/albums/

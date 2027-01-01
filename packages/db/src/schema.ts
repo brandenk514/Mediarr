@@ -1343,3 +1343,61 @@ export const userPreferences = pgTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.key] })],
 );
+
+// E-readers that take books by email (M22, issue #442). One with a `userId` is
+// that user's own; the others are shared, for everyone or for the users listed
+// in `ereader_users`.
+export const ereaders = pgTable(
+  'ereaders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    address: text('address').notNull(),
+    everyone: boolean('everyone').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index().on(table.userId)],
+);
+
+export const ereaderUsers = pgTable(
+  'ereader_users',
+  {
+    ereaderId: uuid('ereader_id')
+      .notNull()
+      .references(() => ereaders.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.ereaderId, table.userId] }), index().on(table.userId)],
+);
+
+// Books on their way to an e-reader, and what became of them (issue #442). The
+// limit per user counts these rows, so they stay when the e-reader, the book or
+// its file goes. Those older than a month are deleted.
+export const ereaderSends = pgTable(
+  'ereader_sends',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    ereaderId: uuid('ereader_id').references(() => ereaders.id, { onDelete: 'set null' }),
+    bookId: uuid('book_id').references(() => bookBooks.id, { onDelete: 'set null' }),
+    editionId: uuid('edition_id').references(() => bookEditions.id, { onDelete: 'set null' }),
+    // As they were called then.
+    ereaderName: text('ereader_name').notNull(),
+    format: text('format').notNull(),
+    status: text('status', { enum: ['sending', 'sent', 'failed'] }).notNull().default('sending'),
+    // A BOOK_SEND_FAILURE code while the status is `failed`.
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index().on(table.userId, table.createdAt),
+    index().on(table.ereaderId),
+    index().on(table.bookId),
+    index().on(table.editionId),
+  ],
+);

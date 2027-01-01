@@ -21,6 +21,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       setBookMonitored: vi.fn(),
       titleProgress: vi.fn(),
       readingBook: vi.fn(),
+      bookSending: vi.fn(),
     },
   };
 });

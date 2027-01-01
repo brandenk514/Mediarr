@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { EMAIL_SETTINGS_KEY } from '../email/settings.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { BACKUP_NAME_PATTERN, libpqEnv, spawnTool, type ToolSpawn } from './service.js';
 
@@ -329,6 +330,8 @@ const MIGRATION_COUNT_SQL = 'SELECT count(*)::int AS count FROM drizzle.__drizzl
 const CREDENTIAL_QUERIES = [
   'SELECT api_key AS secret FROM indexers WHERE api_key IS NOT NULL',
   'SELECT password AS secret FROM download_clients WHERE password IS NOT NULL',
+  // The password of the mail server (#442).
+  `SELECT value->>'password' AS secret FROM settings WHERE key = '${EMAIL_SETTINGS_KEY}'`,
 ];
 
 function countOf(rows: Array<Record<string, unknown>>): number {

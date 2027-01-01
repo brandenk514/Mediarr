@@ -2,6 +2,7 @@
 // name Account, for everyone else. Below it, what is for oneself (#522).
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../lib/auth';
+import { OwnEreaders } from './Ereaders';
 import { AccountSection } from './AccountSection';
 import { DiscoverPreferencesSection } from './DiscoverPreferencesSection';
 import { UsersManager } from './UsersManager';
@@ -17,6 +18,7 @@ export default function UsersTab() {
   return (
     <>
       {isAdmin ? <UsersManager /> : <AccountSection user={user} />}
+      <OwnEreaders />
       <DiscoverPreferencesSection />
     </>
   );

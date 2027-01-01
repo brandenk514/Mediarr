@@ -15,6 +15,7 @@ import { setupBooks } from './setup/books.js';
 import { setupCalendar } from './setup/calendar.js';
 import { setupDiscover } from './setup/discover.js';
 import { setupDownloads } from './setup/downloads.js';
+import { setupEmail } from './setup/email.js';
 import { setupErrors } from './setup/errors.js';
 import { setupHome } from './setup/home.js';
 import { setupIndexers } from './setup/indexers.js';
@@ -96,6 +97,7 @@ export function createApp(deps: AppDeps): Express {
   setupTv(routes, deps);
   setupMovies(routes, deps);
   setupMusic(routes, deps);
+  setupEmail(routes, deps);
   setupBooks(routes, deps);
   setupAudiobooks(routes, deps);
   setupWanted(routes, deps);

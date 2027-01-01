@@ -8,6 +8,7 @@ import { useAuth } from '../../lib/auth';
 import { DownloadClientsManager } from './DownloadClientsManager';
 import { DownloadClientDefaults } from './DownloadClientDefaults';
 import { DownloadImportManager } from './DownloadImportManager';
+import { EmailSettings } from './EmailSettings';
 import { FindingNewFiles } from './FindingNewFiles';
 import { IndexersManager } from './IndexersManager';
 import { LibraryMatch } from './LibraryMatch';
@@ -33,6 +34,7 @@ export default function InfrastructureTab() {
       <DownloadClientsManager />
       <DownloadClientDefaults />
       <DownloadImportManager />
+      {isAdmin && <EmailSettings />}
     </>
   );
 }

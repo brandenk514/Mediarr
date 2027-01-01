@@ -32,7 +32,7 @@ address on their GitHub profile instead, and say that it is a security report.
 
 ## Scope notes
 
-- Mediarr stores credentials for your indexers and download clients.
+- Mediarr stores credentials for your indexers, download clients and mail server.
   They are encrypted at rest (AES-256-GCM, key from `CREDENTIAL_KEY`). Reports
   about key handling, session management, or auth bypass are high priority.
 - The `CREDENTIAL_KEY` format and the session-cookie contract are part of the

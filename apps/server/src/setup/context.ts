@@ -96,6 +96,8 @@ export interface AppDeps {
   conversions: Pick<Conversions, 'start'>;
   /** Get, Upgrade and Get all (#595); shares its lock and state with the sweeps. */
   wantedGets: WantedGets;
+  /** Starts the job that sends a book to an e-reader (#442). */
+  enqueueBookSend(sendId: string): Promise<void>;
   /** The backup engine (#568): routes list/download/delete; the worker creates. */
   backupService: BackupService;
   /** The stored outcome of the last backup attempt (#568): /status returns it. */

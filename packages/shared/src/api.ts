@@ -4668,6 +4668,166 @@ export const READING_BOOK_DTO = z.object({
 export type ReadingBookDto = z.infer<typeof READING_BOOK_DTO>;
 
 /**
+ * Sending email (M22, issue #442): the mail server that Mediarr sends with. For
+ * admins. Books go out with it; notifications can use it later (#437).
+ */
+export const EMAIL_ADDRESS = z.string().trim().max(254).pipe(z.email());
+/** `tls` from the start (port 465), `starttls` after connecting (587), or `none` at all. */
+export const EMAIL_ENCRYPTION = z.enum(['starttls', 'tls', 'none']);
+export type EmailEncryption = z.infer<typeof EMAIL_ENCRYPTION>;
+
+const EMAIL_SERVER = {
+  /** A name or an IP address. */
+  host: z.string().trim().max(253).regex(/^[a-z0-9._:-]+$/i),
+  port: z.number().int().min(1).max(65_535),
+  encryption: EMAIL_ENCRYPTION,
+  /** Null for a server that asks for no sign-in. */
+  username: z.string().trim().min(1).max(320).nullable(),
+  /** Who the messages come from. */
+  sender: EMAIL_ADDRESS,
+  /** The largest file to attach; many mail servers refuse more than 25 MB. */
+  maxAttachmentMb: z.number().int().min(1).max(200),
+};
+export const EMAIL_SETTINGS_REQUEST = z.object({
+  ...EMAIL_SERVER,
+  /** Left out, the stored one stays, as long as it is for the same server and user. */
+  password: z.string().min(1).max(1024).optional(),
+});
+export type EmailSettingsRequest = z.infer<typeof EMAIL_SETTINGS_REQUEST>;
+
+/** GET and PUT /email/settings. Never holds the password. */
+export const EMAIL_SETTINGS_DTO = z.object(EMAIL_SERVER);
+export type EmailSettingsDto = z.infer<typeof EMAIL_SETTINGS_DTO>;
+export const EMAIL_SETTINGS_RESPONSE = z.object({ settings: EMAIL_SETTINGS_DTO.nullable() });
+export type EmailSettingsResponse = z.infer<typeof EMAIL_SETTINGS_RESPONSE>;
+
+/** Why a message did not go out. */
+export const EMAIL_FAILURE = z.enum([
+  'not_configured',
+  /** CREDENTIAL_KEY is missing or not the one the password was saved with. */
+  'password_unreadable',
+  'unreachable',
+  'timeout',
+  /** No encryption, or a certificate that cannot be trusted. */
+  'encryption_failed',
+  'sign_in_failed',
+  'sender_refused',
+  'recipient_refused',
+  'too_large',
+  'refused',
+  'failed',
+]);
+export type EmailFailure = z.infer<typeof EMAIL_FAILURE>;
+
+/** POST /email/test: a message from the sender to the sender. */
+export const EMAIL_TEST_RESULT = z.object({ ok: z.boolean(), reason: EMAIL_FAILURE.optional() });
+export type EmailTestResult = z.infer<typeof EMAIL_TEST_RESULT>;
+
+/** E-readers that take books by email (issue #442). */
+export const EREADER_LIMIT_PER_USER = 10;
+/** Books that one user can send, so that nobody's mailbox is flooded. */
+export const EREADER_SEND_LIMIT = { perHour: 20, perDay: 60 } as const;
+
+export const EREADER_REQUEST = z.object({
+  name: z.string().trim().min(1).max(60),
+  address: EMAIL_ADDRESS,
+});
+export type EreaderRequest = z.infer<typeof EREADER_REQUEST>;
+export const EREADER_DTO = z.object({ id: z.string(), name: z.string(), address: z.string() });
+export type EreaderDto = z.infer<typeof EREADER_DTO>;
+
+/** GET /books/ereaders: the signed-in user's own. */
+export const EREADERS_DTO = z.object({
+  /** Whom the e-reader has to accept messages from; null while Mediarr cannot send any. */
+  sender: z.string().nullable(),
+  ereaders: z.array(EREADER_DTO),
+});
+export type EreadersDto = z.infer<typeof EREADERS_DTO>;
+
+/** An e-reader that an admin set up, for everyone or for some. */
+export const SHARED_EREADER_REQUEST = EREADER_REQUEST.extend({
+  everyone: z.boolean(),
+  /** Counts while it is not for everyone. */
+  userIds: z.array(z.string().uuid().toLowerCase()).max(1000),
+});
+export type SharedEreaderRequest = z.infer<typeof SHARED_EREADER_REQUEST>;
+export const SHARED_EREADER_DTO = EREADER_DTO.extend({
+  everyone: z.boolean(),
+  userIds: z.array(z.string()),
+});
+export type SharedEreaderDto = z.infer<typeof SHARED_EREADER_DTO>;
+
+/** Amazon's: these take fewer formats, and only from senders their owner approved. */
+export function isKindleAddress(address: string): boolean {
+  const domain = address.slice(address.lastIndexOf('@') + 1).toLowerCase();
+  return domain === 'kindle.com' || domain.endsWith('.kindle.com');
+}
+/** What Amazon takes of the formats that books come in; no longer MOBI or AZW3. */
+const KINDLE_FORMATS: readonly string[] = ['epub', 'pdf'];
+/** Amazon's limit for a message. */
+const KINDLE_MAX_BYTES = 50_000_000;
+
+export const EREADER_PROBLEM = z.enum(['format_not_supported', 'too_large']);
+export type EreaderProblem = z.infer<typeof EREADER_PROBLEM>;
+
+/** Why this file cannot go to this e-reader; null when it can. */
+export function ereaderProblem(
+  file: { format: string; size: number },
+  ereader: { isKindle: boolean },
+  maxAttachmentMb: number,
+): EreaderProblem | null {
+  if (ereader.isKindle && !KINDLE_FORMATS.includes(file.format)) return 'format_not_supported';
+  const limit = maxAttachmentMb * 1_000_000;
+  return file.size > (ereader.isKindle ? Math.min(limit, KINDLE_MAX_BYTES) : limit)
+    ? 'too_large'
+    : null;
+}
+
+export const BOOK_SEND_FAILURE = z.enum([
+  ...EMAIL_FAILURE.options,
+  ...EREADER_PROBLEM.exclude(['too_large']).options,
+  /** It was deleted, or is no longer for this user. */
+  'ereader_gone',
+  'file_gone',
+  'file_unreachable',
+  /** Mediarr was stopped in the middle, or its queue was emptied. */
+  'interrupted',
+]);
+export type BookSendFailure = z.infer<typeof BOOK_SEND_FAILURE>;
+
+export const BOOK_SEND_DTO = z.object({
+  id: z.string(),
+  ereaderName: z.string(),
+  format: z.string(),
+  status: z.enum(['sending', 'sent', 'failed']),
+  reason: BOOK_SEND_FAILURE.nullable(),
+  createdAt: z.string(),
+});
+export type BookSendDto = z.infer<typeof BOOK_SEND_DTO>;
+
+/** GET /books/sending/:bookId: what the signed-in user can send, and where to. */
+export const BOOK_SENDING_DTO = z.object({
+  sender: z.string().nullable(),
+  maxAttachmentMb: z.number(),
+  /** The user's own first, then those shared with them, whose address they do not get. */
+  ereaders: z.array(
+    z.object({ id: z.string(), name: z.string(), shared: z.boolean(), isKindle: z.boolean() }),
+  ),
+  /** Those with a file, the best one to send first. */
+  editions: z.array(z.object({ id: z.string(), format: z.string(), size: z.number() })),
+  /** What the user sent of this book lately, the newest first. */
+  sends: z.array(BOOK_SEND_DTO),
+});
+export type BookSendingDto = z.infer<typeof BOOK_SENDING_DTO>;
+
+/** POST /books/sending. Takes the id of an e-reader, never an address. */
+export const BOOK_SEND_REQUEST = z.object({
+  editionId: z.string().uuid().toLowerCase(),
+  ereaderId: z.string().uuid().toLowerCase(),
+});
+export type BookSendRequest = z.infer<typeof BOOK_SEND_REQUEST>;
+
+/**
  * What a user has watched and read (M22, issue #607). Everything here is about
  * the signed-in user alone.
  */

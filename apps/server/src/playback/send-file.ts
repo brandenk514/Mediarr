@@ -40,7 +40,7 @@ function requestedRange(
   return ranges.length === 1 && range !== undefined ? range : null;
 }
 
-async function* chunks(
+export async function* fileChunks(
   file: Pick<SendableFile, 'read'>,
   start: number,
   end: number,
@@ -100,5 +100,5 @@ export async function sendFile(
     res.end();
     return;
   }
-  await pipeline(Readable.from(chunks(file, start, end, onRead)), res, { signal });
+  await pipeline(Readable.from(fileChunks(file, start, end, onRead)), res, { signal });
 }
