@@ -30,7 +30,7 @@ const MAX_CHAPTERS = 1000;
 /** A real book's markers fit in a few KB; the scan reads at most this much of a damaged value (#405). */
 const MAX_MARKER_XML_LENGTH = 64 * 1024;
 /** Postgres' largest integer: 24 days. */
-const MAX_DURATION_MS = 2_147_483_647;
+export const MAX_DURATION_MS = 2_147_483_647;
 
 const ENTRIES = [
   'error=code',
@@ -398,7 +398,17 @@ function decodeTagText(value: string): string {
 }
 
 function codePoint(value: number): string {
-  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff) return '';
+  // Zero is no character — a NUL is the byte sequence Postgres text
+  // rejects — and the surrogate range is no character either, the rule
+  // the OPF reader's decoder runs behind (#405 review).
+  if (
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 0x10ffff ||
+    (value >= 0xd800 && value <= 0xdfff)
+  ) {
+    return '';
+  }
   try {
     return String.fromCodePoint(value);
   } catch {
@@ -452,7 +462,10 @@ function markerTimeMs(time: string): number | null {
     if (!Number.isFinite(number) || number < 0) return null;
     ms += number * unit;
   }
-  return ms;
+  // A time past the widest integer the chapter columns hold is damage,
+  // and says no time, the way an empty or negative part does (#405
+  // review): the marker is out, and the book keeps its embedded chapters.
+  return ms > MAX_DURATION_MS ? null : ms;
 }
 
 /**

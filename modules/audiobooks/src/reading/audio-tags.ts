@@ -103,7 +103,11 @@ export function parseAudiobookAudioTags(facts: AudiobookAudioTagFacts): Audioboo
   metadata.subtitle = text(facts.subtitle);
   metadata.description = text(facts.description);
   metadata.publisher = text(facts.publisher);
-  metadata.language = text(facts.language);
+  // "und" is the ISO 639 "undetermined" code an M4B carries when it knows
+  // no language: the book keeps no language rather than the code, the way
+  // the probe's per-track tags already read it (#405 review).
+  const language = text(facts.language);
+  metadata.language = language !== null && language.toLowerCase() === 'und' ? null : language;
   metadata.isbn = text(facts.isbn);
   const asin = text(facts.asin);
   if (asin !== null) metadata.asin = asin.toUpperCase();

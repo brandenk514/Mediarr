@@ -137,4 +137,39 @@ describe('parseAudiobookNfo', () => {
     const metadata = parseAudiobookNfo('Title: Book\n===\nnot a key\n: no key\nTitle2: x');
     expect(metadata.title).toBe('Book');
   });
+
+  // The owner's CodeQL finding (#405 review): the patterns this parser ran
+  // went slow on a value that holds a long run of the characters they
+  // walk, and a sidecar may be 1 MiB. The scan splits on the separator's
+  // position alone, so a 1 MiB file of each shape finishes.
+  const MIB = 1024 * 1024;
+
+  it('finishes on a 1 MiB run of colons in a key: value line (#405 review)', () => {
+    const run = ':'.repeat(MIB);
+    const metadata = parseAudiobookNfo(`Title:${run}`);
+    // The first colon splits the key by its position; the run is the value.
+    expect(metadata.title).toBe(run);
+  });
+
+  it('finishes on a 1 MiB run of colon-space pairs in a title (#405 review)', () => {
+    const pairs = ': '.repeat(MIB / 2);
+    const metadata = parseAudiobookNfo(`Title: Part${pairs}one`);
+    // The first colon-space splits the title from its subtitle, by its
+    // position: the pairs behind it are the subtitle's own text.
+    expect(metadata.title).toBe('Part');
+    expect(metadata.subtitle).toBe(`${pairs.slice(2)}one`);
+  });
+
+  it('finishes on a 1 MiB run of white space in a genre list (#405 review)', () => {
+    // The shape the owner measured at seconds for 50 KiB and that ran
+    // past a minute at 1 MiB: the old pattern trimmed around the comma
+    // separator, and a value with one long run of white space and no
+    // comma at all made it walk the run from every position. The list now
+    // splits on the comma and trims each part once.
+    const value = `a${' '.repeat(MIB)}b`;
+    const metadata = parseAudiobookNfo(`Genre: ${value}`);
+    expect(metadata.genres).toEqual([value]);
+    const tags = parseAudiobookNfo(`Tags: ${value}`);
+    expect(tags.tags).toEqual([value]);
+  });
 });

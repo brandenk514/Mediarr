@@ -37,9 +37,8 @@ import type { Transaction } from '../management/remove.js';
  *     review) — so the library does not double;
  *   - the author, narrator and series links carry the credit's order
  *     (#404 review): "Terry Pratchett & Neil Gaiman" keeps which name
- *     comes first, and the scan rewrites a book's links only when they
- *     changed, only when the folder names a credit, and never over a
- *     locked field;
+ *     comes first, and the links are rewritten only when they changed,
+ *     only when a source names a credit, and never over a locked field;
  *   - the scan writes only a value the folder has: a folder that names no
  *     ASIN or subtitle leaves the book's alone — an ASIN from matching
  *     (#409) survives the next scan (#404 review);
@@ -50,10 +49,15 @@ import type { Transaction } from '../management/remove.js';
  *     scan's `folder_empty` guard keeps a bad mount from marking the whole
  *     library missing (#637).
  *
- * The scan owns the rows it fills — title, folder, files, and the author,
- * narrator and series links — until the metadata integration (#407) adds
- * provenance; the fields a person locks (#408) keep their value here, the
- * way the metadata refresh will leave them alone (#409).
+ * The grouping seeds a new book with the folder's values — its title, its
+ * year, its credits and its files' disc and track numbers — and a book
+ * that exists is left to the read step (#405): the grouping writes only
+ * its path, its missing mark and which files belong to it, so every value
+ * comes from one writer — the fold, where the precedence setting decides
+ * between the folder, the tags and the sidecars — and a scan that writes
+ * the folder's values and a read that writes the tags' back no longer
+ * write every book twice, every scan (#405 review). The fields a person
+ * locks (#408) keep their value in both writers.
  */
 
 /** What one root folder's scan wrote (or would have written). */
@@ -466,11 +470,6 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     }
 
     const current = book?.row;
-    const locked = current?.lockedFields ?? [];
-    // The published year seeds the publish date at year precision — the
-    // first of the year, #596's convention — only while no provider has
-    // reported one (#407); a person's locked fields keep their value.
-    const seedYear = group.year !== null && current !== undefined && current.publishDate === null;
     let bookId: string;
     if (current === undefined) {
       const [inserted] = await tx
@@ -491,29 +490,18 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
     } else {
       bookId = current.id;
       claimed.add(bookId);
+      // A book that exists is left to the read step (#405): the grouping
+      // writes only the path and the missing mark here. The title, the
+      // subtitle, the ASIN, the date and the credits come from the fold
+      // alone — the grouping writing the folder's values and the read
+      // step writing the tags' back wrote every book twice, every scan,
+      // and the fold is where the precedence setting decides (#405
+      // review).
       const patch: Partial<AudiobookRow> = {};
-      if (!locked.includes('title') && current.title !== group.title) patch.title = group.title;
-      // Only a value the folder carries is written: a folder that names no
-      // ASIN or subtitle leaves the book's alone — an ASIN from matching
-      // (#409) would otherwise be gone after the next scan (#404 review).
-      if (
-        !locked.includes('subtitle') &&
-        group.subtitle !== null &&
-        current.subtitle !== group.subtitle
-      ) {
-        patch.subtitle = group.subtitle;
-      }
-      if (!locked.includes('asin') && group.asin !== null && current.asin !== group.asin) {
-        patch.asin = group.asin;
-      }
       if (current.path !== absPath) patch.path = absPath;
       if (current.missingSince !== null) {
         patch.missingSince = null;
         summary.booksRestored += 1;
-      }
-      if (seedYear && group.year !== null) {
-        if (!locked.includes('publishDate')) patch.publishDate = `${group.year}-01-01`;
-        if (!locked.includes('publishPrecision')) patch.publishPrecision = 'year';
       }
       if (Object.keys(patch).length > 0) {
         await tx.update(audiobooks).set(patch).where(eq(audiobooks.id, bookId));
@@ -521,72 +509,77 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
       }
     }
 
-    // The credits, in the order the folder names them (#404 review): the
-    // links are rewritten only when the order or the names changed, so a
-    // second scan of an unchanged library writes nothing. A locked field
-    // keeps its value — with the authors locked a scan put a removed
-    // author back before (#404 review) — and a folder that names no credit
-    // leaves the book's credits alone, the way it leaves an ASIN it does
-    // not name (#404 review): only a value the folder has is written.
-    if (!locked.includes('authors') && group.authors.length > 0) {
-      const desiredAuthors: Array<{ authorId: string; position: number }> = [];
-      for (const [index, name] of group.authors.entries()) {
-        desiredAuthors.push({ authorId: await findOrCreateAuthor(tx, name), position: index + 1 });
+    // The credits, in the order the folder names them (#404 review): a new
+    // book starts with the folder's credits, and a book that exists takes
+    // them from the fold alone — which carries the folder's names as its
+    // first source (#405 review). The links are rewritten only when the
+    // order or the names changed, so a second scan of an unchanged library
+    // writes nothing.
+    if (current === undefined) {
+      if (group.authors.length > 0) {
+        const desiredAuthors: Array<{ authorId: string; position: number }> = [];
+        for (const [index, name] of group.authors.entries()) {
+          desiredAuthors.push({ authorId: await findOrCreateAuthor(tx, name), position: index + 1 });
+        }
+        if (
+          !sameCredits(
+            (book?.authors ?? []).map(({ authorId, position }) => ({ id: authorId, position })),
+            desiredAuthors.map(({ authorId, position }) => ({ id: authorId, position })),
+          )
+        ) {
+          await tx.delete(audiobookBookAuthors).where(eq(audiobookBookAuthors.bookId, bookId));
+          await tx
+            .insert(audiobookBookAuthors)
+            .values(desiredAuthors.map(({ authorId, position }) => ({ bookId, authorId, position })));
+          summary.linksRewritten += 1;
+        }
       }
-      if (
-        !sameCredits(
-          (book?.authors ?? []).map(({ authorId, position }) => ({ id: authorId, position })),
-          desiredAuthors.map(({ authorId, position }) => ({ id: authorId, position })),
-        )
-      ) {
-        await tx.delete(audiobookBookAuthors).where(eq(audiobookBookAuthors.bookId, bookId));
-        await tx
-          .insert(audiobookBookAuthors)
-          .values(desiredAuthors.map(({ authorId, position }) => ({ bookId, authorId, position })));
-        summary.linksRewritten += 1;
+      if (group.narrators.length > 0) {
+        const desiredNarrators: Array<{ narratorId: string; position: number }> = [];
+        for (const [index, name] of group.narrators.entries()) {
+          desiredNarrators.push({
+            narratorId: await findOrCreateNarrator(tx, name),
+            position: index + 1,
+          });
+        }
+        if (
+          !sameCredits(
+            (book?.narrators ?? []).map(({ narratorId, position }) => ({ id: narratorId, position })),
+            desiredNarrators.map(({ narratorId, position }) => ({ id: narratorId, position })),
+          )
+        ) {
+          await tx.delete(audiobookBookNarrators).where(eq(audiobookBookNarrators.bookId, bookId));
+          await tx
+            .insert(audiobookBookNarrators)
+            .values(desiredNarrators.map(({ narratorId, position }) => ({ bookId, narratorId, position })));
+          summary.linksRewritten += 1;
+        }
       }
-    }
-    if (!locked.includes('narrators') && group.narrators.length > 0) {
-      const desiredNarrators: Array<{ narratorId: string; position: number }> = [];
-      for (const [index, name] of group.narrators.entries()) {
-        desiredNarrators.push({
-          narratorId: await findOrCreateNarrator(tx, name),
-          position: index + 1,
-        });
-      }
-      if (
-        !sameCredits(
-          (book?.narrators ?? []).map(({ narratorId, position }) => ({ id: narratorId, position })),
-          desiredNarrators.map(({ narratorId, position }) => ({ id: narratorId, position })),
-        )
-      ) {
-        await tx.delete(audiobookBookNarrators).where(eq(audiobookBookNarrators.bookId, bookId));
-        await tx
-          .insert(audiobookBookNarrators)
-          .values(desiredNarrators.map(({ narratorId, position }) => ({ bookId, narratorId, position })));
-        summary.linksRewritten += 1;
-      }
-    }
-    if (!locked.includes('series') && group.series !== null) {
-      const desiredSeries: Array<{ seriesId: string; sequence: string | null }> = [
-        { seriesId: await findOrCreateSeries(tx, group.series), sequence: group.sequence },
-      ];
-      const currentSeries = book?.series ?? [];
-      const seriesChanged = !sameOrder(currentSeries, desiredSeries, (a, b) =>
-        a.seriesId === b.seriesId && a.sequence === b.sequence,
-      );
-      if (seriesChanged) {
-        await tx.delete(audiobookBookSeries).where(eq(audiobookBookSeries.bookId, bookId));
-        await tx
-          .insert(audiobookBookSeries)
-          .values(desiredSeries.map(({ seriesId, sequence }) => ({ bookId, seriesId, sequence })));
-        summary.linksRewritten += 1;
+      if (group.series !== null) {
+        const desiredSeries: Array<{ seriesId: string; sequence: string | null }> = [
+          { seriesId: await findOrCreateSeries(tx, group.series), sequence: group.sequence },
+        ];
+        const currentSeries = book?.series ?? [];
+        const seriesChanged = !sameOrder(currentSeries, desiredSeries, (a, b) =>
+          a.seriesId === b.seriesId && a.sequence === b.sequence,
+        );
+        if (seriesChanged) {
+          await tx.delete(audiobookBookSeries).where(eq(audiobookBookSeries.bookId, bookId));
+          await tx
+            .insert(audiobookBookSeries)
+            .values(desiredSeries.map(({ seriesId, sequence }) => ({ bookId, seriesId, sequence })));
+          summary.linksRewritten += 1;
+        }
       }
     }
 
     // The book's files: one library file belongs to one book, so a file
     // that regrouped into another book has its row re-pointed, not
-    // duplicated (#403).
+    // duplicated (#403). A file row that exists keeps its disc, track and
+    // play order: those come from the fold alone (#405 review) — the
+    // grouping writing the folder's numbers back over them wrote every
+    // file twice, every scan. A new file row starts with the folder's
+    // numbers, the way a new book starts with the folder's values.
     for (const file of group.files) {
       const libraryFileId = rowByPath.get(file.path);
       if (libraryFileId === undefined) continue;
@@ -601,22 +594,10 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
           playOrder: file.playOrder,
         });
         summary.filesAdded += 1;
-      } else if (
-        existingFile.bookId !== bookId ||
-        existingFile.role !== file.role ||
-        existingFile.discNumber !== file.discNumber ||
-        existingFile.trackNumber !== file.trackNumber ||
-        existingFile.playOrder !== file.playOrder
-      ) {
+      } else if (existingFile.bookId !== bookId || existingFile.role !== file.role) {
         await tx
           .update(audiobookFiles)
-          .set({
-            bookId,
-            role: file.role,
-            discNumber: file.discNumber,
-            trackNumber: file.trackNumber,
-            playOrder: file.playOrder,
-          })
+          .set({ bookId, role: file.role })
           .where(eq(audiobookFiles.id, existingFile.id));
         summary.filesUpdated += 1;
       }
@@ -790,8 +771,11 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         const metadata = update.metadata;
         // Only a value the fold has is written, the way the grouping writes
         // only what the folder names (#404 review) — an ASIN from matching
-        // (#409) survives the next scan — and a locked field keeps its
-        // value whatever the fold says (#405).
+        // (#409) survives the next scan — and every field a person locks
+        // (#408) keeps its value whatever the fold says (#405 review: the
+        // locks were ignored for the description, the publisher, the
+        // language, the ISBN, the genres, the tags, the explicit and the
+        // abridged flags, and for the chapters).
         const patch: Partial<AudiobookRow> = {};
         if (
           metadata.title !== null &&
@@ -807,10 +791,18 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         ) {
           patch.subtitle = metadata.subtitle;
         }
-        if (metadata.description !== null && book.description !== metadata.description) {
+        if (
+          metadata.description !== null &&
+          !locked.includes('description') &&
+          book.description !== metadata.description
+        ) {
           patch.description = metadata.description;
         }
-        if (metadata.publisher !== null && book.publisher !== metadata.publisher) {
+        if (
+          metadata.publisher !== null &&
+          !locked.includes('publisher') &&
+          book.publisher !== metadata.publisher
+        ) {
           patch.publisher = metadata.publisher;
         }
         // The date and its precision are one value (#596); each keeps its
@@ -826,19 +818,35 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
             patch.publishPrecision = metadata.publishPrecision;
           }
         }
-        if (metadata.language !== null && book.language !== metadata.language) {
+        if (
+          metadata.language !== null &&
+          !locked.includes('language') &&
+          book.language !== metadata.language
+        ) {
           patch.language = metadata.language;
         }
         if (metadata.asin !== null && !locked.includes('asin') && book.asin !== metadata.asin) {
           patch.asin = metadata.asin;
         }
-        if (metadata.isbn !== null && book.isbn !== metadata.isbn) {
+        if (
+          metadata.isbn !== null &&
+          !locked.includes('isbn') &&
+          book.isbn !== metadata.isbn
+        ) {
           patch.isbn = metadata.isbn;
         }
-        if (metadata.explicit !== null && book.explicit !== metadata.explicit) {
+        if (
+          metadata.explicit !== null &&
+          !locked.includes('explicit') &&
+          book.explicit !== metadata.explicit
+        ) {
           patch.explicit = metadata.explicit;
         }
-        if (metadata.abridged !== null && book.abridged !== metadata.abridged) {
+        if (
+          metadata.abridged !== null &&
+          !locked.includes('abridged') &&
+          book.abridged !== metadata.abridged
+        ) {
           patch.abridged = metadata.abridged;
         }
         if (update.durationMs !== null && book.durationMs !== update.durationMs) {
@@ -846,10 +854,18 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         }
         // A list only lands when the fold carries one (#404's rule for the
         // credits, over the genres and tags).
-        if (metadata.genres.length > 0 && !sameStrings(book.genres, metadata.genres)) {
+        if (
+          metadata.genres.length > 0 &&
+          !locked.includes('genres') &&
+          !sameStrings(book.genres, metadata.genres)
+        ) {
           patch.genres = metadata.genres;
         }
-        if (metadata.tags.length > 0 && !sameStrings(book.tags, metadata.tags)) {
+        if (
+          metadata.tags.length > 0 &&
+          !locked.includes('tags') &&
+          !sameStrings(book.tags, metadata.tags)
+        ) {
           patch.tags = metadata.tags;
         }
         if (Object.keys(patch).length > 0) {
@@ -936,11 +952,15 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         }
 
         // The chapters: replaced only when the set changed, so a second run
-        // of an unchanged library writes nothing (#404's rule, #405). A
-        // chapter whose source says no end — the merge fills them, but a
-        // damaged set must not store a null the column rejects — ends where
-        // it starts.
-        if (update.chapters !== null && update.chapters.chapters.length > 0) {
+        // of an unchanged library writes nothing (#404's rule, #405), and
+        // never over a locked field (#405 review). A chapter whose source
+        // says no end — the merge fills them, but a damaged set must not
+        // store a null the column rejects — ends where it starts.
+        if (
+          update.chapters !== null &&
+          update.chapters.chapters.length > 0 &&
+          !locked.includes('chapters')
+        ) {
           const source = update.chapters.source;
           const desired = update.chapters.chapters.map((chapter) => ({
             startMs: chapter.startMs,
@@ -982,27 +1002,39 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         // The files' refined disc, track and play order: the tags' numbers
         // stand in for the ones the names carried (#405). Only the audio
         // files are in the update; the rest keep their null play order.
-        for (const file of update.files) {
-          const [existing] = await tx
+        // One query for the whole set: asking per file took the read step
+        // minutes over a folder of thousands (#405 review).
+        if (update.files.length > 0) {
+          const rows = await tx
             .select()
             .from(audiobookFiles)
-            .where(eq(audiobookFiles.libraryFileId, file.libraryFileId))
-            .limit(1);
-          if (existing === undefined) continue;
-          if (
-            existing.discNumber !== file.discNumber ||
-            existing.trackNumber !== file.trackNumber ||
-            existing.playOrder !== file.playOrder
-          ) {
-            await tx
-              .update(audiobookFiles)
-              .set({
-                discNumber: file.discNumber,
-                trackNumber: file.trackNumber,
-                playOrder: file.playOrder,
-              })
-              .where(eq(audiobookFiles.id, existing.id));
-            result.filesUpdated = true;
+            .where(
+              inArray(
+                audiobookFiles.libraryFileId,
+                update.files.map(({ libraryFileId }) => libraryFileId),
+              ),
+            );
+          const byFile = new Map<string, AudiobookFileRow>(
+            rows.map((row) => [row.libraryFileId, row]),
+          );
+          for (const file of update.files) {
+            const existing = byFile.get(file.libraryFileId);
+            if (existing === undefined) continue;
+            if (
+              existing.discNumber !== file.discNumber ||
+              existing.trackNumber !== file.trackNumber ||
+              existing.playOrder !== file.playOrder
+            ) {
+              await tx
+                .update(audiobookFiles)
+                .set({
+                  discNumber: file.discNumber,
+                  trackNumber: file.trackNumber,
+                  playOrder: file.playOrder,
+                })
+                .where(eq(audiobookFiles.id, existing.id));
+              result.filesUpdated = true;
+            }
           }
         }
       });

@@ -58,10 +58,26 @@ const KEY_ORDER = [
   'abridged',
 ] as const;
 
+/**
+ * A JSON string may carry the `\u0000` escape, and Postgres text rejects a
+ * NUL wherever it lands — the store answered 22021 for a file that held one
+ * and the book ended the run (#405 review): the zero characters come off
+ * every value the file carries.
+ */
+function stripNulls(value: string): string {
+  return value.replaceAll('\u0000', '');
+}
+
 function stringValue(value: unknown): string | null | undefined {
   if (value === null) return null;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') {
+    const cleaned = stripNulls(value);
+    // An empty string says nothing, it does not clear: the fold keeps what
+    // the earlier sources said, the way a JSON null does (#405 review —
+    // `"title": ""` used to overwrite the folder's title with nothing).
+    return cleaned.trim() === '' ? null : cleaned;
+  }
   return undefined;
 }
 
@@ -83,6 +99,14 @@ function booleanValue(value: unknown): boolean | null | undefined {
  * book keeps the chapters the audio files carry (#405, audiobookshelf's
  * `cleanChaptersArray`).
  */
+/**
+ * The widest time the chapter columns keep — integer milliseconds, the cap
+ * ffprobe runs its own durations behind (#405 review): a chapter whose time
+ * runs past it overflows the column and the store answers 22003, so a list
+ * carrying one is refused whole, the way a bad shape is.
+ */
+export const MAX_CHAPTER_MS = 2_147_483_647;
+
 function chapterValue(value: unknown): AudiobookChapterInput[] | null {
   if (!Array.isArray(value)) return null;
   const chapters: AudiobookChapterInput[] = [];
@@ -91,8 +115,21 @@ function chapterValue(value: unknown): AudiobookChapterInput[] | null {
     const { start, end, title } = entry as { start?: unknown; end?: unknown; title?: unknown };
     if (typeof start !== 'number' || !Number.isFinite(start)) return null;
     if (typeof end !== 'number' || !Number.isFinite(end)) return null;
-    if (typeof title !== 'string' || title.trim() === '') return null;
-    chapters.push({ startMs: Math.round(start * 1000), endMs: Math.round(end * 1000), title: title.trim() });
+    if (typeof title !== 'string') return null;
+    const startMs = Math.round(start * 1000);
+    let endMs = Math.round(end * 1000);
+    // A time that is negative or runs past the widest keeps no chapter:
+    // 99,999,999 seconds is 99 billion milliseconds and no integer holds
+    // it (#405 review).
+    if (startMs < 0 || startMs > MAX_CHAPTER_MS) return null;
+    if (endMs < 0 || endMs > MAX_CHAPTER_MS) return null;
+    // A time that runs backwards is damage, and the chapter keeps its
+    // start, the way the files' own chapter tables are settled (#405): a
+    // damaged sidecar never stores a chapter that runs backwards.
+    if (endMs < startMs) endMs = startMs;
+    const chapterTitle = stripNulls(title).trim();
+    if (chapterTitle === '') return null;
+    chapters.push({ startMs, endMs, title: chapterTitle });
   }
   return chapters;
 }
@@ -206,7 +243,10 @@ export function parseAudiobookMetadataJson(text: string): AudiobookMetadata | nu
       applyStringKey(metadata, key, text);
     } else if (STRING_ARRAY_KEYS.has(key)) {
       if (value === null || !Array.isArray(value)) continue;
-      applyArrayKey(metadata, key, dedupeNames(value));
+      // The zero characters come off before the dedupe: a name that is all
+      // of them becomes an empty one and drops out (#405 review).
+      const names = value.map((name) => (typeof name === 'string' ? stripNulls(name) : name));
+      applyArrayKey(metadata, key, dedupeNames(names));
     } else if (BOOLEAN_KEYS.has(key)) {
       const flag = booleanValue(value);
       if (flag === null || flag === undefined) continue;

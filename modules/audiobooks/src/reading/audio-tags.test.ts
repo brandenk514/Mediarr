@@ -119,6 +119,15 @@ describe('parseAudiobookAudioTags', () => {
     expect(metadata).toMatchObject({ subtitle: 'A Sequel', description: 'A synopsis.', language: 'eng' });
   });
 
+  it('reads the undetermined language as no language (#405 review)', () => {
+    // An M4B that carries the ISO 639 "undetermined" code says no language:
+    // the store keeps none rather than the code, the way the probe's
+    // per-track tags already read it.
+    expect(parseAudiobookAudioTags(facts({ language: 'und' })).language).toBeNull();
+    expect(parseAudiobookAudioTags(facts({ language: 'UND' })).language).toBeNull();
+    expect(parseAudiobookAudioTags(facts({ language: 'eng' })).language).toBe('eng');
+  });
+
   it('says nothing for tags that are absent or empty', () => {
     expect(parseAudiobookAudioTags(facts())).toEqual(emptyAudiobookMetadata());
     expect(parseAudiobookAudioTags(facts({ title: '   ', album: '', composer: '  ' }))).toEqual(

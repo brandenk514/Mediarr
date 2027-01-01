@@ -124,9 +124,9 @@ describe('parseAudiobookOpf', () => {
     const metadata = parseAudiobookOpf(
       OPF('<dc:description><![CDATA[<p>A <b>tale</b> of &lt;adventure&gt;</p>]]></dc:description>'),
     );
-    // The real tags come off; the encoded ones stay as visible text, the
-    // way the sidecar readers decode them.
-    expect(metadata.description).toBe('A tale of <adventure>');
+    // The decode comes first (#405 review), so the encoded ones stand as
+    // tags and come off with the real ones; the text between stands.
+    expect(metadata.description).toBe('A tale of');
   });
 
   it('decodes the entities and resolves none beyond them', () => {
@@ -136,10 +136,54 @@ describe('parseAudiobookOpf', () => {
           '<dc:description>&lt;tag&gt; &amp;lt; &amp;amp; &#65;&#x42; &xxe;</dc:description>',
       ),
     );
-    // The five entities and the numeric references decode; "&amp;lt;" is
-    // the literal "&lt;" text, and the external entity stays as written —
-    // the scan never reaches out for a DTD.
-    expect(metadata.description).toBe('<tag> &lt; &amp; AB &xxe;');
+    // The escaped tag decodes to a tag and comes off; what is left decodes
+    // again into the text the publisher wrote, and the external entity
+    // stays as written — the scan never reaches out for a DTD.
+    expect(metadata.description).toBe('< & AB &xxe;');
+  });
+
+  it('drops the zero character a numeric reference decodes to (#405 review)', () => {
+    // `&#0;` is no character: a NUL is the byte sequence Postgres text
+    // rejects, and it used to reach the store and answer 22021 (#405
+    // review). The reference decodes to nothing, and the text stands.
+    const metadata = parseAudiobookOpf(
+      OPF('<dc:title>A&#0;B</dc:title><dc:description>D&#x0;</dc:description>'),
+    );
+    expect(metadata.title).toBe('AB');
+    expect(metadata.description).toBe('D');
+  });
+
+  it('reads the calibre date timestamp as the day it names (#405 review)', () => {
+    // Calibre always writes the time and the zone beside the day; the old
+    // parser dropped the whole value and the book kept no date.
+    const metadata = parseAudiobookOpf(
+      OPF('<dc:date>1999-05-04T00:00:00+00:00</dc:date>'),
+    );
+    expect(metadata).toMatchObject({
+      publishDate: '1999-05-04',
+      publishPrecision: 'day',
+    });
+  });
+
+  it('decodes the entities in attribute values (#405 review)', () => {
+    // The series name arrives escaped: "Cal &amp; Series" is "Cal & Series".
+    const metadata = parseAudiobookOpf(
+      OPF('<meta name="calibre:series" content="Cal &amp; Series"/>'),
+    );
+    expect(metadata.series).toEqual({ name: 'Cal & Series', sequence: null });
+  });
+
+  it('decodes the escaped HTML before taking the tags off (#405 review)', () => {
+    // Calibre stores the publisher's HTML escaped into the XML; the old
+    // order stripped first and left the tags as visible text. The decode
+    // comes first, the tags come off, and what is left decodes again: the
+    // doubled entity is the text the publisher wrote.
+    const metadata = parseAudiobookOpf(
+      OPF(
+        '<dc:description>&lt;p&gt;A &lt;b&gt;tale&lt;/b&gt; &amp;#169; 2026&lt;/p&gt;</dc:description>',
+      ),
+    );
+    expect(metadata.description).toBe('A tale © 2026');
   });
 
   it('answers an empty source for a file without the elements', () => {
@@ -175,5 +219,29 @@ describe('parseAudiobookOpf', () => {
       publishDate: null,
       publishPrecision: null,
     });
+  });
+
+  // The owner's CodeQL finding (#405 review): the patterns this parser ran
+  // went quadratic on a sidecar that holds a long run of the characters
+  // they walk — the owner measured seconds for 50 KiB — and a sidecar may
+  // be 1 MiB. The tags are found by their positions, so each shape
+  // finishes.
+  const MIB = 1024 * 1024;
+
+  it('finishes on a 1 MiB run of an unclosed tag and dashes (#405 review)', () => {
+    const metadata = parseAudiobookOpf(
+      OPF(`<A${'-'.repeat(MIB)}\n<dc:language>eng</dc:language>`),
+    );
+    // The damaged run is no tag — no '>' ever closes it — and the
+    // well-formed element behind it stands.
+    expect(metadata.language).toBe('eng');
+  });
+
+  it('finishes on a 1 MiB description full of < (#405 review)', () => {
+    const run = '<'.repeat(MIB);
+    const metadata = parseAudiobookOpf(OPF(`<dc:description>${run}</dc:description>`));
+    // A '<' whose '>' never comes stays as written: the damage stands and
+    // the parse finishes, the way the pattern it replaced left it.
+    expect(metadata.description).toBe(run);
   });
 });

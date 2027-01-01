@@ -281,17 +281,24 @@ describe('the OverDrive media markers (#405)', () => {
       formatTags: {
         'OverDrive MediaMarkers': MARKERS(
           '<Marker><Name>&amp;lt; &amp;amp; &#65;</Name><Time>0:01</Time></Marker>' +
-            '<Marker><Name>&xxe;</Name><Time>0:02</Time></Marker>',
+            '<Marker><Name>&xxe;</Name><Time>0:02</Time></Marker>' +
+            '<Marker><Name>A&#0;B</Name><Time>0:03</Time></Marker>',
         ),
       },
     });
     expect(details.overdriveMarkers).toEqual([
       { title: '&lt; &amp; A', timeMs: 1000 },
       { title: '&xxe;', timeMs: 2000 },
+      // `&#0;` is no character: a NUL is the byte sequence Postgres text
+      // rejects, and it used to reach the store and answer 22021 (#405
+      // review). The reference decodes to nothing, and the name stands.
+      { title: 'AB', timeMs: 3000 },
     ]);
   });
 
-  it.each([['abc'], [''], ['-1:00'], ['1:2:3:4']])('leaves out a marker whose time is %j', (time) => {
+  it.each([['abc'], [''], ['-1:00'], ['1:2:3:4'], ['596273:59:59']])(
+    'leaves out a marker whose time is %j',
+    (time) => {
     const details = audioProbe({
       formatTags: {
         'OverDrive MediaMarkers': MARKERS(

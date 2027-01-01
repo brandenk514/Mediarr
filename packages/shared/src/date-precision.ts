@@ -65,6 +65,15 @@ const MONTH_ABBREVIATIONS = new Map<string, number>([
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_MONTH = /^(\d{4})-(\d{2})$/;
 const YEAR_ONLY = /^(\d{4})$/;
+/**
+ * "1999-05-04T00:00:00+00:00" — the full timestamp calibre writes its
+ * dates in (#405 review): the time and the zone ride along, and the
+ * calendar places the day the document reports. Every run is bounded, so
+ * the pattern stays linear whatever a sidecar holds.
+ */
+const ISO_TIMESTAMP =
+  // eslint-disable-next-line security/detect-unsafe-regex -- anchored over a bounded shape: every quantifier is bounded and no group that repeats carries an unbounded run
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
 /** "April 18, 2010" / "Apr 08, 2021" — month name before the day. */
 const NAMED_DAY_MONTH_FIRST =
   // eslint-disable-next-line security/detect-unsafe-regex -- anchored ^…$ over short provider strings; every quantifier is bounded and no class nests inside itself
@@ -166,6 +175,14 @@ export function parsePreciseDate(raw: unknown): PreciseDate | null {
   if (yearOnly !== null) {
     const date = validYear(Number(yearOnly[1]));
     return date === null ? null : { date, precision: 'year' };
+  }
+
+  // The full timestamp: the time and the zone say nothing about the day
+  // the calendar places, so it lands at day precision (#405 review).
+  const isoTimestamp = ISO_TIMESTAMP.exec(value);
+  if (isoTimestamp !== null) {
+    const date = validDay(Number(isoTimestamp[1]), Number(isoTimestamp[2]), Number(isoTimestamp[3]));
+    return date === null ? null : { date, precision: 'day' };
   }
 
   const monthFirst = NAMED_DAY_MONTH_FIRST.exec(value);

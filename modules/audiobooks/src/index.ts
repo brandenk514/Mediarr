@@ -24,7 +24,12 @@ export type {
   AudiobookGroupOptions,
   AudiobookPlayableFile,
 } from './grouping.js';
-export { groupAudiobookFiles, orderAudiobookFiles, parseAudiobookFolderPath } from './grouping.js';
+export {
+  groupAudiobookFiles,
+  orderAudiobookFiles,
+  parseAudiobookFolderPath,
+  parseAudiobookPathNumbers,
+} from './grouping.js';
 export type {
   AudiobookAudioTagFacts,
 } from './reading/audio-tags.js';

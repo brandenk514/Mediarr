@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupAudiobookFiles } from './grouping.js';
+import { groupAudiobookFiles, parseAudiobookPathNumbers } from './grouping.js';
 import type { AudiobookGroup, AudiobookGroupOptions } from './grouping.js';
 
 /**
@@ -279,5 +279,35 @@ describe('groupAudiobookFiles', () => {
     ]);
     const tracks = one(['Book/1-10.mp3', 'Book/1-3.mp3']);
     expect(tracks.files.map(({ path }) => path)).toEqual(['Book/1-3.mp3', 'Book/1-10.mp3']);
+  });
+});
+
+describe('parseAudiobookPathNumbers', () => {
+  it('reads the disc and track a file path names (#405 review)', () => {
+    expect(parseAudiobookPathNumbers('Author/Title/CD2/05 - Five.mp3')).toEqual({
+      discNumber: 2,
+      trackNumber: 5,
+    });
+    expect(parseAudiobookPathNumbers('Author/Title/Disc 1/01 - One.mp3')).toEqual({
+      discNumber: 1,
+      trackNumber: 1,
+    });
+    expect(parseAudiobookPathNumbers('Author/Title/01 - One.mp3')).toEqual({
+      discNumber: null,
+      trackNumber: 1,
+    });
+    // The nearest disc folder above wins, and a folder that names none
+    // keeps the disc the folder above it had — the walk the grouping's
+    // collectFiles applies.
+    expect(parseAudiobookPathNumbers('Author/Title/Disc 1/extra/01 - One.mp3')).toEqual({
+      discNumber: 1,
+      trackNumber: 1,
+    });
+    // A file directly in the root folder is the book's title, not a
+    // track (#404): its name carries no track number.
+    expect(parseAudiobookPathNumbers('101 Dalmatians.mp3')).toEqual({
+      discNumber: null,
+      trackNumber: null,
+    });
   });
 });

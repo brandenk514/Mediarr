@@ -8,8 +8,8 @@ import type { AudiobookFileRole } from '@mediarr/shared';
  * extension — only among the files the scan recorded as metadata, and
  * sorted by themselves so the same book scans the same way every run.
  */
-function file(path: string, role: AudiobookFileRole = 'metadata') {
-  return { path, role };
+function file(path: string, role: AudiobookFileRole = 'metadata', missingSince: Date | null = null) {
+  return { path, role, missingSince };
 }
 
 describe('findAudiobookSidecars', () => {
@@ -60,6 +60,28 @@ describe('findAudiobookSidecars', () => {
       file('book/book.opf', 'ebook'),
     ]);
     expect(sidecars).toEqual({
+      descTxt: null,
+      readerTxt: null,
+      metadataJson: null,
+      opf: null,
+      nfo: null,
+    });
+  });
+
+  it('skips the files the scan has not seen since a while (#405 review)', () => {
+    // A sidecar marked missing is not there to read: the present one
+    // behind it in path order answers instead, and a gone sidecar never
+    // wins over the file that stands.
+    const gone = new Date('2026-01-01T00:00:00Z');
+    const sidecars = findAudiobookSidecars([
+      file('book/a-gone.nfo', 'metadata', gone),
+      file('book/b-here.nfo'),
+      file('book/c-gone.txt', 'metadata', gone),
+      file('book/desc.txt'),
+    ]);
+    expect(sidecars.nfo).toBe('book/b-here.nfo');
+    expect(sidecars.descTxt).toBe('book/desc.txt');
+    expect(findAudiobookSidecars([file('book/a-gone.nfo', 'metadata', gone)])).toEqual({
       descTxt: null,
       readerTxt: null,
       metadataJson: null,

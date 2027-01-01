@@ -8,9 +8,11 @@
  *      requires; their times are relative to their own file, so the scan
  *      offsets them by the files before theirs;
  *   2. the chapters embedded in the files — a single file's own chapter
- *      table, or every file's table offset across the book, with the
+ *      table, or the table every file repeats when it runs past the first
+ *      file's end, or every file's table offset across the book with the
  *      near-zero-length entries multi-file books carry at their seams
- *      dropped (audiobookshelf's issue #3361);
+ *      dropped (audiobookshelf's issue #3361) — and the files that carry
+ *      no table of their own take one chapter each (#405 review);
  *   3. one chapter per file, when the files carry none and the book has
  *      more than one — titled by the files' own title tags when every one
  *      of them carries a different title that is not the book's, and by
@@ -21,6 +23,7 @@
  */
 
 import type { AudiobookChapterInput, AudiobookChapterSet } from './metadata.js';
+import { MAX_CHAPTER_MS } from './metadata-json.js';
 
 /** What one audio file says about the book's chapters (#405). */
 export interface AudiobookFileChapterFacts {
@@ -79,12 +82,18 @@ function overdriveChapters(files: readonly AudiobookFileChapterFacts[]): Audiobo
 }
 
 /**
- * The embedded chapters of the whole book, or null when the first file
- * carries none. One file's table, or every file's: when every file carries
- * the same table — the copies multi-file OverDrive and M4B books embed in
- * every part — the first file's is the book's, the way audiobookshelf
- * reads them; otherwise each file's table offsets across the book, with
- * the seam entries dropped.
+ * The embedded chapters of the whole book, or null when no file carries
+ * an embedded table. A file's table is the book's when the book is one
+ * file, or when every file carries the same table that runs past the
+ * first file's end — the copies multi-file OverDrive and M4B books embed
+ * in every part. A table that fits inside the first file is every part's
+ * own and offsets across the book like the rest: three 3-second files
+ * each carrying one 0–3s chapter are three chapters, not one (#405
+ * review).
+ *
+ * The files that carry no table of their own take one chapter each,
+ * titled the way the per-file chapters are titled — the first file's
+ * absence used to throw every other file's table away (#405 review).
  *
  * A file whose length the reader did not establish sits its chapters out
  * and adds nothing to the offsets, the way audiobookshelf's `if
@@ -96,16 +105,28 @@ function tableOf(chapters: readonly AudiobookChapterInput[]): string {
   return chapters.map((chapter) => `${chapter.title ?? ''}\u0000${chapter.startMs}`).join('\u0001');
 }
 
-function embeddedChapters(files: readonly AudiobookFileChapterFacts[]): AudiobookChapterSet | null {
+function embeddedChapters(
+  files: readonly AudiobookFileChapterFacts[],
+  bookTitle: string,
+): AudiobookChapterSet | null {
   const firstEmbedded = files[0]?.embedded ?? null;
-  if (firstEmbedded === null || firstEmbedded.length === 0) return null;
+  const anyEmbedded = files.some((file) => file.embedded !== null && file.embedded.length > 0);
+  if (!anyEmbedded) return null;
   // The copies multi-file books embed in every part: every file's table is
-  // the first file's, and the first file's is the book's (#405).
-  const sameTable = files.every(
-    (file) => file.embedded !== null && tableOf(file.embedded) === tableOf(firstEmbedded),
-  );
-  if (files.length === 1 || sameTable) {
-    const chapters = firstEmbedded.map((chapter) => ({ ...chapter }));
+  // the first file's — and such a table is the whole book's only when it
+  // runs past the first file's end; one that fits inside the first file
+  // is every part's own (#405 review).
+  const sameTable =
+    firstEmbedded !== null &&
+    files.every(
+      (file) => file.embedded !== null && tableOf(file.embedded) === tableOf(firstEmbedded),
+    );
+  const firstDurationMs = files[0]?.durationMs ?? null;
+  const runsPastFirstFile =
+    firstDurationMs === null ||
+    (firstEmbedded ?? []).some((chapter) => (chapter.endMs ?? chapter.startMs) > firstDurationMs);
+  if (files.length === 1 || (sameTable && runsPastFirstFile)) {
+    const chapters = (firstEmbedded ?? []).map((chapter) => ({ ...chapter }));
     // The table's own ends usually stand; a missing one is the next
     // chapter's start, and the last one the book's length — the sum of
     // the files' lengths, the way the offset path below totals it.
@@ -114,15 +135,31 @@ function embeddedChapters(files: readonly AudiobookFileChapterFacts[]): Audioboo
     return { chapters, source: 'embedded' };
   }
   const chapters: AudiobookChapterInput[] = [];
+  // The files that carry no table of their own take one chapter each, the
+  // way the per-file chapters are titled: their own title tags when every
+  // one of them carries a different one that is not the book's, and the
+  // file's name otherwise (#405 review).
+  const bare = files.filter(
+    (file) => file.durationMs !== null && (file.embedded === null || file.embedded.length === 0),
+  );
+  const tagged = bare.every(
+    (file) => file.tagTitle !== null && file.tagTitle !== '' && file.tagTitle !== bookTitle,
+  );
+  const unique = tagged && new Set(bare.map((file) => file.tagTitle)).size === bare.length;
+  const total = files.reduce((sum, file) => sum + (file.durationMs ?? 0), 0);
   let offset = 0;
   for (const file of files) {
-    if (file.durationMs !== null) offset += file.durationMs;
-  }
-  const total = offset;
-  offset = 0;
-  for (const file of files) {
     if (file.durationMs === null) continue;
-    for (const chapter of file.embedded ?? []) {
+    if (file.embedded === null || file.embedded.length === 0) {
+      chapters.push({
+        startMs: offset,
+        endMs: offset + file.durationMs,
+        title: unique ? (file.tagTitle ?? null) : stemOf(file.path),
+      });
+      offset += file.durationMs;
+      continue;
+    }
+    for (const chapter of file.embedded) {
       // The seam entries: a chapter of near-zero length is the previous
       // file's last chapter repeated at the seam (#3361).
       if (chapter.endMs !== null && chapter.endMs - chapter.startMs < MIN_CHAPTER_MS) continue;
@@ -187,6 +224,22 @@ function fillEnds(chapters: AudiobookChapterInput[], totalMs: number): void {
 }
 
 /**
+ * The chapter times capped at the widest integer the chapter columns
+ * hold (#405 review): the offsets sum the files' lengths, and a book of
+ * files that each run near twenty-four days sums past what an integer
+ * column holds — the store answers 22003 — so a time past the cap keeps
+ * the cap, and the chapter structure stands.
+ */
+function capChapterTimes(set: AudiobookChapterSet | null): AudiobookChapterSet | null {
+  if (set === null) return null;
+  for (const chapter of set.chapters) {
+    chapter.startMs = Math.min(chapter.startMs, MAX_CHAPTER_MS);
+    chapter.endMs = chapter.endMs === null ? null : Math.min(chapter.endMs, MAX_CHAPTER_MS);
+  }
+  return set;
+}
+
+/**
  * The book's chapters from its audio files, in play order, or null when no
  * source has any. The book's title picks the per-file chapters' titles,
  * and the chapters come back with where they came from — the scan stores
@@ -197,8 +250,8 @@ export function mergeAudiobookChapters(
   bookTitle: string,
 ): AudiobookChapterSet | null {
   const overdrive = overdriveChapters(files);
-  if (overdrive !== null) return overdrive;
-  const embedded = embeddedChapters(files);
-  if (embedded !== null) return embedded;
-  return perFileChapters(files, bookTitle);
+  if (overdrive !== null) return capChapterTimes(overdrive);
+  const embedded = embeddedChapters(files, bookTitle);
+  if (embedded !== null) return capChapterTimes(embedded);
+  return capChapterTimes(perFileChapters(files, bookTitle));
 }

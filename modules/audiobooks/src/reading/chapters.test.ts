@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeAudiobookChapters, type AudiobookFileChapterFacts } from './chapters.js';
+import { MAX_CHAPTER_MS } from './metadata-json.js';
 
 /**
  * The chapter rules of #405, in the order the issue names them: OverDrive
@@ -118,10 +119,15 @@ describe('mergeAudiobookChapters', () => {
         'Book',
       );
       // The first file's markers leave no chapter and the second carries
-      // none, so the book keeps the embedded chapters around them.
+      // no table of its own, so the book keeps the embedded chapters
+      // around them — and the second file takes one chapter of its own,
+      // titled by its file name (#405 review).
       expect(merged).toMatchObject({
         source: 'embedded',
-        chapters: [{ startMs: 0, endMs: 30_000, title: 'One' }],
+        chapters: [
+          { startMs: 0, endMs: 30_000, title: 'One' },
+          { startMs: 60_000, endMs: 120_000, title: '02 - Two' },
+        ],
       });
     });
 
@@ -158,19 +164,44 @@ describe('mergeAudiobookChapters', () => {
 
     it('takes the first file\'s table when every file carries the same one', () => {
       // Multi-file books embed the whole book's table in every part; the
-      // first file's is the book's, not each file's offset in turn.
+      // first file's is the book's, not each file's offset in turn — when
+      // the table runs past the first file's end, which is what tells a
+      // whole-book copy from a part's own table (#405 review).
       const table = [
         { startMs: 0, endMs: 30_000, title: 'One' },
         { startMs: 30_000, endMs: 60_000, title: 'Two' },
       ];
       const merged = mergeAudiobookChapters(
         [
-          file({ embedded: table.map((chapter) => ({ ...chapter })) }),
+          file({ durationMs: 45_000, embedded: table.map((chapter) => ({ ...chapter })) }),
           file({ path: 'book/02 - Two.mp3', embedded: table.map((chapter) => ({ ...chapter })) }),
         ],
         'Book',
       );
       expect(merged).toEqual({ source: 'embedded', chapters: table });
+    });
+
+    it('offsets the table every file repeats when it fits inside the first file (#405 review)', () => {
+      // Three 3-second files each carrying one 0–3s chapter are three
+      // chapters, not one: a table that does not run past the first
+      // file's end is every part's own, and offsets across the book.
+      const table = [{ startMs: 0, endMs: 3_000, title: 'Chapter' }];
+      const merged = mergeAudiobookChapters(
+        [
+          file({ path: 'book/01.mp3', durationMs: 3_000, embedded: table.map((chapter) => ({ ...chapter })) }),
+          file({ path: 'book/02.mp3', durationMs: 3_000, embedded: table.map((chapter) => ({ ...chapter })) }),
+          file({ path: 'book/03.mp3', durationMs: 3_000, embedded: table.map((chapter) => ({ ...chapter })) }),
+        ],
+        'Book',
+      );
+      expect(merged).toEqual({
+        source: 'embedded',
+        chapters: [
+          { startMs: 0, endMs: 3_000, title: 'Chapter' },
+          { startMs: 3_000, endMs: 6_000, title: 'Chapter' },
+          { startMs: 6_000, endMs: 9_000, title: 'Chapter' },
+        ],
+      });
     });
 
     it('offsets each file\'s own table across the book, and drops the seam entries', () => {
@@ -259,9 +290,11 @@ describe('mergeAudiobookChapters', () => {
       ]);
     });
 
-    it('falls through to per-file chapters when the first file carries no embedded table', () => {
-      // The book's chapters are the first file's table; without one, a
-      // multi-file book keeps one chapter per file.
+    it('uses the embedded chapters when any file carries them (#405 review)', () => {
+      // The first file's absence used to throw every other file's table
+      // away: the files that carry a table offset it across the book, and
+      // the file that carries none takes one chapter of its own, titled
+      // the way the per-file chapters are titled.
       const merged = mergeAudiobookChapters(
         [
           file({ embedded: null }),
@@ -273,12 +306,38 @@ describe('mergeAudiobookChapters', () => {
         'Book',
       );
       expect(merged).toMatchObject({
-        source: 'file',
+        source: 'embedded',
         chapters: [
           { startMs: 0, endMs: 60_000, title: '01 - One' },
-          { startMs: 60_000, endMs: 120_000, title: '02 - Two' },
+          { startMs: 60_000, endMs: 61_000, title: 'Two' },
         ],
       });
+    });
+
+    it('titles a file without a table by its own title tags when they stand apart (#405 review)', () => {
+      const tagged = mergeAudiobookChapters(
+        [
+          file({ embedded: [{ startMs: 0, endMs: 30_000, title: 'One' }] }),
+          file({ path: 'book/b.mp3', durationMs: 30_000, tagTitle: 'The End' }),
+        ],
+        'Book',
+      );
+      expect(tagged).toMatchObject({
+        source: 'embedded',
+        chapters: [
+          { startMs: 0, endMs: 30_000, title: 'One' },
+          { startMs: 60_000, endMs: 90_000, title: 'The End' },
+        ],
+      });
+      // A tag that is the book's is no chapter title: the file's name is.
+      const bookTitle = mergeAudiobookChapters(
+        [
+          file({ embedded: [{ startMs: 0, endMs: 30_000, title: 'One' }] }),
+          file({ path: 'book/b.mp3', durationMs: 30_000, tagTitle: 'Book' }),
+        ],
+        'Book',
+      );
+      expect(bookTitle?.chapters.at(-1)?.title).toBe('b');
     });
   });
 
@@ -366,5 +425,38 @@ describe('mergeAudiobookChapters', () => {
     expect(
       mergeAudiobookChapters([{ ...facts[0]!, markers: null, embedded: null }], 'Book'),
     ).toBeNull();
+  });
+
+  it('caps the times a sum of file lengths runs past the columns (#405 review)', () => {
+    // Two files that each run near twenty-four days sum past what an
+    // integer column holds — the store answered 22003 — so the times
+    // keep the cap, and the chapter structure stands (#405 review).
+    const perFile = mergeAudiobookChapters(
+      [
+        file({ durationMs: MAX_CHAPTER_MS }),
+        file({ path: 'book/02 - Two.mp3', durationMs: MAX_CHAPTER_MS }),
+      ],
+      'Book',
+    );
+    expect(perFile?.chapters).toEqual([
+      { startMs: 0, endMs: MAX_CHAPTER_MS, title: '01 - One' },
+      { startMs: MAX_CHAPTER_MS, endMs: MAX_CHAPTER_MS, title: '02 - Two' },
+    ]);
+
+    const overdrive = mergeAudiobookChapters(
+      [
+        file({ durationMs: MAX_CHAPTER_MS, markers: [{ title: 'Only', timeMs: 0 }] }),
+        file({
+          path: 'book/02 - Two.mp3',
+          durationMs: MAX_CHAPTER_MS,
+          markers: [{ title: 'Two', timeMs: 0 }],
+        }),
+      ],
+      'Book',
+    );
+    expect(overdrive?.chapters).toEqual([
+      { startMs: 0, endMs: MAX_CHAPTER_MS, title: 'Only' },
+      { startMs: MAX_CHAPTER_MS, endMs: MAX_CHAPTER_MS, title: 'Two' },
+    ]);
   });
 });

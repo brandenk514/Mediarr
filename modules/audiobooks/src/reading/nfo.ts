@@ -15,6 +15,7 @@
  * nothing answers an empty source, the way a file that is not there does.
  */
 
+import { parsePreciseDate } from '@mediarr/shared';
 import type { AudiobookMetadata } from './metadata.js';
 import { emptyAudiobookMetadata, parseSeriesString } from './metadata.js';
 import { splitCredits } from '../folder-name.js';
@@ -23,8 +24,6 @@ import { splitCredits } from '../folder-name.js';
 const DESCRIPTION_OPEN = /^\s*book description\s*$/i;
 /** The rule that closes the description section: a line of `=` only. */
 const DESCRIPTION_RULE = /^\s*=+\s*$/;
-/** A `key: value` line: the first colon splits, the key is lowercased and trimmed. */
-const KEY_VALUE = /^(.*?):(.*)$/;
 
 /** The keys that carry the published year, however the tool writes them. */
 const DATE_KEYS = new Set([
@@ -45,6 +44,20 @@ function extractYear(value: string): number | null {
   if (years === null || years.length === 0) return null;
   const last = years[years.length - 1];
   return last === undefined ? null : Number(last);
+}
+
+/**
+ * Splits a list value on `,`, trimming each part and dropping the empty
+ * ones. Splitting on the comma alone keeps the pass linear whatever the
+ * value holds: a pattern that trims around the separator runs slow on a
+ * value that carries one long run of white space and no comma at all
+ * (#405 review's CodeQL finding).
+ */
+function splitList(value: string): string[] {
+  return value
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
 }
 
 /**
@@ -75,18 +88,23 @@ export function parseAudiobookNfo(text: string): AudiobookMetadata {
       descriptionLines.push(line);
       continue;
     }
-    const match = KEY_VALUE.exec(line);
-    if (match === null) continue;
-    const key = (match[1] ?? '').toLowerCase().trim();
-    const value = (match[2] ?? '').trim();
+    // The first colon splits the key from its value — by its position, not
+    // by a pattern: a lazy run before the colon goes quadratic on a line
+    // that carries a long run of the separator's characters (#405
+    // review's CodeQL finding), and `indexOf` is the same first colon.
+    const colon = line.indexOf(':');
+    if (colon === -1) continue;
+    const key = line.slice(0, colon).toLowerCase().trim();
+    const value = line.slice(colon + 1).trim();
     if (value === '') continue;
     switch (key) {
       case 'title': {
-        // `Title: Subtitle` — the first colon-space splits the two (#405).
-        const split = /^(.*?): (.*)$/.exec(value);
-        if (split !== null) {
-          const title = (split[1] ?? '').trim();
-          const subtitle = (split[2] ?? '').trim();
+        // `Title: Subtitle` — the first colon-space splits the two (#405),
+        // again by its position rather than by a pattern (#405 review).
+        const split = value.indexOf(': ');
+        if (split !== -1) {
+          const title = value.slice(0, split).trim();
+          const subtitle = value.slice(split + 2).trim();
           if (title !== '') metadata.title = title;
           if (subtitle !== '') metadata.subtitle = subtitle;
         } else {
@@ -108,10 +126,10 @@ export function parseAudiobookNfo(text: string): AudiobookMetadata {
         sequence = value;
         break;
       case 'genre':
-        metadata.genres = value.split(/\s*,\s*/).filter((genre) => genre !== '');
+        metadata.genres = splitList(value);
         break;
       case 'tags':
-        metadata.tags = value.split(/\s*,\s*/).filter((tag) => tag !== '');
+        metadata.tags = splitList(value);
         break;
       case 'publisher':
         metadata.publisher = value;
@@ -138,10 +156,15 @@ export function parseAudiobookNfo(text: string): AudiobookMetadata {
         break;
       default:
         if (DATE_KEYS.has(key)) {
+          // The year goes through the shared parser: "Copyright: 0000"
+          // names a year no date column keeps, and the store must not
+          // hear about it — the date column refuses year zero (#405
+          // review, #596's rule).
           const year = extractYear(value);
-          if (year !== null) {
-            metadata.publishDate = `${String(year).padStart(4, '0')}-01-01`;
-            metadata.publishPrecision = 'year';
+          const parsed = year === null ? null : parsePreciseDate(year);
+          if (parsed !== null) {
+            metadata.publishDate = parsed.date;
+            metadata.publishPrecision = parsed.precision;
           }
         }
     }

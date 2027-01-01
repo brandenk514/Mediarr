@@ -209,24 +209,37 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
       });
     });
 
-    it('keeps the locked fields whatever the fold says', async () => {
+    it('keeps the locked fields whatever the fold says — every one of them (#405 review)', async () => {
       const folder = await root('/media/locked');
       // No author folder above the book: the scan writes no credits, so
       // the locked fields below are the only thing that could change.
       await file(folder.id, 'Book/01 - One.mp3');
       const { store, book } = await scannedBook(folder.id, '/media/locked/Book');
+      // Every field a person can lock, locked at once: the fold carries a
+      // different value for each, and none of them may land. The locks
+      // were ignored for half of these once (#405 review), so the test
+      // goes through all of them — it would catch the next one.
       await database.db
         .update(audiobooks)
         .set({
           lockedFields: [
             'title',
             'subtitle',
-            'asin',
+            'description',
+            'publisher',
             'publishDate',
             'publishPrecision',
+            'language',
+            'asin',
+            'isbn',
+            'explicit',
+            'abridged',
+            'genres',
+            'tags',
             'authors',
             'narrators',
             'series',
+            'chapters',
           ],
         })
         .where(eq(audiobooks.id, book.id));
@@ -234,21 +247,41 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
       const metadata = emptyAudiobookMetadata();
       metadata.title = 'Fold Title';
       metadata.subtitle = 'Fold Subtitle';
-      metadata.asin = 'B000FOLDED';
+      metadata.description = 'Fold Description';
+      metadata.publisher = 'Fold Publisher';
       metadata.publishDate = '2020-01-01';
       metadata.publishPrecision = 'year';
+      metadata.language = 'fold';
+      metadata.asin = 'B000FOLDED';
+      metadata.isbn = '9780000000001';
+      metadata.explicit = true;
+      metadata.abridged = true;
+      metadata.genres = ['Fold Genre'];
+      metadata.tags = ['Fold Tag'];
       metadata.authors = ['Fold Author'];
       metadata.narrators = ['Fold Narrator'];
       metadata.series = { name: 'Fold Series', sequence: null };
-      const result = await store.applyBookMetadata(update(book.id, { metadata }));
+      const chapters = {
+        chapters: [{ startMs: 0, endMs: 30_000, title: 'Fold Chapter' }],
+        source: 'embedded' as const,
+      };
+      const result = await store.applyBookMetadata(update(book.id, { metadata, chapters }));
       expect(result).toEqual({ updated: false, chaptersRewritten: false, linksRewritten: false, filesUpdated: false });
 
       const after = await bookRow(book.id);
       expect(after.title).toBe('Book');
       expect(after.subtitle).toBeNull();
-      expect(after.asin).toBeNull();
+      expect(after.description).toBeNull();
+      expect(after.publisher).toBeNull();
       expect(after.publishDate).toBeNull();
       expect(after.publishPrecision).toBeNull();
+      expect(after.language).toBeNull();
+      expect(after.asin).toBeNull();
+      expect(after.isbn).toBeNull();
+      expect(after.explicit).toBe(false);
+      expect(after.abridged).toBe(false);
+      expect(after.genres).toEqual([]);
+      expect(after.tags).toEqual([]);
       const credits = await creditsOf(book.id);
       expect(credits.authors).toEqual([]);
       expect(credits.narrators).toEqual([]);
@@ -257,6 +290,8 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
         .from(audiobookBookSeries)
         .where(eq(audiobookBookSeries.bookId, book.id));
       expect(series).toBeUndefined();
+      // The locked chapters keep what is stored — here, none.
+      expect(await chaptersOf(book.id)).toEqual([]);
     });
 
     it('rewrites the credits only when they changed, in the fold\'s order', async () => {

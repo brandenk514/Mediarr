@@ -324,8 +324,12 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
     const second = await store.scanRootFolder(folder.id, OFF);
     expect(second).toMatchObject({ linksRewritten: 0 });
 
-    // The folder is renamed with the credits the other way round: the book
-    // keeps its id and the positions swap.
+    // The folder is renamed with the credits the other way round: the
+    // book keeps its id — and its credits. A book that exists takes its
+    // credits from the fold alone (#405 review): the grouping writes only
+    // the path and the missing marks, and the read step renews the
+    // credits from the folder names, its first source — read-real.test.ts
+    // proves the swap end to end.
     await db
       .update(libraryFiles)
       .set({
@@ -333,11 +337,11 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
       })
       .where(eq(libraryFiles.id, renamed.id));
     const third = await store.scanRootFolder(folder.id, OFF);
-    expect(third).toMatchObject({ books: 1, booksAdded: 0, linksRewritten: 1 });
-    const swapped = await creditsOf(book!.id);
-    expect(swapped.authors).toEqual([
-      { name: 'Neil Gaiman', position: 1 },
-      { name: 'Terry Pratchett', position: 2 },
+    expect(third).toMatchObject({ books: 1, booksAdded: 0, linksRewritten: 0 });
+    const kept = await creditsOf(book!.id);
+    expect(kept.authors).toEqual([
+      { name: 'Terry Pratchett', position: 1 },
+      { name: 'Neil Gaiman', position: 2 },
     ]);
   });
 
@@ -474,14 +478,21 @@ describe.skipIf(databaseUrl === undefined)('audiobook scan in Postgres (#404)', 
     // takes the book its file points at — and keeps its id — while the
     // Book A group, whose book is taken, gets a new one. The file it kept
     // is re-pointed to it, not duplicated, and the moved file settles as
-    // the loose book's only track (#403, #404 review).
+    // the loose book's only track (#403, #404 review). Only the file that
+    // stays behind is re-pointed: a file row that exists keeps its disc,
+    // track and play order — those come from the fold alone (#405
+    // review), and the moved file's row still points at the very book it
+    // keeps.
     const split = await store.scanRootFolder(folder.id, OFF);
-    expect(split).toMatchObject({ books: 3, booksAdded: 1, filesUpdated: 2 });
+    expect(split).toMatchObject({ books: 3, booksAdded: 1, filesUpdated: 1 });
     const after = await booksOf(folder.id);
     expect(after).toHaveLength(3);
     const looseBook = after.find(({ path }) => path === '/media/stray/02 - Two.mp3')!;
     expect(looseBook.id).toBe(bookA.id);
-    expect(looseBook.title).toBe('02 - Two');
+    // The book keeps its title too: a book that exists takes its title
+    // from the fold alone (#405 review) — the read step renews it from
+    // the file's name, and this test stops at the grouping.
+    expect(looseBook.title).toBe('Book A');
     const aBook = after.find(({ path }) => path === '/media/stray/Book A')!;
     expect(aBook.id).not.toBe(bookA.id);
     expect(aBook.title).toBe('Book A');

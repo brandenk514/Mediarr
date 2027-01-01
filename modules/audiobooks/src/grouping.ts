@@ -248,6 +248,38 @@ export function parseAudiobookFolderPath(
   return folderNaming(relative.split('/'), options);
 }
 
+/**
+ * The disc and track numbers a file's path names (#405 review): the
+ * track from the file's own leading number, the disc from the nearest
+ * folder above it that names one — the rules the grouping applied, read
+ * from the path alone, so the read step's fallback says what the file is
+ * named now, whatever an earlier name carried. A file that sits directly
+ * in the root folder is the book's title, not a track, the way the
+ * grouping treats a loose file (#404).
+ */
+export function parseAudiobookPathNumbers(path: string): {
+  discNumber: number | null;
+  trackNumber: number | null;
+} {
+  const segments = path.split('/');
+  const name = segments.pop() ?? '';
+  // The disc of the nearest folder above that names one: a folder that
+  // names none keeps the disc the folder above it had — the walk the
+  // grouping's collectFiles applies, from the nearest folder out.
+  let discNumber: number | null = null;
+  for (const segment of [...segments].reverse()) {
+    const disc = parseDiscFolderName(segment);
+    if (disc !== null) {
+      discNumber = disc;
+      break;
+    }
+  }
+  return {
+    discNumber,
+    trackNumber: segments.length === 0 ? null : parseTrackNumber(name),
+  };
+}
+
 function bookFolder(
   folderPath: string,
   segments: readonly string[],

@@ -30,12 +30,18 @@ function fileNameOf(path: string): string {
  * metadata are consulted — a cover, an ebook edition or an audio file is
  * never a sidecar — and the paths sort by themselves, so the first match
  * is the same whatever order the files arrive in.
+ *
+ * A file the scan has not seen since a while (`missingSince`) is skipped:
+ * it is not there to read, and a folder that went offline between the
+ * grouping and the read must not answer the book's sidecar with the
+ * missing row's path (#405 review — a gone sidecar used to win over the
+ * present one that sorts behind it).
  */
 export function findAudiobookSidecars(
-  files: ReadonlyArray<{ path: string; role: AudiobookFileRole }>,
+  files: ReadonlyArray<{ path: string; role: AudiobookFileRole; missingSince: Date | null }>,
 ): AudiobookSidecarPaths {
   const metadataFiles = files
-    .filter(({ role }) => role === 'metadata')
+    .filter(({ role, missingSince }) => role === 'metadata' && missingSince === null)
     .map(({ path }) => path)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const sidecars: AudiobookSidecarPaths = {

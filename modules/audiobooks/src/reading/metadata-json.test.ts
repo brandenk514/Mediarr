@@ -148,4 +148,79 @@ describe('parseAudiobookMetadataJson', () => {
     const bare = parseAudiobookMetadataJson(JSON.stringify({ series: ['Discworld'] }));
     expect(bare?.series).toEqual({ name: 'Discworld', sequence: null });
   });
+
+  it('lets an empty string say nothing, it does not clear (#405 review)', () => {
+    // `"title": ""` used to overwrite the folder's title with nothing: an
+    // empty or whitespace string says nothing, the way a JSON null does,
+    // and the fold keeps what the earlier sources said.
+    const metadata = parseAudiobookMetadataJson(
+      JSON.stringify({ title: '', description: '   ', publisher: '\t', language: '' }),
+    );
+    expect(metadata).toMatchObject({ title: null, description: null, publisher: null, language: null });
+    // A name that is all of them becomes an empty one and drops out.
+    const names = parseAudiobookMetadataJson(JSON.stringify({ narrators: ['\u0000', '  Andy  '] }));
+    expect(names?.narrators).toEqual(['Andy']);
+  });
+
+  it('drops the zero characters Postgres rejects, wherever they land (#405 review)', () => {
+    const metadata = parseAudiobookMetadataJson(
+      JSON.stringify({
+        title: 'The\u0000 Hobbit',
+        description: 'A\u0000 tale.',
+        narrators: ['Andy\u0000 Serkis'],
+        chapters: [{ start: 0, end: 10, title: 'O\u0000ne' }],
+      }),
+    );
+    expect(metadata).toMatchObject({ title: 'The Hobbit', description: 'A tale.' });
+    expect(metadata?.narrators).toEqual(['Andy Serkis']);
+    expect(metadata?.chapters).toEqual({
+      source: 'metadata_json',
+      chapters: [{ startMs: 0, endMs: 10_000, title: 'One' }],
+    });
+  });
+
+  it('refuses a chapter list whose times run past what the columns hold (#405 review)', () => {
+    // The store answered 22003 for a chapter of 99,999,999 seconds — 99
+    // billion milliseconds and no integer holds them — and 22021 for a
+    // negative time: the whole list is refused, the way a bad shape is.
+    for (const bad of [
+      { start: -1, end: 10, title: 'Backwards' },
+      { start: 0, end: 99_999_999, title: 'Far future' },
+      { start: 0, end: 2_147_483_648, title: 'One past the cap' },
+    ]) {
+      const metadata = parseAudiobookMetadataJson(
+        JSON.stringify({ chapters: [{ start: 0, end: 10, title: 'Good' }, bad] }),
+      );
+      expect(metadata?.chapters, JSON.stringify(bad)).toBeNull();
+    }
+    // The widest time the columns hold still passes.
+    const atCap = parseAudiobookMetadataJson(
+      JSON.stringify({ chapters: [{ start: 0, end: 2_147_483, title: 'At the cap' }] }),
+    );
+    expect(atCap?.chapters).toEqual({
+      source: 'metadata_json',
+      chapters: [{ startMs: 0, endMs: 2_147_483_000, title: 'At the cap' }],
+    });
+  });
+
+  it('settles a chapter whose end runs behind its start (#405 review)', () => {
+    // The files' own chapter tables settle a backwards range the same
+    // way — the chapter keeps its start — so a damaged sidecar never
+    // stores a chapter that runs backwards (#405).
+    const metadata = parseAudiobookMetadataJson(
+      JSON.stringify({
+        chapters: [
+          { start: 10, end: 5, title: 'Backwards' },
+          { start: 20, end: 30, title: 'Good' },
+        ],
+      }),
+    );
+    expect(metadata?.chapters).toEqual({
+      source: 'metadata_json',
+      chapters: [
+        { startMs: 10_000, endMs: 10_000, title: 'Backwards' },
+        { startMs: 20_000, endMs: 30_000, title: 'Good' },
+      ],
+    });
+  });
 });

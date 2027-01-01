@@ -19,7 +19,11 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
-import { DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE, type AudiobookMetadataSource } from '@mediarr/shared';
+import {
+  DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE,
+  DEFAULT_AUDIOBOOK_SETTINGS,
+  type AudiobookMetadataSource,
+} from '@mediarr/shared';
 import { openTestDatabase } from '../library-scan/test-stores.js';
 import { createFileDetailsStore } from '../library-details/store.js';
 import { createFileReader } from '../library-details/reader.js';
@@ -327,6 +331,10 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('the read step over rea
     expect(after.title).toBe('Tag Title');
     // The sidecar's narrators stand: the tags name no narrator.
     expect((await creditsOf(after.id)).narrators).toEqual([{ name: 'Sidecar Narrator', position: 1 }]);
+
+    // The setting goes back to its default: the library is the person's,
+    // and the tests that follow read with the order an install has (#405).
+    await settings.set(DEFAULT_AUDIOBOOK_SETTINGS);
   });
 
   it('probes a file once, caches it, and writes nothing the second time', async () => {
@@ -370,6 +378,65 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('the read step over rea
     });
     expect(await bookOf(firstFile)).toEqual(bookBefore);
     expect(await chaptersOf(bookBefore.id)).toEqual(chaptersBefore);
+  });
+
+  it('writes nothing across group, read, group, read when the tags differ from the folder name (#405 review)', async () => {
+    const root = await makeRoot('rescan-book');
+    // The folder names one title; the album tag names another, and the
+    // tags ride the fold after the folder names (#405).
+    const libraryFileId = await plantAudio(root, 'Folder Name/01 - One.m4a', [
+      '-f', 'lavfi', '-i', 'sine=d=2',
+      '-movflags', 'use_metadata_tags',
+      '-metadata', 'album=Tag Title',
+      '-metadata', 'artist=Tag Author',
+      '-c:a', 'aac',
+    ]);
+    const { store, reader } = realReader();
+
+    // The first group seeds the book from the folder name.
+    expect(await store.scanRootFolder(root.id, { subtitleFromFolder: false })).toMatchObject({
+      books: 1,
+      booksAdded: 1,
+    });
+    // The first read applies what the tags say over the folder name.
+    expect(await reader.readRootFolder(root.id, root.path, SIGNAL)).toMatchObject({
+      books: 1,
+      booksUpdated: 1,
+    });
+    const afterFirst = await bookOf(libraryFileId);
+    expect(afterFirst.title).toBe('Tag Title');
+    const creditsFirst = await creditsOf(afterFirst.id);
+
+    // The second group finds the book already there and its file already
+    // in it: the folder names no longer seed it, and nothing is written —
+    // the grouping used to write every book twice, every scan, and a book
+    // whose tags differ from its folder name was rewritten every time
+    // (#405 review).
+    const secondScan = await store.scanRootFolder(root.id, { subtitleFromFolder: false });
+    expect(secondScan).toMatchObject({
+      books: 1,
+      booksAdded: 0,
+      booksUpdated: 0,
+      filesAdded: 0,
+      filesUpdated: 0,
+      linksRewritten: 0,
+    });
+    expect(await bookOf(libraryFileId)).toEqual(afterFirst);
+    expect(await creditsOf(afterFirst.id)).toEqual(creditsFirst);
+
+    // The second read finds the details cached and the fold saying what
+    // is already stored: nothing is written either (#404's rule).
+    const secondRead = await reader.readRootFolder(root.id, root.path, SIGNAL);
+    expect(secondRead).toMatchObject({
+      books: 1,
+      booksUpdated: 0,
+      filesProbed: 0,
+      filesCached: 1,
+      chaptersRewritten: 0,
+      linksRewritten: 0,
+      filesUpdated: 0,
+    });
+    expect(await bookOf(libraryFileId)).toEqual(afterFirst);
   });
 
   it('re-probes only the file that changed', async () => {
@@ -427,7 +494,11 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('the read step over rea
     await store.scanRootFolder(root.id, { subtitleFromFolder: false });
 
     const summary = await reader.readRootFolder(root.id, root.path, SIGNAL);
-    expect(summary).toMatchObject({ books: 1, booksUpdated: 1, filesProbed: 2, filesFailed: 1 });
+    // The grouping seeded the book from the folder name, and the fold
+    // says the same: the tags name no language since "und" stopped being
+    // written as one (#405 review), so the first read writes nothing over
+    // the seed — and the run reports the file it could not probe.
+    expect(summary).toMatchObject({ books: 1, booksUpdated: 0, filesProbed: 2, filesFailed: 1 });
     expect(warns).toContainEqual(expect.objectContaining({ code: 'not_recognized' }));
 
     const book = await bookOf(goodFile);
@@ -436,6 +507,67 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('the read step over rea
     expect(book.title).toBe('Half Damaged');
     expect(book.durationMs).toBeNull();
     expect(book.missingSince).toBeNull();
+  });
+
+  it('cleans the odd sidecars instead of ending the run (#405 review)', async () => {
+    const root = await makeRoot('odd-sidecars');
+    const libraryFileId = await plantAudio(root, 'Odd Book/01 - One.m4a', [
+      '-f', 'lavfi', '-i', 'sine=d=2',
+      '-movflags', 'use_metadata_tags',
+      '-metadata', 'album=Odd Book',
+      '-c:a', 'aac',
+    ]);
+    // A second file: a book of one file carries no chapter rows, and the
+    // refused sidecar chapter is proven against the chapters the files
+    // do carry (#405).
+    await plantAudio(root, 'Odd Book/02 - Two.m4a', [
+      '-f', 'lavfi', '-i', 'sine=d=3',
+      '-movflags', 'use_metadata_tags',
+      '-metadata', 'album=Odd Book',
+      '-c:a', 'aac',
+    ]);
+    // A desc.txt in UTF-16, its byte order mark and all: the read step
+    // used to hand the parsers damage and the store a byte sequence it
+    // rejects (Postgres 22021), and the book ended the run.
+    const desc = join(root.path, 'Odd Book/desc.txt');
+    await mkdir(dirname(desc), { recursive: true });
+    await writeFile(desc, Buffer.from('\uFEFFA UTF-16 description', 'utf16le'));
+    await record(root, 'Odd Book/desc.txt');
+    // A metadata.json whose title carries a NUL, and whose chapter time
+    // runs past what the columns hold (Postgres 22003).
+    await plantFile(
+      root,
+      'Odd Book/metadata.json',
+      JSON.stringify({ title: 'Odd\u0000 Title', chapters: [{ start: 0, end: 99_999_999, title: 'Far' }] }),
+    );
+    // An NFO whose copyright year is 0000, a year no date column keeps
+    // (Postgres 22008).
+    await plantFile(root, 'Odd Book/book.nfo', 'Title: Odd NFO\nCopyright: 0000\n');
+    const { store, reader, warns } = realReader();
+    await store.scanRootFolder(root.id, { subtitleFromFolder: false });
+
+    const summary = await reader.readRootFolder(root.id, root.path, SIGNAL);
+    expect(summary).toMatchObject({ books: 1, booksUpdated: 1, filesProbed: 2, filesFailed: 0 });
+    // Nothing needed reporting: the values are cleaned, not caught, and
+    // the run ends with the book fully read.
+    expect(warns).toEqual([]);
+
+    const book = await bookOf(libraryFileId);
+    // The cleaned values land: the title without its NUL — the sidecar is
+    // the last source, so it wins over the NFO's — the description
+    // decoded from UTF-16, and no date from the year 0000.
+    expect(book.title).toBe('Odd Title');
+    expect(book.description).toBe('A UTF-16 description');
+    expect(book.publishDate).toBeNull();
+    expect(book.publishPrecision).toBeNull();
+    // The sidecar's chapter of 99,999,999 seconds is refused: the book
+    // keeps the chapters its files carry, one per file (#405).
+    const chapters = await chaptersOf(book.id);
+    expect(chapters).toHaveLength(2);
+    expect(chapters.map(({ title, source }) => ({ title, source }))).toEqual([
+      { title: '01 - One', source: 'file' },
+      { title: '02 - Two', source: 'file' },
+    ]);
   });
 
   it('keeps a locked field whatever the fold says', async () => {

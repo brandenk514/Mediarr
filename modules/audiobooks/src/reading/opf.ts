@@ -15,6 +15,12 @@
  * reading it. Malformed markup never throws: whatever well-formed tags are
  * found are reported, the rest is ignored.
  *
+ * The tags are found by their positions — `indexOf('<')` and
+ * `indexOf('>')`, the way this pull request's OverDrive reader scans its
+ * markers — and not by a pattern: a pattern that walks a tag went
+ * quadratic on a file of `<A` and dashes, and a sidecar may be 1 MiB
+ * (#405 review's CodeQL finding).
+ *
  * Element and attribute names match whatever prefix the document declares
  * (`dc:title`, `opf:role`, a default namespace) by their local name — the
  * way audiobookshelf reads them through a full XML parse, without one.
@@ -24,17 +30,94 @@ import type { AudiobookMetadata } from './metadata.js';
 import { dedupeNames, emptyAudiobookMetadata } from './metadata.js';
 import { parsePreciseDate } from '@mediarr/shared';
 
+/** One tag of the document, found by its positions alone. */
+interface ScannedTag {
+  /** Position of the `<` that opens the tag. */
+  start: number;
+  /** Position just past the `>` that closes it. */
+  end: number;
+  /** The tag's local name, lowercased — `dc:title` matches `title`. */
+  name: string;
+  /** Whether the tag closes an element (`</`). */
+  closing: boolean;
+  /** Whether the tag was self-closing (`/>`), so its text is empty. */
+  selfClosed: boolean;
+  /** The text between the name and the `/`, if any — the attributes. */
+  attributes: string;
+}
+
 /**
- * Every tag, opening or closing, whatever its name: the one-pass pattern.
- * The name carries the namespace prefix — `dc:title` — because the scan
- * matches names by their local part, and the prefix decides nothing here.
+ * The tags of the text, in order, found by position and not by pattern:
+ * a tag runs from a `<` to the next `>`, and a span that carries another
+ * `<` before that `>` is not a tag — the scan steps past that `<` and
+ * reads the one behind it. The position arrays are built once and walked
+ * forward, so the whole scan is one pass whatever the file holds: the
+ * pattern this replaced went quadratic on a file of `<A` and dashes, and
+ * a sidecar may be 1 MiB (#405 review's CodeQL finding). This is the
+ * OverDrive reader's posture — `indexOf` over the markers, no
+ * backtracking — applied to the whole document.
  */
-const TAG = /<(\/?)([A-Za-z_][\w.:-]*)([^<>]*)>/g;
+function scanTags(text: string): ScannedTag[] {
+  const tags: ScannedTag[] = [];
+  // Every `<` and every `>`, in order: two monotonic walks that together
+  // cross the file once.
+  const opens: number[] = [];
+  for (let at = text.indexOf('<'); at !== -1; at = text.indexOf('<', at + 1)) opens.push(at);
+  const closes: number[] = [];
+  for (let at = text.indexOf('>'); at !== -1; at = text.indexOf('>', at + 1)) closes.push(at);
+  // The first `>` at or behind each `<` never moves back, so one pointer
+  // over the closes serves every open.
+  let ci = 0;
+  for (let oi = 0; oi < opens.length; oi += 1) {
+    const at = opens.at(oi) ?? 0;
+    while (ci < closes.length && (closes.at(ci) ?? 0) < at) ci += 1;
+    const close = ci < closes.length ? (closes.at(ci) ?? -1) : -1;
+    // A `<` of the next open inside this span makes it no tag: the scan
+    // steps past it and reads the tag behind, the way the pattern did.
+    const nextOpen = oi + 1 < opens.length ? (opens.at(oi + 1) ?? -1) : -1;
+    if (close === -1 || (nextOpen !== -1 && nextOpen < close)) continue;
+    const tag = readTagShape(text, at, close);
+    if (tag !== null) tags.push(tag);
+  }
+  return tags;
+}
+
+/**
+ * The shape of one tag, parsed character by character from its `<` to its
+ * `>`: an optional `/`, a name that starts with a letter or underscore and
+ * carries word characters, dots, colons and dashes — the namespace prefix
+ * included, because the metadata matches names by their local part — then
+ * the attributes up to the `>`, and a `/` just before it makes the tag
+ * self-closing. Null when the span is not a tag at all (`<!`, `<?`, a
+ * bare `<`), the way the pattern it replaced skipped them.
+ */
+function readTagShape(text: string, at: number, close: number): ScannedTag | null {
+  let i = at + 1;
+  const closing = text.at(i) === '/';
+  if (closing) i += 1;
+  const nameStart = i;
+  const first = text.at(i) ?? '';
+  if (first === '' || !/[A-Za-z_]/.test(first)) return null;
+  i += 1;
+  while (i < close && /[\w.:-]/.test(text.at(i) ?? '')) i += 1;
+  const rest = text.slice(i, close);
+  const selfClosed = rest.endsWith('/');
+  return {
+    start: at,
+    end: close + 1,
+    name: localName(text.slice(nameStart, i)),
+    closing,
+    selfClosed,
+    attributes: selfClosed ? rest.slice(0, -1) : rest,
+  };
+}
+
 /**
  * One attribute of a tag: its name and its quoted value. The scan finds
  * every attribute in one linear pass, and the prefix — `opf:role` — is
  * not part of the name, the way the metadata reads them behind whatever
- * namespace the document declares.
+ * namespace the document declares. The value decodes its entities:
+ * calibre stores `Cal &amp; Series` (#405 review).
  */
 const ATTRIBUTE = /(?:^|\s)([\w.:-]+)\s*=\s*["']([^"']*)["']/g;
 
@@ -44,7 +127,7 @@ function attribute(attributes: string, name: string): string | null {
     const written = (match[1] ?? '').toLowerCase();
     const colon = written.lastIndexOf(':');
     const local = colon === -1 ? written : written.slice(colon + 1);
-    if (local === name) return match[2] ?? '';
+    if (local === name) return decodeEntities(match[2] ?? '');
   }
   return null;
 }
@@ -53,8 +136,11 @@ const CDATA_OPEN = '<![CDATA[';
 const CDATA_CLOSE = ']]>';
 
 function codePoint(value: number): string {
-  // The surrogate range is no character, and Postgres text rejects one.
-  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
+  // Zero is no character: a NUL is the byte sequence Postgres text
+  // rejects, and `&#0;` in a sidecar used to carry one to the store
+  // (#405 review). The surrogate range is no character, and Postgres
+  // text rejects one.
+  if (!Number.isInteger(value) || value < 1 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
     return '';
   }
   try {
@@ -114,43 +200,40 @@ interface Element {
 }
 
 /**
- * One pass from tag to tag: a pattern that looks for each closing tag anew
- * takes minutes on a large file full of tags that are never closed — the
- * rule library-identify's nfo.ts set (#640). An element that opens inside
- * another replaces it, so a dirty file reports the well-formed tags it
- * holds and loses the rest, the way that parser does.
+ * One pass from tag to tag over the position scan: a pattern that looks
+ * for each closing tag anew takes minutes on a large file full of tags
+ * that are never closed — the rule library-identify's nfo.ts set (#640).
+ * An element that opens inside another replaces it, so a dirty file
+ * reports the well-formed tags it holds and loses the rest, the way that
+ * parser does.
  */
 function readElements(text: string): Element[] {
   const elements: Element[] = [];
   let open: { name: string; attributes: string; start: number } | null = null;
-  for (const match of text.matchAll(TAG)) {
-    const closing = match[1] === '/';
-    const name = localName(match[2] ?? '');
-    const attributes = match[3] ?? '';
-    const selfClosed = (match[0] ?? '').endsWith('/>');
-    if (closing) {
-      if (open !== null && open.name === name) {
+  for (const tag of scanTags(text)) {
+    if (tag.closing) {
+      if (open !== null && open.name === tag.name) {
         elements.push({
-          name,
+          name: tag.name,
           attributes: open.attributes,
-          text: plainText(text.slice(open.start, match.index ?? 0)),
+          text: plainText(text.slice(open.start, tag.start)),
           selfClosed: false,
         });
         open = null;
       }
       continue;
     }
-    if (selfClosed) {
-      if (WANTED.has(name)) {
-        elements.push({ name, attributes, text: '', selfClosed: true });
+    if (tag.selfClosed) {
+      if (WANTED.has(tag.name)) {
+        elements.push({ name: tag.name, attributes: tag.attributes, text: '', selfClosed: true });
       }
       continue;
     }
-    if (WANTED.has(name)) {
+    if (WANTED.has(tag.name)) {
       // An element that opens inside another replaces it: the one that was
       // open never closes in this file, and its text would run to the end.
-      if (open === null || open.name !== name) {
-        open = { name, attributes, start: (match.index ?? 0) + match[0].length };
+      if (open === null || open.name !== tag.name) {
+        open = { name: tag.name, attributes: tag.attributes, start: tag.end };
       }
     }
   }
@@ -307,8 +390,9 @@ export function parseAudiobookOpf(text: string): AudiobookMetadata {
     const content = meta === undefined ? null : attribute(meta.attributes, 'content');
     if (content !== null) {
       try {
-        // Calibre stores the list with its quotes encoded as &quot;.
-        const value = JSON.parse(decodeEntities(content)) as { '#value#'?: unknown };
+        // Calibre stores the list with its quotes encoded as &quot;; the
+        // attribute's value decodes them already (#405 review).
+        const value = JSON.parse(content) as { '#value#'?: unknown };
         if (Array.isArray(value['#value#'])) metadata.narrators = dedupeNames(value['#value#']);
       } catch {
         // A damaged list is no narrators; the fold leaves what it had.
@@ -327,32 +411,58 @@ export function parseAudiobookOpf(text: string): AudiobookMetadata {
 }
 
 /**
+ * Takes every tag off the text, by position and not by pattern: each run
+ * from a `<` to the next `>` comes off, and the scan moves on past it —
+ * one pass whatever the text holds, where the pattern this replaces went
+ * quadratic on a description full of `<` (#405 review's CodeQL finding).
+ * A `<` whose `>` never comes stays as written: it is damage, and the
+ * text around it stands, the way the pattern it replaced left it.
+ */
+function stripTags(text: string): string {
+  let result = '';
+  let last = 0;
+  for (;;) {
+    const at = text.indexOf('<', last);
+    if (at === -1) break;
+    const close = text.indexOf('>', at + 1);
+    if (close === -1) break;
+    result += text.slice(last, at);
+    last = close + 1;
+  }
+  return result + text.slice(last);
+}
+
+/**
  * The description on its own pass: the first `dc:description`, its text
- * with every tag off it — calibre stores the publisher's HTML — decoded
- * and trimmed. The same one-pass pattern as the elements' read, so the
- * pass stays linear whatever the file holds: the description runs from
- * its opening tag to the closing tag that follows it.
+ * with every tag off it — calibre stores the publisher's HTML — and
+ * trimmed. The same position scan as the elements' read, so the pass
+ * stays linear whatever the file holds: the description runs from its
+ * opening tag to the closing tag that follows it.
+ *
+ * The text is decoded first, then the tags come off, then what is left is
+ * decoded again: calibre escapes the publisher's HTML into the XML, so a
+ * single decode turns `&amp;lt;b&amp;gt;` into the tag `<b>` the second
+ * pass removes, and the entities that survive are the text the publisher
+ * wrote (#405 review). The tags come off without leaving their place
+ * behind, the way the sanitizer audiobookshelf's reader runs discards
+ * them; the text between them stands as it is.
  */
 function readDescription(text: string): string | null {
   let openEnd = -1;
   let inner: string | null = null;
-  for (const match of text.matchAll(TAG)) {
-    if (localName(match[2] ?? '') !== 'description') continue;
+  for (const tag of scanTags(text)) {
+    if (tag.name !== 'description') continue;
     if (openEnd === -1) {
       // A self-closing description carries no text.
-      if (match[1] === '/' || (match[0] ?? '').endsWith('/>')) continue;
-      openEnd = (match.index ?? 0) + match[0].length;
-    } else if (match[1] === '/') {
-      inner = text.slice(openEnd, match.index ?? 0);
+      if (tag.closing || tag.selfClosed) continue;
+      openEnd = tag.end;
+    } else if (tag.closing) {
+      inner = text.slice(openEnd, tag.start);
       break;
     }
   }
   if (inner === null) return null;
-  // The tags come off without leaving their place behind, the way the
-  // sanitizer audiobookshelf's reader runs discards them; the text
-  // between them stands as it is.
-  const plain = decodeEntities(
-    inner.replaceAll(CDATA_OPEN, '').replaceAll(CDATA_CLOSE, '').replaceAll(/<[^>]*>/g, ''),
-  ).trim();
+  const decoded = decodeEntities(inner.replaceAll(CDATA_OPEN, '').replaceAll(CDATA_CLOSE, ''));
+  const plain = decodeEntities(stripTags(decoded)).trim();
   return plain === '' ? null : plain;
 }

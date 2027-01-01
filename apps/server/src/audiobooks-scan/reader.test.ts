@@ -12,7 +12,8 @@ import {
   type AudiobookSettings,
 } from '@mediarr/shared';
 import type { FileDetails } from '../library-details/details.js';
-import type { ProbeResult } from '../library-details/ffprobe.js';
+import { MAX_DURATION_MS, type ProbeResult } from '../library-details/ffprobe.js';
+import type { FileToRead } from '../library-details/store.js';
 import type { MediaFileAccess } from '../media-files/access.js';
 import { MediaFileError } from '../media-files/access.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
@@ -72,9 +73,11 @@ interface HarnessOptions {
   /** What reading an unread file answers, by the library file's id. */
   probed?: Map<string, ProbeResult | Error>;
   /** What opening a sidecar answers, by the stored absolute path. */
-  open?: Map<string, { size: number; content: string } | MediaFileError>;
+  open?: Map<string, { size?: number; content: string | Buffer } | MediaFileError>;
   /** Details already stored for a file, by its id; they stand in for probing. */
   stored?: Map<string, ProbeResult>;
+  /** Books whose apply throws, by book id — the store refusing a row (#405 review). */
+  failBooks?: Map<string, Error>;
   /** Sidecars' contents, by the path relative to the root folder. */
   sidecars?: Map<string, string>;
 }
@@ -103,26 +106,32 @@ function harness(options: HarnessOptions): Harness {
     store: {
       loadBooksForReading: async () => options.books,
       applyBookMetadata: async (update) => {
+        const failure = options.failBooks?.get(update.bookId);
+        if (failure !== undefined) throw failure;
         applied.push(update);
         return { updated: true, chaptersRewritten: true, linksRewritten: true, filesUpdated: true };
       },
     },
     details: {
-      file: async (id) => {
-        const path = filesOf.get(id);
-        if (path === undefined) return null;
-        return {
-          file: {
-            id,
-            rootPath: ROOT,
-            path,
-            size: 1000,
-            modifiedAt: new Date(1_700_000_000_000),
-            inode: '1',
-            device: '1',
-          },
-          stored: stored.get(id) ?? null,
-        };
+      files: async (ids) => {
+        const found = new Map<string, { file: FileToRead; stored: ProbeResult | null }>();
+        for (const id of ids) {
+          const path = filesOf.get(id);
+          if (path === undefined) continue;
+          found.set(id, {
+            file: {
+              id,
+              rootPath: ROOT,
+              path,
+              size: 1000,
+              modifiedAt: new Date(1_700_000_000_000),
+              inode: '1',
+              device: '1',
+            },
+            stored: stored.get(id) ?? null,
+          });
+        }
+        return found;
       },
     },
     reader: {
@@ -138,9 +147,12 @@ function harness(options: HarnessOptions): Harness {
         const answer = options.open?.get(storedPath);
         if (answer instanceof MediaFileError) throw answer;
         const content = answer?.content ?? sidecars.get(storedPath.slice(ROOT.length + 1)) ?? '';
+        // A sidecar may carry bytes no UTF-8 string can: a UTF-16 file
+        // with its byte order mark, a NUL in the middle of the text.
+        const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
         return {
-          size: answer?.size ?? Buffer.byteLength(content),
-          read: async (buffer: Buffer) => buffer.write(content, 0, 'utf8'),
+          size: answer?.size ?? bytes.length,
+          read: async (buffer: Buffer) => bytes.copy(buffer, 0, 0, Math.min(bytes.length, buffer.length)),
           close: async () => undefined,
         };
       },
@@ -349,6 +361,40 @@ describe('the audiobook read step (#405)', () => {
     });
   });
 
+  it('goes on with the next book when one book fails, and says so with its id (#405 review)', async () => {
+    const twoBooks = () => {
+      const first = book({ audio: [{ name: '01 - One.mp3', details: details() }] });
+      const second = book({ audio: [{ name: '02 - Two.mp3', details: details() }] });
+      second.book.bookId = 'book-2';
+      return { first, second };
+    };
+    const generic = twoBooks();
+    const plain = harness({
+      books: [generic.first.book, generic.second.book],
+      stored: new Map([...generic.first.stored, ...generic.second.stored]),
+      sidecars: new Map([...generic.first.sidecars, ...generic.second.sidecars]),
+      failBooks: new Map([['book-1', new Error('a damaged value reached the store')]]),
+    });
+    const summary = await plain.reader.readRootFolder('root-1', ROOT, SIGNAL);
+    // One odd book ends nothing: the report is the book's id and a static
+    // code, and the run goes on with the next book.
+    expect(plain.warns).toContainEqual({ bookId: 'book-1', code: 'book_read_failed' });
+    expect(plain.applied.map(({ bookId }) => bookId)).toEqual(['book-2']);
+    expect(summary).toMatchObject({ books: 2, booksUpdated: 1 });
+
+    // A failure that is a file error is reported with its static code.
+    const media = twoBooks();
+    const fileError = harness({
+      books: [media.first.book, media.second.book],
+      stored: new Map([...media.first.stored, ...media.second.stored]),
+      sidecars: new Map([...media.first.sidecars, ...media.second.sidecars]),
+      failBooks: new Map([['book-1', new MediaFileError('file_not_readable')]]),
+    });
+    await fileError.reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(fileError.warns).toContainEqual({ bookId: 'book-1', code: 'file_not_readable' });
+    expect(fileError.applied.map(({ bookId }) => bookId)).toEqual(['book-2']);
+  });
+
   it('leaves a sidecar that is too large unread, and says so', async () => {
     const { reader, applied, warns } = run(
       book({
@@ -368,6 +414,62 @@ describe('the audiobook read step (#405)', () => {
     // The sidecar is no sidecar: the folder name stands in for the title.
     expect(applied[0]?.metadata.title).toBe('Book');
     expect(warns).toContainEqual(expect.objectContaining({ size: MAX_SIDECAR_BYTES + 1 }));
+  });
+
+  it('decodes a UTF-16 sidecar by its byte order mark, and drops zero characters (#405 review)', async () => {
+    const fixture = book({
+      audio: [{ name: '01 - One.mp3', details: details() }],
+      sidecars: { 'desc.txt': 'the open map replaces this placeholder' },
+    });
+    const { reader, applied } = harness({
+      books: [fixture.book],
+      stored: fixture.stored,
+      sidecars: fixture.sidecars,
+      open: new Map([
+        [
+          // A UTF-16LE desc.txt, its byte order mark and a NUL and all: a
+          // tool wrote it, and the parsers used to see damage and the
+          // store a byte sequence it rejects.
+          `${ROOT}/Book/desc.txt`,
+          { content: Buffer.from('\uFEFFA UTF-16 tale\u0000', 'utf16le') },
+        ],
+      ]),
+    });
+    const summary = await reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(summary).toMatchObject({ books: 1, booksUpdated: 1 });
+    expect(applied[0]?.metadata.description).toBe('A UTF-16 tale');
+
+    // A NUL in an ordinary UTF-8 sidecar comes off the same way.
+    const nul = book({
+      audio: [{ name: '01 - One.mp3', details: details() }],
+      sidecars: { 'desc.txt': 'A\u0000B tale' },
+    });
+    const stripped = harness({ books: [nul.book], stored: nul.stored, sidecars: nul.sidecars });
+    await stripped.reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(stripped.applied[0]?.metadata.description).toBe('AB tale');
+  });
+
+  it('decodes a UTF-8 sidecar whose byte order mark would lose it (#405 review)', async () => {
+    // Tools write some sidecars with a UTF-8 byte order mark: it is no
+    // text, and a metadata.json that carried one used to reach JSON.parse
+    // as damage and lose the whole sidecar.
+    const fixture = book({
+      audio: [{ name: '01 - One.mp3', details: details() }],
+      sidecars: { 'metadata.json': 'placeholder' },
+    });
+    const { reader, applied } = harness({
+      books: [fixture.book],
+      stored: fixture.stored,
+      sidecars: fixture.sidecars,
+      open: new Map([
+        [
+          `${ROOT}/Book/metadata.json`,
+          { content: Buffer.from('\uFEFF{"title": "BOM Title"}', 'utf8') },
+        ],
+      ]),
+    });
+    await reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(applied[0]?.metadata.title).toBe('BOM Title');
   });
 
   it('sums the files\' lengths, and leaves the book\'s unestablished when one is unknown', async () => {
@@ -390,6 +492,20 @@ describe('the audiobook read step (#405)', () => {
     );
     await half.reader.readRootFolder('root-1', ROOT, SIGNAL);
     expect(half.applied[0]?.durationMs).toBeNull();
+
+    // A book of files that each run near twenty-four days sums past what
+    // the integer column holds: the sum keeps the cap, and the store
+    // answers no 22003 (#405 review).
+    const overflow = run(
+      book({
+        audio: [
+          { name: '01 - One.mp3', details: details({ durationMs: MAX_DURATION_MS }) },
+          { name: '02 - Two.mp3', details: details({ durationMs: MAX_DURATION_MS }) },
+        ],
+      }),
+    );
+    await overflow.reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(overflow.applied[0]?.durationMs).toBe(MAX_DURATION_MS);
   });
 
   it('takes the audio tags from the first file that could be read', async () => {
@@ -427,6 +543,22 @@ describe('the audiobook read step (#405)', () => {
     ]);
   });
 
+  it('falls back to the numbers the file name carries, not the stored row (#405 review)', async () => {
+    // The file was renamed since the last scan: its row still carries the
+    // numbers the old name gave it, and the tags name none — the fallback
+    // reads the path, so the new name's numbers land, not the stale ones
+    // (#405 review).
+    const { reader, applied } = run(
+      book({ audio: [{ name: 'CD2/05 - Five.mp3', details: details() }] }),
+    );
+    await reader.readRootFolder('root-1', ROOT, SIGNAL);
+    // The fixture's row carries trackNumber 1 and no disc — what an
+    // earlier scan of the file's old name wrote.
+    expect(applied[0]?.files).toEqual([
+      { libraryFileId: 'lf0', discNumber: 2, trackNumber: 5, playOrder: 1 },
+    ]);
+  });
+
   it('applies the same values twice for an unchanged library', async () => {
     // The first run probes and applies; the details are then stored, and
     // the second run finds them and must apply the very same values — the
@@ -449,22 +581,26 @@ describe('the audiobook read step (#405)', () => {
         },
       },
       details: {
-        file: async (id) => {
-          const file = fixture.book.files.find(({ libraryFileId }) => libraryFileId === id);
-          if (file === undefined) return null;
-          return {
-            file: {
-              id,
-              rootPath: ROOT,
-              path: file.path,
-              size: 1000,
-              modifiedAt: new Date(1_700_000_000_000),
-              inode: '1',
-              device: '1',
-            },
-            // What the read stored stands in for the next run's cache.
-            stored: fixture.stored.get(id) ?? null,
-          };
+        files: async (ids) => {
+          const found = new Map<string, { file: FileToRead; stored: ProbeResult | null }>();
+          for (const id of ids) {
+            const file = fixture.book.files.find(({ libraryFileId }) => libraryFileId === id);
+            if (file === undefined) continue;
+            found.set(id, {
+              file: {
+                id,
+                rootPath: ROOT,
+                path: file.path,
+                size: 1000,
+                modifiedAt: new Date(1_700_000_000_000),
+                inode: '1',
+                device: '1',
+              },
+              // What the read stored stands in for the next run's cache.
+              stored: fixture.stored.get(id) ?? null,
+            });
+          }
+          return found;
         },
       },
       reader: {
