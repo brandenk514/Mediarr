@@ -132,10 +132,12 @@ books
 - **Otherwise the title and the author count:** first from that file, then from the EPUB
   or PDF, and then from the names, as `Author/Title (Year)/…` or `Author - Title`.
   For all other formats only the `.opf` file and the names say anything.
-- **Classics often need your choice.** OpenLibrary lists many of them several times.
-  Mediarr tells them apart by the year, and the one inside an EPUB comes before the one
-  in the folder's name. An EPUB often has the year of its own edition, which fits none of
-  them, so the book stays unmatched.
+- **Put the year of a classic in the folder's name**, as in `Pride and Prejudice (1813)`.
+  OpenLibrary lists many classics several times, and Mediarr tells them apart by the year.
+  The year in an `.opf` file comes first, then the folder's, then the one inside an EPUB,
+  which is often only the year of that edition. When several entries have the same year,
+  Mediarr takes the one with the most editions. A classic still waits for your choice when
+  the year fits none of the entries.
 
 Audiobooks and podcasts have no pages in Mediarr yet.
 
