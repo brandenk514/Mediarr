@@ -7,7 +7,7 @@ and tells you what is missing and what is worth upgrading.
 ## What you need
 
 - A **media folder** with your movies
-  ([getting started](/getting-started)).
+  ([folders and file names](/media-folders#movies)).
 - **`TMDB_API_KEY`** for metadata (search, movie details). Without it,
   metadata routes answer `provider_not_configured` — everything else keeps
   working.
@@ -107,7 +107,7 @@ year. A file that fits more than one title is never guessed: it waits under
 | `/movies/:id` | Movie in a pop-up: playing, description, cast; Manage tab with quality profile, match, files, release search and grabs |
 | `/settings/movies` | Quality profiles and file names |
 
-Reads are available to any signed-in user; imports, refresh, regrade,
+Reads are available to any signed-in user; refresh, regrade,
 grabs, naming, identify, removal, monitored toggles, and profile assignment are
 **admin-only** (the movie settings tab and the Manage tab — module settings
 follow the [settings architecture](/architecture#settings-architecture)).
@@ -115,5 +115,6 @@ follow the [settings architecture](/architecture#settings-architecture)).
 ## Limits worth knowing
 
 - Files already in your library are never renamed.
-- TMDB only; import attributes from library metadata and filenames — it
-  does not open movie files.
+- TMDB only.
+- The quality of a file comes from its name, such as `1080p BluRay`. Without both a
+  resolution and a source in the name, the file has no quality.

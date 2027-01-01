@@ -49,23 +49,11 @@ backup, and rolling back needs nothing done to it.
 
 ## From Plex or Jellyfin to media folders
 
-Mediarr finds and plays the files in your media folders itself. It no longer connects
-to Plex or Jellyfin, which can keep running next to it on the same files. If you
-switched to media folders in version 0.11, there is nothing to do. Otherwise, your
-titles keep their matches, monitoring, quality profiles, requests and history, and an
-admin matches them to the files once:
-
-1. **Mount the folders** that Plex or Jellyfin reads into the Mediarr server
-   ([deployment](/operations/deployment)). They may have another path there.
-2. Add them under **Settings → Infrastructure → Media folders**, one or more for
-   each media type, and wait until they have been scanned.
-3. Press **Check my library** at the top of that page. It changes nothing, and shows
-   for each media type how many files it found, which titles have none, and where the
-   folders are now. When a whole folder is missing, it is usually not mounted.
-4. Press **Match my library**. This cannot be undone, so take a backup first.
-5. Go through the result. Automatic searches are paused from the upgrade until you
-   press **Start searches**. Then Mediarr looks for the monitored titles that have
-   no file.
+Version 0.11.0-beta.3 is the last one that can take its library from Plex or Jellyfin.
+If you switched to media folders in version 0.11, there is nothing to match. Otherwise, your
+titles stay, and an admin matches them to the files in your media folders once, after
+the update. Automatic searches are paused until then. The steps are in
+[moving from Plex or Jellyfin](/moving-from-plex-or-jellyfin#mediarr-was-connected-to-plex-or-jellyfin).
 
 ::: warning This upgrade deletes the connection
 The addresses and credentials of your Plex and Jellyfin servers are deleted from the
