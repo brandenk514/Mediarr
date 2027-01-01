@@ -47,7 +47,7 @@ import { createTmdbTransport } from '@mediarr/tmdb';
 import { ConfigValidationError, loadConfig } from './config.js';
 import { createApiTrafficMetrics } from './lib/api-traffic.js';
 import { createLogger } from './lib/logger.js';
-import { createRedisClient } from './lib/redis.js';
+import { createRedisClient, createRequestRedisClient } from './lib/redis.js';
 import { createRedisSessionStore } from './auth/sessions.js';
 import {
   bootstrapAdminUser,
@@ -991,7 +991,8 @@ async function main(): Promise<void> {
   };
   await registry.startup(moduleCtx);
 
-  const store = createRedisSessionStore(redis);
+  const requestRedis = createRequestRedisClient(config.redisUrl);
+  const store = createRedisSessionStore(requestRedis);
   const startedAt = Date.now();
   const conversions = createConversions({
     folder: createConversionFolder(config.conversionDir, logger),
@@ -1006,7 +1007,7 @@ async function main(): Promise<void> {
   const apiTraffic = createApiTrafficMetrics();
   const app = createApp({
     db,
-    redis,
+    redis: requestRedis,
     store,
     config,
     logger,
@@ -1082,6 +1083,8 @@ async function main(): Promise<void> {
     await Promise.all([fileReading.close(), libraryIdentify.close(), audiobookScans.close()]);
     await artwork.close();
     await queue.close();
+    // Without Redis this one fails; the other one waits for it.
+    await requestRedis.quit().catch(() => undefined);
     await redis.quit();
     await db.$client.end();
     process.exit(0);

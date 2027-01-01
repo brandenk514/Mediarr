@@ -354,16 +354,34 @@ describe('the next episode', () => {
 });
 
 describe('a check that gets no answer', () => {
-  it('stops the stream', async () => {
+  it.each<[string, SessionStore['get']]>([
+    ['hangs', () => new Promise(() => undefined)],
+    ['fails', async () => Promise.reject(new Error('Command timed out'))],
+  ])('stops the stream when it %s for too long', async (_name, get) => {
     await truncate(film, LARGE);
     const { cookie } = await signIn();
     const res = await paused((await start(cookie)).streamUrl, cookie);
-    // As without Redis: the client waits for it to come back.
-    store.get = () => new Promise(() => undefined);
+    store.get = get;
     // Reading on before it was stopped would get the whole film.
     await new Promise((resolve) => setTimeout(resolve, 600));
     await closes(res);
     expect(res.complete).toBe(false);
+  });
+});
+
+describe('a check that gets no answer for a moment', () => {
+  it('leaves the stream alone', async () => {
+    await truncate(film, LARGE);
+    const { cookie } = await signIn();
+    const res = await paused((await start(cookie)).streamUrl, cookie);
+    const { get } = store;
+    const refused = vi.fn<SessionStore['get']>().mockRejectedValue(new Error('Command timed out'));
+    store.get = refused;
+    await vi.waitFor(() => expect(refused).toHaveBeenCalledTimes(2));
+    store.get = get;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(await isOpen()).toBe(true);
+    res.destroy();
   });
 });
 
