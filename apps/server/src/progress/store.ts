@@ -17,6 +17,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { audiobookHasFile, isListeningTo } from '@mediarr/module-audiobooks';
 import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile } from '@mediarr/module-music';
@@ -45,7 +46,7 @@ import {
 
 const { titleProgress, titleNotInterested, users, libraryFileDetails } = schema;
 const { tvSeries, tvSeasons, tvEpisodes, movies, musicAlbums, bookBooks, bookEditions } = schema;
-const { audiobooks, audiobookFiles, libraryFiles, listeningSessions } = schema;
+const { audiobooks, listeningSessions } = schema;
 
 /** The column of `title_progress` that each type of title is in. */
 const PROGRESS_COLUMN = {
@@ -107,7 +108,7 @@ export type ProgressChange =
 export type RememberChange = (change: ProgressChange) => Promise<void>;
 
 export interface ContinueEntry {
-  title: { type: 'series' | 'movie' | 'book'; id: string };
+  title: { type: 'series' | 'movie' | 'book' | 'audiobook'; id: string };
   episode: ProgressEpisodeDto | null;
   /** Null for the next episode of a series, when it was never played. */
   state: ProgressState | null;
@@ -209,6 +210,7 @@ const STATE = {
   durationMs: titleProgress.durationMs,
   place: titleProgress.place,
   fraction: titleProgress.fraction,
+  isEnded: titleProgress.isEnded,
   playedAt: titleProgress.playedAt,
   recordedAt: titleProgress.recordedAt,
 };
@@ -246,23 +248,6 @@ function bookHasFile(db: Reader): SQL {
       .select({ id: bookEditions.id })
       .from(bookEditions)
       .where(and(eq(bookEditions.bookId, bookBooks.id), editionHasFile())),
-  );
-}
-
-/** One of its audio files is there; covers and the like do not count. */
-function audiobookHasFile(db: Reader): SQL {
-  return exists(
-    db
-      .select({ id: audiobookFiles.id })
-      .from(audiobookFiles)
-      .innerJoin(libraryFiles, eq(libraryFiles.id, audiobookFiles.libraryFileId))
-      .where(
-        and(
-          eq(audiobookFiles.bookId, audiobooks.id),
-          eq(audiobookFiles.role, 'audio'),
-          isNull(libraryFiles.goneAt),
-        ),
-      ),
   );
 }
 
@@ -305,7 +290,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       movie: [movies, movieHasFile()] as const,
       album: [musicAlbums, albumHasFile(db)] as const,
       book: [bookBooks, bookHasFile(db)] as const,
-      audiobook: [audiobooks, audiobookHasFile(db)] as const,
+      audiobook: [audiobooks, audiobookHasFile()] as const,
     }[type];
     const [row] = await reader
       .select({ hasFile: sql<boolean>`${hasFile}` })
@@ -381,6 +366,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
             durationMs: sql`excluded.duration_ms`,
             place: sql`excluded.place`,
             fraction: sql`excluded.fraction`,
+            isEnded: sql`excluded.is_ended`,
             playedAt: sql`excluded.played_at`,
             recordedAt: sql`excluded.recorded_at`,
           },
@@ -821,6 +807,39 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     }));
   }
 
+  async function startedAudiobooks(userId: string): Promise<ContinueEntry[]> {
+    const rows = await db
+      .select({ id: audiobooks.id, state: STATE })
+      .from(titleProgress)
+      .innerJoin(audiobooks, eq(audiobooks.id, titleProgress.audiobookId))
+      .where(
+        and(
+          eq(titleProgress.userId, userId),
+          isListeningTo(),
+          audiobookHasFile(),
+          notExists(
+            db
+              .select({ id: titleNotInterested.id })
+              .from(titleNotInterested)
+              .where(
+                and(
+                  eq(titleNotInterested.userId, userId),
+                  eq(titleNotInterested.audiobookId, audiobooks.id),
+                ),
+              ),
+          ),
+        ),
+      );
+    return rows.map(({ id, state }) => ({
+      title: { type: 'audiobook', id },
+      episode: null,
+      state,
+      // As in `playable`: there is no player yet (#418).
+      canPlay: false,
+      at: state.recordedAt,
+    }));
+  }
+
   async function startedBooks(userId: string): Promise<ContinueEntry[]> {
     const rows = await db
       .select({
@@ -1056,6 +1075,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         types.has('series') ? seriesToContinue(userId) : [],
         types.has('movie') ? startedMovies(userId) : [],
         types.has('book') ? startedBooks(userId) : [],
+        types.has('audiobook') ? startedAudiobooks(userId) : [],
       ]);
       return entries.flat().sort(latestFirst);
     },
