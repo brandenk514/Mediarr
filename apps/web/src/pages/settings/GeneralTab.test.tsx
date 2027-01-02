@@ -276,7 +276,9 @@ describe('the limits on converting videos (#609)', () => {
       hardware: 'nvidia',
     });
     vi.mocked(api.conversionHardware).mockResolvedValue({
-      lastFallback: { at: '2027-01-01T12:00:00.000Z', reason: 'busy', count: 3 },
+      lastFallback: {
+        ...{ at: '2027-01-01T12:00:00.000Z', hardware: 'nvidia', reason: 'busy', count: 3 },
+      },
     });
     vi.mocked(api.testConversionHardware)
       .mockResolvedValueOnce({ ok: false, reason: 'no_video_capability' })
@@ -290,6 +292,11 @@ describe('the limits on converting videos (#609)', () => {
     expect(await screen.findByText(/not its video part/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Test the card' }));
     expect(await screen.findByText(/at 14\.3 times.* at 3 times/)).toBeInTheDocument();
+    vi.mocked(api.testConversionHardware).mockResolvedValueOnce({ ok: false, reason: 'no_access' });
+    await user.selectOptions(screen.getByLabelText('Graphics card'), 'vaapi');
+    await user.click(screen.getByRole('button', { name: 'Test the card' }));
+    expect(await screen.findByText(/has \/dev\/dri/)).toBeInTheDocument();
+    expect(vi.mocked(api.testConversionHardware).mock.lastCall![0]).toEqual({ hardware: 'vaapi' });
     await user.selectOptions(screen.getByLabelText('Graphics card'), 'none');
     expect(screen.queryByRole('button', { name: 'Test the card' })).toBeNull();
   });

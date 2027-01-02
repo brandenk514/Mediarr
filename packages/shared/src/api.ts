@@ -4996,8 +4996,11 @@ export const PLAYBACK_PREFERENCES = z.object({
 });
 export type PlaybackPreferences = z.infer<typeof PLAYBACK_PREFERENCES>;
 
-/** What converts pictures (issue #610): the processor alone, or a graphics card. */
-export const CONVERSION_HARDWARE = z.enum(['none', 'nvidia']);
+/**
+ * What converts pictures (issues #610 and #627): the processor alone, or a graphics
+ * card. `vaapi` is for AMD and older Intel chips, `quick_sync` for newer Intel ones.
+ */
+export const CONVERSION_HARDWARE = z.enum(['none', 'nvidia', 'quick_sync', 'vaapi']);
 export type ConversionHardware = z.infer<typeof CONVERSION_HARDWARE>;
 
 /** GET and PUT /playback/settings, for admins: limits on converting (issue #609). */
@@ -5017,8 +5020,12 @@ export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
 
 /** Why a graphics card did not convert something. */
 export const HARDWARE_FAILURE = z.enum([
-  /** The server sees no driver: none on the host, or not handed to the container. */
+  /** The server sees no card: no driver on the host, or not handed to the container. */
   'no_access',
+  /** It sees the card, but its user may not open it. */
+  'no_permission',
+  /** No driver in the container is for this card. */
+  'no_driver',
   /** The container got the driver without its video part. */
   'no_video_capability',
   'driver_too_old',
@@ -5044,7 +5051,12 @@ export type HardwareTestResult =
 /** GET /playback/hardware, for admins. */
 export interface HardwareStatusDto {
   /** When the processor last had to stand in for the card, since the server started. */
-  lastFallback: { at: string; reason: HardwareFailure; count: number } | null;
+  lastFallback: {
+    at: string;
+    hardware: ConversionHardware;
+    reason: HardwareFailure;
+    count: number;
+  } | null;
 }
 
 /**
