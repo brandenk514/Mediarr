@@ -145,7 +145,7 @@ export interface AudiobookBookForReading {
 
 /**
  * What the read step (#405) wants written for one book. Every value the
- * fold does not carry keeps what is stored.
+ * fold does not carry keeps what is stored, except for the playtime.
  */
 export interface AudiobookMetadataUpdate {
   bookId: string;
@@ -153,7 +153,7 @@ export interface AudiobookMetadataUpdate {
   metadata: AudiobookMetadata;
   /** The book's chapters; null keeps what is stored. */
   chapters: AudiobookChapterSet | null;
-  /** The book's total playtime; null keeps what is stored. */
+  /** The book's total playtime; null when not every file says one, which clears it (#417). */
   durationMs: number | null;
   /** The audio files' refined disc, track and play order (#405). */
   files: Array<{
@@ -562,10 +562,12 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
       nextFreeOrder =
         book.files.reduce((max, { playOrder: order }) => Math.max(max, order ?? 0), 0) + 1;
     }
+    let hasNewAudio = false;
     for (const file of group.files) {
       const libraryFileId = rowByPath.get(file.path);
       if (libraryFileId === undefined) continue;
       const existingFile = fileRowByFile.get(libraryFileId);
+      if (file.role === 'audio' && existingFile?.bookId !== bookId) hasNewAudio = true;
       if (existingFile === undefined) {
         let playOrder = file.playOrder;
         if (nextFreeOrder !== null && file.role === 'audio') {
@@ -600,6 +602,11 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         await tx.update(audiobookFiles).set(patch).where(eq(audiobookFiles.id, existingFile.id));
         summary.filesUpdated += 1;
       }
+    }
+    // The length is that of the files from before, until the read step adds
+    // them up again (#417).
+    if (hasNewAudio && current !== undefined && current.durationMs !== null) {
+      await tx.update(audiobooks).set({ durationMs: null }).where(eq(audiobooks.id, bookId));
     }
     return bookId;
   }
@@ -867,7 +874,9 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
         ) {
           patch.abridged = metadata.abridged;
         }
-        if (update.durationMs !== null && book.durationMs !== update.durationMs) {
+        // Also null: a length from before some files came would end the book
+        // too early for its listeners, and move their bookmarks (#417).
+        if (book.durationMs !== update.durationMs) {
           patch.durationMs = update.durationMs;
         }
         // A list only lands when the fold carries one (#404's rule for the

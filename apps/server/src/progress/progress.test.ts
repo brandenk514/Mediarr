@@ -9,6 +9,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { replaceSeriesTmdbId } from '@mediarr/module-tv';
 import type {
+  ListeningBookmarkDto,
+  ListeningBookmarksDto,
+  ListeningSessionsDto,
   ProgressContinueDto,
   ProgressLookupDto,
   ProgressSeriesDto,
@@ -19,9 +22,11 @@ import { requireAuth } from '../auth/middleware.js';
 import type { SessionStore } from '../auth/sessions.js';
 import { RedisTimeoutError } from '../lib/redis.js';
 import { openTestDatabase } from '../library-scan/test-stores.js';
+import { createAudiobookScanStore } from '../audiobooks-scan/store.js';
 import { createTitleStore } from '../titles/store.js';
 import { createUserStore } from '../users/store.js';
 import { progressRoutes } from './routes.js';
+import { createListeningStore } from './listening-store.js';
 import { createProgressService } from './service.js';
 import { createProgressStore } from './store.js';
 
@@ -38,6 +43,7 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
   let ben: string;
   let hidden: string[];
   let closed: RootFolderModule[];
+  let playedFrom: number | null;
   let undos: Map<string, string>;
   /** Redis does not answer when something is to be deleted. */
   let isRedisAway: boolean;
@@ -66,6 +72,8 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       progressRoutes(
         createProgressService({
           store: createProgressStore(db),
+          listening: createListeningStore(db),
+          audiobookPlayedFrom: async () => playedFrom,
           titles: createTitleStore(db),
           undos: keys,
           visibility: { getHidden: async () => hidden },
@@ -86,6 +94,7 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
   beforeEach(async () => {
     hidden = [];
     closed = [];
+    playedFrom = null;
     undos = new Map();
     isRedisAway = false;
     await db.delete(schema.users);
@@ -93,6 +102,7 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     await db.delete(schema.movies);
     await db.delete(schema.musicArtists);
     await db.delete(schema.bookAuthors);
+    await db.delete(schema.audiobooks);
     await db.delete(schema.rootFolders);
     const users = await db
       .insert(schema.users)
@@ -808,6 +818,337 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
         expect(await titleOf(anna, ...video)).toMatchObject({ notInterested: false });
       }
       expect(await toContinue(anna)).toEqual(['Show 1x1', 'Film']);
+    });
+  });
+
+  describe('audiobooks (#417)', () => {
+    const SECOND = 1000;
+
+    async function addAudiobook(title = 'Emma', durationMs: number | null = HOUR) {
+      const [book] = await db.insert(schema.audiobooks).values({ title, durationMs }).returning();
+      const libraryFileId = await addLibraryFile();
+      await db
+        .insert(schema.audiobookFiles)
+        .values({ bookId: book!.id, libraryFileId, role: 'audio', playOrder: 1 });
+      return book!.id;
+    }
+
+    const listen = (user: string, id: string, positionMs: number, more: object = {}) =>
+      call<{ applied: boolean; state: ProgressTitleDto }>(user, 'POST', '', {
+        ...{ title: { type: 'audiobook', id }, positionMs, recordedAt: ago(0), ...more },
+      });
+    const sessionsOf = async (user: string, query = '') =>
+      (await call<ListeningSessionsDto>(user, 'GET', `/sessions${query}`)).body;
+    const bookmark = (user: string, id: string, positionMs: number, note?: string | null) =>
+      call<ListeningBookmarkDto>(user, 'POST', '/bookmarks', {
+        ...{ title: { type: 'audiobook', id }, positionMs, note },
+      });
+    const bookmarksOf = async (user: string, id: string) =>
+      (await call<ListeningBookmarksDto>(user, 'GET', `/audiobook/${id}/bookmarks`)).body.bookmarks;
+
+    it('remembers where each user stopped, and ignores late updates', async () => {
+      const book = await addAudiobook();
+      await listen(anna, book, HOUR * 0.95, { recordedAt: ago(10) });
+      expect(await titleOf(anna, 'audiobook', book)).toEqual({
+        ...{ positionMs: HOUR * 0.95, durationMs: HOUR, place: null, progress: 0.95 },
+        ...{ played: false, notInterested: false, hasFile: true },
+      });
+      expect((await listen(anna, book, 5, { recordedAt: ago(20) })).body).toMatchObject({
+        ...{ applied: false, state: { positionMs: HOUR * 0.95 } },
+      });
+      expect(await titleOf(ben, 'audiobook', book)).toMatchObject({ positionMs: null });
+      const { body } = await call<ProgressLookupDto>(
+        ...([anna, 'GET', `/lookup?titles=audiobook:${book}`] as const),
+      );
+      expect(body.titles).toMatchObject([{ type: 'audiobook', progress: 0.95, canPlay: false }]);
+    });
+
+    it('is played in the last 10 seconds, or from the percentage of the admin', async () => {
+      const book = await addAudiobook();
+      const at = async (positionMs: number, seconds: number) =>
+        (await listen(anna, book, positionMs, { recordedAt: ago(seconds) })).body.state.played;
+      expect(await at(HOUR - 11 * SECOND, 9)).toBe(false);
+      expect(await at(HOUR - 10 * SECOND, 8)).toBe(true);
+      const other = await addAudiobook('Persuasion');
+      playedFrom = 80;
+      expect((await listen(anna, other, HOUR * 0.79, { recordedAt: ago(5) })).body.state.played).toBe(
+        false,
+      );
+      expect((await listen(anna, other, HOUR * 0.8)).body.state.played).toBe(true);
+    });
+
+    it('goes by the length of the whole book, not by what the player says', async () => {
+      const book = await addAudiobook();
+      const inFile = await listen(anna, book, HOUR / 2, { durationMs: HOUR / 2, recordedAt: ago(5) });
+      expect(inFile.body.state).toMatchObject({ played: false, progress: 0.5 });
+      expect((await listen(anna, book, HOUR * 5)).body.state).toMatchObject({
+        ...{ played: true, positionMs: null },
+      });
+    });
+
+    it('does not end a book whose length is unknown, whatever the player says', async () => {
+      const book = await addAudiobook('Unread', null);
+      // Perhaps the length of its first file only.
+      const at = async (positionMs: number, seconds: number) =>
+        (await listen(anna, book, positionMs, { durationMs: 60_000, recordedAt: ago(seconds) })).body
+          .state;
+      expect(await at(30_000, 9)).toMatchObject({ played: false, progress: 0.5 });
+      expect(await at(59_000, 8)).toMatchObject({ played: false, positionMs: 59_000 });
+      expect(await at(HOUR, 7)).toMatchObject({
+        ...{ played: false, positionMs: HOUR, durationMs: null, progress: null },
+      });
+    });
+
+    it('keeps the place in a book that a percentage has ended', async () => {
+      const book = await addAudiobook();
+      playedFrom = 80;
+      await listen(anna, book, HOUR * 0.85, { recordedAt: ago(9) });
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({
+        ...{ played: true, positionMs: HOUR * 0.85, progress: 0.85 },
+      });
+      await listen(anna, book, HOUR - 5 * SECOND, { recordedAt: ago(5) });
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({ played: true, positionMs: null });
+    });
+
+    it('can be marked, flagged and started over, each with Undo', async () => {
+      const book = await addAudiobook();
+      const title = { type: 'audiobook', id: book };
+      await listen(anna, book, HOUR / 2, { recordedAt: ago(10) });
+      const marked = await mark(anna, title);
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({ played: true, positionMs: null });
+      const flagged = await notInterested(anna, 'audiobook', book);
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({ notInterested: true });
+      expect(await undo(anna, flagged)).toBe(204);
+      expect(await undo(anna, marked)).toBe(204);
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({
+        ...{ played: false, notInterested: false, positionMs: HOUR / 2 },
+      });
+
+      const reset = await call<{ undoId: string }>(anna, 'POST', '/reset', { title });
+      expect(reset.status).toBe(200);
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({ played: false, positionMs: null });
+      // From a phone that was offline when it was started over.
+      expect((await listen(anna, book, HOUR / 3, { recordedAt: ago(5) })).body.applied).toBe(false);
+      expect(await undo(anna, reset.body.undoId)).toBe(204);
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({ positionMs: HOUR / 2 });
+    });
+
+    it('needs an audio file to be marked as played', async () => {
+      const book = await addAudiobook();
+      await db.update(schema.audiobookFiles).set({ role: 'cover' });
+      const played = { title: { type: 'audiobook', id: book }, played: true };
+      expect(await call(anna, 'POST', '/played', played)).toMatchObject({
+        ...{ status: 409, body: { error: 'no_file' } },
+      });
+    });
+
+    it('keeps one session while it goes on, also when its updates arrive out of order', async () => {
+      const book = await addAudiobook();
+      const session = (listenedMs: number) => ({
+        session: {
+          ...{ id: randomUUID(), startedAt: ago(100) },
+          ...{ startPositionMs: 0, listenedMs, deviceName: ' Phone ' },
+        },
+      });
+      const first = session(20 * SECOND);
+      const { startedAt, id } = first.session;
+      const update = (listenedMs: number) => ({
+        session: { ...first.session, listenedMs },
+      });
+      await listen(anna, book, 40 * SECOND, { ...update(40 * SECOND), recordedAt: ago(60) });
+      await listen(anna, book, 20 * SECOND, { ...first, recordedAt: ago(80) });
+      await listen(anna, book, 90 * SECOND, { ...update(90 * SECOND), recordedAt: ago(10) });
+      const { sessions, total } = await sessionsOf(anna);
+      expect(total).toBe(1);
+      expect(sessions).toMatchObject([
+        {
+          ...{ id, startedAt, title: { type: 'audiobook', id: book, name: 'Emma' } },
+          ...{ startPositionMs: 0, positionMs: 90 * SECOND, listenedMs: 90 * SECOND },
+          deviceName: 'Phone',
+        },
+      ]);
+      // An older one of another device is kept, without moving the position back.
+      const offline = { ...session(5 * SECOND), recordedAt: ago(50) };
+      expect((await listen(anna, book, 7 * SECOND, offline)).body.applied).toBe(false);
+      expect((await sessionsOf(anna)).sessions.map((one) => one.positionMs)).toEqual([
+        ...[90 * SECOND, 7 * SECOND],
+      ]);
+      expect((await sessionsOf(anna, '?limit=1&offset=1')).sessions).toHaveLength(1);
+      expect(await sessionsOf(anna, `?type=audiobook&id=${randomUUID()}`)).toEqual({
+        ...{ sessions: [], total: 0 },
+      });
+    });
+
+    it('believes no more listening than time has passed, nor a place outside the book', async () => {
+      const book = await addAudiobook();
+      const session = { id: randomUUID(), startPositionMs: HOUR * 3, listenedMs: HOUR * 9 };
+      await listen(anna, book, HOUR * 4, {
+        ...{ session: { ...session, startedAt: ago(70) }, recordedAt: ago(10) },
+      });
+      const [kept] = (await sessionsOf(anna)).sessions;
+      expect(kept).toMatchObject({ startPositionMs: HOUR, positionMs: HOUR });
+      expect(Math.abs(kept!.listenedMs - 60 * SECOND)).toBeLessThan(50);
+    });
+
+    it('counts the time of a device whose clock is ahead', async () => {
+      const book = await addAudiobook();
+      const session = { id: randomUUID(), startPositionMs: 0, listenedMs: 30 * SECOND };
+      await listen(anna, book, 30 * SECOND, {
+        ...{ session: { ...session, startedAt: ago(-3540) }, recordedAt: ago(-3600) },
+      });
+      const [kept] = (await sessionsOf(anna)).sessions;
+      expect(kept!.listenedMs).toBe(30 * SECOND);
+      expect(Date.parse(kept!.updatedAt)).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('counts all of a session that such a device sends late', async () => {
+      const book = await addAudiobook();
+      const session = { id: randomUUID(), startPositionMs: 0, startedAt: ago(-1740) };
+      // Recorded from 31 minutes to 1 minute ago, by a clock that is an hour ahead.
+      for (const listenedMs of [10 * SECOND, 900 * SECOND, 1800 * SECOND]) {
+        await listen(anna, book, listenedMs, {
+          ...{ session: { ...session, listenedMs }, recordedAt: ago(-1740 - listenedMs / SECOND) },
+        });
+      }
+      const [kept] = (await sessionsOf(anna)).sessions;
+      expect(kept).toMatchObject({ positionMs: 1800 * SECOND });
+      // The time between two readings of the clock is lost.
+      expect(Math.abs(kept!.listenedMs - 1800 * SECOND)).toBeLessThan(SECOND);
+    });
+
+    it('has bookmarks, one per place', async () => {
+      const book = await addAudiobook();
+      const late = (await bookmark(anna, book, 9000, 'Mr Knightley')).body;
+      const early = (await bookmark(anna, book, 4000)).body;
+      expect(early).toMatchObject({ positionMs: 4000, note: null });
+      // Sent twice: the same one, and its note stays.
+      expect((await bookmark(anna, book, 9000)).body).toEqual(late);
+      expect((await bookmark(anna, book, HOUR * 2, '  ')).body).toMatchObject({
+        ...{ positionMs: HOUR, note: null },
+      });
+      expect((await bookmarksOf(anna, book)).map((one) => one.positionMs)).toEqual([4000, 9000, HOUR]);
+      const edited = await call(anna, 'PATCH', `/bookmarks/${early.id}`, { note: 'Box Hill' });
+      expect(edited).toMatchObject({ status: 200, body: { id: early.id, note: 'Box Hill' } });
+      expect((await call(anna, 'DELETE', `/bookmarks/${late.id}`)).status).toBe(204);
+      expect((await call(anna, 'DELETE', `/bookmarks/${late.id}`)).status).toBe(404);
+      expect((await bookmarksOf(anna, book)).map((one) => one.note)).toEqual(['Box Hill', null]);
+    });
+
+    it('shows nobody the bookmarks and sessions of someone else, admins included', async () => {
+      const book = await addAudiobook();
+      const { id } = (await bookmark(anna, book, 4000, 'mine')).body;
+      const session = { id: randomUUID(), startedAt: ago(60), startPositionMs: 0, listenedMs: 5000 };
+      await listen(anna, book, 5000, { session });
+      expect(await bookmarksOf(ben, book)).toEqual([]);
+      expect(await sessionsOf(ben)).toEqual({ sessions: [], total: 0 });
+      expect((await call(ben, 'PATCH', `/bookmarks/${id}`, { note: 'x' })).status).toBe(404);
+      expect((await call(ben, 'DELETE', `/bookmarks/${id}`)).status).toBe(404);
+      expect((await call(ben, 'DELETE', `/sessions/${session.id}`)).status).toBe(404);
+      // The same id, by chance or not, is a session of their own.
+      await listen(ben, book, 9000, { session: { ...session, listenedMs: 9000 } });
+      expect((await sessionsOf(anna)).sessions).toMatchObject([{ listenedMs: 5000 }]);
+      expect((await call(ben, 'DELETE', `/sessions/${session.id}`)).status).toBe(204);
+      expect(await bookmarksOf(anna, book)).toMatchObject([{ note: 'mine' }]);
+      expect((await sessionsOf(anna)).total).toBe(1);
+    });
+
+    it('refuses what makes no sense, and books that are not there or closed', async () => {
+      const book = await addAudiobook();
+      const session = { id: randomUUID(), startedAt: ago(60), startPositionMs: 0, listenedMs: -1 };
+      expect((await listen(anna, book, 1, { session })).status).toBe(400);
+      expect((await listen(anna, book, -1)).status).toBe(400);
+      expect((await bookmark(anna, book, -1)).status).toBe(400);
+      expect((await bookmark(anna, book, 1, 'a\u0000b')).status).toBe(400);
+      expect((await bookmark(anna, book, 1, 'x'.repeat(501))).status).toBe(400);
+      expect((await call(anna, 'PATCH', `/bookmarks/${randomUUID()}`, {})).status).toBe(400);
+      expect((await call(anna, 'GET', '/sessions?type=audiobook')).status).toBe(400);
+      expect((await call(anna, 'GET', `/movie/${book}/bookmarks`)).status).toBe(400);
+      const { id: kept } = (await bookmark(anna, book, 1, 'kept')).body;
+      const heard = { ...session, listenedMs: SECOND };
+      expect((await listen(anna, book, 1, { session: heard })).status).toBe(200);
+      const nowhere = randomUUID();
+      expect((await listen(anna, nowhere, 1)).status).toBe(404);
+      expect((await bookmark(anna, nowhere, 1)).status).toBe(404);
+      expect((await call(anna, 'GET', `/audiobook/${nowhere}/bookmarks`)).status).toBe(404);
+      closed = ['audiobooks'];
+      expect((await listen(anna, book, 1)).status).toBe(404);
+      expect((await bookmark(anna, book, 1)).status).toBe(404);
+      expect((await call(anna, 'GET', `/audiobook/${book}/bookmarks`)).status).toBe(404);
+      expect(await sessionsOf(anna)).toEqual({ sessions: [], total: 0 });
+      // Nor can what is there already be changed.
+      expect((await call(anna, 'PATCH', `/bookmarks/${kept}`, { note: 'x' })).status).toBe(404);
+      expect((await call(anna, 'DELETE', `/bookmarks/${kept}`)).status).toBe(404);
+      expect((await call(anna, 'DELETE', `/sessions/${session.id}`)).status).toBe(404);
+      closed = [];
+      expect(await bookmarksOf(anna, book)).toMatchObject([{ note: 'kept' }]);
+      expect((await sessionsOf(anna)).total).toBe(1);
+    });
+
+    it('survives a rescan, another folder name and better files', async () => {
+      const [folder] = await db
+        .insert(schema.rootFolders)
+        .values({ moduleId: 'audiobooks', path: '/audiobooks' })
+        .returning();
+      const addFile = (path: string) =>
+        db.insert(schema.libraryFiles).values({
+          ...{ rootFolderId: folder!.id, module: 'audiobooks', path },
+          ...{ size: 1, modifiedAt: LONG_AGO, inode: randomUUID(), device: '1' },
+        });
+      const scan = () =>
+        createAudiobookScanStore(db).scanRootFolder(folder!.id, { subtitleFromFolder: false });
+      await addFile('Jane Austen/Emma/emma.mp3');
+      await scan();
+      const [book] = await db.select().from(schema.audiobooks);
+      const session = { id: randomUUID(), startedAt: ago(60), startPositionMs: 0, listenedMs: 5000 };
+      await listen(anna, book!.id, 5000, { durationMs: HOUR, session });
+      await bookmark(anna, book!.id, 4000, 'here');
+      const everything = async () => [
+        await titleOf(anna, 'audiobook', book!.id),
+        await bookmarksOf(anna, book!.id),
+        await sessionsOf(anna),
+      ];
+      const before = await everything();
+      expect(before[0]).toMatchObject({ positionMs: 5000, hasFile: true });
+
+      await scan();
+      expect(await everything()).toEqual(before);
+      // The library scan keeps the row of a file that moved.
+      await db.update(schema.libraryFiles).set({ path: 'Jane Austen/Emma (1815)/emma.mp3' });
+      await scan();
+      expect(await db.select().from(schema.audiobooks)).toMatchObject([
+        { id: book!.id, path: expect.stringContaining('1815') as string },
+      ]);
+      const renamed = await everything();
+      expect(renamed.slice(0, 2)).toEqual(before.slice(0, 2));
+      await db.update(schema.libraryFiles).set({ goneAt: new Date() });
+      await addFile('Jane Austen/Emma (1815)/emma.m4b');
+      await scan();
+      expect(await db.select().from(schema.audiobooks)).toHaveLength(1);
+      expect(await everything()).toEqual(renamed);
+    });
+
+    it('goes with the user, and with the book', async () => {
+      const count = async () =>
+        Promise.all(
+          [
+            ...[schema.titleProgress, schema.titleNotInterested],
+            ...[schema.titleBookmarks, schema.listeningSessions],
+          ].map((table) => db.$count(table)),
+        );
+      const fill = async (user: string, book: string) => {
+        const session = { id: randomUUID(), startedAt: ago(60), startPositionMs: 0, listenedMs: 9 };
+        await listen(user, book, 5000, { session });
+        await bookmark(user, book, 4000);
+        await notInterested(user, 'audiobook', book);
+      };
+      const book = await addAudiobook();
+      await fill(anna, book);
+      await fill(ben, book);
+      expect(await count()).toEqual([2, 2, 2, 2]);
+      await createUserStore(db).remove(anna);
+      expect(await count()).toEqual([1, 1, 1, 1]);
+      await db.delete(schema.audiobooks);
+      expect(await count()).toEqual([0, 0, 0, 0]);
     });
   });
 

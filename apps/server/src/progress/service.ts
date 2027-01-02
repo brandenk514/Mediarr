@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  HOME_TITLE_KIND,
+  PROGRESS_FLAG_TYPE,
   PROGRESS_TITLE_TYPE,
   type HomeTitleDto,
-  type HomeTitleKind,
+  type ListeningBookmarkDto,
+  type ListeningBookmarkRequest,
+  type ListeningBookmarksDto,
+  type ListeningSessionsDto,
+  type ListeningSessionsQuery,
+  type ListeningTitleType,
   type ProgressContinueDto,
+  type ProgressFlagType,
   type ProgressLookupDto,
   type ProgressLookupTitleDto,
   type ProgressLookupType,
@@ -13,6 +19,7 @@ import {
   type ProgressPlayedRequest,
   type ProgressReportRequest,
   type ProgressReportResponseDto,
+  type ProgressResetRequest,
   type ProgressSeriesDto,
   type ProgressTitleDto,
   type ProgressTitleType,
@@ -24,18 +31,20 @@ import { evenWithoutRedis } from '../lib/redis.js';
 import type { ModuleVisibilityStore } from '../modules/visibility.js';
 import type { ModuleAccess } from '../playback/service.js';
 import type { TitleStore } from '../titles/store.js';
-import { toStateDto } from './rules.js';
+import type { ListeningStore } from './listening-store.js';
+import { audiobookRule, toStateDto } from './rules.js';
 import type { ContinueEntry, ProgressChange, ProgressStore, RememberChange } from './store.js';
 
 /** Longer than any message with an Undo button stays on the screen. */
 const UNDO_TTL_SECONDS = 60 * 60;
 
-const MODULES: Record<ProgressTitleType | HomeTitleKind, RootFolderModule> = {
+const MODULES: Record<ProgressTitleType | ProgressFlagType, RootFolderModule> = {
   episode: 'tv',
   series: 'tv',
   movie: 'movies',
   album: 'music',
   book: 'books',
+  audiobook: 'audiobooks',
 };
 
 const CONTINUE_TYPES = ['series', 'movie', 'book'] as const;
@@ -66,7 +75,7 @@ const STORED_CHANGE = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('not-interested'),
-    title: z.object({ type: HOME_TITLE_KIND, id: z.string() }),
+    title: z.object({ type: PROGRESS_FLAG_TYPE, id: z.string() }),
     at: DATE,
     before: DATE.nullable(),
     after: DATE.nullable(),
@@ -86,6 +95,9 @@ export class ProgressError extends Error {
 
 export interface ProgressServiceDeps {
   store: ProgressStore;
+  listening: ListeningStore;
+  /** From which percentage on an audiobook counts as played, if an admin chose one. */
+  audiobookPlayedFrom: () => Promise<number | null>;
   titles: Pick<TitleStore, 'series' | 'movies' | 'books'>;
   /** Holds what Undo puts back, until it expires. */
   undos: SessionStore;
@@ -102,6 +114,7 @@ export interface LookupTitle {
 export interface ProgressService {
   report(request: ProgressReportRequest, session: SessionData): Promise<ProgressReportResponseDto>;
   setPlayed(request: ProgressPlayedRequest, session: SessionData): Promise<ProgressUndoDto>;
+  reset(request: ProgressResetRequest, session: SessionData): Promise<ProgressUndoDto>;
   setNotInterested(
     request: ProgressNotInterestedRequest,
     session: SessionData,
@@ -112,13 +125,31 @@ export interface ProgressService {
   toContinue(limit: number, session: SessionData): Promise<ProgressContinueDto>;
   /** Many titles at once, without those of modules that the user may not open (#614). */
   lookUp(titles: readonly LookupTitle[], session: SessionData): Promise<ProgressLookupDto>;
+  bookmarks(
+    type: ListeningTitleType,
+    id: string,
+    session: SessionData,
+  ): Promise<ListeningBookmarksDto>;
+  addBookmark(
+    request: ListeningBookmarkRequest,
+    session: SessionData,
+  ): Promise<ListeningBookmarkDto>;
+  editBookmark(
+    id: string,
+    note: string | null,
+    session: SessionData,
+  ): Promise<ListeningBookmarkDto>;
+  deleteBookmark(id: string, session: SessionData): Promise<void>;
+  /** When the user listened to what, the latest first. */
+  sessions(query: ListeningSessionsQuery, session: SessionData): Promise<ListeningSessionsDto>;
+  deleteSession(id: string, session: SessionData): Promise<void>;
 }
 
 export function createProgressService(deps: ProgressServiceDeps): ProgressService {
-  const { store, titles, undos } = deps;
+  const { store, listening, titles, undos } = deps;
 
   async function checkAccess(
-    type: ProgressTitleType | HomeTitleKind,
+    type: ProgressTitleType | ProgressFlagType,
     session: SessionData,
   ): Promise<void> {
     // eslint-disable-next-line security/detect-object-injection -- one of our own type names
@@ -130,6 +161,18 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
   /** The clock of a device can be ahead; its updates must not block later ones. */
   function recordedTime(text: string): Date {
     return new Date(Math.min(Date.parse(text), Date.now()));
+  }
+
+  /** What a report about an audiobook says beyond the position (#417). */
+  async function listeningOf(request: ProgressReportRequest) {
+    if (request.title.type !== 'audiobook') return undefined;
+    const rule = audiobookRule(await deps.audiobookPlayedFrom());
+    if (!('session' in request) || request.session === undefined) return { rule };
+    // By a clock that is ahead, the start is as much too late as the report.
+    const ahead =
+      Date.parse(request.recordedAt) - recordedTime(request.recordedAt).getTime();
+    const startedAt = new Date(Date.parse(request.session.startedAt) - ahead);
+    return { rule, session: { ...request.session, startedAt } };
   }
 
   /** Finer than a word in a long book; the database cannot hold any number close to 0. */
@@ -148,6 +191,11 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
   function checkOutcome(outcome: 'done' | 'not_found' | 'no_file'): void {
     if (outcome === 'not_found') throw new ProgressError(404, 'not_found');
     if (outcome === 'no_file') throw new ProgressError(409, 'no_file');
+  }
+
+  function orNotFound<T>(found: T | null): T {
+    if (found === null) throw new ProgressError(404, 'not_found');
+    return found;
   }
 
   /** Hidden modules count as closed here: this is about what pages show by themselves. */
@@ -206,6 +254,7 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
         title,
         position,
         recordedTime(request.recordedAt),
+        await listeningOf(request),
       );
       if (result === null) throw new ProgressError(404, 'not_found');
       return { applied: result.applied, state: toStateDto(result.state) };
@@ -219,6 +268,20 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
           session.userId,
           title,
           played,
+          recordedAt === undefined ? null : recordedTime(recordedAt),
+          remember(session.userId, undoId),
+        ),
+      );
+      return { undoId };
+    },
+
+    async reset({ title, recordedAt }, session) {
+      await checkAccess(title.type, session);
+      const undoId = randomUUID();
+      checkOutcome(
+        await store.reset(
+          session.userId,
+          title,
           recordedAt === undefined ? null : recordedTime(recordedAt),
           remember(session.userId, undoId),
         ),
@@ -301,6 +364,42 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
           return tile === undefined ? [] : [{ title: tile, episode, canPlay, ...toStateDto(state) }];
         }),
       };
+    },
+
+    async bookmarks(type, id, session) {
+      await checkAccess(type, session);
+      return { bookmarks: orNotFound(await listening.bookmarks(session.userId, id)) };
+    },
+
+    async addBookmark({ title, positionMs, note }, session) {
+      await checkAccess(title.type, session);
+      return orNotFound(
+        await listening.addBookmark(session.userId, title.id, positionMs, note ?? null),
+      );
+    },
+
+    async editBookmark(id, note, session) {
+      await checkAccess('audiobook', session);
+      return orNotFound(await listening.editBookmark(session.userId, id, note));
+    },
+
+    async deleteBookmark(id, session) {
+      await checkAccess('audiobook', session);
+      if (!(await listening.deleteBookmark(session.userId, id))) {
+        throw new ProgressError(404, 'not_found');
+      }
+    },
+
+    async sessions({ id, limit, offset }, session) {
+      if (!(await deps.mayOpenModule(session, MODULES.audiobook))) return { sessions: [], total: 0 };
+      return listening.sessions(session.userId, id ?? null, limit, offset);
+    },
+
+    async deleteSession(id, session) {
+      await checkAccess('audiobook', session);
+      if (!(await listening.deleteSession(session.userId, id))) {
+        throw new ProgressError(404, 'not_found');
+      }
     },
   };
 }

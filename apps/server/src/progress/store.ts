@@ -21,16 +21,21 @@ import { editionHasFile } from '@mediarr/module-books';
 import { movieHasFile } from '@mediarr/module-movies';
 import { albumHasFile } from '@mediarr/module-music';
 import { libraryFilePlays, tvEpisodeHasFile } from '@mediarr/module-tv';
-import type { HomeTitleKind, ProgressEpisodeDto, ProgressTitleType } from '@mediarr/shared';
+import type { ProgressEpisodeDto, ProgressFlagType, ProgressTitleType } from '@mediarr/shared';
 import { bookCanBeRead } from '../reading/store.js';
 import {
+  continueSession,
   isInTheMiddle,
   isPlayedAt,
   markPlayed,
   moveTo,
+  NEVER_PLAYED,
   PLAYED_FROM,
+  resetState,
+  type PlayedRule,
   type Position,
   type ProgressState,
+  type SessionReport,
 } from './rules.js';
 
 /**
@@ -40,6 +45,7 @@ import {
 
 const { titleProgress, titleNotInterested, users, libraryFileDetails } = schema;
 const { tvSeries, tvSeasons, tvEpisodes, movies, musicAlbums, bookBooks, bookEditions } = schema;
+const { audiobooks, audiobookFiles, libraryFiles, listeningSessions } = schema;
 
 /** The column of `title_progress` that each type of title is in. */
 const PROGRESS_COLUMN = {
@@ -47,6 +53,7 @@ const PROGRESS_COLUMN = {
   movie: 'movieId',
   album: 'albumId',
   book: 'bookId',
+  audiobook: 'audiobookId',
 } as const;
 
 /** The same for `title_not_interested`. */
@@ -55,6 +62,7 @@ const FLAG_COLUMN = {
   movie: 'movieId',
   album: 'albumId',
   book: 'bookId',
+  audiobook: 'audiobookId',
 } as const;
 
 const TABLES = {
@@ -63,6 +71,7 @@ const TABLES = {
   movie: movies,
   album: musicAlbums,
   book: bookBooks,
+  audiobook: audiobooks,
 };
 
 export interface ProgressTitle {
@@ -71,7 +80,7 @@ export interface ProgressTitle {
 }
 
 export interface FlagTitle {
-  type: HomeTitleKind;
+  type: ProgressFlagType;
   id: string;
 }
 
@@ -145,12 +154,25 @@ export interface ProgressStore {
     title: ProgressTitle,
     position: Position,
     recordedAt: Date,
+    more?: {
+      /** From where on the title counts as played, if that is not the usual. */
+      rule?: PlayedRule;
+      /** Only for an audiobook. Kept also when a newer position is there already. */
+      session?: SessionReport;
+    },
   ): Promise<{ applied: boolean; state: ProgressState | null } | null>;
   /** `recordedAt` is null for something done right now, which always counts. */
   setPlayed(
     userId: string,
     target: PlayedTarget,
     played: boolean,
+    recordedAt: Date | null,
+    remember: RememberChange,
+  ): Promise<'done' | 'not_found' | 'no_file'>;
+  /** As if the title had never been started; `recordedAt` as in `setPlayed`. */
+  reset(
+    userId: string,
+    title: ProgressTitle,
     recordedAt: Date | null,
     remember: RememberChange,
   ): Promise<'done' | 'not_found' | 'no_file'>;
@@ -227,6 +249,23 @@ function bookHasFile(db: Reader): SQL {
   );
 }
 
+/** One of its audio files is there; covers and the like do not count. */
+function audiobookHasFile(db: Reader): SQL {
+  return exists(
+    db
+      .select({ id: audiobookFiles.id })
+      .from(audiobookFiles)
+      .innerJoin(libraryFiles, eq(libraryFiles.id, audiobookFiles.libraryFileId))
+      .where(
+        and(
+          eq(audiobookFiles.bookId, audiobooks.id),
+          eq(audiobookFiles.role, 'audio'),
+          isNull(libraryFiles.goneAt),
+        ),
+      ),
+  );
+}
+
 /* eslint-disable security/detect-object-injection -- every index below is one of our own type names */
 
 export function createProgressStore(db: MediarrDb): ProgressStore {
@@ -266,6 +305,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       movie: [movies, movieHasFile()] as const,
       album: [musicAlbums, albumHasFile(db)] as const,
       book: [bookBooks, bookHasFile(db)] as const,
+      audiobook: [audiobooks, audiobookHasFile(db)] as const,
     }[type];
     const [row] = await reader
       .select({ hasFile: sql<boolean>`${hasFile}` })
@@ -282,7 +322,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
    */
   async function hold(
     tx: Tx,
-    type: ProgressTitleType | HomeTitleKind,
+    type: ProgressTitleType | ProgressFlagType,
     ids: readonly string[],
   ): Promise<Set<string>> {
     const table = TABLES[type];
@@ -412,6 +452,37 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       .innerJoin(libraryFileDetails, eq(libraryFileDetails.fileId, table.libraryFileId))
       .where(eq(table.id, id));
     return row?.durationMs || null;
+  }
+
+  /** What Mediarr read from the files of an audiobook, all of them together. */
+  async function audiobookDuration(tx: Tx, id: string): Promise<number | null> {
+    const [row] = await tx
+      .select({ durationMs: audiobooks.durationMs })
+      .from(audiobooks)
+      .where(eq(audiobooks.id, id));
+    return row?.durationMs || null;
+  }
+
+  async function writeSession(
+    tx: Tx,
+    userId: string,
+    audiobookId: string,
+    report: SessionReport,
+    position: Extract<Position, { positionMs: number }>,
+    recordedAt: Date,
+  ): Promise<void> {
+    const isSession = and(
+      eq(listeningSessions.userId, userId),
+      eq(listeningSessions.audiobookId, audiobookId),
+      eq(listeningSessions.id, report.id),
+    );
+    const [before] = await tx.select().from(listeningSessions).where(isSession);
+    const session = continueSession(before ?? null, report, position, recordedAt);
+    if (session === null) return;
+    if (before !== undefined) await tx.update(listeningSessions).set(session).where(isSession);
+    else {
+      await tx.insert(listeningSessions).values({ id: report.id, userId, audiobookId, ...session });
+    }
   }
 
   /** The other episodes in the same file, which end when it does. */
@@ -704,7 +775,8 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
 
   /** Those of the titles whose file the video player or the reader can open. */
   async function playable(type: ProgressTitleType, ids: readonly string[]): Promise<Set<string>> {
-    if (type === 'album') return new Set();
+    // Albums play by their tracks; audiobooks have no player yet (#418).
+    if (type === 'album' || type === 'audiobook') return new Set();
     if (type === 'book') {
       const books = await db
         .select({ id: bookBooks.id })
@@ -787,11 +859,51 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     }));
   }
 
+  /** Gives one title, or the episodes of a series, the state that `next` makes of theirs. */
+  async function change(
+    userId: string,
+    target: PlayedTarget,
+    needsFile: boolean,
+    next: (before: ProgressState | null, at: Date) => ProgressState,
+    recordedAt: Date | null,
+    remember: RememberChange,
+  ): Promise<'done' | 'not_found' | 'no_file'> {
+    const outcome = await asUser(userId, async (tx) => {
+      const found = await targets(tx, target, needsFile);
+      if (typeof found === 'string') return found;
+      // Only now: a report that this waited for must not be newer.
+      const at = recordedAt ?? new Date();
+      const { type, ids } = found;
+      const before = await states(tx, userId, type, ids);
+      const changed = ids.flatMap((id) => {
+        const old = before.get(id) ?? null;
+        if (recordedAt !== null && old !== null && recordedAt <= old.recordedAt) return [];
+        return [{ id, before: old, state: next(old, at) }];
+      });
+      await write(tx, userId, type, changed);
+      const rows = changed.map(({ id, before: old }) => ({ id, before: old }));
+      await remember({ kind: 'played', type, at, rows });
+      return 'done' as const;
+    });
+    return outcome ?? 'not_found';
+  }
+
   return {
-    report: (userId, title, reported, recordedAt) =>
+    report: (userId, title, reported, recordedAt, { rule: usualRule, session } = {}) =>
       asUser(userId, async (tx) => {
         let position = reported;
-        if ('positionMs' in position && position.durationMs === null) {
+        let rule = usualRule;
+        if ('positionMs' in position && title.type === 'audiobook') {
+          let durationMs = await audiobookDuration(tx, title.id);
+          if (durationMs === null) {
+            // A player that plays one file after the other may know only the length
+            // of a file: good enough for a progress bar, but not to end the book.
+            rule = NEVER_PLAYED;
+            const { positionMs, durationMs: ofPlayer } = position;
+            durationMs = ofPlayer !== null && positionMs <= ofPlayer ? ofPlayer : null;
+          }
+          position = { ...position, durationMs };
+        } else if ('positionMs' in position && position.durationMs === null) {
           position = { ...position, durationMs: await fileDuration(tx, title) };
         }
         const isEnd = title.type === 'episode' && isPlayedAt(position);
@@ -804,10 +916,13 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         await tx
           .delete(titleNotInterested)
           .where(and(isFlag(userId, flag), lt(titleNotInterested.markedAt, recordedAt)));
+        if (session !== undefined && 'positionMs' in position) {
+          await writeSession(tx, userId, title.id, session, position, recordedAt);
+        }
 
         const others = inSameFile.filter((id) => held.has(id));
         const before = await states(tx, userId, title.type, [title.id, ...others]);
-        const own = moveTo(before.get(title.id) ?? null, position, recordedAt);
+        const own = moveTo(before.get(title.id) ?? null, position, recordedAt, rule);
         if (own === null) return { applied: false, state: before.get(title.id) ?? null };
         const changed = others.flatMap((id) => {
           const state = moveTo(before.get(id) ?? null, position, recordedAt);
@@ -817,26 +932,18 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
         return { applied: true, state: own };
       }),
 
-    async setPlayed(userId, target, played, recordedAt, remember) {
-      const outcome = await asUser(userId, async (tx) => {
-        const found = await targets(tx, target, played);
-        if (typeof found === 'string') return found;
-        // Only now: a report that this waited for must not be newer.
-        const at = recordedAt ?? new Date();
-        const { type, ids } = found;
-        const before = await states(tx, userId, type, ids);
-        const changed = ids.flatMap((id) => {
-          const old = before.get(id) ?? null;
-          if (recordedAt !== null && old !== null && recordedAt <= old.recordedAt) return [];
-          return [{ id, before: old, state: markPlayed(old, played, at) }];
-        });
-        await write(tx, userId, type, changed);
-        const rows = changed.map(({ id, before: old }) => ({ id, before: old }));
-        await remember({ kind: 'played', type, at, rows });
-        return 'done' as const;
-      });
-      return outcome ?? 'not_found';
-    },
+    setPlayed: (userId, target, played, recordedAt, remember) =>
+      change(
+        userId,
+        target,
+        played,
+        (before, at) => markPlayed(before, played, at),
+        recordedAt,
+        remember,
+      ),
+
+    reset: (userId, title, recordedAt, remember) =>
+      change(userId, title, false, (_before, at) => resetState(at), recordedAt, remember),
 
     async setNotInterested(userId, title, notInterested, remember) {
       const outcome = await asUser(userId, async (tx) => {
@@ -956,7 +1063,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     async notInterested(userId) {
       const rows = await db
         .select({
-          id: sql<string>`coalesce(${titleNotInterested.seriesId}, ${titleNotInterested.movieId}, ${titleNotInterested.albumId}, ${titleNotInterested.bookId})`,
+          id: sql<string>`coalesce(${titleNotInterested.seriesId}, ${titleNotInterested.movieId}, ${titleNotInterested.albumId}, ${titleNotInterested.bookId}, ${titleNotInterested.audiobookId})`,
         })
         .from(titleNotInterested)
         .where(eq(titleNotInterested.userId, userId));

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { markPlayed, moveTo, toStateDto, type ProgressState } from './rules.js';
+import {
+  audiobookRule,
+  continueSession,
+  isPlayedAt,
+  markPlayed,
+  moveTo,
+  NEVER_PLAYED,
+  resetState,
+  toStateDto,
+  type ProgressState,
+} from './rules.js';
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 29, 20, minute));
 const HOUR = 3_600_000;
@@ -118,4 +128,76 @@ it('tells how far along a title is, if it can', () => {
   expect(toStateDto(state({ positionMs: 15 })).progress).toBeNull();
   expect(toStateDto(state({ place: 'p. 5', fraction: 0.5 })).progress).toBe(0.5);
   expect(toStateDto(null)).toMatchObject({ progress: null, played: false });
+});
+
+describe('the end of an audiobook (#417)', () => {
+  it('is its last 10 seconds, or the percentage that was chosen', () => {
+    const rule = audiobookRule(null);
+    expect(isPlayedAt(video(HOUR - 10_001), rule)).toBe(false);
+    expect(isPlayedAt(video(HOUR - 10_000), rule)).toBe(true);
+    expect(isPlayedAt(video(HOUR, null), rule)).toBe(false);
+    expect(isPlayedAt(video(HOUR * 0.95), audiobookRule(95))).toBe(true);
+    // Also with a percentage, the last seconds count.
+    expect(isPlayedAt(video(9 * HOUR - 5000, 9 * HOUR), audiobookRule(100))).toBe(true);
+  });
+
+  it('keeps the place until the last seconds when a percentage ends it sooner', () => {
+    const rule = audiobookRule(80);
+    const ended = moveTo(null, video(HOUR * 0.8), at(1), rule);
+    expect(ended).toMatchObject({ positionMs: HOUR * 0.8, playedAt: at(1) });
+    // Going on is not playing it again.
+    const later = moveTo(ended, video(HOUR * 0.9), at(2), rule);
+    expect(later).toMatchObject({ positionMs: HOUR * 0.9, playedAt: at(1) });
+    expect(toStateDto(later)).toMatchObject({ played: true, progress: 0.9 });
+    const over = moveTo(later, video(HOUR - 10_000), at(3), rule);
+    expect(over).toMatchObject({ positionMs: null, playedAt: at(1) });
+    // From the start again, it is played a second time.
+    const again = moveTo(over, video(HOUR * 0.1), at(4), rule);
+    expect(again).toMatchObject({ positionMs: HOUR * 0.1, playedAt: at(1) });
+    expect(moveTo(again, video(HOUR * 0.8), at(5), rule)).toMatchObject({ playedAt: at(5) });
+  });
+
+  it('does not come while the length is not certain', () => {
+    expect(isPlayedAt(video(HOUR), NEVER_PLAYED)).toBe(false);
+  });
+
+  it('is not where a very short one starts', () => {
+    expect(isPlayedAt(video(0, 8000), audiobookRule(null))).toBe(false);
+    expect(isPlayedAt(video(1, 8000), audiobookRule(null))).toBe(true);
+  });
+});
+
+it('starts over, and then ignores updates from before', () => {
+  const reset = resetState(at(20));
+  expect(toStateDto(reset)).toEqual(toStateDto(null));
+  expect(moveTo(reset, video(5), at(19))).toBeNull();
+});
+
+describe('continueSession (#417)', () => {
+  const report = { id: 'x', startedAt: at(0), startPositionMs: 5, listenedMs: 60_000 };
+
+  it('keeps how it started, and takes the rest from the newest update', () => {
+    const first = continueSession(null, { ...report, deviceName: 'TV' }, video(9), at(2));
+    const next = continueSession(
+      ...([first, { ...report, startedAt: at(1), startPositionMs: 7 }, video(8), at(3)] as const),
+    );
+    expect(next).toEqual({
+      ...{ startPositionMs: 5, positionMs: 8, listenedMs: 60_000, deviceName: 'TV' },
+      ...{ startedAt: at(0), updatedAt: at(3) },
+    });
+    expect(continueSession(next, report, video(1), at(3))).toBeNull();
+  });
+
+  it('starts at the earliest time that an update gives', () => {
+    const first = continueSession(null, { ...report, startedAt: at(9) }, video(9), at(10));
+    const next = continueSession(first, { ...report, listenedMs: 540_000 }, video(9), at(11));
+    expect(next).toMatchObject({ startedAt: at(0), listenedMs: 540_000 });
+  });
+
+  it('never has more listening than time', () => {
+    const lots = { ...report, listenedMs: HOUR };
+    expect(continueSession(null, lots, video(9), at(2))?.listenedMs).toBe(120_000);
+    // Started after it ended: nothing was heard.
+    expect(continueSession(null, { ...lots, startedAt: at(5) }, video(9), at(2))).toBeNull();
+  });
 });

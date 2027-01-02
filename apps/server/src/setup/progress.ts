@@ -1,4 +1,6 @@
 import { createModuleVisibilityStore } from '../modules/visibility.js';
+import { createAudiobookSettingsStore } from '../audiobooks-scan/settings.js';
+import { createListeningStore } from '../progress/listening-store.js';
 import { progressRoutes } from '../progress/routes.js';
 import { createProgressService } from '../progress/service.js';
 import { createProgressStore } from '../progress/store.js';
@@ -8,8 +10,11 @@ import { createModuleAccess } from './module-access.js';
 
 export function createProgress(deps: AppDeps) {
   const store = createProgressStore(deps.db);
+  const audiobookSettings = createAudiobookSettingsStore(deps.db);
   const service = createProgressService({
     store,
+    listening: createListeningStore(deps.db),
+    audiobookPlayedFrom: async () => (await audiobookSettings.get()).playedFromPercent,
     titles: createTitleStore(deps.db),
     undos: deps.store,
     visibility: createModuleVisibilityStore(deps.db),
