@@ -142,6 +142,13 @@ export interface WantedSweep<Row extends WantedRow, Quality> {
     isSearchable?(row: Row): boolean;
     /** Whether the profile would replace a file with this stored grade. */
     isUpgrade(stored: unknown, qualities: Quality[], upgradeAllowed: boolean): boolean;
+    /** Whether a release is better than a file with this stored grade, for the profile (#763). */
+    improvesOn(title: string, stored: unknown, qualities: Quality[]): boolean;
+    /**
+     * Whether the item keeps its old files beside the new one, like the
+     * editions of a book. An upgrade must then improve on all of them.
+     */
+    keepsOldFiles?: boolean;
     /** Where a stored grade stands, best first; null when it isn't graded. */
     fileRank(stored: unknown): number | null;
     releaseRank(title: string): number | null;

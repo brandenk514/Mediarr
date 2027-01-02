@@ -1,5 +1,5 @@
 import type { BookFileQuality, BookQuality } from '@mediarr/shared';
-import { bestQuality, isUpgrade, preferredQuality } from './grade.js';
+import { isUpgrade, preferredQuality } from './grade.js';
 import {
   parseBookFileQualityOrNull,
   type BookEditionCandidateRow,
@@ -56,9 +56,12 @@ export function selectBookUpgradeCandidates(
       // No usable profile at all: no cutoff to compare against.
       return [];
     }
-    const best = bestQuality(grades.get(edition.bookId) ?? []);
+    // An upgrade leaves the other editions in place, so it must improve on all.
+    const editionGrades = grades.get(edition.bookId) ?? [];
     return parseBookFileQualityOrNull(edition.quality) !== null &&
-      isUpgrade(best, profile.qualities, profile.upgradeAllowed)
+      editionGrades.every((grade) =>
+        isUpgrade(grade, profile.qualities, profile.upgradeAllowed),
+      )
       ? [{ ...edition, preferredQuality: preferred }]
       : [];
   });

@@ -7,7 +7,7 @@ function quality(format: BookFileQuality['format']): BookFileQuality {
 }
 
 function rank(format: BookFileQuality['format']): number {
-  const result = qualityRank({ format, gradedFrom: 'filename' });
+  const result = qualityRank({ format });
   if (result === null) {
     throw new Error('catalog quality unexpectedly unranked');
   }
@@ -83,19 +83,21 @@ describe('isUpgrade', () => {
     expect(isUpgrade(quality('mobi'), [], true)).toBe(false);
   });
 
-  it('computes the cutoff from catalog rank, not list order', () => {
-    const worstFirst: BookQuality[] = [...PROFILE_READER].reverse();
-    // pdf is the best allowed quality either way: at-cutoff is not an
-    // upgrade, below-cutoff is.
-    expect(isUpgrade(quality('pdf'), worstFirst, true)).toBe(false);
-    expect(isUpgrade(quality('mobi'), worstFirst, true)).toBe(true);
+  it('follows the order of the profile, and never goes down in quality (#763)', () => {
+    const profile: BookQuality[] = [{ format: 'azw3' }, { format: 'epub' }, { format: 'mobi' }];
+    expect(isUpgrade(quality('azw3'), profile, true)).toBe(false);
+    expect(isUpgrade(quality('mobi'), profile, true)).toBe(true);
+    // The profile would rather have azw3, but the library keeps the better file.
+    expect(isUpgrade(quality('epub'), profile, true)).toBe(false);
+    // Not allowed, and better than the first format.
+    expect(isUpgrade(quality('pdf'), profile, true)).toBe(false);
   });
 });
 
 describe('preferredQuality (issue #594)', () => {
-  it('is the best allowed format, whatever order the list is in', () => {
+  it('is the first format of the profile', () => {
     const allowed = [{ format: 'mobi' as const }, { format: 'epub' as const }];
-    expect(preferredQuality(allowed)).toEqual({ format: 'epub' });
+    expect(preferredQuality(allowed)).toEqual({ format: 'mobi' });
     expect(preferredQuality([...allowed].reverse())).toEqual({ format: 'epub' });
   });
 

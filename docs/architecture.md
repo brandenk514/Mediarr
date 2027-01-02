@@ -655,10 +655,10 @@ same way.
 
 **Get** and **Upgrade** search for one title right away, whenever it was last
 searched for. Get also finds a movie that is not released yet. Upgrade takes a
-release only when it is better than the file you have by the title's quality
-profile. The better file is imported next to the old one, with its quality at
-the end of its name, and the library uses the new one. Mediarr never deletes
-the old file. An album keeps the tracks it already has in the release's format
+release only when it is better than the file you have: its quality comes
+earlier in the title's quality profile, and is not a lower one. The better file
+is imported next to the old one, with its quality at the end of its name, and
+the library uses the new one. Mediarr never deletes the old file. An album keeps the tracks it already has in the release's format
 and gets the others. **Get all** puts every missing title of a list at the
 front of auto-search and starts it at once, though not more than once in 15
 minutes per module, so that indexers don't block it. Each run takes 10 titles.

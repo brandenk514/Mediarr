@@ -108,16 +108,16 @@ describe('selectBookUpgradeCandidates', () => {
     expect(selectBookUpgradeCandidates([edition()], [])).toEqual([]);
   });
 
-  it('is order-independent in the profile list (cutoff comes from ranks)', () => {
-    // epub is the best allowed quality even listed last: the mobi edition
-    // is still below the cutoff and still selected.
-    const worstFirst = profile({
-      qualities: [{ format: 'mobi' }, { format: 'epub' }],
-    });
-    const selected = selectBookUpgradeCandidates(
-      [edition({ quality: quality('mobi') })],
-      [worstFirst],
-    );
-    expect(selected.map((row) => row.id)).toEqual(['edition-1']);
+  it('takes the first format of the profile as the cutoff (#763)', () => {
+    const qualities = [{ format: 'azw3' as const }, { format: 'epub' as const }, { format: 'pdf' as const }];
+    const select = (...formats: BookFileQuality['format'][]) =>
+      selectBookUpgradeCandidates(
+        formats.map((format, index) => edition({ id: `edition-${index}`, quality: quality(format) })),
+        [profile({ qualities })],
+      );
+    expect(select('azw3')).toEqual([]);
+    expect(select('pdf').map((row) => row.preferredQuality)).toEqual([{ format: 'azw3' }]);
+    // The PDF alone could be better, but the book already has what comes first.
+    expect(select('azw3', 'pdf')).toEqual([]);
   });
 });

@@ -114,7 +114,7 @@ export {
   type MovieReleaseRuleInputs,
 } from './library/release.js';
 export { hasFile, libraryFileGone, movieHasFile, type MovieFileSlots } from './library/has-file.js';
-export { isUpgrade, profileRank, qualityRank } from './quality/grade.js';
+export { improvesOn, isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runMovieRegrade, type MovieRegradeSummary } from './quality/regrade.js';
 export {
   createMovieRegradeStore,

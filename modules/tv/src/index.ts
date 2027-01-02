@@ -68,7 +68,7 @@ export {
 } from './import/identify.js';
 export { createTvIdentifyStore, type TvIdentifyStore } from './import/identify-store.js';
 export { replaceSeriesTmdbId, type TvTmdbReplaceOutcome } from './series/replace-tmdb-id.js';
-export { isUpgrade, profileRank, qualityRank } from './quality/grade.js';
+export { improvesOn, isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runTvRegrade, type TvRegradeSummary } from './quality/regrade.js';
 export {
   createTvRegradeStore,

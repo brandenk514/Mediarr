@@ -7,7 +7,7 @@ function quality(format: MusicFileQuality['format']): MusicFileQuality {
 }
 
 function rank(format: MusicFileQuality['format']): number {
-  const result = qualityRank({ format, bitrateKbps: null, gradedFrom: 'filename' });
+  const result = qualityRank({ format });
   if (result === null) {
     throw new Error('catalog quality unexpectedly unranked');
   }
@@ -88,12 +88,15 @@ describe('isUpgrade', () => {
     expect(isUpgrade(quality('mp3'), [], true)).toBe(false);
   });
 
-  it('computes the cutoff from catalog rank, not list order', () => {
-    const worstFirst: MusicQuality[] = [...PROFILE_LOSSLESS].reverse();
-    // alac is the best allowed quality either way: at-cutoff is not an
-    // upgrade, below-cutoff is.
-    expect(isUpgrade(quality('alac'), worstFirst, true)).toBe(false);
-    expect(isUpgrade(quality('mp3'), worstFirst, true)).toBe(true);
+  it('follows the order of the profile, and never goes down in quality (#763)', () => {
+    const profile: MusicQuality[] = [{ format: 'wav' }, { format: 'flac' }, { format: 'mp3' }];
+    expect(isUpgrade(quality('wav'), profile, true)).toBe(false);
+    expect(isUpgrade(quality('mp3'), profile, true)).toBe(true);
+    // The profile would rather have wav, but the library keeps the better file.
+    expect(isUpgrade(quality('flac'), profile, true)).toBe(false);
+    // Not allowed, and measured against the first format: above it, and below it.
+    expect(isUpgrade(quality('alac'), profile, true)).toBe(false);
+    expect(isUpgrade(quality('aiff'), profile, true)).toBe(true);
   });
 
   it('ignores bitrate for ranking — format is the only ranking input (#41)', () => {
@@ -108,9 +111,9 @@ describe('isUpgrade', () => {
 });
 
 describe('preferredQuality (issue #594)', () => {
-  it('is the best allowed format, whatever order the list is in', () => {
+  it('is the first format of the profile', () => {
     const allowed = [{ format: 'mp3' as const }, { format: 'flac' as const }];
-    expect(preferredQuality(allowed)).toEqual({ format: 'flac' });
+    expect(preferredQuality(allowed)).toEqual({ format: 'mp3' });
     expect(preferredQuality([...allowed].reverse())).toEqual({ format: 'flac' });
   });
 

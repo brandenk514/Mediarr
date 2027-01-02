@@ -1,5 +1,6 @@
 import { MUSIC_QUALITY, type MusicQuality } from '@mediarr/shared';
 import {
+  improvesOn,
   isUpgrade,
   parseMusicFileQualityOrNull,
   parseMusicReleaseQuality,
@@ -67,6 +68,11 @@ export function musicWantedSweep({
       getTarget: (id) => wantedStore.getTarget(id),
       isUpgrade: (stored, qualities, allowed) =>
         isUpgrade(parseMusicFileQualityOrNull(stored), qualities, allowed),
+      improvesOn: (title, stored, qualities) => {
+        const candidate = parseMusicReleaseQuality(title);
+        const current = parseMusicFileQualityOrNull(stored);
+        return candidate !== null && current !== null && improvesOn(candidate, current, qualities);
+      },
       fileRank: (stored) => {
         const quality = parseMusicFileQualityOrNull(stored);
         return quality && qualityRank(quality);

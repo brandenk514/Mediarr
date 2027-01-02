@@ -6,8 +6,8 @@ import { allMusicQualities, type MusicFileQuality, type MusicQuality } from '@me
  * the TV #110 rules); the modules are self-contained workspaces, so the
  * logic is duplicated deliberately. A profile's `qualities` is an
  * allow-list whose array order is the preference order, best first (#109
- * contract); the catalog rank below is the source of truth for "better",
- * so a hand-crafted list in the wrong order still grades correctly.
+ * contract), and decides which release to take (#763). The catalog rank below
+ * compares files with each other, whatever their profile.
  *
  * Music grades on FORMAT only (no resolution concept): the catalog rank
  * is the format's position in MUSIC_QUALITY_FORMATS. bitrateKbps is
@@ -21,7 +21,7 @@ const QUALITY_RANK = new Map<string, number>(
 );
 
 /** Catalog rank of a quality (smaller is better); null for unknown formats. */
-export function qualityRank(quality: MusicFileQuality): number | null {
+export function qualityRank(quality: MusicQuality): number | null {
   return QUALITY_RANK.get(quality.format) ?? null;
 }
 
@@ -37,7 +37,7 @@ export function isBetterQuality(a: MusicFileQuality | null, b: MusicFileQuality 
  * to look for first (#763); null when it is ungraded or not allowed.
  */
 export function profileRank(
-  quality: MusicFileQuality | null,
+  quality: MusicQuality | null,
   profileQualities: MusicQuality[],
 ): number | null {
   if (quality === null) {
@@ -47,35 +47,57 @@ export function profileRank(
   return index === -1 ? null : index;
 }
 
-/** The best format a profile allows: its cutoff, whatever order the list is in. */
+/** The format a profile asks for first: its cutoff. */
 export function preferredQuality(profileQualities: MusicQuality[]): MusicQuality | null {
-  let best: { quality: MusicQuality; rank: number } | null = null;
-  for (const quality of profileQualities) {
-    const rank = QUALITY_RANK.get(quality.format);
-    if (rank !== undefined && (best === null || rank < best.rank)) best = { quality, rank };
+  return profileQualities[0] ?? null;
+}
+
+/**
+ * Whether a file of the candidate format would improve on the current one
+ * (#763): the profile puts it first, and it is better by the catalog too. The
+ * import ranks files by the catalog, so it would not use a worse one. A
+ * current format that the profile doesn't allow is measured against the
+ * cutoff: below it anything better helps, at or above it nothing does.
+ */
+export function improvesOn(
+  candidate: MusicQuality,
+  current: MusicQuality,
+  profileQualities: MusicQuality[],
+): boolean {
+  const cutoff = preferredQuality(profileQualities);
+  const cutoffRank = cutoff && qualityRank(cutoff);
+  const candidateRank = qualityRank(candidate);
+  const currentRank = qualityRank(current);
+  const candidatePlace = profileRank(candidate, profileQualities);
+  if (
+    cutoffRank === null ||
+    candidateRank === null ||
+    currentRank === null ||
+    candidatePlace === null ||
+    candidateRank >= currentRank
+  ) {
+    return false;
   }
-  return best?.quality ?? null;
+  const currentPlace = profileRank(current, profileQualities);
+  return currentPlace === null ? currentRank > cutoffRank : candidatePlace < currentPlace;
 }
 
 /**
  * True when a re-download could improve the track: upgrades are allowed
- * and a better allowed format exists — i.e. the current format ranks
- * strictly worse than the profile's best allowed format (its cutoff).
- * Membership in the allow-list is NOT required: a file below the cutoff
- * is upgradeable even when its exact format is disallowed (Lidarr/Radarr
- * semantics). Ungraded (null) qualities never upgrade — nothing is known
- * to improve on, and guesses are never made (#41).
+ * and the profile allows a format that improves on the current one.
+ * Membership in the allow-list is NOT required: a file below the cutoff is
+ * upgradeable even when its exact format is disallowed (Lidarr/Radarr semantics).
+ * Ungraded (null) qualities never upgrade — nothing is known to improve on,
+ * and guesses are never made (#41).
  */
 export function isUpgrade(
   quality: MusicFileQuality | null,
   profileQualities: MusicQuality[],
   upgradeAllowed: boolean,
 ): boolean {
-  const preferred = preferredQuality(profileQualities);
-  if (!upgradeAllowed || quality === null || preferred === null) {
-    return false;
-  }
-  const current = qualityRank(quality);
-  const cutoff = QUALITY_RANK.get(preferred.format);
-  return current !== null && cutoff !== undefined && current > cutoff;
+  return (
+    upgradeAllowed &&
+    quality !== null &&
+    profileQualities.some((candidate) => improvesOn(candidate, quality, profileQualities))
+  );
 }

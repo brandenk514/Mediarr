@@ -316,7 +316,7 @@ describe('Upgrade of a book', () => {
       authorQualityProfileId: null, lastWantedSearchAt: null,
     };
     const edition = (format: string) => ({ format, gradedFrom: 'filename' });
-    const run = (qualities: unknown[]) => {
+    const run = (qualities: unknown[], allowed = ['epub', 'mobi']) => {
       const bookDeps = {
         ...deps,
         wantedStore: {
@@ -332,7 +332,7 @@ describe('Upgrade of a book', () => {
           getById: async () => null,
           getDefault: async () =>
             ({
-              qualities: ['epub', 'mobi'].map((format) => ({ format })),
+              qualities: allowed.map((format) => ({ format })),
               upgradeAllowed: true,
             }) as unknown as QualityProfileRow,
         },
@@ -341,6 +341,9 @@ describe('Upgrade of a book', () => {
     };
     expect(await run([edition('mobi'), edition('epub')])).toBe('nothing_better_wanted');
     expect(await run([null])).toBe('nothing_better_wanted');
+    // The PDF could be better, but the book has the format that comes first (#763).
+    const kindle = ['azw3', 'epub', 'pdf'];
+    expect(await run([edition('pdf'), edition('azw3')], kindle)).toBe('nothing_better_wanted');
     expect(deps.indexerSearch.search).not.toHaveBeenCalled();
     expect(await run([edition('mobi'), null])).toBeNull();
   });
@@ -408,6 +411,53 @@ describe('the best release of a search by hand (#763)', () => {
     expect(await setup({ files: [GRADED('720p')] }).get.best('m1', 'heat', [low, high])).toBe(high);
     expect(await setup({ files: [GRADED('1080p')] }).get.best('m1', 'heat', [low, high])).toBeNull();
     expect(await setup({ files: [GRADED('2160p')] }).get.best('m1', 'heat', [low, high])).toBeNull();
+  });
+
+  it('goes by the order of the profile, like Upgrade', async () => {
+    const reordered = (files: unknown[], releases: IndexerRelease[]) => {
+      const s = setup({ files, releases });
+      s.profile.qualities = [
+        { resolution: '1080p', source: 'web' },
+        { resolution: '2160p', source: 'web' },
+        { resolution: '720p', source: 'web' },
+      ];
+      return s;
+    };
+    const highest = release('Heat.1995.2160p.WEB-DL.x264', { seeders: 900 });
+    // 1080p is what the profile asks for first, so 2160p is no improvement.
+    const first = reordered([GRADED('1080p')], [highest]);
+    expect(await first.get.best('m1', 'heat', [highest])).toBeNull();
+    expect(await first.get.run('m1', true)).toBe('nothing_better_wanted');
+    const last = reordered([GRADED('720p')], [highest, high]);
+    expect(await last.get.best('m1', 'heat', [highest, high])).toBe(high);
+    expect(await last.get.run('m1', true)).toBeNull();
+    expect(last.grab).toHaveBeenCalledWith(expect.objectContaining({ title: high.title }));
+  });
+
+  it('is none while another release is on its way, or failed to import', async () => {
+    const missing = setup();
+    missing.open.set('m1', 'sent');
+    expect(await missing.get.best('m1', 'heat', [low, high])).toBeNull();
+    missing.open.set('m1', 'failed');
+    expect(await missing.get.best('m1', 'heat', [low, high])).toBeNull();
+    // Upgrade tries again after a failed import, so the mark does too.
+    const upgrade = setup({ files: [GRADED('720p')] });
+    upgrade.open.set('m1', 'failed');
+    expect(await upgrade.get.best('m1', 'heat', [low, high])).toBe(high);
+    upgrade.open.set('m1', 'sent');
+    expect(await upgrade.get.best('m1', 'heat', [low, high])).toBeNull();
+  });
+
+  it('is none when a release of the title was sent without naming its item', async () => {
+    const { get, deps } = setup();
+    const verdict = (guid: string) =>
+      new Map([[guid, { status: 'sent', reason: null, createdAt: new Date() }]]);
+    deps.grabStore.grabsByGuids = async () => verdict(high.guid!);
+    expect(await get.best('m1', 'heat', [low, high])).toBeNull();
+    // What was sent for another title does not count.
+    deps.grabStore.grabsByGuids = async (...[, guids]: unknown[]) =>
+      (guids as string[]).includes(other.guid!) ? verdict(other.guid!) : new Map();
+    expect(await get.best('m1', 'heat', [low, other, high])).toBe(high);
   });
 
   it('is none for an unknown title, or without a match', async () => {

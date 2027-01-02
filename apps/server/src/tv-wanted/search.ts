@@ -1,5 +1,6 @@
 import { QUALITY, type TvQuality } from '@mediarr/shared';
 import {
+  improvesOn,
   isUpgrade,
   parseEpisodePath,
   parseEpisodeQuality,
@@ -107,6 +108,11 @@ export function tvWantedSweep({
       isSearchable: ({ episodeNumber }) => /^\d+$/.test(episodeNumber),
       isUpgrade: (stored, qualities, allowed) =>
         isUpgrade(parseEpisodeQuality(stored), qualities, allowed),
+      improvesOn: (title, stored, qualities) => {
+        const candidate = parseQuality(title);
+        const current = parseEpisodeQuality(stored);
+        return candidate !== null && current !== null && improvesOn(candidate, current, qualities);
+      },
       fileRank: (stored) => {
         const quality = parseEpisodeQuality(stored);
         return quality && qualityRank(quality);

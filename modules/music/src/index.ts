@@ -100,7 +100,7 @@ export {
   type MusicIdentifyOptions,
   type MusicIdentifyOutcome,
 } from './import/identify.js';
-export { isUpgrade, profileRank, qualityRank } from './quality/grade.js';
+export { improvesOn, isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runMusicRegrade, type MusicRegradeSummary } from './quality/regrade.js';
 export {
   createMusicRegradeStore,

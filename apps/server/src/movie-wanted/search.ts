@@ -1,5 +1,6 @@
 import { QUALITY, type TvQuality } from '@mediarr/shared';
 import {
+  improvesOn,
   isUpgrade,
   parseMovieFileQualityOrNull,
   parseMovieQuality,
@@ -77,6 +78,11 @@ export function movieWantedSweep({
       getTarget: (id) => wantedStore.getTarget(id),
       isUpgrade: (stored, qualities, allowed) =>
         isUpgrade(parseMovieFileQualityOrNull(stored), qualities, allowed),
+      improvesOn: (title, stored, qualities) => {
+        const candidate = parseMovieQuality(title);
+        const current = parseMovieFileQualityOrNull(stored);
+        return candidate !== null && current !== null && improvesOn(candidate, current, qualities);
+      },
       fileRank: (stored) => {
         const quality = parseMovieFileQualityOrNull(stored);
         return quality && qualityRank(quality);

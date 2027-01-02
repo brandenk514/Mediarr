@@ -98,13 +98,11 @@ describe('selectMusicUpgradeCandidates', () => {
     expect(selectMusicUpgradeCandidates([track()], [])).toEqual([]);
   });
 
-  it('is order-independent in the profile list (cutoff comes from ranks)', () => {
-    // flac is the best allowed quality even listed last: the mp3 track
-    // is still below the cutoff and still selected.
-    const worstFirst = profile({
-      qualities: [{ format: 'mp3' }, { format: 'flac' }],
-    });
-    const selected = selectMusicUpgradeCandidates([track({ quality: quality('mp3') })], [worstFirst]);
-    expect(selected.map((row) => row.id)).toEqual(['track-1']);
+  it('takes the first format of the profile as the cutoff (#763)', () => {
+    const qualities = [{ format: 'mp3' as const }, { format: 'flac' as const }];
+    const select = (format: 'mp3' | 'aac') =>
+      selectMusicUpgradeCandidates([track({ quality: quality(format) })], [profile({ qualities })]);
+    expect(select('mp3')).toEqual([]);
+    expect(select('aac').map((row) => row.preferredQuality)).toEqual([{ format: 'mp3' }]);
   });
 });

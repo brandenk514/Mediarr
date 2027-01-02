@@ -1,6 +1,6 @@
 import { BOOK_QUALITY, type BookQuality } from '@mediarr/shared';
 import {
-  bestQuality,
+  improvesOn,
   isUpgrade,
   parseBookFileQualityOrNull,
   parseBookReleaseQuality,
@@ -65,17 +65,26 @@ export function bookWantedSweep({
       await grabService.grab({ ...release, bookId });
     },
     byHand: {
-      // Only the best edition counts: an upgrade leaves the others in place.
       getTarget: async (id) => {
         const target = await wantedStore.getTarget(id);
-        if (target === null) return null;
-        const best = bestQuality(
-          target.qualities.map(parseBookFileQualityOrNull).filter((quality) => quality !== null),
+        // An edition that isn't graded says nothing, so it holds nothing back.
+        return (
+          target && {
+            ...target,
+            qualities: target.qualities.filter(
+              (stored) => parseBookFileQualityOrNull(stored) !== null,
+            ),
+          }
         );
-        return { ...target, qualities: best === null ? [] : [best] };
       },
+      keepsOldFiles: true,
       isUpgrade: (stored, qualities, allowed) =>
         isUpgrade(parseBookFileQualityOrNull(stored), qualities, allowed),
+      improvesOn: (title, stored, qualities) => {
+        const candidate = parseBookReleaseQuality(title);
+        const current = parseBookFileQualityOrNull(stored);
+        return candidate !== null && current !== null && improvesOn(candidate, current, qualities);
+      },
       fileRank: (stored) => {
         const quality = parseBookFileQualityOrNull(stored);
         return quality && qualityRank(quality);

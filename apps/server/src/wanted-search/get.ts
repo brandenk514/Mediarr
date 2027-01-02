@@ -71,20 +71,39 @@ export interface ModuleGet {
   tracker: GetTracker;
 }
 
-/** Better than the worst file, and no worse than the best: an album can have both. */
+/** Whether the profile wants something better than the files the title has. */
+function wantsBetter<Row extends WantedRow, Quality>(
+  { byHand }: WantedSweep<Row, Quality>,
+  files: unknown[],
+  { qualities, upgradeAllowed }: { qualities: Quality[]; upgradeAllowed: boolean },
+): boolean {
+  const isReplaceable = (file: unknown) => byHand.isUpgrade(file, qualities, upgradeAllowed);
+  return byHand.keepsOldFiles === true
+    ? files.length > 0 && files.every(isReplaceable)
+    : files.some(isReplaceable);
+}
+
+/** Better than one of the files, and no worse than any: an album can have several qualities. */
 function upgradeRule<Row extends WantedRow, Quality>(
   { byHand }: WantedSweep<Row, Quality>,
   files: unknown[],
+  qualities: Quality[],
 ): ReleaseRule {
-  const ranks = files.map(byHand.fileRank).filter((rank) => rank !== null);
-  const best = Math.min(...ranks);
-  const worst = Math.max(...ranks);
-  const rankOf = (title: string) => byHand.releaseRank(title) ?? Infinity;
+  const graded = files.filter((file) => byHand.fileRank(file) !== null);
   return {
-    accepts: (title) =>
-      rankOf(title) < worst &&
-      rankOf(title) <= best &&
-      (byHand.fillsOnlyThis?.(title) ?? true),
+    accepts: (title) => {
+      const improved = graded.filter((file) => byHand.improvesOn(title, file, qualities));
+      const rank = byHand.releaseRank(title);
+      return (
+        improved.length > 0 &&
+        graded.every(
+          (file) =>
+            improved.includes(file) ||
+            (byHand.keepsOldFiles !== true && byHand.fileRank(file) === rank),
+        ) &&
+        (byHand.fillsOnlyThis?.(title) ?? true)
+      );
+    },
   };
 }
 
@@ -96,6 +115,18 @@ export function createModuleGet<Row extends WantedRow, Quality>(
   const { module, byHand } = sweep;
   const enabledIndexers = async () =>
     (await deps.indexerStore.list()).filter(({ enabled }) => enabled).length;
+
+  /**
+   * Whether one of these releases was sent for the item. A grab by hand on the
+   * page of a series names no episode, so only its release can tell.
+   */
+  async function isSent(row: Row, results: readonly IndexerRelease[]): Promise<boolean> {
+    const guids = results.flatMap(({ guid, title }) =>
+      guid !== null && sweep.matches(title, row) ? [guid] : [],
+    );
+    const grabs = await deps.grabStore.grabsByGuids(module, guids);
+    return [...grabs.values()].some(({ status }) => status === 'sent');
+  }
 
   async function search(id: string, upgrade: boolean): Promise<WantedGetReason | null> {
     const startedAt = new Date();
@@ -115,10 +146,8 @@ export function createModuleGet<Row extends WantedRow, Quality>(
     if (enabled === 0) return 'no_indexer';
     const profile = await usableProfile(deps.profileStore, sweep.quality, sweep.profileId(row));
     if (profile === null) return 'no_profile';
-    const { qualities, upgradeAllowed } = profile;
-    const wantsBetter = (current: unknown[]) =>
-      current.some((file) => byHand.isUpgrade(file, qualities, upgradeAllowed));
-    if (upgrade && !wantsBetter(files)) return 'nothing_better_wanted';
+    const { qualities } = profile;
+    if (upgrade && !wantsBetter(sweep, files, profile)) return 'nothing_better_wanted';
 
     const found = await findRelease(
       sweep,
@@ -126,7 +155,7 @@ export function createModuleGet<Row extends WantedRow, Quality>(
       row,
       qualities,
       startedAt,
-      upgrade ? upgradeRule(sweep, files) : undefined,
+      upgrade ? upgradeRule(sweep, files, qualities) : undefined,
     );
     const nothing = found.best === null ? emptySearchReason(found, enabled) : null;
     // The sweep searches for missing titles only. If no indexer answered, it
@@ -149,7 +178,10 @@ export function createModuleGet<Row extends WantedRow, Quality>(
       }
       if (!upgrade) return !current.lacksFile;
       // A file that arrived meanwhile may be all that the upgrade was for.
-      if (wantsBetter(current.qualities) && upgradeRule(sweep, current.qualities).accepts(title)) {
+      if (
+        wantsBetter(sweep, current.qualities, profile) &&
+        upgradeRule(sweep, current.qualities, qualities).accepts(title)
+      ) {
         return false;
       }
       skipped = 'nothing_better_wanted';
@@ -188,15 +220,19 @@ export function createModuleGet<Row extends WantedRow, Quality>(
     async best(titleId, query, results) {
       const id = byHand.itemOf ? await byHand.itemOf(titleId, query) : titleId;
       const target = id === null ? null : await byHand.getTarget(id);
-      if (target === null || byHand.isSearchable?.(target.row) === false) return null;
-      const { row, lacksFile, qualities: files } = target;
-      const profile = await usableProfile(deps.profileStore, sweep.quality, sweep.profileId(row));
-      if (profile === null) return null;
-      const { qualities, upgradeAllowed } = profile;
-      if (!lacksFile && !files.some((file) => byHand.isUpgrade(file, qualities, upgradeAllowed))) {
+      if (id === null || target === null || byHand.isSearchable?.(target.row) === false) {
         return null;
       }
-      const rule = lacksFile ? undefined : upgradeRule(sweep, files);
+      const { row, lacksFile, qualities: files } = target;
+      // As in `search`: what is on its way, or failed to import, gets no second release.
+      const open = (await deps.grabStore.openGrabs(module)).get(id);
+      if (open === 'sent' || (open === 'failed' && lacksFile)) return null;
+      if (await isSent(row, results)) return null;
+      const profile = await usableProfile(deps.profileStore, sweep.quality, sweep.profileId(row));
+      if (profile === null) return null;
+      if (!lacksFile && !wantsBetter(sweep, files, profile)) return null;
+      const { qualities } = profile;
+      const rule = lacksFile ? undefined : upgradeRule(sweep, files, qualities);
       return pickRelease(sweep, deps, row, results, qualities, new Date(), rule);
     },
 

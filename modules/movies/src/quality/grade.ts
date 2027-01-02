@@ -7,9 +7,8 @@ import { allQualities, type MovieFileQuality, type TvQuality } from '@mediarr/sh
  * deliberately. A profile's `qualities` is an allow-list whose array
  * order is the preference order, best first (#109 contract — the catalog
  * type is named TvQuality in shared, but it's the module-neutral quality
- * vocabulary); the catalog rank below is the source of truth for
- * "better", so a hand-crafted list in the wrong order still grades
- * correctly.
+ * vocabulary), and decides which release to take (#763). The catalog rank
+ * below compares files with each other, whatever their profile.
  */
 
 function qualityKey(quality: Pick<TvQuality, 'resolution' | 'source'>): string {
@@ -32,7 +31,7 @@ export function qualityRank(quality: TvQuality): number | null {
  * to look for first (#763); null when it is ungraded or not allowed.
  */
 export function profileRank(
-  quality: MovieFileQuality | null,
+  quality: TvQuality | null,
   profileQualities: TvQuality[],
 ): number | null {
   if (quality === null) {
@@ -43,35 +42,57 @@ export function profileRank(
   return index === -1 ? null : index;
 }
 
-/** The best quality a profile allows: its cutoff, whatever order the list is in. */
+/** The quality a profile asks for first: its cutoff. */
 export function preferredQuality(profileQualities: TvQuality[]): TvQuality | null {
-  let best: { quality: TvQuality; rank: number } | null = null;
-  for (const quality of profileQualities) {
-    const rank = qualityRank(quality);
-    if (rank !== null && (best === null || rank < best.rank)) best = { quality, rank };
+  return profileQualities[0] ?? null;
+}
+
+/**
+ * Whether a file of the candidate quality would improve on the current one
+ * (#763): the profile puts it first, and it is better by the catalog too. The
+ * import ranks files by the catalog, so it would not use a worse one. A
+ * current quality that the profile doesn't allow is measured against the
+ * cutoff: below it anything better helps, at or above it nothing does.
+ */
+export function improvesOn(
+  candidate: TvQuality,
+  current: TvQuality,
+  profileQualities: TvQuality[],
+): boolean {
+  const cutoff = preferredQuality(profileQualities);
+  const cutoffRank = cutoff && qualityRank(cutoff);
+  const candidateRank = qualityRank(candidate);
+  const currentRank = qualityRank(current);
+  const candidatePlace = profileRank(candidate, profileQualities);
+  if (
+    cutoffRank === null ||
+    candidateRank === null ||
+    currentRank === null ||
+    candidatePlace === null ||
+    candidateRank >= currentRank
+  ) {
+    return false;
   }
-  return best?.quality ?? null;
+  const currentPlace = profileRank(current, profileQualities);
+  return currentPlace === null ? currentRank > cutoffRank : candidatePlace < currentPlace;
 }
 
 /**
  * True when a re-download could improve the movie: upgrades are allowed
- * and a better allowed quality exists — i.e. the current quality ranks
- * strictly worse than the profile's best allowed quality (its cutoff).
- * Membership in the allow-list is NOT required: a file below the cutoff
- * is upgradeable even when its exact quality is disallowed (Radarr/Sonarr
- * semantics). Ungraded (null) qualities never upgrade — nothing is known
- * to improve on, and guesses are never made (#37).
+ * and the profile allows a quality that improves on the current one.
+ * Membership in the allow-list is NOT required: a file below the cutoff is
+ * upgradeable even when its exact quality is disallowed (Radarr/Sonarr semantics).
+ * Ungraded (null) qualities never upgrade — nothing is known to improve on,
+ * and guesses are never made (#37).
  */
 export function isUpgrade(
   quality: MovieFileQuality | null,
   profileQualities: TvQuality[],
   upgradeAllowed: boolean,
 ): boolean {
-  const preferred = preferredQuality(profileQualities);
-  if (!upgradeAllowed || quality === null || preferred === null) {
-    return false;
-  }
-  const current = qualityRank(quality);
-  const cutoff = qualityRank(preferred);
-  return current !== null && cutoff !== null && current > cutoff;
+  return (
+    upgradeAllowed &&
+    quality !== null &&
+    profileQualities.some((candidate) => improvesOn(candidate, quality, profileQualities))
+  );
 }
