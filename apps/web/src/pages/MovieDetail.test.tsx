@@ -562,7 +562,7 @@ describe('movie release search panel (issue #38)', () => {
     expect(input).toHaveValue('The Matrix');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
-    expect(api.movieReleasesSearch).toHaveBeenCalledWith('The Matrix');
+    expect(api.movieReleasesSearch).toHaveBeenCalledWith('The Matrix', 'movie-1');
     expect(
       await screen.findByText('The.Matrix.1999.1080p.BluRay.x264'),
     ).toBeInTheDocument();
@@ -624,6 +624,23 @@ describe('grabbing a release for a movie', () => {
   const release = (name: string) => ({
     title: name, size: 1024, seeders: 2, leechers: null, guid: name, category: null,
     downloadUrl: `magnet:?dn=${name}`,
+  });
+
+  it('marks the best release, and shows it first (#763)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.movieReleasesSearch).mockResolvedValue({
+      results: [release('one'), release('two'), release('three')],
+      errors: [],
+      best: 1,
+    });
+    renderDetail();
+
+    await user.click(await screen.findByRole('button', { name: 'Search releases' }));
+    const grabs = await screen.findAllByRole('button', { name: /^Grab / });
+    expect(grabs.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Grab two', 'Grab one', 'Grab three',
+    ]);
+    expect(screen.getByText('Best release').closest('li')).toContainElement(grabs[0]!);
   });
 
   it('keeps the outcome of each release until the next search', async () => {

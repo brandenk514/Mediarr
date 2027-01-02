@@ -57,7 +57,8 @@ this format. Files already in your library are never renamed.
 
 **Search releases**, on the page of an artist and in the pop-up of an album, asks your
 configured indexers. For an album, admins can **grab** a result, which sends it to a
-download client, and see the grab history in the Manage tab.
+download client, and see the grab history in the Manage tab. The release of an
+album that Mediarr would take by itself comes first, marked **Best release**.
 
 Monitored albums with missing tracks, by a monitored artist, are also
 searched for **automatically**. Better versions are not: press **Upgrade** for those. See [Downloads](/architecture#downloads) for how auto-search and

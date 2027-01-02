@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TvEpisodeQuality, TvQuality } from '@mediarr/shared';
-import { isUpgrade, meetsProfile, preferredQuality, qualityRank } from './grade.js';
+import { isUpgrade, preferredQuality, profileRank, qualityRank } from './grade.js';
 
 function quality(
   resolution: TvQuality['resolution'],
@@ -35,24 +35,24 @@ describe('qualityRank', () => {
   });
 });
 
-describe('meetsProfile', () => {
-  it('accepts a quality on the allow-list', () => {
-    expect(meetsProfile(quality('1080p', 'web'), PROFILE_1080)).toBe(true);
-    expect(meetsProfile(quality('720p', 'web'), PROFILE_1080)).toBe(true);
+describe('profileRank', () => {
+  it('is the place in the profile, 0 for the first', () => {
+    expect(profileRank(quality('1080p', 'web'), PROFILE_1080)).toBe(0);
+    expect(profileRank(quality('720p', 'web'), PROFILE_1080)).toBe(1);
   });
 
   it('rejects a same-resolution quality from a disallowed source', () => {
-    expect(meetsProfile(quality('1080p', 'bluray'), PROFILE_1080)).toBe(false);
+    expect(profileRank(quality('1080p', 'bluray'), PROFILE_1080)).toBeNull();
   });
 
   it('rejects ungraded and empty-profile cases', () => {
-    expect(meetsProfile(null, PROFILE_1080)).toBe(false);
-    expect(meetsProfile(quality('1080p', 'web'), [])).toBe(false);
+    expect(profileRank(null, PROFILE_1080)).toBeNull();
+    expect(profileRank(quality('1080p', 'web'), [])).toBeNull();
   });
 
-  it('is order-independent (membership, not position)', () => {
+  it('follows the order of the profile, not of the catalog', () => {
     const worstFirst: TvQuality[] = [...PROFILE_1080].reverse();
-    expect(meetsProfile(quality('720p', 'web'), worstFirst)).toBe(true);
+    expect(profileRank(quality('720p', 'web'), worstFirst)).toBe(0);
   });
 });
 

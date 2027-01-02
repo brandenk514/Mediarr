@@ -277,6 +277,12 @@ function discoverPath(
   return `/api/v1/modules/discover/${path}${search && `?${search}`}`;
 }
 
+/** With the title it is for, the answer also names the title's best release (#763). */
+function searchReleases(module: WantedModule, q: string, titleId?: string) {
+  const query = new URLSearchParams({ q, ...(titleId !== undefined && { titleId }) });
+  return request<IndexerSearchResponse>(`/api/v1/modules/${module}/releases/search?${query}`);
+}
+
 export const api = {
   health: () => request<HealthResponse>('/api/v1/health'),
   /** Everything on Home (#587). */
@@ -669,11 +675,7 @@ export const api = {
     ),
   // Release search across the configured indexers (M4 #78, UI in #140);
   // the module routes it at mediaType 'tv' server-side.
-  tvReleasesSearch: (q: string, limit?: number) =>
-    request<IndexerSearchResponse>(
-      `/api/v1/modules/tv/releases/search?q=${encodeURIComponent(q)}` +
-        (limit === undefined ? '' : `&limit=${limit}`),
-    ),
+  tvReleasesSearch: (q: string, titleId?: string) => searchReleases('tv', q, titleId),
   // TV grabs (issue #29): push a release from the search into the module's
   // acquisition-default download client, and read the series' grab history.
   // Both admin-only under /api/v1/tv; the grab answers 400 not_grabbable
@@ -723,11 +725,7 @@ export const api = {
     ),
   // Release search through the module router at mediaType 'movies' — the
   // shared category map (#38) decides which indexer categories contribute.
-  movieReleasesSearch: (q: string, limit?: number) =>
-    request<IndexerSearchResponse>(
-      `/api/v1/modules/movies/releases/search?q=${encodeURIComponent(q)}` +
-        (limit === undefined ? '' : `&limit=${limit}`),
-    ),
+  movieReleasesSearch: (q: string, titleId?: string) => searchReleases('movies', q, titleId),
   // Movie grabs (issue #145): push a release from the search into the
   // module's acquisition-default download client, and read the movie's
   // grab history. Both admin-only under /api/v1/movies; the same error
@@ -812,11 +810,7 @@ export const api = {
     request<MusicAlbumListResponse>(`/api/v1/modules/music/missing${listParams(query)}`),
   musicWanted: (query: ListQuery) =>
     request<MusicWantedResponse>(`/api/v1/modules/music/wanted${listParams(query)}`),
-  musicReleasesSearch: (q: string, limit?: number) =>
-    request<IndexerSearchResponse>(
-      `/api/v1/modules/music/releases/search?q=${encodeURIComponent(q)}` +
-        (limit === undefined ? '' : `&limit=${limit}`),
-    ),
+  musicReleasesSearch: (q: string, titleId?: string) => searchReleases('music', q, titleId),
   // Music grabs (#161): the manual half of the music acquisition chain —
   // push a release from the search into the module's acquisition-default
   // download client, and read the album's grab history. Admin-only under
@@ -894,11 +888,7 @@ export const api = {
     request<BookListResponse>(`/api/v1/modules/books/missing${listParams(query)}`),
   bookWanted: (query: ListQuery) =>
     request<BookWantedResponse>(`/api/v1/modules/books/wanted${listParams(query)}`),
-  bookReleasesSearch: (q: string, limit?: number) =>
-    request<IndexerSearchResponse>(
-      `/api/v1/modules/books/releases/search?q=${encodeURIComponent(q)}` +
-        (limit === undefined ? '' : `&limit=${limit}`),
-    ),
+  bookReleasesSearch: (q: string, titleId?: string) => searchReleases('books', q, titleId),
   // Books grabs (#176): the manual half of the books acquisition chain —
   // push a release from the search into the module's acquisition-default
   // download client, and read the book's grab history. Admin-only under

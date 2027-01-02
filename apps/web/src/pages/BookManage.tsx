@@ -68,7 +68,7 @@ export function BookManage({
       <ReleaseSearchPanel
         initialQuery={releaseQuery}
         hint={t('releases.hints.book', { query: releaseQuery })}
-        search={(q) => api.bookReleasesSearch(q)}
+        search={(q) => api.bookReleasesSearch(q, book.id)}
         grab={
           isAdmin
             ? {

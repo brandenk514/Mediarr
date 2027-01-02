@@ -114,7 +114,7 @@ export {
   type MovieReleaseRuleInputs,
 } from './library/release.js';
 export { hasFile, libraryFileGone, movieHasFile, type MovieFileSlots } from './library/has-file.js';
-export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
+export { isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runMovieRegrade, type MovieRegradeSummary } from './quality/regrade.js';
 export {
   createMovieRegradeStore,
@@ -155,6 +155,7 @@ const MOVIE_ID_SCHEMA = z.string().uuid();
 const RELEASE_SEARCH_SCHEMA = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().positive().max(100).optional(),
+  titleId: z.string().uuid().optional(),
 });
 
 /**
@@ -327,6 +328,7 @@ export function createMoviesModule(options: MoviesModuleOptions = {}): MediarrMo
         const parsed = RELEASE_SEARCH_SCHEMA.safeParse({
           query: req.query.q,
           limit: req.query.limit,
+          titleId: req.query.titleId,
         });
         if (!parsed.success) {
           badRequest(res, 'invalid_query');
@@ -337,6 +339,7 @@ export function createMoviesModule(options: MoviesModuleOptions = {}): MediarrMo
             query: parsed.data.query,
             mediaType: 'movies',
             limit: parsed.data.limit,
+            titleId: parsed.data.titleId,
           }),
         );
       });

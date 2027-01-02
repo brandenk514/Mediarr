@@ -40,3 +40,12 @@ describe('tv wanted store — missingEpisodeIds', () => {
     expect(queries).toHaveLength(0);
   });
 });
+
+describe('tv wanted store — episodeId', () => {
+  it('looks in one season of the series', async () => {
+    const { db, queries } = recordingDb([['ep-1']]);
+    expect(await createTvWantedStore(db).episodeId('series-1', 3, 2)).toBe('ep-1');
+    expect(queries[0]?.params).toEqual(['series-1', 3, '2', 1]);
+    expect(await createTvWantedStore(recordingDb().db).episodeId('series-1', 3, 2)).toBeNull();
+  });
+});

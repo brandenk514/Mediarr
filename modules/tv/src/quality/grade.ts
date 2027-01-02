@@ -23,16 +23,20 @@ export function qualityRank(quality: TvQuality): number | null {
   return QUALITY_RANK.get(qualityKey(quality)) ?? null;
 }
 
-/** True when the graded quality is on the profile's allow-list. */
-export function meetsProfile(
+/**
+ * Where the graded quality stands in the profile's own order, 0 for the one
+ * to look for first (#763); null when it is ungraded or not allowed.
+ */
+export function profileRank(
   quality: TvEpisodeQuality | null,
   profileQualities: TvQuality[],
-): boolean {
+): number | null {
   if (quality === null) {
-    return false;
+    return null;
   }
   const key = qualityKey(quality);
-  return profileQualities.some((allowed) => qualityKey(allowed) === key);
+  const index = profileQualities.findIndex((allowed) => qualityKey(allowed) === key);
+  return index === -1 ? null : index;
 }
 
 /** The best quality a profile allows: its cutoff, whatever order the list is in. */

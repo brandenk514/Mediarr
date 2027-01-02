@@ -130,7 +130,7 @@ export function TvSeriesManage({
       <ReleaseSearchPanel
         initialQuery={series.title}
         hint={t('releases.hints.episode', { title: series.title })}
-        search={(q) => api.tvReleasesSearch(q)}
+        search={(q) => api.tvReleasesSearch(q, series.id)}
         grab={
           isAdmin
             ? {

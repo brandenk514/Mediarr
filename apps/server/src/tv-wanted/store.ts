@@ -55,6 +55,8 @@ export interface TvWantedStore extends WantedGetStore<TvWantedEpisodeRow> {
     seasonNumber: number,
     episodeNumbers: number[],
   ): Promise<string[]>;
+  /** The episode with this number, whether it has a file or not. */
+  episodeId(seriesId: string, seasonNumber: number, episodeNumber: number): Promise<string | null>;
   /** Stamps the search time so the cooldown applies; empty input is a no-op. */
   markSearched(episodeIds: string[], at: Date): Promise<void>;
 }
@@ -120,6 +122,22 @@ export function createTvWantedStore(db: MediarrDb): TvWantedStore {
           ),
         );
       return rows.map((row) => row.episodeId);
+    },
+
+    async episodeId(seriesId, seasonNumber, episodeNumber) {
+      const [found] = await db
+        .select({ episodeId: episodes.id })
+        .from(episodes)
+        .innerJoin(seasons, eq(episodes.seasonId, seasons.id))
+        .where(
+          and(
+            eq(seasons.seriesId, seriesId),
+            eq(seasons.seasonNumber, seasonNumber),
+            eq(episodes.episodeNumber, String(episodeNumber)),
+          ),
+        )
+        .limit(1);
+      return found?.episodeId ?? null;
     },
 
     async getTarget(id) {

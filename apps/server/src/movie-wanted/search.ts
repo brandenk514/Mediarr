@@ -1,11 +1,11 @@
 import { QUALITY, type TvQuality } from '@mediarr/shared';
 import {
   isUpgrade,
-  meetsProfile,
   parseMovieFileQualityOrNull,
   parseMovieQuality,
   parseMovieTitle,
   parseMovieYear,
+  profileRank,
   qualityRank,
 } from '@mediarr/module-movies';
 import { titlesMatch } from '../grabs/release-selection.js';
@@ -69,7 +69,7 @@ export function movieWantedSweep({
       return year === null || movie.year === null || year === movie.year;
     },
     quality: QUALITY,
-    complies: (title, qualities) => meetsProfile(parseMovieQuality(title), qualities),
+    rank: (title, qualities) => profileRank(parseMovieQuality(title), qualities),
     grab: async (release, { movieId }) => {
       await grabService.grab({ ...release, movieId });
     },

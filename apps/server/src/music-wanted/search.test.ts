@@ -332,7 +332,7 @@ describe('runMusicWantedSearch — gating and budget', () => {
     });
     await runMusicWantedSearch(h.deps, logger);
     expect(h.searchRequests).toEqual([
-      { query: 'Radiohead Ok Computer', mediaType: 'music', limit: 25 },
+      { query: 'Radiohead Ok Computer', mediaType: 'music' },
     ]);
   });
 });
@@ -515,6 +515,24 @@ describe('runMusicWantedSearch — release filtering', () => {
 });
 
 describe('runMusicWantedSearch — best-release selection', () => {
+  it('follows the order of the profile before the seeders (#763)', async () => {
+    const first = release({ title: TITLE_OK, seeders: 2, guid: 'guid-first' });
+    const second = release({ title: TITLE_MP3, seeders: 900, guid: 'guid-second' });
+    const grabbed = async (qualities: unknown[]) => {
+      const h = createHarness({
+        wanted: [albumRow()],
+        searchResults: [second, first],
+        profile: profileRow({ qualities }),
+      });
+      await runMusicWantedSearch(h.deps, logger);
+      return h.grabCalls[0]!.request.title;
+    };
+    const high = { format: 'flac' };
+    const low = { format: 'mp3' };
+    expect(await grabbed([high, low])).toBe(first.title);
+    expect(await grabbed([low, high])).toBe(second.title);
+  });
+
   it('prefers more seeders over a larger file', async () => {
     const low = release({ title: TITLE_OK, seeders: 3, size: 5000, guid: 'guid-low' });
     const high = release({ title: TITLE_OK_ALT, seeders: 9, size: 100, guid: 'guid-high' });

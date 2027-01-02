@@ -1,4 +1,5 @@
 import type {
+  IndexerRelease,
   WantedGetDto,
   WantedGetReason,
   WantedModule,
@@ -13,6 +14,7 @@ import type { WantedGetStore, WantedQuery } from './queue.js';
 import {
   findRelease,
   grabOnce,
+  pickRelease,
   shieldedIds,
   usableProfile,
   WANTED_SEARCH_INTERVAL_MS,
@@ -54,6 +56,15 @@ export interface ModuleGet {
   checkReady(): Promise<void>;
   /** Searches and grabs. Null when the title is on its way now. */
   run(id: string, upgrade: boolean): Promise<WantedGetReason | null>;
+  /**
+   * The release that Get would take of these, or Upgrade when the title has
+   * its file already (#763). Null when they would take none of them.
+   */
+  best(
+    titleId: string,
+    query: string,
+    results: readonly IndexerRelease[],
+  ): Promise<IndexerRelease | null>;
   /** Returns how many titles wait for the sweep. */
   askForAll(query: WantedQuery): Promise<number>;
   list(): Promise<WantedGetDto[]>;
@@ -74,7 +85,6 @@ function upgradeRule<Row extends WantedRow, Quality>(
       rankOf(title) < worst &&
       rankOf(title) <= best &&
       (byHand.fillsOnlyThis?.(title) ?? true),
-    compare: (a, b) => rankOf(a) - rankOf(b),
   };
 }
 
@@ -173,6 +183,21 @@ export function createModuleGet<Row extends WantedRow, Quality>(
         );
         return getReason(error);
       }
+    },
+
+    async best(titleId, query, results) {
+      const id = byHand.itemOf ? await byHand.itemOf(titleId, query) : titleId;
+      const target = id === null ? null : await byHand.getTarget(id);
+      if (target === null || byHand.isSearchable?.(target.row) === false) return null;
+      const { row, lacksFile, qualities: files } = target;
+      const profile = await usableProfile(deps.profileStore, sweep.quality, sweep.profileId(row));
+      if (profile === null) return null;
+      const { qualities, upgradeAllowed } = profile;
+      if (!lacksFile && !files.some((file) => byHand.isUpgrade(file, qualities, upgradeAllowed))) {
+        return null;
+      }
+      const rule = lacksFile ? undefined : upgradeRule(sweep, files);
+      return pickRelease(sweep, deps, row, results, qualities, new Date(), rule);
     },
 
     async askForAll(query) {

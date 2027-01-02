@@ -2,9 +2,9 @@ import { BOOK_QUALITY, type BookQuality } from '@mediarr/shared';
 import {
   bestQuality,
   isUpgrade,
-  meetsProfile,
   parseBookFileQualityOrNull,
   parseBookReleaseQuality,
+  profileRank,
   qualityRank,
 } from '@mediarr/module-books';
 import { releaseCarriesNames } from '../grabs/release-selection.js';
@@ -60,7 +60,7 @@ export function bookWantedSweep({
     matches: (title, book) =>
       releaseCarriesNames(title, [book.authorName, book.bookTitle]),
     quality: BOOK_QUALITY,
-    complies: (title, qualities) => meetsProfile(parseBookReleaseQuality(title), qualities),
+    rank: (title, qualities) => profileRank(parseBookReleaseQuality(title), qualities),
     grab: async (release, { bookId }) => {
       await grabService.grab({ ...release, bookId });
     },

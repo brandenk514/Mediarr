@@ -177,6 +177,7 @@ function createHarness(options: HarnessOptions = {}) {
         // Like the store: excluded first, then limited.
         return (options.wanted ?? []).filter((row) => !excludeIds.has(row.episodeId)).slice(0, limit);
       },
+      episodeId: async () => null,
       async missingEpisodeIds(seriesId, seasonNumber, episodeNumbers) {
         return (options.missing ?? options.wanted ?? [])
           .filter(
@@ -491,6 +492,24 @@ describe('runTvWantedSearch — release filtering', () => {
 });
 
 describe('runTvWantedSearch — best-release selection', () => {
+  it('follows the order of the profile before the seeders (#763)', async () => {
+    const first = release({ title: TITLE_1080P, seeders: 2, guid: 'guid-first' });
+    const second = release({ title: 'Abbott.Elementary.S01E02.720p.WEB-DL.x264', seeders: 900, guid: 'guid-second' });
+    const grabbed = async (qualities: unknown[]) => {
+      const h = createHarness({
+        wanted: [episodeRow()],
+        searchResults: [second, first],
+        profile: profileRow({ qualities }),
+      });
+      await runTvWantedSearch(h.deps, logger);
+      return h.grabCalls[0]!.request.title;
+    };
+    const high = { resolution: '1080p', source: 'web' };
+    const low = { resolution: '720p', source: 'web' };
+    expect(await grabbed([high, low])).toBe(first.title);
+    expect(await grabbed([low, high])).toBe(second.title);
+  });
+
   it('prefers more seeders over a larger file', async () => {
     const low = release({ title: TITLE_1080P, seeders: 3, size: 5000, guid: 'guid-low' });
     const high = release({ title: TITLE_1080P_ALT, seeders: 9, size: 100, guid: 'guid-high' });

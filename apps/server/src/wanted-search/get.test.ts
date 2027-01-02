@@ -10,6 +10,7 @@ import type { MovieWantedRow } from '../movie-wanted/store.js';
 import { musicWantedSweep } from '../music-wanted/search.js';
 import type { QualityProfileRow } from '../quality-profiles/store.js';
 import { tvWantedSweep } from '../tv-wanted/search.js';
+import { withBestRelease } from './best-release.js';
 import {
   createModuleGet,
   createWantedGets,
@@ -358,6 +359,8 @@ describe('episodes', () => {
         ...deps.wantedStore,
         listWanted: async () => [row],
         missingEpisodeIds: async () => ['e1', 'e2'],
+        episodeId: async (_series: string, season: number, number: number) =>
+          season === 1 && String(number) === episodeNumber ? 'e1' : null,
         getTarget: async () => ({ row, lacksFile: files.length === 0, qualities: files }),
       },
       grabStore: {
@@ -376,6 +379,54 @@ describe('episodes', () => {
     const double = [release('Show.S01E01E02.1080p.WEB-DL.x264')];
     expect(await episode('1', [], double).run('e1', false)).toBeNull();
     expect(await episode('1', [GRADED('720p')], double).run('e1', true)).toBe('nothing_found');
+  });
+
+  it('have a best release when the search on the series names one of them (#763)', async () => {
+    const found = [release('Show.S01E02.1080p.WEB-DL.x264'), release('Show.S01E01.1080p.WEB-DL.x264')];
+    const { best } = episode('1', [], []);
+    expect(await best('s1', 'Show S01E01', found)).toBe(found[1]);
+    for (const query of ['Show', 'Show S01E07', 'Show S01E01E02']) {
+      expect(await best('s1', query, found)).toBeNull();
+    }
+  });
+});
+
+describe('the best release of a search by hand (#763)', () => {
+  const low = release('Heat.1995.720p.WEB-DL.x264', { seeders: 900 });
+  const high = release('Heat.1995.1080p.WEB-DL.x264', { seeders: 2 });
+  const other = release('Ronin.1998.2160p.WEB-DL.x264', { seeders: 900 });
+
+  it('is the one that Get takes', async () => {
+    const { get, grab, search } = setup({ releases: [low, other, high] });
+    expect(await get.best('m1', 'heat', [low, other, high])).toBe(high);
+    expect(search).not.toHaveBeenCalled();
+    await get.run('m1', false);
+    expect(grab).toHaveBeenCalledWith(expect.objectContaining({ title: high.title }));
+  });
+
+  it('is an upgrade when the title has its file', async () => {
+    expect(await setup({ files: [GRADED('720p')] }).get.best('m1', 'heat', [low, high])).toBe(high);
+    expect(await setup({ files: [GRADED('1080p')] }).get.best('m1', 'heat', [low, high])).toBeNull();
+    expect(await setup({ files: [GRADED('2160p')] }).get.best('m1', 'heat', [low, high])).toBeNull();
+  });
+
+  it('is none for an unknown title, or without a match', async () => {
+    const { get } = setup();
+    expect(await get.best('gone', 'heat', [high])).toBeNull();
+    expect(await get.best('m1', 'heat', [other])).toBeNull();
+  });
+
+  it('comes with the search, and never costs its results', async () => {
+    const { get, deps } = setup({ releases: [low, high] });
+    const logger = { warn: vi.fn() };
+    const { search } = withBestRelease(deps.indexerSearch, { movies: get } as never, logger);
+    const query = { query: 'heat', mediaType: 'movies' };
+    expect(await search({ ...query, titleId: 'm1' })).toMatchObject({ best: 1 });
+    expect(await search(query)).not.toHaveProperty('best');
+    expect(await search({ ...query, titleId: 'gone' })).not.toHaveProperty('best');
+    deps.wantedStore.getTarget.mockRejectedValue(new Error('db'));
+    expect(await search({ ...query, titleId: 'm1' })).toEqual({ results: [low, high], errors: [] });
+    expect(logger.warn).toHaveBeenCalledOnce();
   });
 });
 

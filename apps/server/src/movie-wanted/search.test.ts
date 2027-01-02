@@ -331,7 +331,7 @@ describe('runMovieWantedSearch — gating and budget', () => {
     });
     await runMovieWantedSearch(h.deps, logger);
     expect(h.searchRequests).toEqual([
-      { query: "Ocean's Eleven (2001)", mediaType: 'movies', limit: 25 },
+      { query: "Ocean's Eleven (2001)", mediaType: 'movies' },
     ]);
   });
 
@@ -600,6 +600,24 @@ describe('runMovieWantedSearch — detail-page resolution (#252)', () => {
 });
 
 describe('runMovieWantedSearch — best-release selection', () => {
+  it('follows the order of the profile before the seeders (#763)', async () => {
+    const first = release({ title: TITLE_OK, seeders: 2, guid: 'guid-first' });
+    const second = release({ title: "Ocean's.Eleven.2001.720p.WEB-DL.x264", seeders: 900, guid: 'guid-second' });
+    const grabbed = async (qualities: unknown[]) => {
+      const h = createHarness({
+        wanted: [movieRow()],
+        searchResults: [second, first],
+        profile: profileRow({ qualities }),
+      });
+      await runMovieWantedSearch(h.deps, logger);
+      return h.grabCalls[0]!.request.title;
+    };
+    const high = { resolution: '1080p', source: 'web' };
+    const low = { resolution: '720p', source: 'web' };
+    expect(await grabbed([high, low])).toBe(first.title);
+    expect(await grabbed([low, high])).toBe(second.title);
+  });
+
   it('prefers more seeders over a larger file', async () => {
     const low = release({ title: TITLE_OK, seeders: 3, size: 5000, guid: 'guid-low' });
     const high = release({ title: TITLE_OK_ALT, seeders: 9, size: 100, guid: 'guid-high' });

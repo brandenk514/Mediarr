@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MusicFileQuality, MusicQuality } from '@mediarr/shared';
-import { isUpgrade, meetsProfile, preferredQuality, qualityRank } from './grade.js';
+import { isUpgrade, preferredQuality, profileRank, qualityRank } from './grade.js';
 
 function quality(format: MusicFileQuality['format']): MusicFileQuality {
   return { format, bitrateKbps: null, gradedFrom: 'filename' };
@@ -40,24 +40,24 @@ describe('qualityRank', () => {
   });
 });
 
-describe('meetsProfile', () => {
-  it('accepts a quality on the allow-list', () => {
-    expect(meetsProfile(quality('alac'), PROFILE_LOSSLESS)).toBe(true);
-    expect(meetsProfile(quality('mp3'), PROFILE_LOSSLESS)).toBe(true);
+describe('profileRank', () => {
+  it('is the place in the profile, 0 for the first', () => {
+    expect(profileRank(quality('alac'), PROFILE_LOSSLESS)).toBe(0);
+    expect(profileRank(quality('mp3'), PROFILE_LOSSLESS)).toBe(1);
   });
 
   it('rejects a format that is not allowed', () => {
-    expect(meetsProfile(quality('flac'), PROFILE_LOSSLESS)).toBe(false);
+    expect(profileRank(quality('flac'), PROFILE_LOSSLESS)).toBeNull();
   });
 
   it('rejects ungraded and empty-profile cases', () => {
-    expect(meetsProfile(null, PROFILE_LOSSLESS)).toBe(false);
-    expect(meetsProfile(quality('alac'), [])).toBe(false);
+    expect(profileRank(null, PROFILE_LOSSLESS)).toBeNull();
+    expect(profileRank(quality('alac'), [])).toBeNull();
   });
 
-  it('is order-independent (membership, not position)', () => {
+  it('follows the order of the profile, not of the catalog', () => {
     const worstFirst: MusicQuality[] = [...PROFILE_LOSSLESS].reverse();
-    expect(meetsProfile(quality('mp3'), worstFirst)).toBe(true);
+    expect(profileRank(quality('mp3'), worstFirst)).toBe(0);
   });
 });
 

@@ -112,7 +112,9 @@ this format. Files already in your library are never renamed.
 
 **Search releases**, in the pop-up of a series, asks your configured indexers for
 releases of it. Admins can **grab** a result, which sends it to a download
-client, and see the series' grab history in the Manage tab.
+client, and see the series' grab history in the Manage tab. When the
+search names one episode, like `Show S01E02`, the release that Mediarr would take
+by itself comes first, marked **Best release**.
 
 Monitored episodes that have aired and have no file are also searched for
 **automatically**, as long as their series is monitored. Specials

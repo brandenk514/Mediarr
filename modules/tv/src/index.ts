@@ -68,7 +68,7 @@ export {
 } from './import/identify.js';
 export { createTvIdentifyStore, type TvIdentifyStore } from './import/identify-store.js';
 export { replaceSeriesTmdbId, type TvTmdbReplaceOutcome } from './series/replace-tmdb-id.js';
-export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
+export { isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runTvRegrade, type TvRegradeSummary } from './quality/regrade.js';
 export {
   createTvRegradeStore,
@@ -176,6 +176,7 @@ const TRACKED_SEASON_SCHEMA = z.coerce.number().int().min(0).max(2_147_483_647);
 const RELEASE_SEARCH_SCHEMA = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().positive().max(100).optional(),
+  titleId: z.string().uuid().optional(),
 });
 
 /**
@@ -386,6 +387,7 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
         const parsed = RELEASE_SEARCH_SCHEMA.safeParse({
           query: req.query.q,
           limit: req.query.limit,
+          titleId: req.query.titleId,
         });
         if (!parsed.success) {
           badRequest(res, 'invalid_query');
@@ -396,6 +398,7 @@ export function createTvModule(options: TvModuleOptions = {}): MediarrModule {
             query: parsed.data.query,
             mediaType: 'tv',
             limit: parsed.data.limit,
+            titleId: parsed.data.titleId,
           }),
         );
       });

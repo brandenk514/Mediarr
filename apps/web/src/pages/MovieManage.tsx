@@ -120,7 +120,7 @@ export function MovieManage({
       <ReleaseSearchPanel
         initialQuery={detail.title}
         hint={t('releases.hints.quality', { title: detail.title })}
-        search={(q) => api.movieReleasesSearch(q)}
+        search={(q) => api.movieReleasesSearch(q, detail.id)}
         grab={
           isAdmin
             ? {

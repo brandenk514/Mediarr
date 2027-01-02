@@ -853,7 +853,7 @@ describe('release search panel (issue #140)', () => {
     expect(input).toHaveValue('Inside Job');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
-    expect(api.tvReleasesSearch).toHaveBeenCalledWith('Inside Job');
+    expect(api.tvReleasesSearch).toHaveBeenCalledWith('Inside Job', expect.any(String));
     expect(await screen.findByText('Inside.Job.S01E02.1080p.Web-DD')).toBeInTheDocument();
     expect(screen.getByText('340.0 MB · 23 seeders · category 5040')).toBeInTheDocument();
     // Usenet has no seeders, and this feed gave no size.
@@ -873,7 +873,7 @@ describe('release search panel (issue #140)', () => {
     await user.type(input, 'Inside Job S01E02');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
-    expect(api.tvReleasesSearch).toHaveBeenCalledWith('Inside Job S01E02');
+    expect(api.tvReleasesSearch).toHaveBeenCalledWith('Inside Job S01E02', expect.any(String));
     expect(await screen.findByText('No releases found.')).toBeInTheDocument();
   });
 

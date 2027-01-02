@@ -68,7 +68,7 @@ export function AlbumManage({
       <ReleaseSearchPanel
         initialQuery={releaseQuery}
         hint={t('releases.hints.music', { query: releaseQuery })}
-        search={(q) => api.musicReleasesSearch(q)}
+        search={(q) => api.musicReleasesSearch(q, album.id)}
         grab={
           isAdmin
             ? {

@@ -32,15 +32,19 @@ export function isBetterQuality(a: MusicFileQuality | null, b: MusicFileQuality 
   return rank !== null && (other === null || rank < other);
 }
 
-/** True when the graded quality is on the profile's allow-list. */
-export function meetsProfile(
+/**
+ * Where the graded quality stands in the profile's own order, 0 for the one
+ * to look for first (#763); null when it is ungraded or not allowed.
+ */
+export function profileRank(
   quality: MusicFileQuality | null,
   profileQualities: MusicQuality[],
-): boolean {
+): number | null {
   if (quality === null) {
-    return false;
+    return null;
   }
-  return profileQualities.some((allowed) => allowed.format === quality.format);
+  const index = profileQualities.findIndex((allowed) => allowed.format === quality.format);
+  return index === -1 ? null : index;
 }
 
 /** The best format a profile allows: its cutoff, whatever order the list is in. */
