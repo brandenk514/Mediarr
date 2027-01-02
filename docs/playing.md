@@ -172,8 +172,10 @@ Who is playing something right now is only kept in memory, and forgotten when th
   watchlist.
 - **Admins** see everyone's requests. No page shows them what someone else watched.
 - **Whoever runs the server** can find out. The progress is in the database and in every
-  [backup](/operations/backups), and any admin can download backups. The server's log has
-  the network address and the id of a title for some requests. It has no file names.
+  [backup](/operations/backups), and any admin can download backups. The logs of the
+  server and of the web container have the network address of the browser and the URL of most
+  requests. Those hold the ids of titles and **what someone typed into a search**, so look
+  through a log before you share it.
 
 **Pictures** that Mediarr has not stored itself, such as those on Discover, come straight
 from TMDB, the Cover Art Archive or Open Library. Those services see the network address of

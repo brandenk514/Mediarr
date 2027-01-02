@@ -335,18 +335,20 @@ Both are for every signed-in user, and neither takes or returns a path.
 | `GET /reading/editions/:id/file` | an EPUB or PDF |
 
 - **As little work as possible:** the file as it is, else packed anew, else with other
-  sound, and only then with another picture. When a title has several files, the best one
-  for this browser is taken.
+  sound, and only then with another picture. When a movie has several files, the one with
+  the best quality plays, whatever the browser knows.
 - **Converting** runs one ffmpeg for each viewer. It is paused when it is about 90 seconds
   ahead, and what was seen is deleted. Going elsewhere in the film starts a new one.
 - **Sessions** are in memory and belong to one user. Without a sign of life they end after
-  five minutes. While a file is being sent, Mediarr keeps checking that the user is still
-  signed in and may still see this media type.
+  five minutes, and a conversion with them. Signing out alone does not end them sooner, but each
+  request needs a signed-in user who may see this media type, and while a file is being
+  sent, Mediarr keeps checking that.
 - **Opening a file:** the stored path has to be inside a media folder, and so does the
   real one after following links. Whether a folder is offline is known for each, so a disk
   that hangs does not hold up the others. Only admins are told what is wrong with a file.
-- **ffmpeg and ffprobe** get the open file and not its path, may open nothing else, and run
-  without a shell and without the server's environment.
+- **ffmpeg and ffprobe** get the open file and not its path, are told to open nothing else
+  (`-protocol_whitelist fd`), and run without a shell and without being passed the server's
+  environment. They are not in a sandbox: they run as the server's user.
 - **A book** is shown in the browser without its scripts.
 
 [Playing media](/playing) is the guide for whoever runs the server.
