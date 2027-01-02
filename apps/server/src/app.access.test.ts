@@ -139,6 +139,7 @@ beforeAll(async () => {
     registry,
     moduleCtx: {} as ModuleContext,
     metadataProviders: {} as AppDeps['metadataProviders'],
+    audiobooksMetadataProvider: {} as AppDeps['audiobooksMetadataProvider'],
     startedAt: 0,
     queues: [],
     apiTraffic: createApiTrafficMetrics(),

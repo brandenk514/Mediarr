@@ -10,6 +10,8 @@ const TITLE_ID: Record<Artwork['kind'], SQL> = {
   artist: sql`music_artists.id`,
   album: sql`music_albums.id`,
   book: sql`book_books.id`,
+  audiobook: sql`audiobooks.id`,
+  audiobookAuthor: sql`audiobook_authors.id`,
 };
 
 /**

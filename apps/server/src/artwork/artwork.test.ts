@@ -47,8 +47,26 @@ const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 const run = promisify(execFile);
 const ffmpeg = (...args: string[]) => run('ffmpeg', ['-v', 'error', '-y', ...args]);
 
-const { artwork, bookAuthors, bookBooks, bookEditions, libraryFiles, movies, musicAlbums } = schema;
-const { musicArtists, musicTracks, rootFolders, tvEpisodes, tvSeasons, tvSeries } = schema;
+const {
+  artwork,
+  audiobookAuthors,
+  audiobooks,
+  bookAuthors,
+  bookBooks,
+  bookEditions,
+  libraryFiles,
+  movies,
+  musicAlbums,
+} = schema;
+const {
+  audiobookFiles,
+  musicArtists,
+  musicTracks,
+  rootFolders,
+  tvEpisodes,
+  tvSeasons,
+  tvSeries,
+} = schema;
 
 describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr (#644)', () => {
   let database: Awaited<ReturnType<typeof openTestDatabase>>;
@@ -102,7 +120,16 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
     cover.mockReset().mockResolvedValue(null);
   });
   afterEach(async () => {
-    for (const table of [artwork, tvSeries, movies, musicArtists, bookAuthors, rootFolders]) {
+    for (const table of [
+      artwork,
+      audiobooks,
+      audiobookAuthors,
+      tvSeries,
+      movies,
+      musicArtists,
+      bookAuthors,
+      rootFolders,
+    ]) {
       await db.delete(table);
     }
     await rm(base, { recursive: true, force: true });
@@ -115,7 +142,7 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
     await cp(join(samples, name), join(media, to));
   };
 
-  async function addFile(module: 'music' | 'books' | 'movies' | 'tv', path: string) {
+  async function addFile(module: 'music' | 'books' | 'movies' | 'tv' | 'audiobooks', path: string) {
     const rootPath = join(media, module);
     let [root] = await db.select().from(rootFolders).where(eqPath(rootPath));
     root ??= (
@@ -151,6 +178,22 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
       });
     }
     return album!.id;
+  }
+
+  /** One audiobook of the module's root folder, with its audio files (#410). */
+  async function addAudiobook(folder: string, asin: string | null, files: readonly string[]) {
+    const [book] = await db.insert(audiobooks).values({ title: folder, asin }).returning();
+    for (const path of files) {
+      const libraryFileId = await addFile('audiobooks', path);
+      await db.insert(audiobookFiles).values({ bookId: book!.id, libraryFileId, role: 'audio' });
+    }
+    return book!.id;
+  }
+
+  /** An author row: no files of its own, and no provider key until #409 (#410). */
+  async function addAudiobookAuthor(name: string) {
+    const [author] = await db.insert(audiobookAuthors).values({ name }).returning();
+    return author!.id;
   }
 
   const store = () => createArtworkStore(db);
@@ -581,6 +624,74 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
     expect(await look()).toMatchObject({ found: 0 });
     expect(await rowOf(ids[0]!)).toBeUndefined();
     expect(await rowOf(ids[1]!)).toMatchObject({ version: null });
+  });
+
+  it('takes an audiobook\'s cover from its folder, its audio, or the provider (#410)', async () => {
+    await sample('covered.mp3', 'audiobooks/One/1.mp3');
+    await sample('red.jpg', 'audiobooks/One/cover.jpg');
+    await sample('covered.mp3', 'audiobooks/Two/1.mp3');
+    await sample('plain.mp3', 'audiobooks/Three/1.mp3');
+    const one = await addAudiobook('One', 'B08G9PH11Z', ['One/1.mp3']);
+    const two = await addAudiobook('Two', null, ['Two/1.mp3']);
+    const three = await addAudiobook('Three', 'B08G9PH12Z', ['Three/1.mp3']);
+    cover.mockResolvedValue(await readFile(join(samples, 'green.png')));
+
+    expect(await look()).toMatchObject({ found: 3, skipped: 0 });
+    const sources = await Promise.all(
+      [one, two, three].map(async (id) => (await rowOf(id))?.source),
+    );
+    expect(sources).toEqual(['folder', 'file', 'provider']);
+    // The cover rides the audiobook kind of the artwork route (#644).
+    await get(`/api/v1/artwork/audiobook/${one}/cover`, 200);
+  });
+
+  it('asks the provider for an audiobook\'s ASIN, and leaves an author alone (#410)', async () => {
+    const book = await addAudiobook('Ask', 'B08G9PH11Z', []);
+    const author = await addAudiobookAuthor('Some Author');
+    cover.mockResolvedValue(await readFile(join(samples, 'green.png')));
+
+    expect(await look()).toMatchObject({ found: 1 });
+    expect(cover).toHaveBeenCalledWith(
+      { from: 'audnexus', asin: 'B08G9PH11Z' },
+      expect.anything(),
+    );
+    expect((await rowOf(book))?.source).toBe('provider');
+    // An author has no files and no request: nothing is asked, nothing saved.
+    expect(await rowOf(author)).toBeUndefined();
+    await get(`/api/v1/artwork/audiobookAuthor/${author}/cover`, 404);
+  });
+
+  it('leaves a cover a person set by hand alone, until the cache loses it (#410)', async () => {
+    await sample('covered.mp3', 'audiobooks/One/1.mp3');
+    await sample('red.jpg', 'audiobooks/One/cover.jpg');
+    const book = await addAudiobook('One', 'B08G9PH11Z', ['One/1.mp3']);
+    // The hand set this cover: the row says manual, the cache holds its files.
+    const version = '0123456789abcdef';
+    const cache = createArtworkCache(cacheFolder);
+    await cache.prepare();
+    await cache.write(
+      { kind: 'audiobook', titleId: book, type: 'cover', version },
+      new Map([[600, await readFile(join(samples, 'red.jpg'))]]),
+    );
+    await db.insert(artwork).values({
+      kind: 'audiobook',
+      titleId: book,
+      type: 'cover',
+      source: 'manual',
+      sourceKey: 'upload',
+      version,
+      checkedAt: now,
+    });
+
+    // A scan finds a folder cover and the provider an ASIN: the hand keeps it.
+    expect(await look()).toMatchObject({ found: 0, skipped: 0 });
+    expect(await rowOf(book)).toMatchObject({ source: 'manual', sourceKey: 'upload', version });
+    expect(cover).not.toHaveBeenCalled();
+
+    // The cache volume is disposable: with it gone, the automatic ones return.
+    await rm(cacheFolder, { recursive: true });
+    await look();
+    expect(await rowOf(book)).toMatchObject({ source: 'folder' });
   });
 
   it('does nothing when it cannot write its folder', async () => {

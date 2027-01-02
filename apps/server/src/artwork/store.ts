@@ -5,7 +5,17 @@ import { isAnyOf } from '../lib/is-any-of.js';
 import type { TitleFolder } from './folders.js';
 import type { CoverRequest } from './provider.js';
 
-const { artwork, bookBooks, bookEditions, movies, musicAlbums, musicArtists, tvSeries } = schema;
+const {
+  artwork,
+  audiobooks: audiobooksTable,
+  audiobookAuthors: audiobookAuthorTable,
+  bookBooks,
+  bookEditions,
+  movies,
+  musicAlbums,
+  musicArtists,
+  tvSeries,
+} = schema;
 
 export type ArtworkRow = typeof artwork.$inferSelect;
 
@@ -49,6 +59,7 @@ const FOLDERS = sql`
   with linked as (
     select library_file_id as file_id, album_id as title_id, 'album' as kind from music_tracks
     union select library_file_id, book_id, 'book' from book_editions
+    union select library_file_id, book_id, 'audiobook' from audiobook_files
     union select library_file_id, id, 'movie' from movies
     union select library_file_id, movie_id, 'movie' from movie_versions
     union select e.library_file_id, s.series_id, 'series'
@@ -142,6 +153,16 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
         .select({ id: bookBooks.id, workKey: bookBooks.workKey })
         .from(bookBooks);
       const editions = await editionsByBook();
+      // Audiobooks (#410): a cover comes from the folder, an image embedded
+      // in the audio, or the provider — the ASIN the book carries is what
+      // the provider is asked for. An author has no files of its own and no
+      // provider key yet (#409's matching brings one): what it has stays.
+      const audiobooks = await db
+        .select({ id: audiobooksTable.id, asin: audiobooksTable.asin })
+        .from(audiobooksTable);
+      const audiobookAuthors = await db
+        .select({ id: audiobookAuthorTable.id })
+        .from(audiobookAuthorTable);
       // Only for what TMDB has no picture of. The others are here with nothing
       // wanted: a folder that they share is not that of one title.
       const videos = async (kind: 'movie' | 'series', table: typeof movies | typeof tvSeries) => {
@@ -188,6 +209,10 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
               : { from: 'openlibrary', workKey, editions: known },
           );
         }),
+        ...audiobooks.map(({ id, asin }) =>
+          title('audiobook', id, ['cover'], filesOf('audiobook', id), asin === null ? null : { from: 'audnexus', asin }),
+        ),
+        ...audiobookAuthors.map(({ id }) => title('audiobookAuthor', id, ['cover'], [])),
         ...artists.map(({ id }) => title('artist', id, ['cover'], byArtist.get(id) ?? [])),
         ...(await videos('movie', movies)),
         ...(await videos('series', tvSeries)),

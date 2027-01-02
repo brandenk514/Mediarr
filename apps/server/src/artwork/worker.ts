@@ -1,4 +1,5 @@
 import type { MediarrDb } from '@mediarr/db';
+import type { AudiobookMetadataProvider } from '@mediarr/module-audiobooks';
 import type { BooksMetadataProvider } from '@mediarr/module-books';
 import type { Redis } from 'ioredis';
 import {
@@ -12,6 +13,7 @@ import {
   type connectionOptionsFromUrl,
 } from '@mediarr/queue';
 import type { Logger } from '../lib/logger.js';
+import type { AudiobookSettingsStore } from '../audiobooks-scan/settings.js';
 import { createMediaFileAccess } from '../media-files/access.js';
 import type { FsGate } from '../media-files/fs-gate.js';
 import { createRootFolderStore } from '../root-folders/store.js';
@@ -20,7 +22,10 @@ import { runArtwork } from './job.js';
 import { createCoverProvider } from './provider.js';
 import { createArtworkStore } from './store.js';
 
-/** Finds pictures that people put into folders, and asks providers that were down. */
+/**
+ * Finds pictures that people put into folders, and asks providers that were
+ * down — the covers of every module, the audiobooks' included (#410).
+ */
 const INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export interface ArtworkWorker {
@@ -40,6 +45,8 @@ export async function startArtwork({
   gate,
   folder,
   booksMetadataProvider,
+  audiobooksMetadataProvider,
+  audiobookSettings,
   logger,
 }: {
   db: MediarrDb;
@@ -48,6 +55,10 @@ export async function startArtwork({
   gate: FsGate;
   folder: string;
   booksMetadataProvider: BooksMetadataProvider;
+  /** The process's one Audnexus client (#410): its throttle is the process's. */
+  audiobooksMetadataProvider: Pick<AudiobookMetadataProvider, 'getBook'>;
+  /** The store region the audiobook cover lookups ask in (#407's setting). */
+  audiobookSettings: Pick<AudiobookSettingsStore, 'get'>;
   logger: Logger;
 }): Promise<ArtworkWorker> {
   const deps = {
@@ -57,7 +68,11 @@ export async function startArtwork({
       rootFolderStore: createRootFolderStore(db),
       gate,
     }),
-    provider: createCoverProvider({ books: booksMetadataProvider }),
+    provider: createCoverProvider({
+      books: booksMetadataProvider,
+      audiobooks: audiobooksMetadataProvider,
+      metadataRegion: async () => (await audiobookSettings.get()).metadataRegion,
+    }),
     logger,
   };
   const queue = createQueue(connection, ARTWORK_QUEUE_NAME);

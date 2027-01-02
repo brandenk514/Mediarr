@@ -2,6 +2,7 @@ import type { Express, RequestHandler } from 'express';
 import { API_PREFIX, type BackupSchedule, type LibraryScanSettings } from '@mediarr/shared';
 import type { createQueue, JobName } from '@mediarr/queue';
 import type { ModuleContext } from '@mediarr/module-api';
+import type { AudiobookMetadataProvider } from '@mediarr/module-audiobooks';
 import type { BooksCatalog } from '@mediarr/module-books';
 import type { MusicCatalog } from '@mediarr/module-music';
 import type { TvIdentifyProvider } from '@mediarr/module-tv';
@@ -54,6 +55,13 @@ export interface AppDeps {
     // Finds a series by its IMDb id as well (#645).
     tvMetadataProvider: TvIdentifyProvider | null;
   };
+  /**
+   * The process's one Audnexus client (#410): the metadata routes (#407),
+   * the cover routes and the artwork worker all ask through it, so its
+   * throttle and cache stay the process's — a second one would double the
+   * request rate the anonymous service allows.
+   */
+  audiobooksMetadataProvider: AudiobookMetadataProvider;
   startedAt: number;
   /** Every BullMQ queue of the process (#266): the system stats read the job counts from them. */
   queues: ReadonlyArray<ReturnType<typeof createQueue>>;

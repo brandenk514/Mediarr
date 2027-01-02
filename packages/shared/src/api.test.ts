@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   API_TOKEN_DTO,
   API_TOKEN_LIMIT_PER_USER,
+  AUDIOBOOK_AUTHOR_COVER_PICK_REQUEST,
+  AUDIOBOOK_COVER_PICK_REQUEST,
+  AUDIOBOOK_COVER_STATE_DTO,
+  AUDIOBOOK_COVER_URL_REQUEST,
+  ARTWORK_KIND,
   BACKDROP_FEATURED_WIDTH,
   BACKDROP_TILE_WIDTH,
   CREATE_API_TOKEN_REQUEST,
@@ -641,5 +646,57 @@ describe('the pictures that Mediarr keeps (issue #644)', () => {
       backdropUrlLarge: '/api/v1/artwork/movie/m1/backdrop?width=1280&v=v1',
     });
     expect(backdropUrlsFor({ backdropPath: '/b.jpg', own }).backdropUrl).toContain('tmdb.org');
+  });
+});
+
+describe('the audiobook cover DTOs (issue #410)', () => {
+  it('serve the audiobook kinds of picture, and no others', () => {
+    expect(ARTWORK_KIND.safeParse('audiobook').success).toBe(true);
+    expect(ARTWORK_KIND.safeParse('audiobookAuthor').success).toBe(true);
+    expect(ARTWORK_KIND.safeParse('podcast').success).toBe(false);
+  });
+
+  it('guard the ASIN of a cover pick the way #407\'s routes guard it', () => {
+    // Without one a book falls back to the ASIN it already carries.
+    expect(AUDIOBOOK_COVER_PICK_REQUEST.safeParse({}).success).toBe(true);
+    expect(
+      AUDIOBOOK_COVER_PICK_REQUEST.safeParse({ asin: 'B08G9PH11Z', region: 'uk' }).success,
+    ).toBe(true);
+    expect(AUDIOBOOK_COVER_PICK_REQUEST.safeParse({ asin: 'short' }).success).toBe(false);
+    expect(AUDIOBOOK_COVER_PICK_REQUEST.safeParse({ asin: 'B08G9PH11' }).success).toBe(false);
+    expect(AUDIOBOOK_COVER_PICK_REQUEST.safeParse({ region: 'br' }).success).toBe(false);
+  });
+
+  it('need the ASIN for an author image, until #409 stores one', () => {
+    expect(AUDIOBOOK_AUTHOR_COVER_PICK_REQUEST.safeParse({}).success).toBe(false);
+    expect(AUDIOBOOK_AUTHOR_COVER_PICK_REQUEST.safeParse({ asin: 'B08G9PH11Z' }).success).toBe(
+      true,
+    );
+  });
+
+  it('take a cover address, trimmed, within its bounds', () => {
+    expect(
+      AUDIOBOOK_COVER_URL_REQUEST.parse({ url: '  https://x.example.com/c.jpg  ' }).url,
+    ).toBe('https://x.example.com/c.jpg');
+    expect(AUDIOBOOK_COVER_URL_REQUEST.safeParse({ url: '   ' }).success).toBe(false);
+    expect(AUDIOBOOK_COVER_URL_REQUEST.safeParse({}).success).toBe(false);
+    expect(AUDIOBOOK_COVER_URL_REQUEST.safeParse({ url: 'x'.repeat(2049) }).success).toBe(false);
+  });
+
+  it('answer the state of a cover with its source, version and address', () => {
+    expect(
+      AUDIOBOOK_COVER_STATE_DTO.safeParse({
+        source: 'manual',
+        version: 'v1',
+        url: '/api/v1/artwork/audiobook/b1/cover?width=600&v=v1',
+      }).success,
+    ).toBe(true);
+    // A title without a picture answers nulls, never a guessed address.
+    expect(AUDIOBOOK_COVER_STATE_DTO.safeParse({ source: null, version: null, url: null }).success).toBe(
+      true,
+    );
+    expect(
+      AUDIOBOOK_COVER_STATE_DTO.safeParse({ source: 'guessed', version: null, url: null }).success,
+    ).toBe(false);
   });
 });

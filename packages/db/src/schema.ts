@@ -102,18 +102,23 @@ export const apiTokens = pgTable(
 );
 
 // The pictures Mediarr keeps itself (M25, issue #644), one row per title and
-// type, written by the artwork job only. A row without a `version` says that
+// type, written by the artwork job — and, for a picture a person set by hand
+// (#410), by the audiobook cover routes. A row without a `version` says that
 // the title was looked at and has no picture. The files are in the image
 // folder, which may be lost: the job makes them again from this table.
 export const artwork = pgTable(
   'artwork',
   {
-    kind: text('kind', { enum: ['movie', 'series', 'artist', 'album', 'book'] }).notNull(),
+    kind: text('kind', {
+      enum: ['movie', 'series', 'artist', 'album', 'book', 'audiobook', 'audiobookAuthor'],
+    }).notNull(),
     // A row of the table that `kind` names; no foreign key, because there are
-    // five of them.
+    // seven of them.
     titleId: uuid('title_id').notNull(),
     type: text('type', { enum: ['cover', 'backdrop'] }).notNull(),
-    source: text('source', { enum: ['folder', 'file', 'provider'] }),
+    // Where the picture is from. 'manual' is one a person set by hand (#410):
+    // the artwork job never replaces it — a scan or a match leaves it alone.
+    source: text('source', { enum: ['folder', 'file', 'provider', 'manual'] }),
     // Which file or address the picture is from, and as of when.
     sourceKey: text('source_key'),
     // Changes with the picture; part of the file's name and of its address.

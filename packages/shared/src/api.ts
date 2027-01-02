@@ -6,8 +6,18 @@ export const API_PREFIX = '/api/v1';
 export const SESSION_COOKIE = 'mediarr_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-/** What Mediarr keeps pictures of (issue #644), and which. */
-export const ARTWORK_KIND = z.enum(['movie', 'series', 'artist', 'album', 'book']);
+/** What Mediarr keeps pictures of (issue #644), and which. The audiobook
+ * kinds are #410: a book's cover and an author's image, one folder of the
+ * cache for both. */
+export const ARTWORK_KIND = z.enum([
+  'movie',
+  'series',
+  'artist',
+  'album',
+  'book',
+  'audiobook',
+  'audiobookAuthor',
+]);
 export type ArtworkKind = z.infer<typeof ARTWORK_KIND>;
 export const ARTWORK_TYPE = z.enum(['cover', 'backdrop']);
 export type ArtworkType = z.infer<typeof ARTWORK_TYPE>;
@@ -3869,6 +3879,70 @@ export const AUDIOBOOK_CHAPTER_METADATA = z.object({
   title: z.string().nullable(),
 });
 export type AudiobookChapterMetadata = z.infer<typeof AUDIOBOOK_CHAPTER_METADATA>;
+
+/**
+ * Audiobook covers and author images (M24, issue #410). A book's cover
+ * comes from its folder, an image embedded in its audio, the provider, or
+ * a person's hand — the hand on the cover routes under
+ * /api/v1/audiobooks, which answer in the shapes below. The pictures
+ * themselves are served by the artwork route (#644) under the
+ * `audiobook` and `audiobookAuthor` kinds, to signed-in users.
+ */
+
+/**
+ * The ASIN of a provider result, in the shape #407's routes guard: ten
+ * characters of letters and digits. The client re-guards before any
+ * request leaves.
+ */
+const AUDIOBOOK_COVER_ASIN = z.string().regex(/^[A-Za-z0-9]{10}$/);
+
+/**
+ * The state of one cover or author image: where it is from, and where to
+ * get it. A null `url` says the title has no picture — the routes answer
+ * it after a removal, and a fetch of what is not there.
+ */
+export const AUDIOBOOK_COVER_STATE_DTO = z.object({
+  /** Where the picture is from; 'manual' for one a person set by hand. */
+  source: z.enum(['folder', 'file', 'provider', 'manual']).nullable(),
+  /** Changes with the picture; null when there is none. */
+  version: z.string().nullable(),
+  /** The address that serves it to signed-in users (#644); null when there is none. */
+  url: z.string().nullable(),
+});
+export type AudiobookCoverState = z.infer<typeof AUDIOBOOK_COVER_STATE_DTO>;
+
+/**
+ * Picking a book's cover from the provider's results (#410). The ASIN
+ * names the result the search answered with; without one a book falls back
+ * to the ASIN it already carries. The region decides which catalog
+ * answers — the setting's (#407) when the body does not name one.
+ */
+export const AUDIOBOOK_COVER_PICK_REQUEST = z.object({
+  asin: AUDIOBOOK_COVER_ASIN.optional(),
+  region: AUDIOBOOK_METADATA_REGION.optional(),
+});
+export type AudiobookCoverPickRequest = z.infer<typeof AUDIOBOOK_COVER_PICK_REQUEST>;
+
+/**
+ * Picking an author's image from the provider's results (#410): the ASIN
+ * is required — an author row carries none of its own until the matching
+ * (#409) stores one.
+ */
+export const AUDIOBOOK_AUTHOR_COVER_PICK_REQUEST = z.object({
+  asin: AUDIOBOOK_COVER_ASIN,
+  region: AUDIOBOOK_METADATA_REGION.optional(),
+});
+export type AudiobookAuthorCoverPickRequest = z.infer<typeof AUDIOBOOK_AUTHOR_COVER_PICK_REQUEST>;
+
+/**
+ * Setting a cover by an address on the open web (#410). The server checks
+ * what the address resolves to — never an internal one, on the first
+ * request or on a redirect — and the image it answers with.
+ */
+export const AUDIOBOOK_COVER_URL_REQUEST = z.object({
+  url: z.string().trim().min(1).max(2048),
+});
+export type AudiobookCoverUrlRequest = z.infer<typeof AUDIOBOOK_COVER_URL_REQUEST>;
 
 /**
  * The metadata editing API (M24, issue #408): correcting books by hand.

@@ -495,6 +495,7 @@ Mediarr finds and keeps covers itself (#644). It takes the first that there is:
 |---|---|
 | Album | a picture named `cover`, `folder` or `front` in its folder, the one inside its music files, the [Cover Art Archive](https://coverartarchive.org) |
 | Book | the same names, or that of the book's file, in its folder; the one inside an EPUB; [Open Library](https://openlibrary.org) |
+| Audiobook | the same names in its folder, or above the disc folders inside it; the cover inside its audio files; Audible's cover of the book's ASIN, via Audnexus (#410) |
 | Artist | `artist`, `folder`, `poster` or `cover` in the folder above the albums, or else the cover of an album |
 | Movie, series | the poster and backdrop of TMDB. Only for a title without them: `poster`, `folder` or `cover`, and `fanart` or `backdrop`, in its folder. For movies also `<file name>-poster` and `<file name>-fanart` |
 
@@ -511,6 +512,14 @@ Mediarr finds and keeps covers itself (#644). It takes the first that there is:
   One that got no answer is asked for again in the next run, after all the others.
 - **A new picture** in a folder is found within a day, or as soon as a file next to
   it is new.
+- **A cover set by hand** (#410) — picked from the provider's results, uploaded,
+  or set by an address on the open web — lives under `/api/v1/audiobooks`, for
+  audiobooks and their authors. Scans and the matching leave it alone until it
+  is removed. An address is checked like any upload: never an internal one, on
+  the first request or on a redirect. The volume stays disposable: losing it
+  brings the automatic covers back, and a hand-set one is gone until it is set
+  again. Author images are set by hand for now — an author row carries no
+  provider key until the matching (#409) stores one.
 
 `GET /api/v1/artwork/<kind>/<title>/<cover or backdrop>` serves them to signed-in
 users.
