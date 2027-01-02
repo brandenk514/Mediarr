@@ -309,11 +309,14 @@ to be of another one and deletes the old title, the progress moves to the new on
 
 - **Played** is set from 90 % on, or by hand. The title then has no position any
   more, except for a book: it counts as read, but keeps its place until the last
-  page. When a file holds several episodes, all of them count as played.
+  page. Audiobooks have a rule of their own, below. When a file holds several episodes, all of them count as played.
 - **Audiobooks** are played when 10 seconds or less are left, as in audiobookshelf.
   With `playedFromPercent` in `/api/v1/audiobooks/settings` they are also played from
-  that percentage on. Positions are in the whole book, whose length is the one that
-  Mediarr read from its files, whatever the player says.
+  that percentage on, but keep their position until those last 10 seconds. Positions are
+  in the whole book, whose length is the one that Mediarr read from its files, whatever
+  the player says. While Mediarr does not know it, because a file is new or cannot be
+  read, a book becomes played by hand only, and the length from the player is just for
+  the progress bar.
 - **Listening sessions** come with `POST /progress`: the player chooses an id when it
   starts and sends the whole session with each position, so a lost or repeated update
   does no harm. It is kept also when a newer position is there already, and never

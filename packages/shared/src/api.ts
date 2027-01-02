@@ -5346,7 +5346,10 @@ export const PROGRESS_REPORT_REQUEST = z.union([
     title: z.object({ type: LISTENING_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
     /** In the whole book, not in one of its files. */
     positionMs: MILLISECONDS.min(0),
-    /** Counts only while Mediarr does not know the length of the book itself. */
+    /**
+     * Only for the progress bar, and only while Mediarr does not know the length
+     * of the book itself: it does not make the book count as played.
+     */
     durationMs: MILLISECONDS.min(1).nullish(),
     recordedAt: RECORDED_AT,
     /** Kept also when a newer position is there already. */
@@ -5356,7 +5359,10 @@ export const PROGRESS_REPORT_REQUEST = z.union([
 export type ProgressReportRequest = z.infer<typeof PROGRESS_REPORT_REQUEST>;
 
 export const PROGRESS_STATE_DTO = z.object({
-  /** Null when the user is not in the middle of the title. */
+  /**
+   * Null when the user is not in the middle of the title. An audiobook that
+   * counts as played keeps it until its last 10 seconds.
+   */
   positionMs: z.number().int().nullable(),
   durationMs: z.number().int().nullable(),
   /** In a book. Kept from 90 % on, when it counts as read, until its last page. */

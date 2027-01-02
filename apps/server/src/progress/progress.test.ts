@@ -884,10 +884,30 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect((await listen(anna, book, HOUR * 5)).body.state).toMatchObject({
         ...{ played: true, positionMs: null },
       });
-      const unread = await addAudiobook('Unread', null);
-      expect((await listen(anna, unread, 30_000, { durationMs: 60_000 })).body.state).toMatchObject({
-        progress: 0.5,
+    });
+
+    it('does not end a book whose length is unknown, whatever the player says', async () => {
+      const book = await addAudiobook('Unread', null);
+      // Perhaps the length of its first file only.
+      const at = async (positionMs: number, seconds: number) =>
+        (await listen(anna, book, positionMs, { durationMs: 60_000, recordedAt: ago(seconds) })).body
+          .state;
+      expect(await at(30_000, 9)).toMatchObject({ played: false, progress: 0.5 });
+      expect(await at(59_000, 8)).toMatchObject({ played: false, positionMs: 59_000 });
+      expect(await at(HOUR, 7)).toMatchObject({
+        ...{ played: false, positionMs: HOUR, durationMs: null, progress: null },
       });
+    });
+
+    it('keeps the place in a book that a percentage has ended', async () => {
+      const book = await addAudiobook();
+      playedFrom = 80;
+      await listen(anna, book, HOUR * 0.85, { recordedAt: ago(9) });
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({
+        ...{ played: true, positionMs: HOUR * 0.85, progress: 0.85 },
+      });
+      await listen(anna, book, HOUR - 5 * SECOND, { recordedAt: ago(5) });
+      expect(await titleOf(anna, 'audiobook', book)).toMatchObject({ played: true, positionMs: null });
     });
 
     it('can be marked, flagged and started over, each with Undo', async () => {
@@ -981,6 +1001,21 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect(Date.parse(kept!.updatedAt)).toBeLessThanOrEqual(Date.now());
     });
 
+    it('counts all of a session that such a device sends late', async () => {
+      const book = await addAudiobook();
+      const session = { id: randomUUID(), startPositionMs: 0, startedAt: ago(-1740) };
+      // Recorded from 31 minutes to 1 minute ago, by a clock that is an hour ahead.
+      for (const listenedMs of [10 * SECOND, 900 * SECOND, 1800 * SECOND]) {
+        await listen(anna, book, listenedMs, {
+          ...{ session: { ...session, listenedMs }, recordedAt: ago(-1740 - listenedMs / SECOND) },
+        });
+      }
+      const [kept] = (await sessionsOf(anna)).sessions;
+      expect(kept).toMatchObject({ positionMs: 1800 * SECOND });
+      // The time between two readings of the clock is lost.
+      expect(Math.abs(kept!.listenedMs - 1800 * SECOND)).toBeLessThan(SECOND);
+    });
+
     it('has bookmarks, one per place', async () => {
       const book = await addAudiobook();
       const late = (await bookmark(anna, book, 9000, 'Mr Knightley')).body;
@@ -1028,6 +1063,9 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect((await call(anna, 'PATCH', `/bookmarks/${randomUUID()}`, {})).status).toBe(400);
       expect((await call(anna, 'GET', '/sessions?type=audiobook')).status).toBe(400);
       expect((await call(anna, 'GET', `/movie/${book}/bookmarks`)).status).toBe(400);
+      const { id: kept } = (await bookmark(anna, book, 1, 'kept')).body;
+      const heard = { ...session, listenedMs: SECOND };
+      expect((await listen(anna, book, 1, { session: heard })).status).toBe(200);
       const nowhere = randomUUID();
       expect((await listen(anna, nowhere, 1)).status).toBe(404);
       expect((await bookmark(anna, nowhere, 1)).status).toBe(404);
@@ -1037,6 +1075,13 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect((await bookmark(anna, book, 1)).status).toBe(404);
       expect((await call(anna, 'GET', `/audiobook/${book}/bookmarks`)).status).toBe(404);
       expect(await sessionsOf(anna)).toEqual({ sessions: [], total: 0 });
+      // Nor can what is there already be changed.
+      expect((await call(anna, 'PATCH', `/bookmarks/${kept}`, { note: 'x' })).status).toBe(404);
+      expect((await call(anna, 'DELETE', `/bookmarks/${kept}`)).status).toBe(404);
+      expect((await call(anna, 'DELETE', `/sessions/${session.id}`)).status).toBe(404);
+      closed = [];
+      expect(await bookmarksOf(anna, book)).toMatchObject([{ note: 'kept' }]);
+      expect((await sessionsOf(anna)).total).toBe(1);
     });
 
     it('survives a rescan, another folder name and better files', async () => {

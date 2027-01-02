@@ -29,6 +29,7 @@ import {
   isPlayedAt,
   markPlayed,
   moveTo,
+  NEVER_PLAYED,
   PLAYED_FROM,
   resetState,
   type PlayedRule,
@@ -888,12 +889,19 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
   }
 
   return {
-    report: (userId, title, reported, recordedAt, { rule, session } = {}) =>
+    report: (userId, title, reported, recordedAt, { rule: usualRule, session } = {}) =>
       asUser(userId, async (tx) => {
         let position = reported;
+        let rule = usualRule;
         if ('positionMs' in position && title.type === 'audiobook') {
-          // A player that plays one file after the other may know only that of a file.
-          const durationMs = (await audiobookDuration(tx, title.id)) ?? position.durationMs;
+          let durationMs = await audiobookDuration(tx, title.id);
+          if (durationMs === null) {
+            // A player that plays one file after the other may know only the length
+            // of a file: good enough for a progress bar, but not to end the book.
+            rule = NEVER_PLAYED;
+            const { positionMs, durationMs: ofPlayer } = position;
+            durationMs = ofPlayer !== null && positionMs <= ofPlayer ? ofPlayer : null;
+          }
           position = { ...position, durationMs };
         } else if ('positionMs' in position && position.durationMs === null) {
           position = { ...position, durationMs: await fileDuration(tx, title) };

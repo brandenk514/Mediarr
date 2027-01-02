@@ -379,10 +379,12 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
     },
 
     async editBookmark(id, note, session) {
+      await checkAccess('audiobook', session);
       return orNotFound(await listening.editBookmark(session.userId, id, note));
     },
 
     async deleteBookmark(id, session) {
+      await checkAccess('audiobook', session);
       if (!(await listening.deleteBookmark(session.userId, id))) {
         throw new ProgressError(404, 'not_found');
       }
@@ -394,6 +396,7 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
     },
 
     async deleteSession(id, session) {
+      await checkAccess('audiobook', session);
       if (!(await listening.deleteSession(session.userId, id))) {
         throw new ProgressError(404, 'not_found');
       }

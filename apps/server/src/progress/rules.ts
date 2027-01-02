@@ -9,11 +9,14 @@ export const PLAYED_FROM = 0.9;
 export interface PlayedRule {
   /** From 0 to 1. */
   from: number;
-  /** Also when no more than this is left. */
+  /** Also when no more than this is left. Until then the place is kept; with 0 it never is. */
   remainingMs: number;
 }
 
 const MOSTLY_CREDITS: PlayedRule = { from: PLAYED_FROM, remainingMs: 0 };
+
+/** For a title whose length is not certain: only its user can say that it was played. */
+export const NEVER_PLAYED: PlayedRule = { from: Infinity, remainingMs: 0 };
 
 /** An audiobook has no credits worth skipping: its last 10 seconds, as in audiobookshelf (#417). */
 export function audiobookRule(playedFromPercent: number | null): PlayedRule {
@@ -54,7 +57,27 @@ export function isPlayedAt(position: Position, rule: PlayedRule = MOSTLY_CREDITS
   if ((fractionOf(position) ?? 0) >= rule.from) return true;
   // At the very start nothing was played, however short the title is.
   if ('place' in position || position.durationMs === null || position.positionMs === 0) return false;
-  return rule.remainingMs > 0 && position.durationMs - position.positionMs <= rule.remainingMs;
+  return isAtEnd(position.positionMs, position.durationMs, rule);
+}
+
+/** Whether no more is left than `remainingMs` of the rule. */
+function isAtEnd(positionMs: number, durationMs: number | null, { remainingMs }: PlayedRule): boolean {
+  return remainingMs > 0 && durationMs !== null && durationMs - positionMs <= remainingMs;
+}
+
+/** Whether there is nothing to come back to from a position that counts as played. */
+function isOver(position: Position, rule: PlayedRule): boolean {
+  // The last tenth of a book is no credits: whoever goes on reading comes back to it.
+  if ('place' in position) return position.fraction >= 1;
+  // Nor is the rest of an audiobook, which can be hours (#417).
+  return rule.remainingMs === 0 || isAtEnd(position.positionMs, position.durationMs, rule);
+}
+
+/** Whether a title was played already, and not started again since. */
+function isStillPlayed(state: ProgressState, rule: PlayedRule): boolean {
+  if (state.playedAt === null) return false;
+  const { positionMs, durationMs } = state;
+  return !isInTheMiddle(state) || (positionMs !== null && isPlayedAt({ positionMs, durationMs }, rule));
 }
 
 /** The state after an update; null when it is not newer than what is there. */
@@ -68,11 +91,9 @@ export function moveTo(
   const playedAt = before?.playedAt ?? null;
   if (isPlayedAt(position, rule)) {
     // A player goes on reporting through the credits, which is not playing it again.
-    const isSameTime = before !== null && playedAt !== null && !isInTheMiddle(before);
-    // The last tenth of a book is no credits: whoever goes on reading comes back to it.
-    const isOver = !('place' in position) || position.fraction >= 1;
+    const isSameTime = before !== null && isStillPlayed(before, rule);
     return {
-      ...(isOver ? NOWHERE : { ...NOWHERE, ...position }),
+      ...(isOver(position, rule) ? NOWHERE : { ...NOWHERE, ...position }),
       playedAt: isSameTime ? playedAt : recordedAt,
       recordedAt,
     };
@@ -131,8 +152,15 @@ export function continueSession(
 ): ListeningSession | null {
   if (before !== null && recordedAt <= before.updatedAt) return null;
   const inside = (ms: number) => Math.min(ms, position.durationMs ?? ms);
-  const startedAt =
-    before?.startedAt ?? new Date(Math.min(report.startedAt.getTime(), recordedAt.getTime()));
+  // The earliest: by a clock that is ahead, the start of an update that was sent
+  // late comes out too late.
+  const startedAt = new Date(
+    Math.min(
+      report.startedAt.getTime(),
+      recordedAt.getTime(),
+      before?.startedAt.getTime() ?? Infinity,
+    ),
+  );
   // Nobody listens for longer than the time that passed.
   const listenedMs = Math.min(report.listenedMs, recordedAt.getTime() - startedAt.getTime());
   // Opened, but not played.

@@ -463,6 +463,28 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
       expect(byId.get(two.id)).toEqual({ discNumber: 1, trackNumber: 6, playOrder: 1 });
     });
 
+    it('forgets a length that no longer holds (#417)', async () => {
+      const folder = await root('/media/longer');
+      await file(folder.id, 'Book/01 - One.mp3');
+      const { store, book } = await scannedBook(folder.id, '/media/longer/Book');
+      await store.applyBookMetadata(update(book.id, { durationMs: 60_000 }));
+      const scan = () => store.scanRootFolder(folder.id, { subtitleFromFolder: false });
+      await scan();
+      expect((await bookRow(book.id)).durationMs).toBe(60_000);
+      // A cover adds nothing to listen to.
+      await file(folder.id, 'Book/cover.jpg');
+      await scan();
+      expect((await bookRow(book.id)).durationMs).toBe(60_000);
+      await file(folder.id, 'Book/02 - Two.mp3');
+      await scan();
+      expect((await bookRow(book.id)).durationMs).toBeNull();
+
+      await store.applyBookMetadata(update(book.id, { durationMs: 90_000 }));
+      // One of the files could not be read this time.
+      await store.applyBookMetadata(update(book.id, { durationMs: null }));
+      expect((await bookRow(book.id)).durationMs).toBeNull();
+    });
+
     it('writes nothing for a book that is gone', async () => {
       const folder = await root('/media/gone-book');
       await file(folder.id, 'Book/01 - One.mp3');

@@ -5,6 +5,7 @@ import {
   isPlayedAt,
   markPlayed,
   moveTo,
+  NEVER_PLAYED,
   resetState,
   toStateDto,
   type ProgressState,
@@ -140,6 +141,26 @@ describe('the end of an audiobook (#417)', () => {
     expect(isPlayedAt(video(9 * HOUR - 5000, 9 * HOUR), audiobookRule(100))).toBe(true);
   });
 
+  it('keeps the place until the last seconds when a percentage ends it sooner', () => {
+    const rule = audiobookRule(80);
+    const ended = moveTo(null, video(HOUR * 0.8), at(1), rule);
+    expect(ended).toMatchObject({ positionMs: HOUR * 0.8, playedAt: at(1) });
+    // Going on is not playing it again.
+    const later = moveTo(ended, video(HOUR * 0.9), at(2), rule);
+    expect(later).toMatchObject({ positionMs: HOUR * 0.9, playedAt: at(1) });
+    expect(toStateDto(later)).toMatchObject({ played: true, progress: 0.9 });
+    const over = moveTo(later, video(HOUR - 10_000), at(3), rule);
+    expect(over).toMatchObject({ positionMs: null, playedAt: at(1) });
+    // From the start again, it is played a second time.
+    const again = moveTo(over, video(HOUR * 0.1), at(4), rule);
+    expect(again).toMatchObject({ positionMs: HOUR * 0.1, playedAt: at(1) });
+    expect(moveTo(again, video(HOUR * 0.8), at(5), rule)).toMatchObject({ playedAt: at(5) });
+  });
+
+  it('does not come while the length is not certain', () => {
+    expect(isPlayedAt(video(HOUR), NEVER_PLAYED)).toBe(false);
+  });
+
   it('is not where a very short one starts', () => {
     expect(isPlayedAt(video(0, 8000), audiobookRule(null))).toBe(false);
     expect(isPlayedAt(video(1, 8000), audiobookRule(null))).toBe(true);
@@ -165,6 +186,12 @@ describe('continueSession (#417)', () => {
       ...{ startedAt: at(0), updatedAt: at(3) },
     });
     expect(continueSession(next, report, video(1), at(3))).toBeNull();
+  });
+
+  it('starts at the earliest time that an update gives', () => {
+    const first = continueSession(null, { ...report, startedAt: at(9) }, video(9), at(10));
+    const next = continueSession(first, { ...report, listenedMs: 540_000 }, video(9), at(11));
+    expect(next).toMatchObject({ startedAt: at(0), listenedMs: 540_000 });
   });
 
   it('never has more listening than time', () => {
