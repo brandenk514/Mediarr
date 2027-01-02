@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AudiobookMetadataError } from '@mediarr/module-audiobooks';
 import { BooksMetadataError } from '@mediarr/module-books';
 import { MAX_PICTURE_BYTES } from './pictures.js';
 import { createCoverProvider, isSameTitle, type CoverRequest } from './provider.js';
@@ -10,16 +11,24 @@ const album: CoverRequest = {
   releaseGroupId: GROUP,
   releaseMbid: RELEASE,
 };
+/** An audiobook's cover request (#410): the ASIN the store answers for. */
+const audiobook: CoverRequest = { from: 'audnexus', asin: 'B08G9PH11Z' };
 const { signal } = new AbortController();
 const picture = () => new Response('picture');
 const to = (location: string) => new Response(null, { status: 307, headers: { location } });
 const none = () => new Response(null, { status: 404 });
 
-function provider(answers: (() => Response)[], getWork = vi.fn(async () => null as never)) {
+function provider(
+  answers: (() => Response)[],
+  getWork = vi.fn(async () => null as never),
+  getBook = vi.fn(async () => ({ coverImageUrl: null }) as never),
+) {
   const asked: string[] = [];
   const rests: number[] = [];
   const { cover } = createCoverProvider({
     books: { getWork },
+    audiobooks: { getBook },
+    metadataRegion: async () => 'us',
     fetchImpl: async (url, init) => {
       expect(init?.redirect).toBe('manual');
       asked.push(String(url));
@@ -146,6 +155,76 @@ describe('the providers of covers (#644)', () => {
   });
 });
 
+describe('the audiobook covers (#410)', () => {
+  const coverUrl = 'https://m.media-amazon.com/images/I/81Nzlrfud+L.jpg';
+  const withCover = (url: string | null) =>
+    vi.fn(async () => ({ coverImageUrl: url }) as never);
+
+  it('asks Audnexus for the cover of an ASIN, and downloads it', async () => {
+    const getBook = withCover(coverUrl);
+    const { cover, asked, rests } = provider([picture], undefined, getBook);
+    expect(Buffer.from((await cover(audiobook))!).toString()).toBe('picture');
+    // The setting's region, and the client's own pace between asks.
+    expect(getBook).toHaveBeenCalledWith('B08G9PH11Z', 'us');
+    expect(asked).toEqual([coverUrl]);
+    expect(rests).toEqual([1000]);
+  });
+
+  it('counts a book Audnexus does not know as one without a cover', async () => {
+    const getBook = vi.fn(async () => {
+      throw new AudiobookMetadataError('not_found');
+    });
+    const { cover, asked } = provider([none], undefined, getBook);
+    expect(await cover(audiobook)).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it('tells the provider\'s other failures apart from "no cover"', async () => {
+    for (const [reason, code] of [
+      ['timeout', 'timeout'],
+      ['unreachable', 'unreachable'],
+      ['rate_limited', 'bad_answer'],
+      ['upstream', 'bad_answer'],
+      ['invalid_response', 'bad_answer'],
+    ] as const) {
+      const getBook = vi.fn(async () => {
+        throw new AudiobookMetadataError(reason);
+      });
+      await expect(provider([], undefined, getBook).cover(audiobook)).rejects.toMatchObject({
+        code,
+      });
+    }
+  });
+
+  it('asks nothing when the book carries no cover address', async () => {
+    const { cover, asked, rests } = provider([none], undefined, withCover(null));
+    expect(await cover(audiobook)).toBeNull();
+    expect(asked).toEqual([]);
+    expect(rests).toEqual([]);
+  });
+
+  it.each([
+    'http://m.media-amazon.com/images/I/x.jpg',
+    'https://m.media-amazon.com:8443/images/I/x.jpg',
+    'https://m.media-amazon.com.evil.example.com/images/I/x.jpg',
+  ])('does not download a cover from %s', async (address) => {
+    const { cover } = provider([none], undefined, withCover(address));
+    await expect(cover(audiobook)).rejects.toMatchObject({ code: 'bad_answer' });
+  });
+
+  it('counts a cover whose address moved away as no cover', async () => {
+    const { cover } = provider(
+      [
+        () => to('https://images-na.ssl-images-amazon.com/images/S/x.jpg'),
+        () => new Response(null, { status: 404 }),
+      ],
+      undefined,
+      withCover(coverUrl),
+    );
+    expect(await cover(audiobook)).toBeNull();
+  });
+});
+
 describe('isSameTitle (#644)', () => {
   it('goes by the release group, or else by the release', () => {
     const release = { ...album, releaseGroupId: null };
@@ -153,6 +232,12 @@ describe('isSameTitle (#644)', () => {
     expect(isSameTitle(album, { ...album, releaseMbid: null })).toBe(true);
     expect(isSameTitle(album, { ...album, releaseGroupId: RELEASE })).toBe(false);
     expect(isSameTitle(release, { ...release, releaseMbid: GROUP })).toBe(false);
+  });
+
+  it('goes by the ASIN for an audiobook (#410)', () => {
+    expect(isSameTitle(audiobook, { ...audiobook })).toBe(true);
+    expect(isSameTitle(audiobook, { ...audiobook, asin: 'B08G9PH12Z' })).toBe(false);
+    expect(isSameTitle(audiobook, album)).toBe(false);
   });
 
   it('goes by the work, or else by an edition that both have', () => {

@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
-import { containsText, escapeLikePattern, onPage, schema, type MediarrDb } from '@mediarr/db';
+import { artworkSource, artworkVersion, containsText, escapeLikePattern, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
+  artworkUrl,
   AUDIOBOOK_CHAPTER_SOURCE,
   type AudiobookAuthorDetailDto,
   type AudiobookAuthorDto,
@@ -60,6 +61,8 @@ export interface AudiobookLibraryRow {
   missingSince: Date | null;
   lockedFields: string[];
   createdAt: Date;
+  /** The version of the cover Mediarr keeps (#410, #644); null when none. */
+  coverVersion: string | null;
 }
 
 /** An author, narrator or series row — the three share this shape (#403). */
@@ -68,6 +71,11 @@ export interface AudiobookNameRow {
   name: string;
   sortName: string | null;
   createdAt: Date;
+}
+
+/** An author row: the name shape plus the version of their image (#410). */
+export interface AudiobookAuthorRow extends AudiobookNameRow {
+  coverVersion: string | null;
 }
 
 /** A file row in full AUDIOBOOK_FILE_DTO shape (#411). */
@@ -190,6 +198,14 @@ export function toAudiobookDto(row: AudiobookLibraryRow): AudiobookDto {
   return { ...bookFields(row), path: row.path };
 }
 
+/** The cover that Mediarr keeps of a book (#410, #644), the books module's rule. */
+const coverOf = (bookId: string, version: string | null) =>
+  artworkUrl('audiobook', bookId, 'cover', version);
+
+/** The image that Mediarr keeps of an author (#410, #644). */
+const authorImageOf = (authorId: string, version: string | null) =>
+  artworkUrl('audiobookAuthor', authorId, 'cover', version);
+
 /** The credits a book's lists carry, folded in by toAudiobookListDto (#411 review). */
 export interface AudiobookBookCredits {
   /** The book's authors in credit order; empty when it credits none. */
@@ -208,7 +224,12 @@ export function toAudiobookListDto(
   row: AudiobookLibraryRow,
   credits: AudiobookBookCredits,
 ): AudiobookListBookDto {
-  return { ...bookFields(row), authors: credits.authors, series: credits.series };
+  return {
+    ...bookFields(row),
+    authors: credits.authors,
+    series: credits.series,
+    coverUrl: coverOf(row.id, row.coverVersion),
+  };
 }
 
 /**
@@ -222,12 +243,13 @@ export function toAudiobookSeriesCreditDto(
   return { id: row.id, name: row.name, sequence: row.sequence };
 }
 
-export function toAudiobookAuthorDto(row: AudiobookNameRow): AudiobookAuthorDto {
+export function toAudiobookAuthorDto(row: AudiobookAuthorRow): AudiobookAuthorDto {
   return {
     id: row.id,
     name: row.name,
     sortName: row.sortName,
     createdAt: row.createdAt.toISOString(),
+    coverUrl: authorImageOf(row.id, row.coverVersion),
   };
 }
 
@@ -319,6 +341,9 @@ const BOOK_COLUMNS = {
   missingSince: audiobooks.missingSince,
   lockedFields: audiobooks.lockedFields,
   createdAt: audiobooks.createdAt,
+  // The cover the library answers with (#410, #644) — the books module's
+  // rule (#46): the address comes with the row, never a request per tile.
+  coverVersion: artworkVersion('audiobook', 'cover'),
 } as const;
 
 const AUTHOR_COLUMNS = {
@@ -326,6 +351,8 @@ const AUTHOR_COLUMNS = {
   name: audiobookAuthors.name,
   sortName: audiobookAuthors.sortName,
   createdAt: audiobookAuthors.createdAt,
+  // The author's image, the way the book's cover comes with it (#410).
+  coverVersion: artworkVersion('audiobookAuthor', 'cover'),
 } as const;
 
 const NARRATOR_COLUMNS = {
@@ -662,9 +689,9 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     };
   }
 
-  /** One author, narrator or series row, or null when it is absent. */
+  /** One narrator or series row, or null when it is absent (#411). */
   async function nameRow(
-    table: typeof audiobookAuthors | typeof audiobookNarrators | typeof audiobookSeries,
+    table: typeof audiobookNarrators | typeof audiobookSeries,
     id: string,
   ): Promise<AudiobookNameRow | null> {
     const [row] = await db
@@ -766,7 +793,7 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
 
     async getBook(bookId) {
       const [row] = await db
-        .select(BOOK_COLUMNS)
+        .select({ ...BOOK_COLUMNS, coverSource: artworkSource('audiobook', 'cover') })
         .from(audiobooks)
         .where(eq(audiobooks.id, bookId))
         .limit(1);
@@ -843,6 +870,8 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         series: series.map(toAudiobookSeriesCreditDto),
         files: files.map(toAudiobookFileDto),
         chapters: chapters.map(toAudiobookChapterDto),
+        coverUrl: coverOf(row.id, row.coverVersion),
+        coverSource: row.coverSource,
       };
     },
 
@@ -884,15 +913,27 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     },
 
     async getAuthorWithBooks(authorId, query) {
-      const author = await nameRow(audiobookAuthors, authorId);
-      if (author === null) return null;
+      // The author's own row, with the image's version and source (#410):
+      // nameRow answers the narrator and series alike, and only the author
+      // carries an image.
+      const [author] = await db
+        .select({ ...AUTHOR_COLUMNS, coverSource: artworkSource('audiobookAuthor', 'cover') })
+        .from(audiobookAuthors)
+        .where(eq(audiobookAuthors.id, authorId))
+        .limit(1);
+      if (author === undefined) return null;
       const { books, total } = await booksOfEntity(
         audiobookBookAuthors,
         eq(audiobookBookAuthors.authorId, authorId),
         query,
         [asc(audiobooks.title), asc(audiobooks.id)],
       );
-      return { author: toAudiobookAuthorDto(author), books, total };
+      return {
+        author: toAudiobookAuthorDto(author),
+        books,
+        total,
+        coverSource: author.coverSource,
+      };
     },
 
     async getNarrators(query) {

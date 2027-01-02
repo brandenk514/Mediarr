@@ -130,6 +130,7 @@ async function start(overrides: Partial<ServerConfig> = {}) {
     registry: createModuleRegistry(),
     moduleCtx: {} as ModuleContext,
     metadataProviders: {} as unknown as AppDeps['metadataProviders'],
+    audiobooksMetadataProvider: {} as unknown as AppDeps['audiobooksMetadataProvider'],
     startedAt: 0,
     queues: [],
     apiTraffic: createApiTrafficMetrics(),

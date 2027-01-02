@@ -1,8 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  AudiobookMetadataError,
+  type AudiobookMetadataProvider,
+} from '@mediarr/module-audiobooks';
 import { BooksMetadataError, type BooksMetadataProvider } from '@mediarr/module-books';
-import { MAX_PICTURE_BYTES } from './pictures.js';
+import type { AudiobookMetadataRegion } from '@mediarr/shared';
+import { MAX_PICTURE_BYTES, readUpTo } from './pictures.js';
 
-/** Covers from the Cover Art Archive and Open Library (issue #644). */
+/** Covers from the Cover Art Archive, Open Library and Audnexus (#644, #410). */
 
 export type CoverRequest =
   | {
@@ -14,6 +19,11 @@ export type CoverRequest =
       from: 'openlibrary';
       workKey: string | null;
       editions: readonly { editionKey: string | null; isbn: string | null }[];
+    }
+  | {
+      /** An audiobook's cover (#410): the address the provider answers for the ASIN. */
+      from: 'audnexus';
+      asin: string;
     };
 
 /** The provider did not answer, or not with a clear yes or no. To be asked again. */
@@ -39,6 +49,8 @@ export function isSameTitle(before: CoverRequest, now: CoverRequest): boolean {
       ? before.releaseGroupId === now.releaseGroupId
       : before.releaseMbid !== null && before.releaseMbid === now.releaseMbid;
   }
+  // The same ASIN is the same edition's cover (#410).
+  if (before.from === 'audnexus' && now.from === 'audnexus') return before.asin === now.asin;
   if (before.from !== 'openlibrary' || now.from !== 'openlibrary') return false;
   if (before.workKey !== null && now.workKey !== null) return before.workKey === now.workKey;
   return before.editions.some(({ editionKey, isbn }) =>
@@ -52,7 +64,7 @@ export function isSameTitle(before: CoverRequest, now: CoverRequest): boolean {
 
 const USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 /** Between two requests. Open Library allows 100 covers by ISBN or edition in five minutes. */
-const PACE_MS = { coverartarchive: 1000, openlibrary: 3100 };
+const PACE_MS = { coverartarchive: 1000, openlibrary: 3100, audnexus: 1000 };
 /** The Internet Archive holds the pictures, and is often slow. */
 const TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 5;
@@ -66,7 +78,10 @@ const MBID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const EDITION_KEY = /^OL\d+M$/;
 const ISBN = /^(?:\d{9}[\dX]|\d{13})$/i;
 
-/** Both providers send on to the Internet Archive; nothing else may be asked. */
+/**
+ * Both providers send on to the Internet Archive; Audnexus answers cover
+ * addresses on Amazon's image CDN (#410); nothing else may be asked.
+ */
 function isAllowed({ protocol, hostname, port }: URL): boolean {
   return (
     protocol === 'https:' &&
@@ -74,17 +89,26 @@ function isAllowed({ protocol, hostname, port }: URL): boolean {
     (hostname === 'coverartarchive.org' ||
       hostname === 'covers.openlibrary.org' ||
       hostname === 'archive.org' ||
-      hostname.endsWith('.archive.org'))
+      hostname.endsWith('.archive.org') ||
+      hostname === 'm.media-amazon.com' ||
+      hostname === 'ssl-images-amazon.com' ||
+      hostname.endsWith('.ssl-images-amazon.com'))
   );
 }
 
 export function createCoverProvider({
   books,
+  audiobooks,
+  metadataRegion,
   fetchImpl = globalThis.fetch,
   rest = (ms, signal) => sleep(ms, undefined, { signal }),
 }: {
   /** The process's one client: its limit is for the whole server. */
   books: Pick<BooksMetadataProvider, 'getWork'>;
+  /** The process's one Audnexus client, for the cover address of an ASIN (#410). */
+  audiobooks: Pick<AudiobookMetadataProvider, 'getBook'>;
+  /** The store region the cover lookups ask in (#407's setting). */
+  metadataRegion: () => Promise<AudiobookMetadataRegion>;
   fetchImpl?: typeof fetch;
   rest?: (ms: number, signal: AbortSignal) => Promise<void>;
 }): CoverProvider {
@@ -150,6 +174,31 @@ export function createCoverProvider({
         }
         return null;
       }
+      if (request.from === 'audnexus') {
+        // The address the provider answers for the ASIN (#410); the client
+        // re-guards the ASIN and throttles its own side of the question.
+        let coverImageUrl: string | null;
+        try {
+          coverImageUrl = (await audiobooks.getBook(request.asin, await metadataRegion()))
+            .coverImageUrl;
+        } catch (error) {
+          if (!(error instanceof AudiobookMetadataError)) throw error;
+          // The store has no such book in that region: no cover to ask for.
+          if (error.reason === 'not_found') return null;
+          throw new CoverProviderError(
+            error.reason === 'timeout'
+              ? 'timeout'
+              : error.reason === 'unreachable'
+                ? 'unreachable'
+                : 'bad_answer',
+          );
+        }
+        if (coverImageUrl === null) return null;
+        await rest(PACE_MS.audnexus, signal);
+        const picture = await download(coverImageUrl, signal);
+        // A cover whose address moved away is no cover.
+        return picture === 'moved_away' ? null : picture;
+      }
       if (request.from === 'coverartarchive') {
         // The one that the group of all releases shows, or else that of this release.
         for (const [entity, id] of [
@@ -184,18 +233,3 @@ export function createCoverProvider({
   };
 }
 
-/** Null for a picture that is too large to use. */
-async function readUpTo(
-  body: ReadableStream<Uint8Array>,
-  maxBytes: number,
-): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  // Leaving the loop cancels the download.
-  for await (const chunk of body) {
-    size += chunk.byteLength;
-    if (size > maxBytes) return null;
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}

@@ -5,7 +5,17 @@ import { isAnyOf } from '../lib/is-any-of.js';
 import type { TitleFolder } from './folders.js';
 import type { CoverRequest } from './provider.js';
 
-const { artwork, bookBooks, bookEditions, movies, musicAlbums, musicArtists, tvSeries } = schema;
+const {
+  artwork,
+  audiobooks: audiobooksTable,
+  audiobookAuthors: audiobookAuthorTable,
+  bookBooks,
+  bookEditions,
+  movies,
+  musicAlbums,
+  musicArtists,
+  tvSeries,
+} = schema;
 
 export type ArtworkRow = typeof artwork.$inferSelect;
 
@@ -26,7 +36,22 @@ export interface ArtworkStore {
   /** Every title, those with files first. */
   titles(): Promise<ArtworkTitle[]>;
   rows(): Promise<ArtworkRow[]>;
+  /**
+   * Writes a row that was not in the table when the run read it: a row a
+   * person set by hand meanwhile is left alone, in the statement itself
+   * (#826 review).
+   */
   save(row: ArtworkRow): Promise<void>;
+  /**
+   * Writes a row the run read at its start (#826 review): an update only —
+   * a row removed meanwhile stays removed, not put back, and a row set by
+   * hand meanwhile stays manual, not written over. Both rules sit in the
+   * statement, so no re-read between the run's start and this write can
+   * widen the gap. `read` is the row as the run found it: a manual row the
+   * run itself read stays the run's to write — when its cache is lost the
+   * row gives its place to the automatic ones (#410).
+   */
+  update(row: ArtworkRow, read: ArtworkRow): Promise<void>;
   remove(rows: readonly ArtworkRow[]): Promise<void>;
   /** The version of the picture to serve; null when there is none. */
   version(kind: ArtworkKind, titleId: string, type: ArtworkType): Promise<string | null>;
@@ -49,6 +74,7 @@ const FOLDERS = sql`
   with linked as (
     select library_file_id as file_id, album_id as title_id, 'album' as kind from music_tracks
     union select library_file_id, book_id, 'book' from book_editions
+    union select library_file_id, book_id, 'audiobook' from audiobook_files
     union select library_file_id, id, 'movie' from movies
     union select library_file_id, movie_id, 'movie' from movie_versions
     union select e.library_file_id, s.series_id, 'series'
@@ -142,6 +168,16 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
         .select({ id: bookBooks.id, workKey: bookBooks.workKey })
         .from(bookBooks);
       const editions = await editionsByBook();
+      // Audiobooks (#410): a cover comes from the folder, an image embedded
+      // in the audio, or the provider — the ASIN the book carries is what
+      // the provider is asked for. An author has no files of its own and no
+      // provider key yet (#409's matching brings one): what it has stays.
+      const audiobooks = await db
+        .select({ id: audiobooksTable.id, asin: audiobooksTable.asin })
+        .from(audiobooksTable);
+      const audiobookAuthors = await db
+        .select({ id: audiobookAuthorTable.id })
+        .from(audiobookAuthorTable);
       // Only for what TMDB has no picture of. The others are here with nothing
       // wanted: a folder that they share is not that of one title.
       const videos = async (kind: 'movie' | 'series', table: typeof movies | typeof tvSeries) => {
@@ -188,6 +224,10 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
               : { from: 'openlibrary', workKey, editions: known },
           );
         }),
+        ...audiobooks.map(({ id, asin }) =>
+          title('audiobook', id, ['cover'], filesOf('audiobook', id), asin === null ? null : { from: 'audnexus', asin }),
+        ),
+        ...audiobookAuthors.map(({ id }) => title('audiobookAuthor', id, ['cover'], [])),
         ...artists.map(({ id }) => title('artist', id, ['cover'], byArtist.get(id) ?? [])),
         ...(await videos('movie', movies)),
         ...(await videos('series', tvSeries)),
@@ -212,7 +252,38 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
             ...{ checkedAt, source, sourceKey, version, filesKey },
             ...{ providerKey, providerCheckedAt, providerFailedAt },
           },
+          // A row a person set by hand while the run worked stays manual
+          // (#826 review): the write is refused in the statement itself.
+          setWhere: sql`${artwork.source} is distinct from 'manual'`,
         });
+    },
+
+    async update(row, read) {
+      const { kind, titleId, type, checkedAt, source, sourceKey, version, filesKey } = row;
+      const { providerKey, providerCheckedAt, providerFailedAt } = row;
+      await db
+        .update(artwork)
+        .set({
+          ...{ checkedAt, source, sourceKey, version, filesKey },
+          ...{ providerKey, providerCheckedAt, providerFailedAt },
+        })
+        .where(
+          and(
+            eq(artwork.kind, kind),
+            eq(artwork.titleId, titleId),
+            eq(artwork.type, type),
+            // No re-insert: a row removed meanwhile stays removed (#826
+            // review). A row set by hand meanwhile stays manual — unless it
+            // is still the row the run itself read, which the run may write:
+            // a manual cover whose cache is lost gives its place to the
+            // automatic ones (#826 review, #410). The whole condition is
+            // parenthesised: `and()` joins its chunks with a bare "and", and
+            // an unparenthesised "or" here would drop the identity below.
+            sql`(${artwork.source} is distinct from 'manual'
+                or (${artwork.source} is not distinct from ${read.source}
+                    and ${artwork.version} is not distinct from ${read.version}))`,
+          ),
+        );
     },
 
     async remove(rows) {

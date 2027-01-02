@@ -260,6 +260,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
             order by link.position nulls last, credit.name
             limit 1
           )`,
+          coverVersion: artworkVersion('audiobook', 'cover'),
           createdAt: audiobooks.createdAt,
         })
         .from(audiobooks)
@@ -275,9 +276,9 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           // characters.
           year: row.publishDate === null ? null : Number(row.publishDate.slice(0, 4)),
           creator: row.author,
-          // No covers yet: the artwork table has no audiobook kind until
-          // #410 lands them.
-          artworkUrl: null,
+          // The cover Mediarr keeps (#410, #644) — the artwork table has
+          // the audiobook kinds since #410 landed them.
+          artworkUrl: artworkUrl('audiobook', row.id, 'cover', row.coverVersion),
           posterUrl: null,
         },
         createdAt: row.createdAt,
@@ -290,6 +291,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
         .select({
           id: audiobookAuthors.id,
           name: audiobookAuthors.name,
+          coverVersion: artworkVersion('audiobookAuthor', 'cover'),
           createdAt: audiobookAuthors.createdAt,
         })
         .from(audiobookAuthors)
@@ -302,7 +304,7 @@ export function createTitleStore(db: MediarrDb): TitleStore {
           title: row.name,
           year: null,
           creator: null,
-          artworkUrl: null,
+          artworkUrl: artworkUrl('audiobookAuthor', row.id, 'cover', row.coverVersion),
           posterUrl: null,
         },
         createdAt: row.createdAt,

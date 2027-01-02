@@ -58,6 +58,7 @@ async function start(logger: Logger = createLogger(CONFIG)): Promise<string> {
     registry: createModuleRegistry(),
     moduleCtx: {} as unknown as ModuleContext,
     metadataProviders: {} as unknown as AppDeps['metadataProviders'],
+    audiobooksMetadataProvider: {} as unknown as AppDeps['audiobooksMetadataProvider'],
     startedAt: 0,
     queues: [],
     apiTraffic: createApiTrafficMetrics(),

@@ -5,8 +5,10 @@
  * had passed the SQL-text tests. The review's own points are the tests
  * here: the page credits, the series sequences, the names an edit leaves
  * behind, the filters that did nothing, the decade /filters offers, and the
- * folder path the lists must not carry. Skipped when TEST_DATABASE_URL is
- * unset, as in CI it is set.
+ * folder path the lists must not carry. The cover's address and its source
+ * came with the #826 review and are tested here too, as SQL a recording
+ * driver cannot answer. Skipped when TEST_DATABASE_URL is unset, as in CI it
+ * is set.
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -45,6 +47,7 @@ describe.skipIf(databaseUrl === undefined)('audiobooks library store in Postgres
   afterAll(() => database?.close());
 
   const {
+    artwork,
     audiobooks,
     audiobookAuthors,
     audiobookNarrators,
@@ -356,5 +359,52 @@ describe.skipIf(databaseUrl === undefined)('audiobooks library store in Postgres
       'An Apple ARTX',
       'The Zoo ARTX',
     ]);
+  });
+
+  it('answers the cover address and its source for books and authors (#826 review)', async () => {
+    const theBook = await book('CV-T');
+    const theAuthor = await author('CV-A');
+    // The list rule keeps an author out without a book (#411) — and the
+    // address is the author's all the same.
+    await linkAuthor(theBook.id, theAuthor.id, 1);
+    // The artwork rows as the cover routes and the job write them: a book's
+    // cover set by hand, an author's image from the provider (#410).
+    await database.db.insert(artwork).values({
+      kind: 'audiobook',
+      titleId: theBook.id,
+      type: 'cover',
+      source: 'manual',
+      sourceKey: 'upload',
+      version: 'cv1',
+      checkedAt: new Date('2026-12-31T12:00:00Z'),
+    });
+    await database.db.insert(artwork).values({
+      kind: 'audiobookAuthor',
+      titleId: theAuthor.id,
+      type: 'cover',
+      source: 'provider',
+      sourceKey: 'audnexus',
+      version: 'cv2',
+      checkedAt: new Date('2026-12-31T12:00:00Z'),
+    });
+
+    // The lists answer the address; the details answer the address and, with
+    // it, where the cover is from, so #414 can offer "Remove" for a manual
+    // one. The SQL is the point: the version and source come from the artwork
+    // table's own columns, joined to these tables.
+    const [listed] = await store.getBooks({ q: 'Book CV-T' });
+    expect(listed?.coverUrl).toBe(`/api/v1/artwork/audiobook/${theBook.id}/cover?width=600&v=cv1`);
+    const detail = await store.getBook(theBook.id);
+    expect(detail?.coverUrl).toBe(`/api/v1/artwork/audiobook/${theBook.id}/cover?width=600&v=cv1`);
+    expect(detail?.coverSource).toBe('manual');
+    const [listedAuthor] = await store.getAuthors({ q: 'Author CV-A' });
+    expect(listedAuthor?.coverUrl).toBe(
+      `/api/v1/artwork/audiobookAuthor/${theAuthor.id}/cover?width=600&v=cv2`,
+    );
+    const authorDetail = await store.getAuthorWithBooks(theAuthor.id, {});
+    expect(authorDetail?.author.coverUrl).toBe(
+      `/api/v1/artwork/audiobookAuthor/${theAuthor.id}/cover?width=600&v=cv2`,
+    );
+    expect(authorDetail?.coverSource).toBe('provider');
   });
 });

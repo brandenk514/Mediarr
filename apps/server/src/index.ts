@@ -40,7 +40,11 @@ import {
   createOpenLibraryClient,
   runBookRegrade,
 } from '@mediarr/module-books';
-import { audiobookScanUnit, createAudiobooksModule } from '@mediarr/module-audiobooks';
+import {
+  audiobookScanUnit,
+  createAudiobooksModule,
+  createAudnexusClient,
+} from '@mediarr/module-audiobooks';
 import { createDiscoverModule, createWorkCatalogs } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
@@ -113,6 +117,7 @@ import { createLibraryScanSettingsStore } from './library-scan/settings.js';
 import { createLibraryScanStore } from './library-scan/store.js';
 import { createLibraryFolderWatcher, type LibraryFolderWatcher } from './library-scan/watcher.js';
 import { startLibraryScans } from './library-scan/worker.js';
+import { createAudiobookSettingsStore } from './audiobooks-scan/settings.js';
 import { startAudiobookScans } from './audiobooks-scan/worker.js';
 import { createFsGate } from './media-files/fs-gate.js';
 import { createMediaFileAccess } from './media-files/access.js';
@@ -234,6 +239,11 @@ async function main(): Promise<void> {
   // music/books metadata refresh jobs ride them like the TMDB refreshes.
   const musicMetadataProvider = createMusicBrainzClient();
   const booksMetadataProvider = createOpenLibraryClient();
+  // Audnexus is anonymous like the other online providers, and so is its
+  // one client per process (#410): the metadata routes (#407), the cover
+  // routes and the artwork worker below all ask through it, so the
+  // throttle and the cache stay the process's.
+  const audiobooksMetadataProvider = createAudnexusClient();
   // One indexer store backs both the health sweep (worker) and the module
   // search capability (ModuleContext below); the admin API builds its own
   // instances in app.ts.
@@ -775,6 +785,8 @@ async function main(): Promise<void> {
     gate: fsGate,
     folder: config.artworkDir,
     booksMetadataProvider,
+    audiobooksMetadataProvider,
+    audiobookSettings: createAudiobookSettingsStore(db),
     logger,
   });
   // The music and books metadata refreshes (#596 review) get a queue and
@@ -1030,6 +1042,7 @@ async function main(): Promise<void> {
       musicMetadataProvider,
       booksMetadataProvider,
     },
+    audiobooksMetadataProvider,
     startedAt,
     queues: [
       queue,

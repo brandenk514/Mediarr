@@ -50,6 +50,17 @@ describe('pictureFolders (#644)', () => {
     expect(look('artist', 'cover', [at('Pop/Arrival')], [at('Pop/Thriller')])).toEqual([]);
   });
 
+  it('looks for an audiobook cover in its folder, and above those of its discs', () => {
+    expect(look('audiobook', 'cover', [at('A/One')]).map(([folder]) => folder)).toEqual(['A/One']);
+    expect(
+      look('audiobook', 'cover', [at('A/One/Disc 1'), at('A/One/Disc 2')]).map(([folder]) => folder),
+    ).toEqual(['A/One/Disc 1', 'A/One', 'A/One/Disc 2']);
+  });
+
+  it('takes no cover from a folder an author does not have (#410)', () => {
+    expect(look('audiobookAuthor', 'cover', [at('Terry/Pratchett')])).toEqual([]);
+  });
+
   it('goes from the folder of a series down to its seasons', () => {
     const own = [at('Anime/Show/Season 1'), at('Anime/Show/Season 2')];
     expect(look('series', 'backdrop', own, [at('Anime/Other')]).map(([folder]) => folder)).toEqual([

@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { AUDIO_EXTENSIONS, extensionOf } from '@mediarr/module-audiobooks';
 import { parseBookFormat, parseOpfCover } from '@mediarr/module-books';
 import type { ArtworkType } from '@mediarr/shared';
 import type { Logger } from '../lib/logger.js';
@@ -118,16 +119,21 @@ export async function runArtwork({
   const unseen = new Set<ArtworkTitle>();
 
   async function save(row: ArtworkRow, found?: Found): Promise<void> {
-    if (found === undefined) {
-      await store.save(row);
-    } else {
+    if (found !== undefined) {
       const { source, sourceKey, pictures } = found;
       const version = versionOf(pictures);
       await cache.write({ ...row, version }, pictures);
       if (version !== row.version) summary.found += 1;
       row = { ...row, source, sourceKey, version };
-      await store.save(row);
     }
+    // A row the run read at its start is updated, never re-inserted, and a
+    // row it did not read is written through the guarded upsert: one removed
+    // while the run worked stays removed, and one a person set by hand
+    // meanwhile stays manual — the store's write says both, in its statement,
+    // against the row the run read (#826 review).
+    const known = rows.get(keyOf(row));
+    if (known !== undefined) await store.update(row, known);
+    else await store.save(row);
     rows.set(keyOf(row), row);
   }
 
@@ -154,6 +160,9 @@ export async function runArtwork({
     hasNewFiles: boolean,
   ): Promise<Found | 'kept' | null> {
     const { kind } = title;
+    // A picture a person set by hand is never replaced by a scan (#410):
+    // the title keeps it until the cover is removed, or the cache loses it.
+    if (row.source === 'manual') return 'kept';
     /** Skips a file that is damaged, not readable or gone. */
     async function attempt<T>(path: string, task: (open: OpenFile) => Promise<T>) {
       signal.throwIfAborted();
@@ -193,16 +202,22 @@ export async function runArtwork({
       }
     }
 
-    if (kind !== 'album' && kind !== 'book') return null;
+    if (kind !== 'album' && kind !== 'book' && kind !== 'audiobook') return null;
     const isKept = row.version !== null && row.source === 'file';
     if (!hasNewFiles && row.source !== 'folder') return isKept ? 'kept' : null;
     const files = title.folders
       .flatMap(({ rootPath, files: paths }) => paths.map((path) => ({ rootPath, path })))
-      .filter(({ path }) => kind === 'album' || parseBookFormat(path) === 'epub')
+      .filter(({ path }) => {
+        if (kind === 'album') return true;
+        if (kind === 'book') return parseBookFormat(path) === 'epub';
+        // An audiobook's embedded cover rides in its audio files (#410),
+        // not in its ebook edition or its sidecars.
+        return AUDIO_EXTENSIONS.has(extensionOf(path));
+      })
       .slice(0, MAX_FILES);
     for (const { rootPath, path } of files) {
       const pictures = await attempt(posix.join(rootPath, path), (open) =>
-        kind === 'album' ? fromMusicFile(open, row.type, signal) : open(fromEpub),
+        kind === 'book' ? open(fromEpub) : fromMusicFile(open, row.type, signal),
       );
       if (pictures !== null) return { source: 'file', sourceKey: path, pictures };
     }
@@ -290,7 +305,9 @@ export async function runArtwork({
       if (request === null || (failures.get(request.from) ?? 0) >= MAX_FAILURES) continue;
       if (mayComeBack(title)) continue;
       const row = coverRowOf(title);
-      if (row?.source === 'folder' || row?.source === 'file') continue;
+      // A picture from the folder, from a file, or set by hand (#410) is the
+      // title's cover; the provider is not asked over it.
+      if (row?.source === 'folder' || row?.source === 'file' || row?.source === 'manual') continue;
       const providerKey = JSON.stringify(request);
       if (row?.providerKey === providerKey && row.providerCheckedAt !== null) {
         if (row.version !== null) continue;
