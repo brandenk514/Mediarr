@@ -126,7 +126,11 @@ export function usePlayedButton(
   );
 }
 
-export type MarkedTitle = { type: 'series' | 'movie' | 'album' | 'book'; id: string };
+/** Written out, since CI lints before it builds the shared types. */
+export type MarkedTitle = {
+  type: 'series' | 'movie' | 'album' | 'book' | 'audiobook';
+  id: string;
+};
 
 /** Takes a title off what to go on with, or lets it come back. */
 export function useNotInterestedButton(

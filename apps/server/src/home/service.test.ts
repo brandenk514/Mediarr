@@ -181,7 +181,10 @@ describe('what to pick up again on Home (#614)', () => {
     expect(home.featured).toMatchObject({
       ...{ title: 'Sherlock Holmes', play: { ...NEW, positionMs: 60_000, episode: null } },
     });
-    expect(toContinue).toHaveBeenCalledWith(expect.any(Number), USER);
+    expect(toContinue).toHaveBeenCalledWith(expect.any(Number), USER, [
+      // No audiobooks until they have a page (#413).
+      ...['series', 'movie', 'book'],
+    ]);
   });
 
   it('has no Play for what has no file to play', async () => {

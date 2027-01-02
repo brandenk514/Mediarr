@@ -3746,9 +3746,21 @@ export const AUDIOBOOK_SORT = z.enum([
   'size.desc',
   'series.asc',
   'series.desc',
+  // Of the signed-in user (#417): how far they are, and when they last listened.
+  'progress.asc',
+  'progress.desc',
+  'listened.asc',
+  'listened.desc',
   'random',
 ]);
 export type AudiobookSort = z.infer<typeof AUDIOBOOK_SORT>;
+
+/**
+ * How far the signed-in user is in a book (#417); each book is in one of them.
+ * One that is listened to again is in progress.
+ */
+export const AUDIOBOOK_PROGRESS = z.enum(['notStarted', 'inProgress', 'played']);
+export type AudiobookProgress = z.infer<typeof AUDIOBOOK_PROGRESS>;
 
 /**
  * The book list of the library page (#411). `q` looks at the titles, the
@@ -3781,6 +3793,7 @@ export const AUDIOBOOK_LIST_QUERY = LIST_QUERY.extend({
   missingMetadata: AUDIOBOOK_BOOLEAN.optional(),
   /** Books no audio file of theirs is on disk (#638's rule, the gone mark aside). */
   missingFiles: AUDIOBOOK_BOOLEAN.optional(),
+  progress: AUDIOBOOK_PROGRESS.optional(),
   sort: AUDIOBOOK_SORT.optional(),
   /** Order titles without their leading article ("The", "A"). */
   ignoreArticles: AUDIOBOOK_BOOLEAN.optional(),
@@ -5731,7 +5744,7 @@ export type ProgressSeriesDto = z.infer<typeof PROGRESS_SERIES_DTO>;
 export const PROGRESS_CONTINUE_DTO = z.object({
   items: z.array(
     PROGRESS_STATE_DTO.extend({
-      title: HOME_TITLE_DTO,
+      title: HOME_TITLE_DTO.extend({ kind: PROGRESS_FLAG_TYPE }),
       /** What plays next of a series; without a position when it is a new one. */
       episode: PROGRESS_EPISODE_DTO.nullable(),
       /** There is a file that a player of Mediarr can open. */

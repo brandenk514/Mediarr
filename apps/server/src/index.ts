@@ -961,7 +961,11 @@ async function main(): Promise<void> {
   // The audiobooks module's read surface (#411): the library browse,
   // search and filter API. The scan and the provider wiring (#404/#407)
   // run from the server's setup, not from the module.
-  registry.register(createAudiobooksModule());
+  registry.register(
+    createAudiobooksModule({
+      listener: ({ session }) => (session === undefined ? null : { userId: session.userId }),
+    }),
+  );
   const discoverSettings = createDiscoverSettingsStore(db);
   registry.register(
     createDiscoverModule({
