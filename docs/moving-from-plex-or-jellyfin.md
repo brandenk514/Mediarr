@@ -18,7 +18,7 @@ not connect to either of them. They can keep running next to it for as long as y
 | Playlists, collections and users of Plex or Jellyfin | Not brought over | Not brought over |
 
 Before you switch off the old program: Mediarr plays in the browser, and has no apps for
-phones or TVs yet.
+phones or TVs yet. [Playing media](/playing) says what works in which browser.
 
 ## New to Mediarr
 

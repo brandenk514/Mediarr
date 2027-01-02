@@ -24,6 +24,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'Folders and file names', link: '/media-folders' },
+          { text: 'Playing media', link: '/playing' },
           { text: 'Moving from Plex or Jellyfin', link: '/moving-from-plex-or-jellyfin' },
           { text: 'Tour of the interface', link: '/interface' },
           { text: 'Configuration', link: '/configuration' },

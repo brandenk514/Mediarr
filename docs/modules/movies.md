@@ -45,7 +45,8 @@ browsers, takes far more of the server's processor, so an admin limits it in
 **Settings → General → Playing videos** (see
 [resource notes](/operations/deployment#resource-notes)). A 4K picture that has to
 be converted is shown in 1080p, and HDR in normal colors. Dolby Vision files
-without an HDR10 or HLG picture inside cannot be converted.
+without an HDR10 or HLG picture inside cannot be converted. [Playing media](/playing) has
+a table of browsers and formats, and what to check when a movie does not play.
 
 The **Quality** button in the player offers smaller pictures, for a slow
 connection. It is remembered for the device.
