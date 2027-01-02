@@ -5069,7 +5069,7 @@ export const PLAYBACK_HEIGHTS = [1080, 720, 480] as const;
  */
 export const DEFAULT_CONVERTED_HEIGHT = 1080;
 
-export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track']);
+export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track', 'audiobook']);
 export type PlaybackTitleType = z.infer<typeof PLAYBACK_TITLE_TYPE>;
 
 /** POST /playback/sessions */
@@ -5084,7 +5084,11 @@ export const PLAYBACK_START_REQUEST = z.object({
   segments: PLAYBACK_FORMAT.omit({ container: true }).nullish(),
   /** The highest picture wanted; without it, the best that makes sense. */
   maxHeight: PLAYBACK_HEIGHT.nullish(),
-  /** Where to begin. Counts for a stream in segments; a file has every place. */
+  /**
+   * Where to begin. Counts for a stream in segments; a file has every place. In
+   * an audiobook it is a place in the whole book and says which of its files to
+   * play (issue #418); without it, the book goes on where the user stopped.
+   */
   positionMs: z.number().int().min(0).max(2_147_483_647).nullish(),
   /** The session that this one takes the place of. It ends first. */
   replaces: z.string().uuid().nullish(),
@@ -5181,6 +5185,33 @@ export const PLAYBACK_SESSION_DTO = z.object({
     /** Shown as long as `subtitles` is null; they go with the audio. */
     forcedSubtitles: z.string().nullable(),
   }),
+  /**
+   * Only for an audiobook (issue #418), which can have several files. A session
+   * plays one of them, and all of the above is about that one, also the times.
+   * The times in here are in the whole book, as progress and bookmarks have them.
+   */
+  audiobook: z
+    .object({
+      /** Null while the length of a file is unknown. */
+      durationMs: z.number().int().nullable(),
+      /** Where to begin: what was asked for, or else where the user stopped. */
+      positionMs: z.number().int().min(0),
+      /** The one of `parts` that this session plays. */
+      part: z.number().int().min(0),
+      /**
+       * The files in the order they play. For the next one, start a session at its
+       * `startMs`. One without a length, such as a damaged file, takes up no time
+       * and is passed over.
+       */
+      parts: z.array(
+        z.object({ startMs: z.number().int().min(0), durationMs: z.number().int().nullable() }),
+      ),
+      /** Independent of the files: one can hold many, or a part of one. */
+      chapters: z.array(
+        z.object({ title: z.string().nullable(), startMs: z.number().int(), endMs: z.number().int() }),
+      ),
+    })
+    .nullable(),
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
 

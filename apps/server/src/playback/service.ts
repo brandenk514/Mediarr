@@ -13,9 +13,12 @@ import { basename, dirname } from 'node:path';
 import type { SessionData } from '../auth/sessions.js';
 import type { AudioTrack, FileDetails } from '../library-details/details.js';
 import type { FileReader } from '../library-details/reader.js';
+import type { FileDetailsStore } from '../library-details/store.js';
 import { MediaFileError, type MediaFile, type MediaFileAccess } from '../media-files/access.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
 import { findSubtitleFiles, type SubtitleFile } from '../media-files/subtitle-files.js';
+import type { ProgressStore } from '../progress/store.js';
+import { layOutParts, partAt } from './audiobook-parts.js';
 import { ConversionError, type Conversion, type Conversions } from './conversions.js';
 import { contentType, playbackContainer } from './formats.js';
 import { canConvertPicture, comparePlans, planPlayback, type Plan } from './plan.js';
@@ -32,6 +35,8 @@ import {
 } from './tracks.js';
 
 const KEEP_ALIVE_SECONDS = 60;
+/** As many files as the reader takes at once; a book can have hundreds. */
+const READ_AT_ONCE = 4;
 /** Below `/playback/sessions/:id/hls`; the playlist names its files relative to it. */
 export const HLS_PLAYLIST = 'index.m3u8';
 export const HLS_TYPE = 'application/vnd.apple.mpegurl';
@@ -40,6 +45,7 @@ const MODULES: Record<PlaybackTitleType, RootFolderModule> = {
   episode: 'tv',
   movie: 'movies',
   track: 'music',
+  audiobook: 'audiobooks',
 };
 
 /** Static error codes only. */
@@ -64,6 +70,9 @@ export type ModuleAccess = (session: SessionData, moduleId: RootFolderModule) =>
 export interface PlaybackServiceDeps {
   store: PlaybackStore;
   reader: FileReader;
+  details: Pick<FileDetailsStore, 'files'>;
+  /** Where each user stopped in an audiobook. */
+  progress: Pick<ProgressStore, 'title'>;
   access: Pick<MediaFileAccess, 'resolve' | 'filesBeside'>;
   preferences: Pick<PlaybackPreferencesStore, 'get'>;
   sessions: Pick<PlaybackSessions, 'start' | 'end'>;
@@ -100,6 +109,14 @@ interface Way extends Candidate {
   audioTracks: AudioTrack[];
   subtitles: Subtitles[];
   choice: SubtitleChoice;
+}
+
+interface ToPlay {
+  /** Versions of the same: the best of them plays. */
+  files: PlaybackFile[];
+  /** In the file. */
+  fromMs: number;
+  audiobook: PlaybackSessionDto['audiobook'];
 }
 
 /** What says nothing about the other files of the title. */
@@ -214,6 +231,83 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
     throw reason;
   }
 
+  /** Null when the file says none or cannot be read, as for the scan. */
+  async function readDuration(file: PlaybackFile): Promise<number | null> {
+    try {
+      const result = await deps.reader.read(file, { background: false });
+      return 'error' in result ? null : result.details.durationMs;
+    } catch (error) {
+      // When the drive is offline or busy, every place after it would be wrong.
+      const isAboutFolder =
+        !(error instanceof MediaFileError) ||
+        error.code === 'folder_busy' ||
+        error.code === 'folder_unresponsive';
+      if (isAboutFolder) throw error;
+      return null;
+    }
+  }
+
+  /** What the scan read, and for files that it has not got to, what they say now. */
+  async function durationsOf(files: readonly PlaybackFile[]): Promise<(number | null)[]> {
+    const known = await deps.details.files(files.map(({ id }) => id));
+    const durations = files.map(({ id }) => {
+      const stored = known.get(id)?.stored ?? null;
+      if (stored === null) return undefined;
+      return 'error' in stored ? null : stored.details.durationMs;
+    });
+    const unread = [...durations.entries()].filter(([, duration]) => duration === undefined);
+    for (let from = 0; from < unread.length; from += READ_AT_ONCE) {
+      await Promise.all(
+        unread.slice(from, from + READ_AT_ONCE).map(async ([index]) => {
+          durations.splice(index, 1, await readDuration(files.at(index)!));
+        }),
+      );
+    }
+    return durations.map((duration) => duration ?? null);
+  }
+
+  /** The file of the book to play, and what the player needs to know of the rest. */
+  async function openAudiobook(
+    id: string,
+    askedMs: number | null | undefined,
+    userId: string,
+  ): Promise<ToPlay> {
+    const book = await deps.store.audiobook(id);
+    if (book === null) throw new PlaybackError(404, 'not_found');
+    if (book.files.length === 0) throw new PlaybackError(404, 'no_file');
+    const present = book.files.filter(({ gone }) => !gone);
+    if (present.length === 0) throw new PlaybackError(404, 'file_gone');
+    // The scan lays out the chapters without what it did not find. When it found
+    // nothing at all, it left them as they were, and the drive may be back.
+    const found = present.filter(({ missing }) => !missing);
+    const files = found.length > 0 ? found : present;
+    const { parts, durationMs } = layOutParts(await durationsOf(files));
+    const savedMs = async () =>
+      (await deps.progress.title(userId, { type: 'audiobook', id }))?.state?.positionMs ?? 0;
+    const { index, withinMs } = partAt(parts, askedMs ?? (await savedMs()));
+    return {
+      files: [files.at(index)!],
+      fromMs: withinMs,
+      audiobook: {
+        ...{ durationMs, parts, chapters: book.chapters, part: index },
+        positionMs: parts.at(index)!.startMs + withinMs,
+      },
+    };
+  }
+
+  async function findFiles(
+    { title: { type, id }, positionMs }: PlaybackStartRequest,
+    userId: string,
+  ): Promise<ToPlay> {
+    if (type === 'audiobook') return openAudiobook(id, positionMs, userId);
+    const rows = await deps.store.files(type, id);
+    if (rows === null) throw new PlaybackError(404, 'not_found');
+    if (rows.length === 0) throw new PlaybackError(404, 'no_file');
+    const present = rows.filter(({ gone }) => !gone);
+    if (present.length === 0) throw new PlaybackError(404, 'file_gone');
+    return { files: present, fromMs: positionMs ?? 0, audiobook: null };
+  }
+
   return {
     async nextEpisode(id, session) {
       if (!(await deps.mayOpenModule(session, MODULES.episode))) {
@@ -225,25 +319,23 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
     },
 
     async start(request, session) {
-      const { title, positionMs, replaces } = request;
+      const { title, replaces } = request;
       // First of all: a conversion that ends makes room for the next one.
       if (replaces != null) deps.sessions.end(replaces, session.userId);
       const moduleId = MODULES[title.type];
       if (!(await deps.mayOpenModule(session, moduleId))) throw new PlaybackError(404, 'not_found');
-      const rows = await deps.store.files(title.type, title.id);
-      if (rows === null) throw new PlaybackError(404, 'not_found');
-      if (rows.length === 0) throw new PlaybackError(404, 'no_file');
-      const present = rows.filter(({ gone }) => !gone);
-      if (present.length === 0) throw new PlaybackError(404, 'file_gone');
+      const { files, fromMs, audiobook } = await findFiles(request, session.userId);
 
       const preferences =
-        title.type === 'track' ? {} : await deps.preferences.get(session.userId);
-      const planned = (await candidates(present))
+        title.type === 'track' || title.type === 'audiobook'
+          ? {}
+          : await deps.preferences.get(session.userId);
+      const planned = (await candidates(files))
         .map((candidate) => waysToPlay(candidate, request, preferences))
         .filter((ways) => ways.length > 0)
         .sort(([a], [b]) => comparePlans(a!, b!))
         .flat();
-      const started = await startFirst(planned, positionMs ?? 0);
+      const started = await startFirst(planned, fromMs);
 
       const { storedPath, file, details, container, plan, conversion } = started;
       const version = { path: storedPath, size: file.size, modifiedAt: file.modifiedAt };
@@ -282,6 +374,7 @@ export function createPlaybackService(deps: PlaybackServiceDeps): PlaybackServic
           subtitles: choice.chosen?.dto.id ?? null,
           forcedSubtitles: choice.forced?.dto.id ?? null,
         },
+        audiobook,
       };
     },
   };
