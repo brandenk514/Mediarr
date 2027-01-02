@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { parseDiscFolderName } from '@mediarr/module-audiobooks';
 import { discFolderNumber } from '@mediarr/module-music';
 import type { ArtworkKind, ArtworkType } from '@mediarr/shared';
 import { titleFolderOf } from '../library-identify/names.js';
@@ -24,6 +25,10 @@ export interface PictureFolder {
 const NAMES: Record<ArtworkKind, Partial<Record<ArtworkType, readonly string[]>>> = {
   album: { cover: ['cover', 'folder', 'front'] },
   book: { cover: ['cover', 'folder', 'front'] },
+  audiobook: { cover: ['cover', 'folder', 'front'] },
+  // No author entry: author images come from the provider and the hand
+  // only (#410), never from a folder's files.
+  audiobookAuthor: {},
   artist: { cover: ['artist', 'folder', 'poster', 'cover'] },
   movie: {
     cover: ['poster', 'folder', 'cover'],
@@ -125,6 +130,14 @@ function placesOf(kind: ArtworkKind, folder: string): string[] {
       return [titleFolderOf(`${folder}/`)];
     case 'book':
       return [folder];
+    case 'audiobook':
+      // The cover sits in the book's folder, or above the disc folders
+      // inside it (#410), the way an album's cover does.
+      return parseDiscFolderName(posix.basename(folder)) === null
+        ? [folder]
+        : [...new Set([folder, parentOf(folder)])];
+    case 'audiobookAuthor':
+      return [];
   }
 }
 

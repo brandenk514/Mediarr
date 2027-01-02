@@ -1,6 +1,7 @@
 import { schema, type MediarrDb } from '@mediarr/db';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import { describe, expect, it } from 'vitest';
+import { artworkUrl } from '@mediarr/shared';
 import {
   createAudiobookLibraryStore,
   parseAudiobookChapterSourceOrNull,
@@ -12,6 +13,7 @@ import {
   toAudiobookNarratorDto,
   toAudiobookSeriesCreditDto,
   toAudiobookSeriesDto,
+  type AudiobookAuthorRow,
   type AudiobookChapterRow,
   type AudiobookFileRow,
   type AudiobookLibraryRow,
@@ -49,6 +51,7 @@ function bookRow(overrides: Partial<AudiobookLibraryRow> = {}): AudiobookLibrary
     missingSince: null,
     lockedFields: [],
     createdAt: new Date('2026-12-15T00:00:00.000Z'),
+    coverVersion: null,
     ...overrides,
   };
 }
@@ -61,6 +64,11 @@ function nameRow(overrides: Partial<AudiobookNameRow> = {}): AudiobookNameRow {
     createdAt: new Date('2026-12-15T00:00:00.000Z'),
     ...overrides,
   };
+}
+
+/** An author row: the name shape plus the image's version (#410). */
+function authorRow(overrides: Partial<AudiobookAuthorRow> = {}): AudiobookAuthorRow {
+  return { ...nameRow(), coverVersion: null, ...overrides };
 }
 
 function fileRow(overrides: Partial<AudiobookFileRow> = {}): AudiobookFileRow {
@@ -135,6 +143,17 @@ describe('toAudiobookListDto and toAudiobookSeriesCreditDto (issue #411 review)'
     // The rest of the book passes through untouched.
     expect(list.title).toBe('The Hobbit');
     expect(list.createdAt).toBe('2026-12-15T00:00:00.000Z');
+    // The cover's address comes with the row, the books module's rule (#46,
+    // #410) — null while the book carries no cover.
+    expect(list.coverUrl).toBeNull();
+  });
+
+  it('answers a list book with the address of the cover it carries (#410)', () => {
+    const list = toAudiobookListDto(bookRow({ coverVersion: 'v1' }), {
+      authors: [],
+      series: [],
+    });
+    expect(list.coverUrl).toBe(artworkUrl('audiobook', 'book-1', 'cover', 'v1'));
   });
 
   it('answers the series a book belongs to with the sequence it holds', () => {
@@ -167,9 +186,17 @@ describe('name and file DTOs (issue #411)', () => {
       sortName: 'Tolkien, J.R.R.',
       createdAt: '2026-12-15T00:00:00.000Z',
     };
-    expect(toAudiobookAuthorDto(nameRow())).toEqual(expected);
+    // Only the author carries an image: its address rides with the row
+    // (#410), null until one is set. The narrator and the series do not.
+    expect(toAudiobookAuthorDto(authorRow())).toEqual({ ...expected, coverUrl: null });
     expect(toAudiobookNarratorDto(nameRow())).toEqual(expected);
     expect(toAudiobookSeriesDto(nameRow())).toEqual(expected);
+  });
+
+  it('gives an author the address of the image they carry (#410)', () => {
+    expect(toAudiobookAuthorDto(authorRow({ coverVersion: 'v1' })).coverUrl).toBe(
+      artworkUrl('audiobookAuthor', 'author-1', 'cover', 'v1'),
+    );
   });
 
   it('passes the file facts through untouched', () => {
@@ -262,8 +289,10 @@ describe('audiobooks library store — the book list SQL (#411)', () => {
     expect(queries).toHaveLength(1);
     const sql = queries[0]?.sql ?? '';
     // The shared text condition (#395): title and subtitle, case-insensitive.
-    expect(sql).toContain('"audiobooks"."title" ilike $1');
-    expect(sql).toContain('"audiobooks"."subtitle" ilike $2');
+    // The parameter slot is not pinned: the cover's version subselect (#410)
+    // takes the leading slots, and the column is what this test is about.
+    expect(sql).toContain('"audiobooks"."title" ilike $');
+    expect(sql).toContain('"audiobooks"."subtitle" ilike $');
     // The names a book credits: an exists over each link table.
     expect(sql).toContain('inner join "audiobook_authors"');
     expect(sql).toContain('inner join "audiobook_narrators"');
@@ -305,8 +334,8 @@ describe('audiobooks library store — the book list SQL (#411)', () => {
     // The compare runs on the extract, not on make_date: make_date refuses
     // year 0, and the decade /filters answers for a year-0001 book is 0
     // (#411 review) — every decade the filter offers must stay askable.
-    expect(queries[0]?.sql).toContain('extract(year from "audiobooks"."publish_date") >= $1');
-    expect(queries[0]?.sql).toContain('extract(year from "audiobooks"."publish_date") < $2');
+    expect(queries[0]?.sql).toContain('extract(year from "audiobooks"."publish_date") >= $');
+    expect(queries[0]?.sql).toContain('extract(year from "audiobooks"."publish_date") < $');
     expect(queries[0]?.params).toContain(1990);
     expect(queries[0]?.params).toContain(2000);
   });
@@ -428,7 +457,8 @@ describe('audiobooks library store — the sorts (#411)', () => {
 });
 
 describe('audiobooks library store — the page credits (#411 review)', () => {
-  // The book row in BOOK_COLUMNS order, answered to the page query only.
+  // The book row in BOOK_COLUMNS order, answered to the page query only —
+  // the last value is the cover's version (#410).
   const BOOK_ROW = [
     'book-1',
     'The Hobbit',
@@ -450,6 +480,7 @@ describe('audiobooks library store — the page credits (#411 review)', () => {
     null,
     [],
     '2026-12-15 00:00:00+00',
+    'v1',
   ];
 
   it('reads the authors and the series of a page in one query each', async () => {
@@ -466,6 +497,9 @@ describe('audiobooks library store — the page credits (#411 review)', () => {
     expect(books[0]?.series).toEqual([]);
     // The acceptance point: no folder path in a list answer.
     expect(books[0]).not.toHaveProperty('path');
+    // The cover's address comes with the row, the books module's rule (#46,
+    // #410) — no request per tile.
+    expect(books[0]?.coverUrl).toBe(artworkUrl('audiobook', 'book-1', 'cover', 'v1'));
     const sqls = queries.map((query) => query.sql);
     // The authors come in credit order — the link's position, then the
     // name — the way the book detail's do.
@@ -520,9 +554,11 @@ describe('audiobooks library store — the book detail (#411)', () => {
   });
 
   it('asks for the names, files and chapters of a found book', async () => {
-    // The book row in BOOK_COLUMNS order; the driver answers it to the
-    // book lookup and nothing else, so the detail's lists come back empty
-    // and the child queries' shapes are what the test pins.
+    // The book row in BOOK_COLUMNS order plus the cover's source (#410):
+    // the driver answers it to the book lookup and nothing else, so the
+    // detail's lists come back empty and the child queries' shapes are
+    // what the test pins. The last two values are the cover's version and
+    // the source it came from.
     const book = [
       'book-1',
       'The Hobbit',
@@ -544,12 +580,18 @@ describe('audiobooks library store — the book detail (#411)', () => {
       null,
       [],
       '2026-12-15 00:00:00+00',
+      'v1',
+      'manual',
     ];
     const { db, queries } = answeringDb([[/from "audiobooks" where/, [book]]]);
     const detail = await createAudiobookLibraryStore(db).getBook(BOOK_ID);
 
     expect(detail?.book.id).toBe('book-1');
     expect(detail?.book.createdAt).toBe('2026-12-15T00:00:00.000Z');
+    // The detail says where the cover is from, so the web can offer Remove
+    // for one a hand set (#826 review, for #414).
+    expect(detail?.coverUrl).toBe(artworkUrl('audiobook', 'book-1', 'cover', 'v1'));
+    expect(detail?.coverSource).toBe('manual');
     expect(detail?.authors).toEqual([]);
     expect(detail?.narrators).toEqual([]);
     expect(detail?.series).toEqual([]);
@@ -616,7 +658,7 @@ describe('audiobooks library store — the name lists (#411)', () => {
     await createAudiobookLibraryStore(db).getAuthors({ q: 'tolkien' });
 
     expect(queries).toHaveLength(1);
-    expect(queries[0]?.sql).toContain('"audiobook_authors"."name" ilike $1');
+    expect(queries[0]?.sql).toContain('"audiobook_authors"."name" ilike $');
     expect(queries[0]?.sql).toContain('order by "audiobook_authors"."name" asc, "audiobook_authors"."id" asc');
   });
 
@@ -658,7 +700,16 @@ describe('audiobooks library store — the name lists (#411)', () => {
   });
 
   it('answers a found author with their books in title order', async () => {
-    const author = ['author-1', 'J.R.R. Tolkien', 'Tolkien, J.R.R.', '2026-12-15 00:00:00+00'];
+    // The author row in AUTHOR_COLUMNS order plus the image's source (#410):
+    // the version and the source the image came from, last.
+    const author = [
+      'author-1',
+      'J.R.R. Tolkien',
+      'Tolkien, J.R.R.',
+      '2026-12-15 00:00:00+00',
+      'v1',
+      'manual',
+    ];
     // The book row in BOOK_COLUMNS order, answered to the page query only —
     // the count stays unanswered, so the total stays 0.
     const book = [
@@ -682,6 +733,7 @@ describe('audiobooks library store — the name lists (#411)', () => {
       null,
       [],
       '2026-12-15 00:00:00+00',
+      'v1',
     ];
     const { db, queries } = answeringDb([
       [/from "audiobook_authors" where/, [author]],
@@ -693,7 +745,12 @@ describe('audiobooks library store — the name lists (#411)', () => {
     );
 
     expect(detail?.author.name).toBe('J.R.R. Tolkien');
+    // The author carries the image's address and the detail the source it
+    // came from, the way the book detail does (#410, for #414).
+    expect(detail?.author.coverUrl).toBe(artworkUrl('audiobookAuthor', 'author-1', 'cover', 'v1'));
+    expect(detail?.coverSource).toBe('manual');
     expect(detail?.books.map((item) => item.title)).toEqual(['The Hobbit']);
+    expect(detail?.books[0]?.coverUrl).toBe(artworkUrl('audiobook', 'book-1', 'cover', 'v1'));
     // The lookup, the book page, the count, and the page's two credit reads
     // — the books of an entity carry their credits like every list (#411
     // review), and no folder path.
@@ -701,7 +758,7 @@ describe('audiobooks library store — the name lists (#411)', () => {
     expect(queries[1]?.sql).toContain('inner join "audiobook_book_authors"');
     // The page filters the link by its ENTITY column; by the book_id it
     // would match no author's books at all.
-    expect(queries[1]?.sql).toContain('where "audiobook_book_authors"."author_id" = $1');
+    expect(queries[1]?.sql).toContain('where "audiobook_book_authors"."author_id" = $');
     expect(queries[1]?.sql).toContain('order by "audiobooks"."title" asc, "audiobooks"."id" asc');
     expect(queries[3]?.sql).toContain('"audiobook_book_authors"."book_id" in ');
     expect(queries[4]?.sql).toContain('"audiobook_book_series"."book_id" in ');
@@ -721,7 +778,7 @@ describe('audiobooks library store — the name lists (#411)', () => {
     // no credit read runs for it (#411 review).
     expect(queries).toHaveLength(3);
     expect(queries[1]?.sql).toContain('inner join "audiobook_book_narrators"');
-    expect(queries[1]?.sql).toContain('where "audiobook_book_narrators"."narrator_id" = $1');
+    expect(queries[1]?.sql).toContain('where "audiobook_book_narrators"."narrator_id" = $');
   });
 
   it('answers a found series with its books in the series page order', async () => {
@@ -736,7 +793,7 @@ describe('audiobooks library store — the name lists (#411)', () => {
     expect(queries).toHaveLength(3);
     const sql = queries[1]?.sql ?? '';
     expect(sql).toContain('inner join "audiobook_book_series"');
-    expect(sql).toContain('where "audiobook_book_series"."series_id" = $1');
+    expect(sql).toContain('where "audiobook_book_series"."series_id" = $');
     // The sequence order, scoped to this series — the numeric-first rule
     // (#411) with its double backslash intact.
     expect(sql).toContain(`'^[0-9]+(\\.[0-9]+)?$'`);

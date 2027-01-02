@@ -19,11 +19,15 @@ export const ARTWORK_MODULE = {
   artist: 'music',
   album: 'music',
   book: 'books',
+  // A book's cover and an author's image share the module's folder (#410).
+  audiobook: 'audiobooks',
+  audiobookAuthor: 'audiobooks',
 } as const satisfies Record<ArtworkKind, string>;
 
 const MODULE_FOLDERS = [...new Set(Object.values(ARTWORK_MODULE))];
-/** Only files with such a name are Mediarr's to delete. */
-const NAME = /^[a-z]+-[0-9a-f-]{36}-[a-z]+-[0-9a-f]{16}-\d+\.jpg$/;
+/** Only files with such a name are Mediarr's to delete. The kind is letters
+ * only, camel case included (#410's `audiobookAuthor`). */
+const NAME = /^[a-zA-Z]+-[0-9a-f-]{36}-[a-z]+-[0-9a-f]{16}-\d+\.jpg$/;
 
 export interface PictureRef {
   kind: ArtworkKind;
@@ -42,6 +46,12 @@ export interface ArtworkCache {
   write(ref: PictureRef, pictures: Pictures): Promise<void>;
   /** Deletes the pictures that none of these is. */
   keepOnly(refs: readonly PictureRef[]): Promise<number>;
+  /**
+   * Deletes every version of one title's picture at once — the caller
+   * removing it by hand knows neither the version nor that an older one
+   * may still be on disk. A removal should not wait for a run (#410).
+   */
+  remove(ref: Omit<PictureRef, 'version'>): Promise<void>;
   /** Hands over bytes as a file, which the programs that read pictures need. */
   asFile<T>(bytes: Uint8Array, task: (open: OpenPicture) => Promise<T>): Promise<T>;
 }
@@ -106,6 +116,18 @@ export function createArtworkCache(folder: string): ArtworkCache {
       const others = [...(await files())].filter((file) => !kept.has(file));
       for (const file of others) await rm(join(folder, file), { force: true });
       return others.length;
+    },
+
+    async remove({ kind, titleId, type }) {
+      // eslint-disable-next-line security/detect-object-injection -- a key of the table above
+      const module = ARTWORK_MODULE[kind];
+      const prefix = `${kind}-${titleId}-${type}-`;
+      for (const name of await readdir(join(folder, module)).catch(orNone)) {
+        // Only files with one of the names above are Mediarr's to delete.
+        if (NAME.test(name) && name.startsWith(prefix)) {
+          await rm(join(folder, module, name), { force: true });
+        }
+      }
     },
 
     async asFile(bytes, task) {

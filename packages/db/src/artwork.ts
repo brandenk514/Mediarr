@@ -10,6 +10,8 @@ const TITLE_ID: Record<Artwork['kind'], SQL> = {
   artist: sql`music_artists.id`,
   album: sql`music_albums.id`,
   book: sql`book_books.id`,
+  audiobook: sql`audiobooks.id`,
+  audiobookAuthor: sql`audiobook_authors.id`,
 };
 
 /**
@@ -19,6 +21,16 @@ const TITLE_ID: Record<Artwork['kind'], SQL> = {
 export function artworkVersion(kind: Artwork['kind'], type: Artwork['type']): SQL<string | null> {
   // eslint-disable-next-line security/detect-object-injection -- a key of the table above
   return sql<string | null>`(select a.version from artwork a where a.kind = ${kind} and a.type = ${type} and a.title_id = ${TITLE_ID[kind]})`;
+}
+
+/**
+ * Where a title's own picture is from (issue #644), as a column of a query on
+ * the table of that kind; null when Mediarr has none. The detail answers
+ * read it to say whether a picture was set by hand (#826 review, #410).
+ */
+export function artworkSource(kind: Artwork['kind'], type: Artwork['type']): SQL<Artwork['source']> {
+  // eslint-disable-next-line security/detect-object-injection -- a key of the table above
+  return sql<Artwork['source']>`(select a.source from artwork a where a.kind = ${kind} and a.type = ${type} and a.title_id = ${TITLE_ID[kind]})`;
 }
 
 /**

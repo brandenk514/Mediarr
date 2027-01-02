@@ -70,7 +70,7 @@ function bookListDto(overrides: Partial<AudiobookListBookDto> = {}): AudiobookLi
   // all, not a null in one (#411 review).
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the destructuring drops the path the list leaves out
   const { path: _path, ...book } = bookDto();
-  return { ...book, authors: [], series: [], ...overrides };
+  return { ...book, authors: [], series: [], coverUrl: null, ...overrides };
 }
 
 /** A series a book belongs to, with the sequence it holds (#411 review). */
@@ -86,6 +86,7 @@ function authorDto(overrides: Partial<AudiobookAuthorDto> = {}): AudiobookAuthor
     name: 'J.R.R. Tolkien',
     sortName: 'Tolkien, J.R.R.',
     createdAt: '2026-12-15T00:00:00.000Z',
+    coverUrl: null,
     ...overrides,
   };
 }
@@ -349,6 +350,8 @@ describe('GET /books/:bookId (issue #411)', () => {
       series: [seriesCreditDto()],
       files: [fileDto()],
       chapters: [chapterDto()],
+      coverUrl: null,
+      coverSource: null,
     };
     const store = fakeLibraryStore({ getBook: vi.fn(async () => detail) });
     const url = await mount(
@@ -424,6 +427,7 @@ describe('GET /authors/:authorId (issue #411)', () => {
         author: authorDto(),
         books: [bookListDto()],
         total: 1,
+        coverSource: null,
       })),
     });
     const url = await mount(
@@ -436,6 +440,7 @@ describe('GET /authors/:authorId (issue #411)', () => {
       author: authorDto(),
       books: [bookListDto()],
       total: 1,
+      coverSource: null,
     });
     expect(store.getAuthorWithBooks).toHaveBeenCalledWith(AUTHOR_ID, expect.anything());
   });

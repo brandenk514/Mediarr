@@ -52,7 +52,7 @@ export async function fromPictureFile(
   return draw(open, input, '0:v:0', type, signal);
 }
 
-/** The cover inside a music file; null when there is none. */
+/** The cover inside an audio file — music or an audiobook (#410); null when there is none. */
 export async function fromMusicFile(
   open: OpenPicture,
   type: ArtworkType,
@@ -107,4 +107,26 @@ export function versionOf(pictures: Pictures): string {
   const hash = createHash('sha256');
   for (const picture of pictures.values()) hash.update(picture);
   return hash.digest('hex').slice(0, 16);
+}
+
+/**
+ * Reads a response body up to a size bound; null when it goes past one.
+ * The job's provider downloads use it (#644) and the cover-by-address
+ * fetch (#410, which reads the body of a `node:http` answer) — one bound
+ * for every picture that arrives from outside. Leaving the loop cancels
+ * the download, both for a web stream and for a Node one.
+ */
+export async function readUpTo(
+  body: AsyncIterable<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop cancels the download.
+  for await (const chunk of body) {
+    size += chunk.byteLength;
+    if (size > maxBytes) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
