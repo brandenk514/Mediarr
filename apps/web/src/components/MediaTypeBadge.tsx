@@ -18,9 +18,11 @@ const KIND_ICON: Record<MediaKind, ComponentType | null> = {
   book: BookIcon,
   audiobook: AudiobookIcon,
   podcast: PodcastIcon,
-  // Pictures of people.
+  // Pictures of people, and the names a book credits.
   artist: null,
   author: null,
+  audiobookAuthor: null,
+  audiobookSeries: null,
   person: null,
 };
 
