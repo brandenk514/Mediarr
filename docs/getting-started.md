@@ -127,6 +127,7 @@ in [CONTRIBUTING.md](https://github.com/brandenk514/Mediarr/blob/main/CONTRIBUTI
 ## Where to go next
 
 - [Folders and file names](/media-folders) — what Mediarr recognises, and what it skips.
+- [Playing media](/playing) — what plays in which browser, what converting costs, and what to check when something does not play.
 - [A tour of the interface](/interface) — where everything is.
 - [Configuration reference](/configuration) — every variable, its default, and what it does.
 - [Module guides](/modules/tv) — TV, movies, music, and books in detail.
