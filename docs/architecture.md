@@ -340,7 +340,7 @@ to be of another one and deletes the old title, the progress moves to the new on
 
 ## Playing files
 
-`/api/v1/playback` plays episodes, movies and music, and `/api/v1/reading` serves books.
+`/api/v1/playback` plays episodes, movies, music and audiobooks, and `/api/v1/reading` serves books.
 Both are for every signed-in user, and neither takes or returns a path.
 
 | Route | What it does |
@@ -358,6 +358,14 @@ Both are for every signed-in user, and neither takes or returns a path.
 - **As little work as possible:** the file as it is, else packed anew, else with other
   sound, and only then with another picture. When a movie has several files, the one with
   the best quality plays, whatever the browser knows.
+- **An audiobook** plays as one book, whatever files it has (#418). The position to start
+  from is in the whole book, or where the user stopped if there is none, and the answer
+  has the chapters and where each file begins. A session plays one file; the player names
+  the next one that is `playable` in `part`, also ahead of time, and the book is over when
+  there is none. A file that only the last scan missed keeps its place in the book, so that
+  saved positions stay right, and is passed over. When many files have yet to be read, the
+  answer is `503 still_reading`, and the player asks again. Position and listening time are
+  saved with `POST /progress`.
 - **Converting** runs one ffmpeg for each viewer. It is paused when it is about 90 seconds
   ahead, and what was seen is deleted. Going elsewhere in the film starts a new one.
 - **Sessions** are in memory and belong to one user. Without a sign of life they end after

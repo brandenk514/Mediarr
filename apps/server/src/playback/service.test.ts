@@ -8,7 +8,7 @@ import { createPlaybackService } from './service.js';
 import { ToolMissingError } from '../media-files/run-tool.js';
 import { ConversionError, type Conversion, type ConversionRequest } from './conversions.js';
 import { createPlaybackSessions, type PlaybackSource } from './sessions.js';
-import type { PlaybackFile } from './store.js';
+import type { AudiobookToPlay, PlaybackFile } from './store.js';
 
 const USER: SessionData = {
   ...{ userId: 'anna', username: 'anna', role: 'user', epoch: '0', createdAt: '' },
@@ -34,7 +34,12 @@ const row = (id: string, more: Partial<PlaybackFile> = {}): PlaybackFile => ({
 });
 
 function setup({
-  files,
+  files = null,
+  audiobook = null,
+  savedMs = null,
+  unread = [],
+  notThere = [],
+  audiobookWaitMs,
   details = {},
   unreachable = [],
   size = 10,
@@ -46,7 +51,15 @@ function setup({
   /** The names in the folder of the film. */
   beside?: string[];
   preferences?: PlaybackPreferences;
-  files: PlaybackFile[] | null;
+  files?: PlaybackFile[] | null;
+  audiobook?: AudiobookToPlay | null;
+  /** Where the user stopped in the audiobook. */
+  savedMs?: number | null;
+  /** Files that no scan has read yet. */
+  unread?: string[];
+  /** Files that are not on the drive. */
+  notThere?: string[];
+  audiobookWaitMs?: number;
   details?: Record<string, ProbeResult>;
   unreachable?: string[];
   size?: number;
@@ -60,13 +73,36 @@ function setup({
   const sessions = createPlaybackSessions();
   const read = vi.fn(async ({ id }: { id: string }) => new Map(Object.entries(details)).get(id)!);
   const service = createPlaybackService({
-    store: { files: async () => files, nextEpisode: async () => null },
+    store: {
+      files: async () => files,
+      audiobook: async () => audiobook,
+      nextEpisode: async () => null,
+    },
+    details: {
+      files: async (ids) =>
+        new Map(
+          ids.map((id) => {
+            const stored = new Map(Object.entries(details)).get(id) ?? null;
+            return [id, { file: row(id), stored: unread.includes(id) ? null : stored }];
+          }),
+        ),
+    },
+    progress: {
+      title: async (userId) => {
+        const state = {
+          ...{ positionMs: savedMs, durationMs: null, place: null, fraction: null },
+          ...{ isEnded: false, playedAt: null, recordedAt: DATE },
+        };
+        return { state: userId === 'anna' ? state : null, notInterested: false, hasFile: true };
+      },
+    },
     reader: { read, details: async (id) => new Map(Object.entries(details)).get(id) ?? null },
     access: {
       async resolve(path) {
         if (unreachable.some((id) => path.includes(id))) {
           throw new MediaFileError('folder_unresponsive');
         }
+        if (notThere.some((id) => path.includes(`/${id}.`))) throw new MediaFileError('file_not_found');
         return { path, rootFolderId: 'r', size, modifiedAt: DATE };
       },
       filesBeside: async () => beside,
@@ -88,6 +124,7 @@ function setup({
       },
     },
     mayOpenModule: async () => allowed,
+    audiobookWaitMs,
   });
   const start = (more: Partial<PlaybackStartRequest> = {}) =>
     service.start({ title: TITLE, formats: FORMATS, ...more }, USER);
@@ -344,5 +381,180 @@ describe('createPlaybackService', () => {
     const { start, started } = setup(options);
     await expect(start()).rejects.toMatchObject({ code });
     expect(started).toEqual([]);
+  });
+
+  describe('with an audiobook of several files', () => {
+    const BOOK = { type: 'audiobook' as const, id: '00000000-0000-4000-8000-000000000002' };
+    const MP3: PlaybackFormat[] = [{ container: 'mp3', video: [], audio: ['mp3'] }];
+    const SEGMENTS = { video: [], audio: ['aac'] };
+    const sound = (durationMs: number | null, codec = 'mp3'): ProbeResult => ({
+      details: {
+        ...{ container: codec, durationMs, bitRate: 1, video: null, subtitles: [], tags: null },
+        audio: [{ index: 0, codec, default: true, language: null, commentary: false }],
+      } as unknown as FileDetails,
+    });
+    const SCAN = new Date(DATE.getTime() + 1000);
+    const part = (id: string, { gone = false, missing = gone }: { gone?: boolean; missing?: boolean } = {}) => ({
+      ...row(id, { rootPath: '/audiobooks', path: `Book/${id}.mp3`, gone }),
+      ...{ firstSeenAt: DATE, missingSince: missing ? SCAN : null, goneAt: gone ? SCAN : null },
+    });
+    const chapters = [{ title: 'One', startMs: 0, endMs: 3000, source: 'metadata_json' }];
+    const book = (files: AudiobookToPlay['files']): AudiobookToPlay => ({
+      ...{ title: 'Book', files, chapters, chaptersLocked: false },
+    });
+    const details = { a: sound(1000), b: sound(2000), c: sound(500) };
+    const audiobook = book([part('a'), part('b'), part('c')]);
+
+    it('plays the file that holds the place, and says how the book is laid out', async () => {
+      const { start, started } = setup({ audiobook, details });
+      const session = await start({ title: BOOK, formats: MP3, positionMs: 1500 });
+      expect(started).toMatchObject([
+        { moduleId: 'audiobooks', path: '/audiobooks/Book/b.mp3', contentType: 'audio/mpeg' },
+      ]);
+      expect(session).toMatchObject({
+        durationMs: 2000,
+        audiobook: {
+          ...{ durationMs: 3500, positionMs: 1500, part: 1 },
+          chapters: [{ title: 'One', startMs: 0, endMs: 3000 }],
+          parts: [
+            { id: 'a', startMs: 0, durationMs: 1000, playable: true },
+            { id: 'b', startMs: 1000, durationMs: 2000, playable: true },
+            { id: 'c', startMs: 3000, durationMs: 500, playable: true },
+          ],
+        },
+      });
+      expect(JSON.stringify(session)).not.toContain('Book/');
+    });
+
+    it('goes on where the user stopped, unless another place is asked for', async () => {
+      const { start } = setup({ audiobook, details, savedMs: 3100 });
+      const places = [undefined, null, 0].map(async (positionMs) => {
+        const session = await start({ title: BOOK, formats: MP3, positionMs });
+        return [session.audiobook?.part, session.audiobook?.positionMs];
+      });
+      expect(await Promise.all(places)).toEqual([[2, 3100], [2, 3100], [0, 0]]);
+    });
+
+    it('converts from the place in the file, not in the book', async () => {
+      const wma = { ...details, b: sound(2000, 'wmav2') };
+      const { start, converted } = setup({ audiobook, details: wma });
+      const session = await start({
+        ...{ title: BOOK, formats: MP3, segments: SEGMENTS, positionMs: 1500 },
+      });
+      expect(converted).toMatchObject([{ path: '/audiobooks/Book/b.mp3', positionMs: 500 }]);
+      expect(session.audiobook?.positionMs).toBe(1500);
+      await expect(start({ title: BOOK, formats: MP3, positionMs: 1500 })).rejects.toMatchObject({
+        code: 'format_not_supported',
+      });
+    });
+
+    it('leaves out what is gone', async () => {
+      const { start } = setup({ audiobook: book([part('a'), part('b', { gone: true }), part('c')]), details });
+      const session = await start({ title: BOOK, formats: MP3 });
+      expect(session.audiobook?.parts.map(({ id, startMs }) => [id, startMs])).toEqual([['a', 0], ['c', 1000]]);
+    });
+
+    it('keeps saved places right while a file is missing, and passes over it', async () => {
+      const files = [part('a'), part('b', { missing: true }), part('c')];
+      const missing = { audiobook: book(files), details, notThere: ['b'] };
+      const behind = await setup({ ...missing, savedMs: 3100 }).start({ title: BOOK, formats: MP3 });
+      expect(behind.audiobook).toMatchObject({ durationMs: 3500, part: 2, positionMs: 3100 });
+      expect(behind.audiobook?.parts.map(({ playable }) => playable)).toEqual([true, false, true]);
+      const inside = await setup({ ...missing, savedMs: 1500 }).start({ title: BOOK, formats: MP3 });
+      expect(inside.audiobook).toMatchObject({ part: 2, positionMs: 3000 });
+      // It may be back since the scan.
+      const back = setup({ ...missing, notThere: [], savedMs: 1500 });
+      expect((await back.start({ title: BOOK, formats: MP3 })).audiobook?.part).toBe(1);
+      // Nothing is left behind it.
+      const atEnd = setup({ audiobook: book(files.slice(0, 2)), details, notThere: ['b'] });
+      await expect(
+        atEnd.start({ title: BOOK, formats: MP3, positionMs: 1500 }),
+      ).rejects.toMatchObject({ code: 'file_not_found' });
+    });
+
+    it('tries files that the last scan missed when it found none', async () => {
+      const files = [part('a', { missing: true }), part('b', { missing: true })];
+      const session = await setup({ audiobook: book(files), details }).start({ title: BOOK, formats: MP3 });
+      expect(session.audiobook?.parts.map(({ playable }) => playable)).toEqual([true, true]);
+    });
+
+    it('goes on with a file that the player names, also one without a length', async () => {
+      const unsized = { ...details, b: sound(null), c: sound(null) };
+      const { start } = setup({ audiobook, details: unsized });
+      const next = await start({ title: BOOK, formats: MP3, part: { id: 'b', positionMs: 0 } });
+      expect(next).toMatchObject({ durationMs: null, audiobook: { part: 1, positionMs: 1000 } });
+      const last = await start({ title: BOOK, formats: MP3, part: { id: 'c', positionMs: 0 } });
+      expect(last.audiobook?.part).toBe(2);
+      await expect(
+        start({ title: BOOK, formats: MP3, part: { id: 'other', positionMs: 0 } }),
+      ).rejects.toMatchObject({ code: 'no_file' });
+    });
+
+    it('says that a damaged last file does not play, and not where the one before ends', async () => {
+      const damaged = { ...details, c: { error: 'not_recognized' as const } };
+      const { start } = setup({ audiobook, details: damaged });
+      const session = await start({ title: BOOK, formats: MP3, positionMs: 1500 });
+      expect(session.audiobook?.parts.at(2)).toMatchObject({ durationMs: null, playable: false });
+      await expect(
+        start({ title: BOOK, formats: MP3, part: { id: 'c', positionMs: 0 } }),
+      ).rejects.toMatchObject({ code: 'file_unreadable' });
+    });
+
+    it('lays the book out anew when the file to play has changed', async () => {
+      const { start, read } = setup({ audiobook, details, size: 20 });
+      read.mockResolvedValue(sound(1800));
+      const session = await start({ title: BOOK, formats: MP3, part: { id: 'a', positionMs: 0 } });
+      expect(session.durationMs).toBe(1800);
+      // Until the next scan, the store has nothing about this version.
+      const after = setup({ audiobook, details, size: 20, unread: ['a'] });
+      after.read.mockResolvedValue(sound(1800));
+      const own = await after.start({ title: BOOK, formats: MP3, positionMs: 1500 });
+      expect(own).toMatchObject({ durationMs: 1800, audiobook: { part: 0, positionMs: 1500 } });
+      expect(own.audiobook?.parts.map(({ startMs }) => startMs)).toEqual([0, 1800, 3800]);
+    });
+
+    it('asks to wait when the files take too long to read', async () => {
+      const { start, read } = setup({ audiobook, details, unread: ['a'], audiobookWaitMs: 5 });
+      read.mockReturnValue(new Promise(() => undefined));
+      await expect(start({ title: BOOK, formats: MP3 })).rejects.toMatchObject({
+        ...{ status: 503, code: 'still_reading' },
+      });
+    });
+
+    it('reads the files that no scan has read yet', async () => {
+      const { start, read } = setup({ audiobook, details, unread: ['a', 'c'] });
+      const session = await start({ title: BOOK, formats: MP3, positionMs: 3000 });
+      expect(read.mock.calls.map(([{ id }]) => id)).toEqual(['a', 'c']);
+      expect(session.audiobook).toMatchObject({ durationMs: 3500, part: 2 });
+    });
+
+    it('passes over a damaged file, but not over a drive that does not answer', async () => {
+      const damaged = { ...details, a: { error: 'not_recognized' as const } };
+      const { start } = setup({ audiobook, details: damaged });
+      const session = await start({ title: BOOK, formats: MP3 });
+      expect(session.audiobook).toMatchObject({ durationMs: null, part: 1, positionMs: 0 });
+
+      const offline = setup({ audiobook, details, unread: ['a'] });
+      offline.read.mockRejectedValue(new MediaFileError('folder_unresponsive'));
+      await expect(offline.start({ title: BOOK, formats: MP3 })).rejects.toMatchObject({
+        code: 'folder_unresponsive',
+      });
+      // A file that cannot be found has no length, like a damaged one.
+      offline.read.mockRejectedValue(new MediaFileError('file_not_found'));
+      const without = await offline.start({ title: BOOK, formats: MP3 });
+      expect(without.audiobook).toMatchObject({ durationMs: null, part: 1 });
+    });
+
+    it('says why there is nothing to play', async () => {
+      const codeOf = (options: Parameters<typeof setup>[0]) =>
+        setup(options)
+          .start({ title: BOOK, formats: MP3 })
+          .catch((error: { code: string }) => error.code);
+      expect(await codeOf({})).toBe('not_found');
+      expect(await codeOf({ audiobook: book([]) })).toBe('no_file');
+      const gone = [part('a', { gone: true, missing: true })];
+      expect(await codeOf({ audiobook: book(gone), details })).toBe('file_gone');
+      expect(await codeOf({ audiobook, details, allowed: false })).toBe('not_found');
+    });
   });
 });

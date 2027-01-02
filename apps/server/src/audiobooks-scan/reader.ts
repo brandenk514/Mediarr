@@ -1,5 +1,6 @@
 import type { AudiobookMetadataSource } from '@mediarr/shared';
 import {
+  audiobookTimelineFiles,
   emptyAudiobookMetadata,
   findAudiobookSidecars,
   foldAudiobookMetadata,
@@ -250,7 +251,9 @@ export function createAudiobookReader(deps: AudiobookReaderDeps): AudiobookReade
     signal: AbortSignal,
     summary: AudiobookReadSummary,
   ): Promise<void> {
-    const audio = book.files.filter(({ role, missingSince }) => role === 'audio' && missingSince === null);
+    // With the files that only this scan missed: the player lays out the book
+    // by the same ones, and saved places stay right (#418).
+    const audio = audiobookTimelineFiles(book.files.filter(({ role }) => role === 'audio'));
     const probed = await probeAudioFiles(book, audio, rootPath, signal, summary);
 
     // What the folder says, read through the same rules the grouping
@@ -399,6 +402,10 @@ export function createAudiobookReader(deps: AudiobookReaderDeps): AudiobookReade
       if (row.stored !== null) {
         result = row.stored;
         summary.filesCached += 1;
+      } else if (file.missingSince !== null) {
+        // The scan has just not found it, so there is nothing to probe.
+        probed.push({ file, details: null });
+        continue;
       } else {
         summary.filesProbed += 1;
         try {

@@ -13,11 +13,12 @@ import {
 } from '../playback/settings.js';
 import { createPlaybackStore } from '../playback/store.js';
 import { createSubtitleReader } from '../playback/subtitles.js';
+import { createProgressStore } from '../progress/store.js';
 import { createRootFolderStore } from '../root-folders/store.js';
 import type { AppDeps, Routes } from './context.js';
 import { createModuleAccess } from './module-access.js';
 
-/** Playing video and music from the media folders (issue #606). */
+/** Playing video, music and audiobooks from the media folders (issues #606, #418). */
 export function setupPlayback(routes: Routes, deps: AppDeps): void {
   const access = createMediaFileAccess({
     rootFolderStore: createRootFolderStore(deps.db),
@@ -27,6 +28,7 @@ export function setupPlayback(routes: Routes, deps: AppDeps): void {
   const preferences = createPlaybackPreferencesStore(deps.db);
   const settings = createPlaybackSettingsStore(deps.db);
   const mayOpenModule = createModuleAccess(deps);
+  const details = createFileDetailsStore(deps.db);
   // Before the rest of /playback, which is for every user.
   routes.admin('/playback/settings', playbackSettingsRoutes(settings));
   routes.admin('/playback/hardware', hardwareRoutes(deps.conversions));
@@ -35,11 +37,9 @@ export function setupPlayback(routes: Routes, deps: AppDeps): void {
     playbackRoutes({
       service: createPlaybackService({
         store: createPlaybackStore(deps.db),
-        reader: createFileReader({
-          store: createFileDetailsStore(deps.db),
-          access,
-          probe: createProbe(),
-        }),
+        reader: createFileReader({ store: details, access, probe: createProbe() }),
+        details,
+        progress: createProgressStore(deps.db),
         access,
         sessions,
         conversions: deps.conversions,

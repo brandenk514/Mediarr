@@ -90,6 +90,8 @@ export {
 } from './reading/metadata.js';
 export type { AudiobookFileChapterFacts } from './reading/chapters.js';
 export { mergeAudiobookChapters } from './reading/chapters.js';
+export type { AudiobookTimelineFile } from './reading/timeline.js';
+export { audiobookTimelineFiles } from './reading/timeline.js';
 export { findAudiobookSidecars } from './reading/sidecars.js';
 export type { AudiobookSidecarPaths } from './reading/sidecars.js';
 export { parseAudiobookMetadataJson } from './reading/metadata-json.js';

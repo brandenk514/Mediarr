@@ -72,6 +72,7 @@ export function sessionFixture(id: string): PlaybackSessionDto {
     audio: [],
     subtitles: [],
     selection: { audio: null, subtitles: null, forcedSubtitles: null },
+    audiobook: null,
   };
 }
 

@@ -5186,7 +5186,7 @@ export const PLAYBACK_HEIGHTS = [1080, 720, 480] as const;
  */
 export const DEFAULT_CONVERTED_HEIGHT = 1080;
 
-export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track']);
+export const PLAYBACK_TITLE_TYPE = z.enum(['episode', 'movie', 'track', 'audiobook']);
 export type PlaybackTitleType = z.infer<typeof PLAYBACK_TITLE_TYPE>;
 
 /** POST /playback/sessions */
@@ -5201,8 +5201,23 @@ export const PLAYBACK_START_REQUEST = z.object({
   segments: PLAYBACK_FORMAT.omit({ container: true }).nullish(),
   /** The highest picture wanted; without it, the best that makes sense. */
   maxHeight: PLAYBACK_HEIGHT.nullish(),
-  /** Where to begin. Counts for a stream in segments; a file has every place. */
+  /**
+   * Where to begin. Counts for a stream in segments; a file has every place. In
+   * an audiobook it is a place in the whole book and says which of its files to
+   * play (issue #418); without it, the book goes on where the user stopped.
+   */
   positionMs: z.number().int().min(0).max(2_147_483_647).nullish(),
+  /**
+   * For an audiobook, in place of `positionMs`: one of its `parts`, and where to
+   * begin in that file. This is how to go on with the next one, which may not say
+   * its length and then has no place of its own in the book.
+   */
+  part: z
+    .object({
+      id: z.string().uuid(),
+      positionMs: z.number().int().min(0).max(2_147_483_647).default(0),
+    })
+    .nullish(),
   /** The session that this one takes the place of. It ends first. */
   replaces: z.string().uuid().nullish(),
   /**
@@ -5298,6 +5313,43 @@ export const PLAYBACK_SESSION_DTO = z.object({
     /** Shown as long as `subtitles` is null; they go with the audio. */
     forcedSubtitles: z.string().nullable(),
   }),
+  /**
+   * Only for an audiobook (issue #418), which can have several files. A session
+   * plays one of them, and all of the above is about that one, also the times.
+   * The times in here are in the whole book, as progress and bookmarks have them.
+   */
+  audiobook: z
+    .object({
+      /** Null while the length of a file is unknown. */
+      durationMs: z.number().int().nullable(),
+      /** Where to begin: what was asked for, or else where the user stopped. */
+      positionMs: z.number().int().min(0),
+      /** The one of `parts` that this session plays. */
+      part: z.number().int().min(0),
+      /**
+       * The files in the order they play. When one ends, go on with the next that
+       * is `playable`, by its `id` in `part` of the request. Without any, the book
+       * is over.
+       */
+      parts: z.array(
+        z.object({
+          id: z.string(),
+          startMs: z.number().int().min(0),
+          /**
+           * Null for a file that does not say it or cannot be read. It takes up no
+           * time in the book, so progress in it can only be saved as its `startMs`.
+           */
+          durationMs: z.number().int().nullable(),
+          /** False for a damaged file, and for one that the last scan did not find. */
+          playable: z.boolean(),
+        }),
+      ),
+      /** Independent of the files: one can hold many, or a part of one. */
+      chapters: z.array(
+        z.object({ title: z.string().nullable(), startMs: z.number().int(), endMs: z.number().int() }),
+      ),
+    })
+    .nullable(),
 });
 export type PlaybackSessionDto = z.infer<typeof PLAYBACK_SESSION_DTO>;
 

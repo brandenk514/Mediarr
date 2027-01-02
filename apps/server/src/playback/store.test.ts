@@ -17,7 +17,7 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
   }, 60_000);
   afterAll(() => database?.close());
 
-  async function file(module: 'tv' | 'movies' | 'music', goneAt: Date | null = null, path = 'a') {
+  async function file(module: 'tv' | 'movies' | 'music' | 'audiobooks', goneAt: Date | null = null, path = 'a') {
     const [folder] = await database.db
       .insert(schema.rootFolders)
       .values({ moduleId: module, path: `/${module}-${String(goneAt !== null)}${path === 'a' ? '' : `-${path}`}` })
@@ -28,6 +28,53 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
       .returning();
     return row!.id;
   }
+
+  it('lists the audio files of an audiobook in the order they play, and its chapters', async () => {
+    const { db } = database;
+    const store = createPlaybackStore(db);
+    const [book] = await db.insert(schema.audiobooks).values({ title: 'Book', lockedFields: ['chapters'] }).returning();
+    const [other] = await db.insert(schema.audiobooks).values({ title: 'Other' }).returning();
+    const at = new Date();
+    const add = async (path: string, playOrder: number | null, more = {}) => {
+      const libraryFileId = await file('audiobooks', null, path);
+      await db.insert(schema.audiobookFiles).values({
+        ...{ bookId: book!.id, libraryFileId, role: 'audio' as const, playOrder },
+        ...more,
+      });
+      return libraryFileId;
+    };
+    await add('x-unsorted', null);
+    await add('b-second', 2);
+    const gone = await add('c-third', 3);
+    await add('z-first', 1);
+    await add('cover', null, { role: 'cover' });
+    await add('elsewhere', 1, { bookId: other!.id });
+    await db
+      .update(schema.libraryFiles)
+      .set({ goneAt: at, missingSince: at })
+      .where(eq(schema.libraryFiles.id, gone));
+    await db.insert(schema.audiobookChapters).values([
+      { bookId: book!.id, chapterOrder: 2, startMs: 10, endMs: 20, title: null, source: 'file' },
+      { bookId: book!.id, chapterOrder: 1, startMs: 0, endMs: 10, title: 'One' },
+    ]);
+
+    const found = await store.audiobook(book!.id);
+    expect(found).toMatchObject({ title: 'Book', chaptersLocked: true });
+    expect(
+      found?.files.map(({ path, gone, goneAt, missingSince }) => [path, gone, goneAt, missingSince]),
+    ).toEqual([
+      ['z-first/b', false, null, null],
+      ['b-second/b', false, null, null],
+      ['c-third/b', true, at, at],
+      ['x-unsorted/b', false, null, null],
+    ]);
+    expect(found?.files[0]?.firstSeenAt).toBeInstanceOf(Date);
+    expect(found?.chapters).toEqual([
+      { title: 'One', startMs: 0, endMs: 10, source: null },
+      { title: null, startMs: 10, endMs: 20, source: 'file' },
+    ]);
+    await expect(store.audiobook('00000000-0000-4000-8000-000000000000')).resolves.toBeNull();
+  });
 
   it('finds the file of a movie, an episode and a track', async () => {
     const { db } = database;
