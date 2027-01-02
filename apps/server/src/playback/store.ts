@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, isNotNull, sql } from 'drizzle-orm';
 import { schema, type MediarrDb } from '@mediarr/db';
+import type { AudiobookTimelineFile } from '@mediarr/module-audiobooks';
 import type { PlaybackNextEpisodeDto, PlaybackTitleType } from '@mediarr/shared';
 import { FILE_COLUMNS, type FileToRead } from '../library-details/store.js';
 import { canPlayFile, EPISODE, EPISODE_ORDER, EPISODE_TEXT } from '../progress/store.js';
@@ -13,9 +14,13 @@ export interface PlaybackFile extends FileToRead {
 }
 
 export interface AudiobookToPlay {
+  title: string;
   /** Its audio files in the order they play, also those that are gone. */
-  files: Array<PlaybackFile & { /** The last scan did not find it. */ missing: boolean }>;
-  chapters: Array<{ title: string | null; startMs: number; endMs: number }>;
+  files: Array<PlaybackFile & AudiobookTimelineFile>;
+  /** As the last scan laid them out; `source` is an AUDIOBOOK_CHAPTER_SOURCE. */
+  chapters: Array<{ title: string | null; startMs: number; endMs: number; source: string | null }>;
+  /** A person decided on the chapters. */
+  chaptersLocked: boolean;
 }
 
 export interface PlaybackStore {
@@ -67,7 +72,7 @@ export function createPlaybackStore(db: MediarrDb): PlaybackStore {
 
     async audiobook(id) {
       const [book] = await db
-        .select({ id: audiobooks.id })
+        .select({ title: audiobooks.title, lockedFields: audiobooks.lockedFields })
         .from(audiobooks)
         .where(eq(audiobooks.id, id));
       if (book === undefined) return null;
@@ -76,7 +81,9 @@ export function createPlaybackStore(db: MediarrDb): PlaybackStore {
           .select({
             ...FILE_COLUMNS,
             gone: sql<boolean>`${isNotNull(libraryFiles.goneAt)}`,
-            missing: sql<boolean>`${isNotNull(libraryFiles.missingSince)}`,
+            goneAt: libraryFiles.goneAt,
+            missingSince: libraryFiles.missingSince,
+            firstSeenAt: libraryFiles.firstSeenAt,
           })
           .from(audiobookFiles)
           .innerJoin(libraryFiles, eq(libraryFiles.id, audiobookFiles.libraryFileId))
@@ -88,12 +95,14 @@ export function createPlaybackStore(db: MediarrDb): PlaybackStore {
             title: audiobookChapters.title,
             startMs: audiobookChapters.startMs,
             endMs: audiobookChapters.endMs,
+            source: audiobookChapters.source,
           })
           .from(audiobookChapters)
           .where(eq(audiobookChapters.bookId, id))
           .orderBy(asc(audiobookChapters.chapterOrder)),
       ]);
-      return { files, chapters };
+      const { title, lockedFields } = book;
+      return { title, files, chapters, chaptersLocked: lockedFields.includes('chapters') };
     },
 
     async nextEpisode(id) {

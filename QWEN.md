@@ -147,8 +147,11 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   with its `close()`: both take their turn at the `FsGate`.
 - **Playing audiobooks (#418)**: a session plays one file of the book.
   `playback/audiobook-parts.ts` says where each file begins; it must follow the rule
-  by which `modules/audiobooks/src/reading/chapters.ts` lays out the chapters.
-  In a session's answer, only the times in `audiobook` are in the whole book.
+  by which `modules/audiobooks/src/reading/chapters.ts` lays out the chapters, and
+  both take their files from `audiobookTimelineFiles`, or saved places would move.
+  `playback/audiobook-files.ts` reads what the scan has not, without keeping the
+  player waiting. In a session's answer, only the times in `audiobook` are in the
+  whole book.
 - **Converting (#609)**: `playback/plan.ts` decides how little has to be
   converted, `ffmpeg-args.ts` turns that into arguments, and `conversions.ts` runs
   one ffmpeg for each session, outside the job queue. It writes HLS segments from

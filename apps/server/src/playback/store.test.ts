@@ -32,7 +32,7 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
   it('lists the audio files of an audiobook in the order they play, and its chapters', async () => {
     const { db } = database;
     const store = createPlaybackStore(db);
-    const [book] = await db.insert(schema.audiobooks).values({ title: 'Book' }).returning();
+    const [book] = await db.insert(schema.audiobooks).values({ title: 'Book', lockedFields: ['chapters'] }).returning();
     const [other] = await db.insert(schema.audiobooks).values({ title: 'Other' }).returning();
     const at = new Date();
     const add = async (path: string, playOrder: number | null, more = {}) => {
@@ -54,20 +54,24 @@ describe.skipIf(databaseUrl === undefined)('createPlaybackStore', () => {
       .set({ goneAt: at, missingSince: at })
       .where(eq(schema.libraryFiles.id, gone));
     await db.insert(schema.audiobookChapters).values([
-      { bookId: book!.id, chapterOrder: 2, startMs: 10, endMs: 20, title: null },
+      { bookId: book!.id, chapterOrder: 2, startMs: 10, endMs: 20, title: null, source: 'file' },
       { bookId: book!.id, chapterOrder: 1, startMs: 0, endMs: 10, title: 'One' },
     ]);
 
     const found = await store.audiobook(book!.id);
-    expect(found?.files.map(({ path, gone, missing }) => [path, gone, missing])).toEqual([
-      ['z-first/b', false, false],
-      ['b-second/b', false, false],
-      ['c-third/b', true, true],
-      ['x-unsorted/b', false, false],
+    expect(found).toMatchObject({ title: 'Book', chaptersLocked: true });
+    expect(
+      found?.files.map(({ path, gone, goneAt, missingSince }) => [path, gone, goneAt, missingSince]),
+    ).toEqual([
+      ['z-first/b', false, null, null],
+      ['b-second/b', false, null, null],
+      ['c-third/b', true, at, at],
+      ['x-unsorted/b', false, null, null],
     ]);
+    expect(found?.files[0]?.firstSeenAt).toBeInstanceOf(Date);
     expect(found?.chapters).toEqual([
-      { title: 'One', startMs: 0, endMs: 10 },
-      { title: null, startMs: 10, endMs: 20 },
+      { title: 'One', startMs: 0, endMs: 10, source: null },
+      { title: null, startMs: 10, endMs: 20, source: 'file' },
     ]);
     await expect(store.audiobook('00000000-0000-4000-8000-000000000000')).resolves.toBeNull();
   });

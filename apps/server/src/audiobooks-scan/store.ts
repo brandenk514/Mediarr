@@ -127,6 +127,9 @@ export interface AudiobookFileForReading {
   playOrder: number | null;
   /** Set when the last scan that completed did not find the file (#661). */
   missingSince: Date | null;
+  /** Set when a second scan did not find it either (#637). */
+  goneAt: Date | null;
+  firstSeenAt: Date;
 }
 
 /** One book the read step works on. */
@@ -729,6 +732,8 @@ export function createAudiobookScanStore(db: MediarrDb): AudiobookScanStore {
           playOrder: audiobookFiles.playOrder,
           path: libraryFiles.path,
           missingSince: libraryFiles.missingSince,
+          goneAt: libraryFiles.goneAt,
+          firstSeenAt: libraryFiles.firstSeenAt,
         })
         .from(audiobookFiles)
         .innerJoin(libraryFiles, eq(audiobookFiles.libraryFileId, libraryFiles.id))

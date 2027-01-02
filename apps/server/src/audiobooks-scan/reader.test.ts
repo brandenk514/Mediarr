@@ -188,6 +188,8 @@ function book(options: {
       trackNumber: index + 1,
       playOrder: index + 1,
       missingSince: null,
+      goneAt: null,
+      firstSeenAt: new Date(0),
     });
     if (fileDetails !== undefined) stored.set(id, { details: fileDetails });
   });
@@ -202,6 +204,8 @@ function book(options: {
       trackNumber: null,
       playOrder: null,
       missingSince: null,
+      goneAt: null,
+      firstSeenAt: new Date(0),
     });
     meta += 1;
   }
@@ -227,6 +231,29 @@ function run(fixture: ReturnType<typeof book>, options: Omit<HarnessOptions, 'bo
 }
 
 describe('the audiobook read step (#405)', () => {
+  it('keeps the place of a file that only this scan missed, without probing it (#418)', async () => {
+    const files = ['01 - One.mp3', '02 - Two.mp3', '03 - Three.mp3'];
+    const fixture = book({
+      audio: files.map((name) => ({ name, details: details({ durationMs: 1000 }) })),
+    });
+    fixture.book.files[1]!.missingSince = new Date(1);
+    const { reader, applied, probes } = run(fixture);
+    await reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(applied[0]?.durationMs).toBe(3000);
+    expect(applied[0]?.chapters?.chapters.map(({ startMs }) => startMs)).toEqual([0, 1000, 2000]);
+
+    // Nothing is known about it, and there is nothing to read.
+    fixture.stored.delete('lf1');
+    await reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(applied[1]?.durationMs).toBeNull();
+    expect(probes).toEqual([]);
+
+    // A second scan missed it too.
+    fixture.book.files[1]!.goneAt = new Date(2);
+    await reader.readRootFolder('root-1', ROOT, SIGNAL);
+    expect(applied[2]?.durationMs).toBe(2000);
+  });
+
   it('folds the sources in the precedence order and applies what changed', async () => {
     const { reader, applied } = run(
       book({

@@ -5103,6 +5103,17 @@ export const PLAYBACK_START_REQUEST = z.object({
    * play (issue #418); without it, the book goes on where the user stopped.
    */
   positionMs: z.number().int().min(0).max(2_147_483_647).nullish(),
+  /**
+   * For an audiobook, in place of `positionMs`: one of its `parts`, and where to
+   * begin in that file. This is how to go on with the next one, which may not say
+   * its length and then has no place of its own in the book.
+   */
+  part: z
+    .object({
+      id: z.string().uuid(),
+      positionMs: z.number().int().min(0).max(2_147_483_647).default(0),
+    })
+    .nullish(),
   /** The session that this one takes the place of. It ends first. */
   replaces: z.string().uuid().nullish(),
   /**
@@ -5212,12 +5223,22 @@ export const PLAYBACK_SESSION_DTO = z.object({
       /** The one of `parts` that this session plays. */
       part: z.number().int().min(0),
       /**
-       * The files in the order they play. For the next one, start a session at its
-       * `startMs`. One without a length, such as a damaged file, takes up no time
-       * and is passed over.
+       * The files in the order they play. When one ends, go on with the next that
+       * is `playable`, by its `id` in `part` of the request. Without any, the book
+       * is over.
        */
       parts: z.array(
-        z.object({ startMs: z.number().int().min(0), durationMs: z.number().int().nullable() }),
+        z.object({
+          id: z.string(),
+          startMs: z.number().int().min(0),
+          /**
+           * Null for a file that does not say it or cannot be read. It takes up no
+           * time in the book, so progress in it can only be saved as its `startMs`.
+           */
+          durationMs: z.number().int().nullable(),
+          /** False for a damaged file, and for one that the last scan did not find. */
+          playable: z.boolean(),
+        }),
       ),
       /** Independent of the files: one can hold many, or a part of one. */
       chapters: z.array(
