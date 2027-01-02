@@ -119,16 +119,21 @@ export async function runArtwork({
   const unseen = new Set<ArtworkTitle>();
 
   async function save(row: ArtworkRow, found?: Found): Promise<void> {
-    if (found === undefined) {
-      await store.save(row);
-    } else {
+    if (found !== undefined) {
       const { source, sourceKey, pictures } = found;
       const version = versionOf(pictures);
       await cache.write({ ...row, version }, pictures);
       if (version !== row.version) summary.found += 1;
       row = { ...row, source, sourceKey, version };
-      await store.save(row);
     }
+    // A row the run read at its start is updated, never re-inserted, and a
+    // row it did not read is written through the guarded upsert: one removed
+    // while the run worked stays removed, and one a person set by hand
+    // meanwhile stays manual — the store's write says both, in its statement,
+    // against the row the run read (#826 review).
+    const known = rows.get(keyOf(row));
+    if (known !== undefined) await store.update(row, known);
+    else await store.save(row);
     rows.set(keyOf(row), row);
   }
 

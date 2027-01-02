@@ -35,33 +35,39 @@ describe('title store (#588)', () => {
     });
   });
 
-  it('gives an audiobook its published year and first author, no cover yet (#411)', async () => {
+  it('gives an audiobook its published year and first author, and its cover address (#410)', async () => {
+    // The rows are in the select's column order; the fifth value is the
+    // cover's version from the artwork table (#410, #826 review).
     const books = await storeWith([
-      ['ab1', 'Dune', '1965-01-01', 'Frank Herbert', CREATED],
-      ['ab2', 'Solaris', null, null, CREATED],
+      ['ab1', 'Dune', '1965-01-01', 'Frank Herbert', 'v9', CREATED],
+      ['ab2', 'Solaris', null, null, null, CREATED],
     ]).audiobooks(['ab1', 'ab2']);
     expect(books[0]?.title).toMatchObject({
       kind: 'audiobook',
       title: 'Dune',
       year: 1965,
       creator: 'Frank Herbert',
-      // The artwork table has no audiobook kind until #410 lands covers.
-      artworkUrl: null,
+      // The artwork table carries the audiobook kinds since #410 landed
+      // them: the cover's address comes with the row, null without one.
+      artworkUrl: '/api/v1/artwork/audiobook/ab1/cover?width=600&v=v9',
     });
-    expect(books[1]?.title).toMatchObject({ year: null, creator: null });
+    expect(books[1]?.title).toMatchObject({ year: null, creator: null, artworkUrl: null });
   });
 
   it('gives audiobook authors and series their names as titles (#411)', async () => {
-    const [author] = await storeWith([['aa1', 'Frank Herbert', CREATED]]).audiobookAuthors(['aa1']);
+    // The author's row carries the image's version like a book's cover does
+    // (#410, #826 review), so the address answers with it.
+    const [author] = await storeWith([['aa1', 'Frank Herbert', 'v9', CREATED]]).audiobookAuthors(['aa1']);
     expect(author?.title).toMatchObject({
       kind: 'audiobookAuthor',
       title: 'Frank Herbert',
-      artworkUrl: null,
+      artworkUrl: '/api/v1/artwork/audiobookAuthor/aa1/cover?width=600&v=v9',
     });
     const [series] = await storeWith([['as1', 'Dune Chronicles', CREATED]]).audiobookSeries(['as1']);
     expect(series?.title).toMatchObject({
       kind: 'audiobookSeries',
       title: 'Dune Chronicles',
+      // A series is not an artwork kind: it never answers an address (#410).
       artworkUrl: null,
     });
   });

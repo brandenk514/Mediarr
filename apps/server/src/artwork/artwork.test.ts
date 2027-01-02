@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import express from 'express';
-import { eq as sqlEq } from 'drizzle-orm';
+import { and, eq as sqlEq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
 import { createBooksLibraryStore } from '@mediarr/module-books';
@@ -692,6 +692,57 @@ describe.skipIf(databaseUrl === undefined || !hasFfmpeg)('covers kept by Mediarr
     await rm(cacheFolder, { recursive: true });
     await look();
     expect(await rowOf(book)).toMatchObject({ source: 'folder' });
+  });
+
+  it('does not overwrite a cover a person sets by hand while the run works (#826 review)', async () => {
+    const book = await addAudiobook('Hand', 'B08G9PH11Z', []);
+    // The hand falls between the run's reading of the table and its saving:
+    // while the provider is asked, a person sets the cover by hand. The run
+    // has not read that row, so it writes through the guarded upsert — and
+    // the guard in the statement leaves the manual row alone.
+    cover.mockImplementation(async () => {
+      await db.insert(artwork).values({
+        kind: 'audiobook',
+        titleId: book,
+        type: 'cover',
+        source: 'manual',
+        sourceKey: 'upload',
+        version: 'abcdef0123456789',
+        checkedAt: now,
+      });
+      return await readFile(join(samples, 'green.png'));
+    });
+
+    await look();
+    expect(await rowOf(book)).toMatchObject({
+      source: 'manual',
+      sourceKey: 'upload',
+      version: 'abcdef0123456789',
+    });
+  });
+
+  it('does not put back a cover removed while the run works (#826 review)', async () => {
+    const book = await addAudiobook('Gone', 'B08G9PH11Z', []);
+    // The first run asks the provider and gets nothing: the row stays,
+    // without a version.
+    expect(await look()).toMatchObject({ found: 0 });
+    expect((await rowOf(book))?.version).toBeNull();
+    // The next run asks again — a month has passed — and while it waits for
+    // the provider, a person removes the cover. The run saves the row it read
+    // with an update: an update of a row that is gone matches nothing, and
+    // the row stays gone.
+    later(24 * 31);
+    cover.mockImplementation(async () => {
+      await db
+        .delete(artwork)
+        .where(
+          and(sqlEq(artwork.kind, 'audiobook'), sqlEq(artwork.titleId, book), sqlEq(artwork.type, 'cover')),
+        );
+      return await readFile(join(samples, 'green.png'));
+    });
+
+    await look();
+    expect(await rowOf(book)).toBeUndefined();
   });
 
   it('does nothing when it cannot write its folder', async () => {

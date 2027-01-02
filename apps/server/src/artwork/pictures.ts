@@ -112,10 +112,12 @@ export function versionOf(pictures: Pictures): string {
 /**
  * Reads a response body up to a size bound; null when it goes past one.
  * The job's provider downloads use it (#644) and the cover-by-address
- * fetch (#410) — one bound for every picture that arrives from outside.
+ * fetch (#410, which reads the body of a `node:http` answer) — one bound
+ * for every picture that arrives from outside. Leaving the loop cancels
+ * the download, both for a web stream and for a Node one.
  */
 export async function readUpTo(
-  body: ReadableStream<Uint8Array>,
+  body: AsyncIterable<Uint8Array>,
   maxBytes: number,
 ): Promise<Uint8Array | null> {
   const chunks: Uint8Array[] = [];

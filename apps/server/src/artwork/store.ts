@@ -36,7 +36,22 @@ export interface ArtworkStore {
   /** Every title, those with files first. */
   titles(): Promise<ArtworkTitle[]>;
   rows(): Promise<ArtworkRow[]>;
+  /**
+   * Writes a row that was not in the table when the run read it: a row a
+   * person set by hand meanwhile is left alone, in the statement itself
+   * (#826 review).
+   */
   save(row: ArtworkRow): Promise<void>;
+  /**
+   * Writes a row the run read at its start (#826 review): an update only —
+   * a row removed meanwhile stays removed, not put back, and a row set by
+   * hand meanwhile stays manual, not written over. Both rules sit in the
+   * statement, so no re-read between the run's start and this write can
+   * widen the gap. `read` is the row as the run found it: a manual row the
+   * run itself read stays the run's to write — when its cache is lost the
+   * row gives its place to the automatic ones (#410).
+   */
+  update(row: ArtworkRow, read: ArtworkRow): Promise<void>;
   remove(rows: readonly ArtworkRow[]): Promise<void>;
   /** The version of the picture to serve; null when there is none. */
   version(kind: ArtworkKind, titleId: string, type: ArtworkType): Promise<string | null>;
@@ -237,7 +252,38 @@ export function createArtworkStore(db: MediarrDb): ArtworkStore {
             ...{ checkedAt, source, sourceKey, version, filesKey },
             ...{ providerKey, providerCheckedAt, providerFailedAt },
           },
+          // A row a person set by hand while the run worked stays manual
+          // (#826 review): the write is refused in the statement itself.
+          setWhere: sql`${artwork.source} is distinct from 'manual'`,
         });
+    },
+
+    async update(row, read) {
+      const { kind, titleId, type, checkedAt, source, sourceKey, version, filesKey } = row;
+      const { providerKey, providerCheckedAt, providerFailedAt } = row;
+      await db
+        .update(artwork)
+        .set({
+          ...{ checkedAt, source, sourceKey, version, filesKey },
+          ...{ providerKey, providerCheckedAt, providerFailedAt },
+        })
+        .where(
+          and(
+            eq(artwork.kind, kind),
+            eq(artwork.titleId, titleId),
+            eq(artwork.type, type),
+            // No re-insert: a row removed meanwhile stays removed (#826
+            // review). A row set by hand meanwhile stays manual — unless it
+            // is still the row the run itself read, which the run may write:
+            // a manual cover whose cache is lost gives its place to the
+            // automatic ones (#826 review, #410). The whole condition is
+            // parenthesised: `and()` joins its chunks with a bare "and", and
+            // an unparenthesised "or" here would drop the identity below.
+            sql`(${artwork.source} is distinct from 'manual'
+                or (${artwork.source} is not distinct from ${read.source}
+                    and ${artwork.version} is not distinct from ${read.version}))`,
+          ),
+        );
     },
 
     async remove(rows) {

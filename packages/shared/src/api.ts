@@ -3560,6 +3560,11 @@ export const AUDIOBOOK_AUTHOR_DTO = z.object({
   sortName: z.string().nullable(),
   /** Full ISO-8601 timestamp. */
   createdAt: z.string(),
+  /**
+   * The address that serves the author's image to signed-in users (#410,
+   * #644); null when there is none.
+   */
+  coverUrl: z.string().nullable(),
 });
 export type AudiobookAuthorDto = z.infer<typeof AUDIOBOOK_AUTHOR_DTO>;
 
@@ -3705,6 +3710,12 @@ export type AudiobookSeriesCreditDto = z.infer<typeof AUDIOBOOK_SERIES_CREDIT_DT
 export const AUDIOBOOK_LIST_BOOK_DTO = AUDIOBOOK_DTO.omit({ path: true }).extend({
   authors: z.array(AUDIOBOOK_CREDIT_DTO),
   series: z.array(AUDIOBOOK_SERIES_CREDIT_DTO),
+  /**
+   * The address that serves the book's cover to signed-in users (#410,
+   * #644); null when there is none. The books module's rule for its cover
+   * (#46): the lists carry the address, never the picture itself.
+   */
+  coverUrl: z.string().nullable(),
 });
 export type AudiobookListBookDto = z.infer<typeof AUDIOBOOK_LIST_BOOK_DTO>;
 
@@ -3839,10 +3850,20 @@ export const AUDIOBOOK_SERIES_LIST_RESPONSE_DTO = z.object({
 export type AudiobookSeriesListResponse = z.infer<typeof AUDIOBOOK_SERIES_LIST_RESPONSE_DTO>;
 
 /**
+ * Where a cover or an author image is from (#410): the folder, the audio's
+ * embedded picture, the provider, or a person's hand. The cover routes and
+ * the detail answers share this one vocabulary.
+ */
+export const AUDIOBOOK_COVER_SOURCE = z.enum(['folder', 'file', 'provider', 'manual']);
+export type AudiobookCoverSource = z.infer<typeof AUDIOBOOK_COVER_SOURCE>;
+
+/**
  * One book with everything its detail shows (#411): the names it credits in
  * credit order, the series it belongs to with the sequence it holds in each
  * (#411 review — the page shows "Book 2"), the files that make it up in
- * play order, and its chapters in book order.
+ * play order, and its chapters in book order. The cover the detail shows
+ * (#414): its address, and where it is from — 'manual' for one a hand set,
+ * which the page may offer to remove (#826 review).
  */
 export const AUDIOBOOK_DETAIL_DTO = z.object({
   book: AUDIOBOOK_DTO,
@@ -3851,14 +3872,23 @@ export const AUDIOBOOK_DETAIL_DTO = z.object({
   series: z.array(AUDIOBOOK_SERIES_CREDIT_DTO),
   files: z.array(AUDIOBOOK_FILE_DTO),
   chapters: z.array(AUDIOBOOK_CHAPTER_DTO),
+  /** The address that serves the book's cover (#410, #644); null when there is none. */
+  coverUrl: z.string().nullable(),
+  /** Where the cover is from (#410); null when there is none. */
+  coverSource: AUDIOBOOK_COVER_SOURCE.nullable(),
 });
 export type AudiobookDetailDto = z.infer<typeof AUDIOBOOK_DETAIL_DTO>;
 
-/** One author with their books (#411); the books page like the list. */
+/** One author with their books (#411); the books page like the list. The
+ * author's image answers with its address and, on the detail, where it is
+ * from — 'manual' for one a hand set, which the page may offer to remove
+ * (#826 review). */
 export const AUDIOBOOK_AUTHOR_DETAIL_DTO = z.object({
   author: AUDIOBOOK_AUTHOR_DTO,
   books: z.array(AUDIOBOOK_LIST_BOOK_DTO),
   total: LIST_TOTAL,
+  /** Where the author's image is from (#410); null when there is none. */
+  coverSource: AUDIOBOOK_COVER_SOURCE.nullable(),
 });
 export type AudiobookAuthorDetailDto = z.infer<typeof AUDIOBOOK_AUTHOR_DETAIL_DTO>;
 
@@ -4136,7 +4166,7 @@ const AUDIOBOOK_COVER_ASIN = z.string().regex(/^[A-Za-z0-9]{10}$/);
  */
 export const AUDIOBOOK_COVER_STATE_DTO = z.object({
   /** Where the picture is from; 'manual' for one a person set by hand. */
-  source: z.enum(['folder', 'file', 'provider', 'manual']).nullable(),
+  source: AUDIOBOOK_COVER_SOURCE.nullable(),
   /** Changes with the picture; null when there is none. */
   version: z.string().nullable(),
   /** The address that serves it to signed-in users (#644); null when there is none. */

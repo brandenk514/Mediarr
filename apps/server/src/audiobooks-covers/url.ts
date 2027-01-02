@@ -1,4 +1,7 @@
 import { lookup } from 'node:dns/promises';
+import { request as sendPlain, type IncomingMessage } from 'node:http';
+import { isIP } from 'node:net';
+import { request as sendSecure } from 'node:https';
 import { MAX_PICTURE_BYTES, readUpTo } from '../artwork/pictures.js';
 
 /**
@@ -10,11 +13,15 @@ import { MAX_PICTURE_BYTES, readUpTo } from '../artwork/pictures.js';
  * CoverUrlError with a static reason; addresses and bodies never reach a
  * message.
  *
- * The residual DNS-rebinding gap stays: the check and the fetch resolve a
- * hostname twice, and a name whose answers differ between them could pass
- * the check on an address the fetch does not use. Every hop is checked the
- * same way, which is the bound the issue names; pinning the connection to
- * the checked address would take a dispatcher the fetch does not expose.
+ * The connection is pinned to the addresses the check resolved (#826
+ * review): every request of this fetch — the first and every redirect —
+ * asks `node:http` for its address through a lookup that resolves a name
+ * once, checks every answer there, and hands out those addresses only. The
+ * check and the connection cannot disagree, so a name whose answers differ
+ * between them cannot pass the check on an address the fetch does not use.
+ * The hostname stays in the URL, so the `Host` header and the certificate
+ * check keep working. An address written as a literal connects without a
+ * lookup, so it is checked before the request instead.
  */
 
 export type CoverUrlErrorReason =
@@ -36,6 +43,14 @@ const USER_AGENT = 'Mediarr (https://github.com/brandenk514/Mediarr)';
 const MAX_REDIRECTS = 5;
 /** One cover from one address: long enough for a slow CDN, short enough to answer. */
 const TIMEOUT_MS = 30_000;
+
+/** An address the check found internal: the request may not connect to it. */
+class BlockedAddress extends Error {
+  constructor() {
+    super('cover address failure: internal address');
+    this.name = 'BlockedAddress';
+  }
+}
 
 /* ---------------------------------------------------------------- address checks */
 
@@ -97,11 +112,12 @@ function ipv6(address: string): number[] | null {
   let tailGroups: number[] | null = null;
   if (tail !== undefined) {
     if (tail.includes('.')) {
-      // A trailing IPv4 ("::ffff:127.0.0.1") fills the last two groups.
+      // A trailing IPv4 ("::ffff:127.0.0.1", "64:ff9b::93.184.216.34") fills
+      // the last two groups; the part before it may be empty.
       const lastColon = tail.lastIndexOf(':');
-      const v4 = ipv4(tail.slice(lastColon + 1));
+      const v4 = ipv4(lastColon === -1 ? tail : tail.slice(lastColon + 1));
       if (v4 === null) return null;
-      const beforeGroups = parseGroups(tail.slice(0, lastColon));
+      const beforeGroups = parseGroups(lastColon === -1 ? '' : tail.slice(0, lastColon));
       if (beforeGroups === null) return null;
       tailGroups = [...beforeGroups, ((v4[0]! << 8) | v4[1]!) & 0xffff, ((v4[2]! << 8) | v4[3]!) & 0xffff];
     } else {
@@ -121,10 +137,12 @@ function toBytes(groups: readonly number[]): number[] {
 }
 
 /**
- * The v6 ranges an internal or reserved address falls in (#410): the
- * unspecified and loopback addresses, the IPv4-mapped and IPv4-embedded
- * forms (checked as v4), discard-only, documentation, 6to4, and the
- * unique-local, link-local and multicast prefixes.
+ * The v6 rule (#410, #826 review): an address is public only inside the
+ * global unicast block `2000::/3`, minus the documentation block below —
+ * everything else, `::7f00:1` and `fec0::1` among them, is internal. The
+ * forms that carry a v4 address inside them — the IPv4-mapped one,
+ * `64:ff9b::/96` and 6to4's `2002::/16` — are judged by that address, so a
+ * mapped public v4 stays reachable and a mapped internal one does not.
  */
 function isPrivateV6(bytes: readonly number[]): boolean {
   if (bytes.every((byte) => byte === 0)) return true;
@@ -135,16 +153,23 @@ function isPrivateV6(bytes: readonly number[]): boolean {
   if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) {
     return isPrivateV4(bytes.slice(12));
   }
-  if (bytes[0] === 0x01 && bytes[1] === 0x00) return true;
-  if (bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8) return true;
   if (bytes[0] === 0x20 && bytes[1] === 0x02) return isPrivateV4(bytes.slice(2, 6));
-  if ((bytes[0]! & 0xfe) === 0xfc) return true;
-  if (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) return true;
-  return bytes[0] === 0xff;
+  // Outside 2000::/3 nothing is a public address.
+  const [first = 0] = bytes;
+  if (first < 0x20 || first > 0x3f) return true;
+  // 2001:db8::/32, the documentation block.
+  return bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8;
 }
 
-/** Throws `blocked` unless the URL is a public http(s) address, and `unreachable` when its name has none. */
-async function assertFetchable(address: string): Promise<URL> {
+/** Whether an answer of the resolver may be connected to (#410). */
+function isPublic(address: string): boolean {
+  const v4 = ipv4(address);
+  const v6 = v4 === null ? ipv6(address) : null;
+  return v4 !== null ? !isPrivateV4(v4) : v6 !== null && !isPrivateV6(v6);
+}
+
+/** Throws `blocked` unless the address is a public http(s) URL without credentials. */
+function parseAddress(address: string): URL {
   let url: URL;
   try {
     url = new URL(address);
@@ -153,53 +178,145 @@ async function assertFetchable(address: string): Promise<URL> {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new CoverUrlError('blocked');
   if (url.username !== '' || url.password !== '') throw new CoverUrlError('blocked');
-  // A literal IPv6 host carries its brackets here; the resolver wants them gone.
-  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
-  let addresses: { address: string }[];
-  try {
-    addresses = await lookup(host, { all: true, verbatim: true });
-  } catch {
-    throw new CoverUrlError('unreachable');
-  }
-  if (addresses.length === 0) throw new CoverUrlError('unreachable');
-  for (const { address: ip } of addresses) {
-    const v4 = ipv4(ip);
-    const v6 = v4 === null ? ipv6(ip) : null;
-    const privateAddress = v4 !== null ? isPrivateV4(v4) : v6 === null || isPrivateV6(v6);
-    if (privateAddress) throw new CoverUrlError('blocked');
-  }
   return url;
+}
+
+/* ---------------------------------------------------------------- the pinned fetch */
+
+/** One resolved answer, as the lookup hands it to the connection. */
+interface CheckedAnswer {
+  address: string;
+  family: number;
+}
+
+/**
+ * The lookup that pins a fetch to checked addresses (#826 review): a name
+ * is resolved once, every answer is checked there, and the addresses the
+ * connection receives are those only — for this request and for every
+ * redirect of the same fetch. A second lookup of the name, from a rebinding
+ * resolver or from another hop, returns the checked answers again and never
+ * consults the resolver; an answer that is internal never reaches a
+ * connection. The abort races the resolution, so the time bound covers the
+ * lookup as well.
+ */
+function pinLookup(
+  checked: Map<string, CheckedAnswer[]>,
+  signal: AbortSignal,
+): (
+  hostname: string,
+  options: unknown,
+  // The callback a `LookupFunction` takes (#826 review): the address union
+  // and the optional family are Node's shape, and Node asks for the address
+  // even with an error — the error calls pass an empty string, and Node
+  // reads the error. The lookup answers with checked addresses only.
+  callback: (error: Error | null, address: string | CheckedAnswer[], family?: number) => void,
+) => void {
+  return (hostname, _options, callback) => {
+    const known = checked.get(hostname);
+    if (known !== undefined) {
+      callback(null, known);
+      return;
+    }
+    let settled = false;
+    const stop = () => {
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      stop();
+      callback(signal.reason instanceof Error ? signal.reason : new Error('aborted'), '');
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    lookup(hostname, { all: true, verbatim: true }).then(
+      (answers) => {
+        if (settled) return;
+        stop();
+        if (answers.length === 0) {
+          // A name that resolves to nothing: not reachable, not blocked.
+          callback(new Error('the name resolved to no address'), '');
+          return;
+        }
+        if (answers.some(({ address }) => !isPublic(address))) {
+          callback(new BlockedAddress(), '');
+          return;
+        }
+        const addresses = answers.map(({ address, family }) => ({ address, family }));
+        checked.set(hostname, addresses);
+        callback(null, addresses);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        stop();
+        callback(error instanceof Error ? error : new Error('lookup failed'), '');
+      },
+    );
+  };
+}
+
+/** One request, through the pinned lookup; the answer as it comes. */
+function send(
+  url: URL,
+  options: { signal: AbortSignal; lookup: ReturnType<typeof pinLookup> },
+): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const request = url.protocol === 'https:' ? sendSecure : sendPlain;
+    const pending = request(
+      url,
+      {
+        headers: { 'user-agent': USER_AGENT, accept: 'image/*' },
+        signal: options.signal,
+        lookup: options.lookup,
+      },
+      resolve,
+    );
+    pending.on('error', reject);
+  });
+}
+
+/** The first of the answer's `location` values; a repeated one is malformed anyway. */
+function locationOf(answer: IncomingMessage): string | null {
+  const value = answer.headers['location'];
+  if (value === undefined) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
 /* ---------------------------------------------------------------- the fetch */
 
 /**
  * The bytes at an admin's cover address (#410): every redirect is checked
- * like the first address, and the answer is read up to the picture's size
- * bound within the time bound. Throws CoverUrlError.
+ * like the first address — and connects to checked addresses only — and
+ * the answer is read up to the picture's size bound within the time bound.
+ * Throws CoverUrlError.
  */
 export async function fetchCoverUrl(address: string, signal?: AbortSignal): Promise<Uint8Array> {
   const limit = AbortSignal.timeout(TIMEOUT_MS);
   const combined = signal === undefined ? limit : AbortSignal.any([signal, limit]);
+  const checked = new Map<string, CheckedAnswer[]>();
+  const lookup = pinLookup(checked, combined);
   try {
-    let url = await assertFetchable(address);
+    let url = parseAddress(address);
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
-      const response = await fetch(url, {
-        redirect: 'manual',
-        headers: { 'user-agent': USER_AGENT, accept: 'image/*' },
-        signal: combined,
-      });
-      const location = response.headers.get('location');
-      if (response.status >= 300 && response.status < 400 && location !== null) {
-        await response.body?.cancel();
-        url = await assertFetchable(new URL(location, url).href);
+      // A literal address connects without a lookup, so it is checked here (#410).
+      const literal = url.hostname.replace(/^\[(.*)\]$/, '$1');
+      if (isIP(literal) !== 0 && !isPublic(literal)) throw new BlockedAddress();
+      const answer = await send(url, { signal: combined, lookup });
+      const status = answer.statusCode ?? 0;
+      const location = locationOf(answer);
+      if (status >= 300 && status < 400 && location !== null) {
+        answer.destroy();
+        url = parseAddress(new URL(location, url).href);
         continue;
       }
-      if (!response.ok || response.body === null) {
-        await response.body?.cancel();
+      if (status < 200 || status >= 300) {
+        answer.destroy();
         throw new CoverUrlError('bad_answer');
       }
-      const bytes = await readUpTo(response.body, MAX_PICTURE_BYTES);
+      const bytes = await readUpTo(answer, MAX_PICTURE_BYTES);
       if (bytes === null) throw new CoverUrlError('too_large');
       return bytes;
     }
@@ -207,6 +324,7 @@ export async function fetchCoverUrl(address: string, signal?: AbortSignal): Prom
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof CoverUrlError) throw error;
+    if (error instanceof BlockedAddress) throw new CoverUrlError('blocked');
     throw new CoverUrlError(limit.aborted ? 'timeout' : 'unreachable');
   }
 }

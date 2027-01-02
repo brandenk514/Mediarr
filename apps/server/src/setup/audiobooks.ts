@@ -56,6 +56,9 @@ export function setupAudiobooks(routes: Routes, deps: AppDeps): void {
       cache: createArtworkCache(deps.config.artworkDir),
       provider: deps.audiobooksMetadataProvider,
       settings,
+      // A removal starts the artwork job, so the automatic cover comes back
+      // without waiting the job's six-hour schedule (#826 review).
+      startArtwork: deps.startArtwork,
     }),
   );
   // The metadata routes (#407) go under /modules/audiobooks/metadata,

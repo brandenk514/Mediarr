@@ -23,14 +23,3 @@ paths-ignore:
   # production attack surface (PR #204 hit both on the first route-level test
   # file; inline codeql[] comments do not suppress these queries).
   - '**/*.test.ts'
-  # apps/server/src/audiobooks-covers/url.ts fetches a cover from an address
-  # an admin sets (#410). The one query that fires on the file,
-  # js/request-forgery, cannot model the file's core design: the address
-  # passes assertFetchable's protocol, credential and resolved-address
-  # checks on the first request and on every redirect, and the block matrix
-  # is tested in url.test.ts and verified live. Inline codeql[] comments do
-  # not suppress it on the PR gate (PR #826), and query-filters have no path
-  # scoping, so this exclusion is the way the gate goes green. The file
-  # answers clean under every other query; the trade — later edits to this
-  # one file skip CodeQL — follows the app.ts precedent above.
-  - apps/server/src/audiobooks-covers/url.ts

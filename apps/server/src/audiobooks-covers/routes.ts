@@ -40,6 +40,13 @@ export interface AudiobookCoverRouteDeps {
   cache: Pick<ArtworkCache, 'write' | 'asFile' | 'remove'>;
   provider: Pick<AudiobookMetadataProvider, 'getBook' | 'getAuthor'>;
   settings: Pick<AudiobookSettingsStore, 'get'>;
+  /**
+   * Starts the artwork job (#644): after a removal, the automatic cover
+   * comes back at once instead of waiting for the job's own schedule — six
+   * hours at most (#826 review). The worker swallows a start that failed,
+   * the way the artwork route's onLost does (#644).
+   */
+  startArtwork: () => Promise<void>;
   now?: () => Date;
 }
 
@@ -65,7 +72,7 @@ const URL_STATUS: Record<CoverUrlErrorReason, [number, string]> = {
 
 export function audiobookCoverRoutes(deps: AudiobookCoverRouteDeps): Router {
   const router = Router();
-  const { store, cache, provider, settings } = deps;
+  const { store, cache, provider, settings, startArtwork } = deps;
   const now = deps.now ?? (() => new Date());
 
   // An upload rides as the raw body: the global express.json limit is 1 MB
@@ -194,8 +201,9 @@ export function audiobookCoverRoutes(deps: AudiobookCoverRouteDeps): Router {
 
   // Remove a book's cover (#410): the row and the picture's files go at
   // once. What the folder, the audio or the provider would give on their
-  // own comes back on the artwork job's next run — a removed hand cover is
-  // not a lock against the automatic ones.
+  // own comes back on the artwork job's run — which the removal starts, so
+  // the automatic cover does not wait the six hours the job's own schedule
+  // allows (#826 review); a removed hand cover is not a lock against them.
   router.delete('/covers/:bookId', (req, res, next) => {
     answer(res, async () => {
       const id = ID_SCHEMA.safeParse(req.params.bookId);
@@ -204,6 +212,7 @@ export function audiobookCoverRoutes(deps: AudiobookCoverRouteDeps): Router {
       if (book === null) throw new ManagementError(404, 'book_not_found');
       await cache.remove({ kind: 'audiobook', titleId: id.data, type: 'cover' });
       await store.removeCover('audiobook', id.data);
+      void startArtwork();
       res.status(204).end();
     }).catch(next);
   });
@@ -251,7 +260,8 @@ export function audiobookCoverRoutes(deps: AudiobookCoverRouteDeps): Router {
     }).catch(next);
   });
 
-  // Remove an author's image (#410), row and files at once.
+  // Remove an author's image (#410), row and files at once — and the
+  // artwork job starts, the way the book's removal does (#826 review).
   router.delete('/authors/:authorId/cover', (req, res, next) => {
     answer(res, async () => {
       const id = ID_SCHEMA.safeParse(req.params.authorId);
@@ -260,6 +270,7 @@ export function audiobookCoverRoutes(deps: AudiobookCoverRouteDeps): Router {
       if (author === null) throw new ManagementError(404, 'author_not_found');
       await cache.remove({ kind: 'audiobookAuthor', titleId: id.data, type: 'cover' });
       await store.removeCover('audiobookAuthor', id.data);
+      void startArtwork();
       res.status(204).end();
     }).catch(next);
   });

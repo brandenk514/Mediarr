@@ -81,10 +81,19 @@ async function mount(
   const settings: AudiobookCoverRouteDeps['settings'] = {
     get: vi.fn(async () => DEFAULT_AUDIOBOOK_SETTINGS),
   };
+  const startArtwork = vi.fn(async () => {});
   fetched.mockReset().mockResolvedValue(new Uint8Array([1, 2, 3]));
   drawn.mockReset().mockResolvedValue(PICTURES);
 
-  const deps: AudiobookCoverRouteDeps = { store, cache, provider, settings, now: () => AT, ...overrides };
+  const deps: AudiobookCoverRouteDeps = {
+    store,
+    cache,
+    provider,
+    settings,
+    startArtwork,
+    now: () => AT,
+    ...overrides,
+  };
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -120,7 +129,7 @@ async function mount(
       body: response.status === 204 ? null : ((await response.json()) as Record<string, unknown>),
     };
   };
-  return { store: deps.store, cache: deps.cache, provider: deps.provider, call };
+  return { store: deps.store, cache: deps.cache, provider: deps.provider, startArtwork: deps.startArtwork, call };
 }
 
 /** Every cover route, for the gate tests below. */
@@ -336,7 +345,7 @@ describe('the audiobook cover routes (#410)', () => {
   });
 
   it('removes a book\'s cover, its row and its files at once', async () => {
-    const { store, cache, call } = await mount();
+    const { store, cache, startArtwork, call } = await mount();
     const { status } = await call('DELETE', `/audiobooks/covers/${BOOK}`);
     expect(status).toBe(204);
     expect(cache.remove).toHaveBeenCalledWith({
@@ -345,6 +354,9 @@ describe('the audiobook cover routes (#410)', () => {
       type: 'cover',
     });
     expect(store.removeCover).toHaveBeenCalledWith('audiobook', BOOK);
+    // The removal starts the artwork job, so the automatic cover comes back
+    // without waiting the job's six-hour schedule (#826 review).
+    expect(startArtwork).toHaveBeenCalledOnce();
   });
 
   it('picks an author\'s image by the ASIN the result carries', async () => {
@@ -386,7 +398,7 @@ describe('the audiobook cover routes (#410)', () => {
   });
 
   it('uploads and removes an author\'s image', async () => {
-    const { store, cache, call } = await mount();
+    const { store, cache, startArtwork, call } = await mount();
     expect(
       (
         await call('POST', `/audiobooks/authors/${AUTHOR}/cover/upload`, {
@@ -407,6 +419,8 @@ describe('the audiobook cover routes (#410)', () => {
       type: 'cover',
     });
     expect(store.removeCover).toHaveBeenCalledWith('audiobookAuthor', AUTHOR);
+    // The author's removal starts the job too (#826 review).
+    expect(startArtwork).toHaveBeenCalledOnce();
   });
 
   // The signed-out side (401) is pinned for every route by app.access.test.ts.
@@ -453,6 +467,7 @@ describe('the audiobook cover routes (#410)', () => {
           getAuthor: vi.fn(async () => ({ imageUrl: AUTHOR_URL }) as never),
         },
         settings: { get: vi.fn(async () => DEFAULT_AUDIOBOOK_SETTINGS) },
+        startArtwork: vi.fn(async () => {}),
         now: () => AT,
       }),
     );
