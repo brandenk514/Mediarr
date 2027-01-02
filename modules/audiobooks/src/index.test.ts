@@ -259,8 +259,8 @@ describe('GET /books (issue #411)', () => {
 
   it('asks who is listening only for lists by progress (#417)', async () => {
     const store = fakeLibraryStore();
-    const someone = { userId: 'anna', playedFromPercent: null };
-    const listener = vi.fn(async () => someone);
+    const someone = { userId: 'anna' };
+    const listener = vi.fn(() => someone);
     const url = await mount(
       createAudiobooksModule({ libraryStore: store, listener }).createRouter(stubCtx),
     );

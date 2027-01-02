@@ -196,15 +196,8 @@ export interface ProgressStore {
   ): Promise<Map<string, LookedUp>>;
   /** By id, without the series that have no file. */
   overviews(userId: string, seriesIds: readonly string[]): Promise<Map<string, SeriesOverview>>;
-  /**
-   * The latest first; a title that has no file is left out. From
-   * `audiobooksPlayedFrom` percent on, an audiobook is played, and left out too.
-   */
-  toContinue(
-    userId: string,
-    types: ReadonlySet<ContinueEntry['title']['type']>,
-    audiobooksPlayedFrom: number | null,
-  ): Promise<ContinueEntry[]>;
+  /** The latest first; a title that has no file is left out. */
+  toContinue(userId: string, types: ReadonlySet<ContinueEntry['title']['type']>): Promise<ContinueEntry[]>;
   /** The ids of the titles the user is not interested in. */
   notInterested(userId: string): Promise<Set<string>>;
 }
@@ -217,6 +210,7 @@ const STATE = {
   durationMs: titleProgress.durationMs,
   place: titleProgress.place,
   fraction: titleProgress.fraction,
+  isEnded: titleProgress.isEnded,
   playedAt: titleProgress.playedAt,
   recordedAt: titleProgress.recordedAt,
 };
@@ -372,6 +366,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
             durationMs: sql`excluded.duration_ms`,
             place: sql`excluded.place`,
             fraction: sql`excluded.fraction`,
+            isEnded: sql`excluded.is_ended`,
             playedAt: sql`excluded.played_at`,
             recordedAt: sql`excluded.recorded_at`,
           },
@@ -812,10 +807,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
     }));
   }
 
-  async function startedAudiobooks(
-    userId: string,
-    playedFrom: number | null,
-  ): Promise<ContinueEntry[]> {
+  async function startedAudiobooks(userId: string): Promise<ContinueEntry[]> {
     const rows = await db
       .select({ id: audiobooks.id, state: STATE })
       .from(titleProgress)
@@ -823,7 +815,7 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
       .where(
         and(
           eq(titleProgress.userId, userId),
-          isListeningTo(playedFrom),
+          isListeningTo(),
           audiobookHasFile(),
           notExists(
             db
@@ -1078,12 +1070,12 @@ export function createProgressStore(db: MediarrDb): ProgressStore {
 
     overviews,
 
-    async toContinue(userId, types, audiobooksPlayedFrom) {
+    async toContinue(userId, types) {
       const entries = await Promise.all([
         types.has('series') ? seriesToContinue(userId) : [],
         types.has('movie') ? startedMovies(userId) : [],
         types.has('book') ? startedBooks(userId) : [],
-        types.has('audiobook') ? startedAudiobooks(userId, audiobooksPlayedFrom) : [],
+        types.has('audiobook') ? startedAudiobooks(userId) : [],
       ]);
       return entries.flat().sort(latestFirst);
     },

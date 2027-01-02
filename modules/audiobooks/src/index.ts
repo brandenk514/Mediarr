@@ -121,7 +121,7 @@ export interface AudiobooksModuleOptions {
   /** Test seam: use this store instead of querying ctx.db (issue #411). */
   libraryStore?: AudiobookLibraryStore;
   /** Who is signed in, for lists by progress (#417); null when nobody is. */
-  listener?: (req: Request) => Promise<AudiobookListener | null>;
+  listener?: (req: Request) => AudiobookListener | null;
 }
 
 // Library-row ids are uuids — the same guard the books module puts on its
@@ -173,7 +173,7 @@ export function createAudiobooksModule(options: AudiobooksModuleOptions = {}): M
         const query = parsed.data;
         let listener: AudiobookListener | undefined;
         if (query.progress !== undefined || /^(progress|listened)\./.test(query.sort ?? '')) {
-          listener = (await options.listener?.(req)) ?? undefined;
+          listener = options.listener?.(req) ?? undefined;
           if (listener === undefined) {
             res.status(401).json(ERROR_RESPONSE.parse({ error: 'unauthenticated' }));
             return;

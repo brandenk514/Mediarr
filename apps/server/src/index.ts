@@ -44,7 +44,6 @@ import { audiobookScanUnit, createAudiobooksModule } from '@mediarr/module-audio
 import { createDiscoverModule, createWorkCatalogs } from '@mediarr/module-discover';
 import type { ModuleContext } from '@mediarr/module-api';
 import { createTmdbTransport } from '@mediarr/tmdb';
-import { createAudiobookSettingsStore } from './audiobooks-scan/settings.js';
 import { ConfigValidationError, loadConfig } from './config.js';
 import { createApiTrafficMetrics } from './lib/api-traffic.js';
 import { createLogger } from './lib/logger.js';
@@ -962,14 +961,9 @@ async function main(): Promise<void> {
   // The audiobooks module's read surface (#411): the library browse,
   // search and filter API. The scan and the provider wiring (#404/#407)
   // run from the server's setup, not from the module.
-  const audiobookSettings = createAudiobookSettingsStore(db);
   registry.register(
     createAudiobooksModule({
-      listener: async ({ session }) => {
-        if (session === undefined) return null;
-        const { playedFromPercent } = await audiobookSettings.get();
-        return { userId: session.userId, playedFromPercent };
-      },
+      listener: ({ session }) => (session === undefined ? null : { userId: session.userId }),
     }),
   );
   const discoverSettings = createDiscoverSettingsStore(db);

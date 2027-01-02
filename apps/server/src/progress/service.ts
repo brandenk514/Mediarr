@@ -67,6 +67,8 @@ const STORED_CHANGE = z.discriminatedUnion('kind', [
             durationMs: z.number().nullable(),
             place: z.string().nullable(),
             fraction: z.number().nullable(),
+            // Not in a change from before an upgrade.
+            isEnded: z.boolean().default(false),
             playedAt: DATE.nullable(),
             recordedAt: DATE,
           })
@@ -361,8 +363,7 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       const shown = await shownModules(session);
       // eslint-disable-next-line security/detect-object-injection -- one of our own type names
       const types = new Set(wanted.filter((type) => shown.has(MODULES[type])));
-      const playedFrom = types.has('audiobook') ? await deps.audiobookPlayedFrom() : null;
-      const entries = (await store.toContinue(session.userId, types, playedFrom)).slice(0, limit);
+      const entries = (await store.toContinue(session.userId, types)).slice(0, limit);
       const byId = await tiles(entries);
       return {
         items: entries.flatMap(({ title, episode, state, canPlay }) => {

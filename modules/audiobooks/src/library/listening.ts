@@ -1,4 +1,4 @@
-import { sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@mediarr/db';
 
 /**
@@ -11,20 +11,17 @@ const { audiobooks, titleProgress } = schema;
 /** Whose progress a list is about. */
 export interface AudiobookListener {
   userId: string;
-  /** From which percentage on a book counts as played, if an admin chose one. */
-  playedFromPercent: number | null;
 }
 
 /**
  * Whether a row of `title_progress` is of a book that its user is in the middle
  * of. One that a percentage has ended keeps its position, and is not; one that
- * was played and then started again is.
+ * was played and then started again is. The row says which of the two it is:
+ * the percentage can have changed since, and the length in the row can be that
+ * of one file, as a player told it.
  */
-export function isListeningTo(playedFromPercent: number | null): SQL<boolean> {
-  const { positionMs, durationMs, playedAt } = titleProgress;
-  const from = (playedFromPercent ?? 100) / 100;
-  return sql<boolean>`(${positionMs} is not null and (${playedAt} is null
-    or coalesce(${positionMs}::float8 / nullif(${durationMs}, 0) < ${from}::float8, true)))`;
+export function isListeningTo(): SQL {
+  return and(isNotNull(titleProgress.positionMs), eq(titleProgress.isEnded, false))!;
 }
 
 /** `value` of the listener's row of each book; null without one. */
@@ -35,7 +32,7 @@ function ofListener<T>({ userId }: AudiobookListener, value: SQL<T>): SQL<T | nu
 
 /** Each book has exactly one: 'notStarted', 'inProgress' or 'played'. */
 export function audiobookProgress(listener: AudiobookListener): SQL<string> {
-  const state = sql<string>`case when ${isListeningTo(listener.playedFromPercent)} then 'inProgress'
+  const state = sql<string>`case when ${isListeningTo()} then 'inProgress'
     when ${titleProgress.playedAt} is not null then 'played' end`;
   return sql<string>`coalesce(${ofListener(listener, state)}, 'notStarted')`;
 }

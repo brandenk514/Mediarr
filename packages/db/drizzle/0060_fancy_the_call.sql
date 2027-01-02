@@ -1,0 +1,1 @@
+ALTER TABLE "title_progress" ADD COLUMN "is_ended" boolean DEFAULT false NOT NULL;

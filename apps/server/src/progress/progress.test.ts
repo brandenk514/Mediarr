@@ -70,7 +70,7 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       ...{ epoch: '0', createdAt: '' },
     }));
     const audiobooks = createAudiobooksModule({
-      listener: async ({ session }) => ({ userId: session!.userId, playedFromPercent: playedFrom }),
+      listener: ({ session }) => ({ userId: session!.userId }),
     });
     const log = () => undefined;
     app.use(
@@ -1123,14 +1123,60 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       expect(await toContinue(anna)).toEqual([]);
     });
 
+    /** The titles on the page of the list, and how many there are on all pages. */
+    const list = async (user: string, query: string) => {
+      const { status, body } = await call<AudiobookListResponse>(
+        ...([user, 'GET', `/audiobook-list/books?${query}`] as const),
+      );
+      expect(status).toBe(200);
+      return [body.books.map(({ title }) => title), body.total];
+    };
+
+    it('stays played or in progress when the percentage changes', async () => {
+      const ended = await addAudiobook('Ended');
+      const again = await addAudiobook('Again');
+      const now = async () => [
+        (await list(anna, 'progress=played'))[0],
+        (await list(anna, 'progress=inProgress'))[0],
+        await toContinue(anna),
+      ];
+      playedFrom = 80;
+      await listen(anna, ended, HOUR * 0.86, { recordedAt: ago(20) });
+      await mark(anna, { type: 'audiobook', id: again }, true, { recordedAt: ago(30) });
+      await listen(anna, again, HOUR * 0.6, { recordedAt: ago(10) });
+      const before = [['Ended'], ['Again'], ['Again']];
+      expect(await now()).toEqual(before);
+      for (playedFrom of [95, null, 50]) expect(await now()).toEqual(before);
+
+      // Undo puts back that it had ended, too.
+      await undo(anna, await mark(anna, { type: 'audiobook', id: ended }, false));
+      expect(await now()).toEqual(before);
+
+      // From the next position on, the new one counts.
+      await listen(anna, again, HOUR * 0.61, { recordedAt: ago(5) });
+      expect(await now()).toEqual([['Again', 'Ended'], [], []]);
+      playedFrom = 95;
+      await listen(anna, ended, HOUR * 0.87);
+      expect(await now()).toEqual([['Again'], ['Ended'], ['Ended']]);
+    });
+
+    it('is in progress when it is played again and its length is unknown', async () => {
+      const book = await addAudiobook('Unread', null);
+      await mark(anna, { type: 'audiobook', id: book }, true, { recordedAt: ago(30) });
+      // Near the end of its first file, and then right at it.
+      for (const [percent, positionMs, seconds] of [
+        [80, 50_000, 20],
+        [null, 60_000, 10],
+      ] as const) {
+        playedFrom = percent;
+        await listen(anna, book, positionMs, { durationMs: 60_000, recordedAt: ago(seconds) });
+        expect(await list(anna, 'progress=inProgress')).toEqual([['Unread'], 1]);
+        expect(await list(anna, 'progress=played')).toEqual([[], 0]);
+        expect(await toContinue(anna)).toEqual(['Unread']);
+      }
+    });
+
     it('is found by how far its user is, and sorted by it', async () => {
-      const list = async (user: string, query: string) => {
-        const { status, body } = await call<AudiobookListResponse>(
-          ...([user, 'GET', `/audiobook-list/books?${query}`] as const),
-        );
-        expect(status).toBe(200);
-        return [body.books.map(({ title }) => title), body.total];
-      };
       const book: Record<string, string> = {};
       for (const title of ['Again', 'Done', 'Half', 'New', 'Reset', 'Third', 'Unknown']) {
         // eslint-disable-next-line security/detect-object-injection -- a name from the list above

@@ -312,7 +312,9 @@ to be of another one and deletes the old title, the progress moves to the new on
   page. Audiobooks have a rule of their own, below. When a file holds several episodes, all of them count as played.
 - **Audiobooks** are played when 10 seconds or less are left, as in audiobookshelf.
   With `playedFromPercent` in `/api/v1/audiobooks/settings` they are also played from
-  that percentage on, but keep their position until those last 10 seconds. Positions are
+  that percentage on, but keep their position until those last 10 seconds. Another
+  percentage counts from the next position on: what was played stays played, and who
+  is in the middle of a book stays there. Positions are
   in the whole book, whose length is the one that Mediarr read from its files, whatever
   the player says. While Mediarr does not know it, because a file is new or cannot be
   read, a book becomes played by hand only, and the length from the player is just for
