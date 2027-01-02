@@ -8,7 +8,9 @@ import {
   toAudiobookChapterDto,
   toAudiobookDto,
   toAudiobookFileDto,
+  toAudiobookListDto,
   toAudiobookNarratorDto,
+  toAudiobookSeriesCreditDto,
   toAudiobookSeriesDto,
   type AudiobookChapterRow,
   type AudiobookFileRow,
@@ -115,6 +117,45 @@ describe('toAudiobookDto (issue #411)', () => {
 
   it('reports a book that was never missing with a null missingSince', () => {
     expect(toAudiobookDto(bookRow()).missingSince).toBeNull();
+  });
+});
+
+describe('toAudiobookListDto and toAudiobookSeriesCreditDto (issue #411 review)', () => {
+  it('answers a list book without its folder path and with the page credits', () => {
+    const list = toAudiobookListDto(bookRow(), {
+      authors: [{ id: 'author-1', name: 'J.R.R. Tolkien' }],
+      series: [{ id: 'series-1', name: 'Middle-earth', sequence: '2' }],
+    });
+
+    // The acceptance point: list answers never carry the folder path — the
+    // key is not there at all, not a null in it.
+    expect(list).not.toHaveProperty('path');
+    expect(list.authors).toEqual([{ id: 'author-1', name: 'J.R.R. Tolkien' }]);
+    expect(list.series).toEqual([{ id: 'series-1', name: 'Middle-earth', sequence: '2' }]);
+    // The rest of the book passes through untouched.
+    expect(list.title).toBe('The Hobbit');
+    expect(list.createdAt).toBe('2026-12-15T00:00:00.000Z');
+  });
+
+  it('answers the series a book belongs to with the sequence it holds', () => {
+    expect(
+      toAudiobookSeriesCreditDto({
+        id: 'series-1',
+        name: 'Middle-earth',
+        sortName: null,
+        createdAt: new Date('2026-12-15T00:00:00.000Z'),
+        sequence: '0.5',
+      }),
+    ).toEqual({ id: 'series-1', name: 'Middle-earth', sequence: '0.5' });
+    expect(
+      toAudiobookSeriesCreditDto({
+        id: 'series-2',
+        name: 'Unnumbered',
+        sortName: null,
+        createdAt: new Date('2026-12-15T00:00:00.000Z'),
+        sequence: null,
+      }).sequence,
+    ).toBeNull();
   });
 });
 
@@ -257,12 +298,15 @@ describe('audiobooks library store — the book list SQL (#411)', () => {
     expect(sql).toContain('"audiobooks"."explicit" = $');
   });
 
-  it('filters a decade by its first year — 1990 is 1990-01-01 up to 2000-01-01', async () => {
+  it('filters a decade by the years it holds — 1990 is 1990 up to 2000 — on the year, not a built date', async () => {
     const { db, queries } = recordingDb();
     await createAudiobookLibraryStore(db).getBooks({ decade: 1990 });
 
-    expect(queries[0]?.sql).toContain('make_date($1, 1, 1)');
-    expect(queries[0]?.sql).toContain('make_date($2, 1, 1)');
+    // The compare runs on the extract, not on make_date: make_date refuses
+    // year 0, and the decade /filters answers for a year-0001 book is 0
+    // (#411 review) — every decade the filter offers must stay askable.
+    expect(queries[0]?.sql).toContain('extract(year from "audiobooks"."publish_date") >= $1');
+    expect(queries[0]?.sql).toContain('extract(year from "audiobooks"."publish_date") < $2');
     expect(queries[0]?.params).toContain(1990);
     expect(queries[0]?.params).toContain(2000);
   });
@@ -277,6 +321,18 @@ describe('audiobooks library store — the book list SQL (#411)', () => {
     );
   });
 
+  it('answers missingMetadata=false with the books something did establish (#411 review)', async () => {
+    const { db, queries } = recordingDb();
+    await createAudiobookLibraryStore(db).getBooks({ missingMetadata: false });
+
+    const sql = queries[0]?.sql ?? '';
+    // The complement of the four-facts rule: not all four null — a book
+    // with an ASIN, a description, a publisher or a language answers.
+    expect(sql).toContain('not ((');
+    expect(sql).toContain('"audiobooks"."asin" is null and "audiobooks"."description" is null');
+    expect(sql).toContain('"audiobooks"."publisher" is null and "audiobooks"."language" is null))');
+  });
+
   it('filters missing-files books by the has-file rule (#638/#639) negated', async () => {
     const { db, queries } = recordingDb();
     await createAudiobookLibraryStore(db).getBooks({ missingFiles: true });
@@ -285,6 +341,18 @@ describe('audiobooks library store — the book list SQL (#411)', () => {
     expect(sql).toContain('not (exists');
     expect(sql).toContain("af.role = 'audio'");
     expect(sql).toContain('lf.gone_at is null');
+  });
+
+  it('answers missingFiles=false with the books that have their files (#411 review)', async () => {
+    const { db, queries } = recordingDb();
+    await createAudiobookLibraryStore(db).getBooks({ missingFiles: false });
+
+    const sql = queries[0]?.sql ?? '';
+    // The has-file rule itself, not negated — the rule that is.
+    expect(sql).toContain('exists');
+    expect(sql).toContain("af.role = 'audio'");
+    expect(sql).toContain('lf.gone_at is null');
+    expect(sql).not.toContain('not (exists');
   });
 
   it('filters by the entities through their link tables', async () => {
@@ -305,13 +373,23 @@ describe('audiobooks library store — the book list SQL (#411)', () => {
 });
 
 describe('audiobooks library store — the sorts (#411)', () => {
-  it('orders titles without their leading article when asked', async () => {
+  it('orders titles without their leading article when asked — "The", "A" and "An" (#411 review)', async () => {
     const { db, queries } = recordingDb();
     await createAudiobookLibraryStore(db).getBooks({ sort: 'title.desc', ignoreArticles: true });
 
     expect(queries[0]?.sql).toContain(
-      `regexp_replace("audiobooks"."title", '^(The|A) ', '', 'i') desc`,
+      `regexp_replace("audiobooks"."title", '^(The|A|An) ', '', 'i') desc`,
     );
+  });
+
+  it('leaves gone files out of the size sort (#411 review)', async () => {
+    const { db, queries } = recordingDb();
+    await createAudiobookLibraryStore(db).getBooks({ sort: 'size.desc' });
+
+    // A file the scanner marked gone is no file (#639): its size must not
+    // sort a book that has nothing on disk above one that does.
+    expect(queries[0]?.sql).toContain('sum(stored.size)');
+    expect(queries[0]?.sql).toContain('stored.gone_at is null');
   });
 
   it('shuffles randomly by a hash of the id, so the order stays the same while paging', async () => {
@@ -346,6 +424,65 @@ describe('audiobooks library store — the sorts (#411)', () => {
 
     expect(queries[0]?.sql).toContain('order by link.position nulls last');
     expect(queries[0]?.sql).toContain('coalesce(credit.sort_name, credit.name)');
+  });
+});
+
+describe('audiobooks library store — the page credits (#411 review)', () => {
+  // The book row in BOOK_COLUMNS order, answered to the page query only.
+  const BOOK_ROW = [
+    'book-1',
+    'The Hobbit',
+    null,
+    null,
+    null,
+    '1937-01-01',
+    'year',
+    'en',
+    null,
+    null,
+    false,
+    false,
+    [],
+    [],
+    null,
+    null,
+    true,
+    null,
+    [],
+    '2026-12-15 00:00:00+00',
+  ];
+
+  it('reads the authors and the series of a page in one query each', async () => {
+    const { db, queries } = answeringDb([[/from "audiobooks" where/, [BOOK_ROW]]]);
+    // A search text: the page query then carries a where clause, the shape
+    // the driver answers, and the page comes back with one book.
+    const books = await createAudiobookLibraryStore(db).getBooks({ q: 'hobbit' });
+
+    // The page, then the two credit reads — one per page, not per book,
+    // which the last acceptance point rules out.
+    expect(queries).toHaveLength(3);
+    expect(books).toHaveLength(1);
+    expect(books[0]?.authors).toEqual([]);
+    expect(books[0]?.series).toEqual([]);
+    // The acceptance point: no folder path in a list answer.
+    expect(books[0]).not.toHaveProperty('path');
+    const sqls = queries.map((query) => query.sql);
+    // The authors come in credit order — the link's position, then the
+    // name — the way the book detail's do.
+    expect(sqls.some((sql) => /"audiobook_book_authors"."position" asc/.test(sql))).toBe(true);
+    // Both credit reads are bounded by the page's book ids.
+    expect(sqls.some((sql) => sql.includes('"audiobook_book_authors"."book_id" in '))).toBe(true);
+    expect(sqls.some((sql) => sql.includes('"audiobook_book_series"."book_id" in '))).toBe(true);
+    // The series credit carries the sequence the book holds in it (#411
+    // review — the tiles show "Book 2").
+    expect(sqls.some((sql) => sql.includes('"audiobook_book_series"."sequence"'))).toBe(true);
+  });
+
+  it('answers a page with no books without a credit read', async () => {
+    const { db, queries } = recordingDb();
+    const books = await createAudiobookLibraryStore(db).getBooks({});
+    expect(books).toEqual([]);
+    expect(queries).toHaveLength(1);
   });
 });
 
@@ -425,6 +562,9 @@ describe('audiobooks library store — the book detail (#411)', () => {
     // then the id (#404's position rule).
     expect(sqls.some((sql) => /"audiobook_book_authors"."position" asc/.test(sql))).toBe(true);
     expect(sqls.some((sql) => /"audiobook_book_narrators"."position" asc/.test(sql))).toBe(true);
+    // The series come with the sequence the book holds in each (#411
+    // review): the detail answers "Book 2", not just the series name.
+    expect(sqls.some((sql) => sql.includes('"audiobook_book_series"."sequence"'))).toBe(true);
     // The files play first: play order, then disc, then track.
     expect(sqls.some((sql) => /"audiobook_files"."play_order" asc/.test(sql))).toBe(true);
     // The chapters in book order.
@@ -480,6 +620,31 @@ describe('audiobooks library store — the name lists (#411)', () => {
     expect(queries[0]?.sql).toContain('order by "audiobook_authors"."name" asc, "audiobook_authors"."id" asc');
   });
 
+  it('keeps names without a book out of the three lists, their totals and their search (#411 review)', async () => {
+    // An edit that changes a book's author leaves the old author row behind;
+    // the lists answer what the library holds, not every name it saw.
+    const { db, queries } = recordingDb();
+    const store = createAudiobookLibraryStore(db);
+    await store.getAuthors({ q: 'solo' });
+    await store.getAuthorCount('solo');
+    await store.getNarrators({});
+    await store.getNarratorCount();
+    await store.getSeries({});
+    await store.getSeriesCount();
+
+    expect(queries).toHaveLength(6);
+    const authorSql = queries[0]?.sql ?? '';
+    expect(authorSql).toContain('exists');
+    expect(authorSql).toContain('"audiobook_book_authors"."author_id" = "audiobook_authors"."id"');
+    expect(queries[1]?.sql).toContain('"audiobook_book_authors"."author_id" = "audiobook_authors"."id"');
+    const narratorSql = queries[2]?.sql ?? '';
+    expect(narratorSql).toContain('"audiobook_book_narrators"."narrator_id" = "audiobook_narrators"."id"');
+    expect(queries[3]?.sql).toContain('"audiobook_book_narrators"."narrator_id" = "audiobook_narrators"."id"');
+    const seriesSql = queries[4]?.sql ?? '';
+    expect(seriesSql).toContain('"audiobook_book_series"."series_id" = "audiobook_series"."id"');
+    expect(queries[5]?.sql).toContain('"audiobook_book_series"."series_id" = "audiobook_series"."id"');
+  });
+
   it('answers an absent author with null after the lookup', async () => {
     const { db, queries } = recordingDb();
     const detail = await createAudiobookLibraryStore(db).getAuthorWithBooks(
@@ -529,13 +694,18 @@ describe('audiobooks library store — the name lists (#411)', () => {
 
     expect(detail?.author.name).toBe('J.R.R. Tolkien');
     expect(detail?.books.map((item) => item.title)).toEqual(['The Hobbit']);
-    // The lookup, the book page, the count.
-    expect(queries).toHaveLength(3);
+    // The lookup, the book page, the count, and the page's two credit reads
+    // — the books of an entity carry their credits like every list (#411
+    // review), and no folder path.
+    expect(queries).toHaveLength(5);
     expect(queries[1]?.sql).toContain('inner join "audiobook_book_authors"');
     // The page filters the link by its ENTITY column; by the book_id it
     // would match no author's books at all.
     expect(queries[1]?.sql).toContain('where "audiobook_book_authors"."author_id" = $1');
     expect(queries[1]?.sql).toContain('order by "audiobooks"."title" asc, "audiobooks"."id" asc');
+    expect(queries[3]?.sql).toContain('"audiobook_book_authors"."book_id" in ');
+    expect(queries[4]?.sql).toContain('"audiobook_book_series"."book_id" in ');
+    expect(detail?.books[0]).not.toHaveProperty('path');
   });
 
   it('answers a found narrator through the narrator link', async () => {
@@ -547,6 +717,8 @@ describe('audiobooks library store — the name lists (#411)', () => {
     );
 
     expect(detail?.narrator.name).toBe('Andy Serkis');
+    // The lookup, the book page, the count — the page answers no books, so
+    // no credit read runs for it (#411 review).
     expect(queries).toHaveLength(3);
     expect(queries[1]?.sql).toContain('inner join "audiobook_book_narrators"');
     expect(queries[1]?.sql).toContain('where "audiobook_book_narrators"."narrator_id" = $1');

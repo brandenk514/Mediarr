@@ -3664,6 +3664,41 @@ export const AUDIOBOOK_DTO = z.object({
 export type AudiobookDto = z.infer<typeof AUDIOBOOK_DTO>;
 
 /**
+ * A credit a book carries into its lists (#411 review): the name's id and
+ * its name — what a tile prints under the title and what a link needs. The
+ * store reads the credits of a page in one query per list, so a page needs
+ * no request per book, which the last acceptance point rules out.
+ */
+export const AUDIOBOOK_CREDIT_DTO = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+export type AudiobookCreditDto = z.infer<typeof AUDIOBOOK_CREDIT_DTO>;
+
+/**
+ * A series a book belongs to, with the sequence the book holds in it
+ * (#411 review): "Book 2" is the series and this. Null when the book holds
+ * no number in the series.
+ */
+export const AUDIOBOOK_SERIES_CREDIT_DTO = AUDIOBOOK_CREDIT_DTO.extend({
+  sequence: z.string().nullable(),
+});
+export type AudiobookSeriesCreditDto = z.infer<typeof AUDIOBOOK_SERIES_CREDIT_DTO>;
+
+/**
+ * A book as the lists carry it (#411 review): the book without its folder
+ * path — the acceptance point keeps paths out of every list answer — and
+ * with the credits the tiles read: its authors in credit order, and its
+ * series with the sequence each holds, so "Book 2" needs no request of its
+ * own. The book detail carries the folder path and the full names.
+ */
+export const AUDIOBOOK_LIST_BOOK_DTO = AUDIOBOOK_DTO.omit({ path: true }).extend({
+  authors: z.array(AUDIOBOOK_CREDIT_DTO),
+  series: z.array(AUDIOBOOK_SERIES_CREDIT_DTO),
+});
+export type AudiobookListBookDto = z.infer<typeof AUDIOBOOK_LIST_BOOK_DTO>;
+
+/**
  * Browse, search and filter of the audiobook library (#411): the shared
  * search and paging parameters (#395) plus the filters and sorts of the
  * library page, and the answers those reads give. Filters and paging run in
@@ -3673,6 +3708,22 @@ export type AudiobookDto = z.infer<typeof AUDIOBOOK_DTO>;
 
 /** A boolean as it comes in a query: only 'true' and 'false' count. */
 const AUDIOBOOK_BOOLEAN = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+/**
+ * A filter value the list query takes (#411 review): trimmed, within the
+ * edit's bound for the field — a value /filters answers must be one /books
+ * accepts — and without the NUL the Postgres text type rejects, which fails
+ * the query rather than matching nothing: a 400 at the gate, the way `q`
+ * refuses one (the edit's rule, #408 review).
+ */
+function filterText(maxLength: number) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(maxLength)
+    .refine((value) => !value.includes('\u0000'));
+}
 
 /**
  * The sorts of the library page (#411): the field, then the direction — the
@@ -3710,12 +3761,20 @@ export const AUDIOBOOK_LIST_QUERY = LIST_QUERY.extend({
   seriesId: z.string().uuid().optional(),
   /** A book in this root folder; the root folder of its files decides. */
   rootFolderId: z.string().uuid().optional(),
-  genre: z.string().trim().min(1).max(200).optional(),
-  tag: z.string().trim().min(1).max(200).optional(),
-  language: z.string().trim().min(1).max(64).optional(),
-  publisher: z.string().trim().min(1).max(200).optional(),
-  /** A decade as its first year: 1990 is the 1990s. */
-  decade: QUERY_COUNT.pipe(z.number().int().min(1900).max(2100)).optional(),
+  // The filter bounds are the edit's bounds (#408): a value /filters
+  // answers must be one /books accepts, and the edit is what writes the
+  // library (#411 review).
+  genre: filterText(200).optional(),
+  tag: filterText(200).optional(),
+  language: filterText(100).optional(),
+  publisher: filterText(500).optional(),
+  /**
+   * A decade as its first year: 1990 is the 1990s. The range covers every
+   * decade /filters can answer — the years a book can carry run from 0001
+   * to 9999 (#405 review refuses year 0000), so 1890 and 0 are both real
+   * answers and both must be askable (#411 review).
+   */
+  decade: QUERY_COUNT.pipe(z.number().int().min(0).max(9990)).optional(),
   abridged: AUDIOBOOK_BOOLEAN.optional(),
   explicit: AUDIOBOOK_BOOLEAN.optional(),
   /** Books nothing established anything for: no ASIN, description, publisher or language. */
@@ -3730,7 +3789,7 @@ export type AudiobookListQuery = z.infer<typeof AUDIOBOOK_LIST_QUERY>;
 
 /** One page of the book list (#411). */
 export const AUDIOBOOK_LIST_RESPONSE_DTO = z.object({
-  books: z.array(AUDIOBOOK_DTO),
+  books: z.array(AUDIOBOOK_LIST_BOOK_DTO),
   total: LIST_TOTAL,
 });
 export type AudiobookListResponse = z.infer<typeof AUDIOBOOK_LIST_RESPONSE_DTO>;
@@ -3758,14 +3817,15 @@ export type AudiobookSeriesListResponse = z.infer<typeof AUDIOBOOK_SERIES_LIST_R
 
 /**
  * One book with everything its detail shows (#411): the names it credits in
- * credit order, the series it belongs to, the files that make it up in play
- * order, and its chapters in book order.
+ * credit order, the series it belongs to with the sequence it holds in each
+ * (#411 review — the page shows "Book 2"), the files that make it up in
+ * play order, and its chapters in book order.
  */
 export const AUDIOBOOK_DETAIL_DTO = z.object({
   book: AUDIOBOOK_DTO,
   authors: z.array(AUDIOBOOK_AUTHOR_DTO),
   narrators: z.array(AUDIOBOOK_NARRATOR_DTO),
-  series: z.array(AUDIOBOOK_SERIES_DTO),
+  series: z.array(AUDIOBOOK_SERIES_CREDIT_DTO),
   files: z.array(AUDIOBOOK_FILE_DTO),
   chapters: z.array(AUDIOBOOK_CHAPTER_DTO),
 });
@@ -3774,7 +3834,7 @@ export type AudiobookDetailDto = z.infer<typeof AUDIOBOOK_DETAIL_DTO>;
 /** One author with their books (#411); the books page like the list. */
 export const AUDIOBOOK_AUTHOR_DETAIL_DTO = z.object({
   author: AUDIOBOOK_AUTHOR_DTO,
-  books: z.array(AUDIOBOOK_DTO),
+  books: z.array(AUDIOBOOK_LIST_BOOK_DTO),
   total: LIST_TOTAL,
 });
 export type AudiobookAuthorDetailDto = z.infer<typeof AUDIOBOOK_AUTHOR_DETAIL_DTO>;
@@ -3782,7 +3842,7 @@ export type AudiobookAuthorDetailDto = z.infer<typeof AUDIOBOOK_AUTHOR_DETAIL_DT
 /** One narrator with the books they read (#411); the books page like the list. */
 export const AUDIOBOOK_NARRATOR_DETAIL_DTO = z.object({
   narrator: AUDIOBOOK_NARRATOR_DTO,
-  books: z.array(AUDIOBOOK_DTO),
+  books: z.array(AUDIOBOOK_LIST_BOOK_DTO),
   total: LIST_TOTAL,
 });
 export type AudiobookNarratorDetailDto = z.infer<typeof AUDIOBOOK_NARRATOR_DETAIL_DTO>;
@@ -3790,7 +3850,7 @@ export type AudiobookNarratorDetailDto = z.infer<typeof AUDIOBOOK_NARRATOR_DETAI
 /** One series with its books (#411), in sequence order; the books page like the list. */
 export const AUDIOBOOK_SERIES_DETAIL_DTO = z.object({
   series: AUDIOBOOK_SERIES_DTO,
-  books: z.array(AUDIOBOOK_DTO),
+  books: z.array(AUDIOBOOK_LIST_BOOK_DTO),
   total: LIST_TOTAL,
 });
 export type AudiobookSeriesDetailDto = z.infer<typeof AUDIOBOOK_SERIES_DETAIL_DTO>;

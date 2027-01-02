@@ -7,7 +7,7 @@
  * by how well the title matches. The lists on the library pages search one
  * module at a time, through the module stores (#395).
  */
-import { eq, ilike, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, eq, exists, ilike, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';
 import type { LibrarySearchHit, LibrarySearchResponse } from '@mediarr/shared';
 
@@ -47,13 +47,30 @@ export function capGroup(hits: LibrarySearchHit[], limit: number): HitGroup {
   return { hits: hits.slice(0, limit), truncated: hits.length > limit };
 }
 
+/**
+ * The name rule of the audiobook search (#411 review): a name with at least
+ * one book linked to it is a hit. An edit that changes a credit leaves the
+ * old name behind, and a search hit should lead to a library that holds it
+ * — the module's name lists keep the same rule.
+ */
+function namedByBooks(
+  db: MediarrDb,
+  link: typeof schema.audiobookBookAuthors | typeof schema.audiobookBookSeries,
+  entity: SQL,
+): SQL {
+  return sql<boolean>`${exists(
+    db.select({ id: link.bookId }).from(link).where(entity),
+  )}`;
+}
+
 export function createDbLibrarySearch(db: MediarrDb): LibrarySearch {
   return {
     async search({ query, module, limit }) {
       // The default stays the four modules the MCP search_library tool
-      // answers (#217); the REST search service passes its own list
-      // (#588), which carries the audiobooks until the MCP search grows
-      // them (#430).
+      // answers (#217). The REST search service answers the same four: the
+      // audiobook kinds wait for #413 to draw their pages, so the search
+      // answers no kind it cannot route (#411 review), and the MCP search
+      // grows them with #430.
       const modules: LibrarySearchModule[] =
         module === undefined ? ['tv', 'movies', 'music', 'books'] : [module];
       const groups = await Promise.all(
@@ -235,9 +252,10 @@ async function searchModule(
     }
     case 'audiobooks': {
       // The names first — an author or a series is its own hit — then the
-      // books, which carry their first author's name as context. The
-      // authors and series answer no monitored: monitoring arrives with
-      // #416, and a false until then says so (#588's hit shape).
+      // books, which carry their first author's name as context. The names
+      // answer only with a book behind them (#411 review). The authors and
+      // series answer no monitored: monitoring arrives with #416, and a
+      // false until then says so (#588's hit shape).
       const [authors, series, books] = await Promise.all([
         db
           .select({
@@ -245,7 +263,16 @@ async function searchModule(
             title: schema.audiobookAuthors.name,
           })
           .from(schema.audiobookAuthors)
-          .where(ilike(schema.audiobookAuthors.name, pattern))
+          .where(
+            and(
+              ilike(schema.audiobookAuthors.name, pattern),
+              namedByBooks(
+                db,
+                schema.audiobookBookAuthors,
+                eq(schema.audiobookBookAuthors.authorId, schema.audiobookAuthors.id),
+              ),
+            ),
+          )
           .orderBy(matchRank(schema.audiobookAuthors.name, query), schema.audiobookAuthors.name)
           .limit(limit + 1),
         db
@@ -254,7 +281,16 @@ async function searchModule(
             title: schema.audiobookSeries.name,
           })
           .from(schema.audiobookSeries)
-          .where(ilike(schema.audiobookSeries.name, pattern))
+          .where(
+            and(
+              ilike(schema.audiobookSeries.name, pattern),
+              namedByBooks(
+                db,
+                schema.audiobookBookSeries,
+                eq(schema.audiobookBookSeries.seriesId, schema.audiobookSeries.id),
+              ),
+            ),
+          )
           .orderBy(matchRank(schema.audiobookSeries.name, query), schema.audiobookSeries.name)
           .limit(limit + 1),
         db

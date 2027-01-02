@@ -74,20 +74,32 @@ describe('search service (#588)', () => {
     expect(await find('dune')).toEqual([
       'movie:DUNE',
       'book:Dune',
-      'audiobook:Dune',
       'series:Dune: Prophecy',
       'artist:Dune Rats',
       'author:Dune Author',
-      'audiobookSeries:Dune Chronicles',
       'series:Children of Dune',
       'album:Jodorowsky’s Dune',
-      'audiobookAuthor:Frank Herbert',
+    ]);
+  });
+
+  it('keeps the audiobooks out until #413 draws their pages (#411 review)', async () => {
+    // A search hit must route to a page, and the audiobook pages do not
+    // exist yet — the service answers the four modules whose pages do, and
+    // never asks the search for an audiobook kind. The code for the kinds
+    // stays; it joins the list with the pages.
+    const { find, search } = setup(DUNE);
+    expect(await find('dune')).not.toContain('audiobook:Dune');
+    expect(search.mock.calls.map(([input]) => input.module)).toEqual([
+      'tv',
+      'movies',
+      'music',
+      'books',
     ]);
   });
 
   it('does not search hidden modules, or ones that are not installed', async () => {
     const { find, search } = setup(DUNE, {
-      hidden: ['books', 'tv', 'audiobooks'],
+      hidden: ['books', 'tv'],
       modules: MODULES.filter((mod) => mod.id !== 'music'),
     });
     expect(await find('dune')).toEqual(['movie:DUNE']);

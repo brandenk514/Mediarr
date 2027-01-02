@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, ilike, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { containsText, escapeLikePattern, onPage, schema, type MediarrDb } from '@mediarr/db';
 import {
   AUDIOBOOK_CHAPTER_SOURCE,
@@ -6,13 +6,16 @@ import {
   type AudiobookAuthorDto,
   type AudiobookChapterDto,
   type AudiobookChapterSource,
+  type AudiobookCreditDto,
   type AudiobookDetailDto,
   type AudiobookDto,
   type AudiobookFileDto,
   type AudiobookFilterValuesDto,
+  type AudiobookListBookDto,
   type AudiobookListQuery,
   type AudiobookNarratorDetailDto,
   type AudiobookNarratorDto,
+  type AudiobookSeriesCreditDto,
   type AudiobookSeriesDetailDto,
   type AudiobookSeriesDto,
   type ListQuery,
@@ -87,9 +90,11 @@ export interface AudiobookLibraryStore {
   /**
    * The book list of the library page (#411): `q` searches titles, authors,
    * narrators, series, tags and genres; the filters combine; the order ends
-   * in the book's id, so pages never overlap.
+   * in the book's id, so pages never overlap. Every book carries the
+   * credits of its page — the authors and the series with their sequences —
+   * read in one query per page, and no folder path (#411 review).
    */
-  getBooks(query: AudiobookListQuery): Promise<AudiobookDto[]>;
+  getBooks(query: AudiobookListQuery): Promise<AudiobookListBookDto[]>;
   /** How many books the query's filters and search find across all pages. */
   getBookCount(query: AudiobookListQuery): Promise<number>;
   /**
@@ -98,7 +103,12 @@ export interface AudiobookLibraryStore {
    * order; null when the book is absent.
    */
   getBook(bookId: string): Promise<AudiobookDetailDto | null>;
-  /** Every author, name order — the author list (#411). A search looks at the name. */
+  /**
+   * Every author with at least one book, name order — the author list
+   * (#411). A search looks at the name. A name no book links to is out
+   * (#411 review): an edit that changes a credit leaves the old name
+   * behind, and the lists answer what the library holds.
+   */
   getAuthors(query: ListQuery): Promise<AudiobookAuthorDto[]>;
   /** How many authors getAuthors finds across all pages. */
   getAuthorCount(q?: string): Promise<number>;
@@ -108,7 +118,7 @@ export interface AudiobookLibraryStore {
    * the list endpoint with an authorId filter is the one with the filters.
    */
   getAuthorWithBooks(authorId: string, query: ListQuery): Promise<AudiobookAuthorDetailDto | null>;
-  /** Every narrator, name order — the narrator list (#411). */
+  /** Every narrator with at least one book, name order — the narrator list (#411, the author list's rule). */
   getNarrators(query: ListQuery): Promise<AudiobookNarratorDto[]>;
   /** How many narrators getNarrators finds across all pages. */
   getNarratorCount(q?: string): Promise<number>;
@@ -117,7 +127,7 @@ export interface AudiobookLibraryStore {
     narratorId: string,
     query: ListQuery,
   ): Promise<AudiobookNarratorDetailDto | null>;
-  /** Every series, name order — the series list (#411). */
+  /** Every series with at least one book, name order — the series list (#411, the author list's rule). */
   getSeries(query: ListQuery): Promise<AudiobookSeriesDto[]>;
   /** How many series getSeries finds across all pages. */
   getSeriesCount(q?: string): Promise<number>;
@@ -132,11 +142,17 @@ export interface AudiobookLibraryStore {
    * The newest books (#411, for the Home row): "added" is when Mediarr
    * first saw the book — the scan creates the book when it first finds its
    * folder — and only books with a file (#638's rule) are in the library.
+   * The books carry their page's credits and no folder path, like getBooks.
    */
-  getRecentlyAdded(query: ListQuery): Promise<{ books: AudiobookDto[]; total: number }>;
+  getRecentlyAdded(query: ListQuery): Promise<{ books: AudiobookListBookDto[]; total: number }>;
 }
 
-export function toAudiobookDto(row: AudiobookLibraryRow): AudiobookDto {
+/**
+ * The book's fields every answer carries — the folder path aside, which the
+ * detail adds and the lists leave out (#411 review). One source, so a field
+ * added to the book lands in both answers.
+ */
+function bookFields(row: AudiobookLibraryRow): Omit<AudiobookDto, 'path'> {
   return {
     id: row.id,
     title: row.title,
@@ -153,12 +169,47 @@ export function toAudiobookDto(row: AudiobookLibraryRow): AudiobookDto {
     genres: row.genres,
     tags: row.tags,
     durationMs: row.durationMs,
-    path: row.path,
     monitored: row.monitored,
     missingSince: row.missingSince?.toISOString() ?? null,
     lockedFields: row.lockedFields,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+export function toAudiobookDto(row: AudiobookLibraryRow): AudiobookDto {
+  return { ...bookFields(row), path: row.path };
+}
+
+/** The credits a book's lists carry, folded in by toAudiobookListDto (#411 review). */
+export interface AudiobookBookCredits {
+  /** The book's authors in credit order; empty when it credits none. */
+  authors: AudiobookCreditDto[];
+  /** The book's series with the sequence each holds; empty when it belongs to none. */
+  series: AudiobookSeriesCreditDto[];
+}
+
+/**
+ * A book as a list carries it (#411 review): the book without its folder
+ * path — the acceptance point keeps paths out of every list answer — with
+ * the page's credits folded in. The book detail keeps the path and answers
+ * the full names (toAudiobookDto).
+ */
+export function toAudiobookListDto(
+  row: AudiobookLibraryRow,
+  credits: AudiobookBookCredits,
+): AudiobookListBookDto {
+  return { ...bookFields(row), authors: credits.authors, series: credits.series };
+}
+
+/**
+ * A series a book belongs to, with the sequence the book holds in it
+ * (#411 review): the credit shape both the book detail's series and the
+ * book lists answer.
+ */
+export function toAudiobookSeriesCreditDto(
+  row: AudiobookNameRow & { sequence: string | null },
+): AudiobookSeriesCreditDto {
+  return { id: row.id, name: row.name, sequence: row.sequence };
 }
 
 export function toAudiobookAuthorDto(row: AudiobookNameRow): AudiobookAuthorDto {
@@ -298,13 +349,23 @@ const firstAuthorName = sql<string | null>`(
 /**
  * The total size of the book's files in bytes; null when it has none, so it
  * sorts last. Only ever an ORDER BY expression, never a selected column.
+ * Gone files are out of it (#411 review, #639's rule): a file the scanner
+ * marked gone is no file, and its size would sort a book that has nothing
+ * on disk above one that does.
  */
 const totalFileSize = sql<number | null>`(
   select sum(stored.size)
   from audiobook_files file
   join library_files stored on stored.id = file.library_file_id
-  where file.book_id = ${audiobooks.id}
+  where file.book_id = ${audiobooks.id} and stored.gone_at is null
 )`;
+
+/**
+ * The book's publish year, for the decade filter (#411): null when the book
+ * has no publish date, and the compare built on it then answers null — the
+ * book is out, like every other date-less book.
+ */
+const publishYear = sql<number | null>`extract(year from ${audiobooks.publishDate})`;
 
 /**
  * The book's series sequence as a number, for the series sort (#411): only
@@ -327,6 +388,9 @@ type EntityLink =
   | typeof audiobookBookAuthors
   | typeof audiobookBookNarrators
   | typeof audiobookBookSeries;
+
+/** The credits of a book that credits no author and belongs to no series (#411 review). */
+const NO_CREDITS: AudiobookBookCredits = { authors: [], series: [] };
 
 export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStore {
   /** The search text (#411): titles, subtitles, the linked names, tags and genres. */
@@ -450,12 +514,14 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
       conditions.push(eq(audiobooks.publisher, query.publisher));
     }
     if (query.decade !== undefined) {
-      // The decade as its first year: the 1990s are 1990-01-01 up to (but
-      // not including) 2000-01-01. A book without a publish date is out.
+      // The decade as the years it holds: the 1990s are the books whose
+      // publish year is 1990 up to (but not including) 2000. A book without
+      // a publish date is out — its extract is null. The compare runs on the
+      // year, not on a constructed date: a folder can name year 0001 (#405
+      // review refuses only 0000), and the decade /filters answers for it —
+      // 0 — must stay askable, which make_date refuses to build (#411 review).
       conditions.push(
-        sql<boolean>`${audiobooks.publishDate} >= make_date(${query.decade}, 1, 1) and ${audiobooks.publishDate} < make_date(${
-          query.decade + 10
-        }, 1, 1)`,
+        sql<boolean>`${publishYear} >= ${query.decade} and ${publishYear} < ${query.decade + 10}`,
       );
     }
     if (query.abridged !== undefined) {
@@ -464,20 +530,29 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     if (query.explicit !== undefined) {
       conditions.push(eq(audiobooks.explicit, query.explicit));
     }
-    if (query.missingMetadata) {
+    if (query.missingMetadata !== undefined) {
       // Nothing established anything for the book: no match, no read and no
       // sidecar left a trace (#409 matches books by the ASIN until then).
+      const nothingEstablished = and(
+        isNull(audiobooks.asin),
+        isNull(audiobooks.description),
+        isNull(audiobooks.publisher),
+        isNull(audiobooks.language),
+      ) as SQL;
+      // false asks the complement (#411 review): the books something did
+      // establish — a filter that answered everything would be no filter.
       conditions.push(
-        and(
-          isNull(audiobooks.asin),
-          isNull(audiobooks.description),
-          isNull(audiobooks.publisher),
-          isNull(audiobooks.language),
-        ) as SQL,
+        query.missingMetadata
+          ? nothingEstablished
+          : sql<boolean>`not (${nothingEstablished})`,
       );
     }
-    if (query.missingFiles) {
-      conditions.push(sql<boolean>`not (${audiobookHasFile()})`);
+    if (query.missingFiles !== undefined) {
+      // The has-file rule (#638): true asks the books it refuses, false the
+      // books it answers — the books that have their files (#411 review).
+      conditions.push(
+        query.missingFiles ? sql<boolean>`not (${audiobookHasFile()})` : audiobookHasFile(),
+      );
     }
     return conditions;
   }
@@ -502,9 +577,10 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     const dir = descending ? sql`desc` : sql`asc`;
     switch (field) {
       case 'title': {
-        // "The" and "A" lead a title to its word, not to its article (#411).
+        // "The", "A" and "An" lead a title to its word, not to its article
+        // (#411 review — "An" was missing).
         const title = query.ignoreArticles
-          ? sql`regexp_replace(${audiobooks.title}, '^(The|A) ', '', 'i')`
+          ? sql`regexp_replace(${audiobooks.title}, '^(The|A|An) ', '', 'i')`
           : audiobooks.title;
         return [sql`${title} ${dir}`, asc(audiobooks.id)];
       }
@@ -536,7 +612,7 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     entityFilter: SQL,
     query: ListQuery,
     order: SQL[],
-  ): Promise<{ books: AudiobookDto[]; total: number }> {
+  ): Promise<{ books: AudiobookListBookDto[]; total: number }> {
     const condition = and(entityFilter, bookSearch(query.q));
     const rows = await onPage(
       db
@@ -553,7 +629,11 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
       .from(audiobooks)
       .innerJoin(link, eq(link.bookId, audiobooks.id))
       .where(condition);
-    return { books: rows.map(toAudiobookDto), total: countRow?.count ?? 0 };
+    const credits = await creditsOfBooks(rows.map((row) => row.id));
+    return {
+      books: rows.map((row) => toAudiobookListDto(row, credits.get(row.id) ?? NO_CREDITS)),
+      total: countRow?.count ?? 0,
+    };
   }
 
   /** One author, narrator or series row, or null when it is absent. */
@@ -574,6 +654,71 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     return row ?? null;
   }
 
+  /**
+   * The name lists' rule (#411 review): the name has at least one book
+   * linked to it. An edit that changes a book's author leaves the old
+   * author row behind — the lists, their totals and their search answer
+   * what the library holds, not every name it ever saw, and the rows would
+   * pile up.
+   */
+  function hasLinkedBook(link: EntityLink, entity: SQL): SQL {
+    return sql<boolean>`${exists(
+      db.select({ id: link.bookId }).from(link).where(entity),
+    )}`;
+  }
+
+  /**
+   * The credits of a page of books (#411 review), by book id: the authors
+   * in credit order and the series with the sequence each holds. One query
+   * per list — the tiles show the author under the title and "Book 2" of a
+   * series without a request per book, which the last acceptance point
+   * rules out. The orders match the book detail's: positions, then names.
+   */
+  async function creditsOfBooks(
+    bookIds: string[],
+  ): Promise<Map<string, AudiobookBookCredits>> {
+    const credits = new Map<string, AudiobookBookCredits>();
+    if (bookIds.length === 0) return credits;
+    const [authorRows, seriesRows] = await Promise.all([
+      db
+        .select({
+          bookId: audiobookBookAuthors.bookId,
+          id: audiobookAuthors.id,
+          name: audiobookAuthors.name,
+        })
+        .from(audiobookBookAuthors)
+        .innerJoin(audiobookAuthors, eq(audiobookAuthors.id, audiobookBookAuthors.authorId))
+        .where(inArray(audiobookBookAuthors.bookId, bookIds))
+        .orderBy(
+          asc(audiobookBookAuthors.position),
+          asc(audiobookAuthors.name),
+          asc(audiobookAuthors.id),
+        ),
+      db
+        .select({
+          bookId: audiobookBookSeries.bookId,
+          id: audiobookSeries.id,
+          name: audiobookSeries.name,
+          sequence: audiobookBookSeries.sequence,
+        })
+        .from(audiobookBookSeries)
+        .innerJoin(audiobookSeries, eq(audiobookSeries.id, audiobookBookSeries.seriesId))
+        .where(inArray(audiobookBookSeries.bookId, bookIds))
+        .orderBy(asc(audiobookSeries.name), asc(audiobookSeries.id)),
+    ]);
+    for (const row of authorRows) {
+      const entry = credits.get(row.bookId) ?? { authors: [], series: [] };
+      entry.authors.push({ id: row.id, name: row.name });
+      credits.set(row.bookId, entry);
+    }
+    for (const row of seriesRows) {
+      const entry = credits.get(row.bookId) ?? { authors: [], series: [] };
+      entry.series.push({ id: row.id, name: row.name, sequence: row.sequence });
+      credits.set(row.bookId, entry);
+    }
+    return credits;
+  }
+
   return {
     async getBooks(query) {
       const rows = await onPage(
@@ -585,7 +730,8 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
           .$dynamic(),
         query,
       );
-      return rows.map(toAudiobookDto);
+      const credits = await creditsOfBooks(rows.map((row) => row.id));
+      return rows.map((row) => toAudiobookListDto(row, credits.get(row.id) ?? NO_CREDITS));
     },
 
     async getBookCount(query) {
@@ -622,8 +768,10 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
             asc(audiobookNarrators.name),
             asc(audiobookNarrators.id),
           ),
+        // The series with the sequence the book holds in each (#411 review):
+        // the detail answers "Book 2", not just the series name.
         db
-          .select(SERIES_COLUMNS)
+          .select({ ...SERIES_COLUMNS, sequence: audiobookBookSeries.sequence })
           .from(audiobookBookSeries)
           .innerJoin(audiobookSeries, eq(audiobookSeries.id, audiobookBookSeries.seriesId))
           .where(eq(audiobookBookSeries.bookId, bookId))
@@ -666,7 +814,7 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         book: toAudiobookDto(row),
         authors: authors.map(toAudiobookAuthorDto),
         narrators: narrators.map(toAudiobookNarratorDto),
-        series: series.map(toAudiobookSeriesDto),
+        series: series.map(toAudiobookSeriesCreditDto),
         files: files.map(toAudiobookFileDto),
         chapters: chapters.map(toAudiobookChapterDto),
       };
@@ -674,12 +822,21 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
 
     async getAuthors(query) {
       // Name order matches the books grid (#46); the web UI owns any
-      // further display ordering.
+      // further display ordering. The has-book rule (#411 review) keeps the
+      // names an edit left behind out of the list.
       const rows = await onPage(
         db
           .select(AUTHOR_COLUMNS)
           .from(audiobookAuthors)
-          .where(containsText(query.q, audiobookAuthors.name))
+          .where(
+            and(
+              containsText(query.q, audiobookAuthors.name),
+              hasLinkedBook(
+                audiobookBookAuthors,
+                eq(audiobookBookAuthors.authorId, audiobookAuthors.id),
+              ),
+            ),
+          )
           .orderBy(asc(audiobookAuthors.name), asc(audiobookAuthors.id))
           .$dynamic(),
         query,
@@ -688,7 +845,16 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     },
 
     async getAuthorCount(q) {
-      return db.$count(audiobookAuthors, containsText(q, audiobookAuthors.name));
+      return db.$count(
+        audiobookAuthors,
+        and(
+          containsText(q, audiobookAuthors.name),
+          hasLinkedBook(
+            audiobookBookAuthors,
+            eq(audiobookBookAuthors.authorId, audiobookAuthors.id),
+          ),
+        ),
+      );
     },
 
     async getAuthorWithBooks(authorId, query) {
@@ -708,7 +874,15 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         db
           .select(NARRATOR_COLUMNS)
           .from(audiobookNarrators)
-          .where(containsText(query.q, audiobookNarrators.name))
+          .where(
+            and(
+              containsText(query.q, audiobookNarrators.name),
+              hasLinkedBook(
+                audiobookBookNarrators,
+                eq(audiobookBookNarrators.narratorId, audiobookNarrators.id),
+              ),
+            ),
+          )
           .orderBy(asc(audiobookNarrators.name), asc(audiobookNarrators.id))
           .$dynamic(),
         query,
@@ -717,7 +891,16 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     },
 
     async getNarratorCount(q) {
-      return db.$count(audiobookNarrators, containsText(q, audiobookNarrators.name));
+      return db.$count(
+        audiobookNarrators,
+        and(
+          containsText(q, audiobookNarrators.name),
+          hasLinkedBook(
+            audiobookBookNarrators,
+            eq(audiobookBookNarrators.narratorId, audiobookNarrators.id),
+          ),
+        ),
+      );
     },
 
     async getNarratorWithBooks(narratorId, query) {
@@ -737,7 +920,15 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         db
           .select(SERIES_COLUMNS)
           .from(audiobookSeries)
-          .where(containsText(query.q, audiobookSeries.name))
+          .where(
+            and(
+              containsText(query.q, audiobookSeries.name),
+              hasLinkedBook(
+                audiobookBookSeries,
+                eq(audiobookBookSeries.seriesId, audiobookSeries.id),
+              ),
+            ),
+          )
           .orderBy(asc(audiobookSeries.name), asc(audiobookSeries.id))
           .$dynamic(),
         query,
@@ -746,7 +937,16 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
     },
 
     async getSeriesCount(q) {
-      return db.$count(audiobookSeries, containsText(q, audiobookSeries.name));
+      return db.$count(
+        audiobookSeries,
+        and(
+          containsText(q, audiobookSeries.name),
+          hasLinkedBook(
+            audiobookBookSeries,
+            eq(audiobookBookSeries.seriesId, audiobookSeries.id),
+          ),
+        ),
+      );
     },
 
     async getSeriesWithBooks(seriesId, query) {
@@ -821,7 +1021,11 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         query.limit === undefined && query.offset === undefined
           ? rows.length
           : await db.$count(audiobooks, hasFile);
-      return { books: rows.map(toAudiobookDto), total };
+      const credits = await creditsOfBooks(rows.map((row) => row.id));
+      return {
+        books: rows.map((row) => toAudiobookListDto(row, credits.get(row.id) ?? NO_CREDITS)),
+        total,
+      };
     },
   };
 }

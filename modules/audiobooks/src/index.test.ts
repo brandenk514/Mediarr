@@ -10,7 +10,9 @@ import type {
   AudiobookDetailDto,
   AudiobookDto,
   AudiobookFileDto,
+  AudiobookListBookDto,
   AudiobookNarratorDto,
+  AudiobookSeriesCreditDto,
   AudiobookSeriesDto,
 } from '@mediarr/shared';
 import type { AudiobookLibraryStore } from './library/store.js';
@@ -56,6 +58,26 @@ function bookDto(overrides: Partial<AudiobookDto> = {}): AudiobookDto {
     createdAt: '2026-12-15T00:00:00.000Z',
     ...overrides,
   };
+}
+
+/**
+ * A book as a list carries it (#411 review): no folder path — the
+ * acceptance point keeps paths out of every list answer — and the credits
+ * the tiles read.
+ */
+function bookListDto(overrides: Partial<AudiobookListBookDto> = {}): AudiobookListBookDto {
+  // The detail's book minus its folder path: the lists answer no path at
+  // all, not a null in one (#411 review).
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the destructuring drops the path the list leaves out
+  const { path: _path, ...book } = bookDto();
+  return { ...book, authors: [], series: [], ...overrides };
+}
+
+/** A series a book belongs to, with the sequence it holds (#411 review). */
+function seriesCreditDto(
+  overrides: Partial<AudiobookSeriesCreditDto> = {},
+): AudiobookSeriesCreditDto {
+  return { id: SERIES_ID, name: 'Middle-earth', sequence: '2', ...overrides };
 }
 
 function authorDto(overrides: Partial<AudiobookAuthorDto> = {}): AudiobookAuthorDto {
@@ -180,22 +202,25 @@ describe('audiobooks module wiring', () => {
 });
 
 describe('GET /books (issue #411)', () => {
-  it('answers with the book list and its total', async () => {
-    const store = fakeLibraryStore({ getBooks: vi.fn(async () => [bookDto()]) });
+  it('answers with the book list and its total — no folder path, with the credits (#411 review)', async () => {
+    const store = fakeLibraryStore({ getBooks: vi.fn(async () => [bookListDto()]) });
     const url = await mount(
       createAudiobooksModule({ libraryStore: store }).createRouter(stubCtx),
     );
 
     const res = await fetch(`${url}/books`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ books: [bookDto()], total: 1 });
+    const answer = (await res.json()) as { books: AudiobookListBookDto[]; total: number };
+    expect(answer).toEqual({ books: [bookListDto()], total: 1 });
+    // The acceptance point: a list answer carries no folder path at all.
+    expect(answer.books[0]).not.toHaveProperty('path');
     // No page requested: the rows are every answer, so no count query.
     expect(store.getBookCount).not.toHaveBeenCalled();
   });
 
   it('asks the store for the count when a page is requested', async () => {
     const store = fakeLibraryStore({
-      getBooks: vi.fn(async () => [bookDto()]),
+      getBooks: vi.fn(async () => [bookListDto()]),
       getBookCount: vi.fn(async () => 7),
     });
     const url = await mount(
@@ -204,7 +229,7 @@ describe('GET /books (issue #411)', () => {
 
     const res = await fetch(`${url}/books?limit=2&offset=4`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ books: [bookDto()], total: 7 });
+    await expect(res.json()).resolves.toEqual({ books: [bookListDto()], total: 7 });
     expect(store.getBookCount).toHaveBeenCalled();
   });
 
@@ -215,7 +240,7 @@ describe('GET /books (issue #411)', () => {
     );
 
     const res = await fetch(
-      `${url}/books?q=hobbit&sort=title.desc&abridged=true&explicit=false&missingFiles=false&decade=1990`,
+      `${url}/books?q=hobbit&sort=title.desc&abridged=true&explicit=false&missingFiles=false&missingMetadata=false&decade=1990`,
     );
     expect(res.status).toBe(200);
     expect(store.getBooks).toHaveBeenCalledWith(
@@ -225,9 +250,36 @@ describe('GET /books (issue #411)', () => {
         abridged: true,
         explicit: false,
         missingFiles: false,
+        missingMetadata: false,
         decade: 1990,
       }),
     );
+  });
+
+  it('answers the decades /filters can return and the edit bounds the filters carry (#411 review)', async () => {
+    const store = fakeLibraryStore();
+    const url = await mount(
+      createAudiobooksModule({ libraryStore: store }).createRouter(stubCtx),
+    );
+
+    // A book from 1899 answers decade 1890 in /filters, and it must be
+    // askable — as must decade 0, the decade of a year-0001 book, which
+    // make_date refuses to build.
+    for (const [query, decade] of [
+      ['decade=1890', 1890],
+      ['decade=0', 0],
+      ['decade=9990', 9990],
+    ] as const) {
+      const res = await fetch(`${url}/books?${query}`);
+      expect(res.status, query).toBe(200);
+      expect(store.getBooks).toHaveBeenCalledWith(expect.objectContaining({ decade }));
+    }
+    // The edit's bounds (#408): a publisher of 500 and a language of 100
+    // characters are what the library can hold, so /books must take them.
+    const res = await fetch(
+      `${url}/books?publisher=${'p'.repeat(500)}&language=${'e'.repeat(100)}`,
+    );
+    expect(res.status).toBe(200);
   });
 
   it('rejects an unknown sort, a bad boolean, a bad decade and a bad id with 400 invalid_query', async () => {
@@ -241,13 +293,23 @@ describe('GET /books (issue #411)', () => {
       'sort=title.ascending',
       'missingFiles=yes',
       'abridged=1',
-      'decade=1899',
-      'decade=2101',
+      'decade=9991',
+      'decade=10000',
       'decade=abc',
       `authorId=${'not-a-uuid'}`,
       'limit=0',
       'limit=201',
       'offset=-1',
+      // The NUL the Postgres text type rejects fails the query rather than
+      // matching nothing — a 400 at the gate, the way `q` refuses it (#411
+      // review; /books?genre=%00 answered 500).
+      'genre=a%00b',
+      'tag=a%00b',
+      'language=a%00b',
+      'publisher=a%00b',
+      // Past the edit's bounds (#408): longer than the library can hold.
+      `publisher=${'p'.repeat(501)}`,
+      `language=${'e'.repeat(101)}`,
     ]) {
       const res = await fetch(`${url}/books?${query}`);
       expect(res.status, query).toBe(400);
@@ -258,12 +320,12 @@ describe('GET /books (issue #411)', () => {
 });
 
 describe('GET /books/:bookId (issue #411)', () => {
-  it('answers with the book and everything its detail shows', async () => {
+  it('answers with the book and everything its detail shows — the path kept, the series with their sequences (#411 review)', async () => {
     const detail: AudiobookDetailDto = {
       book: bookDto(),
       authors: [authorDto()],
       narrators: [narratorDto()],
-      series: [seriesDto()],
+      series: [seriesCreditDto()],
       files: [fileDto()],
       chapters: [chapterDto()],
     };
@@ -274,7 +336,16 @@ describe('GET /books/:bookId (issue #411)', () => {
 
     const res = await fetch(`${url}/books/${BOOK_ID}`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual(detail);
+    const answer = (await res.json()) as AudiobookDetailDto;
+    expect(answer).toEqual(detail);
+    // The detail keeps the folder path — only the lists leave it out
+    // (#411 review), and the series answer their sequences.
+    expect(answer.book).toHaveProperty('path');
+    expect(answer.series[0]).toEqual({
+      id: SERIES_ID,
+      name: 'Middle-earth',
+      sequence: '2',
+    });
     expect(store.getBook).toHaveBeenCalledWith(BOOK_ID);
   });
 
@@ -330,7 +401,7 @@ describe('GET /authors/:authorId (issue #411)', () => {
     const store = fakeLibraryStore({
       getAuthorWithBooks: vi.fn(async () => ({
         author: authorDto(),
-        books: [bookDto()],
+        books: [bookListDto()],
         total: 1,
       })),
     });
@@ -342,7 +413,7 @@ describe('GET /authors/:authorId (issue #411)', () => {
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({
       author: authorDto(),
-      books: [bookDto()],
+      books: [bookListDto()],
       total: 1,
     });
     expect(store.getAuthorWithBooks).toHaveBeenCalledWith(AUTHOR_ID, expect.anything());
@@ -398,12 +469,12 @@ describe('GET /narrators and /series (issue #411)', () => {
     const store = fakeLibraryStore({
       getNarratorWithBooks: vi.fn(async () => ({
         narrator: narratorDto(),
-        books: [bookDto()],
+        books: [bookListDto()],
         total: 1,
       })),
       getSeriesWithBooks: vi.fn(async () => ({
         series: seriesDto(),
-        books: [bookDto()],
+        books: [bookListDto()],
         total: 1,
       })),
     });
@@ -415,7 +486,7 @@ describe('GET /narrators and /series (issue #411)', () => {
     expect(narratorRes.status).toBe(200);
     await expect(narratorRes.json()).resolves.toEqual({
       narrator: narratorDto(),
-      books: [bookDto()],
+      books: [bookListDto()],
       total: 1,
     });
 
@@ -423,7 +494,7 @@ describe('GET /narrators and /series (issue #411)', () => {
     expect(seriesRes.status).toBe(200);
     await expect(seriesRes.json()).resolves.toEqual({
       series: seriesDto(),
-      books: [bookDto()],
+      books: [bookListDto()],
       total: 1,
     });
 
@@ -478,7 +549,7 @@ describe('GET /filters and /recently-added (issue #411)', () => {
 
   it('answers the recently-added books and their total', async () => {
     const store = fakeLibraryStore({
-      getRecentlyAdded: vi.fn(async () => ({ books: [bookDto()], total: 3 })),
+      getRecentlyAdded: vi.fn(async () => ({ books: [bookListDto()], total: 3 })),
     });
     const url = await mount(
       createAudiobooksModule({ libraryStore: store }).createRouter(stubCtx),
@@ -486,6 +557,6 @@ describe('GET /filters and /recently-added (issue #411)', () => {
 
     const res = await fetch(`${url}/recently-added?limit=3`);
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ books: [bookDto()], total: 3 });
+    await expect(res.json()).resolves.toEqual({ books: [bookListDto()], total: 3 });
   });
 });
