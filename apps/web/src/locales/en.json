@@ -544,6 +544,8 @@
     "albumFrom": "{{year}} album",
     "artist": "Artist",
     "audiobook": "Audiobook",
+    "audiobookAuthor": "Audiobook author",
+    "audiobookSeries": "Audiobook series",
     "author": "Author",
     "book": "Book",
     "bookBy": "Book by {{name}}",

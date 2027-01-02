@@ -4,6 +4,11 @@ import type { ModuleVisibilityStore } from '../modules/visibility.js';
 import type { TitleRow, TitleStore } from '../titles/store.js';
 import type { LibrarySearch, LibrarySearchModule } from './library-search.js';
 
+// The modules the web search covers (#588): the four tracked media modules.
+// The audiobooks wait for #413 to draw their pages — a search hit must route
+// to a page, and today it would not (#411 review). The code for the kinds
+// stays; they join the list with the pages. The MCP search keeps its own
+// default list — audiobooks join it with #430.
 const MODULES: LibrarySearchModule[] = ['tv', 'movies', 'music', 'books'];
 
 /** Per kind of title. More than this is faster to narrow down by typing on. */
@@ -45,6 +50,9 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
       deps.titles.albums(ids('album')),
       deps.titles.authors(ids('author')),
       deps.titles.books(ids('book')),
+      deps.titles.audiobooks(ids('audiobook')),
+      deps.titles.audiobookAuthors(ids('audiobookAuthor')),
+      deps.titles.audiobookSeries(ids('audiobookSeries')),
     ]);
     return new Map(rows.flat().map(({ title }) => [title.id, title]));
   }
