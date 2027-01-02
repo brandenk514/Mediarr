@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import type { ProgressFlagType, ProgressPlayedRequest, ProgressUndoDto } from '@mediarr/shared';
+import type { ProgressPlayedRequest, ProgressUndoDto } from '@mediarr/shared';
 import { api } from './api';
 import { refreshProgress } from './progress';
 import { useShowToast } from './toast';
@@ -126,7 +126,11 @@ export function usePlayedButton(
   );
 }
 
-export type MarkedTitle = { type: ProgressFlagType; id: string };
+/** Written out, since CI lints before it builds the shared types. */
+export type MarkedTitle = {
+  type: 'series' | 'movie' | 'album' | 'book' | 'audiobook';
+  id: string;
+};
 
 /** Takes a title off what to go on with, or lets it come back. */
 export function useNotInterestedButton(
