@@ -283,7 +283,7 @@ describe('album release search (issue #42)', () => {
     expect(input).toHaveValue('The Beatels Please Please Me');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
-    expect(api.musicReleasesSearch).toHaveBeenCalledWith('The Beatels Please Please Me');
+    expect(api.musicReleasesSearch).toHaveBeenCalledWith('The Beatels Please Please Me', expect.any(String));
   });
 });
 

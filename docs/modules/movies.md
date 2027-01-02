@@ -87,7 +87,8 @@ this format. Files already in your library are never renamed.
 
 **Search releases**, in the pop-up of a movie, asks your configured indexers for
 releases of it. Admins can **grab** a result, which sends it to a download client,
-and see the movie's grab history in the Manage tab.
+and see the movie's grab history in the Manage tab. The release that Mediarr
+would take by itself comes first, marked **Best release**.
 
 Monitored movies without a file are also searched for **automatically**.
 Better versions are not: press **Upgrade** for those. See

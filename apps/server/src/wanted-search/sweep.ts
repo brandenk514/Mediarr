@@ -2,7 +2,12 @@ import { z } from 'zod';
 import type { IndexerRelease, WantedModule } from '@mediarr/shared';
 import type { GrabService } from '../grabs/service.js';
 import { isGrabbableLink } from '../grabs/service.js';
-import { isGuidBlocked, pickBetterRelease, searchErrorCode } from '../grabs/release-selection.js';
+import {
+  isGuidBlocked,
+  pickBetterRelease,
+  searchErrorCode,
+  type RankedRelease,
+} from '../grabs/release-selection.js';
 import { RECENT_IMPORT_GRAB_WINDOW_MS, type DownloadGrabStore } from '../grabs/store.js';
 import type { MagnetResolver } from '../indexers/resolver.js';
 import type { IndexerSearchService } from '../indexers/search.js';
@@ -44,9 +49,6 @@ export const WANTED_SEARCH_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 /** A failed grab keeps its release guid out of auto-search for this long — transient client failures deserve a retry. */
 export const FAILED_GRAB_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-
-/** Per-item search-result cap fed into the filter. */
-const SEARCH_RESULT_LIMIT = 25;
 
 /** What every module's sweep needs; each adds its own store and grab lookups. */
 export interface WantedSweepDeps {
@@ -119,8 +121,8 @@ export interface WantedSweep<Row extends WantedRow, Quality> {
    */
   matches(title: string, row: Row): boolean;
   quality: z.ZodType<Quality>;
-  /** Whether a release title's quality is in the profile; ungraded is not. */
-  complies(title: string, qualities: Quality[]): boolean;
+  /** The place of a release title's quality in the profile; null when ungraded or not allowed. */
+  rank(title: string, qualities: Quality[]): number | null;
 
   /**
    * Grabs the release for the item. Returns every item the grab fills, when
@@ -130,11 +132,23 @@ export interface WantedSweep<Row extends WantedRow, Quality> {
 
   /** What only a search by hand needs (#595). */
   byHand: {
+    /**
+     * The item that a release search on a title's page is about (#763), when
+     * that page is not the item's own: of a series, the episode in the query.
+     */
+    itemOf?(titleId: string, query: string): Promise<string | null>;
     getTarget(id: string): Promise<WantedTarget<Row> | null>;
     /** Whether `query` can name the item. The sweep lists no others. */
     isSearchable?(row: Row): boolean;
     /** Whether the profile would replace a file with this stored grade. */
     isUpgrade(stored: unknown, qualities: Quality[], upgradeAllowed: boolean): boolean;
+    /** Whether a release is better than a file with this stored grade, for the profile (#763). */
+    improvesOn(title: string, stored: unknown, qualities: Quality[]): boolean;
+    /**
+     * Whether the item keeps its old files beside the new one, like the
+     * editions of a book. An upgrade must then improve on all of them.
+     */
+    keepsOldFiles?: boolean;
     /** Where a stored grade stands, best first; null when it isn't graded. */
     fileRank(stored: unknown): number | null;
     releaseRank(title: string): number | null;
@@ -185,14 +199,12 @@ export interface FoundRelease {
 /** What a release must be beyond what the sweep asks of it: a real upgrade (#595). */
 export interface ReleaseRule {
   accepts(title: string): boolean;
-  /** Picks between two accepted releases; the sweep's choice settles a tie. */
-  compare(a: string, b: string): number;
 }
 
 /** Searches one item and picks the best compliant release, if any. */
 export async function findRelease<Row extends WantedRow, Quality>(
   sweep: WantedSweep<Row, Quality>,
-  deps: Pick<WantedSweepDeps, 'indexerSearch' | 'grabStore' | 'detailResolver'>,
+  deps: ReleasePickDeps & Pick<WantedSweepDeps, 'indexerSearch'>,
   row: Row,
   qualities: Quality[],
   now: Date,
@@ -201,15 +213,33 @@ export async function findRelease<Row extends WantedRow, Quality>(
   const { results, errors } = await deps.indexerSearch.search({
     query: sweep.query(row),
     mediaType: sweep.module,
-    limit: SEARCH_RESULT_LIMIT,
   });
+  const best = await pickRelease(sweep, deps, row, results, qualities, now, rule);
+  return { best, unanswered: errors.length };
+}
+
+type ReleasePickDeps = Pick<WantedSweepDeps, 'grabStore' | 'detailResolver'>;
+
+/** The release to take for an item, of those that a search found. */
+export async function pickRelease<Row extends WantedRow, Quality>(
+  sweep: WantedSweep<Row, Quality>,
+  deps: ReleasePickDeps,
+  row: Row,
+  results: readonly IndexerRelease[],
+  qualities: Quality[],
+  now: Date,
+  rule?: ReleaseRule,
+): Promise<IndexerRelease | null> {
   const guids = results
     .map((release) => release.guid)
     .filter((guid): guid is string => guid !== null);
   const existing = await deps.grabStore.grabsByGuids(sweep.module, guids);
 
-  let best: IndexerRelease | null = null;
+  let best: RankedRelease | null = null;
   for (const release of results) {
+    if (!sweep.matches(release.title, row)) {
+      continue;
+    }
     // The link rule (#29) or the resolver's gate (#252): a detail-page
     // link the resolver could handle passes the filter — the same check
     // the grab service runs, with no request. isGrabbableLink stays
@@ -218,13 +248,14 @@ export async function findRelease<Row extends WantedRow, Quality>(
       isGrabbableLink(release.downloadUrl) ||
       (deps.detailResolver !== undefined &&
         (await deps.detailResolver.canResolve(release.downloadUrl)));
-    if (!grabbable || !sweep.matches(release.title, row)) {
+    if (!grabbable) {
       continue;
     }
     // Quality-profile enforcement (#110): an ungraded release never
     // auto-grabs — manual grabs bypass this (the user's judgment), the
     // sweep never guesses.
-    if (!sweep.complies(release.title, qualities)) {
+    const rank = sweep.rank(release.title, qualities);
+    if (rank === null) {
       continue;
     }
     if (rule !== undefined && !rule.accepts(release.title)) {
@@ -240,14 +271,9 @@ export async function findRelease<Row extends WantedRow, Quality>(
     ) {
       continue;
     }
-    const order = best === null || !rule ? 0 : rule.compare(best.title, release.title);
-    if (order === 0) {
-      best = pickBetterRelease(best, release);
-    } else if (order > 0) {
-      best = release;
-    }
+    best = pickBetterRelease(best, { release, rank });
   }
-  return { best, unanswered: errors.length };
+  return best?.release ?? null;
 }
 
 /**

@@ -330,7 +330,7 @@ describe('runBookWantedSearch — gating and budget', () => {
     });
     await runBookWantedSearch(h.deps, logger);
     expect(h.searchRequests).toEqual([
-      { query: 'Andy Weir The Martian', mediaType: 'books', limit: 25 },
+      { query: 'Andy Weir The Martian', mediaType: 'books' },
     ]);
   });
 });
@@ -513,6 +513,24 @@ describe('runBookWantedSearch — release filtering', () => {
 });
 
 describe('runBookWantedSearch — best-release selection', () => {
+  it('follows the order of the profile before the seeders (#763)', async () => {
+    const first = release({ title: TITLE_OK, seeders: 2, guid: 'guid-first' });
+    const second = release({ title: TITLE_MOBI, seeders: 900, guid: 'guid-second' });
+    const grabbed = async (qualities: unknown[]) => {
+      const h = createHarness({
+        wanted: [bookRow()],
+        searchResults: [second, first],
+        profile: profileRow({ qualities }),
+      });
+      await runBookWantedSearch(h.deps, logger);
+      return h.grabCalls[0]!.request.title;
+    };
+    const high = { format: 'epub' };
+    const low = { format: 'mobi' };
+    expect(await grabbed([high, low])).toBe(first.title);
+    expect(await grabbed([low, high])).toBe(second.title);
+  });
+
   it('prefers more seeders over a larger file', async () => {
     const low = release({ title: TITLE_OK, seeders: 3, size: 5000, guid: 'guid-low' });
     const high = release({ title: TITLE_OK_ALT, seeders: 9, size: 100, guid: 'guid-high' });

@@ -124,6 +124,7 @@ import { createRootFolderStore } from './root-folders/store.js';
 import { createDownloadGrabStore } from './grabs/store.js';
 import { createGrabService } from './grabs/service.js';
 import { createTvWantedStore } from './tv-wanted/store.js';
+import { withBestRelease } from './wanted-search/best-release.js';
 import { createModuleGet } from './wanted-search/get.js';
 import { createGetTracker } from './wanted-search/get-tracker.js';
 import { createGrabLock } from './wanted-search/grab-lock.js';
@@ -912,21 +913,22 @@ async function main(): Promise<void> {
     connection,
     logger,
   });
+  const moduleGets = {
+    tv: createModuleGet(tvWantedSweep(tvWantedSearchDeps), tvWantedSearchDeps, logger),
+    movies: createModuleGet(
+      movieWantedSweep(movieWantedSearchDeps),
+      movieWantedSearchDeps,
+      logger,
+    ),
+    music: createModuleGet(
+      musicWantedSweep(musicWantedSearchDeps),
+      musicWantedSearchDeps,
+      logger,
+    ),
+    books: createModuleGet(bookWantedSweep(bookWantedSearchDeps), bookWantedSearchDeps, logger),
+  };
   const wantedGets = startWantedGets({
-    modules: {
-      tv: createModuleGet(tvWantedSweep(tvWantedSearchDeps), tvWantedSearchDeps, logger),
-      movies: createModuleGet(
-        movieWantedSweep(movieWantedSearchDeps),
-        movieWantedSearchDeps,
-        logger,
-      ),
-      music: createModuleGet(
-        musicWantedSweep(musicWantedSearchDeps),
-        musicWantedSearchDeps,
-        logger,
-      ),
-      books: createModuleGet(bookWantedSweep(bookWantedSearchDeps), bookWantedSearchDeps, logger),
-    },
+    modules: moduleGets,
     sweepQueue: queue,
     whyNoSearch: searches.whyNoSearch,
     redis,
@@ -996,7 +998,7 @@ async function main(): Promise<void> {
     // Indexer search fan-out for modules (issue #78): the in-process
     // equivalent of Prowlarr's app sync. The same instance backs the
     // wanted-episode sweep (#29); the admin API routes build their own.
-    indexerSearch: indexerSearchService,
+    indexerSearch: withBestRelease(indexerSearchService, moduleGets, logger),
   };
   await registry.startup(moduleCtx);
 

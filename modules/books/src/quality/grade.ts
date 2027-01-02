@@ -6,9 +6,8 @@ import { allBookQualities, type BookFileQuality, type BookQuality } from '@media
  * the movies #37 and TV #110 rules); the modules are self-contained
  * workspaces, so the logic is duplicated deliberately. A profile's
  * `qualities` is an allow-list whose array order is the preference order,
- * best first (#109 contract); the catalog rank below is the source of
- * truth for "better", so a hand-crafted list in the wrong order still
- * grades correctly.
+ * best first (#109 contract), and decides which release to take (#763). The
+ * catalog rank below compares files with each other, whatever their profile.
  *
  * Books grade on FORMAT only — no resolution concept and no bitrate
  * counterpart: the catalog rank is the format's position in
@@ -22,61 +21,76 @@ const QUALITY_RANK = new Map<string, number>(
 );
 
 /** Catalog rank of a quality (smaller is better); null for unknown formats. */
-export function qualityRank(quality: BookFileQuality): number | null {
+export function qualityRank(quality: BookQuality): number | null {
   return QUALITY_RANK.get(quality.format) ?? null;
 }
 
-/** The best of the grades of one book's editions; null when none is known. */
-export function bestQuality(qualities: readonly BookFileQuality[]): BookFileQuality | null {
-  let best: BookFileQuality | null = null;
-  for (const quality of qualities) {
-    if (best === null || (qualityRank(quality) ?? Infinity) < (qualityRank(best) ?? Infinity)) {
-      best = quality;
-    }
+/**
+ * Where the graded quality stands in the profile's own order, 0 for the one
+ * to look for first (#763); null when it is ungraded or not allowed.
+ */
+export function profileRank(
+  quality: BookQuality | null,
+  profileQualities: BookQuality[],
+): number | null {
+  if (quality === null) {
+    return null;
   }
-  return best;
+  const index = profileQualities.findIndex((allowed) => allowed.format === quality.format);
+  return index === -1 ? null : index;
 }
 
-/** True when the graded quality is on the profile's allow-list. */
-export function meetsProfile(
-  quality: BookFileQuality | null,
+/** The format a profile asks for first: its cutoff. */
+export function preferredQuality(profileQualities: BookQuality[]): BookQuality | null {
+  return profileQualities[0] ?? null;
+}
+
+/**
+ * Whether a file of the candidate format would improve on the current one
+ * (#763): the profile puts it first, and it is better by the catalog too. The
+ * import ranks files by the catalog, so it would not use a worse one. A
+ * current format that the profile doesn't allow is measured against the
+ * cutoff: below it anything better helps, at or above it nothing does.
+ */
+export function improvesOn(
+  candidate: BookQuality,
+  current: BookQuality,
   profileQualities: BookQuality[],
 ): boolean {
-  if (quality === null) {
+  const cutoff = preferredQuality(profileQualities);
+  const cutoffRank = cutoff && qualityRank(cutoff);
+  const candidateRank = qualityRank(candidate);
+  const currentRank = qualityRank(current);
+  const candidatePlace = profileRank(candidate, profileQualities);
+  if (
+    cutoffRank === null ||
+    candidateRank === null ||
+    currentRank === null ||
+    candidatePlace === null ||
+    candidateRank >= currentRank
+  ) {
     return false;
   }
-  return profileQualities.some((allowed) => allowed.format === quality.format);
-}
-
-/** The best format a profile allows: its cutoff, whatever order the list is in. */
-export function preferredQuality(profileQualities: BookQuality[]): BookQuality | null {
-  let best: { quality: BookQuality; rank: number } | null = null;
-  for (const quality of profileQualities) {
-    const rank = QUALITY_RANK.get(quality.format);
-    if (rank !== undefined && (best === null || rank < best.rank)) best = { quality, rank };
-  }
-  return best?.quality ?? null;
+  const currentPlace = profileRank(current, profileQualities);
+  return currentPlace === null ? currentRank > cutoffRank : candidatePlace < currentPlace;
 }
 
 /**
  * True when a re-download could improve the edition: upgrades are allowed
- * and a better allowed format exists — i.e. the current format ranks
- * strictly worse than the profile's best allowed format (its cutoff).
- * Membership in the allow-list is NOT required: a file below the cutoff
- * is upgradeable even when its exact format is disallowed (Readarr/Radarr
- * semantics). Ungraded (null) qualities never upgrade — nothing is known
- * to improve on, and guesses are never made (#45).
+ * and the profile allows a format that improves on the current one.
+ * Membership in the allow-list is NOT required: a file below the cutoff is
+ * upgradeable even when its exact format is disallowed (Readarr/Radarr semantics).
+ * Ungraded (null) qualities never upgrade — nothing is known to improve on,
+ * and guesses are never made (#45).
  */
 export function isUpgrade(
   quality: BookFileQuality | null,
   profileQualities: BookQuality[],
   upgradeAllowed: boolean,
 ): boolean {
-  const preferred = preferredQuality(profileQualities);
-  if (!upgradeAllowed || quality === null || preferred === null) {
-    return false;
-  }
-  const current = qualityRank(quality);
-  const cutoff = QUALITY_RANK.get(preferred.format);
-  return current !== null && cutoff !== undefined && current > cutoff;
+  return (
+    upgradeAllowed &&
+    quality !== null &&
+    profileQualities.some((candidate) => improvesOn(candidate, quality, profileQualities))
+  );
 }

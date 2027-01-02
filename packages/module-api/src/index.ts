@@ -36,6 +36,8 @@ export interface IndexerSearchQuery {
   /** Media module id the search is for ('tv', …); mapped to indexer categories server-side. */
   mediaType: string;
   limit?: number;
+  /** The library title the search is for; the answer then names its best release (#763). */
+  titleId?: string;
 }
 
 /**

@@ -2527,6 +2527,11 @@ export type BookGrabListResponse = z.infer<typeof BOOK_GRAB_LIST_RESPONSE>;
 export const INDEXER_SEARCH_RESPONSE = z.object({
   results: z.array(INDEXER_RELEASE),
   errors: z.array(INDEXER_SEARCH_ERROR),
+  /**
+   * For a search that names a library title (#763): the place in `results` of
+   * the release Mediarr would take for it. Absent when it would take none.
+   */
+  best: z.number().int().nonnegative().optional(),
 });
 export type IndexerSearchResponse = z.infer<typeof INDEXER_SEARCH_RESPONSE>;
 
@@ -2614,7 +2619,7 @@ export const MCP_RELEASE = INDEXER_RELEASE.omit({ downloadUrl: true, guid: true 
 });
 export type McpRelease = z.infer<typeof MCP_RELEASE>;
 
-export const MCP_RELEASE_SEARCH_RESPONSE = INDEXER_SEARCH_RESPONSE.extend({
+export const MCP_RELEASE_SEARCH_RESPONSE = INDEXER_SEARCH_RESPONSE.omit({ best: true }).extend({
   results: z.array(MCP_RELEASE),
   ...MCP_PAGE_FIELDS,
 });

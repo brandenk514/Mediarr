@@ -647,12 +647,18 @@ searches for the same item again, or a day after a download for it was
 imported, if it is still missing something. It only takes releases that match the item
 and its quality profile. It never replaces a file you already have.
 
+Of those releases it takes the quality that comes first in the profile, and
+only within one quality the release with the most seeders, then the largest. A
+torrent without any seeders is taken only when there is nothing else. **Get**,
+**Upgrade** and the **Best release** mark in the release search choose in the
+same way.
+
 **Get** and **Upgrade** search for one title right away, whenever it was last
 searched for. Get also finds a movie that is not released yet. Upgrade takes a
-release only when it is better than the file you have by the title's quality
-profile. The better file is imported next to the old one, with its quality at
-the end of its name, and the library uses the new one. Mediarr never deletes
-the old file. An album keeps the tracks it already has in the release's format
+release only when it is better than the file you have: its quality comes
+earlier in the title's quality profile, and is not a lower one. The better file
+is imported next to the old one, with its quality at the end of its name, and
+the library uses the new one. Mediarr never deletes the old file. An album keeps the tracks it already has in the release's format
 and gets the others. **Get all** puts every missing title of a list at the
 front of auto-search and starts it at once, though not more than once in 15
 minutes per module, so that indexers don't block it. Each run takes 10 titles.

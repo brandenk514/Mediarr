@@ -106,14 +106,16 @@ describe('selectUpgradeCandidates', () => {
     expect(selectUpgradeCandidates([movie()], [])).toEqual([]);
   });
 
-  it('is order-independent in the profile list (cutoff comes from ranks)', () => {
-    const worstFirst = profile({
-      qualities: [
-        { resolution: '720p', source: 'web' },
-        { resolution: '1080p', source: 'web' },
-      ],
-    });
-    const selected = selectUpgradeCandidates([movie()], [worstFirst]);
-    expect(selected.map((row) => row.id)).toEqual(['movie-1']);
+  it('takes the first quality of the profile as the cutoff (#763)', () => {
+    const qualities = [
+      { resolution: '720p' as const, source: 'web' as const },
+      { resolution: '1080p' as const, source: 'web' as const },
+    ];
+    const file = (resolution: '720p' | '480p') =>
+      movie({ quality: { resolution, source: 'web', gradedFrom: 'filename' } });
+    expect(selectUpgradeCandidates([file('720p')], [profile({ qualities })])).toEqual([]);
+    expect(selectUpgradeCandidates([file('480p')], [profile({ qualities })])).toEqual([
+      { ...file('480p'), preferredQuality: qualities[0] },
+    ]);
   });
 });

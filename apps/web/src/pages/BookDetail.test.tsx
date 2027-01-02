@@ -285,7 +285,7 @@ describe('book release search (issue #46)', () => {
     expect(input).toHaveValue('Rick Riordan The Lightning Thief');
     await user.click(screen.getByRole('button', { name: 'Search releases' }));
 
-    expect(api.bookReleasesSearch).toHaveBeenCalledWith('Rick Riordan The Lightning Thief');
+    expect(api.bookReleasesSearch).toHaveBeenCalledWith('Rick Riordan The Lightning Thief', expect.any(String));
   });
 });
 

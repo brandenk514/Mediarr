@@ -101,7 +101,8 @@ this format. Files already in your library are never renamed.
 
 **Search releases**, on the page of an author and in the pop-up of a book, asks your
 configured indexers. For a book, admins can **grab** a result, which sends it to a
-download client, and see the grab history in the Manage tab.
+download client, and see the grab history in the Manage tab. The release of a
+book that Mediarr would take by itself comes first, marked **Best release**.
 
 Monitored books without a file, by a monitored author, are also searched
 for **automatically**. Better

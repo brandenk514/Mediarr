@@ -10,6 +10,7 @@ import type { MovieWantedRow } from '../movie-wanted/store.js';
 import { musicWantedSweep } from '../music-wanted/search.js';
 import type { QualityProfileRow } from '../quality-profiles/store.js';
 import { tvWantedSweep } from '../tv-wanted/search.js';
+import { withBestRelease } from './best-release.js';
 import {
   createModuleGet,
   createWantedGets,
@@ -315,7 +316,7 @@ describe('Upgrade of a book', () => {
       authorQualityProfileId: null, lastWantedSearchAt: null,
     };
     const edition = (format: string) => ({ format, gradedFrom: 'filename' });
-    const run = (qualities: unknown[]) => {
+    const run = (qualities: unknown[], allowed = ['epub', 'mobi']) => {
       const bookDeps = {
         ...deps,
         wantedStore: {
@@ -331,7 +332,7 @@ describe('Upgrade of a book', () => {
           getById: async () => null,
           getDefault: async () =>
             ({
-              qualities: ['epub', 'mobi'].map((format) => ({ format })),
+              qualities: allowed.map((format) => ({ format })),
               upgradeAllowed: true,
             }) as unknown as QualityProfileRow,
         },
@@ -340,6 +341,9 @@ describe('Upgrade of a book', () => {
     };
     expect(await run([edition('mobi'), edition('epub')])).toBe('nothing_better_wanted');
     expect(await run([null])).toBe('nothing_better_wanted');
+    // The PDF could be better, but the book has the format that comes first (#763).
+    const kindle = ['azw3', 'epub', 'pdf'];
+    expect(await run([edition('pdf'), edition('azw3')], kindle)).toBe('nothing_better_wanted');
     expect(deps.indexerSearch.search).not.toHaveBeenCalled();
     expect(await run([edition('mobi'), null])).toBeNull();
   });
@@ -358,6 +362,8 @@ describe('episodes', () => {
         ...deps.wantedStore,
         listWanted: async () => [row],
         missingEpisodeIds: async () => ['e1', 'e2'],
+        episodeId: async (_series: string, season: number, number: number) =>
+          season === 1 && String(number) === episodeNumber ? 'e1' : null,
         getTarget: async () => ({ row, lacksFile: files.length === 0, qualities: files }),
       },
       grabStore: {
@@ -376,6 +382,101 @@ describe('episodes', () => {
     const double = [release('Show.S01E01E02.1080p.WEB-DL.x264')];
     expect(await episode('1', [], double).run('e1', false)).toBeNull();
     expect(await episode('1', [GRADED('720p')], double).run('e1', true)).toBe('nothing_found');
+  });
+
+  it('have a best release when the search on the series names one of them (#763)', async () => {
+    const found = [release('Show.S01E02.1080p.WEB-DL.x264'), release('Show.S01E01.1080p.WEB-DL.x264')];
+    const { best } = episode('1', [], []);
+    expect(await best('s1', 'Show S01E01', found)).toBe(found[1]);
+    for (const query of ['Show', 'Show S01E07', 'Show S01E01E02']) {
+      expect(await best('s1', query, found)).toBeNull();
+    }
+  });
+});
+
+describe('the best release of a search by hand (#763)', () => {
+  const low = release('Heat.1995.720p.WEB-DL.x264', { seeders: 900 });
+  const high = release('Heat.1995.1080p.WEB-DL.x264', { seeders: 2 });
+  const other = release('Ronin.1998.2160p.WEB-DL.x264', { seeders: 900 });
+
+  it('is the one that Get takes', async () => {
+    const { get, grab, search } = setup({ releases: [low, other, high] });
+    expect(await get.best('m1', 'heat', [low, other, high])).toBe(high);
+    expect(search).not.toHaveBeenCalled();
+    await get.run('m1', false);
+    expect(grab).toHaveBeenCalledWith(expect.objectContaining({ title: high.title }));
+  });
+
+  it('is an upgrade when the title has its file', async () => {
+    expect(await setup({ files: [GRADED('720p')] }).get.best('m1', 'heat', [low, high])).toBe(high);
+    expect(await setup({ files: [GRADED('1080p')] }).get.best('m1', 'heat', [low, high])).toBeNull();
+    expect(await setup({ files: [GRADED('2160p')] }).get.best('m1', 'heat', [low, high])).toBeNull();
+  });
+
+  it('goes by the order of the profile, like Upgrade', async () => {
+    const reordered = (files: unknown[], releases: IndexerRelease[]) => {
+      const s = setup({ files, releases });
+      s.profile.qualities = [
+        { resolution: '1080p', source: 'web' },
+        { resolution: '2160p', source: 'web' },
+        { resolution: '720p', source: 'web' },
+      ];
+      return s;
+    };
+    const highest = release('Heat.1995.2160p.WEB-DL.x264', { seeders: 900 });
+    // 1080p is what the profile asks for first, so 2160p is no improvement.
+    const first = reordered([GRADED('1080p')], [highest]);
+    expect(await first.get.best('m1', 'heat', [highest])).toBeNull();
+    expect(await first.get.run('m1', true)).toBe('nothing_better_wanted');
+    const last = reordered([GRADED('720p')], [highest, high]);
+    expect(await last.get.best('m1', 'heat', [highest, high])).toBe(high);
+    expect(await last.get.run('m1', true)).toBeNull();
+    expect(last.grab).toHaveBeenCalledWith(expect.objectContaining({ title: high.title }));
+  });
+
+  it('is none while another release is on its way, or failed to import', async () => {
+    const missing = setup();
+    missing.open.set('m1', 'sent');
+    expect(await missing.get.best('m1', 'heat', [low, high])).toBeNull();
+    missing.open.set('m1', 'failed');
+    expect(await missing.get.best('m1', 'heat', [low, high])).toBeNull();
+    // Upgrade tries again after a failed import, so the mark does too.
+    const upgrade = setup({ files: [GRADED('720p')] });
+    upgrade.open.set('m1', 'failed');
+    expect(await upgrade.get.best('m1', 'heat', [low, high])).toBe(high);
+    upgrade.open.set('m1', 'sent');
+    expect(await upgrade.get.best('m1', 'heat', [low, high])).toBeNull();
+  });
+
+  it('is none when a release of the title was sent without naming its item', async () => {
+    const { get, deps } = setup();
+    const verdict = (guid: string) =>
+      new Map([[guid, { status: 'sent', reason: null, createdAt: new Date() }]]);
+    deps.grabStore.grabsByGuids = async () => verdict(high.guid!);
+    expect(await get.best('m1', 'heat', [low, high])).toBeNull();
+    // What was sent for another title does not count.
+    deps.grabStore.grabsByGuids = async (...[, guids]: unknown[]) =>
+      (guids as string[]).includes(other.guid!) ? verdict(other.guid!) : new Map();
+    expect(await get.best('m1', 'heat', [low, other, high])).toBe(high);
+  });
+
+  it('is none for an unknown title, or without a match', async () => {
+    const { get } = setup();
+    expect(await get.best('gone', 'heat', [high])).toBeNull();
+    expect(await get.best('m1', 'heat', [other])).toBeNull();
+  });
+
+  it('comes with the search, and never costs its results', async () => {
+    const { get, deps } = setup({ releases: [low, high] });
+    const logger = { warn: vi.fn() };
+    const { search } = withBestRelease(deps.indexerSearch, { movies: get } as never, logger);
+    const query = { query: 'heat', mediaType: 'movies' };
+    expect(await search({ ...query, titleId: 'm1' })).toMatchObject({ best: 1 });
+    expect(await search(query)).not.toHaveProperty('best');
+    expect(await search({ ...query, titleId: 'gone' })).not.toHaveProperty('best');
+    deps.wantedStore.getTarget.mockRejectedValue(new Error('db'));
+    expect(await search({ ...query, titleId: 'm1' })).toEqual({ results: [low, high], errors: [] });
+    expect(logger.warn).toHaveBeenCalledOnce();
   });
 });
 

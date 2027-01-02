@@ -111,7 +111,7 @@ export {
   type BookPathParse,
 } from './import/filename.js';
 export { linkImportedBookFile, type ImportedBookFileLink } from './import/link.js';
-export { bestQuality, isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
+export { improvesOn, isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runBookRegrade, type BookRegradeSummary } from './quality/regrade.js';
 export {
   createBookRegradeStore,
@@ -172,6 +172,7 @@ const BOOK_ID_SCHEMA = z.string().uuid();
 const RELEASE_SEARCH_SCHEMA = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().positive().max(100).optional(),
+  titleId: z.string().uuid().optional(),
 });
 
 /**
@@ -320,6 +321,7 @@ export function createBooksModule(options: BooksModuleOptions = {}): MediarrModu
         const parsed = RELEASE_SEARCH_SCHEMA.safeParse({
           query: req.query.q,
           limit: req.query.limit,
+          titleId: req.query.titleId,
         });
         if (!parsed.success) {
           badRequest(res, 'invalid_query');
@@ -330,6 +332,7 @@ export function createBooksModule(options: BooksModuleOptions = {}): MediarrModu
             query: parsed.data.query,
             mediaType: 'books',
             limit: parsed.data.limit,
+            titleId: parsed.data.titleId,
           }),
         );
       });

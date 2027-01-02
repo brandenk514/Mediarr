@@ -19,7 +19,16 @@ export interface ReleaseGrabCapability {
 }
 
 /** One release. Each has its own outcome, which stays while others are grabbed. */
-function ReleaseRow({ release, grab }: { release: IndexerRelease; grab?: ReleaseGrabCapability }) {
+function ReleaseRow({
+  release,
+  isBest,
+  grab,
+}: {
+  release: IndexerRelease;
+  /** The one that Mediarr would take by itself. */
+  isBest: boolean;
+  grab?: ReleaseGrabCapability;
+}) {
   const { t } = useTranslation();
   const mutation = useMutation({
     mutationFn: async () => grab?.grab(release),
@@ -43,6 +52,7 @@ function ReleaseRow({ release, grab }: { release: IndexerRelease; grab?: Release
           )}
         </>
       }
+      status={isBest ? { text: t('releases.best'), tone: 'good' } : undefined}
       actions={
         <>
           {grab !== undefined && (
@@ -107,6 +117,12 @@ export function ReleaseSearchPanel({
   // arguments, and only the query string belongs to the API call.
   const searchMutation = useMutation({ mutationFn: (q: string) => search(q) });
   const result = searchMutation.data;
+  const best = result?.best === undefined ? undefined : result.results[result.best];
+  // First, because a search can find more than a hundred.
+  const releases =
+    best === undefined
+      ? (result?.results ?? [])
+      : [best, ...(result?.results ?? []).filter((release) => release !== best)];
 
   return (
     <TitleSection
@@ -142,13 +158,14 @@ export function ReleaseSearchPanel({
           {t('releases.none')}
         </p>
       )}
-      {result !== undefined && result.results.length > 0 && (
+      {releases.length > 0 && (
         // A new search starts with new rows, without the outcome of old grabs.
         <RowList key={searchMutation.submittedAt}>
-          {result.results.map((release, index) => (
+          {releases.map((release, index) => (
             <ReleaseRow
               key={`${release.guid ?? release.downloadUrl}-${index}`}
               release={release}
+              isBest={release === best}
               grab={grab}
             />
           ))}

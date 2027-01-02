@@ -130,30 +130,46 @@ export function isGuidBlocked(
   );
 }
 
+/** A release that the profile allows, and its place there: 0 is what to look for first. */
+export interface RankedRelease {
+  release: IndexerRelease;
+  rank: number;
+}
+
 /**
- * Best-release selection (#29): most seeders wins, ties go to the larger
- * file, then a deterministic title order. Sonarr's selection is richer
- * (preferred words, custom formats); this is the v1 rule — deterministic
- * for tests and never arbitrary.
+ * Best-release selection (#29, #763): the profile's order first, then most
+ * seeders, the larger file, and a deterministic title order. A torrent that
+ * nobody shares would never finish, so it comes after all others, whatever
+ * its quality. Unknown seeders (Usenet, some feeds) say nothing of the kind.
  */
 export function pickBetterRelease(
-  current: IndexerRelease | null,
-  candidate: IndexerRelease,
-): IndexerRelease {
-  if (current === null) {
-    return candidate;
+  current: RankedRelease | null,
+  candidate: RankedRelease,
+): RankedRelease {
+  return current === null || isBetter(candidate, current) ? candidate : current;
+}
+
+function isBetter(a: RankedRelease, b: RankedRelease): boolean {
+  const aIsDead = a.release.seeders === 0;
+  if (aIsDead !== (b.release.seeders === 0)) {
+    return !aIsDead;
   }
+  if (a.rank !== b.rank) {
+    return a.rank < b.rank;
+  }
+  const candidate = a.release;
+  const current = b.release;
   const candidateSeeds = candidate.seeders ?? -1;
   const currentSeeds = current.seeders ?? -1;
   if (candidateSeeds !== currentSeeds) {
-    return candidateSeeds > currentSeeds ? candidate : current;
+    return candidateSeeds > currentSeeds;
   }
   const candidateSize = candidate.size ?? -1;
   const currentSize = current.size ?? -1;
   if (candidateSize !== currentSize) {
-    return candidateSize > currentSize ? candidate : current;
+    return candidateSize > currentSize;
   }
-  return candidate.title < current.title ? candidate : current;
+  return candidate.title < current.title;
 }
 
 /**

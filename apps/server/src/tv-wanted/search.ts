@@ -1,11 +1,12 @@
 import { QUALITY, type TvQuality } from '@mediarr/shared';
 import {
+  improvesOn,
   isUpgrade,
-  meetsProfile,
   parseEpisodePath,
   parseEpisodeQuality,
   parseQuality,
   parseSeriesTitle,
+  profileRank,
   qualityRank,
 } from '@mediarr/module-tv';
 import { titlesMatch } from '../grabs/release-selection.js';
@@ -75,7 +76,7 @@ export function tvWantedSweep({
       );
     },
     quality: QUALITY,
-    complies: (title, qualities) => meetsProfile(parseQuality(title), qualities),
+    rank: (title, qualities) => profileRank(parseQuality(title), qualities),
     grab: async (release, episode) => {
       const episodeIds = new Set([episode.episodeId]);
       const parsed = parseEpisodePath(release.title);
@@ -96,10 +97,22 @@ export function tvWantedSweep({
       return episodeIds;
     },
     byHand: {
+      itemOf: async (seriesId, query) => {
+        const parsed = parseEpisodePath(query);
+        const [episode, ...others] = parsed.kind === 'parsed' ? parsed.episodes : [];
+        return parsed.kind === 'parsed' && episode !== undefined && others.length === 0
+          ? wantedStore.episodeId(seriesId, parsed.seasonNumber, episode)
+          : null;
+      },
       getTarget: (id) => wantedStore.getTarget(id),
       isSearchable: ({ episodeNumber }) => /^\d+$/.test(episodeNumber),
       isUpgrade: (stored, qualities, allowed) =>
         isUpgrade(parseEpisodeQuality(stored), qualities, allowed),
+      improvesOn: (title, stored, qualities) => {
+        const candidate = parseQuality(title);
+        const current = parseEpisodeQuality(stored);
+        return candidate !== null && current !== null && improvesOn(candidate, current, qualities);
+      },
       fileRank: (stored) => {
         const quality = parseEpisodeQuality(stored);
         return quality && qualityRank(quality);

@@ -1,7 +1,13 @@
 import { parseMovieTitle } from '@mediarr/module-movies';
 import { parseEpisodePath, parseSeriesTitle } from '@mediarr/module-tv';
 import { describe, expect, it } from 'vitest';
-import { normalizeTitle, releaseCarriesNames, titlesMatch } from './release-selection.js';
+import {
+  normalizeTitle,
+  pickBetterRelease,
+  releaseCarriesNames,
+  titlesMatch,
+  type RankedRelease,
+} from './release-selection.js';
 
 describe('normalizeTitle & titlesMatch (issue #286)', () => {
   it('folds apostrophes, accents, and ampersands', () => {
@@ -78,5 +84,36 @@ describe('release names against tracked titles (#286)', () => {
     ['Ёлки', 'Елки'],
   ])('%s is %s', (candidate, title) => {
     expect(titlesMatch(candidate, title)).toBe(true);
+  });
+});
+
+describe('pickBetterRelease', () => {
+  const ranked = (rank: number, seeders: number | null, title = `${rank}/${seeders}`): RankedRelease => ({
+    rank,
+    release: {
+      title, size: 1, seeders, leechers: null, downloadUrl: 'magnet:?x', guid: title, category: null,
+    },
+  });
+  /** The winner, which must not depend on the order of the results. */
+  const best = (...releases: RankedRelease[]) => {
+    const pick = (list: RankedRelease[]) =>
+      list.reduce<RankedRelease | null>(pickBetterRelease, null)?.release.title;
+    expect(pick([...releases].reverse())).toBe(pick(releases));
+    return pick(releases);
+  };
+
+  it('compares the seeders only within one quality', () => {
+    expect(best(ranked(1, 900), ranked(0, 1))).toBe('0/1');
+    expect(best(ranked(0, 3), ranked(0, 9), ranked(1, 900))).toBe('0/9');
+  });
+
+  it('takes a torrent without seeders only when there is nothing else', () => {
+    expect(best(ranked(0, 0), ranked(1, 1), ranked(2, 900))).toBe('1/1');
+    expect(best(ranked(0, 0), ranked(1, 0))).toBe('0/0');
+  });
+
+  it('goes by quality when the seeders are unknown, and puts known ones first', () => {
+    expect(best(ranked(0, null), ranked(1, 900), ranked(2, 0))).toBe('0/null');
+    expect(best(ranked(0, null), ranked(0, 1))).toBe('0/1');
   });
 });

@@ -689,6 +689,17 @@ describe('books release search (issue #46)', () => {
     await expect(res.json()).resolves.toEqual({ results: [], errors: [] });
   });
 
+  it('passes on the title that the search is for (#763)', async () => {
+    const search = vi.fn().mockResolvedValue({ results: [], errors: [], best: 0 });
+    const url = await mount(createBooksModule().createRouter(ctxWithIndexerSearch({ search })));
+    const titleId = '11111111-1111-4111-8111-111111111111';
+
+    const res = await fetch(`${url}/releases/search?q=x&titleId=${titleId}`);
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ titleId }));
+    await expect(res.json()).resolves.toMatchObject({ best: 0 });
+    expect((await fetch(`${url}/releases/search?q=x&titleId=1`)).status).toBe(400);
+  });
+
   it('rejects missing, empty and oversized queries with 400 invalid_query', async () => {
     const search = vi.fn().mockResolvedValue({ results: [], errors: [] });
     const url = await mount(

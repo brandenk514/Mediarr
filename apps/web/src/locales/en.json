@@ -854,6 +854,7 @@
     "zoomOutSign": "−"
   },
   "releases": {
+    "best": "Best release",
     "category": "category {{category}}",
     "download": "Download",
     "downloadNamed": "Download {{name}}",

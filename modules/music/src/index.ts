@@ -100,7 +100,7 @@ export {
   type MusicIdentifyOptions,
   type MusicIdentifyOutcome,
 } from './import/identify.js';
-export { isUpgrade, meetsProfile, qualityRank } from './quality/grade.js';
+export { improvesOn, isUpgrade, profileRank, qualityRank } from './quality/grade.js';
 export { runMusicRegrade, type MusicRegradeSummary } from './quality/regrade.js';
 export {
   createMusicRegradeStore,
@@ -159,6 +159,7 @@ const MBID_SCHEMA = z.string().uuid();
 const RELEASE_SEARCH_SCHEMA = z.object({
   query: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().positive().max(100).optional(),
+  titleId: z.string().uuid().optional(),
 });
 
 /**
@@ -326,6 +327,7 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
         const parsed = RELEASE_SEARCH_SCHEMA.safeParse({
           query: req.query.q,
           limit: req.query.limit,
+          titleId: req.query.titleId,
         });
         if (!parsed.success) {
           badRequest(res, 'invalid_query');
@@ -336,6 +338,7 @@ export function createMusicModule(options: MusicModuleOptions = {}): MediarrModu
             query: parsed.data.query,
             mediaType: 'music',
             limit: parsed.data.limit,
+            titleId: parsed.data.titleId,
           }),
         );
       });
