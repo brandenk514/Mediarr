@@ -1352,10 +1352,13 @@
         "hardware": {
           "failed": {
             "busy": "The card was already converting as many videos as it can.",
-            "cannotEncode": "This card cannot convert videos, or the driver does not support it any more.",
+            "cannotEncode": "This card cannot convert videos this way, or its driver does not support it. For Intel, try the other choice.",
             "driverTooOld": "The NVIDIA driver on the server is too old. Update it.",
             "noAccess": "Mediarr finds no NVIDIA driver. Install it on the server and, for Docker, the NVIDIA Container Toolkit, and give the card to the server container.",
-            "noCard": "The driver is there, but it finds no NVIDIA card.",
+            "noAccessDri": "Mediarr finds no graphics card. Check that the server has /dev/dri and, for Docker, give it to the server container.",
+            "noCard": "The server has a graphics card, but not one of this kind.",
+            "noDriver": "Mediarr has no driver that works with this card.",
+            "noPermission": "Mediarr may not open the graphics card. Add the card’s group to the server container, as the documentation explains.",
             "noVideo": "The container has the card, but not its video part. Add “video” to the capabilities in the compose file.",
             "other": "The card could not convert it. The server’s log may say more.",
             "tooSlow": "The card took too long."
@@ -1366,10 +1369,12 @@
           "label": "Graphics card",
           "none": "Do not use one",
           "nvidia": "NVIDIA (untested)",
+          "quickSync": "Intel, 11th generation or newer (untested)",
           "test": "Test the card",
           "testing": "Converting a short clip…",
           "testRunning": "Another test is running. Try again in a minute.",
           "untested": "Nobody has tried this on a real card yet. Test the card before you save. If it fails on a video, the processor converts that one.",
+          "vaapi": "AMD or older Intel (untested)",
           "works": "The card works. It converted a Full HD clip at {{speed}} times playing speed.",
           "worksCompared": "The card works. It converted a Full HD clip at {{speed}} times playing speed, and the processor alone at {{cpuSpeed}} times."
         },

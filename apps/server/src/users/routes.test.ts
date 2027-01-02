@@ -24,6 +24,7 @@ import { userRoutes, type UserRouteDeps } from './routes.js';
 import type { UserRow, UserStore } from './store.js';
 
 const servers: Server[] = [];
+const API_TOKEN = 'an-api-token';
 
 const ADMIN_ID = randomUUID();
 const OTHER_ID = randomUUID();
@@ -110,7 +111,11 @@ async function mount(
 }> {
   const userStore = fakeUserStore(rows);
   const sessionStore = fakeSessionStore();
-  const service = createUserService({ userStore, sessionStore });
+  const service = createUserService({
+    userStore,
+    sessionStore,
+    signOuts: { addUser: async () => {} },
+  });
   // The acting admin signs in normally, so the route runs behind the real
   // cookie → session → epoch chain rather than a hand-stubbed req.session.
   const { token } = await createSession(sessionStore, {
@@ -125,7 +130,12 @@ async function mount(
   app.use(cookieParser());
   app.use(
     '/api/v1/users',
-    requireAuth(sessionStore),
+    // The only API token there is, and it is the admin's.
+    requireAuth(sessionStore, async (plaintext) =>
+      plaintext === API_TOKEN
+        ? { userId: ADMIN_ID, username: 'admin', role: 'admin', epoch: '0', createdAt: '' }
+        : null,
+    ),
     requireAdmin,
     userRoutes({
       service,
@@ -240,6 +250,22 @@ describe('user routes (issue #53 / CodeQL #18)', () => {
     });
     expect(res.status).toBe(204);
     expect(sessionStore.data.has(`auth-epoch:${OTHER_ID}`)).toBe(true);
+  });
+
+  it('makes no browser session for an API token that changes its own role', async () => {
+    const rows = [row(ADMIN_ID, 'admin', 'admin'), row(OTHER_ID, 'second-admin', 'admin')];
+    const { url, sessionStore } = await mount(rows);
+    const res = await fetch(`${url}/${ADMIN_ID}/role`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${API_TOKEN}`,
+        cookie: `${SESSION_COOKIE}=chosen`,
+      },
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    expect(res.status).toBe(200);
+    expect(sessionStore.data.has('session:chosen')).toBe(false);
   });
 
   it('says that a password was set when only the counters could not be cleared (#751)', async () => {

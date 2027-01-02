@@ -43,9 +43,19 @@ address on their GitHub profile instead, and say that it is a security report.
   run behind a reverse proxy with TLS on a trusted network. The session cookie
   is `Secure` by default; `ALLOW_INSECURE_HTTP=true` turns that off for home
   networks without a certificate, and is off unless someone sets it.
+- **Mediarr serves the media files themselves**, to signed-in users only, and only from the
+  media folders that an admin added. No request names a path: a player gets a session for
+  one title, which nobody else can use. When the user signs out or loses access, a
+  file that is being sent stops within seconds, and the session itself ends after five
+  minutes without use. Every path is checked again before a file is opened, links in it
+  included.
 - **Media files and downloads are untrusted input.** The server reads their names, tags
-  and contents, and runs ffprobe and ffmpeg on them. Reports about a file that makes
-  Mediarr read outside the media folders, run something or stop working are welcome.
+  and contents, and runs ffprobe and ffmpeg on them, without a shell and without passing
+  on its environment. They get the open file and are told to open no other file or address.
+  That is a setting of theirs and not a sandbox: they run as the same user as the server,
+  so a flaw in ffmpeg itself could reach whatever the server can. Reports about a file
+  that makes Mediarr read outside the media folders, run something or stop working are
+  welcome.
 - Request access logs redact the `cookie` and `authorization` headers, so
   session tokens never reach `docker logs` or a log aggregator. Tokens logged
   by deployments updated before this fix expire with the session TTL (7 days).

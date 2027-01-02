@@ -317,6 +317,42 @@ to be of another one and deletes the old title, the progress moves to the new on
   is kept. Playing the title again ends it; a new episode does not.
 - **Undo** works for an hour. It leaves alone what was played in the meantime.
 
+## Playing files
+
+`/api/v1/playback` plays episodes, movies and music, and `/api/v1/reading` serves books.
+Both are for every signed-in user, and neither takes or returns a path.
+
+| Route | What it does |
+|---|---|
+| `POST /playback/sessions` | starts playing a title. The browser says which formats it knows, and the answer has the address to play, the tracks and the qualities |
+| `GET /playback/sessions/:id/stream` | the file as it is, in parts (`Range`) |
+| `GET /playback/sessions/:id/hls/:name` | a converted title: HLS with MP4 segments |
+| `GET /playback/sessions/:id/subtitles/:subtitlesId` | subtitles that are text, a piece at a time |
+| `POST /playback/sessions/:id/keep-alive`, `DELETE /playback/sessions/:id` | keeps the session, or ends it |
+| `GET /playback/episodes/:id/next` | what comes after an episode |
+| `PUT /playback/preferences` | the languages for sound and subtitles |
+| `/playback/settings`, `/playback/hardware` | limits for converting and the graphics card, for admins |
+| `GET /reading/editions/:id/file` | an EPUB or PDF |
+
+- **As little work as possible:** the file as it is, else packed anew, else with other
+  sound, and only then with another picture. When a movie has several files, the one with
+  the best quality plays, whatever the browser knows.
+- **Converting** runs one ffmpeg for each viewer. It is paused when it is about 90 seconds
+  ahead, and what was seen is deleted. Going elsewhere in the film starts a new one.
+- **Sessions** are in memory and belong to one user. Without a sign of life they end after
+  five minutes, and a conversion with them. Signing out alone does not end them sooner, but each
+  request needs a signed-in user who may see this media type, and while a file is being
+  sent, Mediarr keeps checking that.
+- **Opening a file:** the stored path has to be inside a media folder, and so does the
+  real one after following links. Whether a folder is offline is known for each, so a disk
+  that hangs does not hold up the others. Only admins are told what is wrong with a file.
+- **ffmpeg and ffprobe** get the open file and not its path, are told to open nothing else
+  (`-protocol_whitelist fd`), and run without a shell and without being passed the server's
+  environment. They are not in a sandbox: they run as the server's user.
+- **A book** is shown in the browser without its scripts.
+
+[Playing media](/playing) is the guide for whoever runs the server.
+
 ## Requests
 
 With `/api/v1/requests`, users ask for a movie, series, album or book that is not

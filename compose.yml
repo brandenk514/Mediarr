@@ -69,6 +69,12 @@ services:
     #         - driver: nvidia
     #           count: 1
     #           capabilities: [gpu, compute, video, utility]
+    # The same for an AMD or Intel chip (#627). Put the number that
+    # `stat -c %g /dev/dri/renderD128` prints on the host in place of 992.
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "992"
     depends_on:
       postgres:
         condition: service_healthy

@@ -54,19 +54,20 @@ function withSubtitles(
   filters: string,
   width: number,
   height: number,
+  forEncoder: string,
 ): string {
   const video = `[0:${track.index}]`;
   const own = `[0:${subtitles.index}]`;
   const overlay = 'overlay=x=(W-w)/2:y=H-h:eof_action=pass:format=yuv420';
   const [ownWidth, ownHeight] = [track.width ?? 1920, track.height ?? 1080];
   if (SUBTITLES_LIKE_THE_PICTURE.includes(subtitles.codec ?? '')) {
-    return `${own}scale=w=${ownWidth}:h=-2[s];${video}[s]${overlay}[p];[p]${filters}[v]`;
+    return `${own}scale=w=${ownWidth}:h=-2[s];${video}[s]${overlay}[p];[p]${filters},${forEncoder}[v]`;
   }
   const share = Math.min(1, width / ownWidth, height / ownHeight);
   const shownWidth = Math.max(2, Math.round((ownWidth * share) / 2) * 2);
   return (
     `${video}${filters}[p];${own}scale=w=${shownWidth}:h=-2[s];` +
-    `[p][s]${overlay},format=yuv420p[v]`
+    `[p][s]${overlay},${forEncoder}[v]`
   );
 }
 
@@ -78,17 +79,47 @@ function withSubtitles(
 const PROCESSOR_ENCODER = [
   ...['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-crf', '22'],
 ];
-const ENCODER: Record<Card['hardware'], string[]> = {
-  nvidia: [
+/** With limits only, so that each driver finds a way to keep to them. */
+const bitrate = (kilobits: number) => ['-b:v', `${Math.round(kilobits * 0.7)}k`];
+
+const ENCODER: Record<Card['hardware'], (kilobits: number) => string[]> = {
+  nvidia: () => [
     ...['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-profile:v', 'high'],
     ...['-rc', 'vbr', '-cq', '23', '-b:v', '0'],
     // Without it, a forced whole picture is none that a player can begin with.
     ...['-forced-idr', '1'],
   ],
+  quick_sync: (kilobits) => [
+    ...['-c:v', 'h264_qsv', '-preset', 'veryfast', '-profile:v', 'high', '-forced_idr', '1'],
+    ...bitrate(kilobits),
+  ],
+  vaapi: (kilobits) => ['-c:v', 'h264_vaapi', '-profile:v', 'high', ...bitrate(kilobits)],
+};
+
+/** What the encoder takes, at the end of the filters. */
+const FOR_ENCODER: Record<Card['hardware'], string> = {
+  nvidia: 'format=yuv420p',
+  quick_sync: 'format=nv12',
+  // It takes only pictures that are on the card already.
+  vaapi: 'format=nv12,hwupload',
+};
+
+/** Before the input as well, also when the processor reads the video. */
+const DEVICE: Record<Card['hardware'], (device: string) => string[]> = {
+  nvidia: () => [],
+  quick_sync: (device) => [
+    ...['-init_hw_device', `vaapi=card:${device}`, '-init_hw_device', 'qsv=sync@card'],
+  ],
+  vaapi: (device) => ['-init_hw_device', `vaapi=card:${device}`, '-filter_hw_device', 'card'],
 };
 
 /** Before the input. Most formats that the card cannot read are then left to the processor. */
-const DECODER: Record<Card['hardware'], string[]> = { nvidia: ['-hwaccel', 'cuda'] };
+const READS_WITH_VAAPI = ['-hwaccel', 'vaapi', '-hwaccel_device', 'card'];
+const DECODER: Record<Card['hardware'], string[]> = {
+  nvidia: ['-hwaccel', 'cuda'],
+  quick_sync: READS_WITH_VAAPI,
+  vaapi: READS_WITH_VAAPI,
+};
 
 function pictureArgs(
   track: VideoTrack,
@@ -108,14 +139,15 @@ function pictureArgs(
     ...toNormalColors(track),
     'format=yuv420p',
   ].join(',');
+  const forEncoder = card === null ? 'format=yuv420p' : FOR_ENCODER[card.hardware];
   return [
     ...(subtitles === null
-      ? ['-map', `0:${track.index}`, '-vf', filters]
+      ? ['-map', `0:${track.index}`, '-vf', `${filters},${forEncoder}`]
       : [
-          ...['-filter_complex', withSubtitles({ track, subtitles }, filters, width, height)],
+          ...['-filter_complex', withSubtitles({ track, subtitles }, filters, width, height, forEncoder)],
           ...['-map', '[v]'],
         ]),
-    ...(card === null ? PROCESSOR_ENCODER : ENCODER[card.hardware]),
+    ...(card === null ? PROCESSOR_ENCODER : ENCODER[card.hardware](kilobits)),
     ...['-maxrate', `${kilobits}k`, '-bufsize', `${kilobits * 2}k`],
     // A segment can only begin with a whole picture.
     ...['-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_SECONDS})`],
@@ -154,6 +186,7 @@ export function conversionArgs(
   return [
     ...(card === null ? QUIET : ERRORS_ONLY),
     ...INPUT_LIMITS,
+    ...(convertsPicture && card?.device != null ? DEVICE[card.hardware](card.device) : []),
     ...(convertsPicture && card?.reads === true ? DECODER[card.hardware] : []),
     // A picture that is kept starts earlier than asked; the sound then has to as well.
     ...(keepsPicture ? ['-noaccurate_seek'] : []),

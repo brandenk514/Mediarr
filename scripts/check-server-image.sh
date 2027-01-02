@@ -17,6 +17,13 @@ if ffmpeg -hide_banner -buildconf | grep -q -- '--enable-nonfree'; then
 fi
 # For converting video on an NVIDIA GPU (#610).
 ffmpeg -hide_banner -encoders | grep nvenc
+# The same for AMD and Intel chips (#627), on PCs only.
+if [ "$(dpkg --print-architecture)" = amd64 ]; then
+  ffmpeg -hide_banner -encoders | grep h264_vaapi
+  ffmpeg -hide_banner -encoders | grep h264_qsv
+  ls /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so /usr/lib/x86_64-linux-gnu/dri/radeonsi_drv_video.so \
+    /usr/lib/x86_64-linux-gnu/libmfx-gen.so.1.2
+fi
 pg_dump --version | grep ' 18\.'
 pg_restore --version | grep ' 18\.'
 
