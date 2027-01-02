@@ -208,13 +208,21 @@ function pinLookup(
   // The callback a `LookupFunction` takes (#826 review): the address union
   // and the optional family are Node's shape, and Node asks for the address
   // even with an error — the error calls pass an empty string, and Node
-  // reads the error. The lookup answers with checked addresses only.
+  // reads the error. The lookup answers with checked addresses only, in the
+  // shape Node's own `all` option asks for: the whole array when it asks
+  // for every answer, and the single address it will connect to otherwise —
+  // an array where Node expects one address answers ERR_INVALID_IP_ADDRESS.
   callback: (error: Error | null, address: string | CheckedAnswer[], family?: number) => void,
 ) => void {
-  return (hostname, _options, callback) => {
+  return (hostname, options, callback) => {
+    const wantsAll = (options as { all?: boolean } | undefined)?.all === true;
+    const handOut = (addresses: CheckedAnswer[]): void => {
+      if (wantsAll) callback(null, addresses);
+      else callback(null, addresses[0]!.address, addresses[0]!.family);
+    };
     const known = checked.get(hostname);
     if (known !== undefined) {
-      callback(null, known);
+      handOut(known);
       return;
     }
     let settled = false;
@@ -247,7 +255,7 @@ function pinLookup(
         }
         const addresses = answers.map(({ address, family }) => ({ address, family }));
         checked.set(hostname, addresses);
-        callback(null, addresses);
+        handOut(addresses);
       },
       (error: unknown) => {
         if (settled) return;
@@ -275,6 +283,10 @@ function send(
       resolve,
     );
     pending.on('error', reject);
+    // http.request, unlike http.get, sends nothing until the request is
+    // ended; without this the fetch would connect and then wait out the
+    // whole time bound for an answer no request ever asked for.
+    pending.end();
   });
 }
 

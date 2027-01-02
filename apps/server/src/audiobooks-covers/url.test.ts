@@ -54,14 +54,18 @@ const scripted: Scripted[] = [];
 const connected: Connected[] = [];
 /** Bytes an endless answer has pushed; the fetch must stop reading early. */
 let endlessPushed = 0;
+/** What the fake hands the lookup as its options — Node's request shape. */
+let fakeLookupOptions: { hints?: number; all?: boolean } = { hints: 1024, all: true };
 
 const CHUNK = 1024 * 1024;
 
 /**
  * The fake `http.request`: it asks the lookup for its address the way Node
- * does — with every answer it gives, and an error ending the request — then
- * answers with the scripted result. A request whose lookup fails never
- * connects, which is what the block tests below see.
+ * does — with the options Node's request asks with, an answer in the shape
+ * asked, and an error ending the request — and answers with the scripted
+ * result only once the request is ended, the way Node does: http.request,
+ * unlike http.get, sends nothing until end(). A request whose lookup fails
+ * never connects, which is what the block tests below see.
  */
 function fakeRequest(
   url: URL,
@@ -78,6 +82,25 @@ function fakeRequest(
       if (signal?.aborted) pending.emit('error', aborted());
       else task();
     });
+
+  // Node sends a request only once it is ended, and http.request does not
+  // end it by itself; the fake answers the same way — once the lookup has
+  // answered and the request has been ended — so a fetch that forgets to
+  // end its request gets no answer here either.
+  let ended = false;
+  let looked = false;
+  let answered = false;
+  const finish = (): void => {
+    if (ended && looked && !answered) {
+      answered = true;
+      answer();
+    }
+  };
+  (pending as EventEmitter & { end: () => EventEmitter }).end = () => {
+    ended = true;
+    finish();
+    return pending;
+  };
 
   function answer(): void {
     const next = scripted.shift() ?? { status: 200, body: new Uint8Array() };
@@ -109,7 +132,8 @@ function fakeRequest(
         options: unknown,
         callback: (
           error: Error | null,
-          addresses?: { address: string; family: number }[],
+          answers?: string | { address: string; family: number }[],
+          family?: number,
         ) => void,
       ) => void)
     | undefined;
@@ -118,19 +142,38 @@ function fakeRequest(
     return pending;
   }
   if (typeof pinned === 'function') {
-    pinned(entry.url.hostname, { all: true, family: 0 }, (error, answers) => {
+    pinned(entry.url.hostname, fakeLookupOptions, (error, answers, family) => {
       if (error !== null) {
         later(() => pending.emit('error', error));
         return;
       }
-      entry.answers = answers ?? null;
+      // Node takes the whole array only when it asked for every answer, and
+      // a single address when it did not — the other shape is not an address
+      // it can use, as ERR_INVALID_IP_ADDRESS (#826 review's pin rides
+      // either shape).
+      const wantsAll = fakeLookupOptions.all === true;
+      const isList = Array.isArray(answers);
+      if (wantsAll !== isList) {
+        later(() =>
+          pending.emit(
+            'error',
+            Object.assign(new Error('Invalid IP address'), { code: 'ERR_INVALID_IP_ADDRESS' }),
+          ),
+        );
+        return;
+      }
+      entry.answers = isList
+        ? (answers as { address: string; family: number }[])
+        : [{ address: answers as string, family: family ?? 0 }];
       connected.push(entry);
-      answer();
+      looked = true;
+      finish();
     });
     return pending;
   }
   connected.push(entry);
-  answer();
+  looked = true;
+  finish();
   return pending;
 }
 
@@ -140,6 +183,7 @@ beforeEach(() => {
   scripted.length = 0;
   connected.length = 0;
   endlessPushed = 0;
+  fakeLookupOptions = { hints: 1024, all: true };
   // The fake stands in for the real request — the cast is the repo's way of
   // putting a fake with a hand-read `options` in a mock's place.
   vi.mocked(sendPlain).mockReset().mockImplementation(fakeRequest as unknown as typeof sendPlain);
@@ -307,6 +351,18 @@ describe('the cover address fetch (#410)', () => {
     for (const { answers } of connected) {
       expect(answers).toEqual([{ address: '93.184.216.34', family: 4 }]);
     }
+  });
+
+  it('answers the single checked address when Node does not ask for all', async () => {
+    // Node without Happy Eyeballs asks the lookup for the one address it
+    // will connect to (#826 review): the pin answers in that shape — an
+    // array there would answer ERR_INVALID_IP_ADDRESS, as Node does.
+    fakeLookupOptions = { hints: 1024 };
+    toAddress('93.184.216.34');
+    scripted.push({ status: 200, body: image() });
+    expect(await fetchCoverUrl(PUBLIC)).not.toBeNull();
+    expect(connected).toHaveLength(1);
+    expect(connected[0]!.answers).toEqual([{ address: '93.184.216.34', family: 4 }]);
   });
 
   it('follows a redirect, and checks the address it leads to', async () => {
