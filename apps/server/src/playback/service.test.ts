@@ -86,7 +86,7 @@ function setup({
       title: async (userId) => {
         const state = {
           ...{ positionMs: savedMs, durationMs: null, place: null, fraction: null },
-          ...{ playedAt: null, recordedAt: DATE },
+          ...{ isEnded: false, playedAt: null, recordedAt: DATE },
         };
         return { state: userId === 'anna' ? state : null, notInterested: false, hasFile: true };
       },
