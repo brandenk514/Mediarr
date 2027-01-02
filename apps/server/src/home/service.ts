@@ -19,6 +19,9 @@ const ROWS = [
   { id: 'recent-books', moduleId: 'books', load: 'recentBooks' },
 ] as const satisfies { id: HomeRowId; moduleId: string; load: keyof HomeStore }[];
 
+/** Audiobooks join when they have a page to open (#413). */
+const CONTINUE_TYPES = ['series', 'movie', 'book'] as const;
+
 /** Enough to scroll through on a wide screen; the library pages have the rest. */
 const ROW_LENGTH = 20;
 
@@ -58,7 +61,7 @@ function pickFeatured(
 export function createHomeService(deps: HomeServiceDeps): HomeService {
   async function toContinue(session: SessionData): Promise<HomeContinueDto> {
     try {
-      return { failed: false, ...(await deps.progress.toContinue(ROW_LENGTH, session)) };
+      return { failed: false, ...(await deps.progress.toContinue(ROW_LENGTH, session, CONTINUE_TYPES)) };
     } catch (error) {
       deps.logger.error({ err: error, row: 'continue' }, 'could not load a Home row');
       return { failed: true, items: [] };

@@ -18,7 +18,7 @@ const video = (positionMs: number, durationMs: number | null = HOUR) => ({ posit
 function state(values: Partial<ProgressState> = {}): ProgressState {
   return {
     ...{ positionMs: null, durationMs: null, place: null, fraction: null, playedAt: null },
-    recordedAt: at(10),
+    ...{ isEnded: false, recordedAt: at(10) },
     ...values,
   };
 }
@@ -157,8 +157,37 @@ describe('the end of an audiobook (#417)', () => {
     expect(moveTo(again, video(HOUR * 0.8), at(5), rule)).toMatchObject({ playedAt: at(5) });
   });
 
+  it('is remembered with the place, until the book is started again or marked', () => {
+    const rule = audiobookRule(80);
+    const ended = moveTo(null, video(HOUR * 0.8), at(1), rule)!;
+    expect(ended.isEnded).toBe(true);
+    const again = moveTo(ended, video(HOUR * 0.1), at(2), rule);
+    expect(again).toMatchObject({ isEnded: false, playedAt: at(1) });
+    for (const played of [true, false]) {
+      expect(markPlayed(ended, played, at(2)).isEnded).toBe(false);
+    }
+    expect(moveTo(ended, video(HOUR), at(2), rule)).toMatchObject({
+      ...{ positionMs: null, isEnded: false, playedAt: at(1) },
+    });
+  });
+
+  it('goes by the percentage of its own time, until the next position', () => {
+    const ended = moveTo(null, video(HOUR * 0.8), at(1), audiobookRule(80));
+    // Raised: the book goes on.
+    expect(moveTo(ended, video(HOUR * 0.81), at(2), audiobookRule(95))).toMatchObject({
+      ...{ isEnded: false, playedAt: at(1) },
+    });
+    // Lowered while the book is played a second time, which then ends here.
+    const again = moveTo(ended, video(HOUR * 0.6), at(2), audiobookRule(80));
+    expect(moveTo(again, video(HOUR * 0.61), at(3), audiobookRule(50))).toMatchObject({
+      ...{ isEnded: true, playedAt: at(3) },
+    });
+  });
+
   it('does not come while the length is not certain', () => {
     expect(isPlayedAt(video(HOUR), NEVER_PLAYED)).toBe(false);
+    const played = state({ playedAt: at(1), recordedAt: at(1) });
+    expect(moveTo(played, video(HOUR), at(2), NEVER_PLAYED)).toMatchObject({ isEnded: false });
   });
 
   it('is not where a very short one starts', () => {

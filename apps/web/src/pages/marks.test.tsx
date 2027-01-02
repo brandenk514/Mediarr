@@ -64,7 +64,7 @@ function homeWith(items: Item[], more: Partial<HomeResponseDto> = {}): HomeRespo
   return {
     featured: null,
     continue: { failed: false, items },
-    rows: [{ id: 'recent-movies', failed: false, items: [FILM.title] }],
+    rows: [{ id: 'recent-movies', failed: false, items: [{ ...FILM.title, kind: 'movie' }] }],
     needsMediaFolder: false,
     ...more,
   };

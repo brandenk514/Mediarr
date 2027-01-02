@@ -253,7 +253,28 @@ describe('GET /books (issue #411)', () => {
         missingMetadata: false,
         decade: 1990,
       }),
+      undefined,
     );
+  });
+
+  it('asks who is listening only for lists by progress (#417)', async () => {
+    const store = fakeLibraryStore();
+    const someone = { userId: 'anna' };
+    const listener = vi.fn(() => someone);
+    const url = await mount(
+      createAudiobooksModule({ libraryStore: store, listener }).createRouter(stubCtx),
+    );
+    await fetch(`${url}/books?sort=title.asc`);
+    expect(listener).not.toHaveBeenCalled();
+    for (const query of ['progress=played', 'sort=progress.asc', 'sort=listened.desc']) {
+      expect((await fetch(`${url}/books?${query}&limit=5&offset=5`)).status).toBe(200);
+      expect(store.getBooks).toHaveBeenLastCalledWith(expect.anything(), someone);
+      expect(store.getBookCount).toHaveBeenLastCalledWith(expect.anything(), someone);
+    }
+    const nobody = await mount(
+      createAudiobooksModule({ libraryStore: store }).createRouter(stubCtx),
+    );
+    expect((await fetch(`${nobody}/books?progress=played`)).status).toBe(401);
   });
 
   it('answers the decades /filters can return and the edit bounds the filters carry (#411 review)', async () => {
@@ -272,7 +293,7 @@ describe('GET /books (issue #411)', () => {
     ] as const) {
       const res = await fetch(`${url}/books?${query}`);
       expect(res.status, query).toBe(200);
-      expect(store.getBooks).toHaveBeenCalledWith(expect.objectContaining({ decade }));
+      expect(store.getBooks).toHaveBeenCalledWith(expect.objectContaining({ decade }), undefined);
     }
     // The edit's bounds (#408): a publisher of 500 and a language of 100
     // characters are what the library can hold, so /books must take them.

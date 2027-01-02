@@ -29,6 +29,11 @@ export interface ProgressState {
   durationMs: number | null;
   place: string | null;
   fraction: number | null;
+  /**
+   * At this position an audiobook counted as played when it was reported. One
+   * that is listened to again has a position and `playedAt` too, but not this.
+   */
+  isEnded: boolean;
   playedAt: Date | null;
   recordedAt: Date;
 }
@@ -38,7 +43,10 @@ export type Position =
   | { positionMs: number; durationMs: number | null }
   | { place: string; fraction: number };
 
-const NOWHERE = { positionMs: null, durationMs: null, place: null, fraction: null };
+const NOWHERE = {
+  ...{ positionMs: null, durationMs: null, place: null, fraction: null },
+  isEnded: false,
+};
 
 /** Near its end, a book counts as read, but the place in it is still there (#440). */
 export function isInTheMiddle({ positionMs, place, fraction, playedAt }: ProgressState): boolean {
@@ -74,10 +82,8 @@ function isOver(position: Position, rule: PlayedRule): boolean {
 }
 
 /** Whether a title was played already, and not started again since. */
-function isStillPlayed(state: ProgressState, rule: PlayedRule): boolean {
-  if (state.playedAt === null) return false;
-  const { positionMs, durationMs } = state;
-  return !isInTheMiddle(state) || (positionMs !== null && isPlayedAt({ positionMs, durationMs }, rule));
+function isStillPlayed(state: ProgressState): boolean {
+  return state.playedAt !== null && (!isInTheMiddle(state) || state.isEnded);
 }
 
 /** The state after an update; null when it is not newer than what is there. */
@@ -91,9 +97,12 @@ export function moveTo(
   const playedAt = before?.playedAt ?? null;
   if (isPlayedAt(position, rule)) {
     // A player goes on reporting through the credits, which is not playing it again.
-    const isSameTime = before !== null && isStillPlayed(before, rule);
+    const isSameTime = before !== null && isStillPlayed(before);
     return {
-      ...(isOver(position, rule) ? NOWHERE : { ...NOWHERE, ...position }),
+      ...(isOver(position, rule)
+        ? NOWHERE
+        : // How far into a book its place is says the same.
+          { ...NOWHERE, ...position, isEnded: 'positionMs' in position }),
       playedAt: isSameTime ? playedAt : recordedAt,
       recordedAt,
     };
@@ -122,7 +131,7 @@ export function markPlayed(
     const isPlayed = before !== null && before.playedAt !== null && !isInTheMiddle(before);
     return { ...NOWHERE, playedAt: isPlayed ? before.playedAt : at, recordedAt: at };
   }
-  return { ...(before ?? NOWHERE), playedAt: null, recordedAt: at };
+  return { ...(before ?? NOWHERE), isEnded: false, playedAt: null, recordedAt: at };
 }
 
 /** As if it had never been started. The time counts, as in `markPlayed`. */

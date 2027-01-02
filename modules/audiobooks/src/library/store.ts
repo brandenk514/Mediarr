@@ -21,6 +21,12 @@ import {
   type ListQuery,
 } from '@mediarr/shared';
 import { audiobookHasFile } from './has-file.js';
+import {
+  audiobookListenedAt,
+  audiobookProgress,
+  audiobookProgressPart,
+  type AudiobookListener,
+} from './listening.js';
 
 /**
  * Persistence + serialization surface the audiobooks module's reads need —
@@ -92,11 +98,15 @@ export interface AudiobookLibraryStore {
    * narrators, series, tags and genres; the filters combine; the order ends
    * in the book's id, so pages never overlap. Every book carries the
    * credits of its page — the authors and the series with their sequences —
-   * read in one query per page, and no folder path (#411 review).
+   * read in one query per page, and no folder path (#411 review). What the
+   * query asks about progress is about the listener (#417).
    */
-  getBooks(query: AudiobookListQuery): Promise<AudiobookListBookDto[]>;
+  getBooks(
+    query: AudiobookListQuery,
+    listener?: AudiobookListener,
+  ): Promise<AudiobookListBookDto[]>;
   /** How many books the query's filters and search find across all pages. */
-  getBookCount(query: AudiobookListQuery): Promise<number>;
+  getBookCount(query: AudiobookListQuery, listener?: AudiobookListener): Promise<number>;
   /**
    * One book with everything its detail shows (#411): the names in credit
    * order, the series, the files in play order and the chapters in book
@@ -392,6 +402,12 @@ type EntityLink =
 /** The credits of a book that credits no author and belongs to no series (#411 review). */
 const NO_CREDITS: AudiobookBookCredits = { authors: [], series: [] };
 
+/** The route asks for one whenever a query is about progress (#417). */
+function known(listener: AudiobookListener | undefined): AudiobookListener {
+  if (listener === undefined) throw new Error('a query about progress needs its listener');
+  return listener;
+}
+
 export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStore {
   /** The search text (#411): titles, subtitles, the linked names, tags and genres. */
   function bookSearch(q: string | undefined): SQL | undefined {
@@ -438,7 +454,7 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
   }
 
   /** The filters combine: a book answers when it meets every one given (#411). */
-  function bookFilters(query: AudiobookListQuery): SQL[] {
+  function bookFilters(query: AudiobookListQuery, listener?: AudiobookListener): SQL[] {
     const conditions: SQL[] = [];
     if (query.authorId !== undefined) {
       conditions.push(
@@ -554,6 +570,9 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         query.missingFiles ? sql<boolean>`not (${audiobookHasFile()})` : audiobookHasFile(),
       );
     }
+    if (query.progress !== undefined) {
+      conditions.push(sql<boolean>`${audiobookProgress(known(listener))} = ${query.progress}`);
+    }
     return conditions;
   }
 
@@ -563,7 +582,7 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
    * Nulls sort last in every direction: an unknown year, duration or size
    * belongs at the end of the list, not at the front of a desc.
    */
-  function orderBys(query: AudiobookListQuery): SQL[] {
+  function orderBys(query: AudiobookListQuery, listener?: AudiobookListener): SQL[] {
     const sort = query.sort ?? 'title.asc';
     if (sort === 'random') {
       // A stable shuffle: the hash of the id never changes, so the order
@@ -596,6 +615,13 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
         return [sql`${totalFileSize} ${dir} nulls last`, asc(audiobooks.id)];
       case 'series':
         return [sql`${seriesSequence(query.seriesId)} ${dir} nulls last`, asc(audiobooks.id)];
+      case 'progress':
+        return [
+          sql`${audiobookProgressPart(known(listener))} ${dir} nulls last`,
+          asc(audiobooks.id),
+        ];
+      case 'listened':
+        return [sql`${audiobookListenedAt(known(listener))} ${dir} nulls last`, asc(audiobooks.id)];
       default:
         // AUDIOBOOK_SORT guards the field; this keeps the compiler honest.
         throw new Error(`unknown audiobook sort: ${sort}`);
@@ -720,13 +746,13 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
   }
 
   return {
-    async getBooks(query) {
+    async getBooks(query, listener) {
       const rows = await onPage(
         db
           .select(BOOK_COLUMNS)
           .from(audiobooks)
-          .where(and(bookSearch(query.q), ...bookFilters(query)))
-          .orderBy(...orderBys(query))
+          .where(and(bookSearch(query.q), ...bookFilters(query, listener)))
+          .orderBy(...orderBys(query, listener))
           .$dynamic(),
         query,
       );
@@ -734,8 +760,8 @@ export function createAudiobookLibraryStore(db: MediarrDb): AudiobookLibraryStor
       return rows.map((row) => toAudiobookListDto(row, credits.get(row.id) ?? NO_CREDITS));
     },
 
-    async getBookCount(query) {
-      return db.$count(audiobooks, and(bookSearch(query.q), ...bookFilters(query)));
+    async getBookCount(query, listener) {
+      return db.$count(audiobooks, and(bookSearch(query.q), ...bookFilters(query, listener)));
     },
 
     async getBook(bookId) {
