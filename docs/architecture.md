@@ -270,7 +270,8 @@ enqueues the affected module's regrade job.
   dot-namespaced per module). The mail server is in it under `email.server`, its
   password encrypted like the others.
 - **Per user:** `api_tokens`, `title_progress` (how far a user is in an episode,
-  movie, album or book, and whether it was played) and `title_not_interested`.
+  movie, album, book or audiobook, and whether it was played), `title_not_interested`,
+  `title_bookmarks` and `listening_sessions` (when a user listened to an audiobook).
   All of it is deleted with the user, and with the title. `watchlist_titles` is
   what a user wants to remember; it is deleted with the user only. `ereaders` holds
   each user's own e-readers and, without an owner, the shared ones, with `ereader_users`
@@ -287,24 +288,36 @@ enqueues the affected module's regrade job.
 
 ## Progress
 
-`/api/v1/progress` remembers what each user watched and read (#607). It belongs
-to Mediarr's own episode, movie, album or book and not to a file, so it survives
+`/api/v1/progress` remembers what each user watched, read and listened to (#607, #417).
+It belongs to Mediarr's own episode, movie, album, book or audiobook and not to a file, so it survives
 a rescan and a better file. When an import finds the files of a book or an album
 to be of another one and deletes the old title, the progress moves to the new one.
 
 | Route | What it does |
 |---|---|
-| `POST /progress` | saves a position: a time for video, a place for a book |
+| `POST /progress` | saves a position: a time for video and audiobooks, a place for a book |
 | `POST /progress/played` | marks a title, a season or a series as played or not played |
+| `POST /progress/reset` | forgets position and played, as if the title had never been started |
 | `POST /progress/not-interested` | takes a title off what to continue, or puts it back |
-| `POST /progress/undo/:undoId` | puts back exactly what one of the two marks changed |
+| `POST /progress/undo/:undoId` | puts back exactly what one of the three above changed |
 | `GET /progress/continue` | what to go on with, the latest first |
 | `GET /progress/lookup?titles=movie:<id>,series:<id>` | the user's progress in up to 100 titles at once, and what Play opens for each: tiles, search and the calendar use it |
 | `GET /progress/:type/:id` | the user's progress in a title; `series` lists its episodes |
+| `GET /progress/audiobook/:id/bookmarks` | the user's bookmarks in an audiobook, in its order |
+| `POST /progress/bookmarks` | adds one, with a note or without; `PATCH` and `DELETE /progress/bookmarks/:id` change its note and delete it |
+| `GET /progress/sessions` | when the user listened to what, the latest first; `type` and `id` for one title, `limit` and `offset`. `DELETE /progress/sessions/:id` deletes one |
 
 - **Played** is set from 90 % on, or by hand. The title then has no position any
   more, except for a book: it counts as read, but keeps its place until the last
   page. When a file holds several episodes, all of them count as played.
+- **Audiobooks** are played when 10 seconds or less are left, as in audiobookshelf.
+  With `playedFromPercent` in `/api/v1/audiobooks/settings` they are also played from
+  that percentage on. Positions are in the whole book, whose length is the one that
+  Mediarr read from its files, whatever the player says.
+- **Listening sessions** come with `POST /progress`: the player chooses an id when it
+  starts and sends the whole session with each position, so a lost or repeated update
+  does no harm. It is kept also when a newer position is there already, and never
+  has more listening than time has passed. Deleting one leaves the position alone.
 - **Several devices:** each update says when it was recorded, and one that is
   older than what is stored is ignored. A time in the future counts as now.
   Marking a title by hand counts as an update too, also when it changes nothing.

@@ -188,8 +188,9 @@ Build order matters: `shared` → `db` → `module-api` → `queue` → `tmdb` �
   file. A new kind of title adds a column to `title_progress` and
   `title_not_interested` and extends their check, instead of a table of its own.
   Every change runs in `asUser`, one at a time per user, and locks its titles
-  with `hold`. Code that merges two titles calls `moveTitleProgress` of
-  `@mediarr/db` before it deletes one. No route takes a user
+  with `hold`. What is only for listening (#417) is in `title_bookmarks` and
+  `listening_sessions`: `report` writes a session in the transaction of its
+  position, and `listening-store.ts` has the rest. No route takes a user
   id: keep it that way.
 - **Book reader (#440)**: `/reading` on the server sends the EPUB or PDF of an
   edition by its id and keeps each user's text settings; the place in a book is

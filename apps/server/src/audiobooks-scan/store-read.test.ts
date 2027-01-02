@@ -530,11 +530,13 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
         ...DEFAULT_AUDIOBOOK_SETTINGS,
         subtitleFromFolder: true,
         metadataPrecedence: reordered,
+        playedFromPercent: 95,
       });
       expect(await settings.get()).toEqual({
         ...DEFAULT_AUDIOBOOK_SETTINGS,
         subtitleFromFolder: true,
         metadataPrecedence: reordered,
+        playedFromPercent: 95,
       });
 
       // A precedence that drops a source is damaged: it falls back on the
@@ -554,7 +556,10 @@ describe.skipIf(databaseUrl === undefined)('the read step\'s store (#405)', () =
         ...DEFAULT_AUDIOBOOK_SETTINGS,
         subtitleFromFolder: true,
         metadataPrecedence: DEFAULT_AUDIOBOOK_SETTINGS.metadataPrecedence,
+        playedFromPercent: 95,
       });
+      await settings.set(DEFAULT_AUDIOBOOK_SETTINGS);
+      expect(await settings.get()).toEqual(DEFAULT_AUDIOBOOK_SETTINGS);
     });
   });
 });

@@ -1113,9 +1113,8 @@ export const downloadGrabEpisodes = pgTable(
 // How far each user is in what they watch and read (M22, issue #607). A row is
 // attached to Mediarr's own episode, movie, album or book, never to a file, so
 // it survives a rescan and a better file. Exactly one of the title columns is
-// set. A new kind, such as audiobooks (#417) and podcast episodes (#462), adds
-// a column of its own; bookmarks and listening sessions go in tables beside
-// this one. Only its own user may read or change a row, admins included.
+// set. A new kind, such as podcast episodes (#462), adds a column of its own;
+// bookmarks and listening sessions are in tables beside this one. Only its own user may read or change a row, admins included.
 export const titleProgress = pgTable(
   'title_progress',
   {
@@ -1127,6 +1126,7 @@ export const titleProgress = pgTable(
     movieId: uuid('movie_id').references(() => movies.id, { onDelete: 'cascade' }),
     albumId: uuid('album_id').references(() => musicAlbums.id, { onDelete: 'cascade' }),
     bookId: uuid('book_id').references(() => bookBooks.id, { onDelete: 'cascade' }),
+    audiobookId: uuid('audiobook_id').references(() => audiobooks.id, { onDelete: 'cascade' }),
     // Where the user stopped, for what has a length in time. This and `place`
     // are null for a title the user is not in the middle of: not started, or
     // played to the end.
@@ -1148,10 +1148,11 @@ export const titleProgress = pgTable(
     unique().on(table.movieId, table.userId),
     unique().on(table.albumId, table.userId),
     unique().on(table.bookId, table.userId),
+    unique().on(table.audiobookId, table.userId),
     index().on(table.userId),
     check(
       'title_progress_one_title',
-      sql`num_nonnulls(${table.episodeId}, ${table.movieId}, ${table.albumId}, ${table.bookId}) = 1`,
+      sql`num_nonnulls(${table.episodeId}, ${table.movieId}, ${table.albumId}, ${table.bookId}, ${table.audiobookId}) = 1`,
     ),
   ],
 );
@@ -1171,6 +1172,7 @@ export const titleNotInterested = pgTable(
     movieId: uuid('movie_id').references(() => movies.id, { onDelete: 'cascade' }),
     albumId: uuid('album_id').references(() => musicAlbums.id, { onDelete: 'cascade' }),
     bookId: uuid('book_id').references(() => bookBooks.id, { onDelete: 'cascade' }),
+    audiobookId: uuid('audiobook_id').references(() => audiobooks.id, { onDelete: 'cascade' }),
     // Playing the title after this moment removes the row.
     markedAt: timestamp('marked_at', { withTimezone: true }).notNull(),
   },
@@ -1179,11 +1181,66 @@ export const titleNotInterested = pgTable(
     unique().on(table.movieId, table.userId),
     unique().on(table.albumId, table.userId),
     unique().on(table.bookId, table.userId),
+    unique().on(table.audiobookId, table.userId),
     index().on(table.userId),
     check(
       'title_not_interested_one_title',
-      sql`num_nonnulls(${table.seriesId}, ${table.movieId}, ${table.albumId}, ${table.bookId}) = 1`,
+      sql`num_nonnulls(${table.seriesId}, ${table.movieId}, ${table.albumId}, ${table.bookId}, ${table.audiobookId}) = 1`,
     ),
+  ],
+);
+
+// The places users marked in what they listen to (M24, issue #417), one per
+// position. Only its own user may read or change a row, admins included.
+// Podcast episodes (#462) add a column and a check, as in `title_progress`.
+export const titleBookmarks = pgTable(
+  'title_bookmarks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    audiobookId: uuid('audiobook_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    // In the whole title, not in one of its files.
+    positionMs: integer('position_ms').notNull(),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique().on(table.audiobookId, table.userId, table.positionMs),
+    index().on(table.userId),
+  ],
+);
+
+// When, where and for how long users listened (M24, issue #417): one row from
+// Play until the player is closed. As private as the bookmarks above, and
+// podcast episodes join in the same way.
+export const listeningSessions = pgTable(
+  'listening_sessions',
+  {
+    // Chosen by the player, which may be offline when it starts.
+    id: uuid('id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    audiobookId: uuid('audiobook_id')
+      .notNull()
+      .references(() => audiobooks.id, { onDelete: 'cascade' }),
+    startPositionMs: integer('start_position_ms').notNull(),
+    positionMs: integer('position_ms').notNull(),
+    // Time that passed while it played: an hour at double speed is half an hour.
+    listenedMs: integer('listened_ms').notNull(),
+    deviceName: text('device_name'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    // When the device recorded what this row says. Older updates are ignored.
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    // With the user, so that nobody can run into the id of someone else.
+    primaryKey({ columns: [table.audiobookId, table.userId, table.id] }),
+    index().on(table.userId, table.updatedAt),
   ],
 );
 

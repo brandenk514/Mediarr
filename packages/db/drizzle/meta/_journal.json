@@ -414,6 +414,13 @@
       "when": 1798821616546,
       "tag": "0058_lying_killer_shrike",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798849397258,
+      "tag": "0059_fearless_iron_patriot",
+      "breakpoints": true
     }
   ]
 }
