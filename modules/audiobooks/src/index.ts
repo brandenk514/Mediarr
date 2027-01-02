@@ -27,6 +27,7 @@ import {
   AUDIOBOOK_SERIES_LIST_RESPONSE_DTO,
   ERROR_RESPONSE,
 } from '@mediarr/shared';
+import type { AudiobookListener } from './library/listening.js';
 import {
   createAudiobookLibraryStore,
   type AudiobookLibraryStore,
@@ -114,10 +115,13 @@ export {
   type AudiobookNameRow,
 } from './library/store.js';
 export { audiobookHasFile } from './library/has-file.js';
+export { isListeningTo, type AudiobookListener } from './library/listening.js';
 
 export interface AudiobooksModuleOptions {
   /** Test seam: use this store instead of querying ctx.db (issue #411). */
   libraryStore?: AudiobookLibraryStore;
+  /** Who is signed in, for lists by progress (#417); null when nobody is. */
+  listener?: (req: Request) => Promise<AudiobookListener | null>;
 }
 
 // Library-row ids are uuids — the same guard the books module puts on its
@@ -167,8 +171,16 @@ export function createAudiobooksModule(options: AudiobooksModuleOptions = {}): M
           return;
         }
         const query = parsed.data;
-        const books = await library.getBooks(query);
-        const total = await totalOf(books, query, () => library.getBookCount(query));
+        let listener: AudiobookListener | undefined;
+        if (query.progress !== undefined || /^(progress|listened)\./.test(query.sort ?? '')) {
+          listener = (await options.listener?.(req)) ?? undefined;
+          if (listener === undefined) {
+            res.status(401).json(ERROR_RESPONSE.parse({ error: 'unauthenticated' }));
+            return;
+          }
+        }
+        const books = await library.getBooks(query, listener);
+        const total = await totalOf(books, query, () => library.getBookCount(query, listener));
         res.json(AUDIOBOOK_LIST_RESPONSE_DTO.parse({ books, total }));
       });
 

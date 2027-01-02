@@ -7,8 +7,10 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { schema, type MediarrDb } from '@mediarr/db';
+import { createAudiobooksModule } from '@mediarr/module-audiobooks';
 import { replaceSeriesTmdbId } from '@mediarr/module-tv';
 import type {
+  AudiobookListResponse,
   ListeningBookmarkDto,
   ListeningBookmarksDto,
   ListeningSessionsDto,
@@ -62,13 +64,25 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
     const app = express();
     app.use(cookieParser());
     app.use(express.json());
+    // The API token of a user is their id here; Ben is an admin.
+    const auth = requireAuth(keys, async (userId) => ({
+      ...{ userId, username: 'x', role: userId === ben ? 'admin' : 'user' },
+      ...{ epoch: '0', createdAt: '' },
+    }));
+    const audiobooks = createAudiobooksModule({
+      listener: async ({ session }) => ({ userId: session!.userId, playedFromPercent: playedFrom }),
+    });
+    const log = () => undefined;
+    app.use(
+      '/progress/audiobook-list',
+      auth,
+      audiobooks.createRouter({
+        ...{ db, logger: { info: log, warn: log, error: log }, enqueueJob: async () => '' },
+      }),
+    );
     app.use(
       '/progress',
-      // The API token of a user is their id here; Ben is an admin.
-      requireAuth(keys, async (userId) => ({
-        ...{ userId, username: 'x', role: userId === ben ? 'admin' : 'user' },
-        ...{ epoch: '0', createdAt: '' },
-      })),
+      auth,
       progressRoutes(
         createProgressService({
           store: createProgressStore(db),
@@ -1082,6 +1096,86 @@ describe.skipIf(databaseUrl === undefined)('progress', () => {
       closed = [];
       expect(await bookmarksOf(anna, book)).toMatchObject([{ note: 'kept' }]);
       expect((await sessionsOf(anna)).total).toBe(1);
+    });
+
+    it('is among what to continue while it is in progress', async () => {
+      const book = await addAudiobook();
+      const film = await addMovie();
+      await listen(anna, book, HOUR * 0.85, { recordedAt: ago(20) });
+      await watch(anna, ['movie', film], 0.5, ago(10));
+      expect(await toContinue(anna)).toEqual(['Film', 'Emma']);
+      expect(await toContinue(ben)).toEqual([]);
+      // Played from here on, though it keeps its position.
+      playedFrom = 80;
+      await listen(anna, book, HOUR * 0.86, { recordedAt: ago(5) });
+      expect(await toContinue(anna)).toEqual(['Film']);
+      // Listened to again.
+      await listen(anna, book, HOUR * 0.1, { recordedAt: ago(4) });
+      expect(await toContinue(anna)).toEqual(['Emma', 'Film']);
+      playedFrom = null;
+      const flag = await notInterested(anna, 'audiobook', book);
+      expect(await toContinue(anna)).toEqual(['Film']);
+      await undo(anna, flag);
+      hidden = ['audiobooks'];
+      expect(await toContinue(anna)).toEqual(['Film']);
+      hidden = [];
+      await db.update(schema.libraryFiles).set({ goneAt: new Date() });
+      expect(await toContinue(anna)).toEqual([]);
+    });
+
+    it('is found by how far its user is, and sorted by it', async () => {
+      const list = async (user: string, query: string) => {
+        const { status, body } = await call<AudiobookListResponse>(
+          ...([user, 'GET', `/audiobook-list/books?${query}`] as const),
+        );
+        expect(status).toBe(200);
+        return [body.books.map(({ title }) => title), body.total];
+      };
+      const book: Record<string, string> = {};
+      for (const title of ['Again', 'Done', 'Half', 'New', 'Reset', 'Third', 'Unknown']) {
+        // eslint-disable-next-line security/detect-object-injection -- a name from the list above
+        book[title] = await addAudiobook(title, title === 'Unknown' ? null : HOUR);
+      }
+      await mark(anna, { type: 'audiobook', id: book.Done! }, true, { recordedAt: ago(50) });
+      await mark(anna, { type: 'audiobook', id: book.Again! }, true, { recordedAt: ago(90) });
+      await listen(anna, book.Again!, HOUR / 10, { recordedAt: ago(40) });
+      await listen(anna, book.Third!, HOUR / 3, { recordedAt: ago(30) });
+      await listen(anna, book.Half!, HOUR / 2, { recordedAt: ago(60) });
+      await listen(anna, book.Unknown!, HOUR / 2, { recordedAt: ago(70) });
+      await listen(anna, book.Reset!, HOUR / 2, { recordedAt: ago(30) });
+      await call(anna, 'POST', '/reset', { title: { type: 'audiobook', id: book.Reset! } });
+      // What someone else listens to changes nothing.
+      await listen(ben, book.New!, HOUR / 2);
+
+      expect(await list(anna, 'progress=notStarted')).toEqual([['New', 'Reset'], 2]);
+      expect(await list(anna, 'progress=inProgress')).toEqual([
+        ...[['Again', 'Half', 'Third', 'Unknown'], 4],
+      ]);
+      expect(await list(anna, 'progress=played')).toEqual([['Done'], 1]);
+      expect(await list(anna, 'progress=inProgress&limit=2&offset=1')).toEqual([
+        ...[['Half', 'Third'], 4],
+      ]);
+      expect(await list(ben, 'progress=inProgress')).toEqual([['New'], 1]);
+      expect(await list(anna, 'progress=inProgress&sort=listened.desc')).toEqual([
+        ...[['Third', 'Again', 'Half', 'Unknown'], 4],
+      ]);
+      expect((await list(anna, 'sort=listened.asc'))[0]!).toEqual([
+        ...['Unknown', 'Half', 'Done', 'Again', 'Third'],
+        ...[book.New!, book.Reset!].sort().map((id) => (id === book.New ? 'New' : 'Reset')),
+      ]);
+      expect(await list(anna, 'progress=inProgress&sort=progress.desc')).toEqual([
+        // The length of the last one is not known.
+        ...[['Half', 'Third', 'Again', 'Unknown'], 4],
+      ]);
+      expect((await list(anna, 'sort=progress.desc&limit=2'))[0]).toEqual(['Done', 'Half']);
+
+      playedFrom = 50;
+      const near = await addAudiobook('Near');
+      await listen(anna, near, HOUR * 0.5);
+      // Still has its position, but counts as played.
+      expect((await titleOf(anna, 'audiobook', near)).positionMs).toBe(HOUR / 2);
+      expect(await list(anna, 'progress=played')).toEqual([['Done', 'Near'], 2]);
+      expect((await call(anna, 'GET', '/audiobook-list/books?progress=half')).status).toBe(400);
     });
 
     it('survives a rescan, another folder name and better files', async () => {

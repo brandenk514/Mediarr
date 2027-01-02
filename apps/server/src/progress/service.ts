@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   PROGRESS_FLAG_TYPE,
   PROGRESS_TITLE_TYPE,
-  type HomeTitleDto,
   type ListeningBookmarkDto,
   type ListeningBookmarkRequest,
   type ListeningBookmarksDto,
@@ -47,7 +46,9 @@ const MODULES: Record<ProgressTitleType | ProgressFlagType, RootFolderModule> = 
   audiobook: 'audiobooks',
 };
 
-const CONTINUE_TYPES = ['series', 'movie', 'book'] as const;
+const CONTINUE_TYPES = ['series', 'movie', 'book', 'audiobook'] as const;
+type ContinueType = (typeof CONTINUE_TYPES)[number];
+type ContinueTile = ProgressContinueDto['items'][number]['title'];
 
 const DATE = z.string().transform((text) => new Date(text));
 
@@ -98,7 +99,7 @@ export interface ProgressServiceDeps {
   listening: ListeningStore;
   /** From which percentage on an audiobook counts as played, if an admin chose one. */
   audiobookPlayedFrom: () => Promise<number | null>;
-  titles: Pick<TitleStore, 'series' | 'movies' | 'books'>;
+  titles: Pick<TitleStore, 'series' | 'movies' | 'books' | 'audiobooks'>;
   /** Holds what Undo puts back, until it expires. */
   undos: SessionStore;
   visibility: Pick<ModuleVisibilityStore, 'getHidden'>;
@@ -122,7 +123,11 @@ export interface ProgressService {
   undo(undoId: string, session: SessionData): Promise<void>;
   title(type: ProgressTitleType, id: string, session: SessionData): Promise<ProgressTitleDto>;
   series(id: string, session: SessionData): Promise<ProgressSeriesDto>;
-  toContinue(limit: number, session: SessionData): Promise<ProgressContinueDto>;
+  toContinue(
+    limit: number,
+    session: SessionData,
+    types?: readonly ContinueType[],
+  ): Promise<ProgressContinueDto>;
   /** Many titles at once, without those of modules that the user may not open (#614). */
   lookUp(titles: readonly LookupTitle[], session: SessionData): Promise<ProgressLookupDto>;
   bookmarks(
@@ -230,13 +235,14 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
     });
   }
 
-  async function tiles(entries: ContinueEntry[]): Promise<Map<string, HomeTitleDto>> {
+  async function tiles(entries: ContinueEntry[]): Promise<Map<string, ContinueTile>> {
     const ids = (type: ContinueEntry['title']['type']) =>
       entries.filter(({ title }) => title.type === type).map(({ title }) => title.id);
     const rows = await Promise.all([
       titles.series(ids('series')),
       titles.movies(ids('movie')),
       titles.books(ids('book')),
+      titles.audiobooks(ids('audiobook')),
     ]);
     return new Map(rows.flat().map(({ title }) => [title.id, title]));
   }
@@ -351,11 +357,12 @@ export function createProgressService(deps: ProgressServiceDeps): ProgressServic
       return { titles: found.flat() };
     },
 
-    async toContinue(limit, session) {
+    async toContinue(limit, session, wanted = CONTINUE_TYPES) {
       const shown = await shownModules(session);
       // eslint-disable-next-line security/detect-object-injection -- one of our own type names
-      const types = new Set(CONTINUE_TYPES.filter((type) => shown.has(MODULES[type])));
-      const entries = (await store.toContinue(session.userId, types)).slice(0, limit);
+      const types = new Set(wanted.filter((type) => shown.has(MODULES[type])));
+      const playedFrom = types.has('audiobook') ? await deps.audiobookPlayedFrom() : null;
+      const entries = (await store.toContinue(session.userId, types, playedFrom)).slice(0, limit);
       const byId = await tiles(entries);
       return {
         items: entries.flatMap(({ title, episode, state, canPlay }) => {

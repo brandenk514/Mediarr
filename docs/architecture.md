@@ -300,7 +300,7 @@ to be of another one and deletes the old title, the progress moves to the new on
 | `POST /progress/reset` | forgets position and played, as if the title had never been started |
 | `POST /progress/not-interested` | takes a title off what to continue, or puts it back |
 | `POST /progress/undo/:undoId` | puts back exactly what one of the three above changed |
-| `GET /progress/continue` | what to go on with, the latest first |
+| `GET /progress/continue` | what to go on with, the latest first; Home leaves out audiobooks until they have a page (#413) |
 | `GET /progress/lookup?titles=movie:<id>,series:<id>` | the user's progress in up to 100 titles at once, and what Play opens for each: tiles, search and the calendar use it |
 | `GET /progress/:type/:id` | the user's progress in a title; `series` lists its episodes |
 | `GET /progress/audiobook/:id/bookmarks` | the user's bookmarks in an audiobook, in its order |
@@ -317,6 +317,9 @@ to be of another one and deletes the old title, the progress moves to the new on
   the player says. While Mediarr does not know it, because a file is new or cannot be
   read, a book becomes played by hand only, and the length from the player is just for
   the progress bar.
+- **Lists of audiobooks** at `/api/v1/modules/audiobooks/books` take `progress`
+  (`notStarted`, `inProgress` or `played`) and sort by `progress` and `listened`, the
+  time the user last listened. A book that is listened to again is in progress.
 - **Listening sessions** come with `POST /progress`: the player chooses an id when it
   starts and sends the whole session with each position, so a lost or repeated update
   does no harm. It is kept also when a newer position is there already, and never
