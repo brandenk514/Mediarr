@@ -7,16 +7,16 @@
  * by how well the title matches. The lists on the library pages search one
  * module at a time, through the module stores (#395).
  */
-import { eq, ilike, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, eq, exists, ilike, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { escapeLikePattern, schema, type MediarrDb } from '@mediarr/db';
 import type { LibrarySearchHit, LibrarySearchResponse } from '@mediarr/shared';
 
 /** The modules a library search can cover — the tracked media types. */
-export type LibrarySearchModule = 'tv' | 'movies' | 'music' | 'books';
+export type LibrarySearchModule = 'tv' | 'movies' | 'music' | 'books' | 'audiobooks';
 
 export interface LibrarySearchInput {
   query: string;
-  /** Narrow the search to one module; absent searches all four. */
+  /** Narrow the search to one module; absent searches the default set below. */
   module?: LibrarySearchModule;
   /** Max hits per entity type. */
   limit: number;
@@ -47,9 +47,30 @@ export function capGroup(hits: LibrarySearchHit[], limit: number): HitGroup {
   return { hits: hits.slice(0, limit), truncated: hits.length > limit };
 }
 
+/**
+ * The name rule of the audiobook search (#411 review): a name with at least
+ * one book linked to it is a hit. An edit that changes a credit leaves the
+ * old name behind, and a search hit should lead to a library that holds it
+ * — the module's name lists keep the same rule.
+ */
+function namedByBooks(
+  db: MediarrDb,
+  link: typeof schema.audiobookBookAuthors | typeof schema.audiobookBookSeries,
+  entity: SQL,
+): SQL {
+  return sql<boolean>`${exists(
+    db.select({ id: link.bookId }).from(link).where(entity),
+  )}`;
+}
+
 export function createDbLibrarySearch(db: MediarrDb): LibrarySearch {
   return {
     async search({ query, module, limit }) {
+      // The default stays the four modules the MCP search_library tool
+      // answers (#217). The REST search service answers the same four: the
+      // audiobook kinds wait for #413 to draw their pages, so the search
+      // answers no kind it cannot route (#411 review), and the MCP search
+      // grows them with #430.
       const modules: LibrarySearchModule[] =
         module === undefined ? ['tv', 'movies', 'music', 'books'] : [module];
       const groups = await Promise.all(
@@ -219,6 +240,110 @@ async function searchModule(
           books.map((row) => ({
             module: 'books' as const,
             type: 'book' as const,
+            id: row.id,
+            title: row.title,
+            context: row.context,
+            year: row.year,
+            monitored: row.monitored,
+          })),
+          limit,
+        ),
+      ];
+    }
+    case 'audiobooks': {
+      // The names first — an author or a series is its own hit — then the
+      // books, which carry their first author's name as context. The names
+      // answer only with a book behind them (#411 review). The authors and
+      // series answer no monitored: monitoring arrives with #416, and a
+      // false until then says so (#588's hit shape).
+      const [authors, series, books] = await Promise.all([
+        db
+          .select({
+            id: schema.audiobookAuthors.id,
+            title: schema.audiobookAuthors.name,
+          })
+          .from(schema.audiobookAuthors)
+          .where(
+            and(
+              ilike(schema.audiobookAuthors.name, pattern),
+              namedByBooks(
+                db,
+                schema.audiobookBookAuthors,
+                eq(schema.audiobookBookAuthors.authorId, schema.audiobookAuthors.id),
+              ),
+            ),
+          )
+          .orderBy(matchRank(schema.audiobookAuthors.name, query), schema.audiobookAuthors.name)
+          .limit(limit + 1),
+        db
+          .select({
+            id: schema.audiobookSeries.id,
+            title: schema.audiobookSeries.name,
+          })
+          .from(schema.audiobookSeries)
+          .where(
+            and(
+              ilike(schema.audiobookSeries.name, pattern),
+              namedByBooks(
+                db,
+                schema.audiobookBookSeries,
+                eq(schema.audiobookBookSeries.seriesId, schema.audiobookSeries.id),
+              ),
+            ),
+          )
+          .orderBy(matchRank(schema.audiobookSeries.name, query), schema.audiobookSeries.name)
+          .limit(limit + 1),
+        db
+          .select({
+            id: schema.audiobooks.id,
+            title: schema.audiobooks.title,
+            monitored: schema.audiobooks.monitored,
+            // The published year at the precision the providers report
+            // (#596); a date column answers it through its first characters.
+            year: sql<number | null>`(extract(year from ${schema.audiobooks.publishDate}))::int`,
+            context: sql<string | null>`(
+              select credit.name
+              from audiobook_book_authors link
+              join audiobook_authors credit on credit.id = link.author_id
+              where link.book_id = ${schema.audiobooks.id}
+              order by link.position nulls last, credit.name
+              limit 1
+            )`,
+          })
+          .from(schema.audiobooks)
+          .where(ilike(schema.audiobooks.title, pattern))
+          .orderBy(matchRank(schema.audiobooks.title, query), schema.audiobooks.title)
+          .limit(limit + 1),
+      ]);
+      return [
+        capGroup(
+          authors.map((row) => ({
+            module: 'audiobooks' as const,
+            type: 'audiobookAuthor' as const,
+            id: row.id,
+            title: row.title,
+            context: null,
+            year: null,
+            monitored: false,
+          })),
+          limit,
+        ),
+        capGroup(
+          series.map((row) => ({
+            module: 'audiobooks' as const,
+            type: 'audiobookSeries' as const,
+            id: row.id,
+            title: row.title,
+            context: null,
+            year: null,
+            monitored: false,
+          })),
+          limit,
+        ),
+        capGroup(
+          books.map((row) => ({
+            module: 'audiobooks' as const,
+            type: 'audiobook' as const,
             id: row.id,
             title: row.title,
             context: row.context,
