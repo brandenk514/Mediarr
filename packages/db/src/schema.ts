@@ -1136,6 +1136,10 @@ export const titleProgress = pgTable(
     // how far into the book that is, from 0 to 1.
     place: text('place'),
     fraction: real('fraction'),
+    // Whether an audiobook counted as played at `position_ms` when that was
+    // saved (#417). Kept, because the percentage of the admin can change, and
+    // its length may be unknown. False for every other kind of title.
+    isEnded: boolean('is_ended').notNull().default(false),
     // When the title was last finished or marked as played; null if it is not
     // played. Someone who watches it again has a position as well.
     playedAt: timestamp('played_at', { withTimezone: true }),

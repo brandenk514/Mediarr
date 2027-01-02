@@ -421,6 +421,13 @@
       "when": 1798849397258,
       "tag": "0059_fearless_iron_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798862309100,
+      "tag": "0060_fancy_the_call",
+      "breakpoints": true
     }
   ]
 }
