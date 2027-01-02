@@ -167,6 +167,12 @@ describe('audiobook settings routes (#404)', () => {
     });
     // An omitted field keeps the stored value.
     expect(await call('PUT', '/settings', {})).toEqual({ status: 200, body: stored });
+    for (const playedFromPercent of [95, null]) {
+      expect(await call('PUT', '/settings', { playedFromPercent })).toMatchObject({
+        ...{ status: 200, body: { playedFromPercent } },
+      });
+    }
+    await call('PUT', '/settings', {});
     expect(settingsStore.set).toHaveBeenLastCalledWith(stored);
   });
 

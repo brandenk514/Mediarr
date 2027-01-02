@@ -3967,6 +3967,11 @@ export const AUDIOBOOK_SETTINGS = z.object({
   metadataPrecedence: AUDIOBOOK_METADATA_PRECEDENCE,
   /** The store region the metadata provider (#407) looks ASINs up in. */
   metadataRegion: AUDIOBOOK_METADATA_REGION,
+  /**
+   * A book counts as played in its last 10 seconds (#417), and with this also
+   * from that percentage on. Null, the default, is the 10 seconds alone.
+   */
+  playedFromPercent: z.number().int().min(50).max(100).nullable(),
 });
 export type AudiobookSettings = z.infer<typeof AUDIOBOOK_SETTINGS>;
 
@@ -3975,6 +3980,7 @@ export const DEFAULT_AUDIOBOOK_SETTINGS: AudiobookSettings = {
   subtitleFromFolder: false,
   metadataPrecedence: DEFAULT_AUDIOBOOK_METADATA_PRECEDENCE,
   metadataRegion: 'us',
+  playedFromPercent: null,
 };
 
 /** Settings edit request; omitted fields keep their stored value (#404). */
@@ -3982,6 +3988,7 @@ export const AUDIOBOOK_SETTINGS_REQUEST = z.object({
   subtitleFromFolder: z.boolean().optional(),
   metadataPrecedence: AUDIOBOOK_METADATA_PRECEDENCE.optional(),
   metadataRegion: AUDIOBOOK_METADATA_REGION.optional(),
+  playedFromPercent: AUDIOBOOK_SETTINGS.shape.playedFromPercent.optional(),
 });
 export type AudiobookSettingsRequest = z.infer<typeof AUDIOBOOK_SETTINGS_REQUEST>;
 
@@ -5483,7 +5490,7 @@ export type BookSendRequest = z.infer<typeof BOOK_SEND_REQUEST>;
  * What a user has watched and read (M22, issue #607). Everything here is about
  * the signed-in user alone.
  */
-export const PROGRESS_TITLE_TYPE = z.enum(['episode', 'movie', 'album', 'book']);
+export const PROGRESS_TITLE_TYPE = z.enum(['episode', 'movie', 'album', 'book', 'audiobook']);
 export type ProgressTitleType = z.infer<typeof PROGRESS_TITLE_TYPE>;
 
 /** In lower case, as the database writes them: the server compares the two. */
@@ -5497,6 +5504,37 @@ const RECORDED_AT = z
 
 /** Up to 24 days, which is what the database holds. */
 const MILLISECONDS = z.number().int().max(2_147_483_647);
+
+/** Text for the database, which cannot hold a NUL. */
+const freeText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .refine((text) => !text.includes('\u0000'))
+    .transform((text) => (text === '' ? null : text));
+
+/** What has bookmarks and listening sessions (#417); podcast episodes join with #462. */
+export const LISTENING_TITLE_TYPE = z.enum(['audiobook']);
+export type ListeningTitleType = z.infer<typeof LISTENING_TITLE_TYPE>;
+
+/**
+ * The time from Play until the player is closed (#417), as a whole with every
+ * report, so that one that is lost or sent twice does no harm.
+ */
+export const LISTENING_SESSION_REPORT = z.object({
+  /** Chosen by the player, which may be offline. */
+  id: PROGRESS_TITLE_ID,
+  startedAt: RECORDED_AT,
+  startPositionMs: MILLISECONDS.min(0),
+  /**
+   * How long it played so far, by the clock and not by the position: an hour of
+   * a book at double speed is half an hour. Never more than the time since `startedAt`.
+   */
+  listenedMs: MILLISECONDS.min(0),
+  deviceName: freeText(100).nullish(),
+});
+export type ListeningSessionReport = z.infer<typeof LISTENING_SESSION_REPORT>;
 
 /**
  * POST /progress: where the user is now. `recordedAt` is when the device saved
@@ -5524,11 +5562,27 @@ export const PROGRESS_REPORT_REQUEST = z.union([
     fraction: z.number().min(0),
     recordedAt: RECORDED_AT,
   }),
+  z.object({
+    title: z.object({ type: LISTENING_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
+    /** In the whole book, not in one of its files. */
+    positionMs: MILLISECONDS.min(0),
+    /**
+     * Only for the progress bar, and only while Mediarr does not know the length
+     * of the book itself: it does not make the book count as played.
+     */
+    durationMs: MILLISECONDS.min(1).nullish(),
+    recordedAt: RECORDED_AT,
+    /** Kept also when a newer position is there already. */
+    session: LISTENING_SESSION_REPORT.optional(),
+  }),
 ]);
 export type ProgressReportRequest = z.infer<typeof PROGRESS_REPORT_REQUEST>;
 
 export const PROGRESS_STATE_DTO = z.object({
-  /** Null when the user is not in the middle of the title. */
+  /**
+   * Null when the user is not in the middle of the title. An audiobook that
+   * counts as played keeps it until its last 10 seconds.
+   */
   positionMs: z.number().int().nullable(),
   durationMs: z.number().int().nullable(),
   /** In a book. Kept from 90 % on, when it counts as read, until its last page. */
@@ -5568,14 +5622,29 @@ export const PROGRESS_PLAYED_REQUEST = z.object({
 });
 export type ProgressPlayedRequest = z.infer<typeof PROGRESS_PLAYED_REQUEST>;
 
+/**
+ * POST /progress/reset: as if it had never been started. Bookmarks and
+ * listening sessions stay.
+ */
+export const PROGRESS_RESET_REQUEST = z.object({
+  title: z.object({ type: PROGRESS_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
+  /** For a device that was offline; without it, now. */
+  recordedAt: RECORDED_AT.optional(),
+});
+export type ProgressResetRequest = z.infer<typeof PROGRESS_RESET_REQUEST>;
+
+/** What someone can be not interested in: for a series, all of it. */
+export const PROGRESS_FLAG_TYPE = z.enum([...HOME_TITLE_KIND.options, 'audiobook']);
+export type ProgressFlagType = z.infer<typeof PROGRESS_FLAG_TYPE>;
+
 /** POST /progress/not-interested */
 export const PROGRESS_NOT_INTERESTED_REQUEST = z.object({
-  title: z.object({ type: HOME_TITLE_KIND, id: PROGRESS_TITLE_ID }),
+  title: z.object({ type: PROGRESS_FLAG_TYPE, id: PROGRESS_TITLE_ID }),
   notInterested: z.boolean(),
 });
 export type ProgressNotInterestedRequest = z.infer<typeof PROGRESS_NOT_INTERESTED_REQUEST>;
 
-/** Both of the above can be taken back for an hour: POST /progress/undo/:undoId */
+/** All three of the above can be taken back for an hour: POST /progress/undo/:undoId */
 export const PROGRESS_UNDO_DTO = z.object({ undoId: z.string().uuid() });
 export type ProgressUndoDto = z.infer<typeof PROGRESS_UNDO_DTO>;
 
@@ -5642,7 +5711,7 @@ export const PROGRESS_CONTINUE_DTO = z.object({
 export type ProgressContinueDto = z.infer<typeof PROGRESS_CONTINUE_DTO>;
 
 /** What a tile or a Play button can stand for (#614). */
-export const PROGRESS_LOOKUP_TYPE = z.enum(['series', 'episode', 'movie', 'album', 'book']);
+export const PROGRESS_LOOKUP_TYPE = z.enum(['series', ...PROGRESS_TITLE_TYPE.options]);
 export type ProgressLookupType = z.infer<typeof PROGRESS_LOOKUP_TYPE>;
 
 export const PROGRESS_LOOKUP_MAX = 100;
@@ -5684,6 +5753,66 @@ export const PROGRESS_LOOKUP_DTO = z.object({
 });
 export type ProgressLookupDto = z.infer<typeof PROGRESS_LOOKUP_DTO>;
 export type ProgressLookupTitleDto = ProgressLookupDto['titles'][number];
+
+/** A place that the user marked in an audiobook (#417). */
+export const LISTENING_BOOKMARK_DTO = z.object({
+  id: z.string(),
+  /** In the whole book. */
+  positionMs: z.number().int(),
+  note: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type ListeningBookmarkDto = z.infer<typeof LISTENING_BOOKMARK_DTO>;
+
+/** GET /progress/:type/:id/bookmarks: in the order of the book. */
+export const LISTENING_BOOKMARKS_DTO = z.object({ bookmarks: z.array(LISTENING_BOOKMARK_DTO) });
+export type ListeningBookmarksDto = z.infer<typeof LISTENING_BOOKMARKS_DTO>;
+
+const BOOKMARK_NOTE = freeText(500).nullable();
+
+/**
+ * POST /progress/bookmarks. There is one bookmark per position: adding it again
+ * answers with the one that is there, with the new note if there is one.
+ */
+export const LISTENING_BOOKMARK_REQUEST = z.object({
+  title: z.object({ type: LISTENING_TITLE_TYPE, id: PROGRESS_TITLE_ID }),
+  /** Beyond the end of the book counts as the end. */
+  positionMs: MILLISECONDS.min(0),
+  note: BOOKMARK_NOTE.optional(),
+});
+export type ListeningBookmarkRequest = z.infer<typeof LISTENING_BOOKMARK_REQUEST>;
+
+/** PATCH /progress/bookmarks/:id */
+export const LISTENING_BOOKMARK_EDIT_REQUEST = z.object({ note: BOOKMARK_NOTE });
+
+/** GET /progress/sessions: of one title with both `type` and `id`, or else of all. */
+export const LISTENING_SESSIONS_QUERY = z
+  .object({
+    type: LISTENING_TITLE_TYPE.optional(),
+    id: PROGRESS_TITLE_ID.optional(),
+    limit: LIST_QUERY.shape.limit.transform((limit) => limit ?? 50),
+    offset: LIST_QUERY.shape.offset.transform((offset) => offset ?? 0),
+  })
+  .refine(({ type, id }) => (type === undefined) === (id === undefined));
+export type ListeningSessionsQuery = z.infer<typeof LISTENING_SESSIONS_QUERY>;
+
+/** When the user listened to what (#417), the latest first. */
+export const LISTENING_SESSIONS_DTO = z.object({
+  sessions: z.array(
+    z.object({
+      id: z.string(),
+      title: z.object({ type: LISTENING_TITLE_TYPE, id: z.string(), name: z.string() }),
+      startPositionMs: z.number().int(),
+      positionMs: z.number().int(),
+      listenedMs: z.number().int(),
+      deviceName: z.string().nullable(),
+      startedAt: z.string(),
+      updatedAt: z.string(),
+    }),
+  ),
+  total: LIST_TOTAL,
+});
+export type ListeningSessionsDto = z.infer<typeof LISTENING_SESSIONS_DTO>;
 
 /** The title across the top of Home (#587). */
 export const HOME_FEATURED_DTO = z.object({

@@ -37,12 +37,16 @@ function mergeSettingsUpdate(
     subtitleFromFolder?: boolean;
     metadataPrecedence?: AudiobookMetadataSource[];
     metadataRegion?: AudiobookMetadataRegion;
+    playedFromPercent?: number | null;
   },
 ): AudiobookSettings {
   return {
     subtitleFromFolder: patch.subtitleFromFolder ?? current.subtitleFromFolder,
     metadataPrecedence: patch.metadataPrecedence ?? current.metadataPrecedence,
     metadataRegion: patch.metadataRegion ?? current.metadataRegion,
+    // Null is a choice here: the last 10 seconds alone.
+    playedFromPercent:
+      patch.playedFromPercent === undefined ? current.playedFromPercent : patch.playedFromPercent,
   };
 }
 

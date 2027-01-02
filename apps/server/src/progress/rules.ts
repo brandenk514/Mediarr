@@ -1,9 +1,27 @@
-import type { ProgressStateDto } from '@mediarr/shared';
+import type { ListeningSessionReport, ProgressStateDto } from '@mediarr/shared';
 
 /** The rules of #607 for one title of one user. No database in here. */
 
 /** From here on a title counts as played: the rest is mostly credits. */
 export const PLAYED_FROM = 0.9;
+
+/** From where on a title counts as played. */
+export interface PlayedRule {
+  /** From 0 to 1. */
+  from: number;
+  /** Also when no more than this is left. Until then the place is kept; with 0 it never is. */
+  remainingMs: number;
+}
+
+const MOSTLY_CREDITS: PlayedRule = { from: PLAYED_FROM, remainingMs: 0 };
+
+/** For a title whose length is not certain: only its user can say that it was played. */
+export const NEVER_PLAYED: PlayedRule = { from: Infinity, remainingMs: 0 };
+
+/** An audiobook has no credits worth skipping: its last 10 seconds, as in audiobookshelf (#417). */
+export function audiobookRule(playedFromPercent: number | null): PlayedRule {
+  return { from: (playedFromPercent ?? 100) / 100, remainingMs: 10_000 };
+}
 
 /** What `title_progress` holds for a title. */
 export interface ProgressState {
@@ -35,8 +53,31 @@ function fractionOf(position: Position): number | null {
   return durationMs === null ? null : Math.min(positionMs / durationMs, 1);
 }
 
-export function isPlayedAt(position: Position): boolean {
-  return (fractionOf(position) ?? 0) >= PLAYED_FROM;
+export function isPlayedAt(position: Position, rule: PlayedRule = MOSTLY_CREDITS): boolean {
+  if ((fractionOf(position) ?? 0) >= rule.from) return true;
+  // At the very start nothing was played, however short the title is.
+  if ('place' in position || position.durationMs === null || position.positionMs === 0) return false;
+  return isAtEnd(position.positionMs, position.durationMs, rule);
+}
+
+/** Whether no more is left than `remainingMs` of the rule. */
+function isAtEnd(positionMs: number, durationMs: number | null, { remainingMs }: PlayedRule): boolean {
+  return remainingMs > 0 && durationMs !== null && durationMs - positionMs <= remainingMs;
+}
+
+/** Whether there is nothing to come back to from a position that counts as played. */
+function isOver(position: Position, rule: PlayedRule): boolean {
+  // The last tenth of a book is no credits: whoever goes on reading comes back to it.
+  if ('place' in position) return position.fraction >= 1;
+  // Nor is the rest of an audiobook, which can be hours (#417).
+  return rule.remainingMs === 0 || isAtEnd(position.positionMs, position.durationMs, rule);
+}
+
+/** Whether a title was played already, and not started again since. */
+function isStillPlayed(state: ProgressState, rule: PlayedRule): boolean {
+  if (state.playedAt === null) return false;
+  const { positionMs, durationMs } = state;
+  return !isInTheMiddle(state) || (positionMs !== null && isPlayedAt({ positionMs, durationMs }, rule));
 }
 
 /** The state after an update; null when it is not newer than what is there. */
@@ -44,16 +85,15 @@ export function moveTo(
   before: ProgressState | null,
   position: Position,
   recordedAt: Date,
+  rule: PlayedRule = MOSTLY_CREDITS,
 ): ProgressState | null {
   if (before !== null && recordedAt <= before.recordedAt) return null;
   const playedAt = before?.playedAt ?? null;
-  if (isPlayedAt(position)) {
+  if (isPlayedAt(position, rule)) {
     // A player goes on reporting through the credits, which is not playing it again.
-    const isSameTime = before !== null && playedAt !== null && !isInTheMiddle(before);
-    // The last tenth of a book is no credits: whoever goes on reading comes back to it.
-    const isOver = !('place' in position) || position.fraction >= 1;
+    const isSameTime = before !== null && isStillPlayed(before, rule);
     return {
-      ...(isOver ? NOWHERE : { ...NOWHERE, ...position }),
+      ...(isOver(position, rule) ? NOWHERE : { ...NOWHERE, ...position }),
       playedAt: isSameTime ? playedAt : recordedAt,
       recordedAt,
     };
@@ -83,6 +123,56 @@ export function markPlayed(
     return { ...NOWHERE, playedAt: isPlayed ? before.playedAt : at, recordedAt: at };
   }
   return { ...(before ?? NOWHERE), playedAt: null, recordedAt: at };
+}
+
+/** As if it had never been started. The time counts, as in `markPlayed`. */
+export function resetState(at: Date): ProgressState {
+  return { ...NOWHERE, playedAt: null, recordedAt: at };
+}
+
+/** What `listening_sessions` holds, without whose it is (#417). */
+export interface ListeningSession {
+  startPositionMs: number;
+  positionMs: number;
+  listenedMs: number;
+  deviceName: string | null;
+  startedAt: Date;
+  updatedAt: Date;
+}
+
+/** What a player tells about its session. Both times are never in the future. */
+export type SessionReport = Omit<ListeningSessionReport, 'startedAt'> & { startedAt: Date };
+
+/** The session after an update; null when there is nothing (new) to keep. */
+export function continueSession(
+  before: ListeningSession | null,
+  report: SessionReport,
+  position: { positionMs: number; durationMs: number | null },
+  recordedAt: Date,
+): ListeningSession | null {
+  if (before !== null && recordedAt <= before.updatedAt) return null;
+  const inside = (ms: number) => Math.min(ms, position.durationMs ?? ms);
+  // The earliest: by a clock that is ahead, the start of an update that was sent
+  // late comes out too late.
+  const startedAt = new Date(
+    Math.min(
+      report.startedAt.getTime(),
+      recordedAt.getTime(),
+      before?.startedAt.getTime() ?? Infinity,
+    ),
+  );
+  // Nobody listens for longer than the time that passed.
+  const listenedMs = Math.min(report.listenedMs, recordedAt.getTime() - startedAt.getTime());
+  // Opened, but not played.
+  if (before === null && listenedMs === 0) return null;
+  return {
+    startPositionMs: before?.startPositionMs ?? inside(report.startPositionMs),
+    positionMs: inside(position.positionMs),
+    listenedMs,
+    deviceName: report.deviceName ?? before?.deviceName ?? null,
+    startedAt,
+    updatedAt: recordedAt,
+  };
 }
 
 export function toStateDto(state: ProgressState | null): ProgressStateDto {

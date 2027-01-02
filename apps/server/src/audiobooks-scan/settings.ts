@@ -12,12 +12,14 @@ import { schema, type MediarrDb } from '@mediarr/db';
  * (#522): whether `Title - Subtitle` in a folder name is a subtitle — off
  * by default, so a dash inside a title stays part of it — the order the
  * metadata sources fold in, the last one winning (#405), and the store
- * region the metadata provider looks ASINs up in (#407).
+ * region the metadata provider looks ASINs up in (#407), and from which
+ * percentage on a book counts as played (#417).
  */
 export const AUDIOBOOK_SETTING_KEYS = {
   subtitleFromFolder: 'audiobooks.subtitle-from-folder',
   metadataPrecedence: 'audiobooks.metadata-precedence',
   metadataRegion: 'audiobooks.metadata-region',
+  playedFromPercent: 'audiobooks.played-from-percent',
 } as const satisfies Record<keyof AudiobookSettings, string>;
 
 const { settings: settingsTable } = schema;
@@ -53,6 +55,9 @@ export function createAudiobookSettingsStore(db: MediarrDb): AudiobookSettingsSt
         metadataRegion:
           shape.metadataRegion.safeParse(stored.get(AUDIOBOOK_SETTING_KEYS.metadataRegion))
             .data ?? DEFAULT_AUDIOBOOK_SETTINGS.metadataRegion,
+        playedFromPercent:
+          shape.playedFromPercent.safeParse(stored.get(AUDIOBOOK_SETTING_KEYS.playedFromPercent))
+            .data ?? DEFAULT_AUDIOBOOK_SETTINGS.playedFromPercent,
       };
     },
 
@@ -75,6 +80,12 @@ export function createAudiobookSettingsStore(db: MediarrDb): AudiobookSettingsSt
           {
             key: AUDIOBOOK_SETTING_KEYS.metadataRegion,
             value: settings.metadataRegion,
+            updatedAt,
+          },
+          {
+            key: AUDIOBOOK_SETTING_KEYS.playedFromPercent,
+            // Null is no value for the column: as JSON it is one.
+            value: sql`${JSON.stringify(settings.playedFromPercent)}::jsonb`,
             updatedAt,
           },
         ])
